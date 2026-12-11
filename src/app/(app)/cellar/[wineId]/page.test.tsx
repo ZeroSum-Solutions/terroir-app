@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   getAuthContext: vi.fn(),
@@ -108,6 +108,11 @@ function deferred<T>(name: string, value: T) {
 }
 
 beforeEach(() => {
+  // The page reads today's date to compose badges, and CELLAR.lastPutAwayAt is
+  // a fixed date, so a real clock drifts past the 90-day dead-stock threshold
+  // and adds Slow mover. Freeze only Date: the resolver stubs wait on setTimeout.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-08-15T12:00:00Z"));
   vi.clearAllMocks();
   mocks.started.length = 0;
   mocks.notFound.mockImplementation(() => {
@@ -118,6 +123,10 @@ beforeEach(() => {
   mocks.resolveHouseProfile.mockImplementation(deferred("house", HOUSE));
   mocks.resolveReferenceProfile.mockImplementation(deferred("reference", REFERENCE));
   mocks.resolveCellarContext.mockImplementation(deferred("cellar", CELLAR));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 it("404s a segment that is not a wine id without querying", async () => {
