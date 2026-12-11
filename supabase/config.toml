@@ -156,7 +156,7 @@ max_indexes = 5
 enabled = true
 # The base URL of your website. Used as an allow-list for redirects and for constructing URLs used
 # in emails.
-site_url = "http://127.0.0.1:3100"
+site_url = "http://127.0.0.1:3140"
 # The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
 # external_url = ""
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
@@ -164,9 +164,9 @@ site_url = "http://127.0.0.1:3100"
 # silently reject any redirectTo carrying a path — the app's own
 # `/auth/callback?next=…` was being dropped and replaced with bare site_url,
 # which broke password recovery end to end. Verified against Mailpit: the real
-# reset email carried `redirect_to=http://127.0.0.1:3100`. The `/**` entries are
+# reset email carried `redirect_to=http://127.0.0.1:3100` (the app port then). The `/**` entries are
 # what make a pathed redirect legal.
-additional_redirect_urls = ["https://127.0.0.1:3100", "http://127.0.0.1:3100", "http://localhost:3100", "http://127.0.0.1:3100/**", "http://localhost:3100/**"]
+additional_redirect_urls = ["https://127.0.0.1:3140", "http://127.0.0.1:3140", "http://localhost:3140", "http://127.0.0.1:3140/**", "http://localhost:3140/**"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to auth.external_url.
@@ -198,7 +198,7 @@ password_requirements = ""
 # [auth.webauthn]
 # rp_display_name = "Supabase"
 # rp_id = "localhost"
-# rp_origins = ["http://127.0.0.1:3100"]
+# rp_origins = ["http://127.0.0.1:3140"]
 
 [auth.rate_limit]
 # Number of emails that can be sent per hour. Requires auth.email.smtp to be enabled.

@@ -116,11 +116,12 @@ $ledger_retained$;`.trim();
  *     -> pilot_producers(id)
  * so: scope_grants and the catalog first, then venues, then businesses, then
  * tenants and operating_groups, then actors last. It ends with a count check
- * over the whole f153a000 namespace (not just this run's ids) that fails the
- * transaction closed if any row of ours is somehow left behind. The
- * namespace-wide check assumes the single-controller-lease model this repo's
- * runbooks already require for runtime work: one fresh-profile attempt at a
- * time, not concurrent runs sharing the f153a000 block.
+ * over THIS run's own ids that fails the transaction closed if any row of this
+ * run is somehow left behind. It must not count the whole f153a000 namespace:
+ * an earlier run that committed a receipt keeps its (immutable, see the header)
+ * rows there for good, and a namespace count would fail every later run on the
+ * shared stack with FRESH_CLEANUP_INCOMPLETE until `pnpm db:bootstrap
+ * --recreate`. Rows of another run are not this run's to verify.
  */
 export function buildCleanupSql(ids: ProvisioningIds): string {
   const actorRowIdList = Object.values(ids.actorRowIds).map(sqlLiteral).join(", ");
@@ -148,21 +149,21 @@ DECLARE
   remaining bigint;
 BEGIN
   SELECT
-      (SELECT count(*) FROM public.scope_grants WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.actors WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.venues WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.businesses WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.tenants WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.operating_groups WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.pilot_producers WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.pilot_wines WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.pilot_releases WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.pilot_packages WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.pilot_catalog_approvals WHERE id::text LIKE 'f153a000-%')
-    + (SELECT count(*) FROM public.pilot_approval_costs WHERE approval_id::text LIKE 'f153a000-%')
+      (SELECT count(*) FROM public.scope_grants WHERE actor_id IN (${actorRowIdList}))
+    + (SELECT count(*) FROM public.actors WHERE id IN (${actorRowIdList}))
+    + (SELECT count(*) FROM public.venues WHERE id IN (${venueIdList}))
+    + (SELECT count(*) FROM public.businesses WHERE id IN (${businessIdList}))
+    + (SELECT count(*) FROM public.tenants WHERE id IN (${businessIdList}))
+    + (SELECT count(*) FROM public.operating_groups WHERE id = ${sqlLiteral(ids.groupId)})
+    + (SELECT count(*) FROM public.pilot_producers WHERE id = ${sqlLiteral(producerId)})
+    + (SELECT count(*) FROM public.pilot_wines WHERE id = ${sqlLiteral(wineId)})
+    + (SELECT count(*) FROM public.pilot_releases WHERE id = ${sqlLiteral(releaseId)})
+    + (SELECT count(*) FROM public.pilot_packages WHERE id = ${sqlLiteral(packageId)})
+    + (SELECT count(*) FROM public.pilot_catalog_approvals WHERE id = ${sqlLiteral(approvalId)})
+    + (SELECT count(*) FROM public.pilot_approval_costs WHERE approval_id = ${sqlLiteral(approvalId)})
     INTO remaining;
   IF remaining <> 0 THEN
-    RAISE EXCEPTION 'FRESH_CLEANUP_INCOMPLETE: % row(s) remain in the f153a000 namespace', remaining;
+    RAISE EXCEPTION 'FRESH_CLEANUP_INCOMPLETE: % row(s) of this run remain', remaining;
   END IF;
 END
 $cleanup_verify$;

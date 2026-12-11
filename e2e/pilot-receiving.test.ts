@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 import {
   createPilotFreshFixture,
@@ -10,11 +10,11 @@ import {
  *
  * GATED, DELIBERATELY. This suite drives a real sign-in and then commits stock
  * through `public.pilot_commit_receipt`, which needs the 0152/0153 schema, a
- * provisioned approved catalog and a grant that carries `can_receive`. Only
- * the FRESH candidate profile has those, so the fixture is
- * `createPilotFreshFixture` — never `src/test/fixtures/pilot.ts`, which pins
- * the retained 58321/58322 stack and its pre-0152 provisioning path, and would
- * quietly write this run's rows into the wrong database.
+ * provisioned approved catalog and a grant that carries `can_receive`. The
+ * stack `pnpm db:bootstrap` builds from empty (58321/58322, every migration)
+ * has the schema, and the fixture is `createPilotFreshFixture` — never
+ * `src/test/fixtures/pilot.ts`, whose pre-0152 `pilot_*` provisioning path
+ * 0152 revokes.
  *
  * That fixture supplies both halves: actor `a1` holds a venue grant carrying
  * `can_receive` and no cost rights, and the run provisions exactly one approved
@@ -43,12 +43,10 @@ import {
  * being loaded. `afterAll` runs the fixture's own cleanup, so repeated live
  * runs stay idempotent rather than accumulating fresh-profile rows.
  *
- * NOT YET RUNNABLE, and honestly so: `playwright.config.ts` pins the app to
- * 127.0.0.1:3100 against the 58321 candidate API, while this fixture
- * provisions the fresh profile on 58421. Opting in also requires the app under
- * test to be pointed at the fresh profile, which is not admitted today. The
- * journey below is the contract that run would check, not evidence that it
- * has.
+ * RUN IT with `pnpm verify:phase e2e/pilot-receiving.test.ts` after `pnpm
+ * db:bootstrap`: the app (127.0.0.1:3140) and this fixture both target the one
+ * bootstrapped 58321/58322 stack, and verify:phase sets the flag and the
+ * FRESH_CANDIDATE_* values from `supabase status`, and fails on any skip.
  *
  * Two of the three cases are served by `page.route` rather than by arranging
  * ledger state: ambiguity needs two approvals sharing a canonical identity and
@@ -80,20 +78,51 @@ function candidate(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/**
+ * Serves a lookup with a chosen result but the server's real scope: the client
+ * refuses any answer whose business, venue or actor differs from its session.
+ */
+async function fulfillLookup(route: Route, result: Record<string, unknown>): Promise<void> {
+  const real = await route.fetch();
+  const body = (await real.json()) as { scope?: unknown };
+  if (!body.scope) throw new Error(`Real lookup returned no scope (HTTP ${real.status()}).`);
+  await route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ scope: body.scope, result }),
+  });
+}
+
 async function signIn(page: Page): Promise<void> {
   if (!fixture) throw new Error("Pilot fixture was not created.");
   const actor = fixture.actors.a1;
   await page.goto("/pilot");
-  await page.getByLabel("Work email").fill(actor.email);
+  await page.getByLabel("Email", { exact: true }).fill(actor.email);
   await page.getByLabel("Password", { exact: true }).fill(actor.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Approved catalog" })).toBeVisible();
+  // First sign-in may land on onboarding or the workspace home; both show the
+  // workspace navigation with Receive once the session exists.
+  await expect(page.getByRole("link", { name: "Receive", exact: true })).toBeVisible();
 }
 
 /** Opens the receiving screen with its venue context already resolved. */
 async function openReceiving(page: Page): Promise<void> {
   await page.goto("/pilot/receiving");
   await expect(page.getByLabel("Find an approved product")).toBeVisible();
+}
+
+/**
+ * Fills the accepted count and reference, then the source-row comparison the
+ * screen requires before a receipt: planned equals arrived, nothing excluded.
+ */
+async function reviewDelivery(page: Page, packages: string, reference: string): Promise<void> {
+  await page.getByLabel("Accepted packages").fill(packages);
+  await page.getByLabel("Delivery reference").fill(reference);
+  await page.getByLabel("Planned packages").fill(packages);
+  await page.getByLabel("Arrived packages").fill(packages);
+  await page.getByLabel("Excluded packages").fill("0");
+  await page.getByRole("button", { name: "Confirm delivery comparison" }).click();
+  await expect(page.getByRole("button", { name: "Delivery row reviewed" })).toBeVisible();
 }
 
 async function search(page: Page, text: string): Promise<void> {
@@ -110,14 +139,13 @@ test.describe("pilot receiving journey", () => {
 
   test.beforeAll(async () => {
     if (!RUN_LIVE) return;
-    // The fixture provisions the fresh 58421/58422 profile, but the Playwright
-    // config still pins the app under test to the retained candidate. Refuse to
-    // run against a split target until the app is wired to the fresh profile.
+    // The fixture and the app under test must share one stack: refuse a split
+    // target (the app pinned elsewhere than the bootstrapped 58321 API).
     const appApi = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-    if (!/^https?:\/\/(127\.0\.0\.1|localhost):58421(\/|$)/.test(appApi)) {
+    if (!/^https?:\/\/(127\.0\.0\.1|localhost):58321(\/|$)/.test(appApi)) {
       throw new Error(
-        "RUN_PILOT_FRESH_LIVE_TESTS=1 requires the app under test to point at the fresh profile " +
-          "(NEXT_PUBLIC_SUPABASE_URL on 58421); refusing to drive the retained candidate.",
+        "RUN_PILOT_FRESH_LIVE_TESTS=1 requires the app under test to point at the bootstrapped stack " +
+          "(NEXT_PUBLIC_SUPABASE_URL on 58321); refusing a split target.",
       );
     }
     fixture = await createPilotFreshFixture();
@@ -150,8 +178,7 @@ test.describe("pilot receiving journey", () => {
     await search(page, "Foucault Clos Rougeard 2019 750ml");
 
     await expect(page.getByRole("heading", { name: "Review and confirm" })).toBeVisible();
-    await page.getByLabel("Packages received").fill("6");
-    await page.getByLabel("Delivery reference").fill("INV-42");
+    await reviewDelivery(page, "6", "INV-42");
     await page.locator("[data-pilot-receiving-confirm]").click();
 
     const recorded = page.locator("[data-pilot-receiving-recorded]");
@@ -166,21 +193,13 @@ test.describe("pilot receiving journey", () => {
 
   test("an ambiguous identity offers no way to confirm", async ({ page }) => {
     await signIn(page);
-    await page.route("**/api/pilot/receiving/lookup**", (route) => route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        scope: { businessId: "b", businessName: "B", venueId: "v", venueName: "V", role: "staff" },
-        query: "foucault",
-        result: {
-          kind: "ambiguous",
-          confirmable: false,
-          reason: "no_exact_identity",
-          candidates: [candidate(), candidate({
-            approvalId: "30000000-0000-0000-0000-000000000002", volumeMl: 1500,
-          })],
-        },
-      }),
+    await page.route("**/api/pilot/receiving/lookup**", (route) => fulfillLookup(route, {
+      kind: "ambiguous",
+      confirmable: false,
+      reason: "no_exact_identity",
+      candidates: [candidate(), candidate({
+        approvalId: "30000000-0000-0000-0000-000000000002", volumeMl: 1500,
+      })],
     }));
 
     await openReceiving(page);
@@ -195,14 +214,8 @@ test.describe("pilot receiving journey", () => {
 
   test("a replayed key with different details is shown as a conflict", async ({ page }) => {
     await signIn(page);
-    await page.route("**/api/pilot/receiving/lookup**", (route) => route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        scope: { businessId: "b", businessName: "B", venueId: "v", venueName: "V", role: "staff" },
-        query: "foucault",
-        result: { kind: "exact", confirmable: true, candidate: candidate() },
-      }),
+    await page.route("**/api/pilot/receiving/lookup**", (route) => fulfillLookup(route, {
+      kind: "exact", confirmable: true, candidate: candidate(),
     }));
     await page.route("**/api/pilot/receiving?**", (route) => route.fulfill({
       status: 409,
@@ -215,8 +228,7 @@ test.describe("pilot receiving journey", () => {
 
     await openReceiving(page);
     await search(page, "foucault clos rougeard 2019 750 ml");
-    await page.getByLabel("Packages received").fill("6");
-    await page.getByLabel("Delivery reference").fill("INV-42");
+    await reviewDelivery(page, "6", "INV-42");
     await page.locator("[data-pilot-receiving-confirm]").click();
 
     await expect(page.locator("[data-pilot-receiving-notice]"))

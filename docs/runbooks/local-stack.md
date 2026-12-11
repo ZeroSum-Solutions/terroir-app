@@ -37,7 +37,7 @@ Recheck availability before any admitted process binds them.
 | Service | Candidate target |
 |---|---|
 | Project/container suffix | `terroir-rebuild-local` |
-| Application | `http://127.0.0.1:3100` |
+| Application | `http://127.0.0.1:3140` |
 | API | `http://127.0.0.1:58321` |
 | Postgres | Port `58322` |
 | Shadow database | Port `58320` |
@@ -104,9 +104,19 @@ restore its old all-in-one behavior or follow the inherited teardown/reset recip
 [Node launcher](../../scripts/local/dev-local.mjs) are prepared for a later admitted
 start. They require clean execution, verify API/SQL values returned by local status,
 check the database container's project label and loopback-only SQL bindings, and reserve app
-port 3100 without accepting port overrides. Their startup tests use mocked CLIs;
+port 3140 without accepting port overrides. Their startup tests use mocked CLIs;
 no actual Next.js, Docker or Supabase launch is proved. Their existence does not
 admit application startup or browser E2E.
+
+**Phase 0 commands** (`pnpm db:bootstrap [--recreate]`, `pnpm db:types [--check]`,
+`pnpm verify:phase <paths> [--project=<name>]`) share one host-wide lock,
+`~/.cache/terroir-rebuild/db.lock`. A busy lock is never taken over: the refusal
+names its owner and the one `rm -rf` command that clears it. A plain
+`db:bootstrap` only builds from empty (no `schema_migrations`, nothing in `public`,
+no `auth.users` rows, no `storage.objects`); `--recreate` first stops this
+project's stack and removes its volumes. After a `pilot_commit_receipt` run the
+ledger keeps immutable rows, so run `supabase/tests/*.sql` right after a bootstrap.
+Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
 
 All catalog, prodshape and demo seeders remain unadmitted. Repairs to the direct
 SQL guards in [seed-lwin-catalog.sh](../../scripts/local/seed-lwin-catalog.sh),
@@ -194,7 +204,7 @@ At shutdown, the run verified the exact eight candidate container IDs and twelve
 legacy IDs before stopping seven non-database candidate services and then the
 candidate database. All candidate containers, volumes, and the loopback network
 were retained. The twelve legacy containers remained running with the same IDs and
-`StartedAt` values, and port 3100 was free. No restart or restore was run or claimed.
+`StartedAt` values, and port 3140 was free. No restart or restore was run or claimed.
 Recovery, hosted pilot, broad test integration, full-gate, merge, deployment, and
 production acceptance remain pending.
 

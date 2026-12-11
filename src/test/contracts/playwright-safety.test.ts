@@ -16,8 +16,8 @@ describe("Playwright safety contract", () => {
     vi.stubEnv("AUTH_E2E_ENABLED", "0");
     vi.stubEnv("PLAYWRIGHT_BASE_URL", undefined);
     const { default: config } = await import("../../../playwright.config");
-    expect(config.use?.baseURL).toBe("http://127.0.0.1:3100");
-    for (const url of ["http://127.0.0.1:3000", "https://foreign.example", "http://user:secret@127.0.0.1:3100"]) {
+    expect(config.use?.baseURL).toBe("http://127.0.0.1:3140");
+    for (const url of ["http://127.0.0.1:3000", "https://foreign.example", "http://user:secret@127.0.0.1:3140"]) {
       vi.resetModules();
       vi.stubEnv("PLAYWRIGHT_BASE_URL", url);
       await expect(import("../../../playwright.config")).rejects.toThrow(/Candidate Playwright/);
@@ -49,9 +49,9 @@ describe("Playwright safety contract", () => {
 
   test("even an exact candidate override starts its own guarded server", async () => {
     vi.stubEnv("AUTH_E2E_ENABLED", "0");
-    vi.stubEnv("PLAYWRIGHT_BASE_URL", "http://127.0.0.1:3100");
+    vi.stubEnv("PLAYWRIGHT_BASE_URL", "http://127.0.0.1:3140");
     const { default: config } = await import("../../../playwright.config");
-    expect(config.webServer).toMatchObject({ port: 3100, reuseExistingServer: false, command: "scripts/local/dev-local.sh" });
+    expect(config.webServer).toMatchObject({ port: 3140, reuseExistingServer: false, command: "scripts/local/dev-local.sh" });
   });
 
   test("starts its own guarded local server", () => {

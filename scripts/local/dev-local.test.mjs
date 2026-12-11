@@ -35,7 +35,7 @@ test("guarded launch strips provider credentials and pins app/API origin", () =>
     const proof = JSON.parse(readFileSync(f.marker, "utf8"));
     assert.equal(proof.app, CANDIDATE.app);
     assert.equal(proof.db, CANDIDATE.api);
-    assert.deepEqual(proof.args, ["exec", "next", "dev", "--hostname", "127.0.0.1", "--port", "3100"]);
+    assert.deepEqual(proof.args, ["exec", "next", "dev", "--hostname", "127.0.0.1", "--port", "3140"]);
     for (const key of ["OPENROUTER_API_KEY", "SENTRY_AUTH_TOKEN", "HTTP_PROXY"]) assert.ok(!proof.keys.includes(key));
   } finally { f.cleanup(); }
 });
@@ -89,7 +89,7 @@ test("failed or malformed status output cannot print credentials", () => {
 });
 test("occupied candidate app port refuses to launch or choose another port", async () => {
   const server = createServer();
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(3100, "127.0.0.1", resolve); });
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(3140, "127.0.0.1", resolve); });
   const f = fixture();
   try {
     const code = await new Promise((resolve, reject) => {

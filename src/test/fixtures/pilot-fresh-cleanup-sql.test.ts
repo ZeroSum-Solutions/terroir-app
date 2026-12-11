@@ -101,20 +101,23 @@ describe("buildCleanupSql deletes", () => {
     expect(order.every((index) => index >= 0)).toBe(true);
   });
 
-  it("counts the catalog tables in the post-cleanup namespace check", () => {
-    const sql = buildCleanupSql(ids());
-    for (const table of [
-      "public.pilot_producers",
-      "public.pilot_wines",
-      "public.pilot_releases",
-      "public.pilot_packages",
-      "public.pilot_catalog_approvals",
-    ]) {
-      expect(sql).toContain(`SELECT count(*) FROM ${table} WHERE id::text LIKE 'f153a000-%'`);
+  it("verifies only this run's own ids, so rows an earlier committed run retained cannot fail a later run", () => {
+    const run = ids();
+    const sql = buildCleanupSql(run);
+    const verify = sql.slice(sql.indexOf("DO $cleanup_verify$"));
+    // The namespace-wide count was the failure: a committed receipt leaves immutable
+    // f153a000 rows behind, and every later non-committing cleanup then raised
+    // FRESH_CLEANUP_INCOMPLETE on the shared stack.
+    expect(verify).not.toContain("LIKE 'f153a000-%'");
+    expect(verify).toContain(`public.pilot_catalog_approvals WHERE id = '${run.catalog.approvalId}'`);
+    expect(verify).toContain(`public.pilot_approval_costs WHERE approval_id = '${run.catalog.approvalId}'`);
+    for (const table of ["pilot_producers", "pilot_wines", "pilot_releases", "pilot_packages"]) {
+      expect(verify).toContain(`public.${table} WHERE id = '`);
     }
-    expect(sql).toContain(
-      "SELECT count(*) FROM public.pilot_approval_costs WHERE approval_id::text LIKE 'f153a000-%'",
-    );
+    for (const id of [...Object.values(run.actorRowIds), run.venues.a1, run.businesses.a, run.groupId]) {
+      expect(verify).toContain(`'${id}'`);
+    }
+    expect(verify).toContain("public.scope_grants WHERE actor_id IN (");
   });
 });
 

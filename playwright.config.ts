@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 
 const CANDIDATE = {
   api: "http://127.0.0.1:58321",
-  app: "http://127.0.0.1:3100",
+  app: "http://127.0.0.1:3140",
   mailbox: "http://127.0.0.1:58324",
 } as const;
 
@@ -41,7 +41,7 @@ const baseURL = realAuthE2e
   : (externalBaseURL ?? CANDIDATE.app);
 
 if (baseURL !== CANDIDATE.app) {
-  throw new Error("Candidate Playwright requires http://127.0.0.1:3100; hosted and legacy targets are disabled.");
+  throw new Error("Candidate Playwright requires http://127.0.0.1:3140; hosted and legacy targets are disabled.");
 }
 for (const key of ["E2E_MAILBOX_URL", "AUTH_E2E_MAILBOX_URL"]) {
   if (process.env[key] && process.env[key] !== CANDIDATE.mailbox) {
@@ -74,7 +74,7 @@ export default defineConfig({
   },
   webServer: {
         command: "scripts/local/dev-local.sh",
-        port: 3100,
+        port: 3140,
         reuseExistingServer: false,
   },
 });
