@@ -1,0 +1,23 @@
+import type { ReceivingDb } from "./receiving-catalog";
+import { matchesPhysicalReceipt, physicalRequestSchema, type PhysicalRequest } from "@/domains/custody/physical-request";
+
+export const PHYSICAL_ERRORS = ["PHYSICAL_COMMAND_INVALID", "PHYSICAL_PERMISSION_DENIED", "PHYSICAL_OPERATION_CONFLICT",
+  "PHYSICAL_STALE_STATE", "PHYSICAL_INSUFFICIENT_VOLUME", "PHYSICAL_EXPLICIT_WASTE_REQUIRED", "PHYSICAL_REVERSAL_INVALID", "PHYSICAL_COUNT_STALE_CUTOFF","PHYSICAL_IDENTITY_MISMATCH"] as const;
+export class PhysicalLedgerError extends Error {}
+const RPCS: Record<PhysicalRequest["action"], string> = {
+  service: "pilot_commit_physical_service", materialize: "pilot_materialize_bottles",
+  begin_count: "pilot_begin_count", count: "pilot_commit_count",
+};
+export async function commitPhysicalRequest(client: ReceivingDb, value: unknown): Promise<unknown> {
+  const request = physicalRequestSchema.parse(value);
+  const { data, error } = await client.rpc(RPCS[request.action], {
+    p_tenant_id: request.scope.tenantId, p_venue_id: request.scope.venueId,
+    p_operation_key: request.operationKey, p_command: request.command,
+  });
+  if (error) {
+    const code = PHYSICAL_ERRORS.find((known) => known==="PHYSICAL_IDENTITY_MISMATCH"?error.code==="22023"&&error.message===known:error.message?.includes(known));
+    throw new PhysicalLedgerError(code ?? "PHYSICAL_UNAVAILABLE");
+  }
+  if (!matchesPhysicalReceipt(request, data)) throw new PhysicalLedgerError("PHYSICAL_RECEIPT_MISMATCH");
+  return data;
+}

@@ -1,0 +1,47 @@
+import { test, expect } from "@playwright/test";
+import { MATRIX, TAGS } from "./contract";
+import { runCase, keyActivate, keyFill, keyCheck, island } from "./harness";
+import { appended, oneOperation, totalPackages } from "./ledger";
+for (const matrix of MATRIX) test(`C3 historical same bottle audited undo @${matrix} ${TAGS}`, async ({ page }, info) => {
+  await runCase(page, info, "C3", matrix, async c => {
+    const input = c.input("C3"), before = c.bound.before;
+    const original = before.events.find(e => e.id === input.undoEventId);
+    const bottle = before.bottles.find(b => b.id === input.bottleId);
+    expect(!!original && !!bottle && original.bottleId === bottle.id && ["pour", "waste"].includes(original.kind)).toBe(true);
+    expect(before.events.filter(e => e.bottleId === input.bottleId).length, "Actual fixture crosses the first history page").toBeGreaterThan(20);
+    await keyFill(page.getByLabel("Search wines, locations or physical bottle IDs"), input.bottleId);
+    await keyActivate(page.getByRole("button", { name: `Physical bottle ${input.bottleId.slice(-6)}`, exact: true }));
+    await island(page, "Bottle history");
+    const history = page.getByRole("region", { name: "Exact bottle event history" });
+    const eventsList = history.getByRole("list", { name: "Immutable bottle events" });
+    await expect(eventsList).toBeVisible();
+    await expect(eventsList.locator(":scope > li")).toHaveCount(20);
+    await expect(history.getByRole("button", { name: new RegExp(`^Review undo of .*${input.undoEventId.slice(-6)}$`) }), "Required historical target must be beyond the first page").toHaveCount(0);
+    while (await history.getByRole("button", { name: /^Show earlier events/ }).count()) await keyActivate(history.getByRole("button", { name: /^Show earlier events/ }));
+    await expect(history.getByRole("list", { name: "Immutable bottle events" }).locator(":scope > li")).toHaveCount(before.events.filter(e => e.bottleId === input.bottleId).length);
+    const undo = history.getByRole("button", { name: new RegExp(`^Review undo of .*${input.undoEventId.slice(-6)}$`) });
+    await keyActivate(undo); await keyCheck(history.getByLabel("I confirm this same physical bottle is present.", { exact: true }));
+    const key = await c.lostAck("/api/pilot/service", () => keyActivate(history.getByRole("button", { name: "Retain and record historical undo" })), async () => {
+      await expect(page.getByText("Exact attempt retained", { exact: true })).toBeVisible();
+      await c.reload(); await keyActivate(page.getByRole("button", { name: "Check receipt / retry exact attempt", exact: true }));
+      await expect(page.getByText("Matching receipt retained", { exact: true })).toBeVisible();
+    });
+    const after = await c.read(); oneOperation(before, after, key);
+    const events = appended(before.events, after.events); expect(events.length).toBe(1);
+    expect(events[0].reversesId === input.undoEventId && events[0].bottleId === input.bottleId).toBe(true);
+    const restored = Number(original!.before.remainingMl) - Number(original!.after.remainingMl);
+    expect(after.bottles.find(b => b.id === input.bottleId)!.ml).toBe(bottle!.ml + restored);
+    expect(totalPackages(after)).toBe(totalPackages(before));
+    await keyFill(page.getByLabel("Search wines, locations or physical bottle IDs"), input.bottleId);
+    await keyActivate(page.getByRole("button", { name: `Physical bottle ${input.bottleId.slice(-6)}`, exact: true }));
+    await island(page, "Bottle history");
+    await expect(eventsList).toBeVisible();
+    await expect(eventsList.locator(":scope > li")).toHaveCount(20);
+    while (await history.getByRole("button", { name: /^Show earlier events/ }).count()) await keyActivate(history.getByRole("button", { name: /^Show earlier events/ }));
+    await expect(eventsList.locator(":scope > li")).toHaveCount(before.events.filter(e => e.bottleId === input.bottleId).length + 1);
+    const exactOriginal = eventsList.locator(":scope > li").filter({ has: page.getByText(new RegExp(`^Event ${input.undoEventId}`)) });
+    await expect(exactOriginal).toHaveCount(1);
+    await keyActivate(exactOriginal.locator("summary"));
+    await expect(exactOriginal.getByText(`Reversed by event ${events[0].id}. Original history remains unchanged.`, { exact: true })).toBeVisible();
+  });
+});

@@ -1,0 +1,28 @@
+{
+  "source": "Devin supplied Terroir 2 - v3 2026-10-11/app",
+  "scope": "licensed fonts and original identity/icons; no photography or prototype code",
+  "sha256": {
+    "NOTICE.md": "1e337eb0dd62fd93d1fcdbac3f880a860c1ea80e797ac2b54df39e3290ace935",
+    "fonts/geist-OFL.txt": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f",
+    "fonts/geist-mono-normal-latin-ext.woff2": "745994b5cd950ec201b66526375f057d540847cccfc70f4f24f5f571d26d3923",
+    "fonts/geist-mono-normal-latin.woff2": "5f3d6ad60f29d6cb708414ec6887163d63bf197377ef5417d2483ff31ace6c3b",
+    "fonts/geist-normal-latin-ext.woff2": "58a6b173d5ca1dec92166ea3c6cb1a84a4144556d10928ac14e8e6b40e4787bd",
+    "fonts/geist-normal-latin.woff2": "9b6f5ff45b278c744b5f379a2c4ecbaf858a842b8eaf82ac8d21b699ca16c608",
+    "fonts/geistmono-OFL.txt": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f",
+    "fonts/newsreader-OFL.txt": "fdfad38143ec470553cae82a1e45320bdd1b9ec70415d37bd0171051d8a4ded8",
+    "fonts/newsreader-italic-latin-ext.woff2": "750e9629f56ae71980f1dde315f5bdb6c81b49b13a8fec3246a4392853aa7ccd",
+    "fonts/newsreader-italic-latin.woff2": "a99fb127682b9af538780d21420037452197b0d37dfd273eb108f8a3665d5501",
+    "fonts/newsreader-normal-latin-ext.woff2": "cbca001188852d514d8654be7ddc97868f039bdf986b926ec5c985c117853cfd",
+    "fonts/newsreader-normal-latin.woff2": "01817351be3edfc1714fe6d60ddea6a22a169a5ebd033b50c7f9495e5d9c386a",
+    "identity/app-icon.svg": "73176c928d634992c085501d7cf7345f5dba05de4ed101a1bb326d1a12988653",
+    "identity/favicon.svg": "6548159094abd503fd25b7564a73cc4707694f57abb74a11ffbcf2fe5ff33784",
+    "identity/icons-LICENSE.txt": "2e27f5dd2b1086fa9b43d91cd872299f37be32a29e2ab8ea98e9a8d6b0ff4133",
+    "identity/icons.svg": "4511f58f8baef31d567b95d96a816e50698279c1f9edafe08e334e3ad6e2aff0",
+    "identity/lockup.svg": "7ca44e158764a4cdff12d623471f948c8e0fbd5661ecac5918a738b9513f0695",
+    "identity/mark-mono.svg": "378a5f7e7685f43067d489b6f9690091e8ac8960424e2151c121c0c70baf1bd0",
+    "identity/mark-reversed.svg": "73176c928d634992c085501d7cf7345f5dba05de4ed101a1bb326d1a12988653",
+    "identity/mark.svg": "34060cef0b4852404ffb969938686d39d8fb542be751b47c95d993d6e44cab97",
+    "identity/wordmark.svg": "83c67a3db6fe3777bfe015b9a06700dc0d4a2f116169fb0496bdc897cdb05a7c"
+  },
+  "original_notice_sha256": "cbfea2004ef5e4d127567d3261d5679aa4f540940640f6460a864d244e83a216"
+}

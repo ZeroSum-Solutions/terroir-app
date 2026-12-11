@@ -1,0 +1,126 @@
+// @vitest-environment node
+//
+// Live Auth/PostgREST containment tests for the fresh candidate profile
+// (terroir-rebuild-fresh-20260908-a2, 58421/58422), gated behind
+// RUN_PILOT_FRESH_LIVE_TESTS=1 exactly like pilot-live.test.ts is gated
+// behind RUN_PILOT_LIVE_TESTS=1. Everything below is skipped unless that
+// flag is set — running it requires a healthy fresh-profile stack and the
+// env vars documented at the top of ./pilot-fresh.ts. See that file's header
+// for the full authority/provisioning-path rationale.
+//
+// Each run derives a fresh runId (Date.now + random bytes, see
+// createPilotFreshFixture) so concurrent/repeated runs never collide on
+// identity, and afterAll below deletes every row and Auth user the run
+// created — the suite is idempotent and self-cleaning rather than
+// accumulating fresh-profile state across runs.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+
+import {
+  createPilotFreshFixture,
+  type PilotFreshActorName,
+  type PilotFreshFixture,
+} from "./pilot-fresh";
+
+let fixture: PilotFreshFixture;
+const runPilotFreshLiveTests = process.env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
+
+async function rows<T>(
+  promise: PromiseLike<{ data: T[] | null; error: { code?: string } | null }>,
+): Promise<T[]> {
+  const { data, error } = await promise;
+  expect(error).toBeNull();
+  return data ?? [];
+}
+
+async function jwt(actor: PilotFreshActorName): Promise<SupabaseClient> {
+  const signedIn = await fixture.createJwtClient(actor);
+  expect(signedIn.accessToken.split(".").length).toBe(3);
+  return signedIn.client;
+}
+
+describe.skipIf(!runPilotFreshLiveTests).sequential(
+  "fresh-profile real Auth JWT and PostgREST containment",
+  () => {
+    beforeAll(async () => {
+      fixture = await createPilotFreshFixture();
+    }, 30_000);
+
+    afterAll(async () => {
+      // This suite never commits stock, so cleanup must remove everything and
+      // verify the namespace is empty; a `retained` answer here is a defect.
+      if (fixture) expect((await fixture.cleanup()).kind).toBe("removed");
+    }, 30_000);
+
+    test("signed-out requests cannot read the canonical scope tables", async () => {
+      const publishable = fixture.createAnonymousClient();
+      const actorsRes = await publishable.from("actors").select("*");
+      const grantsRes = await publishable.from("scope_grants").select("*");
+      const venuesRes = await publishable.from("venues").select("*");
+      expect(actorsRes.error?.code).toBe("42501");
+      expect(grantsRes.error?.code).toBe("42501");
+      expect(venuesRes.error?.code).toBe("42501");
+    });
+
+    test("an exact-venue grant reads only its own scope", async () => {
+      const a1 = await jwt("a1");
+      const a1Venues = await rows(a1.from("venues").select("*"));
+      expect(a1Venues).toHaveLength(1);
+      expect(a1Venues[0].id).toBe(fixture.ids.venues.a1);
+
+      const a1Businesses = await rows(a1.from("businesses").select("*"));
+      expect(a1Businesses).toHaveLength(1);
+      expect(a1Businesses[0].id).toBe(fixture.ids.businesses.a);
+
+      // Direct table writes remain denied even for a valid JWT: 0152 grants
+      // this role SELECT only.
+      const write = await a1.from("venues").insert({
+        business_id: fixture.ids.businesses.a,
+        name: `Forbidden JWT write ${fixture.runId}`,
+      });
+      expect(write.error?.code).toBe("42501");
+    });
+
+    test("cost visibility is fixed to view_cost, not just can_view_catalog", async () => {
+      const a1 = await jwt("a1");
+      const a1Grants = await rows(a1.from("scope_grants").select("view_cost"));
+      expect(a1Grants.every((row) => row.view_cost === false)).toBe(true);
+
+      const a1Cost = await jwt("a1Cost");
+      const a1CostGrants = await rows(a1Cost.from("scope_grants").select("view_cost"));
+      expect(a1CostGrants.some((row) => row.view_cost === true)).toBe(true);
+    });
+
+    test("A2 and B1 cannot see A1's venue, and vice versa", async () => {
+      const a2 = await jwt("a2");
+      const a2Venues = await rows(a2.from("venues").select("id"));
+      expect(a2Venues.map((row) => row.id)).toEqual([fixture.ids.venues.a2]);
+
+      const b1 = await jwt("b1");
+      const b1Venues = await rows(b1.from("venues").select("id"));
+      expect(b1Venues.map((row) => row.id)).toEqual([fixture.ids.venues.b1]);
+
+      const b1Businesses = await rows(b1.from("businesses").select("id"));
+      expect(b1Businesses.map((row) => row.id)).toEqual([fixture.ids.businesses.b]);
+    });
+
+    test("an actor with no scope grant sees no tenant, business or venue", async () => {
+      const noGrant = await jwt("noGrant");
+      expect(await rows(noGrant.from("venues").select("*"))).toEqual([]);
+      expect(await rows(noGrant.from("businesses").select("*"))).toEqual([]);
+      expect(await rows(noGrant.from("tenants").select("*"))).toEqual([]);
+      expect(await rows(noGrant.from("scope_grants").select("*"))).toEqual([]);
+    });
+
+    test("revocation takes effect for an already-issued JWT", async () => {
+      const revoked = await jwt("revoked");
+      expect(await rows(revoked.from("venues").select("*"))).toHaveLength(1);
+      await fixture.revoke("revoked");
+      expect(await rows(revoked.from("venues").select("*"))).toEqual([]);
+      const grants = await rows(
+        revoked.from("scope_grants").select("revoked_at"),
+      );
+      expect(grants.every((row) => row.revoked_at !== null)).toBe(true);
+    });
+  },
+);

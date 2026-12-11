@@ -1,0 +1,11 @@
+import { id,scope,bottle } from "@/domains/custody/fixtures.test-helper";
+import type { PosRequest,PosWorkspace } from "./contract";
+export { id,scope };
+export const actorUserId=id(90);
+export const observe:PosRequest={actorUserId,scope,operationKey:id(70),command:{version:1,kind:"observe",sourceSystem:"manual_pos",sourceEventId:"Register-sale-42",sourceRevision:"1",packageId:id(16),quantityMl:150,financialStatus:"sale",occurredAt:"2026-10-10T12:00:00Z",sourceRef:"Reviewed register record",provenance:"manual"}};
+export const observation={id:id(71),packageId:id(16),sourceSystem:"manual_pos" as const,sourceEventId:"Register-sale-42",sourceRevision:"1",quantityMl:150,financialStatus:"sale" as const,occurredAt:"2026-10-10T12:00:00Z",recordedAt:"2026-10-11T12:00:00Z",sourceRef:"Reviewed register record",provenance:"manual" as const};
+export const event={id:id(72),packageId:id(16),bottleId:bottle.bottleId,quantityMl:150,occurredAt:"2026-10-10T12:00:00Z",undone:false};
+export const link:PosRequest={actorUserId,scope,operationKey:id(73),command:{version:1,kind:"link",observationId:observation.id,physicalEventId:event.id}};
+export const receipt={version:1 as const,kind:"pos_corroboration" as const,action:"observe" as const,operationKey:observe.operationKey,tenantId:scope.tenantId,venueId:scope.venueId,actorId:scope.actorId,stockEffect:"none" as const,replayed:false,observationId:observation.id};
+export const linkReceipt={...receipt,action:"link" as const,operationKey:link.operationKey,physicalEventId:event.id,linkId:id(74)};
+export const workspace:PosWorkspace={actorUserId,scope,permission:true,packages:[{packageId:id(16),label:"Producer · Wine · 2021 · 750 ml",volumeMl:750}],observations:[observation],events:[event],links:[]};

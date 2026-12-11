@@ -1,0 +1,1781 @@
+{
+  "schemaVersion": 1,
+  "generatorVersion": 1,
+  "sourceRoot": "src/app/api",
+  "routeFileCount": 125,
+  "discoveredOperationCount": 150,
+  "discoveredOperations": [
+    {
+      "operationId": "api:GET:/api/assistant",
+      "method": "GET",
+      "path": "/api/assistant",
+      "source": {
+        "file": "src/app/api/assistant/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/bins",
+      "method": "GET",
+      "path": "/api/bins",
+      "source": {
+        "file": "src/app/api/bins/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/bins",
+      "method": "POST",
+      "path": "/api/bins",
+      "source": {
+        "file": "src/app/api/bins/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/bins/{param}",
+      "method": "PATCH",
+      "path": "/api/bins/[id]",
+      "source": {
+        "file": "src/app/api/bins/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/bins/suggest",
+      "method": "GET",
+      "path": "/api/bins/suggest",
+      "source": {
+        "file": "src/app/api/bins/suggest/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/brand-kit",
+      "method": "POST",
+      "path": "/api/brand-kit",
+      "source": {
+        "file": "src/app/api/brand-kit/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/brand-kit/propose",
+      "method": "POST",
+      "path": "/api/brand-kit/propose",
+      "source": {
+        "file": "src/app/api/brand-kit/propose/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/cellar",
+      "method": "POST",
+      "path": "/api/cellar",
+      "source": {
+        "file": "src/app/api/cellar/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/cellar-health/recompute",
+      "method": "POST",
+      "path": "/api/cellar-health/recompute",
+      "source": {
+        "file": "src/app/api/cellar-health/recompute/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/cellar/{param}",
+      "method": "PATCH",
+      "path": "/api/cellar/[id]",
+      "source": {
+        "file": "src/app/api/cellar/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/cellar/{param}",
+      "method": "DELETE",
+      "path": "/api/cellar/[id]",
+      "source": {
+        "file": "src/app/api/cellar/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/cellar/{param}/section",
+      "method": "PATCH",
+      "path": "/api/cellar/[id]/section",
+      "source": {
+        "file": "src/app/api/cellar/[id]/section/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/cellar/batch-section",
+      "method": "POST",
+      "path": "/api/cellar/batch-section",
+      "source": {
+        "file": "src/app/api/cellar/batch-section/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/cellar/config",
+      "method": "GET",
+      "path": "/api/cellar/config",
+      "source": {
+        "file": "src/app/api/cellar/config/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/cellar/config",
+      "method": "POST",
+      "path": "/api/cellar/config",
+      "source": {
+        "file": "src/app/api/cellar/config/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/cellar/config",
+      "method": "PATCH",
+      "path": "/api/cellar/config",
+      "source": {
+        "file": "src/app/api/cellar/config/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/cellar/grid",
+      "method": "GET",
+      "path": "/api/cellar/grid",
+      "source": {
+        "file": "src/app/api/cellar/grid/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/cellar/voice-resolve",
+      "method": "GET",
+      "path": "/api/cellar/voice-resolve",
+      "source": {
+        "file": "src/app/api/cellar/voice-resolve/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/cellar/voice-resolve",
+      "method": "POST",
+      "path": "/api/cellar/voice-resolve",
+      "source": {
+        "file": "src/app/api/cellar/voice-resolve/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/dev-login",
+      "method": "GET",
+      "path": "/api/dev-login",
+      "source": {
+        "file": "src/app/api/dev-login/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/export/toast-csv",
+      "method": "GET",
+      "path": "/api/export/toast-csv",
+      "source": {
+        "file": "src/app/api/export/toast-csv/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/health",
+      "method": "GET",
+      "path": "/api/health",
+      "source": {
+        "file": "src/app/api/health/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/import/batches",
+      "method": "GET",
+      "path": "/api/import/batches",
+      "source": {
+        "file": "src/app/api/import/batches/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/import/batches",
+      "method": "POST",
+      "path": "/api/import/batches",
+      "source": {
+        "file": "src/app/api/import/batches/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/import/batches/{param}",
+      "method": "GET",
+      "path": "/api/import/batches/[id]",
+      "source": {
+        "file": "src/app/api/import/batches/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/import/batches/{param}/apply",
+      "method": "POST",
+      "path": "/api/import/batches/[id]/apply",
+      "source": {
+        "file": "src/app/api/import/batches/[id]/apply/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/import/batches/{param}/resolve-all",
+      "method": "POST",
+      "path": "/api/import/batches/[id]/resolve-all",
+      "source": {
+        "file": "src/app/api/import/batches/[id]/resolve-all/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/import/batches/{param}/revert",
+      "method": "POST",
+      "path": "/api/import/batches/[id]/revert",
+      "source": {
+        "file": "src/app/api/import/batches/[id]/revert/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/import/batches/{param}/rows/{param}",
+      "method": "PATCH",
+      "path": "/api/import/batches/[id]/rows/[rowId]",
+      "source": {
+        "file": "src/app/api/import/batches/[id]/rows/[rowId]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/import/convert",
+      "method": "POST",
+      "path": "/api/import/convert",
+      "source": {
+        "file": "src/app/api/import/convert/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/import/preview",
+      "method": "POST",
+      "path": "/api/import/preview",
+      "source": {
+        "file": "src/app/api/import/preview/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/import/sessions",
+      "method": "POST",
+      "path": "/api/import/sessions",
+      "source": {
+        "file": "src/app/api/import/sessions/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/import/sessions/{param}",
+      "method": "GET",
+      "path": "/api/import/sessions/[id]",
+      "source": {
+        "file": "src/app/api/import/sessions/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/import/sessions/{param}/revert",
+      "method": "POST",
+      "path": "/api/import/sessions/[id]/revert",
+      "source": {
+        "file": "src/app/api/import/sessions/[id]/revert/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/insights",
+      "method": "GET",
+      "path": "/api/insights",
+      "source": {
+        "file": "src/app/api/insights/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/insights/csv",
+      "method": "GET",
+      "path": "/api/insights/csv",
+      "source": {
+        "file": "src/app/api/insights/csv/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/insights/drink-window-alerts",
+      "method": "GET",
+      "path": "/api/insights/drink-window-alerts",
+      "source": {
+        "file": "src/app/api/insights/drink-window-alerts/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/insights/pour",
+      "method": "GET",
+      "path": "/api/insights/pour",
+      "source": {
+        "file": "src/app/api/insights/pour/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/insights/pricing-review",
+      "method": "GET",
+      "path": "/api/insights/pricing-review",
+      "source": {
+        "file": "src/app/api/insights/pricing-review/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/insights/snoozed",
+      "method": "GET",
+      "path": "/api/insights/snoozed",
+      "source": {
+        "file": "src/app/api/insights/snoozed/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/inventory/save-bottle-scan",
+      "method": "POST",
+      "path": "/api/inventory/save-bottle-scan",
+      "source": {
+        "file": "src/app/api/inventory/save-bottle-scan/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/inventory/save-scan",
+      "method": "POST",
+      "path": "/api/inventory/save-scan",
+      "source": {
+        "file": "src/app/api/inventory/save-scan/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/member-analytics",
+      "method": "GET",
+      "path": "/api/member-analytics",
+      "source": {
+        "file": "src/app/api/member-analytics/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/open-bottles",
+      "method": "POST",
+      "path": "/api/open-bottles",
+      "source": {
+        "file": "src/app/api/open-bottles/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/open-bottles/{param}/close",
+      "method": "POST",
+      "path": "/api/open-bottles/[id]/close",
+      "source": {
+        "file": "src/app/api/open-bottles/[id]/close/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/open-bottles/close",
+      "method": "POST",
+      "path": "/api/open-bottles/close",
+      "source": {
+        "file": "src/app/api/open-bottles/close/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pdf",
+      "method": "POST",
+      "path": "/api/pdf",
+      "source": {
+        "file": "src/app/api/pdf/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/catalog",
+      "method": "GET",
+      "path": "/api/pilot/catalog",
+      "source": {
+        "file": "src/app/api/pilot/catalog/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:HEAD:/api/pilot/catalog",
+      "method": "HEAD",
+      "path": "/api/pilot/catalog",
+      "source": {
+        "file": "src/app/api/pilot/catalog/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "HEAD",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/collection",
+      "method": "GET",
+      "path": "/api/pilot/collection",
+      "source": {
+        "file": "src/app/api/pilot/collection/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/collection",
+      "method": "POST",
+      "path": "/api/pilot/collection",
+      "source": {
+        "file": "src/app/api/pilot/collection/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/collection/export",
+      "method": "GET",
+      "path": "/api/pilot/collection/export",
+      "source": {
+        "file": "src/app/api/pilot/collection/export/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/collection/photo",
+      "method": "GET",
+      "path": "/api/pilot/collection/photo",
+      "source": {
+        "file": "src/app/api/pilot/collection/photo/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/collection/photo",
+      "method": "POST",
+      "path": "/api/pilot/collection/photo",
+      "source": {
+        "file": "src/app/api/pilot/collection/photo/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/count",
+      "method": "POST",
+      "path": "/api/pilot/count",
+      "source": {
+        "file": "src/app/api/pilot/count/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/discovery",
+      "method": "GET",
+      "path": "/api/pilot/discovery",
+      "source": {
+        "file": "src/app/api/pilot/discovery/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/discovery/advice",
+      "method": "POST",
+      "path": "/api/pilot/discovery/advice",
+      "source": {
+        "file": "src/app/api/pilot/discovery/advice/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/discovery/facts",
+      "method": "POST",
+      "path": "/api/pilot/discovery/facts",
+      "source": {
+        "file": "src/app/api/pilot/discovery/facts/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/discovery/recheck",
+      "method": "POST",
+      "path": "/api/pilot/discovery/recheck",
+      "source": {
+        "file": "src/app/api/pilot/discovery/recheck/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/physical/history",
+      "method": "GET",
+      "path": "/api/pilot/physical/history",
+      "source": {
+        "file": "src/app/api/pilot/physical/history/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/physical/history/bottles",
+      "method": "GET",
+      "path": "/api/pilot/physical/history/bottles",
+      "source": {
+        "file": "src/app/api/pilot/physical/history/bottles/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/places",
+      "method": "GET",
+      "path": "/api/pilot/places",
+      "source": {
+        "file": "src/app/api/pilot/places/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/places",
+      "method": "POST",
+      "path": "/api/pilot/places",
+      "source": {
+        "file": "src/app/api/pilot/places/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/pos",
+      "method": "GET",
+      "path": "/api/pilot/pos",
+      "source": {
+        "file": "src/app/api/pilot/pos/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/pos",
+      "method": "POST",
+      "path": "/api/pilot/pos",
+      "source": {
+        "file": "src/app/api/pilot/pos/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/pos/import",
+      "method": "GET",
+      "path": "/api/pilot/pos/import",
+      "source": {
+        "file": "src/app/api/pilot/pos/import/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/pos/import",
+      "method": "POST",
+      "path": "/api/pilot/pos/import",
+      "source": {
+        "file": "src/app/api/pilot/pos/import/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/pos/mappings",
+      "method": "GET",
+      "path": "/api/pilot/pos/mappings",
+      "source": {
+        "file": "src/app/api/pilot/pos/mappings/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/pos/mappings",
+      "method": "POST",
+      "path": "/api/pilot/pos/mappings",
+      "source": {
+        "file": "src/app/api/pilot/pos/mappings/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/receiving",
+      "method": "POST",
+      "path": "/api/pilot/receiving",
+      "source": {
+        "file": "src/app/api/pilot/receiving/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/receiving/correction",
+      "method": "POST",
+      "path": "/api/pilot/receiving/correction",
+      "source": {
+        "file": "src/app/api/pilot/receiving/correction/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/receiving/cost-draft",
+      "method": "GET",
+      "path": "/api/pilot/receiving/cost-draft",
+      "source": {
+        "file": "src/app/api/pilot/receiving/cost-draft/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/receiving/cost-draft",
+      "method": "POST",
+      "path": "/api/pilot/receiving/cost-draft",
+      "source": {
+        "file": "src/app/api/pilot/receiving/cost-draft/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/receiving/cost-permission",
+      "method": "GET",
+      "path": "/api/pilot/receiving/cost-permission",
+      "source": {
+        "file": "src/app/api/pilot/receiving/cost-permission/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/receiving/export",
+      "method": "GET",
+      "path": "/api/pilot/receiving/export",
+      "source": {
+        "file": "src/app/api/pilot/receiving/export/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/receiving/history",
+      "method": "GET",
+      "path": "/api/pilot/receiving/history",
+      "source": {
+        "file": "src/app/api/pilot/receiving/history/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/receiving/lookup",
+      "method": "GET",
+      "path": "/api/pilot/receiving/lookup",
+      "source": {
+        "file": "src/app/api/pilot/receiving/lookup/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/service",
+      "method": "POST",
+      "path": "/api/pilot/service",
+      "source": {
+        "file": "src/app/api/pilot/service/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/session",
+      "method": "POST",
+      "path": "/api/pilot/session",
+      "source": {
+        "file": "src/app/api/pilot/session/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/pilot/session",
+      "method": "DELETE",
+      "path": "/api/pilot/session",
+      "source": {
+        "file": "src/app/api/pilot/session/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/stock",
+      "method": "GET",
+      "path": "/api/pilot/stock",
+      "source": {
+        "file": "src/app/api/pilot/stock/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/stock/export",
+      "method": "GET",
+      "path": "/api/pilot/stock/export",
+      "source": {
+        "file": "src/app/api/pilot/stock/export/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/workspaces",
+      "method": "GET",
+      "path": "/api/pilot/workspaces",
+      "source": {
+        "file": "src/app/api/pilot/workspaces/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pour",
+      "method": "POST",
+      "path": "/api/pour",
+      "source": {
+        "file": "src/app/api/pour/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pour/undo",
+      "method": "POST",
+      "path": "/api/pour/undo",
+      "source": {
+        "file": "src/app/api/pour/undo/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pricing-recommendations/recompute",
+      "method": "POST",
+      "path": "/api/pricing-recommendations/recompute",
+      "source": {
+        "file": "src/app/api/pricing-recommendations/recompute/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/reconcile",
+      "method": "POST",
+      "path": "/api/reconcile",
+      "source": {
+        "file": "src/app/api/reconcile/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/reconcile-queue",
+      "method": "GET",
+      "path": "/api/reconcile-queue",
+      "source": {
+        "file": "src/app/api/reconcile-queue/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/reconcile-queue/accept",
+      "method": "POST",
+      "path": "/api/reconcile-queue/accept",
+      "source": {
+        "file": "src/app/api/reconcile-queue/accept/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/reconcile-queue/undo",
+      "method": "POST",
+      "path": "/api/reconcile-queue/undo",
+      "source": {
+        "file": "src/app/api/reconcile-queue/undo/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/restaurant/{param}",
+      "method": "GET",
+      "path": "/api/restaurant/[id]",
+      "source": {
+        "file": "src/app/api/restaurant/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PUT:/api/restaurant/{param}",
+      "method": "PUT",
+      "path": "/api/restaurant/[id]",
+      "source": {
+        "file": "src/app/api/restaurant/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PUT",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/restaurant/{param}",
+      "method": "PATCH",
+      "path": "/api/restaurant/[id]",
+      "source": {
+        "file": "src/app/api/restaurant/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/restaurant/{param}",
+      "method": "DELETE",
+      "path": "/api/restaurant/[id]",
+      "source": {
+        "file": "src/app/api/restaurant/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/scan",
+      "method": "POST",
+      "path": "/api/scan",
+      "source": {
+        "file": "src/app/api/scan/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/scan-bottle",
+      "method": "POST",
+      "path": "/api/scan-bottle",
+      "source": {
+        "file": "src/app/api/scan-bottle/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/scan-bottle/confirm",
+      "method": "POST",
+      "path": "/api/scan-bottle/confirm",
+      "source": {
+        "file": "src/app/api/scan-bottle/confirm/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/scans/{param}",
+      "method": "PATCH",
+      "path": "/api/scans/[id]",
+      "source": {
+        "file": "src/app/api/scans/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/scans/{param}",
+      "method": "DELETE",
+      "path": "/api/scans/[id]",
+      "source": {
+        "file": "src/app/api/scans/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/scans/{param}/commit",
+      "method": "POST",
+      "path": "/api/scans/[id]/commit",
+      "source": {
+        "file": "src/app/api/scans/[id]/commit/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/scans/{param}/image",
+      "method": "GET",
+      "path": "/api/scans/[id]/image",
+      "source": {
+        "file": "src/app/api/scans/[id]/image/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/scans/{param}/re-extract",
+      "method": "POST",
+      "path": "/api/scans/[id]/re-extract",
+      "source": {
+        "file": "src/app/api/scans/[id]/re-extract/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/search",
+      "method": "GET",
+      "path": "/api/search",
+      "source": {
+        "file": "src/app/api/search/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/stock-adjustments",
+      "method": "POST",
+      "path": "/api/stock-adjustments",
+      "source": {
+        "file": "src/app/api/stock-adjustments/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/team/accept-invite",
+      "method": "POST",
+      "path": "/api/team/accept-invite",
+      "source": {
+        "file": "src/app/api/team/accept-invite/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/team/invite",
+      "method": "POST",
+      "path": "/api/team/invite",
+      "source": {
+        "file": "src/app/api/team/invite/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/team/invite/{param}",
+      "method": "DELETE",
+      "path": "/api/team/invite/[id]",
+      "source": {
+        "file": "src/app/api/team/invite/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/team/invite/{param}/resend",
+      "method": "POST",
+      "path": "/api/team/invite/[id]/resend",
+      "source": {
+        "file": "src/app/api/team/invite/[id]/resend/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/team/members",
+      "method": "GET",
+      "path": "/api/team/members",
+      "source": {
+        "file": "src/app/api/team/members/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/team/members/{param}",
+      "method": "PATCH",
+      "path": "/api/team/members/[id]",
+      "source": {
+        "file": "src/app/api/team/members/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/team/members/{param}",
+      "method": "DELETE",
+      "path": "/api/team/members/[id]",
+      "source": {
+        "file": "src/app/api/team/members/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wine-list-items",
+      "method": "POST",
+      "path": "/api/wine-list-items",
+      "source": {
+        "file": "src/app/api/wine-list-items/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/wine-list-items/{param}",
+      "method": "PATCH",
+      "path": "/api/wine-list-items/[id]",
+      "source": {
+        "file": "src/app/api/wine-list-items/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/wine-list-items/{param}",
+      "method": "DELETE",
+      "path": "/api/wine-list-items/[id]",
+      "source": {
+        "file": "src/app/api/wine-list-items/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/wine-list-items/reorder",
+      "method": "PATCH",
+      "path": "/api/wine-list-items/reorder",
+      "source": {
+        "file": "src/app/api/wine-list-items/reorder/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wine-list-sections",
+      "method": "POST",
+      "path": "/api/wine-list-sections",
+      "source": {
+        "file": "src/app/api/wine-list-sections/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/wine-list-sections/{param}",
+      "method": "PATCH",
+      "path": "/api/wine-list-sections/[id]",
+      "source": {
+        "file": "src/app/api/wine-list-sections/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/wine-list-sections/{param}",
+      "method": "DELETE",
+      "path": "/api/wine-list-sections/[id]",
+      "source": {
+        "file": "src/app/api/wine-list-sections/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/wine-list-sections/reorder",
+      "method": "PATCH",
+      "path": "/api/wine-list-sections/reorder",
+      "source": {
+        "file": "src/app/api/wine-list-sections/reorder/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wine-lists",
+      "method": "POST",
+      "path": "/api/wine-lists",
+      "source": {
+        "file": "src/app/api/wine-lists/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/wine-lists/{param}",
+      "method": "PATCH",
+      "path": "/api/wine-lists/[id]",
+      "source": {
+        "file": "src/app/api/wine-lists/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/wine-lists/{param}",
+      "method": "DELETE",
+      "path": "/api/wine-lists/[id]",
+      "source": {
+        "file": "src/app/api/wine-lists/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wine-lists/{param}/clone",
+      "method": "POST",
+      "path": "/api/wine-lists/[id]/clone",
+      "source": {
+        "file": "src/app/api/wine-lists/[id]/clone/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/wine-lists/{param}/csv",
+      "method": "GET",
+      "path": "/api/wine-lists/[id]/csv",
+      "source": {
+        "file": "src/app/api/wine-lists/[id]/csv/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wine-lists/{param}/publish",
+      "method": "POST",
+      "path": "/api/wine-lists/[id]/publish",
+      "source": {
+        "file": "src/app/api/wine-lists/[id]/publish/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/wine-lists/{param}/publish",
+      "method": "DELETE",
+      "path": "/api/wine-lists/[id]/publish",
+      "source": {
+        "file": "src/app/api/wine-lists/[id]/publish/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wine-lists/{param}/theme",
+      "method": "POST",
+      "path": "/api/wine-lists/[id]/theme",
+      "source": {
+        "file": "src/app/api/wine-lists/[id]/theme/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/wines/{param}",
+      "method": "PATCH",
+      "path": "/api/wines/[id]",
+      "source": {
+        "file": "src/app/api/wines/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/wines/{param}/availability",
+      "method": "PATCH",
+      "path": "/api/wines/[id]/availability",
+      "source": {
+        "file": "src/app/api/wines/[id]/availability/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/{param}/dismiss-pricing-alert",
+      "method": "POST",
+      "path": "/api/wines/[id]/dismiss-pricing-alert",
+      "source": {
+        "file": "src/app/api/wines/[id]/dismiss-pricing-alert/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/{param}/enrich",
+      "method": "POST",
+      "path": "/api/wines/[id]/enrich",
+      "source": {
+        "file": "src/app/api/wines/[id]/enrich/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/{param}/image",
+      "method": "POST",
+      "path": "/api/wines/[id]/image",
+      "source": {
+        "file": "src/app/api/wines/[id]/image/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/wines/{param}/image",
+      "method": "DELETE",
+      "path": "/api/wines/[id]/image",
+      "source": {
+        "file": "src/app/api/wines/[id]/image/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/{param}/label-photo",
+      "method": "POST",
+      "path": "/api/wines/[id]/label-photo",
+      "source": {
+        "file": "src/app/api/wines/[id]/label-photo/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/{param}/notes",
+      "method": "POST",
+      "path": "/api/wines/[id]/notes",
+      "source": {
+        "file": "src/app/api/wines/[id]/notes/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/{param}/notes/suggest",
+      "method": "POST",
+      "path": "/api/wines/[id]/notes/suggest",
+      "source": {
+        "file": "src/app/api/wines/[id]/notes/suggest/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/{param}/overpaid",
+      "method": "POST",
+      "path": "/api/wines/[id]/overpaid",
+      "source": {
+        "file": "src/app/api/wines/[id]/overpaid/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/wines/{param}/pricing-suggestion",
+      "method": "GET",
+      "path": "/api/wines/[id]/pricing-suggestion",
+      "source": {
+        "file": "src/app/api/wines/[id]/pricing-suggestion/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:PATCH:/api/wines/{param}/pricing-targets",
+      "method": "PATCH",
+      "path": "/api/wines/[id]/pricing-targets",
+      "source": {
+        "file": "src/app/api/wines/[id]/pricing-targets/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "PATCH",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/wines/{param}/profile",
+      "method": "GET",
+      "path": "/api/wines/[id]/profile",
+      "source": {
+        "file": "src/app/api/wines/[id]/profile/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/{param}/refresh-retail",
+      "method": "POST",
+      "path": "/api/wines/[id]/refresh-retail",
+      "source": {
+        "file": "src/app/api/wines/[id]/refresh-retail/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/{param}/snooze-alert",
+      "method": "POST",
+      "path": "/api/wines/[id]/snooze-alert",
+      "source": {
+        "file": "src/app/api/wines/[id]/snooze-alert/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/wines/availability",
+      "method": "GET",
+      "path": "/api/wines/availability",
+      "source": {
+        "file": "src/app/api/wines/availability/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/create-from-lwin",
+      "method": "POST",
+      "path": "/api/wines/create-from-lwin",
+      "source": {
+        "file": "src/app/api/wines/create-from-lwin/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/enrich",
+      "method": "POST",
+      "path": "/api/wines/enrich",
+      "source": {
+        "file": "src/app/api/wines/enrich/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/wines/lwin-search",
+      "method": "GET",
+      "path": "/api/wines/lwin-search",
+      "source": {
+        "file": "src/app/api/wines/lwin-search/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/merge",
+      "method": "POST",
+      "path": "/api/wines/merge",
+      "source": {
+        "file": "src/app/api/wines/merge/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/wines/price-comparison",
+      "method": "GET",
+      "path": "/api/wines/price-comparison",
+      "source": {
+        "file": "src/app/api/wines/price-comparison/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/wines/refresh-retail-batch",
+      "method": "POST",
+      "path": "/api/wines/refresh-retail-batch",
+      "source": {
+        "file": "src/app/api/wines/refresh-retail-batch/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/wines/search",
+      "method": "GET",
+      "path": "/api/wines/search",
+      "source": {
+        "file": "src/app/api/wines/search/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    }
+  ],
+  "plannedOperations": [
+    {
+      "operationId": "api:GET:/api/cellar",
+      "method": "GET",
+      "path": "/api/cellar",
+      "sourceRequirementIds": [
+        "TER-CF-181"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/export",
+      "method": "GET",
+      "path": "/api/export",
+      "sourceRequirementIds": [
+        "TER-CF-211"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/inventory",
+      "method": "GET",
+      "path": "/api/inventory",
+      "sourceRequirementIds": [
+        "TER-CF-191"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/restaurant",
+      "method": "GET",
+      "path": "/api/restaurant",
+      "sourceRequirementIds": [
+        "TER-CF-205"
+      ]
+    },
+    {
+      "operationId": "api:PATCH:/api/restaurant",
+      "method": "PATCH",
+      "path": "/api/restaurant",
+      "sourceRequirementIds": [
+        "TER-CF-206"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/scans",
+      "method": "GET",
+      "path": "/api/scans",
+      "sourceRequirementIds": [
+        "TER-CF-188"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/scans/{param}",
+      "method": "GET",
+      "path": "/api/scans/[id]",
+      "sourceRequirementIds": [
+        "TER-CF-189"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/team",
+      "method": "GET",
+      "path": "/api/team",
+      "sourceRequirementIds": [
+        "TER-CF-207"
+      ]
+    },
+    {
+      "operationId": "api:POST:/api/team",
+      "method": "POST",
+      "path": "/api/team",
+      "sourceRequirementIds": [
+        "TER-CF-208"
+      ]
+    },
+    {
+      "operationId": "api:DELETE:/api/team/{param}",
+      "method": "DELETE",
+      "path": "/api/team/[membership_id]",
+      "sourceRequirementIds": [
+        "TER-CF-209"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/wine-list-items",
+      "method": "GET",
+      "path": "/api/wine-list-items",
+      "sourceRequirementIds": [
+        "TER-CF-201"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/wine-list-sections",
+      "method": "GET",
+      "path": "/api/wine-list-sections",
+      "sourceRequirementIds": [
+        "TER-CF-198"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/wine-lists",
+      "method": "GET",
+      "path": "/api/wine-lists",
+      "sourceRequirementIds": [
+        "TER-CF-194"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/wines",
+      "method": "GET",
+      "path": "/api/wines",
+      "sourceRequirementIds": [
+        "TER-CF-185"
+      ]
+    },
+    {
+      "operationId": "api:GET:/api/wines/{param}",
+      "method": "GET",
+      "path": "/api/wines/[id]",
+      "sourceRequirementIds": [
+        "TER-CF-186"
+      ]
+    }
+  ]
+}

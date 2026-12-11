@@ -1,0 +1,81 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { WorkspaceNavigation } from "./workspace-navigation";
+import type { WorkspaceContext } from "@/domains/personas/workspace-context";
+
+const route = vi.hoisted(() => ({ pathname: "/pilot/service", query: "", push: vi.fn() }));
+vi.mock("next/navigation", () => ({ usePathname: () => route.pathname, useSearchParams: () => new URLSearchParams(route.query), useRouter: () => ({ push: route.push }) }));
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
+const venue: WorkspaceContext = { kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "Dining room", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } };
+const personal: WorkspaceContext = { kind: "personal", tenantId: id(3), tenantName: "Private owner", venueId: null, capabilities: { receive: false, correct: false, service: false, count: false, collection: true } };
+const roots: Root[] = [];
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  route.pathname = "/pilot/service"; route.query = `businessId=${venue.tenantId}&venueId=${venue.venueId}`; route.push.mockReset();
+});
+afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
+async function mount() { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(<WorkspaceNavigation />)); return container; }
+
+describe("authenticated workspace navigation", () => {
+  it("shows only the selected workspace capabilities and preserves its exact scope", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    const container = await mount();
+    expect(container.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(`/pilot/service?businessId=${venue.tenantId}&venueId=${venue.venueId}`);
+    const labels = [...container.querySelectorAll("nav a")].map((link) => link.textContent);
+    expect(labels).toEqual(["Service", "Discover"]);
+    expect(container.querySelector('a[href*="tenantId="]')).toBeNull();
+  });
+  it("lets an unsafe recovery store cancel a workspace switch", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    const container = await mount();
+    const refuse = (event: Event) => event.preventDefault(); window.addEventListener("terroir:workspace-navigation", refuse);
+    try {
+      await act(async () => { const select = container.querySelector("select")!; select.value = `personal:${personal.tenantId}:personal`; select.dispatchEvent(new Event("change", { bubbles: true })); });
+      expect(route.push).not.toHaveBeenCalled();
+    } finally { window.removeEventListener("terroir:workspace-navigation", refuse); }
+  });
+  it("keeps the focused section link mounted across same-session navigation", async () => {
+    let resolve!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [venue] })).mockReturnValueOnce(new Promise<Response>((done) => { resolve = done; })));
+    const container = await mount(); const link = container.querySelector<HTMLAnchorElement>('nav a')!; link.focus();
+    const root = roots[roots.length - 1]; route.pathname = "/pilot/count";
+    await act(async () => root.render(<WorkspaceNavigation />));
+    expect(container.querySelector('nav a')).toBe(link); expect(document.activeElement).toBe(link);
+    await act(async () => resolve(Response.json({ contexts: [venue] })));
+  });
+  it("handles another tab's session change without publishing credentials", async () => {
+    const channels: { onmessage: ((event: MessageEvent) => void) | null; close: () => void }[] = [];
+    class Channel { onmessage: ((event: MessageEvent) => void) | null = null; close = vi.fn(); postMessage = vi.fn(); constructor() { channels.push(this); } }
+    vi.stubGlobal("BroadcastChannel", Channel);
+    let resolve!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [venue] })).mockReturnValueOnce(new Promise<Response>((done) => { resolve = done; })));
+    const container = await mount(); expect(container.textContent).toContain("Dining room");
+    await act(async () => channels[0].onmessage?.(new MessageEvent("message", { data: { type: "session-changed", sender: "another-tab" } })));
+    expect(container.textContent).not.toContain("Dining room");
+    await act(async () => resolve(new Response(null, { status: 401 })));
+  });
+  it("removes private workspace labels immediately on session change while revalidation is pending", async () => {
+    route.pathname = "/pilot/collection"; route.query = `tenantId=${personal.tenantId}`;
+    let resolve!: (response: Response) => void;
+    const pending = new Promise<Response>((done) => { resolve = done; });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [personal] })).mockReturnValueOnce(pending));
+    const container = await mount(); expect(container.textContent).toContain("Private owner");
+    await act(async () => announcePilotSessionChange());
+    expect(container.textContent).not.toContain("Private owner"); expect(container.querySelector("select")).toBeNull();
+    await act(async () => resolve(new Response(null, { status: 401 })));
+    expect(container.querySelector("nav")).toBeNull();
+  });
+  it("still hard-hides navigation labels on the bridge's soft visibility reason", async () => {
+    let release!: (response: Response) => void, entered!: () => void;
+    const pending = new Promise<Response>(resolve => { release = resolve; }), requested = new Promise<void>(resolve => { entered = resolve; });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [personal] })).mockImplementationOnce(() => { entered(); return pending; }));
+    route.pathname = "/pilot/collection"; route.query = `tenantId=${personal.tenantId}`;
+    const container = await mount(); expect(container.textContent).toContain("Private owner");
+    await act(async () => { Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" }); document.dispatchEvent(new Event("visibilitychange")); }); await requested;
+    expect(container.textContent).not.toContain("Private owner"); expect(container.querySelector("select")).toBeNull();
+    await act(async () => release(Response.json({ contexts: [personal] }))); expect(container.textContent).toContain("Private owner");
+  });
+});

@@ -1,0 +1,67 @@
+import { act, createElement, Suspense, startTransition, useLayoutEffect } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useServiceEditor } from "./use-service-editor";
+import { user, scope, id, bottle } from "@/domains/custody/venue-place.fixtures.test-helper";
+import * as forms from "@/domains/custody/service-form";
+import type { CustodyScope } from "@/domains/custody/contract";
+
+type Controller = ReturnType<typeof useServiceEditor>;
+function deferred() { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; }
+let current: Controller, hold: ReturnType<typeof deferred> | null, entered: ReturnType<typeof deferred>, root: Root;
+const a = { version: 1 as const, actorUserId: user, scope, selectedId: bottle.bottleId, forms: { [bottle.bottleId]: { bottle, action: "open" as const, amount: "", reason: "", sameBottlePresent: false, preservationMethod: "none" as const } } };
+function Gate({ editor }: { editor: Controller }) { if (hold && editor.form.selectedId === bottle.bottleId) { entered.resolve(); throw hold.promise; } return null; }
+function Probe({ context = scope }: { context?: CustodyScope }) {
+  const editor = useServiceEditor(user, context);
+  useLayoutEffect(() => { current = editor; });
+  return createElement(Gate, { editor });
+}
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear(); hold = null; entered = deferred();
+  const container = document.createElement("section"); document.body.append(container); root = createRoot(container);
+});
+afterEach(async () => { hold = null; await act(async () => root.unmount()); document.body.innerHTML = ""; localStorage.clear(); vi.restoreAllMocks(); });
+async function render(context = scope) { await act(async () => root.render(<Suspense fallback={<p>Held editor commit</p>}><Probe context={context} /></Suspense>)); }
+describe("committed service editor capability", () => {
+  it("revokes obsolete A→B→A handlers while recovery commits are held, then enables only matching committed A", async () => {
+    const key = forms.serviceFormKey(user, scope), raw = JSON.stringify(a); localStorage.setItem(key, raw);
+    hold = deferred(); await render(); await entered.promise;
+    const initialA = current; expect(initialA.current()).toBe(false); expect(initialA.getServiceWork()).toEqual({ form: null, failedSave: true });
+    const b = { ...scope, venueId: id(900) };
+    await act(async () => startTransition(() => root.render(<Suspense fallback={<p>Held editor commit</p>}><Probe context={b} /></Suspense>)));
+    const committedB = current; expect(committedB.current()).toBe(true);
+    await act(async () => startTransition(() => root.render(<Suspense fallback={<p>Held editor commit</p>}><Probe context={scope} /></Suspense>)));
+    expect(current.current()).toBe(false);
+    expect(initialA.save({ ...a, forms: {} })).toBe("blocked");
+    expect(committedB.save({ ...committedB.form, selectedId: id(901) })).toBe("blocked");
+    expect(localStorage.getItem(key)).toBe(raw); expect(localStorage.getItem(forms.serviceFormKey(user, b))).toBeNull();
+    const release = hold; await act(async () => { hold = null; release?.resolve(); });
+    expect(current.current()).toBe(true); expect(current.form).toEqual(a);
+    expect(initialA.save({ ...a, forms: {} })).toBe("blocked"); expect(committedB.current()).toBe(false);
+  });
+  it("consumes each returned minted token once, blocks a second old-render handler, and never rereads/adopts recovery", async () => {
+    localStorage.setItem(forms.serviceFormKey(user, scope), JSON.stringify(a));
+    const reads = vi.spyOn(forms, "readServiceFormSnapshot"); await render();
+    const old = current, original = old.editor.snapshot; expect(old.current()).toBe(true);
+    const next = { ...a, selectedId: id(902) };
+    await act(async () => {
+      expect(old.save(next)).toBe("saved"); expect(old.current()).toBe(false); expect(old.getServiceWork().failedSave).toBe(true);
+      expect(old.save({ ...a, forms: {} })).toBe("blocked");
+    });
+    expect(current.current()).toBe(true); expect(current.editor.snapshot).not.toBe(original); expect(current.form).toEqual(next);
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(current.editor.snapshot?.raw).toBe(localStorage.getItem(forms.serviceFormKey(user, scope)));
+    const committed = current; await act(async () => { expect(committed.save(a)).toBe("saved"); });
+    expect(reads).toHaveBeenCalledTimes(1); expect(current.form).toEqual(a);
+  });
+  it("retains failed entered text in unsaved memory while rejecting every send/work permission", async () => {
+    localStorage.setItem(forms.serviceFormKey(user, scope), JSON.stringify(a)); await render();
+    const stale = current, y = JSON.stringify({ ...a, selectedId: id(903) }); localStorage.setItem(forms.serviceFormKey(user, scope), y);
+    const entered = { ...a, forms: { ...a.forms, [bottle.bottleId]: { ...a.forms[bottle.bottleId], reason: "New entered text" } } };
+    await act(async () => { expect(stale.save(entered)).toBe("unsaved"); });
+    expect(current.form.forms[bottle.bottleId].reason).toBe("New entered text"); expect(current.editor.status).toBe("unsaved");
+    expect(current.current()).toBe(false); expect(current.getServiceWork()).toEqual({ form: null, failedSave: true });
+    expect(current.save(a)).toBe("blocked"); expect(localStorage.getItem(forms.serviceFormKey(user, scope))).toBe(y);
+  });
+});

@@ -1,0 +1,55 @@
+/* Lit Rack v3 shared shell. Semantic tokens remain in globals.css. */
+.lit-rack-shell { min-block-size: 100dvh; }
+.lit-rack-content { min-inline-size: 0; padding-block-end: calc(var(--chrome-tabbar-total) + 24px); }
+.lit-rack-workspace { position: relative; z-index: var(--z-chrome); border-block-end: 1px solid var(--t-rule); background: var(--t-glass-solid); color: var(--t-ink); }
+.lit-rack-bar { display: flex; align-items: center; gap: 8px; min-block-size: 56px; padding: 6px 12px; }
+.lit-rack-brand { display: inline-flex; align-items: center; gap: 8px; min-block-size: 44px; flex-shrink: 0; border-radius: 10px; font-family: var(--font-serif); font-size: 26px; letter-spacing: -.022em; }
+.lit-rack-brand svg { inline-size: 30px; block-size: 30px; }
+.lit-rack-workspace-picker { display: block; min-inline-size: 0; flex: 1; }
+.lit-rack-workspace-picker select { inline-size: 100%; min-inline-size: 0; min-block-size: 44px; border: 1px solid var(--t-edge); border-radius: 10px; padding-inline: 8px; background: var(--t-surface); color: var(--t-ink); font-size: 16px; text-overflow: ellipsis; }
+.lit-rack-personalize { display: inline-flex; min-inline-size: 44px; min-block-size: 44px; align-items: center; justify-content: center; border-radius: 10px; flex-shrink: 0; }
+.lit-rack-personalize-label { display: none; }
+.lit-rack-theme { padding: 0 12px 8px; }
+.lit-rack-theme > [role="group"] { padding: 0; }
+.lit-rack-theme > [role="group"] > span { display: none; }
+.lit-rack-theme > [role="group"] > div { margin-block-start: 0; max-inline-size: 220px; }
+.lit-rack-theme button { border-radius: var(--radius-pill); }
+.lit-rack-tabs { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: var(--z-chrome); display: flex; justify-content: center; min-block-size: var(--chrome-tabbar-total); padding: 4px 4px calc(var(--safe-bottom) + 4px); border-block-start: 1px solid var(--t-rule-strong); background: var(--t-glass-solid); }
+.lit-rack-tabs a { display: flex; min-inline-size: 44px; max-inline-size: 180px; min-block-size: 52px; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; border-radius: 10px; color: var(--t-ink-soft); font-size: 12px; font-weight: 560; text-decoration: none; }
+.lit-rack-tabs a[aria-current="page"] { color: var(--t-mark); background: var(--t-surface-raised); box-shadow: inset 0 -3px 0 var(--t-mark); }
+@media (hover: hover) { .lit-rack-tabs a:hover { background: var(--t-wash); } }
+.lit-rack-chooser { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 12px; }
+.lit-rack-chooser a { min-block-size: 44px; display: inline-flex; align-items: center; padding: 8px 12px; border: 1px solid var(--t-edge); border-radius: 10px; font-size: 16px; overflow-wrap: anywhere; }
+.lit-rack-chooser p { font-size: 16px; color: var(--t-ink-soft); }
+.lit-rack-capsule { inline-size: 48px; block-size: 48px; border: 1px solid var(--t-edge); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: radial-gradient(circle at 35% 30%, var(--t-surface-raised), var(--t-surface-sunken)); box-shadow: inset 0 0 0 4px var(--t-surface), inset 0 0 0 5px var(--t-rule-strong); color: var(--t-ink-soft); }
+.lit-rack-capsule span { max-inline-size: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; }
+.lit-rack-skip { position: absolute; inset-inline-start: 12px; inset-block-start: 8px; z-index: var(--z-toast); transform: translateY(-150%); padding: 12px; border-radius: 10px; background: var(--t-primary); color: var(--t-seal-ink); }
+.lit-rack-skip:focus { transform: none; }
+html:has(.lit-rack-tabs) { scroll-padding-block-end: calc(var(--chrome-tabbar-total) + 96px); }
+.lit-rack-shell input, .lit-rack-shell textarea, .lit-rack-shell select { scroll-margin-block-end: calc(var(--chrome-tabbar-total) + 96px); }
+/* Keep fixed phone tabs out of a backdrop-filter containing block. */
+@supports (backdrop-filter: blur(20px)) { .lit-rack-tabs { background: var(--t-glass); backdrop-filter: blur(20px); } }
+@media (prefers-reduced-transparency: reduce) { .lit-rack-workspace, .lit-rack-tabs { background: var(--t-surface); backdrop-filter: none; } }
+@media (min-width: 480px) { .lit-rack-personalize { gap: 6px; padding-inline: 8px; } .lit-rack-personalize-label { display: inline; font-size: 14px; } }
+@media (min-width: 1024px) {
+  .lit-rack-content { margin-inline-start: 264px; padding-block-end: 24px; }
+  .lit-rack-workspace { position: fixed; inset-block: 0; inset-inline-start: 0; inline-size: 264px; border-block-end: none; border-inline-end: 1px solid var(--t-rule); padding: 24px 16px; overflow-y: auto; }
+  .lit-rack-bar { display: flex; flex-wrap: wrap; padding: 0; gap: 16px; }
+  .lit-rack-brand { inline-size: 100%; font-size: 32px; }
+  .lit-rack-brand svg { inline-size: 40px; block-size: 40px; }
+  .lit-rack-workspace-picker { flex: 1 0 100%; }
+  .lit-rack-personalize { justify-content: flex-start; padding-inline: 0; }
+  .lit-rack-personalize-label { display: inline; font-size: 16px; }
+  .lit-rack-theme { padding: 16px 0; }
+  .lit-rack-tabs { position: static; display: flex; flex-direction: column; min-block-size: 0; padding: 16px 0; border-block-start: 1px solid var(--t-rule); background: none; backdrop-filter: none; gap: 8px; }
+  .lit-rack-tabs a { flex-direction: row; justify-content: flex-start; max-inline-size: none; min-block-size: 48px; gap: 12px; padding: 12px; font-size: 16px; }
+  .lit-rack-tabs a[aria-current="page"] { box-shadow: inset 3px 0 0 var(--t-mark); }
+  .lit-rack-chooser { padding: 12px 0; }
+  html:has(.lit-rack-tabs) { scroll-padding-block-end: 96px; }
+}
+/* The sample design lab deliberately has no authenticated chrome. */
+.lit-rack-shell:not(:has(.lit-rack-workspace)) .lit-rack-content { margin-inline-start: 0; padding-block-end: 24px; }
+.lit-rack-shell:not(:has(.lit-rack-tabs)) .lit-rack-content { padding-block-end: 24px; }
+
+@media (forced-colors: active) { .lit-rack-tabs a[aria-current="page"] { outline: 2px solid CanvasText; outline-offset: -3px; } }
+@media (max-width: 359px) { .lit-rack-brand > span { display: none; } }

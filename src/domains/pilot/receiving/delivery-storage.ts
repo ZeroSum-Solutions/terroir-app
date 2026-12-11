@@ -1,0 +1,107 @@
+import { z } from "zod";
+import { receivingId, receivingScopeSchema, receivingStorage, scopeStorageKey, type ReceivingScope, type DraftStorage } from "./review-draft";
+import { deliveryDraftSchema, emptyDelivery, importDeliveryCsv, newDeliveryRow, releaseDeliveryRow, type DeliveryDraft, type DeliverySubmission } from "./delivery-review";
+import type { LookupCandidateView } from "@/app/pilot/receiving/receiving-api";
+const legacySchema = z.strictObject({ version: z.literal(1), scope: receivingScopeSchema, text: z.string().max(65536), activeRow: z.number().int().min(2).max(101).nullable(),
+  reviews: z.record(z.string(), z.strictObject({ product: z.string().max(200), packageCount: z.string().max(10), sourceRef: z.string().max(400) })).default({}),
+  recorded: z.array(z.strictObject({ row: z.number().int().min(2).max(101), receiptId: receivingId })).max(100) });
+export const MAX_DELIVERY_DRAFT_BYTES = 1048576;
+export type DeliveryPending = { candidate: LookupCandidateView; submission: DeliverySubmission };
+export type DeliveryDraftSnapshot = Readonly<{ raw: string | null; value: DeliveryDraft }>;
+const snapshots = new WeakMap<DeliveryDraftSnapshot, { target: DraftStorage; key: string }>();
+function mintSnapshot(target: DraftStorage, key: string, raw: string | null, value: DeliveryDraft): DeliveryDraftSnapshot {
+  const snapshot = Object.freeze({ raw, value }); snapshots.set(snapshot, { target, key }); return snapshot;
+}
+/** The exact storage basis belongs to the displayed editor, including an absent draft. */
+export function readDeliveryDraftSnapshot(scope: ReceivingScope, uuid: () => string, target = receivingStorage()): DeliveryDraftSnapshot {
+  if (!target) throw new Error("delivery_storage_unavailable");
+  const key = scopeStorageKey(scope, "delivery"), before = target.getItem(key);
+  const value = readDeliveryDraft(scope, uuid, target), raw = target.getItem(key);
+  if (raw !== null && new TextEncoder().encode(raw).length > MAX_DELIVERY_DRAFT_BYTES) throw new Error("delivery_storage_oversized");
+  if ((before !== null && before !== raw) || (raw !== null && JSON.stringify(deliveryDraftSchema.parse(JSON.parse(raw))) !== JSON.stringify(value))) throw new Error("delivery_storage_changed");
+  return mintSnapshot(target, key, raw, value);
+}
+export function saveDeliveryDraftAgainst(snapshot: DeliveryDraftSnapshot, draft: DeliveryDraft,
+  target: DraftStorage | null = receivingStorage(), allowReset = false): DeliveryDraftSnapshot | null {
+  try {
+    const owner = snapshots.get(snapshot), value = deliveryDraftSchema.parse(draft);
+    if (!target || !owner || owner.target !== target || owner.key !== scopeStorageKey(value.scope, "delivery")) return null;
+    if (!writeDeliveryDraft(value, target, allowReset, snapshot.raw)) return null;
+    return mintSnapshot(target, owner.key, JSON.stringify(value), value);
+  } catch { return null; }
+}
+export function safeDeliverySubmission(value: { operationKey: string; approvalId: string; packageId: string; packageCount: number; packageVolumeMl: number; sourceRef: string; expectedActorUserId?: string }): DeliverySubmission {
+  // Explicit projection. Never serialize private cost, currency, private request or digest.
+  return { operationKey: value.operationKey, approvalId: value.approvalId, packageId: value.packageId, packageCount: value.packageCount,
+    packageVolumeMl: value.packageVolumeMl, sourceRef: value.sourceRef, expectedActorUserId: receivingId.parse(value.expectedActorUserId) };
+}
+export function adoptLegacyPending(draft: DeliveryDraft, pending: DeliveryPending): DeliveryDraft {
+  const existing = draft.rows.find(row => row.operationKey === pending.submission.operationKey);
+  if (existing) {
+    if (existing.submission && JSON.stringify(existing.submission) === JSON.stringify(pending.submission)) return draft;
+    throw new Error("delivery_pending_conflict");
+  }
+  if (draft.rows.length >= 101 || draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) throw new Error("delivery_pending_conflict");
+  const sourceRow = Array.from({ length: 101 }, (_, index) => index + 1).find(index => !draft.rows.some(row => row.sourceRow === index));
+  if (!sourceRow) throw new Error("delivery_pending_conflict");
+  const row = { ...newDeliveryRow(pending.submission.operationKey, sourceRow, pending.candidate.wineName, pending.submission.sourceRef),
+    accepted: String(pending.submission.packageCount), candidate: pending.candidate, operationKey: pending.submission.operationKey, status: "legacy_pending" as const, submission: pending.submission };
+  return deliveryDraftSchema.parse({ ...draft, rows: [...draft.rows, row], activeRowId: row.id });
+}
+export function readDeliveryDraft(scope: ReceivingScope, uuid: () => string, target = receivingStorage()): DeliveryDraft {
+  if (!target) throw new Error("delivery_storage_unavailable");
+  const raw = target.getItem(scopeStorageKey(scope, "delivery"));
+  if (raw !== null) {
+    if (new TextEncoder().encode(raw).length > MAX_DELIVERY_DRAFT_BYTES) throw new Error("delivery_storage_oversized");
+    const parsed = deliveryDraftSchema.parse(JSON.parse(raw));
+    if (JSON.stringify(parsed.scope) !== JSON.stringify(scope)) throw new Error("delivery_scope_mismatch"); return parsed;
+  }
+  const previous = target.getItem(scopeStorageKey(scope, "csv"));
+  if (previous === null) return emptyDelivery(scope);
+  const legacy = legacySchema.parse(JSON.parse(previous));
+  if (JSON.stringify(legacy.scope) !== JSON.stringify(scope)) throw new Error("delivery_scope_mismatch");
+  if (!legacy.text) return emptyDelivery(scope);
+  const imported = importDeliveryCsv(scope, legacy.text, uuid);
+  const migrated = deliveryDraftSchema.parse({ ...imported, activeRowId: imported.rows.find(row => row.sourceRow === legacy.activeRow)?.id ?? null,
+    rows: imported.rows.map(row => { const old = legacy.reviews[String(row.sourceRow)], receipt = legacy.recorded.find(item => item.row === row.sourceRow);
+      // Old package_count was not a proven planned/arrived observation. Retain it
+      // as legacy metadata; every unsent row needs explicit discrepancy input.
+      return { ...row, planned: "", arrived: "", accepted: "", excluded: "", product: old?.product ?? row.product, sourceRef: old?.sourceRef ?? row.sourceRef,
+        legacyReview: old ?? { product: row.product, packageCount: row.planned, sourceRef: row.sourceRef },
+        status: receipt ? "legacy_recorded" : "review", legacyReceiptId: receipt?.receiptId ?? null };
+    }) });
+  if (!saveDeliveryDraft(migrated, target)) throw new Error("delivery_migration_not_retained");
+  return migrated;
+}
+export function saveDeliveryDraft(draft: DeliveryDraft, target: DraftStorage | null = receivingStorage(), allowReset = false): boolean {
+  // Convenience for first retention/migration only. Existing editors must supply
+  // their original minted snapshot rather than adopt another tab's latest bytes.
+  return writeDeliveryDraft(draft, target, allowReset, null);
+}
+function writeDeliveryDraft(draft: DeliveryDraft, target: DraftStorage | null, allowReset: boolean, expectedRaw: string | null): boolean {
+  if (!target) return false;
+  try {
+    const value = deliveryDraftSchema.parse(draft), raw = JSON.stringify(value);
+    if (new TextEncoder().encode(raw).length > MAX_DELIVERY_DRAFT_BYTES) return false;
+    const key = scopeStorageKey(value.scope, "delivery"), previousRaw = target.getItem(key);
+    if (previousRaw !== expectedRaw) return false;
+    if (previousRaw !== null) {
+      if (new TextEncoder().encode(previousRaw).length > MAX_DELIVERY_DRAFT_BYTES) return false;
+      const previous = deliveryDraftSchema.parse(JSON.parse(previousRaw));
+      if (JSON.stringify(previous.scope) !== JSON.stringify(value.scope)) return false;
+      if (allowReset && !previous.rows.some(row => ["prepared", "legacy_pending"].includes(row.status)) && value.rows.length === 0) { /* Explicit new-delivery action. */ }
+      else for (const old of previous.rows.filter(row => row.status !== "review")) {
+        const next = value.rows.find(row => row.id === old.id); if (!next) return false;
+        // Safety of this arm rests on its single caller: the post-discard release in useReceiving, which runs only after the server confirmed the
+        // private request abandoned (so no ledger operation exists for the key). Do not add other callers without the same server proof.
+        if (old.status === "prepared" && next.status === "review") { if (JSON.stringify(next) !== JSON.stringify(releaseDeliveryRow(old))) return false; } // only the exact post-abandon release
+        else if (["prepared", "legacy_pending"].includes(old.status)) {
+          const normalized = (row: typeof old) => ({ ...row, status: "prepared", receipt: null, legacyReceiptId: null });
+          if (!([old.status, old.status === "prepared" ? "recorded" : "legacy_recorded"].includes(next.status)) || JSON.stringify(normalized(old)) !== JSON.stringify(normalized(next))) return false;
+        } else if (JSON.stringify(old) !== JSON.stringify(next)) return false;
+      }
+    }
+    if (target.getItem(key) !== previousRaw) return false;
+    target.setItem(key, raw); return target.getItem(key) === raw;
+  } catch { return false; }
+}

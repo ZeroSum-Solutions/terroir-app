@@ -1,0 +1,306 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { readReceivingDraft, saveReceivingDraft, receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
+import { isLedgerText } from "@/domains/pilot/receiving/text-rules";
+import { isTruncatedLookup, loadReceivingContext, lookupProduct, submitReceipt } from "./receiving-api";
+import type { ContextState, LookupCandidateView, LookupResultView, PilotScopeView, ReceiptView } from "./receiving-api";
+import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { useDeliveryReview } from "./use-delivery-review";
+import { deliveryIssues } from "@/domains/pilot/receiving/delivery-review";
+import { useReceivingCost } from "./use-receiving-cost";
+import type { ReceiptSubmission } from "./receiving-api";
+import { completePendingReceipt, preparePendingReceipt, readPendingReceipt, type PendingReceipt } from "./pending-receipt";
+
+type Selection = { businessId: string; venueId: string };
+type Attempt = { candidate: LookupCandidateView; operationKey: string };
+
+/** Every async response belongs to one context generation; storage owns the exact uncertain attempt. */
+export function useReceiving(initialScope?: Selection) {
+  const [context, setContext] = useState<ContextState>({ kind: "loading" });
+  const [query, setQuery] = useState("");
+  const [lookup, setLookup] = useState<LookupResultView | null>(null);
+  const [attempt, setAttempt] = useState<Attempt | null>(null);
+  const [packageCount, setPackageCount] = useState("1");
+  const [sourceRef, setSourceRef] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [recorded, setRecorded] = useState<ReceiptView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [legacyPending, setPending] = useState<PendingReceipt | null>(null);
+  const [recoveryBlocked, setRecoveryBlocked] = useState(false);
+  const [interacted, setInteracted] = useState(false);
+  const [selectingKey, setSelectingKey] = useState<string | null>(null);
+  const [access, setAccess] = useState<"verified" | "checking" | "unavailable">("verified");
+  const retainedScope = useRef<PilotScopeView | null>(null);
+  const accessActions = useRef<{ cost: ReturnType<typeof useReceivingCost>; delivery: ReturnType<typeof useDeliveryReview> } | null>(null);
+  const draftRef = useRef<ReceivingDraft | null>(null);
+  const generationRef = useRef(0);
+  const workingRef = useRef<number | null>(null);
+  const selectingRef = useRef(false);
+  const retentionGuardRef = useRef<() => boolean>(() => true);
+
+  const resetDisplay = useCallback(() => {
+    draftRef.current = null;
+    setQuery(""); setLookup(null); setAttempt(null); setPending(null); setRecorded(null);
+    setPackageCount("1"); setSourceRef(""); setNotice(null); setRecoveryBlocked(false); setBusy(false);
+  }, []);
+
+  const applyContext = useCallback((next: ContextState) => {
+    resetDisplay(); retainedScope.current = next.kind === "ready" ? next.scope : null; setAccess("verified");
+    if (next.kind === "ready") {
+      try {
+        const partition = receivingScopeSchema.parse({ actorUserId: next.scope.actorUserId, businessId: next.scope.businessId, venueId: next.scope.venueId });
+        const draft = readReceivingDraft(partition) ?? { version: 1 as const, scope: partition, query: "", packageCount: "1", sourceRef: "", attempt: null };
+        draftRef.current = draft; setQuery(draft.query); setPackageCount(draft.packageCount); setSourceRef(draft.sourceRef); setAttempt(draft.attempt);
+        if (draft.query || draft.attempt) setNotice("Restored your reviewed receiving draft.");
+      } catch { setRecoveryBlocked(true); setNotice("The receiving draft cannot be retained or recovered. No receipt can start."); }
+      const saved = readPendingReceipt(next.scope);
+      if (saved.kind === "blocked") setRecoveryBlocked(true);
+      if (saved.kind === "pending") {
+        setPending(saved.operation);
+        setAttempt({ candidate: saved.operation.candidate, operationKey: saved.operation.submission.operationKey });
+        setPackageCount(String(saved.operation.submission.packageCount));
+        setSourceRef(saved.operation.submission.sourceRef);
+      }
+    }
+    setContext(next);
+  }, [resetDisplay]);
+
+  const initialBusiness = initialScope?.businessId;
+  const initialVenue = initialScope?.venueId;
+  useEffect(() => {
+    const tracker = generationRef;
+    const generation = ++tracker.current;
+    // Block old-scope handlers immediately; reset React state in the async load transition.
+    workingRef.current = generation;
+    selectingRef.current = false;
+    const selection = initialBusiness !== undefined && initialVenue !== undefined
+      ? { businessId: initialBusiness, venueId: initialVenue } : undefined;
+    void Promise.resolve().then(async () => {
+      if (generation !== tracker.current) return;
+      setSelectingKey(null); resetDisplay(); setContext({ kind: "loading" });
+      const next = await loadReceivingContext(selection);
+      if (generation !== tracker.current) return;
+      workingRef.current = null;
+      applyContext(next);
+    });
+    return () => { ++tracker.current; };
+  }, [initialBusiness, initialVenue, resetDisplay, applyContext]);
+
+  const loadContext = useCallback(async (selection?: Selection, chosen = false, forceSessionRefresh = false) => {
+    if (!forceSessionRefresh && !retentionGuardRef.current()) { setNotice("Keep this page open until the latest review is retained or recovered."); return; }
+    if (selectingRef.current) return;
+    selectingRef.current = true;
+    const generation = ++generationRef.current;
+    workingRef.current = null;
+    resetDisplay(); setInteracted(true);
+    if (chosen && selection) setSelectingKey(`${selection.businessId}:${selection.venueId}`);
+    else setContext({ kind: "loading" });
+    const next = await loadReceivingContext(selection);
+    if (generation !== generationRef.current) return;
+    applyContext(next);
+    selectingRef.current = false; setSelectingKey(null);
+  }, [applyContext, resetDisplay]);
+
+  const verifyReceivingAccess = useCallback(async () => {
+    const previous = retainedScope.current;
+    if (!previous || !accessActions.current) return;
+    const generation = ++generationRef.current;
+    workingRef.current = generation; selectingRef.current = false;
+    accessActions.current.cost.suspendAccess(); setAccess("checking"); setBusy(false);
+    const next = await loadReceivingContext({ businessId: previous.businessId, venueId: previous.venueId });
+    if (generation !== generationRef.current) return;
+    if (next.kind === "unavailable") { accessActions.current.cost.unavailableAccess(); setAccess("unavailable"); return; }
+    if (next.kind !== "ready" || next.scope.actorUserId !== previous.actorUserId || next.scope.businessId !== previous.businessId || next.scope.venueId !== previous.venueId) {
+      accessActions.current.cost.purgeAccess(); accessActions.current.delivery.purgeAccess(); workingRef.current = null; applyContext(next); return;
+    }
+    const allowed = await accessActions.current.cost.verifyAccess(receivingScopeSchema.parse({ actorUserId: next.scope.actorUserId, businessId: next.scope.businessId, venueId: next.scope.venueId }));
+    if (generation !== generationRef.current) return;
+    if (!allowed) {
+      if (accessActions.current.cost.accessStatus() === "denied") { accessActions.current.delivery.purgeAccess(); workingRef.current = null; applyContext({ kind: "denied" }); }
+      else setAccess("unavailable");
+      return;
+    }
+    retainedScope.current = next.scope; accessActions.current.delivery.resumeAccess();
+    setContext(next); setAccess("verified"); workingRef.current = null;
+  }, [applyContext]);
+  useEffect(() => {
+    const handler = (event: Event) => {
+      if (isPilotVisibilityCheck(event) && retainedScope.current) { void verifyReceivingAccess(); return; }
+      ++generationRef.current; retainedScope.current = null;
+      selectingRef.current = false; workingRef.current = null;
+      resetDisplay(); setSelectingKey(null); setContext({ kind: "loading" }); setAccess("verified");
+      void loadContext(initialScope, false, true);
+    };
+    window.addEventListener("terroir:session-changed", handler); return () => window.removeEventListener("terroir:session-changed", handler);
+  }, [loadContext, initialScope, resetDisplay, verifyReceivingAccess]);
+  useEffect(() => {
+    const guard = (event: Event) => { if (recoveryBlocked) { event.preventDefault(); setNotice("Restore receiving storage before changing workspace."); } };
+    window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard);
+  }, [recoveryBlocked]);
+  const scope = context.kind === "ready" ? context.scope : null;
+  const cost = useReceivingCost(scope, () => draftRef.current, (draft) => {
+    // This projection deliberately contains only v1 cost-free fields.
+    draftRef.current = draft; setQuery(draft.query); setPackageCount(draft.packageCount); setSourceRef(draft.sourceRef); setAttempt(draft.attempt);
+    if (!saveReceivingDraft(draft)) setRecoveryBlocked(true);
+  }, legacyPending !== null, () => setRecorded(previous => {
+    if (!previous) return null;
+    try { return Object.prototype.hasOwnProperty.call(JSON.parse(previous.canonicalSubmission), "cost") ? null : previous; } catch { return null; }
+  }));
+  const privateRecord = cost.record && (cost.record.state === "prepared" || cost.record.state === "recorded") ? cost.record : null;
+  const privateSubmission = privateRecord?.submission && privateRecord.draft.attempt ? { version: 1 as const, scope: privateRecord.scope,
+    candidate: privateRecord.draft.attempt.candidate,
+    submission: { ...privateRecord.submission, costRecord: { id: privateRecord.id, revision: privateRecord.revision } } } : null;
+  const pending = privateSubmission ?? legacyPending;
+  const delivery = useDeliveryReview(scope, pending, (row) => {
+    if (!scope?.actorUserId) return;
+    const draft: ReceivingDraft = { version: 1, scope: receivingScopeSchema.parse({ actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }),
+      query: row.product, packageCount: row.accepted, sourceRef: row.sourceRef,
+      attempt: row.candidate && row.operationKey ? { candidate: row.candidate, operationKey: row.operationKey } : null };
+    draftRef.current = draft; setQuery(draft.query); setPackageCount(draft.packageCount); setSourceRef(draft.sourceRef); setAttempt(draft.attempt);
+    if (!saveReceivingDraft(draft)) setRecoveryBlocked(true);
+  }, () => draftRef.current);
+  useEffect(() => { retentionGuardRef.current = () => cost.canLeave() && delivery.canLeave(); }, [cost, delivery]);
+  useLayoutEffect(() => { accessActions.current = { cost, delivery }; });
+  const costBlocked = access !== "verified" || cost.checking || cost.blocked && !cost.costFreeAllowed || delivery.blocked || cost.hasBoundPending && !pending;
+
+  function edit(patch: Partial<Pick<ReceivingDraft, "query" | "packageCount" | "sourceRef" | "attempt">>) {
+    if (!draftRef.current || pending || costBlocked || workingRef.current !== null) return;
+    const next = { ...draftRef.current, ...patch };
+    const retained = patch.attempt ? delivery.bind(patch.attempt.candidate, patch.attempt.operationKey, next.query, next.packageCount, next.sourceRef)
+      : delivery.row ? delivery.edit({ ...(patch.query !== undefined ? { product: patch.query, candidate: null, operationKey: null } : {}),
+        ...(patch.packageCount !== undefined ? { accepted: patch.packageCount } : {}), ...(patch.sourceRef !== undefined ? { sourceRef: patch.sourceRef } : {}) }) : true;
+    if (!retained) { setNotice("This browser cannot retain your draft. Recover the delivery review before changing this receipt."); return; }
+    const saved = saveReceivingDraft(next); draftRef.current = next; cost.syncBase(next);
+    if (patch.query !== undefined) { setQuery(patch.query); setLookup(null); } if (patch.packageCount !== undefined) setPackageCount(patch.packageCount);
+    if (patch.sourceRef !== undefined) setSourceRef(patch.sourceRef); if (patch.attempt !== undefined) setAttempt(patch.attempt);
+    setRecoveryBlocked(!saved); if (!saved) setNotice("This browser cannot retain your draft. No request can start.");
+  }
+  function chooseCandidate(candidate: LookupCandidateView) {
+    if (pending || recoveryBlocked || busy || lookup?.kind !== "ambiguous" || lookup.reason === "duplicate_identity" || isTruncatedLookup(lookup)
+      || !lookup.candidates.some((item) => JSON.stringify(item) === JSON.stringify(candidate))) return;
+    edit({ attempt: { candidate, operationKey: crypto.randomUUID() } }); setLookup(null);
+  }
+  async function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!scope || pending || recoveryBlocked || costBlocked || selectingRef.current || workingRef.current !== null) return;
+    const generation = generationRef.current;
+    workingRef.current = generation;
+    setInteracted(true); setBusy(true); setNotice(null); setRecorded(null); setAttempt(null); setLookup(null);
+    const outcome = await lookupProduct(scope, query);
+    if (generation !== generationRef.current) return;
+    workingRef.current = null;
+    if (outcome.kind === "context") {
+      ++generationRef.current; applyContext(outcome.state);
+    } else if (outcome.kind === "error") setNotice(outcome.message);
+    else {
+      setLookup(outcome.result);
+      const nextAttempt = outcome.result.kind === "exact" ? { candidate: outcome.result.candidate, operationKey: globalThis.crypto.randomUUID() } : null;
+      if (draftRef.current) {
+        const draft = { ...draftRef.current, attempt: nextAttempt }; draftRef.current = draft;
+        if (nextAttempt && !delivery.bind(nextAttempt.candidate, nextAttempt.operationKey, draft.query, draft.packageCount, draft.sourceRef)) {
+          setRecoveryBlocked(true); setNotice("Select and retain the source delivery row before confirming this package.");
+        }
+        cost.syncBase(draft);
+        if (!saveReceivingDraft(draft)) { setRecoveryBlocked(true); setNotice("The product review could not be retained. No request can start."); }
+      }
+      setAttempt(nextAttempt);
+    }
+    setBusy(false);
+  }
+
+  async function confirm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!scope || !attempt || recoveryBlocked || costBlocked || selectingRef.current || workingRef.current !== null) return;
+    const count = Number(packageCount);
+    const reference = sourceRef.trim();
+    if (!pending && packageCount === "0") {
+      const row = delivery.row;
+      if (!row || row.confirmedRevision !== row.revision || deliveryIssues(row).length) { setNotice("Review every delivery count, package and discrepancy reason first."); return; }
+      const generation = generationRef.current; workingRef.current = generation; setBusy(true); setNotice(null);
+      try {
+        if (cost.draft && !await cost.abandon()) throw new Error("cost_review_not_abandoned");
+        if (generation !== generationRef.current) return;
+        if (!delivery.zero()) throw new Error("delivery_not_retained");
+        setAttempt(null); setLookup(null); setNotice("Zero accepted packages retained. No receipt or stock operation was sent.");
+        if (draftRef.current) { draftRef.current = { ...draftRef.current, attempt: null }; if (!saveReceivingDraft(draftRef.current)) setRecoveryBlocked(true); }
+      } catch { if (generation === generationRef.current) { setRecoveryBlocked(true); setNotice("Retain the excluded row and recover its private review before continuing."); } }
+      if (generation === generationRef.current) { workingRef.current = null; setBusy(false); } return;
+    }
+    if (!pending && (!/^[0-9]{1,10}$/.test(packageCount) || !Number.isInteger(count) || count < 1 || count > 2_147_483_647 || !isLedgerText(reference, 400))) {
+      setNotice("Enter a whole package quantity and a valid delivery reference."); return;
+    }
+    const submission: ReceiptSubmission = pending?.submission ?? {
+      operationKey: attempt.operationKey, approvalId: attempt.candidate.approvalId,
+      packageId: attempt.candidate.packageId, packageCount: count, packageVolumeMl: attempt.candidate.volumeMl,
+      sourceRef: reference, expectedActorUserId: scope.actorUserId,
+    };
+    if (!delivery.prepare(submission)) { setNotice("Review and retain the exact delivery quantities, package and discrepancy reason before receiving."); return; }
+    const generation = generationRef.current;
+    workingRef.current = generation;
+    setInteracted(true); setBusy(true); setNotice(null);
+    let saved: { submission: ReceiptSubmission };
+    let prepared = privateRecord;
+    if (cost.draft || privateRecord) {
+      try {
+        prepared = await cost.prepare(submission);
+        if (generation !== generationRef.current) return;
+        if (!prepared.submission) throw new Error("cost_submission_missing");
+        saved = { submission: { ...prepared.submission, costRecord: { id: prepared.id, revision: prepared.revision } } };
+      } catch {
+        if (generation !== generationRef.current) return;
+        workingRef.current = null; setBusy(false); setNotice("The private cost review must be recovered and confirmed before recording."); return;
+      }
+    } else {
+      const retained = preparePendingReceipt(scope, attempt.candidate, submission);
+      if (!retained) {
+        workingRef.current = null; setBusy(false); setRecoveryBlocked(true);
+        setNotice("This browser could not preserve the receipt. Resolve browser storage before receiving stock."); return;
+      }
+      saved = retained; setPending(retained);
+    }
+    // All async preparation is over. Recheck the current generation, exact
+    // actor/partition/operation and private binding immediately before transport.
+    if (generation !== generationRef.current || workingRef.current !== generation
+      || retainedScope.current?.actorUserId !== scope.actorUserId || retainedScope.current?.businessId !== scope.businessId || retainedScope.current?.venueId !== scope.venueId
+      || draftRef.current?.attempt?.operationKey !== saved.submission.operationKey || saved.submission.expectedActorUserId !== scope.actorUserId
+      || prepared && !accessActions.current?.cost.canDispatchRecord(prepared)) return;
+    const outcome = await submitReceipt(scope, saved.submission);
+    if (generation !== generationRef.current) return;
+    workingRef.current = null;
+    if (outcome.kind === "recorded") {
+      if (!delivery.acknowledge(saved.submission, outcome.receipt)) {
+        setRecoveryBlocked(true); setNotice("Receipt recorded; its delivery-row acknowledgement could not be retained. Retry the saved request after recovery."); setBusy(false); return;
+      }
+      if (!(prepared ? cost.complete(prepared) : completePendingReceipt(scope, saved as PendingReceipt))) {
+        setRecoveryBlocked(true);
+        setNotice("The receipt is recorded, but this browser could not clear its saved retry. Reopen receiving before starting another receipt.");
+        setBusy(false); return;
+      }
+      setPending(null); setNotice(null); setRecorded(outcome.receipt); setLookup(null); setAttempt(null);
+      if (draftRef.current) { const draft = { ...draftRef.current, attempt: null }; draftRef.current = draft;
+        if (!saveReceivingDraft(draft)) { setRecoveryBlocked(true); setNotice("Receipt recorded; draft storage must recover before receiving more."); } }
+    } else if (outcome.kind === "context") {
+      ++generationRef.current; applyContext(outcome.state);
+    } else setNotice(outcome.message);
+    setBusy(false);
+  }
+
+  return {
+    context: access === "checking" ? { kind: "loading" as const } : access === "unavailable" ? { kind: "unavailable" as const } : context, accessSuspended: access !== "verified", retryCheckingAccess: verifyReceivingAccess, query, setQuery: (query: string) => edit({ query, attempt: null }), lookup, attempt,
+    packageCount, setPackageCount: (packageCount: string) => edit({ packageCount }), sourceRef, setSourceRef: (sourceRef: string) => edit({ sourceRef }),
+    chooseCandidate,
+    getCurrentReview: () => ({ product: draftRef.current?.query ?? "", packageCount: draftRef.current?.packageCount ?? "", sourceRef: draftRef.current?.sourceRef ?? "" }),
+    canReviewRow: () => draftRef.current !== null && !pending && !recoveryBlocked && !costBlocked && !selectingRef.current && workingRef.current === null,
+    reviewRow: (row: { product: string; packageCount: string; sourceRef: string }) => { edit({ query: row.product, packageCount: row.packageCount, sourceRef: row.sourceRef, attempt: null }); setLookup(null); setRecorded(null); },
+    receiveAnother: () => { edit({ query: "", packageCount: "1", sourceRef: "", attempt: null }); setLookup(null); setRecorded(null); },
+    cost: { ...cost, abandon: async () => {
+      const prepared = cost.record?.state === "prepared" ? cost.record.submission?.operationKey ?? null : null;
+      const ok = await cost.abandon();
+      if (ok && prepared && !delivery.release(prepared)) { setRecoveryBlocked(true); setNotice("The private request was discarded, but its delivery row could not be returned to review. Resolve browser storage first."); }
+      return ok;
+    }, retryRetention: async () => { const generation = generationRef.current; const saved = await cost.retryRetention(); if (saved && generation === generationRef.current && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved; } }, delivery, notice: notice ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
+    selectContext: (chosen: PilotScopeView) => loadContext(chosen, true),
+    reloadContext: () => loadContext(initialScope),
+  };
+}

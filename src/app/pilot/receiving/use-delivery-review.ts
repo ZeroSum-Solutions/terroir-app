@@ -1,0 +1,122 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
+import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, importDeliveryCsv, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
+  type DeliveryDraft, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
+import { adoptLegacyPending, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
+import type { LookupCandidateView, PilotScopeView, ReceiptSubmission, ReceiptView } from "./receiving-api";
+type Pending = { candidate: LookupCandidateView; submission: ReceiptSubmission } | null;
+export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending, restore: (row: DeliveryRow) => void, getBase: () => ReceivingDraft | null) {
+  const actor = scope?.actorUserId, business = scope?.businessId, venue = scope?.venueId;
+  const identity = actor ? `${actor}:${business}:${venue}` : null;
+  const [state, setState] = useState<{ identity: string | null; draft: DeliveryDraft | null; snapshot: DeliveryDraftSnapshot | null; blocked: boolean; notice: string }>({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" });
+  const ref = useRef(state), restoreRef = useRef(restore), pendingRef = useRef(pending), baseRef = useRef(getBase), generation = useRef(0);
+  useEffect(() => { restoreRef.current = restore; pendingRef.current = pending; baseRef.current = getBase; });
+  const suspended = useRef(false), hidden = useRef<typeof state | null>(null);
+  const invalidateGeneration = useCallback(() => { ++generation.current; }, []);
+  const update = useCallback((next: typeof state) => { ref.current = next; setState(next); }, []);
+  const retain = useCallback((draft: DeliveryDraft, allowReset = false, basis = ref.current.snapshot) => {
+    if (suspended.current) return false;
+    const saved = basis ? saveDeliveryDraftAgainst(basis, draft, undefined, allowReset) : null;
+    update({ ...ref.current, draft, snapshot: saved ?? basis, blocked: !saved, notice: saved ? "" : "Delivery review could not be retained. Resolve storage before receiving or changing rows." }); return saved !== null;
+  }, [update]);
+  useEffect(() => {
+    const epoch = ++generation.current; suspended.current = false; hidden.current = null;
+    void Promise.resolve().then(() => {
+      if (epoch !== generation.current) return;
+      update({ identity, draft: null, snapshot: null, blocked: true, notice: "" });
+      if (!actor || !business || !venue) return;
+      try {
+        const partition = receivingScopeSchema.parse({ actorUserId: actor, businessId: business, venueId: venue });
+        const snapshot = readDeliveryDraftSnapshot(partition, () => crypto.randomUUID());
+        let draft = snapshot.value;
+        if (pendingRef.current) draft = adoptLegacyPending(draft, { ...pendingRef.current, submission: safeDeliverySubmission(pendingRef.current.submission) });
+        const base = baseRef.current();
+        if (!draft.rows.length && !pendingRef.current && base?.attempt) {
+          const row = { ...newDeliveryRow(base.attempt.operationKey, 1, base.query, base.sourceRef), accepted: base.packageCount,
+            candidate: base.attempt.candidate, operationKey: base.attempt.operationKey,
+            legacyReview: { product: base.query, packageCount: base.packageCount, sourceRef: base.sourceRef } };
+          draft = { ...draft, rows: [row], activeRowId: row.id };
+        }
+        if (!retain(draft, false, snapshot)) return;
+        const selected = draft.rows.find(row => row.id === draft.activeRowId);
+        if (selected) restoreRef.current(selected);
+      } catch { update({ identity, draft: null, snapshot: null, blocked: true, notice: "Saved delivery review cannot be safely recovered. It has not been replaced." }); }
+    });
+    return invalidateGeneration;
+  }, [identity, actor, business, venue, retain, update, invalidateGeneration]);
+  useEffect(() => {
+    if (!pending) return;
+    const epoch = generation.current;
+    void Promise.resolve().then(() => {
+      if (suspended.current || epoch !== generation.current || ref.current.identity !== identity || !ref.current.draft || ref.current.blocked) return;
+      try {
+        const draft = adoptLegacyPending(ref.current.draft, { ...pending, submission: safeDeliverySubmission(pending.submission) });
+        if (draft !== ref.current.draft) retain(draft);
+      } catch { update({ ...ref.current, blocked: true, notice: "The saved receipt does not match its delivery row. Retry the original request; do not replace its quantities." }); }
+    });
+  }, [pending, identity, retain, update]);
+  useEffect(() => {
+    const guard = (event: Event) => { if (suspended.current || ref.current.blocked) event.preventDefault(); };
+    const clear = (event: Event) => {
+      ++generation.current;
+      if (isPilotVisibilityCheck(event)) {
+        hidden.current ??= ref.current; suspended.current = true;
+        setState({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" });
+      } else { suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
+    };
+    const unload = (event: BeforeUnloadEvent) => { if (ref.current.draft && (suspended.current || ref.current.blocked)) { event.preventDefault(); event.returnValue = ""; } };
+    window.addEventListener("beforeunload", unload); window.addEventListener("terroir:workspace-navigation", guard); window.addEventListener("terroir:session-changed", clear);
+    return () => { window.removeEventListener("beforeunload", unload); window.removeEventListener("terroir:workspace-navigation", guard); window.removeEventListener("terroir:session-changed", clear); };
+  }, [update]);
+  const live = state.identity === identity && identity !== null ? state : { ...state, draft: null, blocked: true };
+  function current() { const value = ref.current; if (suspended.current || value.identity !== identity || value.blocked || !value.draft) throw new Error("delivery_unavailable"); return value.draft; }
+  function changeRow(row: DeliveryRow) { const draft = current(); return retain({ ...draft, rows: draft.rows.map(item => item.id === row.id ? row : item) }); }
+  function active() { const draft = current(); return draft.rows.find(row => row.id === draft.activeRowId) ?? null; }
+  function bind(candidate: LookupCandidateView, operationKey: string, product: string, accepted: string, sourceRef: string) {
+    try {
+      let draft = current(), row = draft.rows.find(item => item.id === draft.activeRowId);
+      if (!row) {
+        if (draft.rows.length >= 100 || draft.kind === "csv") throw new Error("delivery_select_source_row");
+        row = newDeliveryRow(operationKey, draft.rows.length + 1, product, sourceRef); draft = { ...draft, activeRowId: row.id, rows: [...draft.rows, row] };
+      }
+      const next = editDeliveryRow(row, { candidate, operationKey, product, accepted: row.accepted || accepted, sourceRef });
+      return retain({ ...draft, rows: draft.rows.map(item => item.id === next.id ? next : item) });
+    } catch { return false; }
+  }
+  function edit(patch: DeliveryPatch) { try { const row = active(); return row ? changeRow(editDeliveryRow(row, patch)) : false; } catch { return false; } }
+  function select(id: string) {
+    try { const draft = current(); if (draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) return false;
+      const row = draft.rows.find(item => item.id === id); if (!row || row.status !== "review") return false;
+      if (!retain({ ...draft, activeRowId: id })) { update({ ...ref.current, draft }); return false; }
+      restoreRef.current(row); return true;
+    } catch { return false; }
+  }
+  function prepare(submission: ReceiptSubmission) { try { const row = current().rows.find(item => item.operationKey === submission.operationKey); return row ? changeRow(prepareDeliveryRow(row, safeDeliverySubmission(submission))) : false; } catch { return false; } }
+  /** True when nothing needed releasing or the released row was retained; false when retention failed. */
+  function release(operationKey: string) {
+    try { const row = current().rows.find(item => item.operationKey === operationKey); if (!row || row.status !== "prepared") return true; return changeRow(releaseDeliveryRow(row)); } catch { return false; }
+  }
+  function acknowledge(submission: ReceiptSubmission, receipt: ReceiptView) {
+    try { const draft = current(), row = draft.rows.find(item => item.operationKey === submission.operationKey); if (!row) return false;
+      return retain({ ...draft, rows: draft.rows.map(item => item.id === row.id ? recordDeliveryRow(row, safeDeliverySubmission(submission), receipt.receipt) : item), activeRowId: null });
+    } catch { return false; }
+  }
+  function resumeAccess() {
+    const saved = hidden.current;
+    if (!suspended.current) return;
+    if (!saved || saved.identity !== identity) return;
+    ++generation.current; suspended.current = false; hidden.current = null; update(saved);
+  }
+  function purgeAccess() { ++generation.current; suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
+  return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null, bind, edit, select, prepare, release, acknowledge,
+    confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },
+    zero: () => { try { const draft = current(), row = active(); return row ? retain({ ...draft, activeRowId: null, rows: draft.rows.map(item => item.id === row.id ? zeroDeliveryRow(row) : item) }) : false; } catch { return false; } },
+    importText: (text: string) => { try { const draft = current(); if (draft.rows.length) return false; return retain(importDeliveryCsv(draft.scope, text, () => crypto.randomUUID())); } catch { if (!suspended.current) update({ ...ref.current, notice: "Check the bounded delivery CSV headers and row values." }); return false; } },
+    clear: () => { try { const draft = current(); if (draft.rows.some(row => ["prepared", "legacy_pending"].includes(row.status))) return false;
+      if (!retain(emptyDelivery(draft.scope), true)) { update({ ...ref.current, draft }); return false; } return true;
+    } catch { return false; } },
+    retryRetention: () => { if (suspended.current) return false; const draft = ref.current.draft; return draft ? retain(deliveryDraftSchema.parse(draft)) : false; },
+  };
+}

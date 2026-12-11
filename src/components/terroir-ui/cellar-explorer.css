@@ -1,0 +1,44 @@
+.terroir-cellar-stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-block-size: 22rem;
+  padding: var(--spacing-lg) var(--spacing-xs);
+  overflow: hidden;
+  touch-action: pan-y;
+}
+.terroir-cellar-stage.is-3d { perspective: 900px; cursor: grab; }
+.terroir-cellar-stage.is-3d:active { cursor: grabbing; }
+.terroir-cellar-rack { inline-size: min(100%, 32rem); transform-style: preserve-3d; }
+.terroir-cellar-shelf {
+  padding: var(--spacing-sm);
+  background: var(--t-surface-raised);
+  border: 1px solid var(--t-edge);
+  border-block-end: var(--spacing-xs) solid var(--t-edge);
+  border-radius: var(--radius-sm);
+}
+.terroir-cellar-shelf + .terroir-cellar-shelf { margin-block-start: var(--spacing-xs); }
+.terroir-cellar-slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--spacing-xs); }
+.terroir-cellar-slot {
+  display: flex;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: var(--spacing-xs);
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-3xs);
+  border: 1px solid var(--t-edge);
+  border-radius: var(--radius-md);
+  color: var(--t-ink);
+  background: var(--t-surface);
+  cursor: pointer;
+}
+.terroir-cellar-slot:hover { background: var(--t-surface-sunken); }
+.terroir-cellar-slot[aria-pressed="true"] { outline: 2px solid var(--t-mark); outline-offset: 2px; }
+.is-3d .terroir-cellar-shelf { transform: translateZ(16px); box-shadow: var(--t-shadow-card); }
+@media (prefers-reduced-motion: reduce) {
+  .terroir-cellar-stage.is-3d { perspective: none; cursor: default; }
+  .terroir-cellar-rack { transform: none !important; }
+  .is-3d .terroir-cellar-shelf { transform: none; }
+}

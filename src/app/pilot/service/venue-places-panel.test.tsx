@@ -1,0 +1,91 @@
+import {act,createElement,type ReactNode} from "react";
+import {createRoot,type Root} from "react-dom/client";
+import {beforeEach,afterEach,describe,it,expect,vi} from "vitest";
+import {StockWorkspaceLoader} from "./stock-workspace";
+import {VenuePlacesPanel} from "./venue-places-panel";
+import {user,scope,id,workspace,bottle,receipt} from "@/domains/custody/venue-place.fixtures.test-helper";
+import {locatedBottleSchema} from "@/domains/custody/stock-read";
+import {venuePlaceSha256,readVenuePlaceRecovery,venuePlaceRecoveryKey} from "@/domains/custody/venue-place-recovery";
+import type {VenuePlaceRequest} from "@/domains/custody/venue-place-contract";
+vi.mock("motion/react",()=>{const element=(tag:string)=>function MockMotion(props:Record<string,unknown>){const{children,initial:_i,layout:_l,layoutId:_id,layoutDependency:_d,animate:_a,transition:_t,whileTap:_w,...dom}=props;return createElement(tag,dom,children as ReactNode);};return{motion:{button:element("button"),section:element("section"),span:element("span")}};});
+const selected=locatedBottleSchema.parse({bottle,custodyLocationId:id(12),locationLabel:"Bin",identity:{wineId:bottle.wineId,packageId:id(23),producerName:"Producer",wineName:"Wine",vintageKind:"non_vintage",vintageYear:null,volumeMl:750}});
+let root:Root,container:HTMLDivElement;const committed=vi.fn();
+beforeEach(()=>{localStorage.clear();committed.mockReset();(globalThis as typeof globalThis&{IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;vi.spyOn(window,"matchMedia").mockReturnValue({matches:true,media:"",onchange:null,addEventListener:vi.fn(),removeEventListener:vi.fn(),addListener:vi.fn(),removeListener:vi.fn(),dispatchEvent:()=>true});container=document.createElement("div");document.body.append(container);root=createRoot(container);});
+afterEach(async()=>{await act(async()=>root.unmount());document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();});
+// Wall-clock deadline: real crypto.subtle digests run on a shared threadpool, so a fixed tick count (~0.5s) is too tight under load.
+async function until(condition:()=>boolean){const deadline=Date.now()+10_000;while(Date.now()<deadline){if(condition())return;await act(async()=>{await new Promise(resolve=>setTimeout(resolve,5));});}throw new Error("C6 UI did not settle");}
+async function click(text:string){const b=[...container.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent?.trim()===text);if(!b)throw new Error(`Missing ${text}`);await act(async()=>b.click());}
+function field(label:string){const node=container.querySelector<HTMLInputElement|HTMLSelectElement>(`[aria-label="${label}"]`);if(!node)throw new Error(`Missing ${label}`);return node;}
+function checkbox(label:string){const node=field(label);if(!(node instanceof HTMLInputElement))throw new Error(`Expected checkbox ${label}`);return node;}
+async function fill(label:string,value:string){const node=field(label),prototype=node instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype;await act(async()=>{Object.getOwnPropertyDescriptor(prototype,"value")!.set!.call(node,value);node.dispatchEvent(new Event(node instanceof HTMLSelectElement?"change":"input",{bubbles:true}));});}
+async function mount(selectedValue=selected){await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selectedValue} locked={false} onCommitted={committed}/>));await click("Venue places and sealed placement");await until(()=>!!container.querySelector('[aria-label="Place action"]')||container.textContent?.includes("unavailable")===true);}
+async function create(){await fill("Parent place",id(11));await fill("Place kind","bin");await fill("Parent place",id(11));await fill("Place name","New bin");await act(async()=>field("I reviewed the exact placement").click());}
+describe("explicit venue places review UI",()=>{
+ it("loads read-only, preserves unparsed edits through equivalent scope refresh and guards close/navigation/unload",async()=>{const fetch=vi.fn(async()=>Response.json(workspace));vi.stubGlobal("fetch",fetch);await mount();await fill("Place name"," unparsed ");await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={{...scope}} selected={selected} locked={false} onCommitted={committed}/>));expect(field("Place name").value).toBe(" unparsed ");expect(fetch).toHaveBeenCalledTimes(1);for(const type of ["terroir:workspace-navigation","beforeunload"]){const event=new Event(type,{cancelable:true});window.dispatchEvent(event);expect(event.defaultPrevented).toBe(true);}await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="Close action panel"]')!.click());expect(container.textContent).toContain("Clear the unsubmitted place draft");expect(field("Place name").value).toBe(" unparsed ");});
+ it("keeps duplicate-name IDs distinct and clears confirmation after any edit or hierarchy refresh",async()=>{vi.stubGlobal("fetch",vi.fn(async()=>Response.json(workspace)));await mount();await create();expect(checkbox("I reviewed the exact placement").checked).toBe(true);await fill("Place name","Edited");expect(checkbox("I reviewed the exact placement").checked).toBe(false);await act(async()=>field("I reviewed the exact placement").click());await click("Refresh place authority and hierarchy");await until(()=>!checkbox("I reviewed the exact placement").checked);expect(container.textContent).toContain(id(12));expect(container.textContent).toContain(id(13));});
+ it("retains selected bottle snapshot independently of later service selection without any automatic write",async()=>{const fetch=vi.fn(async()=>Response.json(workspace));vi.stubGlobal("fetch",fetch);await mount();await fill("Place action","move");await click("Use selected sealed bottle snapshot");await fill("Destination place",id(13));await fill("Move reason","Move to service");const changed={...selected,bottle:{...bottle,bottleId:id(99)}};await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={{...scope}} selected={changed} locked={false} onCommitted={committed}/>));expect(container.textContent).toContain(`Retained bottle ${bottle.bottleId}`);expect(container.textContent).toContain(`Current service selection: Wine · ${id(99)}`);expect(readVenuePlaceRecovery(user,scope).draft.bottle?.bottleId).toBe(bottle.bottleId);expect(fetch).toHaveBeenCalledTimes(1);});
+ it("retains full original create request across lost acknowledgement and reload, then accepts exact replay",async()=>{const bodies:string[]=[];let lose=true;vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method!=="POST")return Response.json(workspace);bodies.push(String(init.body));if(lose)throw new Error("lost");const request=JSON.parse(String(init.body)) as VenuePlaceRequest;return Response.json({actorUserId:user,scope,canonicalRequest:String(init.body),requestSha256:await venuePlaceSha256(String(init.body)),receipt:{...receipt(request),replayed:true}});}));await mount();await create();expect(bodies).toEqual([]);await click("Retain and record placement");await until(()=>bodies.length===1&&container.textContent?.includes("Placement uncertain")===true);await act(async()=>root.unmount());root=createRoot(container);lose=false;await mount();await click("Retry exact saved placement");await until(()=>container.textContent?.includes("Placement confirmed")===true);expect(bodies[1]).toBe(bodies[0]);expect(committed).toHaveBeenCalledTimes(1);expect(container.textContent).toContain("Exact replay confirmed");});
+ it("blocks corrupted retained digest and unavailable permissions without discarding recovery or writing",async()=>{vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>init?.method==="POST"?Promise.reject(new Error("lost")):Response.json(workspace)));await mount();await create();await click("Retain and record placement");await until(()=>readVenuePlaceRecovery(user,scope).journal?.status==="uncertain");const key=venuePlaceRecoveryKey(user,scope),value=JSON.parse(localStorage.getItem(key)!);value.journal.request.command.name="Tampered";const raw=JSON.stringify(value);localStorage.setItem(key,raw);await act(async()=>root.unmount());root=createRoot(container);const fetch=vi.fn(async()=>Response.json(workspace));vi.stubGlobal("fetch",fetch);await mount();expect(container.textContent).toContain("recovery is unavailable");expect(localStorage.getItem(key)).toBe(raw);expect(fetch).toHaveBeenCalledTimes(1);});
+});
+
+it("locks editing during hierarchy refresh and retains uncertainty after a lost-ack403",async()=>{let finish:((value:Response)=>void)|undefined,refreshing=false,posts=0;vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method==="POST"){posts++;if(posts===1)throw new Error("lost acknowledgement");return Response.json({code:"venue_places_denied"},{status:403});}if(refreshing)return new Promise<Response>(resolve=>{finish=resolve;});return Response.json(workspace);}));await mount();await fill("Place name","A");refreshing=true;await click("Refresh place authority and hierarchy");expect(field("Place name").disabled).toBe(true);await until(()=>!!finish);await act(async()=>finish!(Response.json(workspace)));await until(()=>!field("Place name").disabled);expect(field("Place name").value).toBe("A");await create();await click("Retain and record placement");await until(()=>container.textContent?.includes("Placement uncertain")===true);const original=readVenuePlaceRecovery(user,scope).journal!.request;await click("Retry exact saved placement");await until(()=>posts===2);expect(readVenuePlaceRecovery(user,scope).journal?.status).toBe("uncertain");expect(readVenuePlaceRecovery(user,scope).journal?.request).toEqual(original);expect(container.textContent).not.toContain("Clear final placement attempt");});
+
+
+it("blocks the final placement POST when service becomes locked during transport digest validation",async()=>{const fetch=vi.fn(async()=>Response.json(workspace));vi.stubGlobal("fetch",fetch);await mount();await create();const original=crypto.subtle.digest.bind(crypto.subtle);let calls=0,release!:()=>void,entered!:()=>void;const held=new Promise<void>(resolve=>{entered=resolve;});vi.spyOn(crypto.subtle,"digest").mockImplementation((algorithm,data)=>{if(++calls!==2)return original(algorithm,data);entered();return new Promise<ArrayBuffer>((resolve,reject)=>{release=()=>{void original(algorithm,data).then(resolve,reject);};});});await click("Retain and record placement");await held;const raw=localStorage.getItem(venuePlaceRecoveryKey(user,scope));expect(readVenuePlaceRecovery(user,scope).journal?.status).toBe("uncertain");await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={true} onCommitted={committed}/>));await act(async()=>{release();await new Promise(resolve=>setTimeout(resolve,10));});expect(fetch).toHaveBeenCalledTimes(1);expect(localStorage.getItem(venuePlaceRecoveryKey(user,scope))).toBe(raw);expect(committed).not.toHaveBeenCalled();});
+
+
+it("makes no place read while collapsed, even across a visibility recheck",async()=>{
+ const fetch=vi.fn(async()=>Response.json(workspace));vi.stubGlobal("fetch",fetch);
+ await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed}/>));
+ await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+ expect(fetch).not.toHaveBeenCalled();
+ await click("Venue places and sealed placement");await until(()=>!!container.querySelector('[aria-label="Place action"]'));expect(fetch).toHaveBeenCalled();
+ await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="Close action panel"]')!.click());fetch.mockClear();
+ await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+ expect(fetch).not.toHaveBeenCalled();
+});
+it("releases the parent dirty lock when a recheck denies place access",async()=>{
+ let denied=false;const dirty=vi.fn();vi.stubGlobal("fetch",vi.fn(async()=>Response.json(denied?{...workspace,permissions:{managePlaces:false,placeSealed:false}}:workspace)));
+ await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed} onDirty={dirty}/>));
+ await click("Venue places and sealed placement");await until(()=>!!container.querySelector('[aria-label="Place action"]'));await fill("Place name","draft");expect(dirty).toHaveBeenLastCalledWith(true);
+ denied=true;await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+ await until(()=>container.textContent?.includes("no longer assigned")===true);expect(dirty).toHaveBeenLastCalledWith(false);
+});
+it("preserves a quota-failed placement name and exact input across visibility revalidation without hidden writes",async()=>{
+ let resolve!:(response:Response)=>void,checking=false;
+ const stock={actorUserId:user,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[selected],lots:[]};
+ vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/stock")?(checking?new Promise<Response>(done=>{resolve=done;}):Response.json(stock)):Response.json(workspace)));
+ await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{()=> <VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed}/>}</StockWorkspaceLoader>));
+ await click("Venue places and sealed placement");await until(()=>!!container.querySelector('[aria-label="Place action"]'));
+ const node=field("Place name"),backing=window.localStorage,write=vi.fn(()=>{throw new Error("quota");});
+ vi.spyOn(window,"localStorage","get").mockReturnValue({get length(){return backing.length;},clear:backing.clear.bind(backing),key:backing.key.bind(backing),getItem:backing.getItem.bind(backing),setItem:write,removeItem:backing.removeItem.bind(backing)});
+ expect((node as HTMLInputElement).disabled).toBe(false);await fill("Place name","latest unsaved private bin");expect(write).toHaveBeenCalled();expect(node.value).toBe("latest unsaved private bin");expect(container.textContent).toContain("Storage refused this edit");write.mockClear();checking=true;
+ await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+ expect(node.closest("[hidden][inert]")).not.toBeNull();await click("Retain and record placement");expect(write).not.toHaveBeenCalled();
+ await act(async()=>resolve(Response.json(stock)));
+ expect(field("Place name")).toBe(node);expect(node.closest("[hidden]")).toBeNull();expect(node.value).toBe("latest unsaved private bin");expect(container.textContent).toContain("Storage refused this edit");expect(write).not.toHaveBeenCalled();expect(committed).not.toHaveBeenCalled();
+});
+
+
+it("uses fresh per-action placement permissions after stock-authorized visibility without replacing entered drafts",async()=>{
+ let checking=false;
+ const stock={actorUserId:user,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[selected],lots:[]};
+ vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/stock")?Response.json(stock):Response.json(checking?{...workspace,permissions:{managePlaces:false,placeSealed:true}}:workspace)));
+ await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{()=> <VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed}/>}</StockWorkspaceLoader>));
+ await click("Venue places and sealed placement");await until(()=>!!container.querySelector('[aria-label="Place action"]'));await fill("Place name","Preserved private draft");const node=field("Place name");checking=true;
+ await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+ expect(field("Place name")).toBe(node);expect(node.value).toBe("Preserved private draft");expect(node.disabled).toBe(true);expect(field("Place action").disabled).toBe(false);expect(node.closest("[hidden]")).toBeNull();expect(committed).not.toHaveBeenCalled();
+});
+
+
+it("permits explicit place recovery retry after visibility cancels the first deferred place read",async()=>{
+ let first=true,release!:(response:Response)=>void;
+ const stock={actorUserId:user,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[selected],lots:[]};
+ vi.stubGlobal("fetch",vi.fn(async(url:string)=>{if(url.startsWith("/api/pilot/stock"))return Response.json(stock);if(first){first=false;return new Promise<Response>(done=>{release=done;});}return Response.json(workspace);}));
+ await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{()=> <VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed}/>}</StockWorkspaceLoader>));
+ await click("Venue places and sealed placement");await until(()=>typeof release==="function");expect(container.querySelector('[aria-label="Place name"]')).toBeNull();
+ await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+ await click("Reload place access and recovery");await until(()=>!!container.querySelector('[aria-label="Place name"]'));await fill("Place name","Fresh recovered field");
+ await act(async()=>release(Response.json({...workspace,places:[]})));
+ expect(field("Place name").value).toBe("Fresh recovered field");expect(container.textContent).toContain("Exact venue hierarchy (4)");
+});

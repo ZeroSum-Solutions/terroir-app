@@ -1,0 +1,21 @@
+import { describe,it,expect,vi,afterEach } from "vitest";
+import { submitAssertion,recheckWine,requestAdvice,loadDiscovery } from "./discovery-api";
+import { assertion,receipt,scope,candidate,request,id } from "@/domains/pilot/advice/fixtures.test-helper";
+afterEach(()=>vi.unstubAllGlobals());
+describe("discovery client strict receipts and handoff",()=>{
+ it("retains uncertainty for mismatched, denied and lost assertion responses",async()=>{for(const response of [Response.json({scope,canonicalRequest:"{}",receipt}),Response.json({scope:{...scope,actorUserId:id(99)},canonicalRequest:JSON.stringify(assertion),receipt}),Response.json({message:"Denied"},{status:403})]){vi.stubGlobal("fetch",vi.fn().mockResolvedValue(response));expect(await submitAssertion(assertion)).toEqual({status:"uncertain"});}vi.stubGlobal("fetch",vi.fn().mockRejectedValue(new Error("lost")));expect(await submitAssertion(assertion)).toEqual({status:"uncertain"});vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({scope,canonicalRequest:JSON.stringify(assertion),receipt})));expect((await submitAssertion(assertion)).status).toBe("confirmed");});
+ it("rejects foreign scope, mismatched advice and any injected seller/navigation URL",async()=>{vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({scope,packageId:candidate.packageId,checkedAt:new Date().toISOString(),available:true,destination:"https://unverified-seller.invalid/pay",seller:"unavailable"})));await expect(recheckWine(scope,candidate.packageId)).rejects.toThrow();vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({scope,requestId:request.requestId,canonicalRequest:"{}",checkedAt:new Date().toISOString(),status:"unavailable",reason:"missing_token",packageId:null,confidence:null,candidatePackageIds:[],seller:"unavailable"})));await expect(requestAdvice(request)).rejects.toThrow();});
+ it("refuses advice candidates outside the exact shortlist even when the request echo matches",async()=>{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({scope,requestId:request.requestId,canonicalRequest:JSON.stringify(request),checkedAt:new Date().toISOString(),status:"unavailable",reason:"missing_token",packageId:null,confidence:null,candidatePackageIds:[id(99)],seller:"unavailable"})));
+  await expect(requestAdvice(request)).rejects.toThrow("Advice response does not match this request.");
+ });
+
+ it("accepts reordered exact assertion scope and presents a fixed malformed-stock error",async()=>{
+  const reordered={venueId:scope.venueId,tenantId:scope.tenantId,actorId:scope.actorId,actorUserId:scope.actorUserId};
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({scope:reordered,canonicalRequest:JSON.stringify(assertion),receipt})));
+  expect((await submitAssertion(assertion)).status).toBe("confirmed");
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({private:"SYNTHETIC_NOT_FOR_ERROR_COPY"})));
+  await expect(loadDiscovery("")).rejects.toThrow("Stock data could not be verified. Retry discovery.");
+ });
+
+});

@@ -1,0 +1,74 @@
+"use client";
+import {useWorkspaceAccess} from "./workspace-access";
+import {isPilotVisibilityCheck} from "@/lib/pilot/navigation-events";
+import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
+import type {CustodyScope} from "@/domains/custody/contract";
+import {createVenueMoveRequest,createVenuePlaceRequest,type VenuePlacesWorkspace} from "@/domains/custody/venue-place-contract";
+import {verifiedVenuePlaceSnapshot,captureVenuePlaceSnapshot,assertPendingVenuePlace,beginVenuePlaceSnapshot,settleVenuePlaceSnapshot,saveVenuePlaceDraft,clearVenuePlace,venuePlaceDraftDirty,type VenuePlaceSnapshot,type VenuePlaceDraft,type VenuePlaceRecovery} from "@/domains/custody/venue-place-recovery";
+import {captureWorkflowAdmission,assertWorkflowAdmissionCurrent,verifyWorkflowAdmissionDigests,type LocalServiceWork} from "@/domains/custody/workflow-admission";
+import {loadVenuePlaces,submitVenuePlace} from "./venue-places-api";
+export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLocked:boolean,onCommitted:()=>void,getServiceWork?:()=>LocalServiceWork,authority?:VenuePlacesWorkspace){
+ const accessCurrent=useWorkspaceAccess();
+ const{actorId,tenantId,venueId}=input,scope=useMemo(()=>({actorId,tenantId,venueId}),[actorId,tenantId,venueId]),key=`${actorUserId}:${actorId}:${tenantId}:${venueId}`;
+ const[loaded,setLoaded]=useState<{key:string;workspace:VenuePlacesWorkspace|null;recovery:VenuePlaceRecovery;authority?:VenuePlacesWorkspace}|null>(null),[active,setActive]=useState(false),[revision,setRevision]=useState(0),[loading,setLoading]=useState(true),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[blocked,setBlocked]=useState(false),[confirmed,setConfirmed]=useState(false),[unpersisted,setUnpersisted]=useState<VenuePlaceDraft|null>(null);
+ const authorityRef=useRef(authority);useLayoutEffect(()=>{authorityRef.current=authority;},[authority]);
+ const serviceWork=useRef(getServiceWork);useLayoutEffect(()=>{serviceWork.current=getServiceWork;},[getServiceWork]);
+ const externalLock=useRef(externalLocked);useLayoutEffect(()=>{externalLock.current=externalLocked;},[externalLocked]);
+ const epoch=useRef(0),editorRevision=useRef(0),snapshot=useRef<VenuePlaceSnapshot|null>(null),state=useRef<VenuePlaceRecovery|null>(null),sending=useRef(false),loadingRef=useRef(true),unpersistedRef=useRef(false);
+ useLayoutEffect(()=>{const invalidate=()=>{epoch.current++;};invalidate();return invalidate;},[key]);
+ const recovery=loaded?.key===key?loaded.recovery:null,current=loaded?.key===key&&loaded.workspace?{...loaded,workspace:authority&&loaded.authority!==authority?authority:loaded.workspace}:null;
+ useEffect(()=>{const generation=++epoch.current,editor=editorRevision.current,controller=new AbortController();loadingRef.current=true;
+ void(async()=>{const workspace=active?await loadVenuePlaces(actorUserId,scope,controller.signal):null;if(generation!==epoch.current)return;const saved=await verifiedVenuePlaceSnapshot(actorUserId,scope);if(generation!==epoch.current||editor!==editorRevision.current||unpersistedRef.current)return;snapshot.current=saved;state.current=saved.value;sending.current=false;loadingRef.current=false;setLoading(false);setLoaded({key,workspace,recovery:saved.value,authority:authorityRef.current});setBusy(false);setBlocked(false);setConfirmed(false);setNotice("");})().catch(()=>{if(generation===epoch.current){loadingRef.current=false;setLoading(false);setBlocked(true);setNotice("Current place authority, hierarchy or recovery is unavailable. No placement can be sent.");}});
+ const invalidate=()=>{epoch.current++;controller.abort();};return invalidate;},[actorUserId,scope,key,revision,active]);
+ useEffect(()=>{const change=(event:Event)=>{epoch.current++;if(isPilotVisibilityCheck(event)){sending.current=false;loadingRef.current=false;setLoading(false);setBusy(false);setConfirmed(false);return;}snapshot.current=null;state.current=null;loadingRef.current=true;setLoading(true);setLoaded(null);setConfirmed(false);setRevision(v=>v+1);};window.addEventListener("terroir:session-changed",change);return()=>window.removeEventListener("terroir:session-changed",change);},[]);
+ const draft=recovery?(unpersisted??recovery.draft):null,pending=recovery?.journal?.status==="uncertain",dirty=!recovery||loading||blocked||busy||!!pending||!!draft&&venuePlaceDraftDirty(draft);
+ useEffect(()=>{const guard=(event:Event)=>{if(dirty)event.preventDefault();},unload=(event:BeforeUnloadEvent)=>{if(dirty){event.preventDefault();event.returnValue="";}};window.addEventListener("terroir:workspace-navigation",guard);window.addEventListener("beforeunload",unload);return()=>{window.removeEventListener("terroir:workspace-navigation",guard);window.removeEventListener("beforeunload",unload);};},[dirty]);
+ function restore(next:VenuePlaceRecovery,saved?:VenuePlaceSnapshot){const captured=saved??captureVenuePlaceSnapshot(actorUserId,scope);if(JSON.stringify(captured.value)!==JSON.stringify(next)||!saved&&captured.raw!==JSON.stringify(next))throw new Error("placement_saved_changed");snapshot.current=captured;state.current=captured.value;setLoaded(old=>old?.key===key?{...old,recovery:captured.value}:old);}
+ function refresh(){if(!accessCurrent()||sending.current||loadingRef.current||pending||unpersistedRef.current)return;loadingRef.current=true;setLoading(true);setConfirmed(false);setRevision(v=>v+1);}
+ function change(patch:Partial<VenuePlaceDraft>){const s=state.current;if(!accessCurrent()||!current||!s||sending.current||loadingRef.current||s.journal||blocked)return;editorRevision.current++;const nextDraft={...(draft??s.draft),...patch},next=saveVenuePlaceDraft(s,nextDraft);setConfirmed(false);if(!next){unpersistedRef.current=true;setUnpersisted(nextDraft);setBlocked(true);setNotice("Storage refused this edit. The text remains here; no request can be sent.");return;}try{restore(next);}catch{setBlocked(true);}}
+ async function send(){
+  const s=state.current,original=snapshot.current;
+  if(!accessCurrent()||!current||!s||!original||sending.current||loadingRef.current||blocked||externalLocked)return;
+  const generation=epoch.current;sending.current=true;setBusy(true);
+  try{
+   let retained=original,request=s.journal?.status==="uncertain"?s.journal.request:null;
+   if(!request){
+    if(s.journal||!confirmed)return;
+    const d=s.draft;
+    if(d.mode==="create"){
+     if(!d.parentId)throw new Error("parent");
+     request=createVenuePlaceRequest(actorUserId,scope,crypto.randomUUID(),current.workspace,{placeId:crypto.randomUUID(),parentId:d.parentId,placeKind:d.placeKind,name:d.name});
+    }else{
+     if(!d.bottle||!d.packageId||!d.sourcePlaceId||!d.destinationPlaceId)throw new Error("bottle");
+     request=createVenueMoveRequest(actorUserId,scope,crypto.randomUUID(),current.workspace,d.bottle,d.packageId,d.sourcePlaceId,d.destinationPlaceId,d.reason,confirmed);
+    }
+   }
+   const exactRequest=request,makeFrame=()=>({workflow:"placement" as const,actorUserId,scope,request:exactRequest,
+    generation:epoch.current,editorRevision:editorRevision.current,...(serviceWork.current?.()??{form:null,failedSave:false})});
+   // Capture counterpart bytes once, before either preparation/transport digest.
+   const admission=captureWorkflowAdmission(window.localStorage,makeFrame()),editor=editorRevision.current;
+   await verifyWorkflowAdmissionDigests(admission);
+   if(!accessCurrent()||generation!==epoch.current||editor!==editorRevision.current)return;
+   if(!s.journal){
+    const next=await beginVenuePlaceSnapshot(original,exactRequest,()=>accessCurrent()&&generation===epoch.current&&!externalLock.current);
+    if(!accessCurrent()||generation!==epoch.current)return;if(!next)throw new Error("retained");retained=next;restore(next.value,next);
+   }
+   setConfirmed(false);
+   const outcome=await submitVenuePlace(exactRequest,body=>{
+    if(!accessCurrent()||generation!==epoch.current||externalLock.current||retained.raw===null)return false;
+    assertWorkflowAdmissionCurrent(admission,window.localStorage,makeFrame(),retained.raw);
+    assertPendingVenuePlace(retained,exactRequest,body);return true;
+   });
+   // Cross-workflow checks are transport admission only. Valid dispatched ACKs
+   // still settle their own exact token if the same identity remains active.
+   if(!accessCurrent()||generation!==epoch.current)return;if(outcome.status==="blocked")throw new Error("dispatch_blocked");
+   const next=settleVenuePlaceSnapshot(retained,exactRequest,outcome);if(!next)throw new Error("retained");restore(next.value,next);
+   if(outcome.status==="confirmed")onCommitted();
+  }catch{if(accessCurrent()&&generation===epoch.current){setBlocked(true);setNotice("The account or exact saved placement changed. Keep the original request and current text.");}}
+  finally{if(accessCurrent()&&generation===epoch.current){sending.current=false;setBusy(false);}}
+ }
+
+ function clear(){if(!accessCurrent()||!recovery||sending.current||loadingRef.current||blocked)return;const next=clearVenuePlace(recovery);if(next){restore(next);setConfirmed(false);refresh();}else{setBlocked(true);setNotice("Recovery changed. The original attempt remains retained.");}}
+ const activate=useCallback(()=>{setActive(true);return()=>setActive(false);},[]);
+ return{current,draft,pending,dirty,notice,busy,loading,blocked,confirmed,setConfirmed,change,send,clear,refresh,activate,locked:externalLocked||loading||busy||blocked||!!recovery?.journal};
+}

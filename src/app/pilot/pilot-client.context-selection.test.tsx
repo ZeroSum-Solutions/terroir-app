@@ -1,0 +1,90 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { PERSONA_STORAGE_KEY } from "@/domains/personas/preferences";
+import type { WorkspaceContext } from "@/domains/personas/workspace-context";
+const { push } = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("./home/recovery-overview", () => ({ RecoveryOverview: () => <p>Read-only recovery</p> }));
+const { PilotClient } = await import("./pilot-client");
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const personal: WorkspaceContext = { kind: "personal", tenantId: id(1), tenantName: "Private cellar", venueId: null, capabilities: { collection: true, service: false, receive: false, correct: false, count: false } };
+const venue: WorkspaceContext = { kind: "business", tenantId: id(2), tenantName: "Business", venueId: id(3), venueName: "Dining room", capabilities: { collection: false, service: true, receive: true, correct: false, count: false } };
+const roots: Root[] = [];
+beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); push.mockReset(); });
+afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); localStorage.clear(); });
+async function mount() { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(<PilotClient />)); return container; }
+const ready = (contexts: WorkspaceContext[]) => Response.json({ contexts });
+const button = (container: HTMLElement, text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === text)!;
+function deferred() { let resolve!: (r: Response) => void; const promise = new Promise<Response>(done => { resolve = done; }); return { resolve, promise }; }
+
+describe("capability-aware pilot home", () => {
+  it("opens personal collection without asking for a venue catalog", async () => {
+    const fetch = vi.fn().mockResolvedValue(ready([personal])); vi.stubGlobal("fetch", fetch);
+    const container = await mount(); expect(container.textContent).toContain("Private cellar");
+    expect(container.querySelector<HTMLAnchorElement>('a[href^="/pilot/collection"]')?.href).toContain(`tenantId=${personal.tenantId}`);
+    expect(container.querySelector('a[href^="/pilot/receiving"]')).toBeNull(); expect(fetch.mock.calls[0][0]).toBe("/api/pilot/workspaces");
+  });
+  it("requires a choice for multiple authorized workspaces and preserves scope links", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready([venue, personal]))); const container = await mount();
+    expect(container.textContent).toContain("Choose your workspace"); expect(container.querySelector('a[href^="/pilot/service"]')).toBeNull();
+    await act(async () => button(container, "Dining room · Business").click());
+    const href = container.querySelector<HTMLAnchorElement>('a[href^="/pilot/receiving"]')!.href;
+    expect(href).toContain(`businessId=${venue.tenantId}`); expect(href).toContain(`venueId=${venue.venueId}`);
+    expect(document.activeElement?.textContent).toBe("Dining room");
+  });
+  it("never grants a denied capability through presentation preferences", async () => {
+    localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify({ version: 1, mode: "service", serviceRole: "owner", goal: "reconcile" }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready([venue]))); const container = await mount();
+    expect(container.querySelector('a[href^="/pilot/count"]')).toBeNull(); expect(container.querySelector('a[href^="/pilot/collection"]')).toBeNull();
+    expect(container.querySelector('a[href^="/pilot/discovery"]')).not.toBeNull();
+  });
+  it("does not steal focus on the initial read", async () => { vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready([personal]))); await mount(); expect(document.activeElement).toBe(document.body); });
+  it("clears old destinations as soon as a session changes and rejects late prior responses", async () => {
+    const old = deferred(); const current = deferred(); vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise));
+    const container = await mount(); await act(async () => { announcePilotSessionChange(); old.resolve(ready([venue])); });
+    expect(container.querySelector('a[href^="/pilot/service"]')).toBeNull();
+    await act(async () => current.resolve(ready([personal]))); expect(container.textContent).toContain("Private cellar"); expect(container.textContent).not.toContain("Dining room");
+  });
+  it("invalidates a loaded home during session change", async () => {
+    const next = deferred(); vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(ready([personal])).mockReturnValueOnce(next.promise)); const container = await mount();
+    await act(async () => announcePilotSessionChange()); expect(container.querySelector('a[href^="/pilot/collection"]')).toBeNull();
+    await act(async () => next.resolve(new Response(null, { status: 401 }))); expect(container.querySelector("#pilot-email")).not.toBeNull();
+  });
+  it("guards navigation without changing the workspace", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready([venue, personal]))); const container = await mount();
+    const guard = (event: Event) => event.preventDefault(); window.addEventListener("terroir:workspace-navigation", guard);
+    try { await act(async () => button(container, "Dining room · Business").click()); expect(container.textContent).toContain("Choose your workspace"); } finally { window.removeEventListener("terroir:workspace-navigation", guard); }
+  });
+  it("signs out and clears private destinations", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(ready([personal])).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(new Response(null, { status: 401 })); vi.stubGlobal("fetch", fetch);
+    const container = await mount(); await act(async () => button(container, "Sign out").click());
+    expect(fetch.mock.calls[1]).toEqual(["/api/pilot/session", { method: "DELETE" }]); expect(container.querySelector('a[href^="/pilot/collection"]')).toBeNull(); expect(container.querySelector("#pilot-email")).not.toBeNull();
+  });
+  it("broadcasts successful sign-out after a newer read resolves old private destinations", async () => {
+    const logout = deferred(); const fetch = vi.fn().mockResolvedValueOnce(ready([personal])).mockReturnValueOnce(logout.promise).mockResolvedValueOnce(ready([personal])).mockResolvedValueOnce(new Response(null, { status: 401 })); vi.stubGlobal("fetch", fetch);
+    const container = await mount(); await act(async () => button(container, "Sign out").click());
+    await act(async () => announcePilotSessionChange()); expect(container.querySelector('a[href^="/pilot/collection"]')).not.toBeNull();
+    await act(async () => logout.resolve(Response.json({})));
+    expect(fetch).toHaveBeenCalledTimes(4); expect(container.querySelector('a[href^="/pilot/collection"]')).toBeNull(); expect(container.querySelector("#pilot-email")).not.toBeNull();
+  });
+  it("broadcasts successful sign-in after a newer signed-out read without stale navigation", async () => {
+    const login = deferred(); const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })).mockReturnValueOnce(login.promise).mockResolvedValueOnce(new Response(null, { status: 401 })).mockResolvedValueOnce(ready([personal])); vi.stubGlobal("fetch", fetch);
+    const container = await mount(); container.querySelector<HTMLInputElement>("#pilot-email")!.value = "synthetic@example.com"; container.querySelector<HTMLInputElement>("#pilot-password")!.value = "test";
+    await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await act(async () => announcePilotSessionChange()); await act(async () => login.resolve(Response.json({})));
+    expect(fetch).toHaveBeenCalledTimes(4); expect(container.textContent).toContain("Private cellar"); expect(push).not.toHaveBeenCalled();
+  });
+  it("keeps the existing sign-in and onboarding entry", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(ready([personal]))); const container = await mount();
+    const email = container.querySelector<HTMLInputElement>("#pilot-email")!; const password = container.querySelector<HTMLInputElement>("#pilot-password")!; email.value = "synthetic@example.com"; password.value = "test";
+    await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(push).toHaveBeenCalledWith("/pilot/start"); expect(password.value).toBe("");
+  });
+  it("does not render malformed, revoked or absent workspace data", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [{ ...personal, tenantId: "bad" }] })).mockResolvedValueOnce(ready([]))); const container = await mount();
+    expect(container.textContent).toContain("temporarily unavailable"); await act(async () => button(container, "Try again").click()); expect(container.textContent).toContain("No workspace is assigned");
+  });
+});

@@ -1,0 +1,57 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { PersonaOnboarding } from "@/components/terroir-ui/persona-onboarding";
+import { readPreference, savePreference, type PersonaPreference } from "@/domains/personas/preferences";
+import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { preferredWorkspace } from "@/domains/personas/workspace-start";
+import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+
+type State = { kind: "ready"; contexts: WorkspaceContext[]; initial: PersonaPreference | null; revision: number } | { kind: "loading" | "signed-out" | "unavailable" };
+
+export function StartClient() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const [state, setState] = useState<State>({ kind: "loading" });
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const [result, setResult] = useState<{ workspace: string; message: string; href: string } | null>(null);
+  useEffect(() => {
+    const changed = () => {
+      setState({ kind: "loading" });
+      setResult(null);
+      setSessionRevision((value) => value + 1);
+    };
+    window.addEventListener("terroir:session-changed", changed);
+    return () => window.removeEventListener("terroir:session-changed", changed);
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
+      if (controller.signal.aborted) return;
+      if (response.status === 401) { setState({ kind: "signed-out" }); return; }
+      const data = workspacesSchema.safeParse(await response.json().catch(() => null));
+      if (controller.signal.aborted) return;
+      let initial: PersonaPreference | null = null;
+      try { initial = readPreference(localStorage); } catch { /* Storage is optional for presentation. */ }
+      setState(response.ok && data.success ? { kind: "ready", contexts: data.data.contexts, initial, revision: sessionRevision } : { kind: "unavailable" });
+    }).catch(() => { if (!controller.signal.aborted) setState({ kind: "unavailable" }); });
+    return () => controller.abort();
+  }, [sessionRevision]);
+  if (state.kind === "loading" || (state.kind === "ready" && state.revision !== sessionRevision)) return <p role="status">Loading your workspaces…</p>;
+  if (state.kind === "signed-out") return <p>Start by <Link href="/pilot" className="underline focus-ring">signing in</Link>.</p>;
+  if (state.kind !== "ready") return <p role="alert">Your workspaces are unavailable. Reload to try again.</p>;
+  const selected = selectedWorkspace(state.contexts, params);
+  if (!selected) return <section><p>Select an authenticated workspace first.</p><div className="mt-md flex flex-wrap gap-sm">{state.contexts.map((context) => <Link className="inline-flex min-h-11 items-center rounded-pill border border-rule px-md focus-ring" key={workspaceKey(context)} href={workspaceHref("/pilot/start", context)}>{context.tenantName}{context.kind === "business" ? ` · ${context.venueName}` : " · Personal"}</Link>)}</div>{state.contexts.length === 0 ? <p className="mt-md">No workspace is assigned to this account.</p> : null}</section>;
+  if (result?.workspace === workspaceKey(selected)) return <section role="status"><p>{result.message}</p><Link href={result.href} onClick={(event) => { if (!requestWorkspaceNavigation(result.href)) event.preventDefault(); }} className="mt-md inline-flex min-h-11 items-center rounded-pill bg-primary px-md text-seal-ink focus-ring">Open available view</Link></section>;
+  return <PersonaOnboarding key={workspaceKey(selected)} initial={state.initial} completionLabel="Open my workspace" onComplete={(preference) => {
+    let saved = false;
+    try { saved = savePreference(localStorage, preference); } catch { /* Keep the confirmed choice for this visit. */ }
+    const destination = preferredWorkspace(preference, selected);
+    const href = workspaceHref(destination.path, selected);
+    if (destination.notice || !saved) { setResult({ workspace: workspaceKey(selected), message: destination.notice ?? "This browser could not save your preference. Your selected view is available for this visit.", href }); return; }
+    if (requestWorkspaceNavigation(href)) router.push(href);
+    else setResult({ workspace: workspaceKey(selected), message: "Your current draft could not be retained. Resolve it before opening another view.", href });
+  }} />;
+}

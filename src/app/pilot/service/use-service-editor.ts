@@ -1,0 +1,59 @@
+"use client";
+import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CustodyScope } from "@/domains/custody/contract";
+import type { LocalServiceWork } from "@/domains/custody/workflow-admission";
+import { readServiceFormSnapshot, saveServiceFormAgainst, type ServiceForm, type ServiceFormSnapshot } from "@/domains/custody/service-form";
+import { useWorkspaceAccess } from "./workspace-access";
+import { operationStorage } from "./use-physical-operation";
+
+type Identity = Readonly<{ actorUserId: string; scope: CustodyScope }>;
+type Editor = Readonly<{ identity: Identity; generation: number; revision: number; form: ServiceForm;
+  snapshot: ServiceFormSnapshot | null; status: "recovering" | "ready" | "unsaved" | "unavailable" }>;
+
+/** The displayed form and its original minted storage token commit together. */
+export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
+  const accessCurrent = useWorkspaceAccess();
+  const { actorId, tenantId, venueId } = scope;
+  const identity = useMemo<Identity>(() => ({ actorUserId, scope: { actorId, tenantId, venueId } }), [actorUserId, actorId, tenantId, venueId]);
+  const empty = useMemo<ServiceForm>(() => ({ version: 1, actorUserId, scope: identity.scope, selectedId: null, forms: {} }), [identity, actorUserId]);
+  const [editor, setEditor] = useState<Editor>(() => ({ identity, generation: 0, revision: 0, form: empty, snapshot: null, status: "recovering" }));
+  const generation = useRef(0), active = useRef<{ identity: Identity; generation: number } | null>(null);
+  const permission = useRef<Editor | null>(null);
+  useLayoutEffect(() => {
+    const current = { identity, generation: ++generation.current };
+    active.current = current; permission.current = null;
+    return () => { permission.current = null; active.current = null; generation.current++; };
+  }, [identity]);
+  useLayoutEffect(() => {
+    if (active.current?.identity === editor.identity && active.current.generation === editor.generation && editor.status === "ready" && editor.snapshot) permission.current = editor;
+    return () => { if (permission.current === editor) permission.current = null; };
+  }, [editor]);
+  useEffect(() => {
+    const current = active.current;
+    if (!current || current.identity !== identity) return;
+    let recovered: Editor;
+    try {
+      const snapshot = readServiceFormSnapshot(operationStorage(), actorUserId, identity.scope);
+      recovered = { ...current, revision: 0, form: snapshot.value ?? empty, snapshot, status: "ready" };
+    } catch { recovered = { ...current, revision: 0, form: empty, snapshot: null, status: "unavailable" }; }
+    // No writable snapshot/ref is published before this complete payload commits.
+    startTransition(() => setEditor(recovered));
+  }, [identity, actorUserId, empty]);
+  function current() {
+    return accessCurrent() && permission.current === editor && editor.identity === identity && active.current?.identity === identity
+      && active.current.generation === editor.generation && editor.status === "ready" && editor.snapshot !== null;
+  }
+  function save(next: ServiceForm): "saved" | "unsaved" | "blocked" {
+    if (!current() || !editor.snapshot) return "blocked";
+    permission.current = null;
+    const snapshot = saveServiceFormAgainst(operationStorage(), editor.snapshot, next);
+    setEditor({ ...editor, revision: editor.revision + 1, form: next, snapshot: snapshot ?? editor.snapshot, status: snapshot ? "ready" : "unsaved" });
+    return snapshot ? "saved" : "unsaved";
+  }
+  function getServiceWork(): LocalServiceWork {
+    return current() ? { form: editor.form, failedSave: false } : { form: null, failedSave: true };
+  }
+  const matched = editor.identity === identity;
+  return { editor, form: matched ? editor.form : empty, ready: matched && editor.status === "ready", current, save, getServiceWork,
+    recoveryNotice: matched && editor.status === "unavailable" ? "Bottle forms could not be recovered. No new request can submit." : "" };
+}

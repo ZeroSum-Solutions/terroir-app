@@ -1,0 +1,27 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Exact SHA-256 of the public temporary-secret fixture; not an API key"
+condition = "AND"
+paths = ['''(^|/)src/app/api/dev-login/route\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^fcc10d33162838e7b9e468c681194474d040cd9844c9e8c69f11e0e1aa0d8010$''']
+
+[[allowlists]]
+description = "Exact SHA-256 evidence pins for the independently reviewed synthetic sign-in; not credentials"
+condition = "AND"
+paths = ['''^scripts/local/next-ten/preview_admission\.py$''']
+regexTarget = "secret"
+regexes = [
+  '''^08eaeff4404ef46263f14fb7941683889ffeeab0e06d849a07db08ae32947136$''',
+  '''^17e3d7c23c44f504ebd469fb785e6cfd6bfb37775d66b051f1f3b0853e6f649b$''',
+  '''^b6a2bff13391d2d3680c2f85d581f74137de10b67b4f138c748530f8bb78c0d1$''',
+  '''^94a891ea3eedcef52a15c06b48ef1985adf973748215e56b7cb6cde07578930f$''',
+  '''^33ce4e75f1a4e37b0234402a3cfa7d5a91f5914494507f08903029b8881a2f34$''',
+  '''^589acab873012038b76904538c95bee39af911dbe5557fe10f743b8e70ea5474$''',
+  '''^49011dbb5adf8297a1cb2fd87f35430da416c059c9da19a2f0c21bb443095cc3$''',
+  '''^d622223f0c9449b32c43c49e8d6141e3969c0aca2a3f7e894e4d8a0974b8a603$''',
+  '''^40052c9febf1e9b7cee7acdf289b3654bf5d17b2e50787eeee1cefd3fc566ce6$''',
+  '''^96aa7528b29db5b274e37bb65d730bfa8fadfef4e50817bc0ec3e6187f78ea53$''',
+]

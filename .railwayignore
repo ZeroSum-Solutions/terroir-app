@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+test-invoices
+.DS_Store
+.env*
+.gstack
+.tmp
+**/.tmp
+*.dump
+*.bak
+credentials.json
+auth.json

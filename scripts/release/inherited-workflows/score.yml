@@ -1,0 +1,128 @@
+# BND-030 / DEBT-007
+#
+# Manually-triggered scoring sweep. Runs scripts/test-invoices.ts
+# against the committed test-invoices/ fixture set and publishes the
+# resulting JSON as a workflow artifact.
+#
+# *** NOT TRIGGERED ON PUSH OR PR ***
+# This workflow fires real Azure Document Intelligence + OpenRouter
+# API calls. Each run costs money. Trigger manually via the GitHub
+# Actions "Run workflow" button when you want to measure scanner
+# accuracy — e.g. after a prompt or model change.
+#
+# Required secrets (add under Settings → Secrets and variables →
+# Actions) before the workflow can complete successfully:
+#   - AZURE_DOC_INTELLIGENCE_ENDPOINT
+#   - AZURE_DOC_INTELLIGENCE_KEY
+#   - OPENROUTER_API_KEY
+#
+# INT-015: the secret names match the environment variables
+# src/lib/scanner/ocr-service.ts reads. Earlier drafts shortened
+# them to AZURE_DOC_INTEL_* — the scanner never reads that form, so
+# the workflow would have silently run with empty Azure credentials.
+#
+# Optional: commit a baseline at the repo root named
+# test-results-baseline.json. When present, the workflow compares
+# the new avgConfidence against the baseline and FAILS the run if
+# the new score dropped by more than 0.02 — a cheap regression gate
+# that you can opt into by committing a known-good baseline.
+#
+# To establish the baseline for the first time:
+#   1. Add the 3 required secrets under Settings → Secrets → Actions.
+#   2. Trigger this workflow manually (Actions tab → "Run workflow").
+#   3. Download the `scoring-opus-<sha>` artifact.
+#   4. Rename the JSON inside to test-results-baseline.json, commit to
+#      the repo root.
+#   5. Every subsequent manual run now compares against it.
+#
+# Security note: the `model` input is constrained to opus|sonnet via
+# the choice type, so injection is structurally impossible — but we
+# still pass it to run: via env: to model the safe pattern.
+
+name: Score scanner accuracy
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Claude model to sweep with"
+        required: true
+        default: "opus"
+        type: choice
+        options:
+          - opus
+          - sonnet
+
+jobs:
+  score:
+    name: Run test-invoices sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      AZURE_DOC_INTELLIGENCE_ENDPOINT: ${{ secrets.AZURE_DOC_INTELLIGENCE_ENDPOINT }}
+      AZURE_DOC_INTELLIGENCE_KEY: ${{ secrets.AZURE_DOC_INTELLIGENCE_KEY }}
+      MODEL: ${{ inputs.model }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 9
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run scoring sweep
+        run: npx tsx scripts/test-invoices.ts --model "$MODEL"
+
+      - name: Resolve output filename
+        id: out
+        run: |
+          if [ "$MODEL" = "opus" ]; then
+            echo "file=test-results.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "file=test-results-$MODEL.json" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload result artifact
+        uses: actions/upload-artifact@v4
+        env:
+          ARTIFACT_FILE: ${{ steps.out.outputs.file }}
+        with:
+          name: scoring-${{ env.MODEL }}-${{ github.sha }}
+          path: ${{ steps.out.outputs.file }}
+          if-no-files-found: error
+
+      - name: Compare against baseline (if present)
+        env:
+          CURRENT_FILE: ${{ steps.out.outputs.file }}
+        run: |
+          if [ ! -f test-results-baseline.json ]; then
+            echo "No test-results-baseline.json committed — skipping regression check."
+            exit 0
+          fi
+          CURRENT_FILE="$CURRENT_FILE" node -e '
+            const current = require("./" + process.env.CURRENT_FILE);
+            const baseline = require("./test-results-baseline.json");
+            const avg = (x) => {
+              const ok = x.results.filter(r => !r.error);
+              return ok.length ? ok.reduce((s, r) => s + r.avgConfidence, 0) / ok.length : 0;
+            };
+            const c = avg(current), b = avg(baseline);
+            console.log("avgConfidence now=" + c.toFixed(3) + " baseline=" + b.toFixed(3));
+            if (c < b - 0.02) {
+              console.error("REGRESSION: scoring dropped >0.02 vs baseline");
+              process.exit(1);
+            }
+          '

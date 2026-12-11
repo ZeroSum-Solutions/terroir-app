@@ -1,0 +1,85 @@
+// Pure, ungated unit tests for src/test/fixtures/pilot-fresh-sql.ts's
+// provisioning builder. String assertions over the generated SQL only — no
+// psql, no network. Cleanup SQL is covered by ./pilot-fresh-cleanup-sql.test.ts.
+import { describe, expect, it } from "vitest";
+
+import { FRESH_ID_PREFIX, freshId } from "./pilot-fresh-env";
+import type { Actor, PilotFreshActorName } from "./pilot-fresh-env";
+import { buildProvisioningSql } from "./pilot-fresh-sql";
+
+const ACTOR_NAMES: PilotFreshActorName[] = ["a1", "a1Cost", "a2", "b1", "revoked", "noGrant"];
+
+function fakeActors(): Record<PilotFreshActorName, Actor> {
+  return Object.fromEntries(ACTOR_NAMES.map((name, index) => [name, {
+    id: `00000000-0000-4000-8000-00000000000${index}`,
+    email: `${name}@example.test`,
+    password: "unused",
+  }])) as Record<PilotFreshActorName, Actor>;
+}
+
+function provision() {
+  return buildProvisioningSql("run-sql-1", ACTOR_NAMES, fakeActors());
+}
+
+/** The grant row a `VALUES (...)` tuple describes, keyed by its grant id. */
+function grantTuple(sql: string, grantId: string): string {
+  const line = sql.split("\n").find((candidate) => candidate.includes(`'${grantId}'`));
+  if (line === undefined) throw new Error(`no grant tuple for ${grantId}`);
+  return line;
+}
+
+describe("buildProvisioningSql", () => {
+  it("names the 0153 capability columns the ledger rechecks", () => {
+    // 0153:4-6 adds them, defaulting to false; 0153:551 requires can_receive on
+    // the SAME grant, so a fixture that omits the column grants nothing.
+    expect(provision().sql).toContain(
+      "can_view_catalog, view_cost, can_receive, can_correct, enter_cost,",
+    );
+  });
+
+  it("gives the receiving operator can_receive and no cost rights at all", () => {
+    const { ids, sql } = provision();
+    const tuple = grantTuple(sql, freshId("run-sql-1", "grant-a1"));
+    // role, can_view_catalog, view_cost, can_receive, can_correct, enter_cost
+    expect(tuple).toContain("'staff', true, false, true, false, false");
+    expect(tuple).toContain(`'${ids.venues.a1}'`);
+  });
+
+  it("gives the owner cost entry, cost visibility and correction on one grant", () => {
+    const tuple = grantTuple(provision().sql, freshId("run-sql-1", "grant-a1cost"));
+    expect(tuple).toContain("'owner', true, true, true, true, true");
+  });
+
+  it("leaves the scope-separation actors unable to receive", () => {
+    const { sql } = provision();
+    for (const label of ["grant-a2", "grant-b1"]) {
+      const tuple = grantTuple(sql, freshId("run-sql-1", label));
+      expect(tuple).toMatch(/'(staff|owner)', true, (true|false), false, false, false/);
+    }
+  });
+
+  it("provisions the approved product the receiving journey searches for", () => {
+    const { ids, sql } = provision();
+    expect(sql).toContain("INSERT INTO public.pilot_producers");
+    expect(sql).toContain("INSERT INTO public.pilot_wines");
+    expect(sql).toContain("INSERT INTO public.pilot_releases");
+    expect(sql).toContain("INSERT INTO public.pilot_packages");
+    expect(sql).toContain("INSERT INTO public.pilot_catalog_approvals");
+    expect(sql).toContain("INSERT INTO public.pilot_approval_costs");
+    expect(sql).toContain("'Foucault'");
+    expect(sql).toContain("'Clos Rougeard'");
+    expect(sql).toContain("'year', 2019");
+    expect(sql).toContain("'bottle', 750");
+    // Approved into business A / venue A1 — the only scope a1 can resolve.
+    expect(sql).toContain(
+      `('${ids.catalog.approvalId}', '${ids.catalog.packageId}', '${ids.businesses.a}', '${ids.venues.a1}'`,
+    );
+  });
+
+  it("keeps every provisioned id inside the f153a000 namespace", () => {
+    const { ids } = provision();
+    for (const id of Object.values(ids.catalog)) {
+      expect(id.startsWith(`${FRESH_ID_PREFIX}-`)).toBe(true);
+    }
+  });
+});

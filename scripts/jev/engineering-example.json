@@ -1,0 +1,11 @@
+{
+  "revision": "0000000000000000000000000000000000000000",
+  "disclosure": "private",
+  "checks": [
+    {
+      "id": "focused_tests",
+      "status": "not_run",
+      "summary": "Example placeholder. Replace with the actual command, exit status, counts and relevant evidence for the tested revision."
+    }
+  ]
+}

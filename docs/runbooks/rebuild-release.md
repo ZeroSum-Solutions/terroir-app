@@ -1,0 +1,118 @@
+# Terroir v2 release preflight
+
+The v2 source is `ZeroSum-Solutions/terroir-app`. A release must use a new,
+separately verified web service and database. The other Terroir application is a
+different project; its hosted resources and data are preserved.
+
+## Current status
+
+On October 13, 2026, Supabase again refused a new isolated staging project with
+HTTP 402 for an account reason. The approved
+new-resource cap is $25/month. It does not authorize settling those existing
+invoices. No hosted readiness is established by compilation, local synthetic
+proof, an open PR or this preflight.
+
+## Source checkpoint
+
+From a clean, reviewed feature commit:
+
+```sh
+bash scripts/local/candidate-env.sh node --test scripts/release/rebuild-preflight.test.mjs
+bash scripts/local/candidate-env.sh node scripts/release/rebuild-preflight.mjs
+```
+
+The preflight checks the repository, committed tree and file modes. It rejects
+runtime stores, dotenv values, database dumps, private keys and linked files.
+It refuses export attributes that could omit or transform source and checks fixture
+filenames before excluding them. It records the source SHA and inventory hash. It never loads credentials,
+contacts a provider, changes settings, deploys or migrates a database. A separate
+redacted secrets scan is still required: file names do not prove content safety.
+Run `gitleaks detect --source . --no-banner --redact --log-opts BASE..HEAD`, replacing
+BASE with the recorded checkpoint base. Record its exact argv, base, HEAD SHA
+and zero exit in the private evidence receipt for the commit being packaged.
+Also scan the inspected extracted source archive with `gitleaks dir --no-banner --redact ARCHIVE_DIRECTORY` and record its zero exit and the archive SHA256. This covers retained files predating BASE. Never publish unredacted scanner output.
+
+Use `--archive /absolute/path/under/Backups/terroir-release/checkpoint.tar` to
+create a new mode-0600 Git source archive, excluding the retained `test-invoices/`
+fixture directory. The source fixture files remain in Git. The parent must exist and the destination
+must not. Failed partial archives remain preserved; choose a new name rather
+than overwriting. Inspect the archive and retain the returned SHA256. Never
+upload the live worktree, even with `.railwayignore`; private ignored runtime
+files exist there. This source archive is not a database backup or public asset
+bundle. Public/server environment values must be bound separately at deployment.
+
+## Normal login build premise
+
+`next.config.ts` sets `skipProxyUrlNormalize: true` for Next 16.2.12. This global
+URL-normalization opt-out preserves Flight headers so `src/proxy.ts` can deny
+RSC, router-state, prefetch, segment-prefetch, action and next-url requests to
+`GET /login`. Ordinary document reads remain allowed; HEAD and POST remain denied.
+
+Bind the normal application's build to the exact configuration and proxy/policy
+Source. The installed `getDefineEnv()` must select
+`process.env.__NEXT_NO_MIDDLEWARE_URL_NORMALIZE` from this configuration. Rebuild
+before testing the compiled proxy; an older build does not establish that binding.
+The isolated bootstrap entry keeps its separate raw-request gate and fixed profile.
+Source-only adapter tests use declared inert stubs and do not prove the compiled
+proxy, a build or a running application. Root must complete normal-route regression
+and the existing 40 browser cases before assigning release or criterion credit.
+
+## Target binding
+
+After creating and independently verifying only the new candidate resources,
+prepare a value-free metadata manifest outside the repository. Supply exactly:
+`version:1`, `sourceRepository`, `sourceCommit`, `supabaseProjectRef`,
+`railwayProjectId`, `railwayServiceId`, `railwayEnvironmentId`, `appOrigin`,
+`monthlyCapUsd:25`, `syntheticOnly:true`.
+
+Pass that independently verified metadata file to the preflight with its
+`--target` option. Do not manufacture resource identities to satisfy this check.
+
+It binds the exact source and rejects known protected IDs, mismatched sources,
+unsafe origins and unknown fields. Passing this validates metadata only. Root
+must still inspect authenticated provider metadata for exact new ownership,
+repository linkage, region/size, per-service resource limits, one replica,
+private server-only keys and total cost. A shared workspace hard cap would
+affect unrelated applications; never change it for this project.
+
+Execute the reviewed empty-target capability probe, frozen migrations, private
+synthetic SQL/Auth/HTTP/browser checks and restore/recovery rehearsal before
+promotion. Record actual exits, target identities and exact deployed SHA.
+Do not weaken failed role/extension guards or reuse another project's database.
+
+## Candidate CI
+
+Devin authorized whole source CI and reviewed merge on October 13, 2026.
+The sole active definition is `.github/workflows/rebuild-source.yml`, named
+`Rebuild source checks`. `scripts/release/rebuild-ci.template.yml` mirrors it.
+It runs for PRs targeting `main` and pushes to `main`. It uses GitHub-hosted Ubuntu, SHA-pinned actions, Node 24.18.0 and
+pnpm 10.34.1. Every workflow `run` command uses `candidate-env.sh`, which retains CI
+presence alongside its non-provider environment allowlist; installation uses
+the frozen lockfile with lifecycle scripts disabled. The workflow grants
+only read access to repository contents and uses no provider secrets,
+deployment environments, database services or self-hosted runners.
+
+`scripts/release/inherited-workflows/` preserves the seven inherited workflows
+byte-for-byte, outside GitHub's executable directory.
+The backup, preview-health and Playwright contracts read those archived files.
+The candidate workflow contract verifies the exact archive hashes and rejects
+extra active workflows, unpinned actions and unsafe trigger/runner/command drift.
+
+Source gates cover release guards and committed-source preflight, typecheck,
+the pilot/persona/custody/domain suites, physical-stock and collection-read
+adapters, collection APIs and route policy, workflow and live-proof warning
+contracts, changed surface lint, design/size/API/product/feature-ledger checks and compilation.
+The inherited full product suite refuses CI without its required live database;
+it is not selected here. SQL/Auth/browser/restore and hosted rehearsal remain
+separate release gates. A source CI pass does not establish product or hosted
+readiness.
+
+Before enabling repository Actions, disable all seven registered inherited
+workflow IDs and verify their `disabled_manually` states. Keep those IDs
+disabled while the candidate PR runs and after merge. Once those disablements
+are verified, push the reviewed candidate workflow while Actions is disabled,
+enable Actions, open the consolidation PR and inspect its actual run
+on the exact head commit and require `Rebuild source checks` through branch
+protection before merge. Record the settings, check result and merged SHA
+separately from hosted admission. This worker prepares the commit; the root
+release coordinator owns settings, push and merge.

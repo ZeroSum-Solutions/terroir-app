@@ -1,0 +1,49 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PersonaPreference } from "@/domains/personas/preferences";
+import type { WorkspaceContext } from "@/domains/personas/workspace-context";
+import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { StartClient } from "./start-client";
+const route = vi.hoisted(() => ({ query: "", push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.query), useRouter: () => ({ push: route.push }) }));
+vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
+vi.mock("@/components/terroir-ui/persona-onboarding", () => ({ PersonaOnboarding: ({ onComplete }: { onComplete: (choice: PersonaPreference) => void }) => <button onClick={() => onComplete({ version: 1, mode: "collector", goal: "browse" })}>Choose collection</button> }));
+const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
+const venue: WorkspaceContext = { kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "Dining room", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } };
+const personal: WorkspaceContext = { kind: "personal", tenantId: id(3), tenantName: "Private owner", venueId: null, capabilities: { receive: false, correct: false, service: false, count: false, collection: true } };
+const roots: Root[] = [];
+beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); route.query = `businessId=${venue.tenantId}&venueId=${venue.venueId}`; route.push.mockReset(); });
+afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; localStorage.clear(); vi.unstubAllGlobals(); });
+async function mount() { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(<StartClient />)); return { container, root }; }
+
+describe("real workspace onboarding", () => {
+  it("cannot restore old ready choices from a response arriving during the session-change batch", async () => {
+    let old!: (response: Response) => void; let current!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockReturnValueOnce(new Promise<Response>(done => { old = done; }))
+      .mockReturnValueOnce(new Promise<Response>(done => { current = done; })));
+    const { container } = await mount();
+    await act(async () => {
+      announcePilotSessionChange(); old(Response.json({ contexts: [venue] })); await Promise.resolve();
+    });
+    expect(container.querySelector("button")).toBeNull();
+    await act(async () => current(new Response(null, { status: 401 })));
+    expect(container.textContent).toContain("signing in");
+  });
+  it("does not carry a result or scope destination into another workspace", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    const { container, root } = await mount(); await act(async () => container.querySelector("button")!.click());
+    expect(container.querySelector("a")?.getAttribute("href")).toContain(`businessId=${venue.tenantId}`);
+    expect(route.push).not.toHaveBeenCalled();
+    route.query = `tenantId=${personal.tenantId}`; await act(async () => root.render(<StartClient />));
+    expect(container.querySelector("a")).toBeNull(); expect(container.textContent).toBe("Choose collection");
+  });
+  it("removes choices on a session change before the next authentication response", async () => {
+    let resolve!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [venue] })).mockReturnValueOnce(new Promise<Response>((done) => { resolve = done; })));
+    const { container } = await mount(); expect(container.querySelector("button")).not.toBeNull();
+    await act(async () => announcePilotSessionChange()); expect(container.querySelector("button")).toBeNull(); expect(container.textContent).toContain("Loading");
+    await act(async () => resolve(new Response(null, { status: 401 }))); expect(container.textContent).toContain("signing in");
+  });
+});

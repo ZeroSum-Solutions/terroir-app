@@ -1,0 +1,474 @@
+@import "tailwindcss";
+
+/*
+ * Terroir Design System — token layer
+ * Source: DESIGN.md (Lit Rack v3, October 11).
+ * Do not edit values here without updating DESIGN.md first — the two are held
+ * in agreement by `scripts/check-design-token-sync.mjs`.
+ *
+ * Architecture:
+ *  1. Runtime theme variables (--t-*) — the light "Daylight" values on :root,
+ *     swapped to the dark "Nocturne" set under [data-theme="dark"], and under
+ *     prefers-color-scheme: dark when no explicit choice is stored.
+ *  2. @theme inline — maps Tailwind tokens onto the runtime variables, so
+ *     every token utility (bg-canvas, text-ink, border-rule…) retints per mode
+ *     with zero component changes.
+ *  The Cantina alias shim (hairline, beige, bridge-surface, sage, powder,
+ *  amber, blush-wash, gold, success/warning/danger) is GONE. Every call site
+ *  was migrated to the contract vocabulary, so there is exactly one name for
+ *  each role and no second spelling for a reviewer to reach for.
+ *
+ * Two rules govern the boundary tokens and they are not interchangeable:
+ *   `rule` — decorative. Alpha is fine. Exempt under WCAG 1.4.11.
+ *   `edge` — load-bearing. Solid, >= 3:1, never alpha, because an alpha border
+ *            changes ratio with whatever is composited behind it.
+ */
+
+/* ── Light — "Daylight" (default) ─────────────────────────────── */
+:root {
+  --t-primary: #10121a;
+  --t-primary-hover: #242833;
+  --t-accent: #7a6224;
+  --t-mark: #7a6224;
+  --t-focus: #2f55d4;
+  --t-canvas: #f4f5f8;
+  --t-surface: #ffffff;
+  --t-surface-raised: #f7f8fa;
+  --t-surface-sunken: #ebedf2;
+  --t-wash: #edeff3;
+  --t-ink: #10121a;
+  --t-ink-soft: #464b5b;
+  --t-grey: #626879;
+  --t-ink-disabled: #8a8e9e;
+  --t-rule: #e1e3ea;
+  --t-rule-strong: #cbcfd9;
+  --t-edge: #7b8192;
+  --t-seal-ink: #ffffff;
+  --t-ready: #1f7a48;
+  --t-ready-wash: #e8f3ec;
+  --t-ready-ink: #1f7a48;
+  --t-hold: #3557b0;
+  --t-hold-wash: #e9eefb;
+  --t-hold-ink: #3557b0;
+  --t-peak-wash: #ebedf2;
+  --t-peak-ink: #10121a;
+  --t-risk-wash: #fae8ee;
+  --t-risk-ink: #a8173b;
+  --t-window-ramp-start: #e1e3ea;
+  --t-window-marker: #7a6224;
+  --t-card-highlight: transparent;
+  --t-surface-inverse: #10121a;
+  --t-on-inverse: #ffffff;
+  --t-scrim: rgba(4, 5, 8, 0.4);
+  --t-glass: rgba(255, 255, 255, 0.78);
+  --t-glass-solid: rgba(255, 255, 255, 0.96);
+  --t-glass-edge: rgba(16, 18, 26, 0.1);
+  --t-glass-shadow: rgba(16, 18, 26, 0.08);
+  --t-shadow-card: 0 1px 2px rgba(16, 18, 26, 0.05), 0 8px 24px rgba(16, 18, 26, 0.06);
+  --t-shadow-glass: 0 8px 32px rgba(16, 18, 26, 0.1);
+  --t-lit: #b99a45;
+  --t-risk-fill: #a8173b;
+  --t-risk-fill-hover: #8e1332;
+  --t-on-risk: #ffffff;
+  color-scheme: light;
+
+}
+
+/* Current dark theme defaults; palette choices may evolve under DESIGN.md. */
+[data-theme="dark"] {
+  --t-primary: #f2f2f6;
+  --t-primary-hover: #ffffff;
+  --t-accent: #e3cf97;
+  --t-mark: #e3cf97;
+  --t-focus: #e3cf97;
+  --t-canvas: #0a0c11;
+  --t-surface: #13151c;
+  --t-surface-raised: #1a1d25;
+  --t-surface-sunken: #0e1016;
+  --t-wash: #232631;
+  --t-ink: #f2f2f6;
+  --t-ink-soft: #b3b6c4;
+  --t-grey: #9195a6;
+  --t-ink-disabled: #6e7283;
+  --t-rule: #242833;
+  --t-rule-strong: #343846;
+  --t-edge: #757b8c;
+  --t-seal-ink: #0a0c11;
+  --t-ready: #7fcb9b;
+  --t-ready-wash: #14251d;
+  --t-ready-ink: #7fcb9b;
+  --t-hold: #8da9e4;
+  --t-hold-wash: #142039;
+  --t-hold-ink: #8da9e4;
+  --t-peak-wash: #232631;
+  --t-peak-ink: #f2f2f6;
+  --t-risk-wash: #33121d;
+  --t-risk-ink: #ff8ba6;
+  --t-window-ramp-start: #232631;
+  --t-window-marker: #e3cf97;
+  --t-card-highlight: rgba(242, 242, 246, 0.04);
+  --t-surface-inverse: #f2f2f6;
+  --t-on-inverse: #0a0c11;
+  --t-scrim: rgba(4, 5, 8, 0.72);
+  --t-glass: rgba(14, 16, 22, 0.78);
+  --t-glass-solid: rgba(14, 16, 22, 0.96);
+  --t-glass-edge: rgba(242, 242, 246, 0.14);
+  --t-glass-shadow: rgba(0, 0, 0, 0.5);
+  --t-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.035) inset, 0 8px 24px rgba(0, 0, 0, 0.4);
+  --t-shadow-glass: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --t-lit: #e3cf97;
+  --t-risk-fill: #d33358;
+  --t-risk-fill-hover: #d73459;
+  --t-on-risk: #ffffff;
+  color-scheme: dark;
+
+}
+
+/* System dark when the user hasn't chosen explicitly. Must mirror the
+   [data-theme="dark"] block exactly. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    --t-primary: #f2f2f6;
+    --t-primary-hover: #ffffff;
+    --t-accent: #e3cf97;
+    --t-mark: #e3cf97;
+    --t-focus: #e3cf97;
+    --t-canvas: #0a0c11;
+    --t-surface: #13151c;
+    --t-surface-raised: #1a1d25;
+    --t-surface-sunken: #0e1016;
+    --t-wash: #232631;
+    --t-ink: #f2f2f6;
+    --t-ink-soft: #b3b6c4;
+    --t-grey: #9195a6;
+    --t-ink-disabled: #6e7283;
+    --t-rule: #242833;
+    --t-rule-strong: #343846;
+    --t-edge: #757b8c;
+    --t-seal-ink: #0a0c11;
+    --t-ready: #7fcb9b;
+    --t-ready-wash: #14251d;
+    --t-ready-ink: #7fcb9b;
+    --t-hold: #8da9e4;
+    --t-hold-wash: #142039;
+    --t-hold-ink: #8da9e4;
+    --t-peak-wash: #232631;
+    --t-peak-ink: #f2f2f6;
+    --t-risk-wash: #33121d;
+    --t-risk-ink: #ff8ba6;
+    --t-window-ramp-start: #232631;
+    --t-window-marker: #e3cf97;
+    --t-card-highlight: rgba(242, 242, 246, 0.04);
+    --t-surface-inverse: #f2f2f6;
+    --t-on-inverse: #0a0c11;
+    --t-scrim: rgba(4, 5, 8, 0.72);
+    --t-glass: rgba(14, 16, 22, 0.78);
+    --t-glass-solid: rgba(14, 16, 22, 0.96);
+    --t-glass-edge: rgba(242, 242, 246, 0.14);
+    --t-glass-shadow: rgba(0, 0, 0, 0.5);
+    --t-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.035) inset, 0 8px 24px rgba(0, 0, 0, 0.4);
+    --t-shadow-glass: 0 12px 32px rgba(0, 0, 0, 0.55);
+    --t-lit: #e3cf97;
+    --t-risk-fill: #d33358;
+    --t-risk-fill-hover: #d73459;
+    --t-on-risk: #ffffff;
+    color-scheme: dark;
+
+  }
+}
+
+/*
+ * Layers (DESIGN.md — Layers). Named because `z-50` used to mean both "toast"
+ * and "modal", so whether feedback landed above or below a dialog depended on
+ * DOM order. Nothing outside this ladder.
+ *
+ * Chrome geometry and the safe areas it reserves live here too: there were six
+ * hand-written safe-area formulas in the tree and two different header heights.
+ */
+:root {
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-chrome: 20;
+  --z-drag: 30;
+  --z-overlay: 40;
+  --z-dialog: 50;
+  --z-toast: 60;
+
+  --chrome-header: 56px;
+  --chrome-tabbar: 64px;
+  --chrome-fab: 56px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --chrome-header-total: calc(var(--chrome-header) + var(--safe-top));
+  --chrome-tabbar-total: calc(var(--chrome-tabbar) + var(--safe-bottom));
+
+  /* Motion (DESIGN.md — Motion). Nothing animates without a token. */
+  --motion-fast: 120ms;
+  --motion-normal: 200ms;
+  --motion-slow: 320ms;
+}
+
+@theme inline {
+  /* ── Contract tokens ─────────────────────────────────────── */
+  --color-primary: var(--t-primary);
+  --color-primary-hover: var(--t-primary-hover);
+  --color-accent: var(--t-accent);
+  --color-mark: var(--t-mark);
+  --color-lit: var(--t-lit);
+  --color-risk-fill: var(--t-risk-fill);
+  --color-risk-fill-hover: var(--t-risk-fill-hover);
+  --color-on-risk: var(--t-on-risk);
+  --color-focus: var(--t-focus);
+
+  --color-canvas: var(--t-canvas);
+  --color-surface: var(--t-surface);
+  --color-surface-raised: var(--t-surface-raised);
+  --color-surface-sunken: var(--t-surface-sunken);
+  --color-wash: var(--t-wash);
+
+  --color-ink: var(--t-ink);
+  --color-ink-soft: var(--t-ink-soft);
+  --color-grey: var(--t-grey);
+  --color-ink-disabled: var(--t-ink-disabled);
+
+  --color-rule: var(--t-rule);
+  --color-rule-strong: var(--t-rule-strong);
+  --color-edge: var(--t-edge);
+
+  --color-seal-ink: var(--t-seal-ink);
+
+  --color-ready: var(--t-ready);
+  --color-ready-wash: var(--t-ready-wash);
+  --color-ready-ink: var(--t-ready-ink);
+  --color-hold: var(--t-hold);
+  --color-hold-wash: var(--t-hold-wash);
+  --color-hold-ink: var(--t-hold-ink);
+  --color-peak-wash: var(--t-peak-wash);
+  --color-peak-ink: var(--t-peak-ink);
+  --color-risk-wash: var(--t-risk-wash);
+  --color-risk-ink: var(--t-risk-ink);
+
+  --color-surface-inverse: var(--t-surface-inverse);
+  --color-on-inverse: var(--t-on-inverse);
+  --color-scrim: var(--t-scrim);
+  --color-glass-white: var(--t-glass);
+  --color-glass-edge: var(--t-glass-edge);
+  --color-glass-shadow: var(--t-glass-shadow);
+
+  /* Typography — local SIL OFL subsets imported by layout.tsx */
+  --font-serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", serif;
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-signature: "Newsreader", "Iowan Old Style", serif;
+
+  /* Type scale (contract — DESIGN.md typography frontmatter) */
+  --text-micro: 12px;
+  --text-micro--line-height: 1.3;
+  --text-micro--letter-spacing: 0.06em;
+  --text-caption: 12px;
+  --text-caption--line-height: 1.3;
+  --text-caption--letter-spacing: 0.08em;
+  --text-ledger: 14px;
+  --text-ledger--line-height: 1.4;
+  --text-body-sm: 14px;
+  --text-body-sm--line-height: 1.45;
+  --text-control: 16px;
+  --text-control--line-height: 1.45;
+  --text-body: 16px;
+  --text-body--line-height: 1.5;
+  --text-body-lg: 17px;
+  --text-body-lg--line-height: 1.3;
+  --text-subheading: 20px;
+  --text-subheading--line-height: 1.3;
+  --text-heading-sm: 24px;
+  --text-heading-sm--line-height: 1.15;
+  --text-heading: 44px;
+  --text-heading--line-height: 1.04;
+  --text-heading--letter-spacing: -0.022em;
+  --text-display: 64px;
+  --text-display--line-height: 1.02;
+  --text-display--letter-spacing: -0.022em;
+  --text-signature: 44px;
+  --text-signature--line-height: 1.2;
+
+  /* Spacing scale (named tokens alongside the default numeric scale) */
+  --spacing-3xs: 4px;
+  --spacing-2xs: 2px;
+  --spacing-xs: 8px;
+  --spacing-sm: 12px;
+  --spacing-md: 16px;
+  --spacing-lg: 24px;
+  --spacing-xl: 32px;
+  --spacing-2xl: 48px;
+  --spacing-3xl: 64px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px; /* control */
+  --radius-lg: 14px; /* tile */
+  --radius-card: 20px;
+  --radius-pill: 999px;
+
+  /* Shadows — depth comes from ground value first, shadow second. */
+  --shadow-card: var(--t-shadow-card);
+  --shadow-glass: var(--t-shadow-glass);
+  --shadow-sm: 0 1px 2px var(--t-glass-shadow);
+  --shadow-md: 0 2px 8px var(--t-glass-shadow);
+  --shadow-lg: var(--t-shadow-glass);
+
+  /* Motion easings */
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 1, 1);
+
+  /* Layout */
+  --container-prose: 720px;
+  --container-page: 1200px;
+}
+
+html,
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+/* Newsreader carries a variable optical-size axis; let it redraw itself
+   per size rather than scaling one drawing across 13px and 72px. */
+.font-serif,
+[class*="font-serif"] {
+  font-optical-sizing: auto;
+}
+
+/* Tabular numerals for prices, quantities, timestamps */
+.tabular,
+[data-tabular] {
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * The focus recipe (DESIGN.md — Focus). One token, solid, 2px at 2px offset,
+ * on :focus-visible only.
+ *
+ * This replaces `focus:ring-2 focus:ring-accent/25`, which measured 1.54:1 on
+ * light and 1.59:1 on dark — not a weaker indicator, effectively no indicator,
+ * and a WCAG 2.2 SC 2.4.11 failure. It also fired on :focus, so it appeared on
+ * mouse clicks. Never reintroduce an alpha focus ring: an alpha indicator's
+ * ratio depends on whatever is composited behind it and cannot be guaranteed.
+ */
+.focus-ring:focus-visible,
+/* A wrapper (a label around a select, a bordered row around an input) shows
+   the ring for the control it owns — but stands down when the focused control
+   carries its own .focus-ring, so a nested pair never draws two outlines. */
+.focus-ring:has(:focus-visible):not(:has(.focus-ring:focus-visible)) {
+  outline: 2px solid var(--t-focus);
+  outline-offset: 2px;
+}
+.focus-ring:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/*
+ * Same recipe, drawn inward. An outline at a positive offset is clipped by an
+ * `overflow: hidden` ancestor, which is exactly the shape of a segmented
+ * control or a stepper — a rounded pill with its buttons flush inside it. The
+ * indicator has to sit within the control's own box there.
+ */
+.focus-ring-inset:focus-visible {
+  outline: 2px solid var(--t-focus);
+  outline-offset: -2px;
+}
+.focus-ring-inset:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/*
+ * Card recipe (DESIGN.md — Elevation and depth, level 1).
+ * A card is separated from the ground and carries a decorative rule plus the
+ * soft shadow.
+ */
+.card-surface {
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  /* The inset line is the raised top light — transparent in Daylight, faint
+     bone in Nocturne (--t-card-highlight). */
+  box-shadow: inset 0 1px 0 var(--t-card-highlight), var(--shadow-card);
+}
+
+/*
+ * Glass recipe (DESIGN.md — Elevation and depth, level 3).
+ * Current floating-surface recipe; validate readability and rendering cost.
+ */
+.glass {
+  background: var(--t-glass-solid); /* fallback when backdrop-filter unsupported */
+  border: 1px solid var(--color-glass-edge);
+  box-shadow: var(--shadow-glass);
+}
+@supports (backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px)) {
+  .glass {
+    background: var(--color-glass-white);
+    -webkit-backdrop-filter: blur(20px) saturate(1.2);
+    backdrop-filter: blur(20px) saturate(1.2);
+  }
+}
+
+/*
+ * Current optional hero gradient.
+ */
+.dawn-gradient {
+  background: linear-gradient(172deg, var(--t-surface) 0%, var(--t-canvas) 60%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0ms !important;
+  }
+}
+
+/*
+ * Skeleton shimmer animation for loading states.
+ */
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/*
+ * Print defaults — half-inch margins so paper menus don't waste a page on
+ * padding, and a forced white surface so hover effects don't print as grey
+ * blocks. Print is always Daylight.
+ */
+@media print {
+  @page {
+    margin: 0.5in;
+  }
+
+  html,
+  body {
+    background: #ffffff;
+    color: #000000;
+  }
+}
+
+/* Toast slide-in animation. */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

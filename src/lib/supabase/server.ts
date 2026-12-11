@@ -1,0 +1,64 @@
+import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import { cookies } from "next/headers";
+import type { Database } from "@/types/database";
+import { requireSupabasePublicConfig } from "@/lib/supabase/config";
+
+/**
+ * Server-side Supabase client for Server Components, Server Actions,
+ * and Route Handlers. Creates a fresh client per request.
+ *
+ * Candidate pages read authenticated data through Route Handlers, where setAll
+ * forwards refresh cookies to the response. Read-only Server Components cannot
+ * persist refreshed cookies; this candidate's proxy does not refresh sessions.
+ */
+type SessionCookie = { name: string; value: string; options: CookieOptions };
+
+async function createCookieClient(deferWrites: boolean) {
+  const cookieStore = await cookies();
+  const config = requireSupabasePublicConfig();
+
+  const pending = new Map<string, SessionCookie>();
+  const apply = (items: SessionCookie[]) => {
+    items.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
+  };
+  const client = createServerClient<Database>(
+    config.url,
+    config.publishableKey,
+    {
+      ...(config.cookieName ? { cookieOptions: { name: config.cookieName } } : {}),
+      cookies: {
+        getAll() {
+          const current = new Map(cookieStore.getAll().map((item) => [item.name, item]));
+          pending.forEach((item) => current.set(item.name, item));
+          return [...current.values()];
+        },
+        setAll(cookiesToSet) {
+          try {
+            if (deferWrites) {
+              cookiesToSet.forEach((item) => pending.set(item.name, item));
+            } else apply(cookiesToSet);
+          } catch {
+            // Called from a Server Component — cookie writes are not allowed
+            // here. Candidate auth reads must use a writable Route Handler.
+          }
+        },
+      },
+    },
+  );
+  return {
+    client,
+    persistSessionCookies() {
+      apply([...pending.values()]);
+      pending.clear();
+    },
+  };
+}
+
+export async function createClient() {
+  return (await createCookieClient(false)).client;
+}
+
+/** Sign-in cookies reach the response only after remote identity verification. */
+export async function createVerifiedSessionClient() {
+  return createCookieClient(true);
+}

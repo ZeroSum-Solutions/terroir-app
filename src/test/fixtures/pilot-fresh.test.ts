@@ -1,0 +1,264 @@
+// Pure, ungated unit tests for src/test/fixtures/pilot-fresh.ts. No network,
+// no docker, no supabase — just env validation, identity-prefix disjointness
+// and port-binding checks. Live behavior belongs in pilot-fresh-live.test.ts
+// behind RUN_PILOT_FRESH_LIVE_TESTS=1.
+import { describe, expect, it } from "vitest";
+
+import {
+  FRESH_CANDIDATE,
+  FRESH_ID_PREFIX,
+  RESERVED_ID_PREFIXES,
+  freshId,
+  isDisjointFromReserved,
+  parseFreshRuntimeEnv,
+} from "./pilot-fresh";
+
+const VALID_ENV = {
+  FRESH_CANDIDATE_API_URL: "http://127.0.0.1:58421",
+  FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@127.0.0.1:58422/postgres",
+  FRESH_CANDIDATE_DB_OWNER_ROLE: "postgres",
+  FRESH_CANDIDATE_DB_NAME: "postgres",
+  FRESH_CANDIDATE_PUBLISHABLE_KEY: "publishable-key",
+  FRESH_CANDIDATE_SERVICE_ROLE_KEY: "service-role-key",
+} as const;
+
+describe("parseFreshRuntimeEnv", () => {
+  it("accepts a fully-specified, correctly-scoped environment", () => {
+    expect(parseFreshRuntimeEnv(VALID_ENV)).toEqual({
+      apiUrl: VALID_ENV.FRESH_CANDIDATE_API_URL,
+      dbUrl: VALID_ENV.FRESH_CANDIDATE_DB_URL,
+      dbOwnerRole: VALID_ENV.FRESH_CANDIDATE_DB_OWNER_ROLE,
+      dbName: VALID_ENV.FRESH_CANDIDATE_DB_NAME,
+      publishableKey: VALID_ENV.FRESH_CANDIDATE_PUBLISHABLE_KEY,
+      serviceRoleKey: VALID_ENV.FRESH_CANDIDATE_SERVICE_ROLE_KEY,
+    });
+  });
+
+  it("accepts the localhost equivalent of the loopback API/DB hosts", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({
+        ...VALID_ENV,
+        FRESH_CANDIDATE_API_URL: "http://localhost:58421",
+        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@localhost:58422/postgres",
+      }),
+    ).not.toThrow();
+  });
+
+  it("accepts a non-default owner role/database name when the URL matches them", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({
+        ...VALID_ENV,
+        FRESH_CANDIDATE_DB_URL: "postgresql://fresh_owner:secret@127.0.0.1:58422/fresh_db",
+        FRESH_CANDIDATE_DB_OWNER_ROLE: "fresh_owner",
+        FRESH_CANDIDATE_DB_NAME: "fresh_db",
+      }),
+    ).not.toThrow();
+  });
+
+  it("fails closed when every env var is unset", () => {
+    expect(() => parseFreshRuntimeEnv({})).toThrow(/missing required env var/i);
+  });
+
+  it("fails closed when only some env vars are unset", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({
+        FRESH_CANDIDATE_API_URL: VALID_ENV.FRESH_CANDIDATE_API_URL,
+        FRESH_CANDIDATE_DB_URL: VALID_ENV.FRESH_CANDIDATE_DB_URL,
+      }),
+    ).toThrow(/FRESH_CANDIDATE_PUBLISHABLE_KEY/);
+  });
+
+  it("fails closed when FRESH_CANDIDATE_DB_OWNER_ROLE or FRESH_CANDIDATE_DB_NAME is unset", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({
+        FRESH_CANDIDATE_API_URL: VALID_ENV.FRESH_CANDIDATE_API_URL,
+        FRESH_CANDIDATE_DB_URL: VALID_ENV.FRESH_CANDIDATE_DB_URL,
+        FRESH_CANDIDATE_DB_NAME: VALID_ENV.FRESH_CANDIDATE_DB_NAME,
+        FRESH_CANDIDATE_PUBLISHABLE_KEY: VALID_ENV.FRESH_CANDIDATE_PUBLISHABLE_KEY,
+        FRESH_CANDIDATE_SERVICE_ROLE_KEY: VALID_ENV.FRESH_CANDIDATE_SERVICE_ROLE_KEY,
+      }),
+    ).toThrow(/FRESH_CANDIDATE_DB_OWNER_ROLE/);
+  });
+
+  it("rejects an API URL pointed at the retained candidate port (58321)", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_API_URL: "http://127.0.0.1:58321" }),
+    ).toThrow(/REFUSING/);
+  });
+
+  it("rejects a DB URL pointed at the retained candidate port (58322)", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({
+        ...VALID_ENV,
+        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@127.0.0.1:58322/postgres",
+      }),
+    ).toThrow(/REFUSING/);
+  });
+
+  it("rejects a non-loopback API host", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_API_URL: "http://example.com:58421" }),
+    ).toThrow(/REFUSING/);
+  });
+
+  it("rejects a non-loopback DB host", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({
+        ...VALID_ENV,
+        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@db.example.com:58422/postgres",
+      }),
+    ).toThrow(/REFUSING/);
+  });
+
+  it("rejects a DB URL whose user does not match FRESH_CANDIDATE_DB_OWNER_ROLE", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({
+        ...VALID_ENV,
+        FRESH_CANDIDATE_DB_URL: "postgresql://someone_else:postgres@127.0.0.1:58422/postgres",
+      }),
+    ).toThrow(/REFUSING/);
+  });
+
+  it("rejects a DB URL whose database does not match FRESH_CANDIDATE_DB_NAME", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({
+        ...VALID_ENV,
+        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@127.0.0.1:58422/some_other_db",
+      }),
+    ).toThrow(/REFUSING/);
+  });
+
+  it("rejects a malformed DB URL", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_DB_URL: "not-a-connection-string" }),
+    ).toThrow(/REFUSING/);
+  });
+
+  it("rejects an empty publishable or service-role key", () => {
+    expect(() =>
+      parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_PUBLISHABLE_KEY: "" }),
+    ).toThrow();
+    expect(() =>
+      parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_SERVICE_ROLE_KEY: "" }),
+    ).toThrow();
+  });
+});
+
+describe("isDisjointFromReserved", () => {
+  it("accepts the fresh prefix itself", () => {
+    expect(isDisjointFromReserved(FRESH_ID_PREFIX)).toBe(true);
+  });
+
+  it("rejects every reserved prefix verbatim", () => {
+    for (const reserved of RESERVED_ID_PREFIXES) {
+      expect(isDisjointFromReserved(reserved)).toBe(false);
+    }
+  });
+
+  it("rejects a prefix that collides by extending a reserved one (TAP)", () => {
+    expect(isDisjointFromReserved("f15380001234")).toBe(false);
+  });
+
+  it("rejects a prefix that collides by being a prefix of a reserved one (C5)", () => {
+    // "f15385" is a prefix of the reserved C5 block "f1538500".
+    expect(isDisjointFromReserved("f15385")).toBe(false);
+  });
+
+  it("rejects a prefix colliding with the short C7 reservation", () => {
+    expect(isDisjointFromReserved("c7300000")).toBe(false);
+  });
+
+  it("accepts an unrelated, non-colliding prefix", () => {
+    expect(isDisjointFromReserved("aaaa0000")).toBe(true);
+  });
+
+  it("rejects a full colliding UUID, not just a bare short prefix", () => {
+    // Same shape as a real freshId() output, but built on TAP's reserved
+    // block instead of FRESH_ID_PREFIX.
+    expect(isDisjointFromReserved("f1538000-0000-4000-8000-000000000001")).toBe(false);
+    expect(isDisjointFromReserved("f1538500-1111-4111-8111-111111111111")).toBe(false);
+    expect(isDisjointFromReserved("f1539000-2222-4222-8222-222222222222")).toBe(false);
+    expect(isDisjointFromReserved("c73a0000-3333-4333-8333-333333333333")).toBe(false);
+  });
+
+  it("accepts a full non-colliding UUID built on FRESH_ID_PREFIX", () => {
+    expect(isDisjointFromReserved("f153a000-0000-4000-8000-000000000001")).toBe(true);
+  });
+});
+
+// Every label the live fixture actually derives an id for (see
+// createPilotFreshFixture in ./pilot-fresh: group/business/venue/actor/grant
+// entries for every PilotFreshActorName), so this exercises the real id
+// surface rather than a hand-picked sample.
+const FIXTURE_ID_LABELS = [
+  "group",
+  "producer-foucault",
+  "wine-clos-rougeard",
+  "release-clos-rougeard-2019",
+  "package-clos-rougeard-2019-750",
+  "approval-clos-rougeard-2019-750",
+  "business-a",
+  "business-b",
+  "venue-a1",
+  "venue-a2",
+  "venue-b1",
+  "actor-a1",
+  "actor-a1Cost",
+  "actor-a2",
+  "actor-b1",
+  "actor-revoked",
+  "actor-noGrant",
+  "grant-a1",
+  "grant-a1cost",
+  "grant-a2",
+  "grant-b1",
+  "grant-revoked",
+] as const;
+
+describe("fresh identity prefix and derivation", () => {
+  it("documents exactly the four reserved prefixes named in this session", () => {
+    expect(RESERVED_ID_PREFIXES).toEqual(["f1538000", "f1538500", "f1539000", "c73"]);
+  });
+
+  it("derives every real fixture id starting with FRESH_ID_PREFIX and disjoint from every reserved prefix", () => {
+    const runId = "test-run-1";
+    const ids = FIXTURE_ID_LABELS.map((label) => freshId(runId, label));
+    for (const id of ids) {
+      expect(id.startsWith(`${FRESH_ID_PREFIX}-`)).toBe(true);
+      // Whole-id check, not just the leading block: a reserved prefix must
+      // not be a startsWith() match anywhere the fixture would compare ids.
+      for (const reserved of RESERVED_ID_PREFIXES) {
+        expect(id.startsWith(reserved)).toBe(false);
+      }
+      expect(isDisjointFromReserved(id.split("-")[0])).toBe(true);
+    }
+    // No two labels collide with each other either.
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("derives distinct ids for distinct labels within the same run", () => {
+    const runId = "test-run-2";
+    const a = freshId(runId, "venue-a1");
+    const b = freshId(runId, "venue-a2");
+    expect(a).not.toBe(b);
+  });
+
+  it("derives distinct ids for the same label across distinct runs", () => {
+    const a = freshId("run-a", "group");
+    const b = freshId("run-b", "group");
+    expect(a).not.toBe(b);
+  });
+});
+
+describe("fresh port binding", () => {
+  it("binds only to 58421 (API) and 58422 (Postgres)", () => {
+    expect(FRESH_CANDIDATE.apiPort).toBe(58421);
+    expect(FRESH_CANDIDATE.dbPort).toBe(58422);
+    expect(FRESH_CANDIDATE.ports).toEqual([58421, 58422]);
+  });
+
+  it("never includes the retained candidate's ports (58321/58322)", () => {
+    expect(FRESH_CANDIDATE.ports).not.toContain(58321);
+    expect(FRESH_CANDIDATE.ports).not.toContain(58322);
+  });
+});

@@ -1,0 +1,44 @@
+import { test, expect } from "@playwright/test";
+import { MATRIX, TAGS } from "./contract";
+import { runCase, keyActivate, keyFill, keySelect, keyCheck } from "./harness";
+import { appended, oneOperation, totalPackages } from "./ledger";
+import { choose, review, noPrivateBrowserStorage } from "./receiving";
+for (const matrix of MATRIX) test(`C8 server private null and exact zero receipt cost @${matrix} ${TAGS}`, async ({ page }, info) => {
+  await runCase(page, info, "C8", matrix, async c => {
+    const input = c.input("C8"), before = c.bound.before;
+    await choose(c, input.search);
+    await keyFill(page.getByLabel("Delivery reference", { exact: true }), input.sourceRef + "-null");
+    await review(c, { planned: 1, arrived: 1, accepted: 1, excluded: 0, disposition: "none", reason: "" });
+    await keyActivate(page.getByRole("button", { name: "Add optional cost per package" }));
+    await keyCheck(page.getByLabel("I reviewed the cost per package and currency.", { exact: true }));
+    const key = await c.lostAck("/api/pilot/receiving", () => keyActivate(page.locator("[data-pilot-receiving-confirm]")), async () => {
+      await expect(page.getByRole("button", { name: "Retry saved receipt", exact: true })).toBeVisible();
+      await noPrivateBrowserStorage(c);
+      await c.reload(); await keyActivate(page.getByRole("button", { name: "Retry saved receipt", exact: true }));
+      await expect(page.getByRole("heading", { name: "Recorded", exact: true })).toBeVisible();
+    });
+    const nullState = await c.read(); oneOperation(before, nullState, key);
+    const nullReceipts = appended(before.receipts, nullState.receipts); expect(nullReceipts.length).toBe(1);
+    expect(nullState.money.some(m => m.receiptId === nullReceipts[0].id)).toBe(false);
+    expect((await page.locator("[data-pilot-receiving-recorded]").innerText()).includes("No cost entered (null).")).toBe(true);
+    await noPrivateBrowserStorage(c);
+    await keyActivate(page.getByRole("button", { name: "Receive another", exact: true }));
+    await choose(c, input.search); await keyFill(page.getByLabel("Delivery reference", { exact: true }), input.sourceRef + "-zero");
+    await review(c, { planned: 2, arrived: 2, accepted: 2, excluded: 0, disposition: "none", reason: "" });
+    await keyActivate(page.getByRole("button", { name: "Add optional cost per package" }));
+    await keySelect(page.locator("#receiving-cost-currency"), "USD");
+    await keyFill(page.locator("#receiving-cost-amount"), "0.001");
+    await expect(page.getByLabel("I reviewed the cost per package and currency.", { exact: true })).toBeDisabled();
+    await keyFill(page.locator("#receiving-cost-amount"), "0.00");
+    await keyCheck(page.getByLabel("I reviewed the cost per package and currency.", { exact: true }));
+    await noPrivateBrowserStorage(c);
+    await keyActivate(page.locator("[data-pilot-receiving-confirm]"));
+    await expect(page.getByRole("heading", { name: "Recorded", exact: true })).toBeVisible();
+    const after = await c.read(), receipts = appended(nullState.receipts, after.receipts); expect(receipts.length).toBe(1);
+    const money = after.money.filter(m => m.receiptId === receipts[0].id); expect(money.length).toBe(1);
+    expect(money[0].minor === "0" && money[0].currency === "USD" && money[0].basis === "per_package").toBe(true);
+    expect(totalPackages(after) - totalPackages(before)).toBe(3);
+    expect(appended(before.receipts, after.receipts).length).toBe(2);
+    await noPrivateBrowserStorage(c);
+  });
+});

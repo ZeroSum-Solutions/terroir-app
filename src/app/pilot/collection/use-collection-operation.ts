@@ -1,0 +1,130 @@
+"use client";
+import { useEffect, useRef, useState, useMemo, useLayoutEffect, startTransition, useContext } from "react";
+import { useWorkspaceAccess, WorkspaceAccessContext } from "../service/workspace-access";
+import { collectionRequestSchema, matchesCollectionResponse, type CollectionRequest, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
+import { readCollectionJournal, beginCollectionOperation, advanceCollectionOutcome, clearCollectionRejected, type CollectionJournal } from "@/domains/pilot/collection/recovery";
+export function useCollectionOperation(data: CollectionWorkspace, refresh: () => void) {
+    const accessCurrent = useWorkspaceAccess();
+    const lease = useContext(WorkspaceAccessContext);
+    const { actorUserId, scope: { actorId, tenantId } } = data;
+    const identity = useMemo(() => ({ actorUserId, scope: { actorId, tenantId } }), [actorUserId, actorId, tenantId]);
+    const activeIdentity = useRef(identity);
+    useLayoutEffect(() => { activeIdentity.current = identity; }, [identity]);
+    const [journal, setJournal] = useState<CollectionJournal | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [blocked, setBlocked] = useState(true);
+    const [notice, setNotice] = useState("");
+    const busyRef = useRef(false);
+    const alive = useRef(true);
+    const current = () => alive.current && accessCurrent() && activeIdentity.current === identity;
+    function showOutcome(value:CollectionJournal){setJournal(value);setNotice(value.status==="confirmed"?"Confirmed in your collection ledger.":value.status==="rejected"?"The ledger rejected these original details. Reload stock before preparing a new operation.":"Confirmation is uncertain. Keep the original operation and retry it.");if(value.status==="confirmed")refresh();}
+    useEffect(() => { if (!accessCurrent()) return; alive.current = true; try {
+        const recovered = readCollectionJournal(localStorage, identity);
+        queueMicrotask(() => { if (alive.current && accessCurrent() && activeIdentity.current === identity) {
+            setJournal(recovered);
+            setBlocked(false);
+        } });
+    }
+    catch {
+        queueMicrotask(() => { if (alive.current && accessCurrent() && activeIdentity.current === identity) {
+            setBlocked(true);
+            setNotice("Recovery storage is unavailable. No collection operation can submit.");
+        } });
+    } return () => { alive.current = false; }; }, [identity, accessCurrent]);
+    async function send(request: CollectionRequest, file?: File) {
+        if (!current() || busyRef.current || blocked)
+            return;
+        busyRef.current = true;
+        setBusy(true);
+        let frozen: CollectionJournal;
+        try {
+            const parsed = collectionRequestSchema.parse(request);
+            if (parsed.actorUserId !== actorUserId || parsed.scope.actorId !== actorId || parsed.scope.tenantId !== tenantId) throw new Error("collection_scope_changed");
+            frozen = beginCollectionOperation(localStorage, parsed, journal);
+            setJournal(frozen);
+            if(frozen.status==="confirmed"||frozen.status==="rejected"){busyRef.current=false;setBusy(false);return;}
+        }
+        catch {
+            if (!current()) return;
+            busyRef.current = false;
+            setBusy(false);
+            setBlocked(true);
+            try{setJournal(readCollectionJournal(localStorage,data));}catch{}
+            setNotice("The operation could not be retained. Restore recovery storage before submitting.");
+            return;
+        }
+        // A dispatched exact journal may settle after an ordinary route teardown.
+        // Authentication/visibility changes still revoke it, including after unmount.
+        let revoked = false;
+        const revoke = () => { revoked = true; window.removeEventListener("terroir:session-changed", revoke); };
+        window.addEventListener("terroir:session-changed", revoke);
+        const settlementCurrent = () => !revoked && activeIdentity.current === identity
+            && (!lease || lease.allowed && lease.access.generation === lease.generation);
+        const controller = new AbortController();
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+            let body: BodyInit = JSON.stringify(frozen.request);
+            let headers: HeadersInit = { "Content-Type": "application/json" };
+            if (file && request.command.kind === "photo") {
+                const form = new FormData();
+                form.set("operation", body);
+                form.set("photo", file);
+                body = form;
+                headers = {};
+            }
+            if (!current()) return;
+            const { response, result } = await Promise.race([
+                (async () => {
+                    const response = await fetch(`/api/pilot/collection${request.command.kind === "photo" ? "/photo" : ""}?tenantId=${request.scope.tenantId}`, { method: "POST", credentials: "same-origin", headers, body, signal: controller.signal });
+                    const result: unknown = await response.json().catch(() => null);
+                    return { response, result };
+                })(),
+                new Promise<{ response: Response; result: unknown }>((_resolve, reject) => { timeout = setTimeout(() => { controller.abort(); reject(new Error("collection_timeout")); }, 60_000); }),
+            ]);
+            if (!settlementCurrent()) return;
+            if (response.ok && result && typeof result === "object" && "receipt" in result && matchesCollectionResponse(request,result)) {
+                const confirmed = advanceCollectionOutcome(localStorage, frozen.request, { status: "confirmed", receipt: result.receipt });
+                if (alive.current) {
+                    showOutcome(confirmed);
+                }
+            }
+            else {
+                const rejected = response.status === 409 && result && typeof result === "object" && "code" in result && result.code === "operation_rejected";
+                const retained = advanceCollectionOutcome(localStorage, frozen.request, { status: rejected ? "rejected" : "uncertain" });
+                if (alive.current) {
+                    showOutcome(retained);
+                }
+            }
+        }
+        catch {
+            if (!settlementCurrent()) return;
+            try {
+                const retained = advanceCollectionOutcome(localStorage, frozen.request, { status: "uncertain" });
+                if (alive.current)showOutcome(retained);
+            }
+            catch {
+                if (alive.current){try{setJournal(readCollectionJournal(localStorage,data));}catch{}
+                    setBlocked(true);
+                    setNotice("This operation no longer matches the retained journal. Reload recovery before continuing.");
+                }
+            }
+        }
+        finally {
+            if (timeout !== undefined) clearTimeout(timeout);
+            window.removeEventListener("terroir:session-changed", revoke);
+            if (current()) { busyRef.current = false; if (alive.current) setBusy(false); }
+        }
+    }
+    useEffect(() => { if (accessCurrent()) { busyRef.current = false; startTransition(() => setBusy(false)); } }, [accessCurrent]);
+    function discardRejected() { if (!current() || busyRef.current || journal?.status !== "rejected")
+        return; try {
+        clearCollectionRejected(localStorage,journal);
+        setJournal(null);
+        refresh();
+    }
+    catch {
+        try{setJournal(readCollectionJournal(localStorage,data));}catch{}
+        setBlocked(true);
+    } }
+    return { journal, busy, blocked, notice, pending: !!journal && journal.status !== "confirmed", send, discardRejected };
+}

@@ -1,0 +1,28 @@
+# 0164 controlled concurrency interfaces
+
+SOURCE ONLY. Root must execute these schedules on the manifest-verified disposable project `terroir-next-ten-20261014`. They establish no concurrency result until root captures actual server errors, observer rows and final assertions. No worker has run SQL.
+
+Root owns persistent backends H (blocker), A (receiver), B (second receiver), M (privileged grant/actor mutation) and O (observer). Open transactions with stop-on-error, set actual synthetic JWT claims and transaction-local `terroir.c8.race`, then run `context.sql`. Authenticated RPC calls use actual `SET LOCAL ROLE authenticated`; privileged fixture mutations and owner-only assertions use the root owner connection. The context GUC contains test inputs only. Application authorization never reads it.
+
+The race fixture has actorUserId, actorId, tenantId, venueId, businessGrantId, candidateGrantId and operationKey. Read/commit cases add privateRecordId, privateRevision, canonicalSubmission and canonicalCommand as appropriate. Rebind adds replacementAuthUserId, an existing different synthetic Auth user. Bulk insert adds secondCandidateGrantId and secondVenueId. Use actual existing rows and fresh absent candidate IDs; check affected-row counts. Keep fixture/request bytes in private input artifacts, never CLI argv or printed SQL.
+
+Record backend PID and transaction ID from each context. Set `terroir.c8.race_pids` on O to the actual integer PID array. Query `observe.sql` until the expected `pg_blocking_pids()` edge and advisory tag are present. `(classid=164,objid=1,objsubid=2)` identifies the two-integer gate; ShareLock is receiving and ExclusiveLock is mutation. Neither gate direction may appear as a waiting advisory lock. Fail a barrier timeout. Do not infer ordering from elapsed sleeps.
+
+| Schedule | Controlled actions and required observations |
+|---|---|
+| Insert during authorization | With G lacking combined cost permission and no V, H runs hold-grant. Start A receiver-read and observe A blocked by H with shared admission. M insert-grant must return actual40001/fixed retry message and leave V absent. Release H; A must return42501 and no private draft. |
+| Reviewed nested deadlock | G qualifies and no V exists. H holds tenant; A receiver-prepared locks G and waits for H. M insert-grant must return40001. Start B receiver-direct; observe B waits for A's G. Release H: A nested delegation finishes, then after A commits B finishes. Repeat null and non-null costs. |
+| Insert wins first | M insert-grant succeeds and remains uncommitted with exclusive admission. A receiver-read/prepared/direct must return40001 before actor/grant/parent row work. Commit M; retry A and confirm both G and V participate in retained locks. |
+| Two existing grants | Seed committed G and V first. H holds tenant; A locks V then G and waits for H. B waits for V. Release H; nested A completes, commits, then B finishes. Repeat null/non-null cost and exact reserved replay. |
+| Revoke/downgrade | Receiver-first: pause A at tenant, then M revoke-grant/downgrade-grant returns40001. Mutation-first: hold M after DML, then A returns40001. Commit M; retry A must deny private access. |
+| Owner replacement/bulk/UPSERT/MERGE | In M, revoke-grant then insert-grant without committing between them. A must retry throughout, never see the intermediate set. Repeat bulk-insert-grants, upsert-grant and merge-grant; receiver-first mutations must fail40001. Zero-row delete-zero must also retry. |
+| Earlier parent/actor lock | M holds tenant or actor without admission. A obtains shared admission and waits for M. Run grant DML in that same M transaction: it must fail40001 rather than wait for A. Roll back M; A progresses. |
+| Reentrancy/upgrade | Alone in M, grant setup then actual receiver call then downgrade works. Add another admitted shared receiver: the next owner DML in M must fail40001. A new receiving call must recheck committed capability changes. |
+| Actor disable/rebind | Pause A after actor SHARE at tenant, then M disable-actor/rebind-actor must wait for A. If actor mutation commits first, A must deny stale identity. Reassigned actors cannot read/save/prepare/replay old-account records. |
+| Replay and paired DOWN | Exact concurrent retries retain one operation/receipt/effect. Changed content/foreign/split authority deny. Each retained private state blocks DOWN without changes. Empty-extension reverse0167→0166→0164 and reapply must preserve original writer OID/body/ACL and immutable ledger rows. |
+
+Close every test transaction before `assertions.sql`. Its owner-only fixture adds expectedOperations, expectedReceipts, expectedMoneyRows, expectedCandidateRows and expectedPrivateState. Expected counts come from the schedule's actual baseline and command outcomes. These eight pgTAP assertions check final rows and balanced postings. They do not replace the observed schedule or server SQLSTATE receipts.
+
+Root must separately test TRUNCATE admission on an explicitly enumerated synthetic FK closure, and ALWAYS behavior under the intended replication-role context. No CASCADE, disabled FK/trigger or destructive shortcut is supplied here. A relation/FK failure before statement-trigger execution proves no admission outcome.
+
+Keep actual SQL command exits, unmodified SQLSTATE/message diagnostics, observation rows, fixture/source hashes, final TAP output and per-backend begin/commit/rollback outcomes. Never label an unexecuted schedule or missing barrier a pass. Real Auth/PostgREST, HTTP cost privacy, browser storage, exact-source Max review and paired DOWN receipts remain separate gates.

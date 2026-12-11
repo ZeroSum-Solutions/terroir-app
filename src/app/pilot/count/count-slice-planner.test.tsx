@@ -1,0 +1,74 @@
+import { createHash, randomUUID } from "node:crypto";
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
+import type { StockWorkspace } from "@/domains/custody/stock-read";
+import { physicalRecoveryKey } from "@/domains/custody/physical-recovery";
+import { countPlanKey, readCountPlan } from "@/domains/custody/count-plan-recovery";
+import { physicalRequestSchema, canonicalPhysicalRequest } from "@/domains/custody/physical-request";
+import { CountClient } from "./count-client";
+import { CountSlicePlanner } from "./count-slice-planner";
+
+vi.mock("motion/react", () => {
+  const element = (tag: string) => function Motion(props: Record<string, unknown>) {
+    const { children, initial: _initial, layout: _layout, layoutId: _id, layoutDependency: _dependency,
+      animate: _animate, transition: _transition, whileTap: _tap, ...dom } = props;
+    return createElement(tag, dom, children as ReactNode);
+  }; return { motion: { button: element("button"), section: element("section"), span: element("span") } };
+});
+const identity = { wineId: bottle.wineId, packageId: id(16), producerName: "Grower", wineName: "Repeated wine", vintageKind: "unknown" as const, vintageYear: null, volumeMl: 750 };
+const workspace = (count = 1): StockWorkspace => ({ actorUserId: id(90), scope, context: { businessName: "Business", venueName: "Venue" }, lots: [],
+  bottles: Array.from({ length: count }, (_, i) => ({ bottle: { ...bottle, bottleId: id(100 + i) }, custodyLocationId: id(15), locationLabel: "Repeated place", identity })) });
+const roots: Root[] = [];
+const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; };
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear();
+  vi.stubGlobal("crypto", { randomUUID, subtle: { digest: async (_name: string, bytes: ArrayBuffer) => Uint8Array.from(createHash("sha256").update(new Uint8Array(bytes)).digest()).buffer } });
+  vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, media: "", onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: () => true });
+});
+afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+async function mount(element: ReactNode) { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(element)); return { container, root }; }
+const beginButton = (container: HTMLElement) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.startsWith("Retain and begin count"))!;
+async function review(container: HTMLElement) { await act(async () => container.querySelector<HTMLInputElement>('input[data-count-slice-review]')!.click()); }
+
+describe("C10 review and controlled asynchronous boundaries", () => {
+  it("requires explicit review and preserves the exact101-target plan when refreshed data changes", async () => {
+    const start = vi.fn(); const data = workspace(101); const { container, root } = await mount(<CountSlicePlanner data={data} disabled={false} begin={start} />);
+    expect(beginButton(container).disabled).toBe(true); await act(async () => beginButton(container).click()); expect(start).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Slice 1 of 2"); await review(container);
+    const before = localStorage.getItem(countPlanKey(data.actorUserId, scope));
+    await act(async () => beginButton(container).click()); expect(start).toHaveBeenCalledOnce(); expect(start.mock.calls[0][0].bottleIds).toHaveLength(100);
+    const changed = workspace(1); changed.bottles[0].bottle.bottleId = id(900);
+    await act(async () => root.render(<CountSlicePlanner data={changed} disabled={false} begin={start} />));
+    expect(localStorage.getItem(countPlanKey(data.actorUserId, scope))).toBe(before); expect(container.textContent).toContain("101 planned");
+    expect(readCountPlan(localStorage, data.actorUserId, scope).plan?.slices[1].selector.bottleIds).toHaveLength(1);
+  });
+  it("invalidates account generation while recovery SHA is held, before any POST or journal write", async () => {
+    let user = id(90); const transport = vi.fn(async () => Response.json({ ...workspace(), actorUserId: user })); vi.stubGlobal("fetch", transport);
+    const { container } = await mount(<CountClient initialScope={{ businessId: scope.tenantId, venueId: scope.venueId }} />);
+    await review(container); const before = localStorage.getItem(countPlanKey(id(90), scope)); const hold = deferred<ArrayBuffer>();
+    vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(() => hold.promise);
+    await act(async () => beginButton(container).click());
+    user = id(91); await act(async () => window.dispatchEvent(new Event("terroir:session-changed")));
+    await act(async () => hold.resolve(new Uint8Array(32).buffer));
+    expect(transport.mock.calls.some((call: unknown[]) => (call[1] as RequestInit | undefined)?.method === "POST")).toBe(false);
+    expect(localStorage.getItem(physicalRecoveryKey(id(90), scope, "count"))).toBeNull(); expect(localStorage.getItem(countPlanKey(id(90), scope))).toBe(before);
+  });
+  it("keeps changed raw journal bytes after a delayed acknowledgement and never creates a form", async () => {
+    const data = workspace(); const hold = deferred<void>(); let captured = "";
+    const transport = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(data); captured = String(init.body); await hold.promise;
+      const request = physicalRequestSchema.parse(JSON.parse(captured)); if (request.action !== "begin_count") throw new Error("fixture");
+      return Response.json({ actorUserId: data.actorUserId, scope, operationKey: request.operationKey, canonicalRequest: canonicalPhysicalRequest(request),
+        receipt: { version: 2, kind: "count_session", operationKey: request.operationKey, sessionId: id(500), cutoff: "2026-10-15T06:00:00Z", scope,
+          bottles: [data.bottles[0].bottle], lots: [], display: { bottles: [{ bottleId: id(100), locationLabel: "Repeated place", wineName: "Repeated wine" }], lots: [] }, selector: request.command, replayed: false } });
+    }); vi.stubGlobal("fetch", transport);
+    const { container } = await mount(<CountClient initialScope={{ businessId: scope.tenantId, venueId: scope.venueId }} />);
+    await review(container); await act(async () => beginButton(container).click());
+    const key = physicalRecoveryKey(data.actorUserId, scope, "count"); const changed = localStorage.getItem(key)! + "\n"; localStorage.setItem(key, changed);
+    await act(async () => hold.resolve()); expect(localStorage.getItem(key)).toBe(changed);
+    expect(container.querySelector('input[inputmode="numeric"]')).toBeNull(); expect(container.textContent).toContain("Count recovery changed or failed verification");
+    expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+});

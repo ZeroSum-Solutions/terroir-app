@@ -1,0 +1,18 @@
+.terroir-press { touch-action: manipulation; }
+.terroir-press[data-tone="secondary"]:active:not(:disabled) { background: var(--t-surface-sunken); }
+.terroir-press[aria-pressed="true"] { border-color: var(--t-mark); color: var(--t-mark); background: var(--t-surface-raised); }
+.terroir-press[aria-invalid="true"] { background: var(--t-risk-wash); color: var(--t-risk-ink); }
+.terroir-press[data-preview-state="hover"] { background: var(--t-surface-raised); }
+.terroir-press[data-preview-state="pressed"] { background: var(--t-surface-sunken); }
+.terroir-press[data-preview-state="focus"] { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+.terroir-press[data-preview-state="selected"] { border-color: var(--t-mark); color: var(--t-mark); }
+.terroir-press[data-preview-state="error"] { background: var(--t-risk-wash); color: var(--t-risk-ink); }
+@media (prefers-reduced-motion: reduce) {
+  .terroir-press { transform: none !important; }
+}
+
+/* Forced catalog states follow the same semantic foreground/fill pairs. */
+.terroir-press[data-tone="primary"][data-preview-state="hover"],
+.terroir-press[data-tone="primary"][data-preview-state="pressed"] { background: var(--t-primary-hover); color: var(--t-seal-ink); }
+.terroir-press[data-tone="danger"][data-preview-state="hover"],
+.terroir-press[data-tone="danger"][data-preview-state="pressed"] { background: var(--t-risk-fill-hover); color: var(--t-on-risk); }

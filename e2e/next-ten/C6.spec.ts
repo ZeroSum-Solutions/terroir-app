@@ -1,0 +1,46 @@
+import { test, expect } from "@playwright/test";
+import { MATRIX, TAGS } from "./contract";
+import { runCase, keyActivate, keyFill, keySelect, keyCheck, island } from "./harness";
+import { appended, oneOperation, totalPackages, openMl } from "./ledger";
+for (const matrix of MATRIX) test(`C6 exact venue place creation and sealed placement @${matrix} ${TAGS}`, async ({ page }, info) => {
+  await runCase(page, info, "C6", matrix, async c => {
+    const input = c.input("C6"), before = c.bound.before;
+    const bottle = before.bottles.find(b => b.id === input.bottleId)!;
+    expect(!!bottle && bottle.status === "sealed" && !bottle.retired && bottle.locationId === input.sourceId).toBe(true);
+    await island(page, "Venue places and sealed placement");
+    await keySelect(page.getByLabel("Place action"), "create");
+    await keySelect(page.getByLabel("Place kind"), "room"); await keySelect(page.getByLabel("Parent place"), input.rootId);
+    await keyFill(page.getByLabel("Place name"), input.roomName); await keyCheck(page.getByLabel("I reviewed the exact placement"));
+    const create = await c.lostAck("/api/pilot/places", () => keyActivate(page.getByRole("button", { name: "Retain and record placement" })), async () => {
+      await expect(page.getByRole("heading", { name: "Placement uncertain", exact: true })).toBeVisible();
+      await keyActivate(page.getByRole("button", { name: "Retry exact saved placement" }));
+      await expect(page.getByRole("heading", { name: "Placement confirmed", exact: true })).toBeVisible();
+    });
+    const created = await c.read(); oneOperation(before, created, create);
+    const rooms = appended(before.places, created.places); expect(rooms.length).toBe(1);
+    expect(rooms[0].parentId === input.rootId && rooms[0].name === input.roomName && rooms[0].kind === "room").toBe(true);
+    expect(created.stockDigest === before.stockDigest).toBe(true);
+    await keyActivate(page.getByRole("button", { name: "Clear final placement attempt" }));
+    await keyFill(page.getByLabel("Search wines, locations or physical bottle IDs"), input.bottleId);
+    await keyActivate(page.getByRole("button", { name: `Physical bottle ${input.bottleId.slice(-6)}`, exact: true }));
+    await keySelect(page.getByLabel("Place action"), "move");
+    await keyActivate(page.getByRole("button", { name: "Use selected sealed bottle snapshot" }));
+    await keySelect(page.getByLabel("Destination place"), rooms[0].id);
+    await keyFill(page.getByLabel("Move reason"), input.reason); await keyCheck(page.getByLabel("I reviewed the exact placement"));
+    await keyActivate(page.getByRole("button", { name: "Retain and record placement" }));
+    await expect(page.getByRole("heading", { name: "Placement confirmed", exact: true })).toBeVisible();
+    const after = await c.read(), moved = after.bottles.find(b => b.id === input.bottleId)!;
+    expect(moved.locationId === rooms[0].id && moved.version === bottle.version + 1 && moved.ml === bottle.ml && moved.status === "sealed").toBe(true);
+    expect(totalPackages(after)).toBe(totalPackages(before)); expect(openMl(after)).toBe(openMl(before));
+    const sourceBefore = before.balances.find(b => b.lotId === bottle.lotId && b.locationId === input.sourceId)!;
+    const sourceAfter = after.balances.find(b => b.lotId === bottle.lotId && b.locationId === input.sourceId)!;
+    const destination = after.balances.find(b => b.lotId === bottle.lotId && b.locationId === rooms[0].id)!;
+    expect(sourceAfter.quantity).toBe(sourceBefore.quantity - 1); expect(sourceAfter.version).toBe(sourceBefore.version + 1);
+    expect(destination.quantity).toBe(1);
+    expect(before.balances.filter(b => b.accountId !== sourceBefore.accountId).every(b => after.balances.some(a => a.accountId === b.accountId && a.lotId === b.lotId && a.quantity === b.quantity && a.version === b.version))).toBe(true);
+    const events = appended(before.events, after.events); expect(events.length).toBe(1);
+    expect(events[0].bottleId === input.bottleId && events[0].kind === "move").toBe(true);
+    await c.reload(); await island(page, "Venue places and sealed placement");
+    expect((await page.locator("body").innerText()).includes(rooms[0].id)).toBe(true);
+  });
+});

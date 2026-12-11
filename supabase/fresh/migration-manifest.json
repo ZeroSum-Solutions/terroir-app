@@ -1,0 +1,651 @@
+{
+  "version": 1,
+  "profile": "fresh-20260908-a2",
+  "project_id": "terroir-rebuild-fresh-20260908-a2",
+  "platform": "official-supabase-cli",
+  "supabase_cli_version": "2.109.1",
+  "postgres_major": 17,
+  "config_path": "supabase/fresh/config.toml",
+  "config_sha256": "d2544e7fe2ec41a8f21726d9cc0ec37d3667e0eb18bb19f567f665b32fb17bde",
+  "migration_source_directory": "supabase/migrations",
+  "migration_destination_directory": "supabase/migrations",
+  "migration_count": 125,
+  "lean_start_exclusions": [
+    "analytics",
+    "edge-runtime",
+    "functions",
+    "imgproxy",
+    "meta",
+    "realtime",
+    "studio",
+    "vector"
+  ],
+  "seed_enabled": false,
+  "files": [
+    {
+      "path": "0001_auth_boundary.sql",
+      "sha256": "e5377737c13ad5887aec49b613c2af91ce1f929a7e18eee96ca5ad14ad707b3c",
+      "bytes": 5744
+    },
+    {
+      "path": "0002_phase2_schema.sql",
+      "sha256": "3c2f0bdaeaa6534f2c7dd4dac962ad0d603efa98e76c7e219a9cca9a848d02cf",
+      "bytes": 15458
+    },
+    {
+      "path": "0003_wine_intelligence.sql",
+      "sha256": "e5506f7ff2b88ffcad1a80d7b6545ce37f7f8197daf93c894aafcb964f69edf9",
+      "bytes": 1654
+    },
+    {
+      "path": "0004_team_invitations.sql",
+      "sha256": "e70f41b7fa3d26ab6c4f34160a68ba6ce6dc72a9c8b3394f348849886c09a779",
+      "bytes": 1288
+    },
+    {
+      "path": "0005_cellar_config.sql",
+      "sha256": "3082cb7c9605a6a061ae3dbb1f9bcef500b6e19c70b52538d66af8c2980d7ec0",
+      "bytes": 1209
+    },
+    {
+      "path": "0006_batch_find_or_create_wines.sql",
+      "sha256": "9933898d859ea1518acde7256562b0111fcd64d954c97c47df1720e39aedc68e",
+      "bytes": 2463
+    },
+    {
+      "path": "0007_lwin_matching.sql",
+      "sha256": "6ce64d7626422e10231481d4fda4b35822c7ce4102d7601a819361b868c059b1",
+      "bytes": 2997
+    },
+    {
+      "path": "0008_public_wine_read.sql",
+      "sha256": "8f812734db1b2a3dfcb022e9493d532e8617c51c02c0b738a2dd494e49edbb1c",
+      "bytes": 603
+    },
+    {
+      "path": "0009_invoice_image_storage.sql",
+      "sha256": "c1ffe20ae7e399c33e65db98a34239cdc83d93ff4e2b82fa9de8d1ebdf8a21ce",
+      "bytes": 930
+    },
+    {
+      "path": "0010_bottle_scan_enum.sql",
+      "sha256": "5478471ce27b57a7faeda20a3f77e8d0a6fa7b6785c7a90fa9269788d00ae351",
+      "bytes": 194
+    },
+    {
+      "path": "0011_scan_idempotency.sql",
+      "sha256": "8426db11decc2f3c114f8a419c83432fb0faf086d1311df98dbb20ffb92ea7bc",
+      "bytes": 2402
+    },
+    {
+      "path": "0012_wine_list_items_wine_id_idx.sql",
+      "sha256": "ed70135620c2050aeb52aeb7c817db65c8fc97df55c619428619dedfa5e452a1",
+      "bytes": 1003
+    },
+    {
+      "path": "0013_reorder_wine_list_items_rpc.sql",
+      "sha256": "d6729d54c26204ce9877154d5720129e2a4da8ff7a92ecfe63d26e6b3a9041f9",
+      "bytes": 2879
+    },
+    {
+      "path": "0014_enrich_wines_batch.sql",
+      "sha256": "62dc19cf46c66cd760f3425e86fa981445e7e37a9cba0b7c775aaa12733241cd",
+      "bytes": 2068
+    },
+    {
+      "path": "0015_wine_availability.sql",
+      "sha256": "f8e985b93c171006cd4a29e3bef471aa61e12860d6a39d89b749d740cd4ac6fc",
+      "bytes": 6362
+    },
+    {
+      "path": "0016_pour_tracking.sql",
+      "sha256": "5807258714e9ed951a0d6e78623674d96ec4f34ef11183612e245060106d060a",
+      "bytes": 10672
+    },
+    {
+      "path": "0017_list_open_bottle_items.sql",
+      "sha256": "e9d058f4aa3ceb91b073a07b566f248e9195a23a93f34308ed9481cc2eb467ae",
+      "bytes": 1665
+    },
+    {
+      "path": "0018_reconcile_hardening.sql",
+      "sha256": "2122774ed896202c9dfe9fa6b479ff9f8a36ea313a611b3b5dca11e2f017de36",
+      "bytes": 3364
+    },
+    {
+      "path": "0019_wine_published_list_slugs.sql",
+      "sha256": "31acfd07e55afef2a44426dad21d17d29da91ca3989f2c48ccd152f2f5a15301",
+      "bytes": 1085
+    },
+    {
+      "path": "0020_schedule_cleanup_scan_idempotency.sql",
+      "sha256": "8b8e23f03792faf14f5b35757dfa6d254b32ffa9499c87c371897af2cc393769",
+      "bytes": 935
+    },
+    {
+      "path": "0021_auto_eightysix.sql",
+      "sha256": "eb9f56e8be8635da7bccc96f342fd45d4066d6152de035171dd59af9e0f7e7ad",
+      "bytes": 4426
+    },
+    {
+      "path": "0022_auto_eightysix_owner_only.sql",
+      "sha256": "201ea45511b610d25b649b0d3dbc6bee9fd47250b3ee7d97a82cedbd1c420536",
+      "bytes": 3811
+    },
+    {
+      "path": "0023_wines_availability_owner_manager_trigger.sql",
+      "sha256": "d6c53e894df41980c4a181f852088b6478556548cc4eebd19f5241661b611001",
+      "bytes": 4570
+    },
+    {
+      "path": "0024_document_wines_availability_enforcement.sql",
+      "sha256": "7e9e8825fa3150501835b8ddd64319be4978e220840c5cc84a6e491cef1a4487",
+      "bytes": 2825
+    },
+    {
+      "path": "0025_drink_window_metadata.sql",
+      "sha256": "c7ffc046d7f685602afa0c0331ef4e62bc9b38d2e5e421159966779426c6f73b",
+      "bytes": 5217
+    },
+    {
+      "path": "0026_pricing_intelligence_metadata.sql",
+      "sha256": "10d3d7aa3754d6d4ffaade9ee2d2ac6e9c4996014e67ac843f7d019023089dfa",
+      "bytes": 5317
+    },
+    {
+      "path": "0027_invitations_email_required.sql",
+      "sha256": "0aa5db93e03a3cc280bd5475acf9e184b76a67c218e929bd55bc86c73aeb50f7",
+      "bytes": 1807
+    },
+    {
+      "path": "0028_wine_lists_description.sql",
+      "sha256": "e99332b743210be66d3429896eac54ec12f7b85d23afd3d3d9b8c82827268636",
+      "bytes": 118
+    },
+    {
+      "path": "0029_public_restaurant_read.sql",
+      "sha256": "e9287f4e3b196f091ab477cce8f57bc81134e3a0e63009353bc2218055d10421",
+      "bytes": 562
+    },
+    {
+      "path": "0030_wine_lists_archived.sql",
+      "sha256": "4413fccad10843c3b7d4b3bfee8ef5544dc750ba6ab5852652ab13c5806f3b6c",
+      "bytes": 138
+    },
+    {
+      "path": "0031_wine_list_items_name_override.sql",
+      "sha256": "281cb6c9d29630884288ae1c939557d47b0f567908d66f2ec622c1504b61f3f2",
+      "bytes": 138
+    },
+    {
+      "path": "0032_wine_list_items_blurb.sql",
+      "sha256": "afdd4272e2ca2adec8f13f83d5b4e949bfa3e8bd75a24da6f0f322e9c91ad5f0",
+      "bytes": 147
+    },
+    {
+      "path": "0033_wine_list_items_hidden.sql",
+      "sha256": "237e7061fae5338e129b2363051474c159a1f3e1918257f4717d2f959755c205",
+      "bytes": 179
+    },
+    {
+      "path": "0034_eightysix_strategy.sql",
+      "sha256": "2297d981bf049ad3fbd3cc485ee250f13bf30ca2adc41c28155dd75133331577",
+      "bytes": 424
+    },
+    {
+      "path": "0035_restaurant_logo_url.sql",
+      "sha256": "ce0a1489a094df20c3dd9aa4b7e463f240ebe9af4ea1037b2929f6eed8626973",
+      "bytes": 130
+    },
+    {
+      "path": "0036_cellar_config_low_stock_threshold.sql",
+      "sha256": "3929ecc8177ea965128ee5af94221cd72c7c080fe5bf8ea4908d202c32019e2c",
+      "bytes": 91
+    },
+    {
+      "path": "0037_wines_enrichment_metadata.sql",
+      "sha256": "300f115e9bf003c72152f25a167bd93393ba88b32999189e04df9ee817e868e4",
+      "bytes": 2589
+    },
+    {
+      "path": "0038_pour_events_open_bottle_id.sql",
+      "sha256": "619c5f619240d66fadf2860ee0c7d157798482180ece85222127556813258752",
+      "bytes": 7404
+    },
+    {
+      "path": "0039_invoice_scans_status.sql",
+      "sha256": "7ca94a10c093e2b763d4905b22424eac1d6f5176bedc3838f319ef035c199277",
+      "bytes": 441
+    },
+    {
+      "path": "0040_undo_last_pour.sql",
+      "sha256": "08d2c9566734c68ca585bbfa0d852b6d7bf5c7e27f67eb53af44028e6d9ba828",
+      "bytes": 2822
+    },
+    {
+      "path": "0041_invoice_scans_ocr_created_by.sql",
+      "sha256": "a0adfc5da23b2cf91292b7071b3a88e9c98c5bcfdac2503a4488894c636d16ed",
+      "bytes": 513
+    },
+    {
+      "path": "0042_invoice_scans_multi_page.sql",
+      "sha256": "01e12940cad6bac320b7df94e11d7b54f810e5bf27b4166e0589c9ff50a2199f",
+      "bytes": 148
+    },
+    {
+      "path": "0043_cellar_config_reconcile_variance_threshold.sql",
+      "sha256": "7e0f7c3be2b5ce13f81b52ec19b40a589d3bfb093c9f9b467c2b98c9451ee537",
+      "bytes": 739
+    },
+    {
+      "path": "0044_open_bottles_closed_at.sql",
+      "sha256": "eef7990bf01452ed05627b7caae4319bca200b813d2f5edd4b2bd9d82d53d40c",
+      "bytes": 10879
+    },
+    {
+      "path": "0045_inventory_items_section.sql",
+      "sha256": "d6da14f25f6c634ec8619e20a7030c684438f2272a633b504e5503298c090799",
+      "bytes": 332
+    },
+    {
+      "path": "0046_reconcile_availability_events.sql",
+      "sha256": "e2a2e80e901c356639ce55898fc93d60378f8c233489e9fd50067225a8d8d639",
+      "bytes": 3532
+    },
+    {
+      "path": "0047_wines_decant_minutes.sql",
+      "sha256": "93e954a3522d78629f08a93e4966e06670fc55c0ed884b73bb41d146bc80ec64",
+      "bytes": 2767
+    },
+    {
+      "path": "0048_wines_manual_overrides.sql",
+      "sha256": "65fcbc38e8cfc31e82f92da9162db52831d2ebcaa6db937b9f4b62c64d24d55c",
+      "bytes": 4208
+    },
+    {
+      "path": "0049_wines_colour.sql",
+      "sha256": "e6cbaa822f8c8349f8eb555c4913be375aa46cd431e05c368c67b8a4cb58e113",
+      "bytes": 3817
+    },
+    {
+      "path": "0050_pour_events_delete_trigger.sql",
+      "sha256": "344724ed2325316e8ff1090d9f47e65d0c26a75fa79a2cc4caafe771eedec8b7",
+      "bytes": 1905
+    },
+    {
+      "path": "0051_wines_overpaid_flag.sql",
+      "sha256": "7038e1b2de21139f305cd84e97f2469ace79e259cd9d52e6ab0e07e827e15f29",
+      "bytes": 201
+    },
+    {
+      "path": "0052_background_jobs.sql",
+      "sha256": "df67406fa292b74bcba53e8462297e8b2b58f1143efb1d281648f2399110fb18",
+      "bytes": 2559
+    },
+    {
+      "path": "0053_reason_codes.sql",
+      "sha256": "ffc65889e2a2a95df829625d20e09f15f75d459c8959e9fb379eaa947619b88e",
+      "bytes": 3578
+    },
+    {
+      "path": "0054_wine_lineages.sql",
+      "sha256": "e9d21aaf6bb1a25f0de10ff7303340442c6efe85cad85ddd3179936cef73233b",
+      "bytes": 10780
+    },
+    {
+      "path": "0055_lineage_verify_fixes.sql",
+      "sha256": "bb286baaf86b45bc3643bc2d657b2da852008792e72ac03ac756ed45370bb84f",
+      "bytes": 8454
+    },
+    {
+      "path": "0056_lineage_hardening.sql",
+      "sha256": "b19cca35b4b92ed95e37a801654df7561266a235d387b32e631af81ed5cb7703",
+      "bytes": 5742
+    },
+    {
+      "path": "0057_bins.sql",
+      "sha256": "717cb482c04879dad8fdb388511915212e0b37acdf3c5228286270efcd9efb1d",
+      "bytes": 2997
+    },
+    {
+      "path": "0058_cellar_health.sql",
+      "sha256": "8a9a5cc98ef08c782d8120604f123781ceb3294ebf8d14f517ee7ffe30c9f763",
+      "bytes": 2453
+    },
+    {
+      "path": "0059_reconcile_queue.sql",
+      "sha256": "71fddc3c3c2b350be2a84d0349c622eabf0828f72417643718db1168b9f5397b",
+      "bytes": 3259
+    },
+    {
+      "path": "0060_partial_bottles.sql",
+      "sha256": "6d4efa1307227077423cb4da45d8a9f432840c8e9df95045b9f4f36c9ce04e77",
+      "bytes": 2872
+    },
+    {
+      "path": "0061_close_open_bottle.sql",
+      "sha256": "a82f5b8fc2564694ece59dcb7016886b9cec9351e1344558030ad6fe4d2de865",
+      "bytes": 3602
+    },
+    {
+      "path": "0062_reconcile_ordinal.sql",
+      "sha256": "15b786c9d652b7381fa4759d5bfa94887569d045bde4934defee8c6e2de935d8",
+      "bytes": 521
+    },
+    {
+      "path": "0063_stock_adjustments.sql",
+      "sha256": "0274f05c8e34c2dd0d059ce5dafd8d1f64ccacaeeee37a391240f03ebc2193b3",
+      "bytes": 2129
+    },
+    {
+      "path": "0064_brand_kits.sql",
+      "sha256": "e552b83e2aeb99dd7e27f6d9c6444f2b342a8e4afc32a702659d4534f8ef126e",
+      "bytes": 1693
+    },
+    {
+      "path": "0065_pricing_recommendations.sql",
+      "sha256": "92b2ac8887a98a12335d6e53f45f9c620a02604fad21d755322e69937bdedb35",
+      "bytes": 1997
+    },
+    {
+      "path": "0066_invoice_scans_update_policy.sql",
+      "sha256": "108e1638107b3571bd89042d649abff3862c82a564e9fb59f406295bdc833d2a",
+      "bytes": 650
+    },
+    {
+      "path": "0072_wines_tasting_notes_hero_image.sql",
+      "sha256": "5fff7c406cd59ad4d7e85c524d8d70f823949b559a6480b383e6d1dba53524ce",
+      "bytes": 256
+    },
+    {
+      "path": "0073_inventory_items_format_currency.sql",
+      "sha256": "a585eb29fb093c244578dcb0f9a27eb38ceb1b78d94f4d24cbc324dce442ac91",
+      "bytes": 250
+    },
+    {
+      "path": "0074_public_api_grants.sql",
+      "sha256": "67730a19170dea92db54ebcff431d060758ee7590fbeb4d9a19289aee3aeb567",
+      "bytes": 1042
+    },
+    {
+      "path": "0075_invoice_extract_jobs.sql",
+      "sha256": "1e0a540083569b1d933c8b0c064f77300681a4e79801d3572b858b861afbb22d",
+      "bytes": 7820
+    },
+    {
+      "path": "0076_csv_import_batches.sql",
+      "sha256": "9869d368f64e542b89edec36d6423fb678175988853245df69b89d64f016eb36",
+      "bytes": 23243
+    },
+    {
+      "path": "0077_inventory_fk_perf_indexes.sql",
+      "sha256": "41e5860354e17c10ac1f9ca6c603517fb1997e8652fd1a45ee965ee296e6669a",
+      "bytes": 4482
+    },
+    {
+      "path": "0078_match_lwin_trgm_fastpath.sql",
+      "sha256": "4efcd7e46391b62f164767676f41625b42fd7639376a69eeebfe4b3cf8db3e48",
+      "bytes": 6165
+    },
+    {
+      "path": "0079_wine_rpc_invoker_boundary.sql",
+      "sha256": "82676c1ce1acaaa4f4b46174a414e937f49aee72e9db3b0b9051dc627fce6de0",
+      "bytes": 8106
+    },
+    {
+      "path": "0080_wine_list_items_tenant_fk.sql",
+      "sha256": "07bb003b8b65a759e4cc1fa82f3845c6e632d3d65e95e4d743f9b445cbdd88d3",
+      "bytes": 8510
+    },
+    {
+      "path": "0081_anon_column_scoping.sql",
+      "sha256": "0e8682500d135c7994fdfb516edab4059e89c450c25bc07bd7c5e2831e371da7",
+      "bytes": 5218
+    },
+    {
+      "path": "0082_import_batch_rows_tenant_fk.sql",
+      "sha256": "f4cbc7ed031cf8fb2f7d92fa2c928d20679a0aa9a2dbeca7a4e085ba4db70432",
+      "bytes": 12044
+    },
+    {
+      "path": "0083_background_jobs_enqueue_rpc.sql",
+      "sha256": "a7c61461b5ba036cbed25c1a0addfe2e5509c8d6600a22e3f8da07c5e9a9587f",
+      "bytes": 12259
+    },
+    {
+      "path": "0084_rls_initplan_wrap.sql",
+      "sha256": "28f443ea48c8165faf14105d465f59ed48777896bbc092603255d0c87b75975d",
+      "bytes": 20670
+    },
+    {
+      "path": "0085_import_batch_bin_id.sql",
+      "sha256": "52fc83cb517edbb9f5f9f46b8bcb358fd8b202a7010fafe9bedccf4a1975cd3e",
+      "bytes": 10575
+    },
+    {
+      "path": "0086_import_batch_rows_delete_guard.sql",
+      "sha256": "d431d9112045446df35798456379ca1877b15822b6b686e6b7c17bba577773db",
+      "bytes": 3966
+    },
+    {
+      "path": "0087_record_pour_overage_shortfall.sql",
+      "sha256": "3ad519c0de1e1995068d668dfb39150678748287839cad0b4800fc09e5081717",
+      "bytes": 5811
+    },
+    {
+      "path": "0088_undo_last_pour_single_reversal.sql",
+      "sha256": "a08a94b0842d3578a36330745fba9f69e9550207626499560c4b940f90fc3b51",
+      "bytes": 7311
+    },
+    {
+      "path": "0089_invoice_scans_updated_at.sql",
+      "sha256": "359bac91aaa2301488819705493f5c9ee41cd28d699b9c87090835dbecdfa854",
+      "bytes": 2194
+    },
+    {
+      "path": "0090_invoice_scans_committed_at.sql",
+      "sha256": "f8143fc4cf85fc523d21bbd7832e1697381416c7202ec2c45981c20236801900",
+      "bytes": 1513
+    },
+    {
+      "path": "0097_canonical_wines.sql",
+      "sha256": "dbab24cfd3bbc39303a381c68282c6286cc2da72710aa425b2494df8f3a29ece",
+      "bytes": 22739
+    },
+    {
+      "path": "0098_wine_variants.sql",
+      "sha256": "6fa97a5823a520a05e986f88a2bbefd43f347a5c217b0d8508aa39c0b588f5de",
+      "bytes": 10564
+    },
+    {
+      "path": "0099_wine_identity_resolution.sql",
+      "sha256": "6a6db5743bd8838a3d96582ac282c8e88f57389d7ef3569ad99ad08b77b29996",
+      "bytes": 24705
+    },
+    {
+      "path": "0100_wine_identity_merge.sql",
+      "sha256": "dd93ce7b9f61a23f6404c202cebbb2feba2a3745fd5715bfdbf3eca705f28ee6",
+      "bytes": 19014
+    },
+    {
+      "path": "0101_wine_identity_backfill.sql",
+      "sha256": "ae822200f4cea10909df868b9e2d3d4db7c40dac18eb673b2884fe23b1ad8d16",
+      "bytes": 14064
+    },
+    {
+      "path": "0102_import_sessions.sql",
+      "sha256": "221271e9b6d4fdc746a669a23ae97bd92ec2932be5ca54eca7f91c56df443ff1",
+      "bytes": 4677
+    },
+    {
+      "path": "0103_import_batches_session_columns.sql",
+      "sha256": "a600a63f6bdb31087095cbd09562346c51cd542bb43b09b4ce0c168af864c55f",
+      "bytes": 4527
+    },
+    {
+      "path": "0104_import_batch_rows_apply_tracking.sql",
+      "sha256": "a001578912b8e73cc28b811f66ba9b30f881377ece4c7168dea640752695e95d",
+      "bytes": 3226
+    },
+    {
+      "path": "0105_wines_lwin_match_score.sql",
+      "sha256": "bed88140bcbbbec4157bd1d670367379aff7c8ec7a0e7f093e05fb050912fe15",
+      "bytes": 1695
+    },
+    {
+      "path": "0106_count_import_batch_rows.sql",
+      "sha256": "a63d910f2958411595d7f94123b048c38b7a9936ecfc0e15b9ef3ff5fa64fbb9",
+      "bytes": 3391
+    },
+    {
+      "path": "0107_create_import_batch.sql",
+      "sha256": "100384a61af057168baf7bd315010d58905e07fa1bf41dadc11fd6177d1e1a03",
+      "bytes": 13141
+    },
+    {
+      "path": "0108_apply_import_batch_chunk_v2.sql",
+      "sha256": "a90d95e9c3e442b48ee7dc3781e2acae4074b677c2a8b662387d8e530675c28a",
+      "bytes": 12698
+    },
+    {
+      "path": "0109_revert_import_batch_v2.sql",
+      "sha256": "4b7706f357314751230d5f3fd521826ee35941234964d9aa98476964d5509096",
+      "bytes": 6079
+    },
+    {
+      "path": "0110_revert_import_session.sql",
+      "sha256": "4cd151df95f86a6be779679777a94c5ac85a1704078454f3b61474bce6237112",
+      "bytes": 4240
+    },
+    {
+      "path": "0111_inventory_items_bounds_and_currency_checks.sql",
+      "sha256": "56576935bde7ad63c6ad7489251415f62cc26f2abec2f199b9ca723655104635",
+      "bytes": 3194
+    },
+    {
+      "path": "0127_match_lwin_deterministic_tiebreak.sql",
+      "sha256": "c65cb9600ad5c7d5fefeabc554d7340350f67d9823d7f233702baa7036b480c7",
+      "bytes": 2987
+    },
+    {
+      "path": "0128_apply_import_batch_chunk_sibling_lock.sql",
+      "sha256": "63ed80f2537a51b10f7806a23cb8e0883bec83e8f2230318ff8296194f10c007",
+      "bytes": 13705
+    },
+    {
+      "path": "0129_import_batches_digest_boundary.sql",
+      "sha256": "b70ddc33257246b8a6c4fc68e4a90fc2e8feeda04ade3526562800086e6c5327",
+      "bytes": 5481
+    },
+    {
+      "path": "0130_wine_image_storage.sql",
+      "sha256": "161e20416c447ed340041b13ec23cd3bbad1645daaa71acb7f1d4b2a18722ab2",
+      "bytes": 2365
+    },
+    {
+      "path": "0131_xwines_catalog.sql",
+      "sha256": "8a7a74f7bb51e092460edf0dd76d1c41c7441610366c9fd599b963b8187341ae",
+      "bytes": 5938
+    },
+    {
+      "path": "0132_canonical_wines_xwines_link.sql",
+      "sha256": "d79faeeca1c66f69eaf436d43fbd7d446ac1c3fae04ab4f08ffff8f19e5b6d24",
+      "bytes": 4872
+    },
+    {
+      "path": "0133_xwines_catalog_lower_trgm_indexes.sql",
+      "sha256": "67970c8df13571a9920c98921078424c5f1ad378b367f9926318b9eb741eac89",
+      "bytes": 2057
+    },
+    {
+      "path": "0134_match_xwines_top_n.sql",
+      "sha256": "f0128dbe680c82456cf074a2c1f360d540ea80974c014f057d8dbfa70673353e",
+      "bytes": 3418
+    },
+    {
+      "path": "0135_identity_resolution_on_write.sql",
+      "sha256": "dc1ce455aeeeaa68dfeb711c4c2defcd96dcc79760833bbf2649d2ae752bd1b5",
+      "bytes": 17124
+    },
+    {
+      "path": "0136_wine_ownership_on_write_policies.sql",
+      "sha256": "6c567cc6651a46e81829fbb032257af16f9ee25439b422e44197c76dae716640",
+      "bytes": 5223
+    },
+    {
+      "path": "0137_backfill_blank_producers_from_lwin.sql",
+      "sha256": "91fe9cf140dc0468c64f38a27d5774b328e13640b4e391c6f231d71e4777e240",
+      "bytes": 8097
+    },
+    {
+      "path": "0138_xwines_catalog_imagery.sql",
+      "sha256": "c1dca5bd36bfc32f0d870fda16778bd4e5d83a9041e1cf2471a0f5391b266975",
+      "bytes": 6327
+    },
+    {
+      "path": "0141_canonical_wines_xwines_grant.sql",
+      "sha256": "0fab49343804777dcb871d3854f436e1a4711583f4cad4c37ad53097d4017bb2",
+      "bytes": 2266
+    },
+    {
+      "path": "0142_anon_wine_hero_image_grant.sql",
+      "sha256": "57f4272982f1a294c0b021ee86198a480ab365ee96e44ad9ccd722cdc8d80878",
+      "bytes": 1286
+    },
+    {
+      "path": "0143_invoice_scan_deletion.sql",
+      "sha256": "161b27a1b36fbe8147fd7d00e7c301b2b84ca8a4d651173c2b882565141babcb",
+      "bytes": 13595
+    },
+    {
+      "path": "0144_wines_fuzzy_search.sql",
+      "sha256": "fd26bf199800373559e91a8e8f3588834fd84036b00baec773c73154ddc5fbd4",
+      "bytes": 9540
+    },
+    {
+      "path": "0145_lwin_xwines_links.sql",
+      "sha256": "17b49b383c98f801e2ed334c727e70d30d6020fb5d735fd9b2e9bf845e1a1680",
+      "bytes": 8476
+    },
+    {
+      "path": "0146_xwines_search.sql",
+      "sha256": "4b5de8e67e4a088dd329d54a6f4be28db128e4102cf06953ee73102442b28c6b",
+      "bytes": 2589
+    },
+    {
+      "path": "0147_xwines_catalog_name_lower_trgm_index.sql",
+      "sha256": "1d1c271e34537d3f67c8a74c7b793f1dedf39483f50ad476a3bf5da3302dfb8d",
+      "bytes": 1095
+    },
+    {
+      "path": "0148_wine_notes.sql",
+      "sha256": "88bad95cb954a1abc7ec6ab963535e1f350ce94a772906424ecaec2cdc1087cd",
+      "bytes": 12201
+    },
+    {
+      "path": "0149_seed_descriptors.sql",
+      "sha256": "4191d6a6192595e17c61fb8dda63b20b6adcbc3575afcc0d94f86052a48fdd10",
+      "bytes": 2402
+    },
+    {
+      "path": "0150_seed_notes_from_tasting_notes.sql",
+      "sha256": "46539559b0e2dd91f27474a8b7368b9b57517676c48d2b02fe32a4ec19e04fd1",
+      "bytes": 2596
+    },
+    {
+      "path": "0151_pilot_scope_identity.sql",
+      "sha256": "87802bd1f62caf95004c94ff12593e7f1164585f8c62713b21e5a51f4153f2d7",
+      "bytes": 18853
+    },
+    {
+      "path": "0152_scope_foundation.sql",
+      "sha256": "2be12ad6687379f0404691e450d47f6bb721e4811068f916f8d6529844d48fa7",
+      "bytes": 28771
+    },
+    {
+      "path": "0153_stock_ledger.sql",
+      "sha256": "2271608c672e8bed8e7d527f1a2351944a5d5cf3662bdafea1182afec4f8b242",
+      "bytes": 54868
+    }
+  ]
+}

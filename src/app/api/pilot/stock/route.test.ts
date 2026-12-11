@@ -1,0 +1,151 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { exportWorkspace, id, scope } from "@/domains/custody/inventory-export.fixtures.test-helper";
+import type { StockWorkspace } from "@/domains/custody/stock-read";
+import { fakeScopeClient, fakeVenueGrant, type FakeResult } from "@/test/fixtures/pilot-scope-client";
+import { GET } from "./route";
+
+const mock = vi.hoisted(() => ({ create: vi.fn(), read: vi.fn() }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: mock.create }));
+vi.mock("@/adapters/pilot/physical-stock", () => ({ readPhysicalStock: mock.read }));
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+function authority() {
+  const grant = fakeVenueGrant({ actor_id: scope.actorId, tenant_id: scope.tenantId, venue_id: scope.venueId });
+  const grants: FakeResult = { data: [grant], error: null };
+  const business = { id: scope.tenantId, name: "Business" };
+  const venue = { id: scope.venueId, business_id: scope.tenantId, name: "Venue" };
+  const client = fakeScopeClient({ user: { id: id(90) }, grants,
+    businesses: { data: [business], error: null }, venues: { data: [venue], error: null } });
+  mock.create.mockResolvedValue(client);
+  return { grant, grants, business, venue, client };
+}
+
+function heldRead(selected = true) {
+  const auth = authority();
+  const waiting = deferred<StockWorkspace>();
+  const started = deferred<void>();
+  mock.read.mockImplementation(() => { started.resolve(); return waiting.promise; });
+  const query = selected ? `?businessId=${scope.tenantId}&venueId=${scope.venueId}` : "";
+  const response = GET(new Request(`http://localhost/api/pilot/stock${query}`));
+  const stock = exportWorkspace();
+  // A valid identity marks the old payload, so denials must suppress it whole.
+  stock.bottles[0].identity = { ...stock.bottles[0].identity, wineName: "SECRET_OLD_STOCK" };
+  return { ...auth, waiting, started: started.promise, response, stock };
+}
+
+async function expectNeutral(response: Response, status: number, message: string) {
+  expect(response.status).toBe(status);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Vary")).toBe("Cookie");
+  const body = await response.text();
+  expect(JSON.parse(body)).toEqual({ message });
+  expect(body).not.toMatch(/bottles|lots|scope|actorUserId|SECRET_|private_cost|unit_cost|photo_url/);
+  for (const value of [scope.actorId, scope.tenantId, scope.venueId, id(90)]) expect(body).not.toContain(value);
+}
+
+beforeEach(() => vi.resetAllMocks());
+
+describe("GET stock final authority after the complete deferred read", () => {
+  it("keeps stable authority and authenticates and reads grants twice on the same client", async () => {
+    const state = heldRead();
+    await state.started;
+    expect(state.client.auth.getUser).toHaveBeenCalledTimes(1);
+    expect(mock.read).toHaveBeenCalledWith(state.client, scope);
+    state.waiting.resolve(state.stock);
+    const response = await state.response;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(state.stock);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Vary")).toBe("Cookie");
+    expect(mock.create).toHaveBeenCalledTimes(1);
+    expect(state.client.auth.getUser).toHaveBeenCalledTimes(2);
+    expect(state.client.from.mock.calls.filter(([table]) => table === "scope_grants")).toHaveLength(2);
+    expect(state.client.rpc).not.toHaveBeenCalled();
+  });
+
+  it.each(["revocation", "catalog capability"])("denies %s lost while stock is in flight", async (change) => {
+    const state = heldRead();
+    await state.started;
+    if (change === "revocation") Object.assign(state.grant, { revoked_at: "2026-10-15T12:00:00Z" });
+    else state.grant.can_view_catalog = false;
+    state.waiting.resolve(state.stock);
+    await expectNeutral(await state.response, 403, "Pilot access is not assigned.");
+    expect(state.client.auth.getUser).toHaveBeenCalledTimes(2);
+    expect(state.client.rpc).not.toHaveBeenCalled();
+  });
+
+  it.each(["auth user", "ledger actor", "tenant", "venue"])("denies a changed %s without relabeling old stock", async (change) => {
+    const state = heldRead(change !== "tenant" && change !== "venue");
+    await state.started;
+    if (change === "auth user") state.client.auth.getUser.mockResolvedValue({ data: { user: { id: id(91) } }, error: null });
+    if (change === "ledger actor") state.grant.actor_id = id(92);
+    if (change === "tenant") {
+      state.grant.tenant_id = id(93);
+      state.business.id = id(93);
+      state.venue.business_id = id(93);
+    }
+    if (change === "venue") { state.grant.venue_id = id(94); state.venue.id = id(94); }
+    state.waiting.resolve(state.stock);
+    await expectNeutral(await state.response, 403, "Venue access changed. Request stock again.");
+  });
+
+  it("denies when the explicitly selected venue is no longer covered during the read", async () => {
+    const state = heldRead();
+    await state.started;
+    state.grant.venue_id = id(94);
+    state.venue.id = id(94);
+    state.waiting.resolve(state.stock);
+    await expectNeutral(await state.response, 403, "Pilot access is not assigned.");
+  });
+
+  it("propagates final sign-out without releasing stock", async () => {
+    const state = heldRead();
+    await state.started;
+    state.client.auth.getUser.mockResolvedValue({ data: { user: null }, error: null });
+    state.waiting.resolve(state.stock);
+    await expectNeutral(await state.response, 401, "Sign in required.");
+  });
+
+  it("returns a neutral 503 when the stock read fails", async () => {
+    const state = heldRead();
+    await state.started;
+    state.waiting.reject(new Error("SECRET_READ_ERROR"));
+    await expectNeutral(await state.response, 503, "Stock is temporarily unavailable.");
+    expect(state.client.auth.getUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the same neutral 503 without leaking stock_read_inconsistent", async () => {
+    const state = heldRead();
+    await state.started;
+    state.waiting.reject(new Error("stock_read_inconsistent"));
+    const response = await state.response;
+    expect(response.status).toBe(503);
+    expect(await response.clone().text()).not.toContain("inconsistent");
+    await expectNeutral(response, 503, "Stock is temporarily unavailable.");
+  });
+
+  it("returns a neutral 503 when final authentication throws", async () => {
+    const state = heldRead();
+    await state.started;
+    state.client.auth.getUser.mockRejectedValue(new Error("SECRET_AUTH_ERROR"));
+    state.waiting.resolve(state.stock);
+    await expectNeutral(await state.response, 503, "Stock is temporarily unavailable.");
+  });
+
+  it("propagates a neutral final resolver failure without old stock", async () => {
+    const state = heldRead();
+    await state.started;
+    state.grants.error = { code: "SYNTHETIC_UNAVAILABLE" };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    state.waiting.resolve(state.stock);
+    try { await expectNeutral(await state.response, 503, "Pilot data is temporarily unavailable."); }
+    finally { error.mockRestore(); }
+  });
+});

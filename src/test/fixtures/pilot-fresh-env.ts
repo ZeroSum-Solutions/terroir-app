@@ -1,0 +1,150 @@
+// Environment parsing/validation for the fresh-profile pilot fixture. See
+// ./pilot-fresh.ts for the full module header (provisioning authority,
+// required-env documentation, identity-prefix rationale) — this file holds
+// only the pure env/identity primitives split out to keep files under the
+// repo's file-size budget. No behavior differs from the pre-split module.
+
+import { createHash } from "node:crypto";
+
+export const FRESH_CANDIDATE = Object.freeze({
+  project: "terroir-rebuild-fresh-20260908-a2",
+  apiPort: 58421,
+  dbPort: 58422,
+  ports: Object.freeze([58421, 58422]),
+});
+
+export const FRESH_ID_PREFIX = "f153a000";
+export const RESERVED_ID_PREFIXES = Object.freeze([
+  "f1538000",
+  "f1538500",
+  "f1539000",
+  "c73",
+]);
+
+/**
+ * True only if `prefix` cannot be confused with a reserved namespace in
+ * either direction (neither is a prefix of the other). Exported so tests can
+ * check both FRESH_ID_PREFIX and deliberately-colliding inputs, rather than
+ * asserting on the constant alone.
+ */
+export function isDisjointFromReserved(prefix: string): boolean {
+  return !RESERVED_ID_PREFIXES.some(
+    (reserved) => prefix.startsWith(reserved) || reserved.startsWith(prefix),
+  );
+}
+
+const REQUIRED_ENV_VARS = [
+  "FRESH_CANDIDATE_API_URL",
+  "FRESH_CANDIDATE_DB_URL",
+  "FRESH_CANDIDATE_DB_OWNER_ROLE",
+  "FRESH_CANDIDATE_DB_NAME",
+  "FRESH_CANDIDATE_PUBLISHABLE_KEY",
+  "FRESH_CANDIDATE_SERVICE_ROLE_KEY",
+] as const;
+type RequiredEnvVar = (typeof REQUIRED_ENV_VARS)[number];
+
+export type FreshRuntime = {
+  apiUrl: string;
+  dbUrl: string;
+  dbOwnerRole: string;
+  dbName: string;
+  publishableKey: string;
+  serviceRoleKey: string;
+};
+
+export type PilotFreshActorName =
+  | "a1" | "a1Cost" | "a2" | "b1" | "revoked" | "noGrant";
+
+export type Actor = { id: string; email: string; password: string };
+
+const API_URL_PATTERN = new RegExp(
+  `^https?://(?:127\\.0\\.0\\.1|localhost):${FRESH_CANDIDATE.apiPort}$`,
+);
+
+/**
+ * Parses a Postgres connection string strictly enough to check host, port,
+ * user and database name without ever needing to log the password. Returns
+ * null for anything malformed rather than throwing, so callers can produce
+ * one uniform REFUSING error.
+ */
+// Requires the `user:password@` form (the password segment itself may be
+// empty, but the colon must be present) rather than accepting a bare
+// `user@host` connection string. That is a deliberate choice, not an
+// oversight: every fresh-profile connection string this fixture has seen
+// documented (e.g. the retained candidate's postgresql://postgres:postgres@...)
+// uses this form, and requiring it here catches a copy-pasted-and-trimmed
+// URL rather than silently accepting a shape nothing in this repo produces.
+function parseDbUrl(
+  dbUrl: string,
+): { host: string; port: string; user: string; database: string } | null {
+  const match = dbUrl.match(
+    /^postgres(?:ql)?:\/\/([^:@/\s]+):[^@/\s]*@([^:/\s]+):(\d+)\/([^/?#\s]+)$/,
+  );
+  if (!match) return null;
+  const [, user, host, port, database] = match;
+  return { host, port, user, database };
+}
+
+/** Validates one already-read env snapshot. Pure — no process.env access. */
+export function parseFreshRuntimeEnv(
+  env: Readonly<Partial<Record<RequiredEnvVar, string | undefined>>>,
+): FreshRuntime {
+  const missing = REQUIRED_ENV_VARS.filter((key) => !env[key]);
+  if (missing.length > 0) {
+    throw new Error(
+      `Fresh pilot fixture is missing required env var(s): ${missing.join(", ")}.`,
+    );
+  }
+  const apiUrl = env.FRESH_CANDIDATE_API_URL as string;
+  const dbUrl = env.FRESH_CANDIDATE_DB_URL as string;
+  const dbOwnerRole = env.FRESH_CANDIDATE_DB_OWNER_ROLE as string;
+  const dbName = env.FRESH_CANDIDATE_DB_NAME as string;
+  const publishableKey = env.FRESH_CANDIDATE_PUBLISHABLE_KEY as string;
+  const serviceRoleKey = env.FRESH_CANDIDATE_SERVICE_ROLE_KEY as string;
+  if (!API_URL_PATTERN.test(apiUrl)) {
+    throw new Error(
+      `REFUSING: FRESH_CANDIDATE_API_URL must be the exact fresh profile API on loopback port ${FRESH_CANDIDATE.apiPort}.`,
+    );
+  }
+  const parsedDbUrl = parseDbUrl(dbUrl);
+  const loopbackHosts = new Set(["127.0.0.1", "localhost"]);
+  if (
+    !parsedDbUrl ||
+    !loopbackHosts.has(parsedDbUrl.host) ||
+    parsedDbUrl.port !== String(FRESH_CANDIDATE.dbPort) ||
+    parsedDbUrl.user !== dbOwnerRole ||
+    parsedDbUrl.database !== dbName
+  ) {
+    throw new Error(
+      `REFUSING: FRESH_CANDIDATE_DB_URL must be a loopback Postgres connection string on port ${FRESH_CANDIDATE.dbPort} authenticating as FRESH_CANDIDATE_DB_OWNER_ROLE against FRESH_CANDIDATE_DB_NAME.`,
+    );
+  }
+  if (!publishableKey || !serviceRoleKey) {
+    throw new Error("Fresh pilot fixture is missing a required API key.");
+  }
+  return { apiUrl, dbUrl, dbOwnerRole, dbName, publishableKey, serviceRoleKey };
+}
+
+/** Reads and validates the live environment. Fails closed if unset/invalid. */
+export function loadFreshRuntimeEnv(): FreshRuntime {
+  return parseFreshRuntimeEnv({
+    FRESH_CANDIDATE_API_URL: process.env.FRESH_CANDIDATE_API_URL,
+    FRESH_CANDIDATE_DB_URL: process.env.FRESH_CANDIDATE_DB_URL,
+    FRESH_CANDIDATE_DB_OWNER_ROLE: process.env.FRESH_CANDIDATE_DB_OWNER_ROLE,
+    FRESH_CANDIDATE_DB_NAME: process.env.FRESH_CANDIDATE_DB_NAME,
+    FRESH_CANDIDATE_PUBLISHABLE_KEY: process.env.FRESH_CANDIDATE_PUBLISHABLE_KEY,
+    FRESH_CANDIDATE_SERVICE_ROLE_KEY: process.env.FRESH_CANDIDATE_SERVICE_ROLE_KEY,
+  });
+}
+
+/** Deterministic-per-run, disjoint-prefixed synthetic UUID. Exported for tests. */
+export function freshId(runId: string, label: string): string {
+  const hash = createHash("sha256").update(`${runId}:${label}`).digest("hex");
+  return [
+    FRESH_ID_PREFIX,
+    hash.slice(0, 4),
+    hash.slice(4, 8),
+    hash.slice(8, 12),
+    hash.slice(12, 24),
+  ].join("-");
+}
