@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -25,7 +25,26 @@ const allowedActions = [
   "pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1",
   "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
 ];
-type Step = { uses?: string; run?: string; with?: Record<string, unknown> };
+const eventArg = "--event=${{ github.event_name }}";
+const pilotVitestPaths = [
+  "src/app/pilot", "src/app/login", "src/app/api/pilot", "src/domains/personas", "src/domains/pilot",
+  "src/domains/custody", "src/adapters/pilot", "src/lib/pilot", "src/lib/auth", "src/components/terroir-ui",
+  "src/test/next-ten",
+];
+const requiredContracts = [
+  "src/test/contracts/rebuild-source-workflow.test.ts", "src/test/contracts/live-db-skip-banner.test.ts",
+  "src/test/contracts/database-backup-workflow.test.ts", "src/test/contracts/preview-health-workflow.test.ts",
+  "src/test/contracts/playwright-safety.test.ts",
+];
+const lintPaths = [
+  "src/app/login", "src/app/api/pilot", "src/adapters/pilot", "src/lib/pilot", "src/lib/auth",
+  "src/components/terroir-ui", "src/test/next-ten", "src/test/contracts", "src/app/pilot",
+  "src/domains/personas", "src/domains/pilot", "src/domains/custody",
+  "scripts/release/rebuild-preflight.mjs", "scripts/release/rebuild-preflight.test.mjs",
+  "scripts/local/candidate-target.test.mjs", "scripts/ci/select-tests.mjs", "scripts/ci/select-tests.test.mjs",
+  "vitest.global-setup.ts",
+];
+type Step = { name?: string; uses?: string; run?: string; with?: Record<string, unknown> };
 type Workflow = {
   name: string;
   on: unknown;
@@ -77,13 +96,16 @@ describe("candidate source CI boundary", () => {
     expect(steps[0].with).toEqual({
       ref: "${{ github.event.pull_request.head.sha || github.sha }}",
       "persist-credentials": false,
+      "fetch-depth": 0,
     });
     expect(steps[1].with).toEqual({ version: "10.34.1" });
     expect(steps[2].with).toEqual({ "node-version": "24.18.0" });
     for (const step of steps) {
       expect(Object.keys(step).every(key => ["name", "uses", "with", "run"].includes(key))).toBe(true);
       expect(Boolean(step.uses) !== Boolean(step.run)).toBe(true);
-      for (const line of step.run?.trim().split("\n") ?? []) {
+      for (const rawLine of step.run?.trim().split("\n") ?? []) {
+        // The one admitted expression: the event name, a GitHub-controlled enum.
+        const line = rawLine.replace(eventArg, "--event=EVENT");
         expect(line).toMatch(/^bash scripts\/local\/candidate-env\.sh (?:(?:pnpm|node) |python3 scripts\/local\/next-ten\/fixture_cases\.test\.py$)/u);
         expect(line).not.toMatch(/secrets\.|https?:\/\/|\$\{|[;&|`]|\$\(|\b(?:supabase|railway|docker|curl|gh|deploy|migration|seed)\b/iu);
       }
@@ -92,22 +114,69 @@ describe("candidate source CI boundary", () => {
       .toBe("bash scripts/local/candidate-env.sh pnpm install --frozen-lockfile --ignore-scripts");
   });
 
-  it("requires source gates without claiming a provider-backed product run", () => {
-    const commands = workflow.jobs.source.steps.map(step => step.run ?? "").join("\n");
-    for (const required of [
-      "node --test scripts/release/rebuild-preflight.test.mjs",
-      "scripts/local/candidate-target.test.mjs", "python3 scripts/local/next-ten/fixture_cases.test.py",
-      "node scripts/release/rebuild-preflight.mjs", "pnpm exec tsc --noEmit",
-      "src/app/pilot", "src/domains/personas src/domains/pilot src/domains/custody",
-      "src/adapters/pilot", "src/app/login", "src/components/terroir-ui", "src/test/next-ten",
-      "src/app/api/pilot", "src/lib/pilot", "src/lib/auth",
-      "src/test/contracts/rebuild-source-workflow.test.ts", "src/test/contracts/live-db-skip-banner.test.ts",
-      "src/test/contracts/database-backup-workflow.test.ts",
-      "src/test/contracts/preview-health-workflow.test.ts",
-      "src/test/contracts/playwright-safety.test.ts", "pnpm exec eslint",
+  it("pins every step's command exactly, so no gate can move or shrink unnoticed", () => {
+    const steps = workflow.jobs.source.steps.filter(step => step.run);
+    const runs = (step: Step) => (step.run ?? "").trim().split("\n");
+    const named = (name: string) => {
+      const found = steps.filter(step => step.name === name);
+      expect(found, name).toHaveLength(1);
+      return runs(found[0]);
+    };
+    const env = "bash scripts/local/candidate-env.sh ";
+    expect(named("Frozen install without lifecycle scripts"))
+      .toEqual([`${env}pnpm install --frozen-lockfile --ignore-scripts`]);
+    expect(named("Release guard tests")).toEqual([`${env}node --test scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.test.mjs`]);
+    expect(named("Fixture journal durability tests")).toEqual([`${env}python3 scripts/local/next-ten/fixture_cases.test.py`]);
+    expect(named("Exact committed source preflight")).toEqual([`${env}node scripts/release/rebuild-preflight.mjs`]);
+    expect(named("Select affected checks")).toEqual([`${env}node scripts/ci/select-tests.mjs plan ${eventArg}`]);
+    expect(named("Typecheck")).toEqual([`${env}pnpm exec tsc --noEmit`]);
+    expect(named("Affected pilot application and domain source tests")).toEqual([
+      `${env}node scripts/ci/select-tests.mjs run vitest ${eventArg} ${pilotVitestPaths.join(" ")} --maxWorkers=2`]);
+    expect(named("Required workflow contract suites exist")).toEqual([
+      `${env}node scripts/ci/select-tests.mjs require ${requiredContracts.join(" ")}`]);
+    expect(named("Workflow safety and archived contracts")).toEqual([
+      `${env}pnpm exec vitest run src/test/contracts --maxWorkers=2`]);
+    expect(named("Changed pilot and release surface lint")).toEqual([
+      `${env}node scripts/ci/select-tests.mjs run lint ${eventArg} ${lintPaths.join(" ")}`]);
+    expect(named("Design, size and source contract gates")).toEqual([
       "pnpm check:design", "pnpm check:file-size", "pnpm verify:api-contract",
-      "pnpm verify:product-conformance", "pnpm verify:feature-ledger", "pnpm build",
-    ]) expect(commands).toContain(required);
+      "pnpm verify:product-conformance", "pnpm verify:feature-ledger",
+    ].map(command => `${env}${command}`));
+    expect(named("Production compilation without provider credentials")).toEqual([`${env}pnpm build`]);
+    expect(steps).toHaveLength(12);
+    const commands = steps.flatMap(runs).join("\n");
     expect(commands).not.toMatch(/pnpm (?:test|coverage)\b|RUN_\w+_LIVE|playwright test/u);
+  });
+
+  it("names only required contract suites that exist on disk", () => {
+    for (const required of requiredContracts) expect(existsSync(resolve(root, required)), required).toBe(true);
+  });
+
+  it("scopes only the pilot vitest and lint steps; every other gate always runs", () => {
+    const runs = workflow.jobs.source.steps.flatMap(step => step.run ? [step.run.trim()] : []);
+    const dispatch = runs.filter(run => run.includes("select-tests.mjs")).map(run => {
+      const tokens = run.replace(eventArg, "--event=EVENT").split(/\s+/u);
+      expect(tokens.slice(0, 4)).toEqual(["bash", "scripts/local/candidate-env.sh", "node", "scripts/ci/select-tests.mjs"]);
+      const run_ = tokens[4] === "run";
+      expect(tokens[run_ ? 6 : 5], run).toBe(tokens[4] === "require" ? requiredContracts[0] : "--event=EVENT");
+      return run_ ? `run ${tokens[5]}` : tokens[4];
+    });
+    expect(dispatch).toEqual(["plan", "run vitest", "require", "run lint"]);
+    // The selector's own unit tests are the only other mention, and they always run.
+    expect(runs.filter(run => run.includes("select-tests") && !run.includes("select-tests.mjs")))
+      .toEqual([expect.stringContaining("node --test")]);
+    const selector = readFileSync(resolve(root, "scripts/ci/select-tests.mjs"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
+    for (const command of [
+      'vitest: Object.freeze(["pnpm", "exec", "vitest", "run"])',
+      'lint: Object.freeze(["pnpm", "exec", "eslint"])',
+      'MAIN_REF = "origin/main"',
+    ]) expect(selector).toContain(command);
+    expect(selector).not.toContain('"build"');
+    const spawns = selector.match(/\bspawnSync\(/gu)?.length ?? 0;
+    expect(spawns).toBeGreaterThan(0);
+    expect(selector.match(/shell: false/gu)?.length).toBe(spawns);
+    expect(selector).not.toMatch(
+      /process\.env|shell: true|\bexec(?:Sync|File|FileSync)?\(|\bfork\(|\bspawn\(|writeFile|appendFile|createWriteStream|mkdir|rmSync|\brm\(|unlink|renameSync|copyFile|truncate|symlink|chmod|pnpm (?:test|coverage)\b|RUN_\w+_LIVE/u);
   });
 });

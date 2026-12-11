@@ -19,6 +19,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10.34.1
@@ -28,19 +29,23 @@ jobs:
       - name: Frozen install without lifecycle scripts
         run: bash scripts/local/candidate-env.sh pnpm install --frozen-lockfile --ignore-scripts
       - name: Release guard tests
-        run: bash scripts/local/candidate-env.sh node --test scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs
+        run: bash scripts/local/candidate-env.sh node --test scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.test.mjs
       - name: Fixture journal durability tests
         run: bash scripts/local/candidate-env.sh python3 scripts/local/next-ten/fixture_cases.test.py
       - name: Exact committed source preflight
         run: bash scripts/local/candidate-env.sh node scripts/release/rebuild-preflight.mjs
+      - name: Select affected checks
+        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs plan --event=${{ github.event_name }}
       - name: Typecheck
         run: bash scripts/local/candidate-env.sh pnpm exec tsc --noEmit
-      - name: Pilot application and domain source tests
-        run: bash scripts/local/candidate-env.sh pnpm exec vitest run src/app/pilot src/app/login src/app/api/pilot src/domains/personas src/domains/pilot src/domains/custody src/adapters/pilot src/lib/pilot src/lib/auth src/components/terroir-ui src/test/next-ten --maxWorkers=2
+      - name: Affected pilot application and domain source tests
+        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run vitest --event=${{ github.event_name }} src/app/pilot src/app/login src/app/api/pilot src/domains/personas src/domains/pilot src/domains/custody src/adapters/pilot src/lib/pilot src/lib/auth src/components/terroir-ui src/test/next-ten --maxWorkers=2
+      - name: Required workflow contract suites exist
+        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs require src/test/contracts/rebuild-source-workflow.test.ts src/test/contracts/live-db-skip-banner.test.ts src/test/contracts/database-backup-workflow.test.ts src/test/contracts/preview-health-workflow.test.ts src/test/contracts/playwright-safety.test.ts
       - name: Workflow safety and archived contracts
-        run: bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts/rebuild-source-workflow.test.ts src/test/contracts/live-db-skip-banner.test.ts src/test/contracts/database-backup-workflow.test.ts src/test/contracts/preview-health-workflow.test.ts src/test/contracts/playwright-safety.test.ts --maxWorkers=2
+        run: bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts --maxWorkers=2
       - name: Changed pilot and release surface lint
-        run: bash scripts/local/candidate-env.sh pnpm exec eslint src/app/login src/app/api/pilot src/adapters/pilot src/lib/pilot src/lib/auth src/components/terroir-ui src/test/next-ten src/app/pilot src/domains/personas src/domains/pilot src/domains/custody src/adapters/pilot/physical-stock.ts src/adapters/pilot/physical-stock.test.ts src/adapters/pilot/collection-read.ts src/adapters/pilot/collection-read.test.ts src/app/api/pilot/collection src/lib/pilot/route-policy.ts src/lib/pilot/route-policy.test.ts src/test/contracts/rebuild-source-workflow.test.ts src/test/contracts/live-db-skip-banner.test.ts src/test/contracts/database-backup-workflow.test.ts src/test/contracts/preview-health-workflow.test.ts src/test/contracts/playwright-safety.test.ts scripts/release/rebuild-preflight.mjs scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs vitest.global-setup.ts
+        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run lint --event=${{ github.event_name }} src/app/login src/app/api/pilot src/adapters/pilot src/lib/pilot src/lib/auth src/components/terroir-ui src/test/next-ten src/test/contracts src/app/pilot src/domains/personas src/domains/pilot src/domains/custody scripts/release/rebuild-preflight.mjs scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.mjs scripts/ci/select-tests.test.mjs vitest.global-setup.ts
       - name: Design, size and source contract gates
         run: |
           bash scripts/local/candidate-env.sh pnpm check:design
@@ -50,5 +55,9 @@ jobs:
           bash scripts/local/candidate-env.sh pnpm verify:feature-ledger
       - name: Production compilation without provider credentials
         run: bash scripts/local/candidate-env.sh pnpm build
+# Path-scoped: scripts/ci/select-tests.mjs runs or skips the pilot vitest and
+# lint steps from the diff against the merge base with main, and only for the
+# pull_request event; every other step always runs (build and the whole
+# src/test/contracts directory included), and any other event runs every full list.
 # Source gates only. Synthetic SQL/Auth/browser/restore and hosted rehearsal
 # remain separate release evidence; omitted live suites do not prove product readiness.
