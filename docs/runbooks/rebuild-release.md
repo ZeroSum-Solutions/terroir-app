@@ -98,6 +98,39 @@ The backup, preview-health and Playwright contracts read those archived files.
 The candidate workflow contract verifies the exact archive hashes and rejects
 extra active workflows, unpinned actions and unsafe trigger/runner/command drift.
 
+The job is path-scoped but always runs, so it can stay a required check.
+Checkout fetches full history; `scripts/ci/select-tests.mjs` diffs HEAD against
+its merge base with `origin/main` and decides two steps, the pilot vitest list and
+lint. The workflow passes the event name (`--event=${{ github.event_name }}`) because
+`candidate-env.sh` clears every `GITHUB_*` value; only `pull_request` may scope, so a
+push to main, a rerun of one and any other event run every full list. The script writes
+nothing into the tree. An unreadable base, diff or deleted-file list also selects every
+full list, and a vitest or lint scope path that no longer exists fails the step.
+
+| Change | Pilot vitest list | Lint | Build |
+|---|---|---|---|
+| Not a pull request, empty diff, unreadable base or diff | full | full | run |
+| Shared root: any root-level file except Markdown (`package.json`, lockfile, `tsconfig*`, vitest/next/eslint/postcss config, anything those import from the root), `config/`, `src/test/**`, `.github/**`, `scripts/ci/**`, the CI template, `candidate-env.sh`, `candidate-target.mjs` | full | full | run |
+| Only `src/` modules (`.ts`, `.tsx`, `.js`, `.mjs`) | `vitest run --changed=<base>` on the pilot paths (tests there that import a changed file), plus every pilot test file that reads files with `fs` | changed files inside the lint list | run |
+| Any file a test can read without importing it (SQL migrations, CSS, JSON, `public/`, `scripts/`), or a deleted module | full | changed files inside the lint list | run |
+| Only `docs/**` and `.md` files outside `public/` and `src/` | skip | skip | run |
+
+Build always runs: Tailwind v4 detects class names automatically in every
+non-ignored text file, `docs/` and Markdown included, so a prose edit can change the
+compiled CSS. Tests that read source files with `readFileSync` or `readdirSync`
+(route policy, for example) are invisible to vitest's import graph, so the selector
+finds them by a static scan of the pilot list and always runs them in scoped mode.
+Scoped lint keeps the full command's flags and passes the file names after `--`.
+
+The release guard and selector tests, the Python fixture test, committed-source
+preflight, typecheck, the whole `src/test/contracts` directory (database-free; a new
+contract file runs without a workflow edit, and a check fails the job if one of the
+five named workflow contract suites is renamed or deleted), the build and the design,
+size, API, product and feature-ledger gates always run. Scoped runs never widen the
+vitest paths: other tests are not selected by this workflow. Many of them need the
+live database; some, such as the Next config contract, do not, and are simply not on
+the admitted pilot list.
+
 Source gates cover release guards and committed-source preflight, typecheck,
 the pilot/persona/custody/domain suites, physical-stock and collection-read
 adapters, collection APIs and route policy, workflow and live-proof warning

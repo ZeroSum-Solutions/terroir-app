@@ -88,3 +88,6 @@ eval-bottle-labels.*.json
 /.turbo/
 __pycache__/
 *.py[cod]
+
+# real receipt photos: local only, never committed
+test-invoices/
