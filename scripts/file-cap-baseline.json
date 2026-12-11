@@ -11,9 +11,5 @@
   "scripts/local/next-ten-verify.test.py": 1054,
   "scripts/seed-local-operational.ts": 1072,
   "scripts/validate-bulk-import.ts": 1998,
-  "src/app/(app)/import/import-client.test.tsx": 2466,
-  "src/app/(app)/scan/scanner.test.tsx": 1027,
-  "src/domains/import/batch-service.test.ts": 4759,
-  "src/domains/import/batch-service.ts": 3149,
-  "src/test/fixtures/validate-bulk-import.test.ts": 2129
+  "src/domains/import/batch-service.ts": 3149
 }
