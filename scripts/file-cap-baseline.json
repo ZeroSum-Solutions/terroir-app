@@ -1,0 +1,19 @@
+{
+  "scripts/fixtures/generate-partner-cellar.mjs": 1160,
+  "scripts/local/fresh-database-c5-c6-run.py": 3112,
+  "scripts/local/fresh-database-c5-c6-run.test.py": 1542,
+  "scripts/local/fresh-database-c7-run.py": 2833,
+  "scripts/local/fresh-database-run.py": 2067,
+  "scripts/local/fresh-database-run.test.py": 1135,
+  "scripts/local/fresh-database-tap-run.py": 1718,
+  "scripts/local/fresh-database-types-run.py": 1965,
+  "scripts/local/fresh-database-types-run.test.py": 1761,
+  "scripts/local/next-ten-verify.test.py": 1054,
+  "scripts/seed-local-operational.ts": 1072,
+  "scripts/validate-bulk-import.ts": 1998,
+  "src/app/(app)/import/import-client.test.tsx": 2466,
+  "src/app/(app)/scan/scanner.test.tsx": 1027,
+  "src/domains/import/batch-service.test.ts": 4759,
+  "src/domains/import/batch-service.ts": 3149,
+  "src/test/fixtures/validate-bulk-import.test.ts": 2129
+}
