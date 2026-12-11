@@ -1,0 +1,303 @@
+// node --test scripts/db/db.test.mjs — pure checks; no Docker, no database.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { acquireStackLock, lockDirFor } from "./lock.mjs";
+import { applyAll, applyArgs, forwardMigrations } from "./migrations.mjs";
+import { parseArgs, preState } from "./bootstrap.mjs";
+import { isEmptyState, parseState, redact } from "./stack.mjs";
+import { generatorArgs, parseArgs as parseTypesArgs, writeAtomically, finishTypes, PGMETA_IMAGE_ID } from "./types.mjs";
+
+function tempHome() {
+  return mkdtempSync(join(tmpdir(), "terroir-lock-"));
+}
+
+test("the lock is host-wide under HOME and refuses a relative HOME", () => {
+  assert.equal(lockDirFor("/Users/x"), "/Users/x/.cache/terroir-rebuild/db.lock");
+  assert.throws(() => lockDirFor("relative"), /absolute/);
+  assert.throws(() => lockDirFor(""), /absolute/);
+});
+
+test("a second holder is refused while the first pid is alive", () => {
+  const home = tempHome();
+  try {
+    const release = acquireStackLock({ home, command: "a", worktree: "/w1", pid: 111, alive: () => true });
+    assert.throws(() => acquireStackLock({ home, command: "b", worktree: "/w2", pid: 222, alive: () => true }),
+      /locked by pid 111 \(a\) from \/w1/);
+    release();
+    assert.equal(existsSync(lockDirFor(home)), false);
+    const again = acquireStackLock({ home, command: "b", worktree: "/w2", pid: 222, alive: () => true });
+    again();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a held lock is never reclaimed, even when its pid looks dead; the refusal names the manual command", () => {
+  const home = tempHome();
+  try {
+    acquireStackLock({ home, command: "a", worktree: "/w1", pid: 111, alive: () => true, signals: false });
+    assert.throws(() => acquireStackLock({ home, command: "b", worktree: "/w2", pid: 222, alive: () => false, signals: false }),
+      (error) => /that pid is not running/.test(error.message) && error.message.includes(`rm -rf '${lockDirFor(home)}'`));
+    assert.equal(existsSync(lockDirFor(home)), true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a lock with no owner file, bad JSON or no integer pid fails closed", () => {
+  const home = tempHome();
+  try {
+    mkdirSync(lockDirFor(home), { recursive: true });
+    const attempt = () => acquireStackLock({ home, command: "c", worktree: "/w3", pid: 333, signals: false });
+    assert.throws(attempt, /no readable owner record/);
+    writeFileSync(join(lockDirFor(home), "owner.json"), "{not json");
+    assert.throws(attempt, /no readable owner record/);
+    writeFileSync(join(lockDirFor(home), "owner.json"), JSON.stringify({ pid: "12", command: "x" }));
+    assert.throws(attempt, /no readable owner record/);
+    assert.equal(existsSync(lockDirFor(home)), true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the owner record is published whole (no temp file left behind)", () => {
+  const home = tempHome();
+  try {
+    const release = acquireStackLock({ home, command: "a", worktree: "/w1", pid: 111, signals: false });
+    assert.deepEqual(readdirSync(lockDirFor(home)), ["owner.json"]);
+    assert.equal(JSON.parse(readFileSync(join(lockDirFor(home), "owner.json"), "utf8")).pid, 111);
+    release();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("release never removes a lock another pid holds", () => {
+  const home = tempHome();
+  try {
+    const release = acquireStackLock({ home, command: "a", worktree: "/w1", pid: 111, signals: false });
+    // The operator cleared the lock by hand and a later run took it.
+    rmSync(lockDirFor(home), { recursive: true });
+    acquireStackLock({ home, command: "b", worktree: "/w2", pid: 222, signals: false });
+    release();
+    assert.equal(existsSync(lockDirFor(home)), true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("SIGTERM and SIGINT release the lock", async () => {
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    const home = tempHome();
+    try {
+      const script = `import { acquireStackLock } from ${JSON.stringify(new URL("./lock.mjs", import.meta.url).href)};
+        acquireStackLock({ home: ${JSON.stringify(home)}, command: "child", worktree: "/w" });
+        console.log("held"); setInterval(() => {}, 1000);`;
+      const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
+      await new Promise((resolve) => child.stdout.once("data", resolve));
+      assert.equal(existsSync(lockDirFor(home)), true);
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill(signal);
+      await exited;
+      assert.equal(existsSync(lockDirFor(home)), false, `${signal} must remove the lock`);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+});
+
+test("migrations are ordered, named strictly and unique", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-migrations-"));
+  try {
+    mkdirSync(join(dir, "down"));
+    for (const name of ["0002_b.sql", "0001_a.sql"]) writeFileSync(join(dir, name), "select 1;");
+    assert.deepEqual(forwardMigrations(dir).map((m) => `${m.version}:${m.name}`), ["0001:a", "0002:b"]);
+    writeFileSync(join(dir, "0003_x'; drop table t; --.sql"), "");
+    assert.throws(() => forwardMigrations(dir), /unexpected migration file name/);
+    rmSync(join(dir, "0003_x'; drop table t; --.sql"));
+    writeFileSync(join(dir, "0002_c.sql"), "");
+    assert.throws(() => forwardMigrations(dir), /duplicate/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("migration validation rejects symlinks and top-level transaction statements before any teardown", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-migrations-"));
+  try {
+    writeFileSync(join(dir, "0001_a.sql"), "create table t(id int);\n");
+    assert.equal(forwardMigrations(dir)[0].sql, "create table t(id int);\n");
+    writeFileSync(join(dir, "0002_b.sql"), "create function f() returns int language plpgsql as $$ begin return 1; end; $$;\n");
+    assert.equal(forwardMigrations(dir).length, 2, "plpgsql begin/end inside a body is not transaction control");
+    for (const bad of ["commit;", "select 1;\nROLLBACK;", "begin;\nselect 1;", "start transaction;", "abort;"]) {
+      writeFileSync(join(dir, "0002_b.sql"), bad);
+      assert.throws(() => forwardMigrations(dir), /top-level transaction statement/, bad);
+    }
+    rmSync(join(dir, "0002_b.sql"));
+    symlinkSync(join(dir, "0001_a.sql"), join(dir, "0003_link.sql"));
+    assert.throws(() => forwardMigrations(dir), /not a regular file/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the real migration folder passes validation", () => {
+  const migrations = forwardMigrations(fileURLToPath(new URL("../../supabase/migrations", import.meta.url)));
+  assert.ok(migrations.length > 100 && migrations[0].version === "0001");
+});
+
+test("each file and its history row share one psql -1 transaction", () => {
+  const args = applyArgs({ version: "0166", name: "pos_effective_mappings" });
+  assert.deepEqual(args.slice(0, 3), ["-1", "-f", "-"]);
+  assert.match(args[4], /values \('0166', 'pos_effective_mappings'\)/);
+});
+
+test("the apply loop stops at the first failing file and names it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-apply-"));
+  try {
+    for (const name of ["0001_a.sql", "0002_b.sql", "0003_c.sql"]) writeFileSync(join(dir, name), name);
+    const seen = [];
+    const psql = (args, input) => {
+      seen.push(input);
+      if (input === "0002_b.sql") throw new Error("boom");
+      return "";
+    };
+    assert.throws(() => applyAll(forwardMigrations(dir), psql, () => {}), /0002_b failed \(rolled back.*: boom/);
+    assert.deepEqual(seen, ["0001_a.sql", "0002_b.sql"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bootstrap accepts only --recreate", () => {
+  assert.deepEqual(parseArgs([]), { recreate: false });
+  assert.deepEqual(parseArgs(["--recreate"]), { recreate: true });
+  assert.throws(() => parseArgs(["--db-url=postgres://elsewhere"]), /unknown/);
+});
+
+test("types run the pinned generator by image id with no pull", () => {
+  const args = generatorArgs();
+  assert.equal(args[args.indexOf("--pull") + 1], "never");
+  assert.ok(args.includes(PGMETA_IMAGE_ID));
+  assert.equal(args[args.indexOf("--network") + 1], "terroir-rebuild-local-loopback");
+});
+
+test("db:types accepts only --check", () => {
+  assert.deepEqual(parseTypesArgs([]), { check: false });
+  assert.deepEqual(parseTypesArgs(["--check"]), { check: true });
+  assert.throws(() => parseTypesArgs(["--chek"]), /unknown db:types argument/);
+  assert.throws(() => parseTypesArgs(["--out=/tmp/x"]), /unknown/);
+});
+
+test("types are written atomically: the old file survives a failed write", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-types-"));
+  try {
+    const file = join(dir, "database.ts");
+    writeFileSync(file, "old");
+    writeAtomically(file, "new");
+    assert.equal(readFileSync(file, "utf8"), "new");
+    assert.deepEqual(readdirSync(dir), ["database.ts"]);
+    assert.throws(() => writeAtomically(join(dir, "missing", "database.ts"), "x"));
+    assert.equal(readFileSync(file, "utf8"), "new");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("database state parses strictly and 'empty' covers history, public, auth and storage", () => {
+  assert.equal(isEmptyState(parseState("false|0|0|0|0", 0)), true);
+  for (const dirty of ["true|0|0|0|0", "false|1|0|0|0", "false|0|1|0|0", "false|0|0|1|0", "false|0|0|0|1"]) {
+    assert.equal(isEmptyState(parseState(dirty, 0)), false, dirty);
+  }
+  for (const bad of ["", " ", "false|0|0|0", "false|0|0|0|x", "0|0|0|0|0", "false|0|0|0|0|0", "false|-1|0|0|0"]) {
+    assert.throws(() => parseState(bad, 0), /not the expected shape/, JSON.stringify(bad));
+  }
+});
+
+test("redact removes keys and connection strings from text that may be printed", () => {
+  const clean = redact("key eyJhbGciOi.eyJpc3MiOi.c2ln sb_secret_abc123 postgresql://postgres:pw@127.0.0.1:58322/postgres done");
+  assert.ok(!/eyJ|sb_secret|postgresql:|pw@/.test(clean), clean);
+});
+
+// --- bootstrap pre-state decision table (no Docker: every call is injected) ---
+
+const EMPTY = { historyTable: false, historyRows: 0, publicRelations: 0, publicFunctions: 0, authUsers: 0, storageObjects: 0 };
+const FULL = { ...EMPTY, historyTable: true, historyRows: 141, publicRelations: 508 };
+const OURS = { Config: { Labels: { "com.supabase.cli.project": "terroir-rebuild-local" } }, State: { Running: true } };
+
+/** Fake docker layer; `calls` records the order of everything that ran. */
+function fakes({ container = null, volumes = [], state, note, afterStop = {} }) {
+  const calls = [];
+  let stopped = false;
+  return {
+    calls,
+    deps: {
+      inspectContainer: () => { calls.push("inspect"); return stopped ? (afterStop.container ?? null) : container; },
+      projectVolumes: () => { calls.push("volumes"); return stopped ? (afterStop.volumes ?? []) : volumes; },
+      readOwnedState: () => { calls.push("read-state"); return { state, note }; },
+      stop: () => { calls.push("stop"); stopped = true; },
+      log: () => {},
+    },
+  };
+}
+
+test("--recreate stops and removes the stack even when the database looks empty", () => {
+  const empty = fakes({ container: OURS, state: EMPTY });
+  preState(true, "/w", empty.deps);
+  assert.ok(empty.calls.includes("stop"), "an empty-looking database must still be recreated");
+  const none = fakes({ container: null, volumes: [] });
+  preState(true, "/w", none.deps);
+  assert.ok(none.calls.includes("stop"), "no container must still stop and clear orphan volumes");
+  const orphans = fakes({ container: null, volumes: ["v1"] });
+  preState(true, "/w", orphans.deps);
+  assert.ok(orphans.calls.includes("stop"));
+});
+
+test("--recreate fails if a container or volume survives the stop", () => {
+  assert.throws(() => preState(true, "/w", fakes({ container: OURS, state: FULL, afterStop: { container: OURS } }).deps), /survived supabase stop/);
+  assert.throws(() => preState(true, "/w", fakes({ container: OURS, state: FULL, afterStop: { volumes: ["v1"] } }).deps), /survived supabase stop/);
+});
+
+test("a plain run proceeds only on no stack or an owned, empty database", () => {
+  preState(false, "/w", fakes({ container: null }).deps);
+  const ok = fakes({ container: OURS, state: EMPTY });
+  preState(false, "/w", ok.deps);
+  assert.ok(!ok.calls.includes("stop"));
+  for (const refused of [
+    fakes({ container: OURS, state: FULL }),
+    fakes({ container: OURS, state: { ...EMPTY, authUsers: 1 } }),
+    fakes({ container: OURS, state: { ...EMPTY, storageObjects: 1 } }),
+    fakes({ container: OURS, state: undefined, note: "its database container is not running" }),
+    fakes({ container: null, volumes: ["v1"] }),
+  ]) {
+    assert.throws(() => preState(false, "/w", refused.deps), /not empty|REFUSING/);
+    assert.ok(!refused.calls.includes("stop"), "a plain run never tears anything down");
+  }
+});
+
+test("a container that is not labelled for this project is refused before any state is read", () => {
+  const foreign = fakes({ container: { Config: { Labels: { "com.supabase.cli.project": "other" } }, State: { Running: true } }, state: EMPTY });
+  assert.throws(() => preState(true, "/w", foreign.deps), /not labelled as project/);
+  assert.deepEqual(foreign.calls, ["inspect"]);
+});
+
+test("db:types --check never writes: a difference throws and leaves the file as it was", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-types-"));
+  try {
+    const target = join(dir, "database.ts");
+    writeFileSync(target, "committed");
+    assert.throws(() => finishTypes({ check: true, target, artifact: "regenerated", name: "database.ts" }), /--check FAILED/);
+    assert.equal(readFileSync(target, "utf8"), "committed");
+    assert.match(finishTypes({ check: true, target, artifact: "committed", name: "database.ts" }), /--check ok/);
+    assert.match(finishTypes({ check: false, target, artifact: "regenerated", name: "database.ts" }), /wrote/);
+    assert.equal(readFileSync(target, "utf8"), "regenerated");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

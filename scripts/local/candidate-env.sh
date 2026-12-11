@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # Use for admitted candidate commands. Deliberately forward no provider variables.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 if [ "$#" -eq 0 ]; then
   echo "usage: bash scripts/local/candidate-env.sh <admitted command> [args]" >&2
   exit 2
+fi
+# A mise shim injects __MISE_* variables into every node it starts, which the
+# clean-environment check rejects. Put the real node directory first instead.
+if command -v mise >/dev/null 2>&1; then
+  real_node="$(mise which node 2>/dev/null || true)"
+  if [ -n "$real_node" ] && [ -f "$real_node" ] && [ -x "$real_node" ]; then PATH="$(dirname "$real_node"):$PATH"; fi
 fi
 exec env -i \
   HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
   LANG="${LANG:-en_US.UTF-8}" ${CI:+CI=1} \
   NEXT_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 \
   PUPPETEER_SKIP_DOWNLOAD=1 \
-  bash --noprofile --norc -c 'set -euo pipefail; node scripts/local/candidate-target.mjs clean; exec "$@"' candidate-env "$@"
+  bash --noprofile --norc -c 'set -euo pipefail; node scripts/local/candidate-target.mjs clean; exec -- "$@"' candidate-env "$@"

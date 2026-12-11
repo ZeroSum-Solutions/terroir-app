@@ -14,8 +14,8 @@ import {
 } from "./pilot-fresh";
 
 const VALID_ENV = {
-  FRESH_CANDIDATE_API_URL: "http://127.0.0.1:58421",
-  FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@127.0.0.1:58422/postgres",
+  FRESH_CANDIDATE_API_URL: "http://127.0.0.1:58321",
+  FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@127.0.0.1:58322/postgres",
   FRESH_CANDIDATE_DB_OWNER_ROLE: "postgres",
   FRESH_CANDIDATE_DB_NAME: "postgres",
   FRESH_CANDIDATE_PUBLISHABLE_KEY: "publishable-key",
@@ -38,8 +38,8 @@ describe("parseFreshRuntimeEnv", () => {
     expect(() =>
       parseFreshRuntimeEnv({
         ...VALID_ENV,
-        FRESH_CANDIDATE_API_URL: "http://localhost:58421",
-        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@localhost:58422/postgres",
+        FRESH_CANDIDATE_API_URL: "http://localhost:58321",
+        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@localhost:58322/postgres",
       }),
     ).not.toThrow();
   });
@@ -48,7 +48,7 @@ describe("parseFreshRuntimeEnv", () => {
     expect(() =>
       parseFreshRuntimeEnv({
         ...VALID_ENV,
-        FRESH_CANDIDATE_DB_URL: "postgresql://fresh_owner:secret@127.0.0.1:58422/fresh_db",
+        FRESH_CANDIDATE_DB_URL: "postgresql://fresh_owner:secret@127.0.0.1:58322/fresh_db",
         FRESH_CANDIDATE_DB_OWNER_ROLE: "fresh_owner",
         FRESH_CANDIDATE_DB_NAME: "fresh_db",
       }),
@@ -80,24 +80,24 @@ describe("parseFreshRuntimeEnv", () => {
     ).toThrow(/FRESH_CANDIDATE_DB_OWNER_ROLE/);
   });
 
-  it("rejects an API URL pointed at the retained candidate port (58321)", () => {
+  it("rejects an API URL pointed at the retired fresh profile port (58421)", () => {
     expect(() =>
-      parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_API_URL: "http://127.0.0.1:58321" }),
+      parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_API_URL: "http://127.0.0.1:58421" }),
     ).toThrow(/REFUSING/);
   });
 
-  it("rejects a DB URL pointed at the retained candidate port (58322)", () => {
+  it("rejects a DB URL pointed at the retired fresh profile port (58422)", () => {
     expect(() =>
       parseFreshRuntimeEnv({
         ...VALID_ENV,
-        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@127.0.0.1:58322/postgres",
+        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@127.0.0.1:58422/postgres",
       }),
     ).toThrow(/REFUSING/);
   });
 
   it("rejects a non-loopback API host", () => {
     expect(() =>
-      parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_API_URL: "http://example.com:58421" }),
+      parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_API_URL: "http://example.com:58321" }),
     ).toThrow(/REFUSING/);
   });
 
@@ -105,7 +105,7 @@ describe("parseFreshRuntimeEnv", () => {
     expect(() =>
       parseFreshRuntimeEnv({
         ...VALID_ENV,
-        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@db.example.com:58422/postgres",
+        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@db.example.com:58322/postgres",
       }),
     ).toThrow(/REFUSING/);
   });
@@ -114,7 +114,7 @@ describe("parseFreshRuntimeEnv", () => {
     expect(() =>
       parseFreshRuntimeEnv({
         ...VALID_ENV,
-        FRESH_CANDIDATE_DB_URL: "postgresql://someone_else:postgres@127.0.0.1:58422/postgres",
+        FRESH_CANDIDATE_DB_URL: "postgresql://someone_else:postgres@127.0.0.1:58322/postgres",
       }),
     ).toThrow(/REFUSING/);
   });
@@ -123,7 +123,7 @@ describe("parseFreshRuntimeEnv", () => {
     expect(() =>
       parseFreshRuntimeEnv({
         ...VALID_ENV,
-        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@127.0.0.1:58422/some_other_db",
+        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@127.0.0.1:58322/some_other_db",
       }),
     ).toThrow(/REFUSING/);
   });
@@ -251,14 +251,18 @@ describe("fresh identity prefix and derivation", () => {
 });
 
 describe("fresh port binding", () => {
-  it("binds only to 58421 (API) and 58422 (Postgres)", () => {
-    expect(FRESH_CANDIDATE.apiPort).toBe(58421);
-    expect(FRESH_CANDIDATE.dbPort).toBe(58422);
-    expect(FRESH_CANDIDATE.ports).toEqual([58421, 58422]);
+  it("binds only to the bootstrapped stack: 58321 (API) and 58322 (Postgres)", () => {
+    expect(FRESH_CANDIDATE.project).toBe("terroir-rebuild-local");
+    expect(FRESH_CANDIDATE.apiPort).toBe(58321);
+    expect(FRESH_CANDIDATE.dbPort).toBe(58322);
+    expect(FRESH_CANDIDATE.ports).toEqual([58321, 58322]);
   });
 
-  it("never includes the retained candidate's ports (58321/58322)", () => {
-    expect(FRESH_CANDIDATE.ports).not.toContain(58321);
-    expect(FRESH_CANDIDATE.ports).not.toContain(58322);
+  it("refuses the retired 58421/58422 fresh profile", () => {
+    expect(FRESH_CANDIDATE.ports).not.toContain(58421);
+    expect(FRESH_CANDIDATE.ports).not.toContain(58422);
+    expect(() =>
+      parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_API_URL: "http://127.0.0.1:58421" }),
+    ).toThrow(/REFUSING/);
   });
 });

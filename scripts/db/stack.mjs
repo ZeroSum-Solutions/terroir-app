@@ -1,0 +1,208 @@
+// Shared helpers for the one local candidate stack: identity checks, status and
+// SQL through the database container's own psql (PG17; the host psql may be
+// older). No helper prints a key or a connection secret.
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { CANDIDATE, REPO_ROOT, assertCandidateApiUrl, assertCandidateDbUrl } from "../local/candidate-target.mjs";
+
+// A hung statement must not hold the stack lock forever.
+export const PSQL_TIMEOUT_MS = 10 * 60 * 1000;
+export const NETWORK = "terroir-rebuild-local-loopback";
+export const DB_CONTAINER = `supabase_db_${CANDIDATE.project}`;
+// Services the bootstrap and the receiving proof do not use. Storage, Auth,
+// REST, Kong, Realtime and the mailbox stay on.
+export const EXCLUDED_SERVICES = ["studio", "edge-runtime", "imgproxy", "vector", "logflare", "supavisor", "postgres-meta"];
+
+/** Staged Supabase workdir: the exact config and an empty migrations folder. */
+export function workdirFor(home) {
+  return resolve(home, ".cache/terroir-rebuild/bootstrap-workdir");
+}
+
+export function materializeWorkdir(home) {
+  const workdir = workdirFor(home);
+  rmSync(workdir, { recursive: true, force: true });
+  mkdirSync(resolve(workdir, "supabase/migrations"), { recursive: true, mode: 0o700 });
+  const source = resolve(REPO_ROOT, "supabase/config.toml");
+  const target = resolve(workdir, "supabase/config.toml");
+  copyFileSync(source, target);
+  if (!readFileSync(source).equals(readFileSync(target))) {
+    throw new Error("REFUSING: the staged config.toml differs from supabase/config.toml.");
+  }
+  return workdir;
+}
+
+function readJson(command, args) {
+  try {
+    return JSON.parse(execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+  } catch {
+    return null;
+  }
+}
+
+/** Runs `docker inspect`: null only when Docker says the object does not exist; any other failure throws. */
+function dockerInspect(kind, name) {
+  try {
+    return JSON.parse(execFileSync("docker", [kind, "inspect", name],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }))?.[0] ?? null;
+  } catch (error) {
+    if (/no such (object|container|network)/i.test(String(error.stderr ?? ""))) return null;
+    throw new Error(`REFUSING: docker ${kind} inspect ${name} failed, so its state is unknown: ${redact(String(error.stderr ?? error.message)).trim().slice(0, 300)}`);
+  }
+}
+
+/** Removes anything that looks like a key or token from text that may be printed. */
+export function redact(text) {
+  return text.replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+|sb_(?:secret|publishable)_\S+|postgres(?:ql)?:\/\/\S+/g, "[redacted]");
+}
+
+/** @returns {null | Record<string, any>} */
+export function inspectContainer(name) {
+  return dockerInspect("container", name);
+}
+
+/** The candidate network, validated, or null when it does not exist. Never creates it. */
+export function inspectNetwork() {
+  const network = dockerInspect("network", NETWORK);
+  if (network) assertLoopbackBridge(network);
+  return network;
+}
+
+function assertLoopbackBridge(network) {
+  if (typeof network?.Id !== "string" || network.Driver !== "bridge" ||
+      network.Options?.["com.docker.network.bridge.host_binding_ipv4"] !== "127.0.0.1") {
+    throw new Error(`REFUSING: network ${NETWORK} is not a loopback-only bridge.`);
+  }
+}
+
+/** Read-only callers: the network id of the existing candidate network; it is never created here. */
+export function requireNetworkId() {
+  const network = inspectNetwork();
+  if (!network) throw new Error(`REFUSING: network ${NETWORK} does not exist; run pnpm db:bootstrap first.`);
+  return network.Id;
+}
+
+/** Docker volumes the Supabase CLI labelled for this project (they outlive a plain `supabase stop`). */
+export function projectVolumes() {
+  return listLines("docker", ["volume", "ls", "-q", "--filter", `label=com.supabase.cli.project=${CANDIDATE.project}`]);
+}
+
+function listLines(command, args) {
+  return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    .split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+/** Bootstrap only: creates the loopback network when it is absent. */
+export function ensureNetwork() {
+  let network = inspectNetwork();
+  if (!network) {
+    execFileSync("docker", ["network", "create", "--driver", "bridge",
+      "--opt", "com.docker.network.bridge.host_binding_ipv4=127.0.0.1",
+      "--label", `com.supabase.cli.project=${CANDIDATE.project}`, NETWORK], { stdio: "ignore" });
+    console.log(`network: created ${NETWORK} (loopback-only bindings)`);
+    network = dockerInspect("network", NETWORK);
+  }
+  assertLoopbackBridge(network);
+  return network.Id;
+}
+
+/** Status JSON from the CLI; checked against the exact candidate endpoints. */
+export function candidateStatus(workdir) {
+  const args = ["status", "-o", "json", ...(workdir ? ["--workdir", workdir] : [])];
+  const status = readJson("supabase", args);
+  if (!status || typeof status !== "object") throw new Error("Candidate status unavailable or malformed; output redacted.");
+  assertCandidateApiUrl(status.API_URL);
+  assertCandidateDbUrl(status.DB_URL);
+  for (const key of ["PUBLISHABLE_KEY", "SERVICE_ROLE_KEY"]) {
+    if (typeof status[key] !== "string" || !status[key]) throw new Error(`Candidate status missing ${key}.`);
+  }
+  return status;
+}
+
+/** The running API and database containers belong to this project, network and loopback ports. */
+export function assertOwnedStack(networkId) {
+  for (const [name, port, hostPort] of [[DB_CONTAINER, "5432/tcp", "58322"], [CANDIDATE.kong, "8000/tcp", "58321"]]) {
+    const container = inspectContainer(name);
+    const bindings = container?.NetworkSettings?.Ports?.[port];
+    const all = Object.values(container?.NetworkSettings?.Ports ?? {}).flatMap((value) => value ?? []);
+    if (container?.Config?.Labels?.["com.supabase.cli.project"] !== CANDIDATE.project ||
+        !container?.State?.Running || container?.State?.Paused ||
+        container?.NetworkSettings?.Networks?.[NETWORK]?.NetworkID !== networkId ||
+        !Array.isArray(bindings) || bindings.length === 0 ||
+        !bindings.every((binding) => binding.HostPort === hostPort) ||
+        !all.every((binding) => ["127.0.0.1", "::1"].includes(binding.HostIp))) {
+      throw new Error(`REFUSING: ${name} is not this project's container on ${NETWORK} with loopback port ${hostPort}.`);
+    }
+  }
+}
+
+/** Runs SQL in the database container. Returns trimmed stdout; throws with stderr on failure. */
+export function psql(args, input) {
+  const result = spawnSync("docker", ["exec", "-i", DB_CONTAINER, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
+    "-U", "postgres", "-d", "postgres", ...args],
+  { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: PSQL_TIMEOUT_MS, killSignal: "SIGKILL" });
+  if (result.status !== 0) {
+    const why = result.error ? result.error.message : (result.stderr || "").trim().slice(0, 2000);
+    const error = new Error(`psql failed (exit ${result.status ?? result.signal}): ${redact(why)}`);
+    error.stdout = result.stdout;
+    throw error;
+  }
+  return result.stdout.trim();
+}
+
+export function sqlValue(query) {
+  return psql(["-At", "-c", query]);
+}
+
+/**
+ * Pre/post state of the database as plain counts. "Empty" means exactly: no
+ * supabase_migrations.schema_migrations table, no relation or function in
+ * public, no row in auth.users and no object in storage.objects. Anything else
+ * (extra schemas, roles, grants) is not inspected.
+ */
+const STATE_QUERY = `select
+  (to_regclass('supabase_migrations.schema_migrations') is not null)::text || '|' ||
+  (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public') || '|' ||
+  (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public') || '|' ||
+  (select count(*) from auth.users) || '|' ||
+  (select count(*) from storage.objects)`;
+
+/** Parses the state query answer strictly: anything but the exact shape throws. */
+export function parseState(text, historyRows) {
+  const match = /^(true|false)\|(\d+)\|(\d+)\|(\d+)\|(\d+)$/.exec(String(text).trim());
+  if (!match) throw new Error(`REFUSING: the database state answer was not the expected shape (${JSON.stringify(String(text).slice(0, 80))}).`);
+  const [, history, relations, functions, users, objects] = match;
+  return {
+    historyTable: history === "true", historyRows,
+    publicRelations: Number(relations), publicFunctions: Number(functions), authUsers: Number(users), storageObjects: Number(objects),
+  };
+}
+
+export function isEmptyState(state) {
+  return !state.historyTable && state.publicRelations === 0 && state.publicFunctions === 0 &&
+    state.authUsers === 0 && state.storageObjects === 0;
+}
+
+export function databaseState() {
+  const state = parseState(sqlValue(STATE_QUERY), 0);
+  if (!state.historyTable) return state;
+  const rows = sqlValue("select count(*) from supabase_migrations.schema_migrations");
+  if (!/^\d+$/.test(rows)) throw new Error("REFUSING: the schema_migrations row count was not a number.");
+  return { ...state, historyRows: Number(rows) };
+}
+
+export function formatState(label, state) {
+  return `${label}: schema_migrations ${state.historyTable ? "present" : "absent"}, rows ${state.historyRows}, `
+    + `public relations ${state.publicRelations}, public functions ${state.publicFunctions}, auth users ${state.authUsers}, storage objects ${state.storageObjects}`
+    + ` (empty = none of these)`;
+}
+
+/** The recorded history must equal the migration files of this checkout, in order. */
+export function assertHistoryMatches(migrations) {
+  const recorded = sqlValue("select coalesce(string_agg(version, ',' order by version), '') from supabase_migrations.schema_migrations");
+  const expected = migrations.map((migration) => migration.version).join(",");
+  if (recorded !== expected) {
+    throw new Error("REFUSING: schema_migrations does not match the migration files of this checkout; run pnpm db:bootstrap --recreate.");
+  }
+}

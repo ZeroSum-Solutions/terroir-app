@@ -1,6 +1,6 @@
-// Fresh-profile pilot fixture: the isolated candidate profile
-// `terroir-rebuild-fresh-20260908-a2` on loopback ports 58421 (API) / 58422
-// (Postgres), governed by migrations 0152_scope_foundation.sql and
+// Fresh-profile pilot fixture: the local candidate stack that `pnpm
+// db:bootstrap` builds from empty (`terroir-rebuild-local`, loopback ports
+// 58321 (API) / 58322 (Postgres); PLAN.md Phase 0), governed by migrations 0152_scope_foundation.sql and
 // 0153_stock_ledger.sql. This module is DISJOINT from src/test/fixtures/pilot.ts,
 // which pins the retained candidate (58321/58322) and its legacy `pilot_*`
 // service_role provisioning path — a path 0152 revokes outright:
@@ -47,10 +47,10 @@
 //     actor, never as service_role.
 //
 // REQUIRED ENVIRONMENT (read only when RUN_PILOT_FRESH_LIVE_TESTS=1; no
-// defaults, and no value may resolve to the retained 58321/58322 stack or
-// any legacy/hosted target):
-//   FRESH_CANDIDATE_API_URL           e.g. http://127.0.0.1:58421
-//   FRESH_CANDIDATE_DB_URL            e.g. postgresql://postgres:postgres@127.0.0.1:58422/postgres
+// defaults, and no value may resolve to any port but the bootstrapped
+// 58321/58322 stack, or to a legacy/hosted target; `pnpm verify:phase` sets them):
+//   FRESH_CANDIDATE_API_URL           e.g. http://127.0.0.1:58321
+//   FRESH_CANDIDATE_DB_URL            e.g. postgresql://postgres:postgres@127.0.0.1:58322/postgres
 //                                     (a direct Postgres connection string
 //                                     for the owner-level `psql` shellout
 //                                     above — never passed to supabase-js)

@@ -6,11 +6,15 @@
 
 import { createHash } from "node:crypto";
 
+// PLAN.md (2026-11-22) Phase 0: the fresh profile is the one local stack that
+// `pnpm db:bootstrap` builds from empty (every migration, 0152/0153 included),
+// so the fixture binds to that stack's loopback ports. It replaced the separate
+// 58421/58422 profile `terroir-rebuild-fresh-20260908-a2`.
 export const FRESH_CANDIDATE = Object.freeze({
-  project: "terroir-rebuild-fresh-20260908-a2",
-  apiPort: 58421,
-  dbPort: 58422,
-  ports: Object.freeze([58421, 58422]),
+  project: "terroir-rebuild-local",
+  apiPort: 58321,
+  dbPort: 58322,
+  ports: Object.freeze([58321, 58322]),
 });
 
 export const FRESH_ID_PREFIX = "f153a000";

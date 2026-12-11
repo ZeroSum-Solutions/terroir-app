@@ -10,10 +10,10 @@ export const CANDIDATE = Object.freeze({
   project: "terroir-rebuild-local",
   api: "http://127.0.0.1:58321",
   db: "postgresql://postgres:postgres@127.0.0.1:58322/postgres",
-  app: "http://127.0.0.1:3100",
+  app: "http://127.0.0.1:3140",
   mailbox: "http://127.0.0.1:58324",
   kong: "supabase_kong_terroir-rebuild-local",
-  ports: [3100, 58320, 58321, 58322, 58323, 58324, 58327, 58328, 58329],
+  ports: [3140, 58320, 58321, 58322, 58323, 58324, 58327, 58328, 58329],
 });
 
 /** @param {string} raw */
@@ -54,8 +54,8 @@ const EXPECTED_SECURITY_CONFIG = new Map([
   ["local_smtp.enabled", "true"], ["local_smtp.port", "58324"],
   ["storage.enabled", "true"], ["storage.s3_protocol.enabled", "true"],
   ["storage.analytics.enabled", "false"], ["storage.vector.enabled", "true"],
-  ["auth.enabled", "true"], ["auth.site_url", '"http://127.0.0.1:3100"'],
-  ["auth.additional_redirect_urls", '["https://127.0.0.1:3100", "http://127.0.0.1:3100", "http://localhost:3100", "http://127.0.0.1:3100/**", "http://localhost:3100/**"]'],
+  ["auth.enabled", "true"], ["auth.site_url", '"http://127.0.0.1:3140"'],
+  ["auth.additional_redirect_urls", '["https://127.0.0.1:3140", "http://127.0.0.1:3140", "http://localhost:3140", "http://127.0.0.1:3140/**", "http://localhost:3140/**"]'],
   ["auth.enable_refresh_token_rotation", "true"],
   ["auth.enable_signup", "true"], ["auth.enable_anonymous_sign_ins", "false"],
   ["auth.enable_manual_linking", "false"],
@@ -85,7 +85,7 @@ const DESTINATION_FIELDS = new Set([
 
 // SHA-256 of the ordered active section/assignment projection. Comments and blank
 // lines are excluded; every active key and value is pinned for review.
-const EXPECTED_ACTIVE_CONFIG_SHA256 = "589df7167476f5c744232761406cd0d0621c258fa8d8f4d0c2eda3907d517d71";
+const EXPECTED_ACTIVE_CONFIG_SHA256 = "15320c4d2a81268b35d42ed062d5c183835b775e57dcf70b945541e1e17d5402";
 
 function isSecurityRelevantConfigField(field) {
   return field === "enabled" || field === "port" || field.endsWith("_port") ||

@@ -1,7 +1,7 @@
 // @vitest-environment node
 //
 // Live Auth/PostgREST containment tests for the fresh candidate profile
-// (terroir-rebuild-fresh-20260908-a2, 58421/58422), gated behind
+// (terroir-rebuild-local after `pnpm db:bootstrap`, 58321/58322), gated behind
 // RUN_PILOT_FRESH_LIVE_TESTS=1 exactly like pilot-live.test.ts is gated
 // behind RUN_PILOT_LIVE_TESTS=1. Everything below is skipped unless that
 // flag is set — running it requires a healthy fresh-profile stack and the

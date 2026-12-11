@@ -113,11 +113,11 @@ EXPECTED_LIMITS = {
 ARTIFACT_HEADER = """// Generated types for the public schema. Do not edit by hand.
 // Re-run after every migration.
 //
-// Regeneration: `node scripts/generate-supabase-types.mjs --local --candidate`
-// (local candidate stack) or `pnpm run types:gen` (hosted; needs
-// SUPABASE_ACCESS_TOKEN and SUPABASE_PROJECT_ID). Compare with
-// `pnpm run types:check:local`. The "Rebuild source checks" workflow does not
-// run that comparison.
+// Regeneration: `pnpm db:types` on the stack `pnpm db:bootstrap` builds, and
+// `pnpm db:types --check` to compare (the CLI generator in this file is not
+// compatible with Supabase CLI 3.5.0 output). Hosted: `pnpm run types:gen`
+// (needs SUPABASE_ACCESS_TOKEN and SUPABASE_PROJECT_ID). The "Rebuild source
+// checks" workflow does not run either comparison.
 
 """
 

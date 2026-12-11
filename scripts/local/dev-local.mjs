@@ -46,10 +46,10 @@ for (const [name, port, hostPort] of [
 await new Promise((resolve, reject) => {
   const server = createServer();
   server.once("error", reject);
-  server.listen(3100, "127.0.0.1", () => server.close(resolve));
+  server.listen(3140, "127.0.0.1", () => server.close(resolve));
 });
 console.log(`dev-local: ${CANDIDATE.app} using ${CANDIDATE.project} (${CANDIDATE.api})`);
-const child = spawn("pnpm", ["exec", "next", "dev", "--hostname", "127.0.0.1", "--port", "3100"], {
+const child = spawn("pnpm", ["exec", "next", "dev", "--hostname", "127.0.0.1", "--port", "3140"], {
   stdio: "inherit",
   env: {
     ...process.env,

@@ -4,6 +4,9 @@ import { makeScan } from "../src/test/fixtures/invoices/scans";
 import { extractAuthEmailLink, waitForMailpitEmail } from "./auth-e2e-config";
 import { assertNoSeriousA11yViolations } from "./a11y";
 
+// The app origin comes from NEXT_PUBLIC_APP_URL (the inherited workflows export it as
+// 127.0.0.1:3000 through GITHUB_ENV); without it, the local candidate app is 127.0.0.1:3140.
+const appOrigin = (process.env.NEXT_PUBLIC_APP_URL ?? "http://127.0.0.1:3140").replace(/\/$/, "");
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -178,13 +181,12 @@ test.describe("mobile demo critical journeys", () => {
       // host — see its docstring; the real sign-in form does not, and should
       // not.)
       //
-      // That canonical origin is 127.0.0.1:3100 — the spelling CI exports as
-      // NEXT_PUBLIC_APP_URL (.github/workflows/ci.yml, e2e-full.yml) and the
-      // one scripts/local/dev-local.sh now pins to match. `localhost` and
+      // That canonical origin is appOrigin (NEXT_PUBLIC_APP_URL, else the 127.0.0.1:3140
+      // that scripts/local/dev-local.sh pins). `localhost` and
       // `127.0.0.1` are the same machine and DIFFERENT origins to a browser;
       // using either spelling inconsistently is what breaks this flow.
       await page.goto(
-        `http://127.0.0.1:3100/login?mode=password&next=${encodeURIComponent(invitePath)}`,
+        `${appOrigin}/login?mode=password&next=${encodeURIComponent(invitePath)}`,
       );
       await page.getByLabel("Work email").fill(inviteeEmail);
       await page.getByLabel("Password", { exact: true }).fill(inviteePassword);
@@ -242,7 +244,7 @@ test.describe("mobile demo critical journeys", () => {
 
     try {
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.goto("http://127.0.0.1:3100/login?forgot=1");
+      await page.goto(`${appOrigin}/login?forgot=1`);
       await assertNoSeriousA11yViolations(page, "/login forgot-password");
       await page.getByLabel("Work email").fill(email);
       await page.getByRole("button", { name: "Send reset link" }).click();
@@ -250,7 +252,7 @@ test.describe("mobile demo critical journeys", () => {
 
       const resetMail = await waitForMailpitEmail(
         {
-          baseUrl: "http://localhost:3100",
+          baseUrl: appOrigin.replace("127.0.0.1", "localhost"),
           emailDomain: "terroir.test",
           // Mailpit lives on the committed local stack's 58324 (see
           // supabase/config.toml), not the supabase-cli default 54324 —
@@ -264,7 +266,7 @@ test.describe("mobile demo critical journeys", () => {
         email,
       );
       await page.goto(extractAuthEmailLink(resetMail));
-      await expect(page).toHaveURL("http://127.0.0.1:3100/auth/reset-password");
+      await expect(page).toHaveURL(`${appOrigin}/auth/reset-password`);
       await expectNoDocumentOverflow(page);
       await assertNoSeriousA11yViolations(page, "/auth/reset-password");
       await page.getByLabel("New password").fill(replacementPassword);
@@ -279,7 +281,7 @@ test.describe("mobile demo critical journeys", () => {
       });
       if (membershipError) throw membershipError;
 
-      await page.goto("http://127.0.0.1:3100/login?mode=password");
+      await page.goto(`${appOrigin}/login?mode=password`);
       await page.getByLabel("Work email").fill(email);
       await page.getByLabel("Password", { exact: true }).fill(replacementPassword);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -288,11 +290,11 @@ test.describe("mobile demo critical journeys", () => {
       await expect(page.getByRole("heading", { name: /cellar beyond/i })).toBeVisible();
 
       const signOutResponse = await page.request.post(
-        "http://127.0.0.1:3100/auth/signout",
+        `${appOrigin}/auth/signout`,
         { maxRedirects: 0 },
       );
       expect(signOutResponse.status()).toBe(303);
-      await page.goto("http://127.0.0.1:3100/login");
+      await page.goto(`${appOrigin}/login`);
       await expect(page.getByRole("heading", { name: /Sign in/i })).toBeVisible();
       await assertNoSeriousA11yViolations(page, "/login sign-in");
       expect(

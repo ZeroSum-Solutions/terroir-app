@@ -1,0 +1,300 @@
+// `pnpm verify:phase <paths...> [--project=<name>]`: the phase proof runner (PLAN.md Phase 0).
+//
+// Each path goes to its runner:
+//   e2e/**/*.test.ts            -> Playwright against the bootstrapped stack, live flag on,
+//                                  FRESH_CANDIDATE_* from `supabase status`, no skips;
+//   supabase/tests/**/*.sql     -> TAP through the database container's psql (rollback-only
+//                                  test files; `\ir` includes are inlined);
+//   any other repo path         -> vitest.
+// The only flag is `--project=<name>` (Playwright projects, e2e paths only). Every other
+// flag is refused: a flag can select another config, add retries or filter tests out.
+//
+// It prints `verify:phase ok passed N skipped 0 failed 0` only when every runner
+// passes, nothing fails or skips, and EVERY requested path and project ran at least
+// one test: a missing path, a path that matched no test and a zero-test SQL file all
+// fail, even when other paths pass. A Playwright flaky test (passed only on a retry)
+// counts as a failure. SQL and e2e runs also require the database history to match
+// this checkout's migrations.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { acquireStackLock } from "../db/lock.mjs";
+import { forwardMigrations } from "../db/migrations.mjs";
+import { assertHistoryMatches, assertOwnedStack, candidateStatus, psql, requireNetworkId } from "../db/stack.mjs";
+import { CANDIDATE, REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "./candidate-target.mjs";
+
+const SQL_ROOT = "supabase/tests";
+const MAX_INCLUDE_DEPTH = 4;
+
+/** A repo-relative POSIX path without `..`, or a refusal. */
+function repoRelative(arg) {
+  if (arg.includes("\0") || arg.startsWith("/") || /^[a-zA-Z]:/.test(arg)) {
+    throw new Error(`REFUSING: ${arg} is not a repo-relative path.`);
+  }
+  const normal = posix.normalize(arg).replace(/\/$/, "");
+  if (normal === ".." || normal.startsWith("../") || normal === "." || normal === "") {
+    throw new Error(`REFUSING: ${arg} leaves the repository.`);
+  }
+  return normal;
+}
+
+export function classify(argv) {
+  const groups = { e2e: [], sql: [], unit: [], projects: [] };
+  for (const arg of argv) {
+    if (arg.startsWith("-")) {
+      const project = /^--project=([a-z0-9][a-z0-9_-]*)$/i.exec(arg);
+      if (!project) throw new Error(`REFUSING: ${arg} is not accepted. The only flag is --project=<name> (e2e paths).`);
+      if (!groups.projects.includes(project[1])) groups.projects.push(project[1]);
+      continue;
+    }
+    const path = repoRelative(arg);
+    let bucket;
+    if (path.startsWith("e2e/")) {
+      if (!/^e2e\/.+\.test\.ts$/.test(path)) throw new Error(`REFUSING: ${path} is not an e2e/**/*.test.ts file.`);
+      bucket = groups.e2e;
+    } else if (path.endsWith(".sql")) {
+      if (!path.startsWith(`${SQL_ROOT}/`)) throw new Error(`REFUSING: SQL test files must be under ${SQL_ROOT}/; ${path} is not.`);
+      // Down assertions expect a database AFTER a down migration; fixtures are includes, not tests;
+      // *-concurrency scripts are multi-session helpers with no TAP plan.
+      if (/_down_assertions\.sql$/.test(path) || /\/fixtures\//.test(path) || /-concurrency\//.test(path)) {
+        throw new Error(`REFUSING: ${path} is a down-assertion, fixture or concurrency script, not a bootstrapped-database test.`);
+      }
+      bucket = groups.sql;
+    } else {
+      bucket = groups.unit;
+    }
+    if (!bucket.includes(path)) bucket.push(path);
+  }
+  if (groups.e2e.length + groups.sql.length + groups.unit.length === 0) {
+    throw new Error("usage: pnpm verify:phase <test paths...> [--project=<name>]");
+  }
+  if (groups.projects.length && groups.e2e.length === 0) {
+    throw new Error(`REFUSING: --project applies to Playwright, but no e2e path was given.`);
+  }
+  return groups;
+}
+
+/** Every requested path must exist inside the repository (symlinks resolved). */
+export function assertPathsExist(paths, root = REPO_ROOT) {
+  const realRoot = realpathSync(root);
+  for (const path of paths) {
+    const full = resolve(root, path);
+    if (!existsSync(full)) throw new Error(`REFUSING: ${path} does not exist.`);
+    const real = realpathSync(full);
+    if (real !== realRoot && !real.startsWith(realRoot + sep)) throw new Error(`REFUSING: ${path} resolves outside the repository.`);
+    statSync(real);
+  }
+}
+
+/**
+ * Counts from a TAP stream. Only unindented, numbered `ok` / `not ok` lines count.
+ * Exactly one plan is required and it must be above zero and equal the number of
+ * results; a `Bail out!` line fails the run.
+ */
+export function parseTap(text) {
+  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
+  const plans = lines.map((line) => /^1\.\.(\d+)$/.exec(line)).filter(Boolean);
+  let passed = 0, failed = 0, skipped = 0;
+  for (const line of lines) {
+    const match = /^(not ok|ok) \d+\b(.*)$/.exec(line);
+    if (!match) continue;
+    if (/#\s*(skip|todo)\b/i.test(match[2])) skipped += 1;
+    else if (match[1] === "ok") passed += 1;
+    else failed += 1;
+  }
+  const total = passed + failed + skipped;
+  if (plans.length !== 1 || Number(plans[0][1]) === 0 || Number(plans[0][1]) !== total) failed += 1;
+  if (lines.some((line) => /^Bail out!/i.test(line))) failed += 1;
+  return { passed, failed, skipped };
+}
+
+const inside = (rel, path) => rel === path || rel.startsWith(`${path.replace(/\/$/, "")}/`);
+
+/** Vitest JSON report -> counts, with the paths that ran no passing test. */
+export function analyzeVitest(report, paths, root = REPO_ROOT, exitStatus = 0) {
+  let passed = 0, failed = 0, skipped = 0;
+  const perPath = new Map(paths.map((path) => [path, 0]));
+  for (const file of report.testResults ?? []) {
+    const rel = relative(root, file.name).split(sep).join("/");
+    let filePassed = 0;
+    let fileFailed = 0;
+    for (const test of file.assertionResults ?? []) {
+      if (test.status === "passed") filePassed += 1;
+      else if (test.status === "failed") fileFailed += 1;
+      else skipped += 1;
+    }
+    if (file.status === "failed" && fileFailed === 0) fileFailed = 1; // a suite that failed to load
+    passed += filePassed;
+    failed += fileFailed;
+    for (const path of paths) if (inside(rel, path)) perPath.set(path, perPath.get(path) + filePassed);
+  }
+  skipped = Math.max(skipped, (report.numPendingTests ?? 0) + (report.numTodoTests ?? 0));
+  if (exitStatus !== 0 && failed === 0) failed = 1;
+  return { passed, failed, skipped, missing: [...perPath].filter(([, n]) => n === 0).map(([path]) => path) };
+}
+
+/** Playwright JSON report -> counts. Flaky and expected-failure tests are failures. */
+export function analyzePlaywright(report, paths, projects = [], exitStatus = 0) {
+  let passed = 0, failed = 0, skipped = 0;
+  const perPath = new Map(paths.map((path) => [path, 0]));
+  const perProject = new Map(projects.map((project) => [project, 0]));
+  const walk = (suite) => {
+    for (const spec of suite.specs ?? []) {
+      const file = `e2e/${String(spec.file ?? suite.file ?? "").replace(/^\.?\//, "")}`;
+      for (const test of spec.tests ?? []) {
+        if (test.status === "skipped") skipped += 1;
+        else if (test.status === "expected" && test.expectedStatus === "passed") {
+          passed += 1;
+          if (perPath.has(file)) perPath.set(file, perPath.get(file) + 1);
+          if (perProject.has(test.projectName)) perProject.set(test.projectName, perProject.get(test.projectName) + 1);
+        } else failed += 1; // unexpected, flaky, or a test that is expected to fail
+      }
+    }
+    for (const child of suite.suites ?? []) walk(child);
+  };
+  for (const suite of report.suites ?? []) walk(suite);
+  failed += (report.errors ?? []).length;
+  if (exitStatus !== 0 && failed === 0) failed = 1;
+  const missing = [...perPath, ...[...perProject].map(([project, n]) => [`--project=${project}`, n])]
+    .filter(([, n]) => n === 0).map(([name]) => name);
+  return { passed, failed, skipped, missing };
+}
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function run(cmd, args, env) {
+  const result = spawnSync(cmd, args, { cwd: REPO_ROOT, env, stdio: "inherit" });
+  if (result.signal) throw new Error(`interrupted: ${cmd} was stopped by ${result.signal}`);
+  return result.status ?? 1;
+}
+
+function runVitest(paths, out) {
+  const file = join(out, "vitest.json");
+  const status = run("pnpm", ["exec", "vitest", "run", ...paths, "--reporter=default", "--reporter=json", `--outputFile.json=${file}`], process.env);
+  const report = readJson(file);
+  if (!report) return { passed: 0, failed: 1, skipped: 0, missing: [], note: `vitest wrote no report (exit ${status})` };
+  return analyzeVitest(report, paths, REPO_ROOT, status);
+}
+
+/** Replaces `\ir <file>` lines with the file's text; includes stay inside supabase/tests. */
+export function inlineIncludes(path, root = REPO_ROOT, depth = 0) {
+  if (depth > MAX_INCLUDE_DEPTH) throw new Error(`REFUSING: ${path} includes files more than ${MAX_INCLUDE_DEPTH} deep.`);
+  const base = resolve(root, SQL_ROOT);
+  const full = resolve(root, path);
+  if (!full.startsWith(base + sep)) throw new Error(`REFUSING: ${path} is outside ${SQL_ROOT}/.`);
+  return readFileSync(full, "utf8").split("\n").map((line) => {
+    const include = /^\\ir\s+(\S+)\s*$/.exec(line);
+    if (!include) return line;
+    return inlineIncludes(relative(root, resolve(dirname(full), include[1])), root, depth + 1);
+  }).join("\n");
+}
+
+// The test files call pgTAP (plan, ok, is, ...) but do not create it. The extension
+// lives in `extensions`, outside public, so it does not touch the schema the types
+// and migration history describe. The files themselves begin and roll back.
+export const PGTAP_PRELUDE = "create extension if not exists pgtap with schema extensions;\nset search_path = public, extensions;\n";
+
+function runSql(paths) {
+  const totals = { passed: 0, failed: 0, skipped: 0, missing: [] };
+  for (const path of paths) {
+    let counts;
+    try {
+      counts = parseTap(psql(["-At", "-f", "-"], PGTAP_PRELUDE + inlineIncludes(path)));
+    } catch (error) {
+      console.error(`${path}: ${error.message}`);
+      counts = { passed: 0, failed: 1, skipped: 0 };
+    }
+    console.log(`${path}: passed ${counts.passed} skipped ${counts.skipped} failed ${counts.failed}`);
+    for (const key of ["passed", "failed", "skipped"]) totals[key] += counts[key];
+    if (counts.passed === 0) totals.missing.push(path);
+  }
+  return totals;
+}
+
+export function e2eEnvironment(status, base = process.env) {
+  const db = new URL(status.DB_URL);
+  return {
+    ...base,
+    RUN_PILOT_FRESH_LIVE_TESTS: "1",
+    FAIL_ON_SKIPPED_TESTS: "1",
+    NEXT_PUBLIC_SUPABASE_URL: CANDIDATE.api,
+    FRESH_CANDIDATE_API_URL: status.API_URL,
+    FRESH_CANDIDATE_DB_URL: status.DB_URL,
+    FRESH_CANDIDATE_DB_OWNER_ROLE: decodeURIComponent(db.username),
+    FRESH_CANDIDATE_DB_NAME: db.pathname.replace(/^\//, ""),
+    FRESH_CANDIDATE_PUBLISHABLE_KEY: status.PUBLISHABLE_KEY,
+    FRESH_CANDIDATE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY,
+  };
+}
+
+function runPlaywright(paths, projects, status, out) {
+  const file = join(out, "playwright.json");
+  const env = { ...e2eEnvironment(status), PLAYWRIGHT_JSON_OUTPUT_NAME: file };
+  const code = run("pnpm", ["exec", "playwright", "test", ...paths, ...projects.map((project) => `--project=${project}`),
+    "--reporter=list,json,./e2e/no-skips-reporter.ts"], env);
+  const report = readJson(file);
+  if (!report) return { passed: 0, failed: 1, skipped: 0, missing: [], note: `playwright wrote no report (exit ${code})` };
+  return analyzePlaywright(report, paths, projects, code);
+}
+
+export function verdict(results) {
+  const total = { passed: 0, failed: 0, skipped: 0 };
+  for (const result of results) for (const key of Object.keys(total)) total[key] += result[key];
+  const missing = results.flatMap((result) => result.missing ?? []);
+  const ok = results.length > 0 && missing.length === 0 && total.failed === 0 && total.skipped === 0 &&
+    total.passed > 0 && results.every((result) => result.passed > 0);
+  return { ok, missing, ...total };
+}
+
+export function main(argv = process.argv.slice(2)) {
+  assertCleanProcessEnvironment();
+  assertCandidateConfig();
+  const groups = classify(argv);
+  assertPathsExist([...groups.e2e, ...groups.sql, ...groups.unit]);
+  const needsStack = groups.sql.length > 0 || groups.e2e.length > 0;
+  const release = needsStack ? acquireStackLock({ command: `verify:phase ${argv.join(" ")}`, worktree: REPO_ROOT }) : () => {};
+  let out;
+  try {
+    out = mkdtempSync(join(tmpdir(), "verify-phase-"));
+    const results = [];
+    if (groups.unit.length) results.push({ runner: "vitest", ...runVitest(groups.unit, out) });
+    if (needsStack) {
+      const status = candidateStatus();
+      assertOwnedStack(requireNetworkId());
+      assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
+      if (groups.sql.length) results.push({ runner: "sql", ...runSql(groups.sql) });
+      if (groups.e2e.length) results.push({ runner: "playwright", ...runPlaywright(groups.e2e, groups.projects, status, out) });
+    }
+    for (const result of results) {
+      console.log(`verify:phase ${result.runner}: passed ${result.passed} skipped ${result.skipped} failed ${result.failed}${result.note ? ` (${result.note})` : ""}`);
+    }
+    const total = verdict(results);
+    const line = `passed ${total.passed} skipped ${total.skipped} failed ${total.failed}`;
+    if (!total.ok) {
+      const ran = total.missing.length ? `; no passing test for: ${total.missing.join(", ")}` : "";
+      throw new Error(`verify:phase FAILED ${line}${ran} (every path and runner must pass at least one test, with no skips)`);
+    }
+    console.log(`verify:phase ok ${line}`);
+  } finally {
+    if (out) rmSync(out, { recursive: true, force: true });
+    release();
+  }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    main();
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
