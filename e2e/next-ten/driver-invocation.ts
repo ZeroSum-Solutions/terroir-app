@@ -1,11 +1,16 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { userInfo } from "node:os";
+import path from "node:path";
 import { z } from "zod";
 import { MATRIX, type Criterion, type Matrix } from "./contract";
 
-export const DRIVER_ROOT = "/Users/zero/projects/mishh-wt/terroir-next-ten-20261014";
+// Account home, not the caller's $HOME: the pinned launch must not follow the environment.
+const homedir = (): string => userInfo().homedir;
+
+export const DRIVER_ROOT = path.resolve(__dirname, "../..");
 const DRIVER = DRIVER_ROOT + "/scripts/acceptance/next-ten/browser-driver.py";
-const MANIFEST = "/Users/zero/.claude/goal-state/terroir-next-ten-20261014/runtime-manifest.json";
+const MANIFEST = path.join(homedir(), ".claude/goal-state/terroir-next-ten-20261014/runtime-manifest.json");
 const PYTHON = "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python";
 const actionSchema = z.enum(["bind", "readback", "attest"]);
 export type DriverAction = z.infer<typeof actionSchema>;
@@ -36,7 +41,7 @@ export async function invokeDriver(version: 1 | 2, action: DriverAction, criteri
     const stdout = await new Promise<string>((resolve, reject) => {
       execFile(argv[0], argv.slice(1), {
         cwd: DRIVER_ROOT, timeout: 130_000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8",
-        env: { HOME: "/Users/zero", PATH: "/Users/zero/.nvm/versions/node/v24.18.0/bin:/opt/homebrew/bin:/usr/bin:/bin", LANG: "en_US.UTF-8", ...(version === 2 ? { LC_ALL: "en_US.UTF-8", __CF_USER_TEXT_ENCODING: "0x1F5:0x0:0x0", DO_NOT_TRACK: "1", NEXT_TELEMETRY_DISABLED: "1" } : {}) } as unknown as NodeJS.ProcessEnv,
+        env: { HOME: homedir(), PATH: homedir() + "/.nvm/versions/node/v24.18.0/bin:/opt/homebrew/bin:/usr/bin:/bin", LANG: "en_US.UTF-8", ...(version === 2 ? { LC_ALL: "en_US.UTF-8", __CF_USER_TEXT_ENCODING: "0x1F5:0x0:0x0", DO_NOT_TRACK: "1", NEXT_TELEMETRY_DISABLED: "1" } : {}) } as unknown as NodeJS.ProcessEnv,
       }, (error, output, stderr) => {
         if (error || (version === 2 && stderr.length)) reject(new Error("Driver wait refused"));
         else resolve(output);
