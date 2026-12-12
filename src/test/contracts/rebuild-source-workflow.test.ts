@@ -99,7 +99,7 @@ describe("candidate source CI boundary", () => {
       "fetch-depth": 0,
     });
     expect(steps[1].with).toEqual({ version: "10.34.1" });
-    expect(steps[2].with).toEqual({ "node-version": "24.18.0" });
+    expect(steps[2].with).toEqual({ "node-version-file": ".node-version" });
     for (const step of steps) {
       expect(Object.keys(step).every(key => ["name", "uses", "with", "run"].includes(key))).toBe(true);
       expect(Boolean(step.uses) !== Boolean(step.run)).toBe(true);
