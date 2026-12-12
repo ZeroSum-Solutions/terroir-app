@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 133,
+    "extensionDiscoveredCount": 139,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -604,6 +604,42 @@
       "operationId": "api:POST:/api/pdf",
       "classification": "exact",
       "concreteRequirementId": "TER-CF-210",
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/agent/proposals",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/agent/proposals",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/agent/proposals/confirm",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/agent/proposals/cost",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/agent/proposals/reject",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/agent/proposals/undo",
+      "classification": "extension",
+      "concreteRequirementId": null,
       "semanticAliasContext": []
     },
     {
