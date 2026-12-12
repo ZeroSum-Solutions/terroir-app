@@ -54,7 +54,7 @@ export default defineConfig({
     external: ["**/scripts/local/candidate-target.mjs"],
   },
   testDir: "./e2e",
-  testMatch: ["pilot-scope.test.ts", "pilot-receiving.test.ts"],
+  testMatch: ["pilot-scope.test.ts", "pilot-receiving.test.ts", "pilot-proposal-receiving.test.ts"],
   reporter: failOnSkippedTests
     ? [["list"], ["./e2e/no-skips-reporter.ts"]]
     : undefined,

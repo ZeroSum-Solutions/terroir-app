@@ -2,6 +2,7 @@
 // SQL through the database container's own psql (PG17; the host psql may be
 // older). No helper prints a key or a connection secret.
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -41,13 +42,18 @@ function readJson(command, args) {
   }
 }
 
+/** Docker's "does not exist" answer: older daemons say "No such …", Docker 29 says "network <name> not found". */
+export function isMissingObject(stderr) {
+  return /no such (object|container|network)|^Error response from daemon: (network|container|object) \S+ not found\s*$/im.test(stderr);
+}
+
 /** Runs `docker inspect`: null only when Docker says the object does not exist; any other failure throws. */
 function dockerInspect(kind, name) {
   try {
     return JSON.parse(execFileSync("docker", [kind, "inspect", name],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }))?.[0] ?? null;
   } catch (error) {
-    if (/no such (object|container|network)/i.test(String(error.stderr ?? ""))) return null;
+    if (isMissingObject(String(error.stderr ?? ""))) return null;
     throw new Error(`REFUSING: docker ${kind} inspect ${name} failed, so its state is unknown: ${redact(String(error.stderr ?? error.message)).trim().slice(0, 300)}`);
   }
 }
@@ -200,9 +206,14 @@ export function formatState(label, state) {
 
 /** The recorded history must equal the migration files of this checkout, in order. */
 export function assertHistoryMatches(migrations) {
-  const recorded = sqlValue("select coalesce(string_agg(version, ',' order by version), '') from supabase_migrations.schema_migrations");
-  const expected = migrations.map((migration) => migration.version).join(",");
-  if (recorded !== expected) {
-    throw new Error("REFUSING: schema_migrations does not match the migration files of this checkout; run pnpm db:bootstrap --recreate.");
+  const recorded = sqlValue(`select coalesce(string_agg(version || ':' || coalesce(md5(statements[1]), 'null') ||
+    ':' || coalesce(array_length(statements, 1), 0), ',' order by version), '') from supabase_migrations.schema_migrations`);
+  if (recorded !== expectedHistory(migrations)) {
+    throw new Error("REFUSING: schema_migrations does not match the migration files of this checkout (versions or recorded statements); run pnpm db:bootstrap --recreate.");
   }
+}
+
+/** `version:md5(text):1` per file, in order: the shape assertHistoryMatches reads back. */
+export function expectedHistory(migrations) {
+  return migrations.map((migration) => `${migration.version}:${createHash("md5").update(migration.sql, "utf8").digest("hex")}:1`).join(",");
 }

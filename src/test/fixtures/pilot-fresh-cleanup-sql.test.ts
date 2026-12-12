@@ -24,8 +24,9 @@ function ids() {
   ) as Record<PilotFreshActorName, Actor>).ids;
 }
 
-/** Every 0153 table a committed receive or correction writes rows into. */
+/** Every 0153 table a committed receive or correction writes rows into, and 0170's events. */
 const LEDGER_TABLES = [
+  "agent_proposal_events",
   "custody_locations",
   "receipt_line_dispositions",
   "receipt_lines",
