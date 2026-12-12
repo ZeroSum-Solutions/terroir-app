@@ -47,9 +47,11 @@ export type PilotFreshCleanupOutcome = { kind: "removed" } | PilotFreshRetained;
 /**
  * Every 0153 table a committed receive or correction writes, with the column
  * that ties its rows to a business tenant. `custody_locations` names that
- * column `tenant_id`; everything else names it `owner_tenant_id`.
+ * column `tenant_id`; everything else names it `owner_tenant_id`. 0170's
+ * proposal events are append-only too, so a run that proposed is retained.
  */
 const LEDGER_TABLES: [table: string, tenantColumn: string][] = [
+  ["agent_proposal_events", "owner_tenant_id"],
   ["custody_locations", "tenant_id"],
   ["receipt_line_dispositions", "owner_tenant_id"],
   ["receipt_lines", "owner_tenant_id"],
