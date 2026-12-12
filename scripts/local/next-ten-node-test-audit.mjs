@@ -1,5 +1,6 @@
 // Fixed Node source-test read/load witness; never an application/admission capability.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import childProcess from 'node:child_process';
@@ -8,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import Module, { registerHooks, syncBuiltinESMExports, isBuiltin } from 'node:module';
 const ROOT=fileURLToPath(new URL('../../',import.meta.url));
 const SELF=fileURLToPath(import.meta.url);
-const NODE='/Users/zero/.nvm/versions/node/v24.18.0/bin/node';
+const NODE=path.join(os.homedir(),'.nvm/versions/node/v24.18.0/bin/node');
 const read=fs.readFileSync,real=fs.realpathSync,write=process.stdout.write.bind(process.stdout);
 const sha=(raw)=>createHash('sha256').update(raw).digest('hex');
 const INPUT=path.join(ROOT,'scripts/local/next-ten/verify_node_test_inputs.json');

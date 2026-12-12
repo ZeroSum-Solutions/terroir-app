@@ -4,11 +4,15 @@ import { Server } from 'node:net';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { userInfo } from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Account home, not the caller's $HOME: the pinned launch must not follow the environment.
+const homedir = () => userInfo().homedir;
 
 export const PROFILE = Object.freeze({
-  root: '/Users/zero/projects/mishh-wt/terroir-next-ten-20261014',
-  node: '/Users/zero/.nvm/versions/node/v24.18.0/bin/node',
+  root: fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, ''),
+  node: `${homedir()}/.nvm/versions/node/v24.18.0/bin/node`,
   nodeSha256: 'ee6fb0e015284d83a91e8ec5213f43a157f8a392b58555301682892ba928c04a',
   nodeBytes: 120965360,
   nodeVersion: 'v24.18.0',
@@ -17,8 +21,8 @@ export const PROFILE = Object.freeze({
 });
 const ENTRY = `${PROFILE.root}/scripts/local/next-ten-bootstrap-app.mjs`;
 export const FIXED_ENV = Object.freeze({
-  HOME: '/Users/zero',
-  PATH: '/Users/zero/.nvm/versions/node/v24.18.0/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+  HOME: homedir(),
+  PATH: `${homedir()}/.nvm/versions/node/v24.18.0/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
   LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8',
   __CF_USER_TEXT_ENCODING: '0x1F5:0x0:0x0',
   DO_NOT_TRACK: '1', NEXT_TELEMETRY_DISABLED: '1', NODE_ENV: 'production',
