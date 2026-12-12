@@ -1,6 +1,7 @@
 // node --test scripts/db/db.test.mjs — pure checks; no Docker, no database.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,9 +9,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { acquireStackLock, lockDirFor } from "./lock.mjs";
-import { applyAll, applyArgs, forwardMigrations } from "./migrations.mjs";
+import { applyAll, applyArgs, forwardMigrations, historyInsert } from "./migrations.mjs";
 import { parseArgs, preState } from "./bootstrap.mjs";
-import { isEmptyState, parseState, redact } from "./stack.mjs";
+import { expectedHistory, isEmptyState, isMissingObject, parseState, redact } from "./stack.mjs";
 import { generatorArgs, parseArgs as parseTypesArgs, writeAtomically, finishTypes, PGMETA_IMAGE_ID } from "./types.mjs";
 
 function tempHome() {
@@ -153,9 +154,21 @@ test("the real migration folder passes validation", () => {
 });
 
 test("each file and its history row share one psql -1 transaction", () => {
-  const args = applyArgs({ version: "0166", name: "pos_effective_mappings" });
-  assert.deepEqual(args.slice(0, 3), ["-1", "-f", "-"]);
-  assert.match(args[4], /values \('0166', 'pos_effective_mappings'\)/);
+  const sql = "create function f() returns int language sql as $$ select 1 $$; -- trailing comment";
+  const { args, input } = applyArgs({ version: "0166", name: "pos_effective_mappings", sql });
+  assert.deepEqual(args, ["-1", "-f", "-"]);
+  assert.ok(input.startsWith(`${sql}\n;\n`), "the file comes first and a trailing comment cannot swallow the row");
+  assert.match(input, /values \('0166', 'pos_effective_mappings', array\[\$terroir_migration_0166\$/);
+  assert.ok(input.includes(`$terroir_migration_0166$${sql}$terroir_migration_0166$]);`), "statements hold the exact file text");
+});
+
+test("a file that contains its own history quote tag is refused", () => {
+  assert.throws(() => historyInsert({ version: "0170", name: "x", sql: "select '$terroir_migration_0170$';" }), /history quote tag/);
+});
+
+test("the expected history pairs each version with the md5 of its text", () => {
+  assert.equal(expectedHistory([{ version: "0001", sql: "" }, { version: "0002", sql: "é" }]),
+    "0001:d41d8cd98f00b204e9800998ecf8427e:1,0002:" + createHash("md5").update("é", "utf8").digest("hex") + ":1");
 });
 
 test("the apply loop stops at the first failing file and names it", () => {
@@ -164,8 +177,9 @@ test("the apply loop stops at the first failing file and names it", () => {
     for (const name of ["0001_a.sql", "0002_b.sql", "0003_c.sql"]) writeFileSync(join(dir, name), name);
     const seen = [];
     const psql = (args, input) => {
-      seen.push(input);
-      if (input === "0002_b.sql") throw new Error("boom");
+      const file = input.split("\n")[0];
+      seen.push(file);
+      if (file === "0002_b.sql") throw new Error("boom");
       return "";
     };
     assert.throws(() => applyAll(forwardMigrations(dir), psql, () => {}), /0002_b failed \(rolled back.*: boom/);
@@ -300,4 +314,12 @@ test("db:types --check never writes: a difference throws and leaves the file as 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a missing Docker object is recognised in both daemon wordings, and nothing else is", () => {
+  assert.ok(isMissingObject("Error: No such network: terroir-rebuild-local-loopback"));
+  assert.ok(isMissingObject("Error response from daemon: network terroir-rebuild-local-loopback not found"));
+  assert.ok(isMissingObject("Error response from daemon: No such container: supabase_db_x"));
+  assert.ok(!isMissingObject("failed to connect to the docker API at unix:///var/run/docker.sock"));
+  assert.ok(!isMissingObject("Error response from daemon: permission denied, image not found in registry"));
 });
