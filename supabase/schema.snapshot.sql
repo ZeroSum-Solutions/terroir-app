@@ -19197,13 +19197,13 @@ notify pgrst,'reload schema';
 
 -- === 0170_agent_receiving_proposals.sql ===
 -- 0170: agent receiving proposals. An agent PROPOSES a receiving commit; a person confirms, rejects or undoes it.
--- Additive. Requires 0164 (grant gate, private cost drafts) and 0169. No existing function or table is changed.
+-- Additive. Requires 0164 (grant gate, private cost drafts); applies after 0169. No existing function or table is changed.
 -- Kinds: receive.commit -> public.pilot_commit_receipt (costless receive);
 --        receive.commit_prepared_cost -> public.pilot_commit_prepared_receiving_cost (the creator's own prepared draft).
 -- Lock order for every writer here: 0164's lock_receiving_authority (shared grant gate, actor SHARE, covering grants
 -- FOR UPDATE), then tenant and venue FOR UPDATE, then the proposal row FOR UPDATE, then the delegated writer.
--- Transient errors (40001, 40P01, 55P03 and any other non-refusal) are rethrown; only 42501/22023/23505 from the
--- delegated writer mark a proposal failed. Tables have no API-role privileges: every read is an auth-rechecked RPC.
+-- Transient errors (40001, 40P01, 55P03 and any other non-refusal) are rethrown; only 42501/22023/23505 carrying a
+-- STOCK_/PHYSICAL_ code from the delegated writer mark a proposal failed. A repeated confirm returns the first outcome. Tables have no API-role privileges: every read is an auth-rechecked RPC.
 do $$begin
  if to_regprocedure('stock_internal.lock_receiving_authority(uuid,uuid)') is null
  or to_regprocedure('public.pilot_commit_prepared_receiving_cost(uuid,uuid,uuid,integer,jsonb)') is null then
@@ -19348,8 +19348,20 @@ begin
  if p_digest is null or p_digest is distinct from p.digest or p.digest is distinct from agent_internal.digest(p) then
   raise exception using errcode='22023',message='AGENT_PROPOSAL_DIGEST_MISMATCH';end if;
 end $$;
-create function agent_internal.is_refusal(state text) returns boolean language sql immutable set search_path='' as $$
- select state in ('42501','22023','23505') $$;
+create function agent_internal.is_refusal(state text,msg text) returns boolean language sql immutable set search_path='' as $$
+ select state in ('42501','22023','23505') and coalesce(msg,'')~'^(STOCK|PHYSICAL)_[A-Z_]+$' $$;
+
+-- A retried propose returns its proposal whatever happened since, if the request is the same one.
+create function agent_internal.replay_proposal(prior public.agent_proposals,p public.agent_proposals,p_draft uuid,p_revision integer)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+begin
+ if prior.owner_tenant_id<>p.owner_tenant_id or prior.venue_id is distinct from p.venue_id or prior.created_by_actor_id<>p.created_by_actor_id
+ or prior.created_by_auth_user_id is distinct from p.created_by_auth_user_id or prior.kind<>p.kind or prior.proposer<>p.proposer
+ or prior.agent_role<>p.agent_role or (p.kind='receive.commit' and prior.binding<>p.binding)
+ or (p.kind<>'receive.commit' and (prior.cost_draft_id is distinct from p_draft or prior.cost_draft_revision is distinct from p_revision)) then
+  raise exception using errcode='23505',message='STOCK_OPERATION_CONFLICT';end if;
+ return agent_internal.view(prior);
+end $$;
 
 -- Propose. The proposer acts for the signed-in person and needs the capability a confirm needs.
 -- receive.commit payload: {approvalId, packageId, packageCount, sourceRef, operationKey}; costless.
@@ -19376,12 +19388,16 @@ begin
   p.operation_key:=(p_payload->>'operationKey')::uuid;
   p.binding:=jsonb_build_object('version',1,'kind','receive','approval_id',(p_payload->>'approvalId')::uuid,'package_id',(p_payload->>'packageId')::uuid,
    'package_count',n::text,'source_ref',src,'cost',null);
+  select * into prior from public.agent_proposals where id=p_id for update;
+  if found then return agent_internal.replay_proposal(prior,p,null,null);end if;
   p.basis:=agent_internal.receive_basis(p_business_id,p_venue_id,(p_payload->>'approvalId')::uuid,(p_payload->>'packageId')::uuid);
   if p.basis->>'withdrawn' is distinct from 'false' then raise exception using errcode='22023',message='STOCK_APPROVAL_UNAVAILABLE';end if;
  else
   if not au.private_grant then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED';end if;
   if (select count(*) from jsonb_object_keys(p_payload))<>2 or not(p_payload ?& array['draftId','revision'])
   or jsonb_typeof(p_payload->'revision') is distinct from 'number' then raise exception using errcode='22023',message='STOCK_COMMAND_INVALID';end if;
+  select * into prior from public.agent_proposals where id=p_id for update;
+  if found then return agent_internal.replay_proposal(prior,p,(p_payload->>'draftId')::uuid,(p_payload->>'revision')::integer);end if;
   select * into d from public.pilot_receiving_cost_drafts x where x.id=(p_payload->>'draftId')::uuid and x.actor_id=au.actor_id
   and x.owner_tenant_id=p_business_id and x.venue_id=p_venue_id for update;
   if not found or (d.draft->'scope'->>'actorUserId')::uuid is distinct from auth.uid() then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED';end if;
@@ -19389,13 +19405,6 @@ begin
   p.cost_draft_id:=d.id;p.cost_draft_revision:=d.revision;p.operation_key:=(d.submission->>'operationKey')::uuid;
   p.binding:=jsonb_build_object('draftId',d.id,'revision',d.revision,'authUserId',auth.uid(),'submission',d.submission);
   p.basis:=agent_internal.draft_basis(d);
- end if;
- select * into prior from public.agent_proposals where id=p_id for update;
- if found then
-  if prior.owner_tenant_id<>p_business_id or prior.venue_id is distinct from p_venue_id or prior.created_by_actor_id<>au.actor_id
-  or prior.kind<>p.kind or prior.binding<>p.binding or prior.proposer<>p.proposer or prior.agent_role<>p.agent_role then
-   raise exception using errcode='23505',message='STOCK_OPERATION_CONFLICT';end if;
-  return agent_internal.view(prior);
  end if;
  if exists(select 1 from public.stock_operations o where o.owner_tenant_id=p_business_id and o.venue_id=p_venue_id and o.operation_key=p.operation_key) then
   raise exception using errcode='23505',message='STOCK_OPERATION_CONFLICT';end if;
@@ -19436,7 +19445,8 @@ begin
  select * into au from agent_internal.lock_venue_authority(p_business_id,p_venue_id);
  select * into p from public.agent_proposals where id=p_id for update;
  perform agent_internal.authorize(p,p_business_id,p_venue_id,au.actor_id,au.private_grant,au.can_receive,p_digest);
- if p.status='executed' then return agent_internal.view(p);end if;
+ -- A repeat sees the outcome the first confirm produced; only a rejection closes it to confirm.
+ if p.status in ('executed','stale','failed') then return agent_internal.view(p);end if;
  if p.status<>'pending' then raise exception using errcode='23505',message='AGENT_PROPOSAL_CLOSED';end if;
  if p.kind='receive.commit' then
   b:=agent_internal.receive_basis(p_business_id,p_venue_id,(p.binding->>'approval_id')::uuid,(p.binding->>'package_id')::uuid);
@@ -19455,7 +19465,7 @@ begin
   else res:=public.pilot_commit_prepared_receiving_cost(p_business_id,p_venue_id,p.cost_draft_id,p.cost_draft_revision,p.binding->'submission');end if;
  exception when others then
   get stacked diagnostics st=returned_sqlstate,msg=message_text;
-  if not agent_internal.is_refusal(st) then raise;end if;
+  if not agent_internal.is_refusal(st,msg) then raise;end if;
   update public.agent_proposals set status='failed',failure_code=left(msg,200),decided_by_actor_id=au.actor_id,decided_at=clock_timestamp() where id=p.id returning * into p;
   perform agent_internal.event(p,'failed',au.actor_id,jsonb_build_object('sqlstate',st,'code',left(msg,200)));
   return agent_internal.view(p);

@@ -19,6 +19,10 @@ describe("mapProposalError", () => {
     expect(mapProposalError({ code, message: "could not serialize access" })).toBeInstanceOf(ProposalAdapterError);
   });
 
+  it.each(["STOCK_RECEIPT_UNAVAILABLE", "STOCK_LOCATION_UNAVAILABLE", "STOCK_ACCOUNT_UNAVAILABLE"])("keeps the writer's permanent refusal %s", (message) => {
+    expect(mapProposalError({ code: "22023", message })).toBeInstanceOf(ProposalError);
+  });
+
   it("treats an unknown message as a fault", () => {
     expect(mapProposalError({ code: "23505", message: "duplicate key value violates unique constraint" })).toBeInstanceOf(ProposalAdapterError);
   });

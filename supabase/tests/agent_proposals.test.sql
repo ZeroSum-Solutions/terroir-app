@@ -4,7 +4,7 @@
 -- One session cannot hold a second committed transaction, so true two-session concurrency is proved in
 -- e2e/pilot-proposal-receiving.test.ts (parallel confirms); this file proves the replay branch it lands on.
 begin;
-select plan(77);
+select plan(81);
 \ir fixtures/0154_physical_stock.sql
 set constraints all deferred;
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
@@ -103,7 +103,8 @@ update public.pilot_catalog_approvals set withdrawn_at=now(),withdrawn_by='f1531
 set local role authenticated;
 select is(pg_temp.confirm(3)->>'status','stale','stale: a withdrawn approval makes the proposal stale');
 select is(pg_temp.ops(3),0::bigint,'stale: no ledger row');
-select throws_ok($$select pg_temp.confirm(3)$$,'23505','AGENT_PROPOSAL_CLOSED','stale: a stale proposal cannot be confirmed later');
+select is(pg_temp.confirm(3)->>'status','stale','stale: a repeated confirm returns the stale outcome, still with no ledger row');
+select is(pg_temp.propose(3,3,2)->>'status','stale','propose replay: a retried propose returns its proposal after the basis changed');
 
 -- Lock order and retries: transient errors are rethrown and leave the proposal pending; only a real refusal fails it.
 reset role;
@@ -120,6 +121,8 @@ select set_config('agent_test.sqlstate','40P01',true);
 select throws_ok($$select pg_temp.confirm(4)$$,'40P01','SYNTHETIC_TRANSIENT','retries: 40P01 deadlock is rethrown');
 select set_config('agent_test.sqlstate','55P03',true);
 select throws_ok($$select pg_temp.confirm(4)$$,'55P03','SYNTHETIC_TRANSIENT','retries: 55P03 lock unavailable is rethrown');
+select set_config('agent_test.sqlstate','23505',true);
+select throws_ok($$select pg_temp.confirm(4)$$,'23505','SYNTHETIC_TRANSIENT','retries: a 23505 without a ledger code is rethrown, not taken as a refusal');
 select set_config('agent_test.sqlstate','',true);
 select is(pg_temp.status(4),'pending/not_undone','retries: a transient error leaves the proposal pending');
 select is(pg_temp.ops(4),0::bigint,'retries: a transient error leaves no ledger row');
@@ -128,6 +131,7 @@ select public.pilot_commit_receipt('f1534000-0000-4000-8000-000000000001','f1535
  jsonb_build_object('version',1,'kind','receive','approval_id','f1537400-0000-4000-8000-000000000003','package_id','f1537300-0000-4000-8000-000000000003','package_count','5','source_ref','Direct entry','cost',null));
 select is(pg_temp.confirm(4)->>'failureCode','STOCK_OPERATION_CONFLICT','retries: a real refusal marks the proposal failed with its code');
 select is(pg_temp.status(4),'failed/not_undone','retries: the refused proposal is failed');
+select is(pg_temp.confirm(4)->>'failureCode','STOCK_OPERATION_CONFLICT','retries: a repeated confirm returns the same failed outcome');
 select is(pg_temp.ops(4),1::bigint,'retries: only the direct entry exists for that key');
 
 -- Prepared cost is bound to the creator's own frozen draft.
@@ -167,6 +171,8 @@ select pg_temp.as_actor(1);
 insert into agent_results values('c5',pg_temp.confirm(5));
 select is((select value->>'status' from agent_results where key='c5'),'executed','prepared cost: the creator confirms and it executes');
 select is((select amount_minor from public.stock_receipt_costs where receipt_id=((select value->'result'->>'receipt_id' from agent_results where key='c5'))::uuid),1250::bigint,'prepared cost: the frozen cost is recorded');
+select is(public.pilot_agent_propose('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(5),'receive.commit_prepared_cost',
+ '{"draftId":"f1702000-0000-4000-8000-000000000001","revision":2}','agent','receiving_agent')->>'status','executed','propose replay: a retried prepared-cost propose returns its proposal after the draft was recorded');
 select is(public.pilot_read_receiving_cost_draft('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001','f1702000-0000-4000-8000-000000000001')->>'state','recorded','prepared cost: the draft is recorded');
 
 -- Undo invariants.

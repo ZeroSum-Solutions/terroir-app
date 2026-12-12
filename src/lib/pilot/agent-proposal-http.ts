@@ -26,6 +26,9 @@ const MESSAGE: Partial<Record<ProposalErrorCode, string>> = {
   STOCK_APPROVAL_UNAVAILABLE: "This product is no longer approved for this venue.",
   STOCK_OPERATION_CONFLICT: "This proposal conflicts with stock that was already recorded.",
   STOCK_ALREADY_REVERSED: "This receipt was already reversed.",
+  STOCK_RECEIPT_UNAVAILABLE: "The receipt this proposal recorded is no longer available here.",
+  STOCK_LOCATION_UNAVAILABLE: "The receiving location for this venue is not available.",
+  STOCK_ACCOUNT_UNAVAILABLE: "The stock account for this venue is not available.",
   STOCK_REVERSAL_UNAVAILABLE: "Bottles from this receipt were already used or moved, so it cannot be undone.",
 };
 
