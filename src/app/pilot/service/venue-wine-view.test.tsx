@@ -97,7 +97,7 @@ describe("read-only venue wine view", () => {
     expect(container.textContent).toContain("Sealed packages Unknown");
   });
   it("shows the unavailable message and no quantities when identities conflict", async () => {
-    await render({ ...data, bottles: [open, open] });
+    await render({ ...data, bottles: [], lots: [lot(syrah, cellar, "Cellar", 4, bottle.lotId), lot({ ...syrah, wineName: "Other" }, bar, "Bar", 2, id(23))] });
     expect(status()).toBe("Wine view unavailable: records do not agree. Refresh the stock read.");
     expect(rows()).toHaveLength(0); expect(container.querySelector("select")).toBeNull();
   });

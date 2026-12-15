@@ -24,7 +24,9 @@ const byLabel = (a: VenueWinePlace, b: VenueWinePlace) => collator.compare(a.lab
 const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 export const vintageText = (identity: StockIdentity) =>
-  identity.vintageKind === "non_vintage" ? "NV" : identity.vintageYear === null ? "" : String(identity.vintageYear);
+  identity.vintageKind === "non_vintage" ? "NV" : identity.vintageYear === null ? "Vintage unknown" : String(identity.vintageYear);
+/** A known zero with nothing open is not stock in that place. Unknown and conflicting rows always count. */
+const holdsStock = (row: AvailabilityRow) => row.conflicting || row.sealedPackages !== 0 || row.openBottles !== 0;
 
 /** Rolls package/place rows up to one row per package. With placeId, only that place contributes. */
 export function summarizeVenueWines(rows: AvailabilityRow[], placeId?: string): VenueWine[] {
@@ -38,7 +40,7 @@ export function summarizeVenueWines(rows: AvailabilityRow[], placeId?: string): 
   }
   const wines = new Map<string, VenueWine>();
   for (const row of rows) {
-    if (placeId !== undefined && row.custodyLocationId !== placeId) continue;
+    if (!holdsStock(row) || (placeId !== undefined && row.custodyLocationId !== placeId)) continue;
     const wine = wines.get(row.packageId) ?? { packageId: row.packageId, identity: row.identity, places: [],
       sealedPackages: 0, preparedSealed: 0, unpreparedPackages: 0, openBottles: 0, remainingOpenMl: 0, conflicting: false, onHand: null };
     wines.set(row.packageId, wine);
@@ -101,15 +103,16 @@ export function venueWineTotals(wines: VenueWine[]): VenueWineTotals {
   { wines: 0, sealedPackages: 0, openBottles: 0, remainingOpenMl: 0 });
 }
 
-/** Place options, unique by ID. Shared labels gain the last six ID characters so a person can tell them apart. */
+/** Options for places that hold stock, unique by ID. Shared labels gain the last six ID characters, or the whole ID when those also match. */
 export function venuePlaces(rows: AvailabilityRow[]): VenuePlaceOption[] {
   const places = new Map<string, VenueWinePlace>();
   for (const row of rows) {
-    if (!places.has(row.custodyLocationId)) places.set(row.custodyLocationId, { custodyLocationId: row.custodyLocationId, label: row.locationLabel });
+    if (holdsStock(row) && !places.has(row.custodyLocationId)) places.set(row.custodyLocationId, { custodyLocationId: row.custodyLocationId, label: row.locationLabel });
   }
   const sorted = [...places.values()].sort(byLabel);
-  const labelCount = new Map<string, number>();
-  for (const place of sorted) labelCount.set(place.label, (labelCount.get(place.label) ?? 0) + 1);
-  return sorted.map((place) => ({ id: place.custodyLocationId, label: place.label,
-    text: (labelCount.get(place.label) ?? 0) > 1 ? `${place.label} · …${place.custodyLocationId.slice(-6)}` : place.label }));
+  const short = (place: VenueWinePlace) => `${place.label} · …${place.custodyLocationId.slice(-6)}`;
+  const count = new Map<string, number>();
+  for (const place of sorted) for (const text of [place.label, short(place)]) count.set(text, (count.get(text) ?? 0) + 1);
+  return sorted.map((place) => ({ id: place.custodyLocationId, label: place.label, text: count.get(place.label) === 1 ? place.label
+    : count.get(short(place)) === 1 ? short(place) : `${place.label} · ${place.custodyLocationId}` }));
 }

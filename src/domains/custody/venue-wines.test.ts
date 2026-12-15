@@ -58,7 +58,18 @@ describe("venue wine roll-up", () => {
     expect(wines([], [lot(cellar, 0)])).toEqual([]);
     expect(summarizeVenueWines([row({ sealedPackages: null, unmaterializedPackages: null })])).toHaveLength(1);
   });
+  it("does not list a place that holds a known zero of the wine", () => {
+    const rows = summarizeAvailability(workspace([], [lot(cellar, 5), lot(bar, 0)]));
+    const result = summarizeVenueWines(rows);
+    expect(result[0]).toMatchObject({ sealedPackages: 5, places: [{ custodyLocationId: cellar, label: "Cellar" }] });
+    expect(filterVenueWines(result, "bar")).toEqual([]);
+    expect(summarizeVenueWines(rows, bar)).toEqual([]);
+    expect(venuePlaces(rows).map((place) => place.id)).toEqual([cellar]);
+    expect(venuePlaces([row({ sealedPackages: null }), row({ custodyLocationId: bar, locationLabel: "Bar", sealedPackages: 0, conflicting: true })]).map((place) => place.id)).toEqual([bar, cellar]);
+  });
   it("refuses to merge one package described as two different wines", () => {
+    const twoNames = workspace([], [lot(cellar, 3), lot(bar, 2, id(23), { ...identity, wineName: "Other" })]);
+    expect(() => summarizeVenueWines(summarizeAvailability(twoNames))).toThrow("venue_wine_identity_conflict");
     expect(() => summarizeVenueWines([row({}), row({ custodyLocationId: bar, identity: { ...identity, wineName: "Other" } })])).toThrow("venue_wine_identity_conflict");
   });
   it("does not change its input rows", () => {
@@ -76,6 +87,11 @@ describe("venue place options", () => {
     expect(options).toEqual([{ id: id(42), label: "Bar", text: "Bar" }, { id: id(40), label: "Rack", text: `Rack · …${id(40).slice(-6)}` },
       { id: id(41), label: "Rack", text: `Rack · …${id(41).slice(-6)}` }]);
   });
+  it("shows the whole ID when two places share a label and the last six ID characters", () => {
+    const first = "aaaaaaaa-0000-0000-0000-00000000001e", second = "bbbbbbbb-0000-0000-0000-00000000001e";
+    const options = venuePlaces([row({ custodyLocationId: first, locationLabel: "Rack" }), row({ custodyLocationId: second, locationLabel: "Rack" })]);
+    expect(options.map((place) => place.text)).toEqual([`Rack · ${first}`, `Rack · ${second}`]);
+  });
 });
 
 describe("venue wine filter, sort and totals", () => {
@@ -90,6 +106,7 @@ describe("venue wine filter, sort and totals", () => {
     expect(ids(filterVenueWines(list, "2021 750 ml cellar"))).toEqual([id(3)]);
     expect(ids(filterVenueWines(list, "alpha syrah"))).toEqual([]);
     expect(ids(filterVenueWines(list, "   "))).toEqual(ids(list));
+    expect(ids(filterVenueWines(list, "unknown"))).toEqual([id(4)]);
   });
   it("sorts by name, by quantity with unknown last, and by vintage with non-vintage and unknown last", () => {
     const input = [...list];
