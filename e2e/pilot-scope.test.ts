@@ -5,6 +5,7 @@ import {
   type PilotFreshActorName,
   type PilotFreshFixture,
 } from "../src/test/fixtures/pilot-fresh";
+import { submitSignIn } from "./sign-in";
 
 /**
  * Scoped catalog and workspace access in the browser, on the stack
@@ -37,14 +38,7 @@ function live(): PilotFreshFixture {
 
 async function signIn(page: Page, actorName: PilotFreshActorName): Promise<void> {
   const actor = live().actors[actorName];
-  await page.goto("/pilot");
-  await page.getByLabel("Email", { exact: true }).fill(actor.email);
-  await page.getByLabel("Password", { exact: true }).fill(actor.password);
-  const session = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === "/api/pilot/session" &&
-    response.request().method() === "POST");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  expect((await session).status()).toBe(200);
+  await submitSignIn(page, actor);
   // A successful sign-in always routes to onboarding; the checks below read the
   // workspace home, so open it once that navigation has landed.
   await page.waitForURL("**/pilot/start**");
@@ -91,7 +85,8 @@ test.describe("pilot scoped catalog", () => {
 
   // Sign-in is limited to five attempts a minute per address
   // (src/lib/auth/attempt-rate-limit.ts), so this file signs in exactly five
-  // times: a1 covers both viewports in one session.
+  // times (a1 covers both viewports in one session); submitSignIn waits out the
+  // limit when the receiving suite signed in just before.
   test("sign-in shows only the assigned venue and its approved catalog on desktop and mobile, and logs out", async ({ page }) => {
     const { ids, runId } = live();
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -104,7 +99,7 @@ test.describe("pilot scoped catalog", () => {
     const response = await page.request.get(catalogPath(ids.businesses.a, ids.venues.a1));
     expect(response.status()).toBe(200);
     const text = await response.text();
-    expect(text).not.toMatch(/cost_minor|cost_basis|currency|source_ref/);
+    expect(text).not.toMatch(/cost_?minor|cost_?basis|currency|source_?ref/i);
     const body = JSON.parse(text) as { catalog: { approvalId: string; producerName: string; volumeMl: number }[] };
     expect(body.catalog).toEqual([
       expect.objectContaining({ approvalId: ids.catalog.approvalId, producerName: "Foucault", volumeMl: 750 }),
@@ -115,6 +110,7 @@ test.describe("pilot scoped catalog", () => {
     await expectVenue(page, `Q Fresh Venue A1 ${runId}`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     const controls = page.locator("main").getByRole("button");
+    expect(await controls.count()).toBeGreaterThan(0);
     for (let index = 0; index < await controls.count(); index += 1) {
       const box = await controls.nth(index).boundingBox();
       expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
@@ -126,7 +122,7 @@ test.describe("pilot scoped catalog", () => {
   });
 
   test("another venue's catalog is refused across venues and across businesses", async ({ page }) => {
-    const { ids } = live();
+    const { ids, runId } = live();
     // a2 holds a catalog grant in business A, venue A2 only.
     await signIn(page, "a2");
     expect((await page.request.get(catalogPath(ids.businesses.a, ids.venues.a1))).status()).toBe(403);
@@ -137,6 +133,7 @@ test.describe("pilot scoped catalog", () => {
     // b1 owns business B: an owner role elsewhere grants nothing in business A.
     await page.context().clearCookies();
     await signIn(page, "b1");
+    await expectVenue(page, `Q Fresh Venue B1 ${runId}`);
     expect((await page.request.get(catalogPath(ids.businesses.a, ids.venues.a1))).status()).toBe(403);
     expect((await page.request.get(catalogPath(ids.businesses.b, ids.venues.a1))).status()).toBe(403);
   });
