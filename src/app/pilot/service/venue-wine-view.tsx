@@ -1,0 +1,96 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { summarizeAvailability, type AvailabilityRow } from "@/domains/custody/availability";
+import type { StockWorkspace } from "@/domains/custody/stock-read";
+import { filterVenueWines, sortVenueWines, summarizeVenueWines, venuePlaces, venueWineTotals, vintageText,
+  type VenuePlaceOption, type VenueWine, type VenueWineOrder } from "@/domains/custody/venue-wines";
+
+// Same input classes as the service search and action controls.
+const INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
+// Columns follow the width of this section, not the viewport: five columns need about 56rem to fit their headings.
+const ROW = "@4xl:grid @4xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] @4xl:items-start @4xl:gap-sm";
+const COLUMNS = "grid grid-cols-2 gap-sm @4xl:grid-cols-5";
+const LABEL = "text-ink-soft @4xl:sr-only";
+const ORDERS: [VenueWineOrder, string][] = [["name", "Name"], ["quantity", "Quantity on hand"], ["vintage", "Vintage, newest first"]];
+const isOrder = (value: string): value is VenueWineOrder => ORDERS.some(([order]) => order === value);
+const known = (value: number | null) => value ?? "Unknown";
+
+type View = { all: VenueWine[]; inPlace: VenueWine[]; shown: VenueWine[]; places: VenuePlaceOption[]; activePlace: string };
+type Summary = Omit<View, "shown">;
+// Records that do not agree never become quantities.
+function readRows(data: StockWorkspace): AvailabilityRow[] | undefined {
+  try { return summarizeAvailability(data); } catch { return undefined; }
+}
+function summarize(rows: AvailabilityRow[], placeId: string): Summary | undefined {
+  try {
+    const places = venuePlaces(rows);
+    const activePlace = places.some((place) => place.id === placeId) ? placeId : "";
+    const all = summarizeVenueWines(rows);
+    return { all, inPlace: activePlace ? summarizeVenueWines(rows, activePlace) : all, places, activePlace };
+  } catch { return undefined; }
+}
+
+export function VenueWineView({ data }: { data: StockWorkspace }) {
+  const [query, setQuery] = useState("");
+  const [placeId, setPlaceId] = useState("");
+  const [order, setOrder] = useState<VenueWineOrder>("name");
+  // Typing in the filter re-runs only the filter and sort, not the stock roll-up.
+  const rows = useMemo(() => readRows(data), [data]);
+  const summary = useMemo(() => rows && summarize(rows, placeId), [rows, placeId]);
+  const view = useMemo(() => summary && { ...summary, shown: sortVenueWines(filterVenueWines(summary.inPlace, query), order) }, [summary, query, order]);
+  const clear = () => { setQuery(""); setPlaceId(""); setOrder("name"); };
+  return <section aria-labelledby="venue-wines-heading" className="@container rounded-card border border-edge bg-surface p-md">
+    <h3 id="venue-wines-heading" className="font-serif text-subheading">Wines in this venue</h3>
+    {!view ? <p role="status" className="mt-sm text-control text-risk-ink">Wine view unavailable: records do not agree. Refresh the stock read.</p>
+      : <VenueWineList view={view} query={query} order={order} setQuery={setQuery} setPlaceId={setPlaceId} setOrder={setOrder} clear={clear} />}
+  </section>;
+}
+
+function VenueWineList({ view, query, order, setQuery, setPlaceId, setOrder, clear }: {
+  view: View; query: string; order: VenueWineOrder; clear: () => void;
+  setQuery: (value: string) => void; setPlaceId: (value: string) => void; setOrder: (value: VenueWineOrder) => void;
+}) {
+  const totals = venueWineTotals(view.shown);
+  const placeText = new Map(view.places.map((place) => [place.id, place.text]));
+  const empty = view.all.length === 0;
+  return <>
+    {empty ? null : <>
+      <p aria-label="Totals for the wines shown" className="mt-xs text-control text-grey">{totals.wines} {totals.wines === 1 ? "wine" : "wines"} · Sealed packages {known(totals.sealedPackages)} · Open bottles {totals.openBottles} with {totals.remainingOpenMl} ml remaining</p>
+      <div className="mt-md grid gap-sm sm:grid-cols-3">
+        <label className="block text-control font-medium">Filter by producer, wine, vintage, format or place<input type="search" maxLength={200} className={`${INPUT} mt-xs`} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <label className="block text-control font-medium">Place<select className={`${INPUT} mt-xs`} value={view.activePlace} onChange={(event) => setPlaceId(event.target.value)}>
+          <option value="">All places</option>{view.places.map((place) => <option key={place.id} value={place.id}>{place.text}</option>)}</select></label>
+        <label className="block text-control font-medium">Sort by<select className={`${INPUT} mt-xs`} value={order} onChange={(event) => { if (isOrder(event.target.value)) setOrder(event.target.value); }}>
+          {ORDERS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+      </div>
+    </>}
+    <p role="status" aria-label="Wine view results" className="mt-md text-control text-ink-soft">{empty ? "No current stock records observed."
+      : view.shown.length === 0 ? "No wine matches these filters." : `Showing ${view.shown.length} of ${view.inPlace.length} ${view.inPlace.length === 1 ? "wine" : "wines"}`}</p>
+    {!empty && view.shown.length === 0 ? <PressButton className="mt-sm" onClick={clear}>Clear filters</PressButton> : null}
+    {view.shown.length > 0 ? <>
+      <div aria-hidden="true" className={`mt-md hidden border-b border-rule pb-xs text-caption font-semibold uppercase text-ink-soft ${ROW}`}>
+        <span>Wine</span><span className={COLUMNS}><span>On hand</span><span>Sealed packages</span><span>Unprepared packages</span><span>Open bottles</span><span>Places</span></span>
+      </div>
+      <ul aria-label="Wines by bottle format" className="mt-sm grid gap-sm @4xl:mt-0 @4xl:gap-0">
+        {view.shown.map((wine) => <li key={wine.packageId} data-package-id={wine.packageId} className={`min-w-0 rounded-card border border-rule p-sm @4xl:rounded-none @4xl:border-0 @4xl:border-b @4xl:px-0 @4xl:py-sm ${ROW}`}>
+          <div className="min-w-0">
+            <p className="break-words text-control text-ink-soft">{wine.identity.producerName}</p>
+            <h4 className="break-words font-serif text-body-lg">{wine.identity.wineName}</h4>
+            <p className="break-words text-control">{vintageText(wine.identity)} · {wine.identity.volumeMl} ml</p>
+          </div>
+          <dl className={`mt-sm text-control @4xl:mt-0 ${COLUMNS}`}>
+            <div><dt className={LABEL}>On hand</dt><dd className="font-mono">{known(wine.onHand)}</dd></div>
+            {wine.conflicting ? <div className="col-span-2"><dt className="sr-only">Sealed packages</dt><dd className="text-risk-ink">Records changed during the read. Refresh.</dd></div> : <>
+              <div><dt className={LABEL}>Sealed packages</dt><dd className="font-mono">{known(wine.sealedPackages)}</dd></div>
+              <div><dt className={LABEL}>Unprepared packages</dt><dd className="font-mono">{known(wine.unpreparedPackages)}</dd></div>
+            </>}
+            <div><dt className={LABEL}>Open bottles</dt><dd><span className="font-mono">{wine.openBottles}</span> · {wine.remainingOpenMl} ml remaining</dd></div>
+            <div className="col-span-2 min-w-0 @4xl:col-span-1"><dt className={LABEL}>Places</dt><dd className="break-words text-mark">{wine.places.map((place) => placeText.get(place.custodyLocationId) ?? place.label).join(", ")}</dd></div>
+          </dl>
+        </li>)}
+      </ul>
+    </> : null}
+  </>;
+}

@@ -4,6 +4,7 @@ import {requestWorkspaceNavigation} from "@/lib/pilot/navigation-events";
 import Link from "next/link";
 import { VenuePlacesPanel } from "./venue-places-panel";
 import { AvailabilityPanel } from "./availability-panel";
+import { VenueWineView } from "./venue-wine-view";
 import { InventoryExportControl } from "./inventory-export-control";
 import { HistoricalBottleBrowser } from "./historical-bottle-browser";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
@@ -139,6 +140,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   return <div className="space-y-lg">
     <header><p className="text-control text-grey">{data.context.businessName}</p><h2 className="font-serif text-heading-sm">{data.context.venueName}</h2><nav aria-label="Venue tasks" className="mt-md flex flex-wrap gap-md">{([['Receive stock', '/pilot/receiving'], ['Stock count', '/pilot/count']] as const).map(([label, path]) => <Link key={path} className="inline-flex min-h-11 items-center text-control underline focus-ring" href={`${path}${scopeQuery(selection)}`} onClick={(event) => { if (!requestWorkspaceNavigation(`${path}${scopeQuery(selection)}`) || storageBlocked) { event.preventDefault(); setFormNotice({ message: "Resolve retained work before leaving service.", tone: "risk" }); } }}>{label}</Link>)}</nav></header>
     <AvailabilityPanel data={data} refresh={refresh} readState={readState} />
+    <VenueWineView data={data} />
     <InventoryExportControl key={`${actorUserId}:${actorId}:${tenantId}:${venueId}`} actorUserId={actorUserId} scope={data.scope} venueName={data.context.venueName} />
     <HistoricalBottleBrowser key={`history:${actorUserId}:${actorId}:${tenantId}:${venueId}`} actorUserId={actorUserId} scope={data.scope} />
     <VenuePlacesPanel key={`places:${actorUserId}:${actorId}:${tenantId}:${venueId}`} actorUserId={actorUserId} scope={data.scope} selected={selected ?? null} getServiceWork={editor.getServiceWork} locked={baseLocked || anyServiceDraft} onCommitted={refresh} onDirty={setPlacementDirty} />
