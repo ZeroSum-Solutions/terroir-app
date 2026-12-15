@@ -2,6 +2,7 @@
 // SQL through the database container's own psql (PG17; the host psql may be
 // older). No helper prints a key or a connection secret.
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -41,13 +42,18 @@ function readJson(command, args) {
   }
 }
 
+/** Docker's "does not exist" answer: older daemons say "No such …", Docker 29 says "network <name> not found". */
+export function isMissingObject(stderr) {
+  return /no such (object|container|network)|^Error response from daemon: (network|container|object) \S+ not found\s*$/im.test(stderr);
+}
+
 /** Runs `docker inspect`: null only when Docker says the object does not exist; any other failure throws. */
 function dockerInspect(kind, name) {
   try {
     return JSON.parse(execFileSync("docker", [kind, "inspect", name],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }))?.[0] ?? null;
   } catch (error) {
-    if (/no such (object|container|network)/i.test(String(error.stderr ?? ""))) return null;
+    if (isMissingObject(String(error.stderr ?? ""))) return null;
     throw new Error(`REFUSING: docker ${kind} inspect ${name} failed, so its state is unknown: ${redact(String(error.stderr ?? error.message)).trim().slice(0, 300)}`);
   }
 }
@@ -198,11 +204,39 @@ export function formatState(label, state) {
     + ` (empty = none of these)`;
 }
 
+export const HISTORY_QUERY = `select coalesce(json_agg(json_build_array(version, name, md5(statements[1]),
+  coalesce(array_length(statements, 1), 0)) order by version), '[]') from supabase_migrations.schema_migrations`;
+
+/** `[version, name, md5(text), 1]` per file, in order: the rows HISTORY_QUERY reads back. */
+export function expectedHistory(migrations) {
+  return migrations.map((migration) => [migration.version, migration.name, createHash("md5").update(migration.sql, "utf8").digest("hex"), 1]);
+}
+
+/**
+ * Compares recorded rows (HISTORY_QUERY's JSON) with the files, row by row, so no
+ * field can absorb a boundary. "legacy": versions and names match but no row holds
+ * its text, which is how stacks built before statements were recorded look.
+ */
+export function compareHistory(recordedJson, migrations) {
+  let recorded;
+  try { recorded = JSON.parse(recordedJson); } catch { return "mismatch"; }
+  const expected = expectedHistory(migrations);
+  if (!Array.isArray(recorded) || recorded.length !== expected.length) return "mismatch";
+  const same = (a, b) => Array.isArray(a) && a.length === 4 && a.every((value, i) => value === b[i]);
+  if (recorded.every((row, i) => same(row, expected[i]))) return "match";
+  const legacy = recorded.every((row, i) => Array.isArray(row) && row.length === 4
+    && row[0] === expected[i][0] && row[1] === expected[i][1] && row[2] === null && row[3] === 0);
+  return legacy ? "legacy" : "mismatch";
+}
+
 /** The recorded history must equal the migration files of this checkout, in order. */
-export function assertHistoryMatches(migrations) {
-  const recorded = sqlValue("select coalesce(string_agg(version, ',' order by version), '') from supabase_migrations.schema_migrations");
-  const expected = migrations.map((migration) => migration.version).join(",");
-  if (recorded !== expected) {
-    throw new Error("REFUSING: schema_migrations does not match the migration files of this checkout; run pnpm db:bootstrap --recreate.");
+export function assertHistoryMatches(migrations, log = console.log) {
+  const result = compareHistory(sqlValue(HISTORY_QUERY), migrations);
+  if (result === "legacy") {
+    log("notice: schema_migrations matches every version and name but holds no statements (built before statements were recorded); file text not compared. pnpm db:bootstrap --recreate records it, and removes this project's volumes.");
+    return;
+  }
+  if (result !== "match") {
+    throw new Error("REFUSING: schema_migrations does not match the migration files of this checkout (versions, names or recorded statements). pnpm db:bootstrap --recreate rebuilds it from empty and removes this project's volumes, including any data kept there.");
   }
 }

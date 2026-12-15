@@ -8,9 +8,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { acquireStackLock, lockDirFor } from "./lock.mjs";
-import { applyAll, applyArgs, forwardMigrations } from "./migrations.mjs";
+import { applyAll, applyArgs, forwardMigrations, historyInsert } from "./migrations.mjs";
 import { parseArgs, preState } from "./bootstrap.mjs";
-import { isEmptyState, parseState, redact } from "./stack.mjs";
+import { compareHistory, expectedHistory, isEmptyState, isMissingObject, parseState, redact } from "./stack.mjs";
 import { generatorArgs, parseArgs as parseTypesArgs, writeAtomically, finishTypes, PGMETA_IMAGE_ID } from "./types.mjs";
 
 function tempHome() {
@@ -153,9 +153,71 @@ test("the real migration folder passes validation", () => {
 });
 
 test("each file and its history row share one psql -1 transaction", () => {
-  const args = applyArgs({ version: "0166", name: "pos_effective_mappings" });
-  assert.deepEqual(args.slice(0, 3), ["-1", "-f", "-"]);
-  assert.match(args[4], /values \('0166', 'pos_effective_mappings'\)/);
+  const sql = "create function f() returns int language sql as $$ select 1 $$; -- trailing comment";
+  const { args, input } = applyArgs({ version: "0166", name: "pos_effective_mappings", sql });
+  assert.deepEqual(args, ["-1", "-f", "-"]);
+  assert.ok(input.startsWith(`${sql}\n;\n`), "the file comes first and a trailing comment cannot swallow the row");
+  assert.match(input, /values \('0166', 'pos_effective_mappings', array\[\$terroir_migration_0166\$/);
+  assert.ok(input.includes(`$terroir_migration_0166$${sql}$terroir_migration_0166$]);`), "statements hold the exact file text");
+});
+
+test("a file that contains its own history quote tag is refused", () => {
+  assert.throws(() => historyInsert({ version: "0170", name: "x", sql: "select '$terroir_migration_0170$';" }), /history quote tag/);
+});
+
+test("a file ending in a partial history tag is refused", () => {
+  assert.throws(() => historyInsert({ version: "0170", name: "x", sql: "select 1; -- $terroir_migration_0170" }), /history quote tag/);
+});
+
+test("a history tag collision is refused while loading, before any lock or teardown", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-migrations-"));
+  try {
+    writeFileSync(join(dir, "0001_a.sql"), "select 1;\n");
+    writeFileSync(join(dir, "0002_b.sql"), "select '$terroir_migration_0002$';\n");
+    assert.throws(() => forwardMigrations(dir), /history quote tag/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a migration that copies from stdin is refused while loading", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-copy-"));
+  try {
+    writeFileSync(join(dir, "0001_a.sql"), "create table t (v text);\nCOPY t (v) FROM stdin;\n");
+    assert.throws(() => forwardMigrations(dir), /FROM STDIN/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("comments neither hide COPY FROM STDIN nor trip the check", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-copy-"));
+  try {
+    writeFileSync(join(dir, "0001_a.sql"), "create table t (v text);\nCOPY t FROM /* input */ STDIN;\n");
+    assert.throws(() => forwardMigrations(dir), /FROM STDIN/);
+    writeFileSync(join(dir, "0001_a.sql"), "-- COPY t FROM STDIN;\n/* copy t from stdin */\ncreate table t (v text);\n");
+    assert.equal(forwardMigrations(dir).length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the expected history pairs each version and name with the md5 of its text", () => {
+  // Literal UTF-8 md5 of "é" (c3 a9), so an encoding slip cannot hide behind the same helper.
+  assert.deepEqual(expectedHistory([{ version: "0001", name: "a", sql: "" }, { version: "0002", name: "b", sql: "é" }]),
+    [["0001", "a", "d41d8cd98f00b204e9800998ecf8427e", 1], ["0002", "b", "66ddcd97cfdeabb2f6fb8a999b4bc76f", 1]]);
+});
+
+test("history comparison is row by row and names legacy rows without statements", () => {
+  const files = [{ version: "0001", name: "a", sql: "" }, { version: "0002", name: "b", sql: "x" }];
+  const rows = JSON.stringify(expectedHistory(files));
+  assert.equal(compareHistory(rows, files), "match");
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, 0], ["0002", "b", null, 0]]), files), "legacy");
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, 0]]), files), "mismatch");
+  // A name holding a separator cannot stand in for two rows.
+  assert.equal(compareHistory(JSON.stringify([["0001", "a:x:1,0002:b", "d41d8cd98f00b204e9800998ecf8427e", 1]]), files), "mismatch");
+  assert.equal(compareHistory("not json", files), "mismatch");
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, 0], ["0002", "b", "abc", 1]]), files), "mismatch");
 });
 
 test("the apply loop stops at the first failing file and names it", () => {
@@ -164,8 +226,9 @@ test("the apply loop stops at the first failing file and names it", () => {
     for (const name of ["0001_a.sql", "0002_b.sql", "0003_c.sql"]) writeFileSync(join(dir, name), name);
     const seen = [];
     const psql = (args, input) => {
-      seen.push(input);
-      if (input === "0002_b.sql") throw new Error("boom");
+      const file = input.split("\n")[0];
+      seen.push(file);
+      if (file === "0002_b.sql") throw new Error("boom");
       return "";
     };
     assert.throws(() => applyAll(forwardMigrations(dir), psql, () => {}), /0002_b failed \(rolled back.*: boom/);
@@ -300,4 +363,12 @@ test("db:types --check never writes: a difference throws and leaves the file as 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a missing Docker object is recognised in both daemon wordings, and nothing else is", () => {
+  assert.ok(isMissingObject("Error: No such network: terroir-rebuild-local-loopback"));
+  assert.ok(isMissingObject("Error response from daemon: network terroir-rebuild-local-loopback not found"));
+  assert.ok(isMissingObject("Error response from daemon: No such container: supabase_db_x"));
+  assert.ok(!isMissingObject("failed to connect to the docker API at unix:///var/run/docker.sock"));
+  assert.ok(!isMissingObject("Error response from daemon: permission denied, image not found in registry"));
 });
