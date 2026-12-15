@@ -28,7 +28,10 @@ export function forwardMigrations(directory) {
     if (TRANSACTION_CONTROL.test(sql)) {
       throw new Error(`REFUSING: migration ${name} has a top-level transaction statement; it runs inside one psql -1 transaction with its history row.`);
     }
-    migrations.push({ version: match[1], name: match[2], file, sql });
+    const migration = { version: match[1], name: match[2], file, sql };
+    // Checked here, before any lock or teardown, so a collision never costs a database.
+    historyTag(migration);
+    migrations.push(migration);
   }
   const versions = migrations.map((migration) => migration.version);
   if (new Set(versions).size !== versions.length) throw new Error("REFUSING: duplicate migration versions.");
@@ -52,10 +55,16 @@ alter default privileges for role postgres in schema public revoke all on functi
 export const DEFAULT_ACL_QUERY = `select coalesce(string_agg(defaclobjtype::text || ':' || array_to_string(defaclacl, ','), ' | ' order by defaclobjtype::text), 'none')
 from pg_default_acl where defaclrole = 'postgres'::regrole and defaclnamespace = 'public'::regnamespace`;
 
-/** Dollar-quote tag for a file's text in its history row; refused if the file contains it. */
+const TAG_PREFIX = "terroir_migration_";
+
+/**
+ * Dollar-quote tag for a file's text in its history row. A file that contains the
+ * tag prefix anywhere is refused: that also covers text ending in a partial tag,
+ * which the appended closing tag would otherwise complete.
+ */
 export function historyTag(migration) {
-  const tag = `$terroir_migration_${migration.version}$`;
-  if (migration.sql.includes(tag)) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} contains its history quote tag ${tag}.`);
+  const tag = `$${TAG_PREFIX}${migration.version}$`;
+  if (migration.sql.includes(TAG_PREFIX)) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} contains the history quote tag prefix ${TAG_PREFIX}.`);
   return tag;
 }
 

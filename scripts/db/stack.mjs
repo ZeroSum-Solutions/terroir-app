@@ -206,14 +206,14 @@ export function formatState(label, state) {
 
 /** The recorded history must equal the migration files of this checkout, in order. */
 export function assertHistoryMatches(migrations) {
-  const recorded = sqlValue(`select coalesce(string_agg(version || ':' || coalesce(md5(statements[1]), 'null') ||
+  const recorded = sqlValue(`select coalesce(string_agg(version || ':' || coalesce(name, '') || ':' || coalesce(md5(statements[1]), 'null') ||
     ':' || coalesce(array_length(statements, 1), 0), ',' order by version), '') from supabase_migrations.schema_migrations`);
   if (recorded !== expectedHistory(migrations)) {
-    throw new Error("REFUSING: schema_migrations does not match the migration files of this checkout (versions or recorded statements); run pnpm db:bootstrap --recreate.");
+    throw new Error("REFUSING: schema_migrations does not match the migration files of this checkout (versions, names or recorded statements); run pnpm db:bootstrap --recreate.");
   }
 }
 
-/** `version:md5(text):1` per file, in order: the shape assertHistoryMatches reads back. */
+/** `version:name:md5(text):1` per file, in order: the shape assertHistoryMatches reads back. */
 export function expectedHistory(migrations) {
-  return migrations.map((migration) => `${migration.version}:${createHash("md5").update(migration.sql, "utf8").digest("hex")}:1`).join(",");
+  return migrations.map((migration) => `${migration.version}:${migration.name}:${createHash("md5").update(migration.sql, "utf8").digest("hex")}:1`).join(",");
 }

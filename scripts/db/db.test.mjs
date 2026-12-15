@@ -166,9 +166,24 @@ test("a file that contains its own history quote tag is refused", () => {
   assert.throws(() => historyInsert({ version: "0170", name: "x", sql: "select '$terroir_migration_0170$';" }), /history quote tag/);
 });
 
-test("the expected history pairs each version with the md5 of its text", () => {
-  assert.equal(expectedHistory([{ version: "0001", sql: "" }, { version: "0002", sql: "é" }]),
-    "0001:d41d8cd98f00b204e9800998ecf8427e:1,0002:" + createHash("md5").update("é", "utf8").digest("hex") + ":1");
+test("a file ending in a partial history tag is refused", () => {
+  assert.throws(() => historyInsert({ version: "0170", name: "x", sql: "select 1; -- $terroir_migration_0170" }), /history quote tag/);
+});
+
+test("a history tag collision is refused while loading, before any lock or teardown", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-migrations-"));
+  try {
+    writeFileSync(join(dir, "0001_a.sql"), "select 1;\n");
+    writeFileSync(join(dir, "0002_b.sql"), "select '$terroir_migration_0002$';\n");
+    assert.throws(() => forwardMigrations(dir), /history quote tag/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the expected history pairs each version and name with the md5 of its text", () => {
+  assert.equal(expectedHistory([{ version: "0001", name: "a", sql: "" }, { version: "0002", name: "b", sql: "é" }]),
+    "0001:a:d41d8cd98f00b204e9800998ecf8427e:1,0002:b:" + createHash("md5").update("é", "utf8").digest("hex") + ":1");
 });
 
 test("the apply loop stops at the first failing file and names it", () => {
