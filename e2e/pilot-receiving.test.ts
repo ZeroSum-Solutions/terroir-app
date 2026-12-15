@@ -97,10 +97,7 @@ async function fulfillLookup(route: Route, result: Record<string, unknown>): Pro
 async function signIn(page: Page): Promise<void> {
   if (!fixture) throw new Error("Pilot fixture was not created.");
   const actor = fixture.actors.a1;
-  await page.goto("/pilot");
-  await page.getByLabel("Email", { exact: true }).fill(actor.email);
-  await page.getByLabel("Password", { exact: true }).fill(actor.password);
-  await submitSignIn(page);
+  await submitSignIn(page, actor);
   // First sign-in may land on onboarding or the workspace home; both show the
   // workspace navigation with Receive once the session exists.
   await expect(page.getByRole("link", { name: "Receive", exact: true })).toBeVisible();

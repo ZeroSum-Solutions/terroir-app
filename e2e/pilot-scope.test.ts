@@ -38,10 +38,7 @@ function live(): PilotFreshFixture {
 
 async function signIn(page: Page, actorName: PilotFreshActorName): Promise<void> {
   const actor = live().actors[actorName];
-  await page.goto("/pilot");
-  await page.getByLabel("Email", { exact: true }).fill(actor.email);
-  await page.getByLabel("Password", { exact: true }).fill(actor.password);
-  await submitSignIn(page);
+  await submitSignIn(page, actor);
   // A successful sign-in always routes to onboarding; the checks below read the
   // workspace home, so open it once that navigation has landed.
   await page.waitForURL("**/pilot/start**");

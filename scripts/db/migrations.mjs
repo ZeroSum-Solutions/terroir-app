@@ -32,13 +32,18 @@ export function forwardMigrations(directory) {
     // Checked here, before any lock or teardown, so a collision never costs a database.
     historyTag(migration);
     // The history row follows the file on the same stdin stream; COPY FROM STDIN would read it as data.
-    if (/\bcopy\b[\s\S]*?\bfrom\s+stdin\b/i.test(sql)) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} uses COPY ... FROM STDIN, which would swallow its history row.`);
+    if (/\bcopy\b[\s\S]*?\bfrom\s+stdin\b/i.test(withoutComments(sql))) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} uses COPY ... FROM STDIN, which would swallow its history row.`);
     migrations.push(migration);
   }
   const versions = migrations.map((migration) => migration.version);
   if (new Set(versions).size !== versions.length) throw new Error("REFUSING: duplicate migration versions.");
   if (migrations.length === 0) throw new Error("REFUSING: no migrations found.");
   return migrations;
+}
+
+/** SQL with comments blanked, so a comment can neither hide COPY ... FROM STDIN nor trip the check. */
+export function withoutComments(sql) {
+  return sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ");
 }
 
 export const HISTORY_TABLE_SQL = `create schema if not exists supabase_migrations;

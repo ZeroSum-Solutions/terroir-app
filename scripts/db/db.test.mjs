@@ -190,6 +190,18 @@ test("a migration that copies from stdin is refused while loading", () => {
   }
 });
 
+test("comments neither hide COPY FROM STDIN nor trip the check", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-copy-"));
+  try {
+    writeFileSync(join(dir, "0001_a.sql"), "create table t (v text);\nCOPY t FROM /* input */ STDIN;\n");
+    assert.throws(() => forwardMigrations(dir), /FROM STDIN/);
+    writeFileSync(join(dir, "0001_a.sql"), "-- COPY t FROM STDIN;\n/* copy t from stdin */\ncreate table t (v text);\n");
+    assert.equal(forwardMigrations(dir).length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the expected history pairs each version and name with the md5 of its text", () => {
   // Literal UTF-8 md5 of "é" (c3 a9), so an encoding slip cannot hide behind the same helper.
   assert.deepEqual(expectedHistory([{ version: "0001", name: "a", sql: "" }, { version: "0002", name: "b", sql: "é" }]),
