@@ -34,7 +34,8 @@ function button(container: ParentNode, text: string) { const found = [...contain
 async function click(element: HTMLElement) { await act(async () => element.click()); }
 async function choose(element: HTMLSelectElement, value: string) { await act(async () => { element.value = value; element.dispatchEvent(new Event("change", { bubbles: true })); }); }
 async function type(element: HTMLInputElement, value: string) { await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value); element.dispatchEvent(new Event("input", { bubbles: true })); }); }
-async function selectPour(container: HTMLElement) { await click(button(container, `Physical bottle ${bottle.bottleId.slice(-6)}`)); await click(button(container, "Open bottle actions")); await choose(container.querySelector("select")!, "pour"); await type(container.querySelector('input[inputmode="numeric"]')!, "125"); }
+function serviceSearch(container: ParentNode) { return [...container.querySelectorAll("label")].find((node) => node.textContent === "Search wines, locations or physical bottle IDs")!.querySelector<HTMLInputElement>('input[type="search"]')!; }
+async function selectPour(container: HTMLElement) { await click(button(container, `Physical bottle ${bottle.bottleId.slice(-6)}`)); await click(button(container, "Open bottle actions")); await choose(container.querySelector<HTMLSelectElement>('[aria-label="Physical venue bottles"] select')!, "pour"); await type(container.querySelector('input[inputmode="numeric"]')!, "125"); }
 describe("real-data service workflow", () => {
   it("offers historical bottle discovery after a fresh session without selecting service stock", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...workspace, bottles: [] })));
@@ -80,7 +81,7 @@ describe("real-data service workflow", () => {
     const amount = form.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!;
     expect(card.querySelector("summary")?.textContent).toContain(`…${bottle.bottleId.slice(-8)}`);
     expect(card.querySelector("details p")?.textContent).toBe(bottle.bottleId);
-    await type(container.querySelector<HTMLInputElement>('input[type="search"]')!, "No matching wine");
+    await type(serviceSearch(container), "No matching wine");
     expect(container.contains(form)).toBe(true); expect(card.querySelector("form")).toBe(form);
     expect(card.querySelector('input[inputmode="numeric"]')).toBe(amount); expect(amount.value).toBe("125");
     expect(container.querySelectorAll("form")).toHaveLength(1);
@@ -92,7 +93,7 @@ describe("real-data service workflow", () => {
     const transport=vi.fn().mockResolvedValue(Response.json(workspace));vi.stubGlobal("fetch",transport);
     const {container}=await mount();const status=container.querySelector('[aria-label="Physical bottle search results"]')!;
     await click(button(container,`Physical bottle ${bottle.bottleId.slice(-6)}`));
-    await type(container.querySelector<HTMLInputElement>('input[type="search"]')!,"No matching wine");
+    await type(serviceSearch(container),"No matching wine");
     expect(container.querySelector('[aria-label="Physical bottle search results"]')).toBe(status);
     expect(status.textContent).toContain("selected bottle remains visible; it does not match this search");
     expect(status.textContent).not.toContain("retained form");expect(transport.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
@@ -103,7 +104,7 @@ describe("real-data service workflow", () => {
     const transport=vi.fn().mockResolvedValue(Response.json(closed));vi.stubGlobal("fetch",transport);
     const {container}=await mount();const status=container.querySelector('[aria-label="Physical bottle search results"]')!;
     expect(status.textContent).toContain("recorded as closed");expect(status.textContent).not.toContain("search");expect(status.textContent).not.toContain("retained form");
-    await type(container.querySelector<HTMLInputElement>('input[type="search"]')!,"No matching wine");
+    await type(serviceSearch(container),"No matching wine");
     expect(container.querySelector('[aria-label="Physical bottle search results"]')).toBe(status);
     expect(status.textContent).toContain("No other physical bottles match this search");expect(status.textContent).toContain("recorded as closed");
     expect(container.textContent).toContain(bottle.bottleId);expect(transport.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
@@ -115,7 +116,7 @@ describe("real-data service workflow", () => {
     const original=window.localStorage;const setItem=vi.fn(()=>{throw new Error("unavailable");});
     vi.spyOn(window,"localStorage","get").mockReturnValue({getItem:original.getItem.bind(original),setItem,removeItem:original.removeItem.bind(original),clear:original.clear.bind(original),key:original.key.bind(original),get length(){return original.length;}});
     await type(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!,"100");
-    await type(container.querySelector<HTMLInputElement>('input[type="search"]')!,"No matching wine");
+    await type(serviceSearch(container),"No matching wine");
     const status=container.querySelector('[aria-label="Physical bottle search results"]')!;
     expect(status.textContent).toContain("with its current form");expect(status.textContent).not.toMatch(/retained|saved/);
     expect(setItem).toHaveBeenCalled();
