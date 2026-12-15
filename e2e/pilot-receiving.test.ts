@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { submitSignIn } from "./sign-in";
 
 import {
   createPilotFreshFixture,
@@ -99,7 +100,7 @@ async function signIn(page: Page): Promise<void> {
   await page.goto("/pilot");
   await page.getByLabel("Email", { exact: true }).fill(actor.email);
   await page.getByLabel("Password", { exact: true }).fill(actor.password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitSignIn(page);
   // First sign-in may land on onboarding or the workspace home; both show the
   // workspace navigation with Receive once the session exists.
   await expect(page.getByRole("link", { name: "Receive", exact: true })).toBeVisible();

@@ -1,7 +1,6 @@
 // node --test scripts/db/db.test.mjs — pure checks; no Docker, no database.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { acquireStackLock, lockDirFor } from "./lock.mjs";
 import { applyAll, applyArgs, forwardMigrations, historyInsert } from "./migrations.mjs";
 import { parseArgs, preState } from "./bootstrap.mjs";
-import { expectedHistory, isEmptyState, isMissingObject, parseState, redact } from "./stack.mjs";
+import { compareHistory, expectedHistory, isEmptyState, isMissingObject, parseState, redact } from "./stack.mjs";
 import { generatorArgs, parseArgs as parseTypesArgs, writeAtomically, finishTypes, PGMETA_IMAGE_ID } from "./types.mjs";
 
 function tempHome() {
@@ -181,9 +180,32 @@ test("a history tag collision is refused while loading, before any lock or teard
   }
 });
 
+test("a migration that copies from stdin is refused while loading", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-copy-"));
+  try {
+    writeFileSync(join(dir, "0001_a.sql"), "create table t (v text);\nCOPY t (v) FROM stdin;\n");
+    assert.throws(() => forwardMigrations(dir), /FROM STDIN/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the expected history pairs each version and name with the md5 of its text", () => {
-  assert.equal(expectedHistory([{ version: "0001", name: "a", sql: "" }, { version: "0002", name: "b", sql: "é" }]),
-    "0001:a:d41d8cd98f00b204e9800998ecf8427e:1,0002:b:" + createHash("md5").update("é", "utf8").digest("hex") + ":1");
+  // Literal UTF-8 md5 of "é" (c3 a9), so an encoding slip cannot hide behind the same helper.
+  assert.deepEqual(expectedHistory([{ version: "0001", name: "a", sql: "" }, { version: "0002", name: "b", sql: "é" }]),
+    [["0001", "a", "d41d8cd98f00b204e9800998ecf8427e", 1], ["0002", "b", "66ddcd97cfdeabb2f6fb8a999b4bc76f", 1]]);
+});
+
+test("history comparison is row by row and names legacy rows without statements", () => {
+  const files = [{ version: "0001", name: "a", sql: "" }, { version: "0002", name: "b", sql: "x" }];
+  const rows = JSON.stringify(expectedHistory(files));
+  assert.equal(compareHistory(rows, files), "match");
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, 0], ["0002", "b", null, 0]]), files), "legacy");
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, 0]]), files), "mismatch");
+  // A name holding a separator cannot stand in for two rows.
+  assert.equal(compareHistory(JSON.stringify([["0001", "a:x:1,0002:b", "d41d8cd98f00b204e9800998ecf8427e", 1]]), files), "mismatch");
+  assert.equal(compareHistory("not json", files), "mismatch");
+  assert.equal(compareHistory(JSON.stringify([["0001", "a", null, 0], ["0002", "b", "abc", 1]]), files), "mismatch");
 });
 
 test("the apply loop stops at the first failing file and names it", () => {

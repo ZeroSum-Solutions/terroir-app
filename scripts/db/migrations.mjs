@@ -31,6 +31,8 @@ export function forwardMigrations(directory) {
     const migration = { version: match[1], name: match[2], file, sql };
     // Checked here, before any lock or teardown, so a collision never costs a database.
     historyTag(migration);
+    // The history row follows the file on the same stdin stream; COPY FROM STDIN would read it as data.
+    if (/\bcopy\b[\s\S]*?\bfrom\s+stdin\b/i.test(sql)) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} uses COPY ... FROM STDIN, which would swallow its history row.`);
     migrations.push(migration);
   }
   const versions = migrations.map((migration) => migration.version);

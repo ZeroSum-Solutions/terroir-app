@@ -204,16 +204,39 @@ export function formatState(label, state) {
     + ` (empty = none of these)`;
 }
 
-/** The recorded history must equal the migration files of this checkout, in order. */
-export function assertHistoryMatches(migrations) {
-  const recorded = sqlValue(`select coalesce(string_agg(version || ':' || coalesce(name, '') || ':' || coalesce(md5(statements[1]), 'null') ||
-    ':' || coalesce(array_length(statements, 1), 0), ',' order by version), '') from supabase_migrations.schema_migrations`);
-  if (recorded !== expectedHistory(migrations)) {
-    throw new Error("REFUSING: schema_migrations does not match the migration files of this checkout (versions, names or recorded statements); run pnpm db:bootstrap --recreate.");
-  }
+export const HISTORY_QUERY = `select coalesce(json_agg(json_build_array(version, name, md5(statements[1]),
+  coalesce(array_length(statements, 1), 0)) order by version), '[]') from supabase_migrations.schema_migrations`;
+
+/** `[version, name, md5(text), 1]` per file, in order: the rows HISTORY_QUERY reads back. */
+export function expectedHistory(migrations) {
+  return migrations.map((migration) => [migration.version, migration.name, createHash("md5").update(migration.sql, "utf8").digest("hex"), 1]);
 }
 
-/** `version:name:md5(text):1` per file, in order: the shape assertHistoryMatches reads back. */
-export function expectedHistory(migrations) {
-  return migrations.map((migration) => `${migration.version}:${migration.name}:${createHash("md5").update(migration.sql, "utf8").digest("hex")}:1`).join(",");
+/**
+ * Compares recorded rows (HISTORY_QUERY's JSON) with the files, row by row, so no
+ * field can absorb a boundary. "legacy": versions and names match but no row holds
+ * its text, which is how stacks built before statements were recorded look.
+ */
+export function compareHistory(recordedJson, migrations) {
+  let recorded;
+  try { recorded = JSON.parse(recordedJson); } catch { return "mismatch"; }
+  const expected = expectedHistory(migrations);
+  if (!Array.isArray(recorded) || recorded.length !== expected.length) return "mismatch";
+  const same = (a, b) => Array.isArray(a) && a.length === 4 && a.every((value, i) => value === b[i]);
+  if (recorded.every((row, i) => same(row, expected[i]))) return "match";
+  const legacy = recorded.every((row, i) => Array.isArray(row) && row.length === 4
+    && row[0] === expected[i][0] && row[1] === expected[i][1] && row[2] === null && row[3] === 0);
+  return legacy ? "legacy" : "mismatch";
+}
+
+/** The recorded history must equal the migration files of this checkout, in order. */
+export function assertHistoryMatches(migrations, log = console.log) {
+  const result = compareHistory(sqlValue(HISTORY_QUERY), migrations);
+  if (result === "legacy") {
+    log("notice: schema_migrations matches every version and name but holds no statements (built before statements were recorded); file text not compared. pnpm db:bootstrap --recreate records it, and removes this project's volumes.");
+    return;
+  }
+  if (result !== "match") {
+    throw new Error("REFUSING: schema_migrations does not match the migration files of this checkout (versions, names or recorded statements). pnpm db:bootstrap --recreate rebuilds it from empty and removes this project's volumes, including any data kept there.");
+  }
 }
