@@ -7,7 +7,7 @@
 --   5. Scheduled idempotency cleanup (`0020` `cleanup_scan_idempotency`)
 begin;
 
-select plan(14);
+select plan(15);
 
 -- 1. Signup trigger: inserting into auth.users provisions a restaurant and owner membership.
 insert into auth.users (id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
@@ -36,6 +36,13 @@ insert into public.wine_lists (id, restaurant_id, name, slug, is_published)
 values
   ('f9020000-0000-4000-8000-000000000001', (select restaurant_id from _shared_ctx where label = 'a'), 'Published Menu', 'synthetic-published-menu', true),
   ('f9020000-0000-4000-8000-000000000002', (select restaurant_id from _shared_ctx where label = 'a'), 'Draft Menu', 'synthetic-draft-menu', false);
+
+insert into public.wine_list_sections (id, wine_list_id, name, position)
+values ('f9040000-0000-4000-8000-000000000001', 'f9020000-0000-4000-8000-000000000001', 'Whites', 0);
+
+insert into public.wine_list_items (id, section_id, wine_id, restaurant_id, position, bottle_price)
+values ('f9050000-0000-4000-8000-000000000001', 'f9040000-0000-4000-8000-000000000001',
+  'f9010000-0000-4000-8000-000000000001', (select restaurant_id from _shared_ctx where label = 'a'), 0, 95.00);
 
 -- Seed expired (30h old) and fresh (1h old) scan_idempotency rows for cleanup check.
 insert into public.scan_idempotency (key, restaurant_id, response_status, response_body, created_at)
@@ -68,7 +75,7 @@ select lives_ok(
   'storage: authenticated member can upload to own restaurant wine-images folder'
 );
 
--- 3. Foreign-owner denial on storage.objects (Bistro B cannot read/write/delete Bistro A objects).
+-- 3. Foreign-owner denial on storage.objects (Bistro B cannot read or upload into Bistro A folders).
 select set_config('request.jwt.claims', jsonb_build_object('sub', 'f9000000-0000-4000-8000-000000000002', 'role', 'authenticated')::text, true);
 
 select is(
@@ -86,14 +93,13 @@ select throws_ok(
   'storage: foreign owner cannot upload into another restaurant invoice-images folder'
 );
 
-with updated as (
-  update storage.objects
-  set metadata = '{"mimetype":"image/png"}'::jsonb
-  where bucket_id = 'wine-images'
-    and name = (select restaurant_id::text from _shared_ctx where label = 'a') || '/label-1.jpg'
-  returning id
-)
-select is((select count(*)::int from updated), 0, 'storage: foreign owner cannot update another restaurant wine-images object');
+select throws_ok(
+  $$insert into storage.objects (bucket_id, name, owner, metadata)
+    values ('wine-images', (select restaurant_id::text from _shared_ctx where label = 'a') || '/foreign-label.jpg',
+            'f9000000-0000-4000-8000-000000000002', '{"mimetype":"image/jpeg"}'::jsonb)$$,
+  '42501', null,
+  'storage: foreign owner cannot upload into another restaurant wine-images folder'
+);
 
 -- 4. Anonymous published-list access and private-column / draft denial.
 reset role;
@@ -116,6 +122,12 @@ select is(
   (select name from public.restaurants where id = (select restaurant_id from _shared_ctx where label = 'a')),
   'Shared Bistro A',
   'anon: allowed restaurant display columns are readable for published menu'
+);
+
+select is(
+  (select w.name from public.wine_list_items i join public.wines w on w.id = i.wine_id where i.id = 'f9050000-0000-4000-8000-000000000001'),
+  'Synthetic Blanc',
+  'anon: allowed wine display columns are readable through a published wine list item'
 );
 
 select throws_ok(

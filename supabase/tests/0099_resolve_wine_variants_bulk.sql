@@ -10,10 +10,9 @@ select plan(11);
 
 -- Fixtures: a real restaurant + membership, created as postgres (table
 -- owner bypasses RLS) since `authenticated` has no insert policy on
--- restaurants/memberships outside the signup trigger. Reuses an existing
--- seeded auth user rather than inserting into auth.users directly, since
--- a raw insert there would also fire handle_new_user (0001) and needs
--- columns only GoTrue normally populates.
+-- restaurants/memberships outside the signup trigger. Prefers an existing
+-- seeded auth user, and falls back to inserting one synthetic user inside
+-- this rolled-back transaction on an empty bootstrapped database.
 --
 -- The lookup PREFERS the dev-stack user but does not require it.
 -- scripts/local/seed-local.mjs creates DEV_BYPASS_EMAIL, which only

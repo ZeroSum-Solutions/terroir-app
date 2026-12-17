@@ -13,7 +13,7 @@ import { REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from 
 import { PGTAP_PRELUDE, inlineIncludes, parseTap } from "../local/verify-phase.mjs";
 import { acquireStackLock } from "./lock.mjs";
 import { forwardMigrations } from "./migrations.mjs";
-import { assertHistoryMatches, assertOwnedStack, psql, requireNetworkId } from "./stack.mjs";
+import { assertHistoryMatches, assertOwnedStack, candidateStatus, psql, requireNetworkId } from "./stack.mjs";
 
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */
 export const FORWARD_SQL_SUITES = [
@@ -34,16 +34,22 @@ export const FORWARD_SQL_SUITES = [
 ];
 
 /**
- * Historical suites intentionally excluded from the active forward pass:
- * - 0100_merge_completeness.sql: standing legacy merge guard; wine_notes (0146) and
- *   wine_reference_notes (0147) added ON DELETE CASCADE FKs to legacy wines/canonical_wines
- *   without updating frozen merge_wines/merge_canonical_wines. Kept unmodified as an honest
- *   legacy record rather than silently allowlisted.
- * - 0151_pilot_scope_identity.sql: pre-0152 contract superseded when 0152 retired
- *   pilot_groups/pilot_businesses/pilot_venues/pilot_actor_grants in favor of scope_grants.
+ * Known-failing legacy guard kept unmodified so the underlying bug stays visible:
+ * - 0100_merge_completeness.sql: wine_notes.wine_id and
+ *   wine_reference_notes.canonical_wine_id (both added in 0148_wine_notes.sql with
+ *   ON DELETE CASCADE) are not repointed by merge_wines / merge_canonical_wines.
+ *   Fixing that requires its own reviewed migration PR.
+ */
+export const KNOWN_FAILING_LEGACY_SUITES = [
+  "supabase/tests/0100_merge_completeness.sql",
+];
+
+/**
+ * Historical pre-0152 suite:
+ * - 0151_pilot_scope_identity.sql: written before 0152 dropped policies on the
+ *   0151 scope tables and moved catalog/approval FKs onto venues/scope_grants.
  */
 export const HISTORICAL_SQL_SUITES = [
-  "supabase/tests/0100_merge_completeness.sql",
   "supabase/tests/0151_pilot_scope_identity.sql",
 ];
 
@@ -110,6 +116,7 @@ export function auditSqlSuiteInventory(root = REPO_ROOT) {
     }
   };
   add(FORWARD_SQL_SUITES, "forward");
+  add(KNOWN_FAILING_LEGACY_SUITES, "known-failing");
   add(HISTORICAL_SQL_SUITES, "historical");
   add(ROLLBACK_DOWN_ASSERTIONS, "rollback");
   add(CONCURRENCY_CONTRACT_SUITES, "concurrency-contract");
@@ -137,6 +144,7 @@ function runForward() {
   assertCleanInventory();
   const release = acquireStackLock({ command: "db:test:forward", worktree: REPO_ROOT });
   try {
+    candidateStatus();
     assertOwnedStack(requireNetworkId());
     assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
     let passed = 0, failed = 0, skipped = 0;
@@ -151,6 +159,8 @@ function runForward() {
       console.log(`${path}: passed ${counts.passed} skipped ${counts.skipped} failed ${counts.failed}`);
       passed += counts.passed; failed += counts.failed; skipped += counts.skipped;
     }
+    console.log(`NOT RUN (known failing legacy merge gap): ${KNOWN_FAILING_LEGACY_SUITES.join(", ")}`);
+    console.log(`NOT RUN (historical pre-0152 contract): ${HISTORICAL_SQL_SUITES.join(", ")}`);
     if (failed > 0 || skipped > 0 || passed === 0) {
       throw new Error(`db:test:forward FAILED passed ${passed} skipped ${skipped} failed ${failed}`);
     }
@@ -166,6 +176,7 @@ function runRollback() {
   if (downCheck.status !== 0) throw new Error(`downs:check failed (exit ${downCheck.status ?? 1})`);
   const release = acquireStackLock({ command: "db:test:rollback", worktree: REPO_ROOT });
   try {
+    candidateStatus();
     assertOwnedStack(requireNetworkId());
     assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
     for (const pair of ROLLBACK_ROUNDTRIP_MIGRATIONS) {
@@ -176,9 +187,10 @@ function runRollback() {
         "ROLLBACK;",
       ].join("\n");
       psql(["-v", "ON_ERROR_STOP=1", "-q", "-f", "-"], sql);
-      console.log(`rollback round-trip ok (rolled back): ${pair.name}`);
+      console.log(`rollback down->up smoke test ok (rolled back): ${pair.name}`);
     }
-    console.log(`db:test:rollback ok roundtrips ${ROLLBACK_ROUNDTRIP_MIGRATIONS.length} (historical down_assertions require step-down replay)`);
+    console.log(`NOT RUN (historical down_assertions requiring step-down replay): ${ROLLBACK_DOWN_ASSERTIONS.join(", ")}`);
+    console.log(`db:test:rollback ok smoke roundtrips ${ROLLBACK_ROUNDTRIP_MIGRATIONS.length}`);
   } finally {
     release();
   }
@@ -200,6 +212,7 @@ export function main(argv = process.argv.slice(2)) {
     assertCleanInventory();
     console.log(JSON.stringify({
       forward: FORWARD_SQL_SUITES.length,
+      knownFailingLegacy: KNOWN_FAILING_LEGACY_SUITES.length,
       historical: HISTORICAL_SQL_SUITES.length,
       rollbackDownAssertions: ROLLBACK_DOWN_ASSERTIONS.length,
       rollbackRoundtrips: ROLLBACK_ROUNDTRIP_MIGRATIONS.length,

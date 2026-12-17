@@ -1,6 +1,6 @@
 begin;
 
-select plan(10);
+select plan(11);
 
 -- C30 (db audit 2026-08-23): has_table_privilege('role', 'table',
 -- 'select,insert,update,delete') uses Postgres's documented "ANY of the
@@ -15,18 +15,17 @@ select plan(10);
 -- a single privilege already, and "must-have-none-of" is correctly an
 -- any-of check (any one of the three being grantable is already a fail).
 
--- Post-0151 pilot, stock, physical, custody, collection, scope, receipt and agent
--- tables intentionally revoke direct CRUD from service_role (writes go through
--- guarded SECURITY DEFINER RPCs or are immutable/owner-managed; pinned by
--- 0152_scope_foundation.sql, 0153_stock_ledger.sql, 0154_physical_stock.sql,
--- agent_proposals.test.sql and agent-viewer-live.test.ts).
+-- Post-0151 pilot, stock (excluding legacy 0063 stock_adjustments), physical,
+-- custody, collection, scope, receipt and agent tables intentionally revoke
+-- direct CRUD from service_role (writes go through guarded SECURITY DEFINER
+-- RPCs or are immutable/owner-managed).
 select ok(
   not exists (
     select 1
     from pg_tables
     where schemaname = 'public'
       and tablename not like 'pilot\_%' escape '\'
-      and tablename not like 'stock\_%' escape '\'
+      and (tablename not like 'stock\_%' escape '\' or tablename = 'stock_adjustments')
       and tablename not like 'physical\_%' escape '\'
       and tablename not like 'receipt\_%' escape '\'
       and tablename not like 'custody\_%' escape '\'
@@ -79,7 +78,7 @@ select ok(
     from pg_tables
     where schemaname = 'public'
       and tablename not like 'pilot\_%' escape '\'
-      and tablename not like 'stock\_%' escape '\'
+      and (tablename not like 'stock\_%' escape '\' or tablename = 'stock_adjustments')
       and tablename not like 'physical\_%' escape '\'
       and tablename not like 'receipt\_%' escape '\'
       and tablename not like 'custody\_%' escape '\'
@@ -105,6 +104,39 @@ select ok(
       )
   ),
   'authenticated has table CRUD privileges mediated by RLS (except tables deliberately gated behind a SECURITY DEFINER/INVOKER RPC or read-only reference/pilot model)'
+);
+
+-- Positive pin on every table excluded above for being pilot/stock/agent or
+-- post-0131 read-only/audit: authenticated must hold NO direct write privileges
+-- (INSERT, UPDATE, or DELETE) on any of them, except append-only
+-- invoice_scan_deletions which permits INSERT only (no UPDATE or DELETE).
+select ok(
+  not exists (
+    select 1
+    from pg_tables
+    where schemaname = 'public'
+      and (
+        tablename like 'pilot\_%' escape '\'
+        or (tablename like 'stock\_%' escape '\' and tablename <> 'stock_adjustments')
+        or tablename like 'physical\_%' escape '\'
+        or tablename like 'receipt\_%' escape '\'
+        or tablename like 'custody\_%' escape '\'
+        or tablename like 'collection\_%' escape '\'
+        or tablename like 'agent\_%' escape '\'
+        or tablename in (
+          'descriptors', 'lwin_xwines_links', 'lwin_xwines_link_tombstones',
+          'wine_reference_notes', 'xwines_link_runs',
+          'actors', 'businesses', 'operating_groups', 'personal_contexts',
+          'receipts', 'scope_grants', 'tenants', 'venues'
+        )
+      )
+      and has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'insert,update,delete')
+  )
+  and has_table_privilege('authenticated', 'public.invoice_scan_deletions', 'select')
+  and has_table_privilege('authenticated', 'public.invoice_scan_deletions', 'insert')
+  and not has_table_privilege('authenticated', 'public.invoice_scan_deletions', 'update')
+  and not has_table_privilege('authenticated', 'public.invoice_scan_deletions', 'delete'),
+  'every excluded pilot, stock, agent and read-only reference/audit table denies direct authenticated writes (and invoice_scan_deletions is append-only)'
 );
 
 -- Pins the three tables the assertion above excludes for being read-only
