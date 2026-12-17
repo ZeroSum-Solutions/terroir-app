@@ -8,10 +8,15 @@ allowBuilds:
 onlyBuiltDependencies:
   - puppeteer
 
-# Security overrides — pinned to the lowest version that clears every advisory
-# `pnpm audit` reports for that package, staying inside the existing major so no
-# consumer's peer range breaks. Every entry is TRANSITIVE: none is a direct
-# dependency, so none can be fixed by bumping our own deps instead.
+# Security overrides — pinned to the lowest version that clears `pnpm audit`
+# advisories. Entries stay inside the existing major except where no same-major
+# fix exists and usage is verified:
+#   - basic-ftp (^6.2.4): get-uri@6.0.5 (under puppeteer) declares ^5.0.2; only
+#     reached on ftp: URLs, which Terroir never fetches.
+#   - unzipper (^0.12.5): exceljs@4.4.0 declares ^0.10.11; only reached by
+#     exceljs's streaming reader, whereas Terroir uses workbook.xlsx.load(buffer).
+#   - sharp (0.35.6): direct dependency also pinned here so transitive consumers
+#     resolve the same patched version.
 #
 # Re-check with `pnpm audit` after any dependency bump, and drop an entry once
 # its parent has moved past the advisory on its own.
@@ -21,15 +26,23 @@ onlyBuiltDependencies:
 # It reaches us only through puppeteer's browser downloader.
 overrides:
   "@babel/core": "^7.29.1"
-  "basic-ftp": "^5.3.1"
+  "baseline-browser-mapping": "^2.11.0"
+  "basic-ftp": "^6.2.4"
   "browserslist": "^4.28.7"
-  "brace-expansion@1": "^1.1.18"
-  "brace-expansion@5": "^5.0.9"
-  "fast-uri": "^3.1.5"
-  "ip-address": "^10.3.1"
+  "brace-expansion@1": "^1.1.21"
+  "brace-expansion@2": "^2.1.7"
+  "brace-expansion@5": "^5.0.12"
+  "cross-spawn@7": "^7.1.1"
+  "fast-uri@3": "^3.1.9"
+  "glob@13": "^13.0.7"
+  "ip-address": "^10.7.4"
   "nanoid@3": "^3.3.18"
   "postcss": "^8.5.23"
-  "sharp": "0.35.4"
-  "vite": "^8.0.16"
+  "semver@6": "^6.3.2"
+  "semver@7": "^7.8.6"
+  "sharp": "0.35.6"
+  "source-map-js": "^1.2.2"
+  "terser": "^5.51.3"
+  "unzipper": "^0.12.5"
   "uuid": "^11.1.1"
-  "ws": "^8.21.0"
+  "ws": "^8.23.0"
