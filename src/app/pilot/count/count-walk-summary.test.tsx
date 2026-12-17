@@ -181,16 +181,25 @@ describe("count walk", () => {
     expect(recorded.textContent).toContain("Count recorded with a matching receipt.");
     expect(recorded.textContent).not.toContain("record when ready");
     expect(recorded.textContent).not.toContain("before recording");
+
+    const rejected = await render(<CountEndSummary lines={colliding} tails={tails} status="rejected" />);
+    expect(rejected.textContent).toContain("attempt was rejected");
+    expect(rejected.textContent).not.toContain("awaiting confirmation");
+    expect(rejected.textContent).not.toContain("record when ready");
+
+    const blocked = await render(<CountEndSummary lines={colliding} tails={tails} status="blocked" />);
+    expect(blocked.textContent).toContain("Recording is currently blocked");
+    expect(blocked.textContent).not.toContain("record when ready");
+    expect(blocked.textContent).not.toContain("does not change stock");
   });
 
-  it("clears a stale hidden-line notice when filters or focused observation change", async () => {
+  it("clears a stale hidden-line notice permanently on filter-only changes without resurrecting it", async () => {
     const container = await mount();
     await choose(selects(container)[0], "Shelf 10");
     await click(button(container, "Next unreviewed"));
     expect(container.textContent).toContain("Albarino at Shelf 2");
     await choose(selects(container)[0], "");
     expect(container.textContent).not.toContain("next unreviewed line");
-    await act(async () => { input(container, WALK[2]).focus(); });
     await choose(selects(container)[0], "Shelf 10");
     expect(container.textContent).not.toContain("next unreviewed line");
   });

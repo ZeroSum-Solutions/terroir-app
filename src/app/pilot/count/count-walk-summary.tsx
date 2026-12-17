@@ -30,9 +30,14 @@ export function CountWalkControls({ lines, visibleKeys, query, place, view, disa
   const ordered = orderCountWalk(lines);
   const remaining = ordered.filter(line => !line.reviewed).length;
   const filterSig = `${query}\0${place}\0${view}`;
+  const [prevFilterSig, setPrevFilterSig] = useState(filterSig);
   const [lastKey, setLastKey] = useState<string | null>(null);
-  const [hidden, setHidden] = useState<{ key: string; filterSig: string; cursor: string | null } | null>(null);
+  const [hidden, setHidden] = useState<string | null>(null);
   const pendingFocus = useRef<{ key: string; filterSig: string } | null>(null);
+  if (prevFilterSig !== filterSig) {
+    setPrevFilterSig(filterSig);
+    if (hidden !== null) setHidden(null);
+  }
   useEffect(() => {
     const track = (event: FocusEvent) => {
       const target = event.target;
@@ -53,15 +58,15 @@ export function CountWalkControls({ lines, visibleKeys, query, place, view, disa
     if (pending.filterSig !== filterSig && filterSig !== "\0\0all") { pendingFocus.current = null; return; }
     if (visibleKeys.has(pending.key) && focusCountInput(pending.key)) pendingFocus.current = null;
   });
-  const hiddenLine = hidden !== null && hidden.filterSig === filterSig && hidden.cursor === lastKey
-    ? ordered.find(line => line.key === hidden.key && !line.reviewed && !visibleKeys.has(line.key)) ?? null
+  const hiddenLine = hidden !== null && prevFilterSig === filterSig
+    ? ordered.find(line => line.key === hidden && !line.reviewed && !visibleKeys.has(line.key)) ?? null
     : null;
   function jump() {
     pendingFocus.current = null;
     const next = findNextUnreviewed(ordered, lastKey);
     if (!next) return;
     if (visibleKeys.has(next.key) && focusCountInput(next.key)) { setHidden(null); return; }
-    setHidden({ key: next.key, filterSig, cursor: lastKey });
+    setHidden(next.key);
   }
   function revealHidden() {
     if (!hiddenLine) return;
@@ -99,7 +104,7 @@ function Stat({ label, value, risk = false }: { label: string; value: number; ri
   return <div className="min-w-0"><dt className="text-control text-ink-soft">{label}</dt><dd className={`text-subheading ${risk ? "text-risk-ink" : ""}`}>{value}</dd></div>;
 }
 
-export type CountEndStatus = "editing" | "pending" | "recorded" | "retired";
+export type CountEndStatus = "editing" | "pending" | "rejected" | "blocked" | "recorded" | "retired";
 
 function summaryRowLabel(
   row: { key: string; wine: string; location: string },
@@ -133,13 +138,17 @@ export function CountEndSummary({ lines, tails, status = "editing" }: {
   const invalidCounts = labelCounts(summary.invalidLines);
   const statusLine = status === "recorded"
     ? "Count recorded with a matching receipt."
-    : status === "pending"
-      ? "Submission in progress or awaiting confirmation. Check the recovery status above before retrying."
-      : status === "retired"
-        ? "Retired cutoff. These observations are read-only."
-        : summary.ready
-          ? `All ${summary.total} observations are reviewed and valid. Check any discrepancies below, then record when ready.`
-          : `${summary.reviewed} of ${summary.total} reviewed. Every observation must be valid and reviewed before the whole count can be recorded.`;
+    : status === "rejected"
+      ? "The last recording attempt was rejected. Review the recovery notice above before continuing."
+      : status === "pending"
+        ? "Submission in progress or awaiting confirmation. Check the recovery status above before retrying."
+        : status === "blocked"
+          ? "Recording is currently blocked. Resolve the recovery notice above before continuing."
+          : status === "retired"
+            ? "Retired cutoff. These observations are read-only."
+            : summary.ready
+              ? `All ${summary.total} observations are reviewed and valid. Check any discrepancies below, then record when ready.`
+              : `${summary.reviewed} of ${summary.total} reviewed. Every observation must be valid and reviewed before the whole count can be recorded.`;
   return <div role="region" aria-labelledby={headingId} className="space-y-sm rounded-card border border-edge bg-surface p-md">
     <h4 id={headingId} className="font-serif text-subheading">Whole cutoff summary</h4>
     <p className="text-control text-ink-soft">Covers every observation in this saved cutoff, including lines hidden by filters.{status === "editing" ? " Editing does not change stock." : ""}</p>
