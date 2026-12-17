@@ -52,18 +52,18 @@ function DetailPlace({ place, label, panelId, data, bottleId, toggle }: {
 }) {
   return <li data-place-id={place.custodyLocationId} className="min-w-0 rounded-card border border-rule bg-surface p-sm">
     <h6 className="break-words text-body-lg font-medium text-mark">{label}</h6>
-    <dl className="mt-xs grid grid-cols-2 gap-sm text-control">
-      {place.conflicting ? <div className="col-span-2"><dt className="sr-only">Sealed packages</dt><dd className="text-risk-ink">{CONFLICT}</dd></div> : <>
+    {place.conflicting ? <p role="status" className="mt-xs text-control text-risk-ink">{CONFLICT}</p> : <>
+      <dl className="mt-xs grid grid-cols-2 gap-sm text-control">
         <div><dt className="text-ink-soft">Sealed packages</dt><dd className="font-mono">{known(place.sealedPackages)}</dd></div>
         <div><dt className="text-ink-soft">Unprepared packages</dt><dd className="font-mono">{known(place.unpreparedPackages)}</dd></div>
-      </>}
-      <div className="col-span-2"><dt className="text-ink-soft">Open bottles</dt><dd><span className="font-mono">{place.openBottles}</span> · {place.remainingOpenMl} ml remaining</dd></div>
-    </dl>
-    {place.bottles.length === 0 ? <p className="mt-sm text-control text-ink-soft">No individually tracked bottles in this place.</p>
-      : <ul aria-label={`Prepared bottles in ${label}`} className="mt-sm grid gap-sm">
-        {place.bottles.map((item) => <DetailBottle key={item.bottleId} item={item} data={data} historyId={`${panelId}-history-${item.bottleId}`}
-          expanded={bottleId === item.bottleId} toggle={() => toggle(item.bottleId)} />)}
-      </ul>}
+        <div className="col-span-2"><dt className="text-ink-soft">Open bottles</dt><dd><span className="font-mono">{place.openBottles}</span> · {place.remainingOpenMl} ml remaining</dd></div>
+      </dl>
+      {place.bottles.length === 0 ? <p className="mt-sm text-control text-ink-soft">No individually tracked bottles in this place.</p>
+        : <ul aria-label={`Prepared bottles in ${label}`} className="mt-sm grid gap-sm">
+          {place.bottles.map((item) => <DetailBottle key={item.bottleId} item={item} data={data} historyId={`${panelId}-history-${item.bottleId}`}
+            expanded={bottleId === item.bottleId} toggle={() => toggle(item.bottleId)} />)}
+        </ul>}
+    </>}
   </li>;
 }
 

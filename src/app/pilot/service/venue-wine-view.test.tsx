@@ -154,9 +154,20 @@ describe("read-only wine detail", () => {
     await click(button("Inspect details", wineRow(brut.packageId))!);
     expect(value(place(id(33)), "Sealed packages")).toBe("Unknown"); expect(value(place(id(33)), "Unprepared packages")).toBe("Unknown");
     await click(button("Inspect details", wineRow(syrah.packageId))!);
-    expect(place(id(32)).textContent).toContain("Records changed during the read. Refresh.");
-    expect(value(place(id(32)), "Unprepared packages")).toBeUndefined();
+    expect(place(id(32)).textContent).toBe("ShelfRecords changed during the read. Refresh.");
+    expect(place(id(32)).textContent).not.toMatch(/\d/);
+    expect(place(id(32)).querySelector("dl")).toBeNull();
+    expect(place(id(32)).querySelector("li[data-bottle-id]")).toBeNull();
     expect(value(place(cellar), "Sealed packages")).toBe("4");
+  });
+  it("disambiguates detail button names when two packages share a description", async () => {
+    const duplicate: StockIdentity = { ...syrah, packageId: id(99) };
+    await render({ ...data, lots: [...data.lots, { ...data.lots[0], lotId: id(98), identity: duplicate }] });
+    const first = button("Inspect details", wineRow(syrah.packageId))!.textContent;
+    const second = button("Inspect details", wineRow(duplicate.packageId))!.textContent;
+    expect(first).not.toBe(second);
+    expect(first).toContain(syrah.packageId);
+    expect(second).toContain(duplicate.packageId);
   });
   it("mounts read-only history for exactly the chosen bottle only when it is picked", async () => {
     const chosen = { ...bottle, bottleId: id(100) };

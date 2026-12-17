@@ -26,7 +26,7 @@ const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").to
 export const vintageText = (identity: StockIdentity) =>
   identity.vintageKind === "non_vintage" ? "NV" : identity.vintageYear === null ? "Vintage unknown" : String(identity.vintageYear);
 /** A known zero with nothing open is not stock in that place. Unknown and conflicting rows always count. */
-const holdsStock = (row: AvailabilityRow) => row.conflicting || row.sealedPackages !== 0 || row.openBottles !== 0;
+export const holdsStock = (row: AvailabilityRow) => row.conflicting || row.sealedPackages !== 0 || row.openBottles !== 0;
 
 /** Rolls package/place rows up to one row per package. With placeId, only that place contributes. */
 export function summarizeVenueWines(rows: AvailabilityRow[], placeId?: string): VenueWine[] {

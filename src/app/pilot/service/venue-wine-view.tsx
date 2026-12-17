@@ -63,6 +63,13 @@ function VenueWineList({ data, view, query, order, setQuery, setPlaceId, setOrde
   if (selected !== null && !selectedShown) setSelected(null);
   const toggleId = (packageId: string) => `${prefix}-toggle-${packageId}`;
   const close = (packageId: string) => { setSelected(null); document.getElementById(toggleId(packageId))?.focus(); };
+  const wineDesc = (wine: VenueWine) => `${wine.identity.producerName} ${wine.identity.wineName} ${vintageText(wine.identity)} ${wine.identity.volumeMl} ml`;
+  const descCounts = new Map<string, number>();
+  for (const wine of view.shown) { const desc = wineDesc(wine); descCounts.set(desc, (descCounts.get(desc) ?? 0) + 1); }
+  const buttonLabel = (wine: VenueWine) => {
+    const desc = wineDesc(wine);
+    return (descCounts.get(desc) ?? 0) > 1 ? `${desc} (${wine.packageId})` : desc;
+  };
   return <>
     {empty ? null : <>
       <p aria-label="Totals for the wines shown" className="mt-xs text-control text-grey">{totals.wines} {totals.wines === 1 ? "wine" : "wines"} · Sealed packages {known(totals.sealedPackages)} · Open bottles {totals.openBottles} with {totals.remainingOpenMl} ml remaining</p>
@@ -100,7 +107,7 @@ function VenueWineList({ data, view, query, order, setQuery, setPlaceId, setOrde
           <PressButton id={toggleId(wine.packageId)} className="mt-sm @4xl:col-span-2 @4xl:justify-self-start" aria-expanded={selected === wine.packageId}
             aria-controls={selected === wine.packageId ? `${prefix}-detail-${wine.packageId}` : undefined}
             onClick={() => setSelected((current) => current === wine.packageId ? null : wine.packageId)}>
-            {selected === wine.packageId ? "Hide details" : "Inspect details"}<span className="sr-only"> for {wine.identity.producerName} {wine.identity.wineName} {vintageText(wine.identity)} {wine.identity.volumeMl} ml</span>
+            {selected === wine.packageId ? "Hide details" : "Inspect details"}<span className="sr-only"> for {buttonLabel(wine)}</span>
           </PressButton>
           {selected === wine.packageId ? <VenueWineDetail data={data} rows={view.rows} packageId={wine.packageId} placeId={view.activePlace}
             panelId={`${prefix}-detail-${wine.packageId}`} placeText={placeText} onClose={() => close(wine.packageId)} /> : null}

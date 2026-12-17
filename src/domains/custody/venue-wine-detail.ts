@@ -1,5 +1,6 @@
 import type { AvailabilityRow } from "./availability";
 import type { LocatedBottle, StockIdentity } from "./stock-read";
+import { holdsStock } from "./venue-wines";
 
 /** One individually prepared, still active physical bottle. Read-only. */
 export type VenueWineDetailBottle = {
@@ -45,17 +46,20 @@ function activeBottlesByPlace(bottles: LocatedBottle[], packageId: string, place
  * Inputs are not changed.
  */
 export function buildVenueWineDetail(rows: AvailabilityRow[], bottles: LocatedBottle[], packageId: string, placeId?: string): VenueWineDetail | null {
-  const matching = rows.filter((row) => row.packageId === packageId && (!placeId || row.custodyLocationId === placeId));
+  const matching = rows.filter((row) => holdsStock(row) && row.packageId === packageId && (!placeId || row.custodyLocationId === placeId));
   if (matching.length === 0) return null;
   const bottlesByPlace = activeBottlesByPlace(bottles, packageId, placeId);
-  const places = matching.map((row): VenueWineDetailPlace => ({
+  const places = matching.map((row): VenueWineDetailPlace => row.conflicting ? {
     custodyLocationId: row.custodyLocationId, label: row.locationLabel,
     // Records that changed during the read never become quantities.
-    sealedPackages: row.conflicting ? null : row.sealedPackages,
-    unpreparedPackages: row.conflicting ? null : row.unmaterializedPackages,
+    sealedPackages: null, unpreparedPackages: null, preparedSealed: 0, openBottles: 0, remainingOpenMl: 0,
+    conflicting: true, bottles: [],
+  } : {
+    custodyLocationId: row.custodyLocationId, label: row.locationLabel,
+    sealedPackages: row.sealedPackages, unpreparedPackages: row.unmaterializedPackages,
     preparedSealed: row.preparedSealed, openBottles: row.openBottles, remainingOpenMl: row.remainingOpenMl,
-    conflicting: row.conflicting,
+    conflicting: false,
     bottles: [...(bottlesByPlace.get(row.custodyLocationId) ?? [])].sort(byStatusThenId),
-  }));
+  });
   return { packageId, identity: matching[0].identity, places: places.sort(byLabel) };
 }

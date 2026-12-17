@@ -12,7 +12,7 @@ const observation = { startedAt: "2026-10-14T12:00:00.000Z", completedAt: "2026-
 const cellar = id(30), bar = id(31);
 const label = (place: string) => place === cellar ? "Cellar" : place === bar ? "Bar" : "Shelf";
 const located = (number: number, status: "sealed" | "open" | "closed", place = cellar, remainingMl = status === "open" ? 400 : status === "sealed" ? 750 : 0,
-  wine = identity): LocatedBottle => ({ bottle: { ...bottle, bottleId: id(number), status, remainingMl, wineId: wine.wineId },
+  wine = identity, lotId = bottle.lotId): LocatedBottle => ({ bottle: { ...bottle, bottleId: id(number), lotId, status, remainingMl, wineId: wine.wineId },
   custodyLocationId: place, locationLabel: label(place), identity: wine });
 // materializedCount is deliberately misleading: the detail must never count from it.
 const lot = (place = cellar, packageCount = 3, lotId = bottle.lotId, wine = identity): StockLot => ({ lotId, tenantId: scope.tenantId, venueId: scope.venueId,
@@ -55,16 +55,24 @@ describe("venue wine detail", () => {
     expect(result.places.find((place) => place.custodyLocationId === bar)).toMatchObject({ sealedPackages: null, unpreparedPackages: null,
       openBottles: 1, remainingOpenMl: 250, conflicting: false });
   });
-  it("keeps a conflicting row conflicting with null sealed and unprepared counts", () => {
+  it("keeps a conflicting row conflicting with null sealed and unprepared counts and no bottle quantities", () => {
     // A prepared sealed bottle with no lot balance at its place is a read that changed midway.
     const result = detail([located(100, "sealed", bar)], [lot(cellar, 3)])!;
-    expect(result.places.find((place) => place.custodyLocationId === bar)).toMatchObject({ conflicting: true, sealedPackages: null, unpreparedPackages: null });
+    expect(result.places.find((place) => place.custodyLocationId === bar)).toMatchObject({
+      conflicting: true, sealedPackages: null, unpreparedPackages: null, openBottles: 0, remainingOpenMl: 0, bottles: [],
+    });
     const row: AvailabilityRow = { key: `${identity.packageId}:${cellar}`, packageId: identity.packageId, custodyLocationId: cellar, locationLabel: "Cellar",
-      identity, sealedPackages: 5, preparedSealed: 1, unmaterializedPackages: 4, openBottles: 0, remainingOpenMl: 0, conflicting: true };
-    expect(buildVenueWineDetail([row], [], identity.packageId)!.places[0]).toMatchObject({ conflicting: true, sealedPackages: null, unpreparedPackages: null });
+      identity, sealedPackages: 5, preparedSealed: 1, unmaterializedPackages: 4, openBottles: 1, remainingOpenMl: 300, conflicting: true };
+    expect(buildVenueWineDetail([row], [located(100, "open", cellar, 300)], identity.packageId)!.places[0]).toMatchObject({
+      conflicting: true, sealedPackages: null, unpreparedPackages: null, openBottles: 0, remainingOpenMl: 0, bottles: [],
+    });
+  });
+  it("excludes known-zero places without open bottles just like the venue wine roll-up", () => {
+    const result = detail([], [lot(cellar, 3), lot(bar, 0)])!;
+    expect(result.places.map((place) => place.custodyLocationId)).toEqual([cellar]);
   });
   it("leaves out closed bottles and bottles of other wines", () => {
-    const bottles = [located(100, "closed"), located(101, "sealed"), located(102, "sealed", cellar, 750, other)];
+    const bottles = [located(100, "closed"), located(101, "sealed"), located(102, "sealed", cellar, 750, other, id(22))];
     const result = detail(bottles, [lot(cellar, 2), lot(cellar, 2, id(22), other)])!;
     expect(result.places[0].bottles.map((item) => item.bottleId)).toEqual([id(101)]);
     expect(detail([located(100, "closed")], [lot(cellar, 2)])!.places[0].bottles).toEqual([]);
