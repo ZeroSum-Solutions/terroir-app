@@ -72,8 +72,9 @@ explicit:
 ```bash
 node scripts/local/candidate-target.mjs config
 # Export FRESH_CANDIDATE_* from `supabase status -o json` (see src/test/fixtures/pilot-fresh.ts),
-# then create the fixture and write actors.agent to ~/.cache/terroir-rebuild/agent-viewer.json
-# with mode 0600, and verify with:
+# create the fixture, and write { kind: "terroir-agent-viewer", origin: "http://127.0.0.1:3140",
+# email: actors.agent.email, password: actors.agent.password } (mode 0600) to
+# ~/.cache/terroir-rebuild/agent-viewer.json, then verify with:
 bash scripts/local/candidate-env.sh pnpm -s agent workspaces_list
 ```
 

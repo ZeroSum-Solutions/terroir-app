@@ -121,18 +121,19 @@ export function createAgentAppClient(credentials: AgentCredentials, fetchImpl: t
     ...init, redirect: "manual", signal: combineSignals(signal),
   });
 
-  const cookieHeader = () => [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+  const cookieHeader = (jar: Map<string, string> = cookies) =>
+    [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
 
-  async function verifyReadOnlySession(): Promise<void> {
+  async function verifyReadOnlySession(candidateCookies: Map<string, string>): Promise<void> {
     const response = await send("/api/pilot/workspaces", {
       method: "GET",
-      headers: { Cookie: cookieHeader() },
+      headers: { Cookie: cookieHeader(candidateCookies) },
     });
     if (response.status >= 300 && response.status < 400) {
       await cancelBody(response);
       throw new AgentClientError("The app answered with a redirect, which this client does not follow.");
     }
-    applySetCookies(cookies, response.headers.getSetCookie());
+    applySetCookies(candidateCookies, response.headers.getSetCookie());
     const body = parseBody(await readCapped(response));
     if (response.status !== 200) {
       throw new AgentClientError(`Unable to verify agent viewer permissions (${response.status}).`);
@@ -165,8 +166,8 @@ export function createAgentAppClient(credentials: AgentCredentials, fetchImpl: t
     }
     const nextCookies = cookiePairs(response.headers.getSetCookie());
     if (nextCookies.size === 0) throw new AgentClientError("The app signed in without a session cookie.");
+    await verifyReadOnlySession(nextCookies);
     cookies = nextCookies;
-    await verifyReadOnlySession();
     sessionEpoch += 1;
   }
 
