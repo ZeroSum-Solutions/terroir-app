@@ -15,11 +15,27 @@ select plan(10);
 -- a single privilege already, and "must-have-none-of" is correctly an
 -- any-of check (any one of the three being grantable is already a fail).
 
+-- Post-0151 pilot, stock, physical, custody, collection, scope, receipt and agent
+-- tables intentionally revoke direct CRUD from service_role (writes go through
+-- guarded SECURITY DEFINER RPCs or are immutable/owner-managed; pinned by
+-- 0152_scope_foundation.sql, 0153_stock_ledger.sql, 0154_physical_stock.sql,
+-- agent_proposals.test.sql and agent-viewer-live.test.ts).
 select ok(
   not exists (
     select 1
     from pg_tables
     where schemaname = 'public'
+      and tablename not like 'pilot\_%' escape '\'
+      and tablename not like 'stock\_%' escape '\'
+      and tablename not like 'physical\_%' escape '\'
+      and tablename not like 'receipt\_%' escape '\'
+      and tablename not like 'custody\_%' escape '\'
+      and tablename not like 'collection\_%' escape '\'
+      and tablename not like 'agent\_%' escape '\'
+      and tablename not in (
+        'actors', 'businesses', 'operating_groups', 'personal_contexts',
+        'receipts', 'scope_grants', 'tenants', 'venues'
+      )
       and not (
         has_table_privilege('service_role', format('%I.%I', schemaname, tablename), 'select')
         and has_table_privilege('service_role', format('%I.%I', schemaname, tablename), 'insert')
@@ -27,7 +43,7 @@ select ok(
         and has_table_privilege('service_role', format('%I.%I', schemaname, tablename), 'delete')
       )
   ),
-  'service_role has CRUD privileges on every public table'
+  'service_role has CRUD privileges on every legacy public table (excluding RPC-gated pilot/stock/agent tables)'
 );
 
 -- Three tables are deliberately excluded from the blanket CRUD check
@@ -62,9 +78,25 @@ select ok(
     select 1
     from pg_tables
     where schemaname = 'public'
-      and tablename not in ('background_jobs', 'import_batches', 'import_batch_rows', 'import_sessions',
-                            'canonical_wines', 'wine_variants', 'wine_aliases', 'identity_merge_log',
-                            'xwines_catalog', 'xwines_vintage_ratings', 'producer_backfill_audit')
+      and tablename not like 'pilot\_%' escape '\'
+      and tablename not like 'stock\_%' escape '\'
+      and tablename not like 'physical\_%' escape '\'
+      and tablename not like 'receipt\_%' escape '\'
+      and tablename not like 'custody\_%' escape '\'
+      and tablename not like 'collection\_%' escape '\'
+      and tablename not like 'agent\_%' escape '\'
+      and tablename not in (
+        -- Pre-0151 RPC-gated / read-only / operator-only legacy tables
+        'background_jobs', 'import_batches', 'import_batch_rows', 'import_sessions',
+        'canonical_wines', 'wine_variants', 'wine_aliases', 'identity_merge_log',
+        'xwines_catalog', 'xwines_vintage_ratings', 'producer_backfill_audit',
+        -- Post-0131 reference/audit tables deliberately read-only or revoked for authenticated
+        'descriptors', 'invoice_scan_deletions', 'lwin_xwines_links',
+        'lwin_xwines_link_tombstones', 'wine_reference_notes', 'xwines_link_runs',
+        -- Post-0152 canonical scope/ledger tables gated behind SECURITY DEFINER writers
+        'actors', 'businesses', 'operating_groups', 'personal_contexts',
+        'receipts', 'scope_grants', 'tenants', 'venues'
+      )
       and not (
         has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'select')
         and has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'insert')
@@ -72,7 +104,7 @@ select ok(
         and has_table_privilege('authenticated', format('%I.%I', schemaname, tablename), 'delete')
       )
   ),
-  'authenticated has table CRUD privileges mediated by RLS (except tables deliberately gated behind a SECURITY DEFINER/INVOKER RPC instead of direct grants)'
+  'authenticated has table CRUD privileges mediated by RLS (except tables deliberately gated behind a SECURITY DEFINER/INVOKER RPC or read-only reference/pilot model)'
 );
 
 -- Pins the three tables the assertion above excludes for being read-only
