@@ -6,9 +6,13 @@ do $$begin
 end $$;
 -- Installation is one migration transaction. Admit before table locks, then
 -- refuse concurrent writers without a lock-upgrade wait; never backfill claims.
+-- The lock sits in a DO block: a top-level LOCK TABLE is refused outside an
+-- explicit transaction block, which is how the Supabase CLI runs a file.
 select scope_internal.grant_membership_gate(false);
-lock table public.stock_operations,public.pilot_pos_observations,
- public.pilot_pos_import_batches,public.pilot_pos_import_rows in access exclusive mode nowait;
+do $$begin
+ lock table public.stock_operations,public.pilot_pos_observations,
+  public.pilot_pos_import_batches,public.pilot_pos_import_rows in access exclusive mode nowait;
+end $$;
 alter table public.stock_operations drop constraint stock_operations_kind_check;
 alter table public.stock_operations add constraint stock_operations_kind_check check(kind in
  ('receive','reverse','replace','physical_materialize','physical_service','physical_count','count_session','collection_identity','collection_location',

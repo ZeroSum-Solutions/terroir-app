@@ -12,7 +12,7 @@ import {
 import type { Actor, PilotFreshActorName } from "./pilot-fresh-env";
 import { buildProvisioningSql } from "./pilot-fresh-sql";
 
-const ACTOR_NAMES: PilotFreshActorName[] = ["a1", "a1Cost", "a2", "b1", "revoked", "noGrant"];
+const ACTOR_NAMES: PilotFreshActorName[] = ["a1", "a1Cost", "a2", "b1", "revoked", "noGrant", "agent"];
 
 function ids() {
   return buildProvisioningSql("run-cleanup-1", ACTOR_NAMES, Object.fromEntries(

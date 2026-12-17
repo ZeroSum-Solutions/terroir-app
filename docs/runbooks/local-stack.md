@@ -210,28 +210,37 @@ production acceptance remain pending.
 
 ## Migration 0166 under `supabase start`
 
-Supabase CLI 2.121 `supabase start` fails on `0166_pos_effective_mappings.sql`: the file
-runs `lock table ... in access exclusive mode nowait` as a top-level statement, and the CLI
-does not wrap each migration file in a transaction, so Postgres refuses it (`LOCK TABLE can
-only be used in transaction blocks`). The file's own comment assumes "one migration
-transaction", which `psql -1` / `--single-transaction` provides.
+Supabase CLI 2.121 `supabase start` failed on `0166_pos_effective_mappings.sql`: the file
+ran `lock table ... in access exclusive mode nowait` as a top-level statement, and the CLI
+does not run a file inside an explicit transaction block, so Postgres refused it (`LOCK
+TABLE can only be used in transaction blocks`).
 
-Do not edit 0166 to add `begin`/`commit`. The migration rules forbid editing an applied
-migration, and a changed file changes its recorded hash. The repository records show 0166
-only on disposable synthetic/local candidate databases (it was authored for the
-next-ten line; hosted activation is pending and the hosted project is not a target), but
-nothing in the repository proves it was never applied elsewhere. A new forward migration
-cannot help, because it runs after 0166 has already failed.
+Owner decision (2026-12-16): 0166 has only been applied to disposable synthetic and local
+candidate databases, so it was changed in place. The lock now runs inside a `do` block,
+which Postgres accepts outside a transaction block. The file still has no top-level
+`begin`/`commit`, which `scripts/db/migrations.mjs` refuses: `pnpm db:bootstrap` applies
+each file and its history row in one `psql -1` transaction, and a `commit` inside the
+file would end that transaction early. Under `psql -1` the lock is held until the file
+commits, as before.
 
-Procedure until the owner decides otherwise: build the disposable candidate database by
-applying migrations through `psql -v ON_ERROR_STOP=1 --single-transaction -f <file>` (one
-file per transaction, in order), as `production-migrations.md` and the C7 restore runner
-already do, and record each version in `supabase_migrations.schema_migrations`. Do not
-use `supabase start`/`db reset` to apply 0166.
+The `do` block is only safe because each runner applies a whole file as one transaction.
+A probe on 2026-12-17 against CLI 3.6.0 showed this. A lock taken in a `do` block was still
+held at the end of the file, and two statements reported the same transaction id. A file
+that failed on its second statement left no table behind and no history row. Never mark a
+migration for per-statement execution (for example a `transaction=false` directive): the
+`do`-block lock would then end with its statement, and a failure would leave a partial file.
 
-Open owner decision: if 0166 is confirmed never applied outside disposable candidates,
-adding an explicit `begin; ... commit;` to it (in a reviewed change with a paired
-down check) would let the CLI apply it. Until then this is unchanged.
+Retained next-ten journals and stacks (`terroir-next-ten-20261014`) recorded the old sha256
+of 0166, so `scripts/local/next-ten-fixture.py` and `next-ten/fixture_completion.py` refuse
+them. Rebuild them rather than editing the recorded hash.
+
+`pnpm db:bootstrap` stays the supported way to build the local stack. The CLI now gets
+past 0166 (`supabase db reset` applied 0001 to 0169 on 2026-12-16), but it records each
+migration as split statements, which the bootstrap history check and
+`scripts/local/verify-phase.mjs` do not accept. A stack the bootstrap built before this
+change records the old text of 0166 and is refused the same way. Rebuild either with
+`pnpm db:bootstrap --recreate`, which removes this project's volumes and any synthetic
+data in them.
 
 ## Hand-built stacks: default privileges
 

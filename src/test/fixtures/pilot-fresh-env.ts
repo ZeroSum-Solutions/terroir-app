@@ -57,7 +57,7 @@ export type FreshRuntime = {
 };
 
 export type PilotFreshActorName =
-  | "a1" | "a1Cost" | "a2" | "b1" | "revoked" | "noGrant";
+  | "a1" | "a1Cost" | "a2" | "b1" | "revoked" | "noGrant" | "agent";
 
 export type Actor = { id: string; email: string; password: string };
 
