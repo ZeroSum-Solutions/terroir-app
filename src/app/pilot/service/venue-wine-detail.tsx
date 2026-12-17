@@ -1,0 +1,88 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { PressButton } from "@/components/terroir-ui/press-button";
+import type { AvailabilityRow } from "@/domains/custody/availability";
+import type { StockWorkspace } from "@/domains/custody/stock-read";
+import { buildVenueWineDetail, type VenueWineDetailBottle, type VenueWineDetailPlace } from "@/domains/custody/venue-wine-detail";
+import { vintageText } from "@/domains/custody/venue-wines";
+import { BottleGauge } from "./bottle-gauge";
+import { BottleHistory } from "./bottle-history";
+
+const known = (value: number | null) => value ?? "Unknown";
+const CONFLICT = "Records changed during the read. Refresh.";
+
+type Props = {
+  data: StockWorkspace; rows: AvailabilityRow[]; packageId: string; placeId: string;
+  panelId: string; placeText: Map<string, string>; onClose: () => void;
+};
+
+/** Read-only breakdown of one wine and format by place. Fetches nothing until one physical bottle's history is chosen. */
+export function VenueWineDetail({ data, rows, packageId, placeId, panelId, placeText, onClose }: Props) {
+  const detail = useMemo(() => buildVenueWineDetail(rows, data.bottles, packageId, placeId), [rows, data.bottles, packageId, placeId]);
+  const [bottleId, setBottleId] = useState<string | null>(null);
+  const bottleShown = bottleId !== null && !!detail?.places.some((place) => place.bottles.some((item) => item.bottleId === bottleId));
+  // A bottle that leaves this read closes its history instead of reopening later.
+  if (bottleId !== null && !bottleShown) setBottleId(null);
+  if (!detail) return null;
+  const { identity } = detail;
+  const headingId = `${panelId}-heading`;
+  return <section id={panelId} aria-labelledby={headingId} className="mt-sm min-w-0 rounded-card border border-edge bg-surface-raised p-sm @4xl:col-span-2">
+    <div className="flex flex-wrap items-start justify-between gap-sm">
+      <div className="min-w-0 flex-1">
+        <p className="text-caption font-semibold uppercase text-ink-soft">Wine detail</p>
+        <p className="break-words text-control text-ink-soft">{identity.producerName}</p>
+        <h5 id={headingId} className="break-words font-serif text-subheading">{identity.wineName}</h5>
+        <p className="break-words text-control">{vintageText(identity)} · {identity.volumeMl} ml</p>
+      </div>
+      <PressButton onClick={onClose}>Close<span className="sr-only"> wine detail</span></PressButton>
+    </div>
+    <p className="mt-xs text-control text-grey">Read-only. Quantities come from the current stock read.</p>
+    <ul aria-label="Places holding this wine" className="mt-sm grid gap-sm">
+      {detail.places.map((place) => <DetailPlace key={place.custodyLocationId} place={place} panelId={panelId}
+        label={placeText.get(place.custodyLocationId) ?? place.label} data={data} bottleId={bottleShown ? bottleId : null}
+        toggle={(id) => setBottleId((current) => current === id ? null : id)} />)}
+    </ul>
+  </section>;
+}
+
+function DetailPlace({ place, label, panelId, data, bottleId, toggle }: {
+  place: VenueWineDetailPlace; label: string; panelId: string; data: StockWorkspace;
+  bottleId: string | null; toggle: (bottleId: string) => void;
+}) {
+  return <li data-place-id={place.custodyLocationId} className="min-w-0 rounded-card border border-rule bg-surface p-sm">
+    <h6 className="break-words text-body-lg font-medium text-mark">{label}</h6>
+    <dl className="mt-xs grid grid-cols-2 gap-sm text-control">
+      {place.conflicting ? <div className="col-span-2"><dt className="sr-only">Sealed packages</dt><dd className="text-risk-ink">{CONFLICT}</dd></div> : <>
+        <div><dt className="text-ink-soft">Sealed packages</dt><dd className="font-mono">{known(place.sealedPackages)}</dd></div>
+        <div><dt className="text-ink-soft">Unprepared packages</dt><dd className="font-mono">{known(place.unpreparedPackages)}</dd></div>
+      </>}
+      <div className="col-span-2"><dt className="text-ink-soft">Open bottles</dt><dd><span className="font-mono">{place.openBottles}</span> · {place.remainingOpenMl} ml remaining</dd></div>
+    </dl>
+    {place.bottles.length === 0 ? <p className="mt-sm text-control text-ink-soft">No individually tracked bottles in this place.</p>
+      : <ul aria-label={`Prepared bottles in ${label}`} className="mt-sm grid gap-sm">
+        {place.bottles.map((item) => <DetailBottle key={item.bottleId} item={item} data={data} historyId={`${panelId}-history-${item.bottleId}`}
+          expanded={bottleId === item.bottleId} toggle={() => toggle(item.bottleId)} />)}
+      </ul>}
+  </li>;
+}
+
+function DetailBottle({ item, data, historyId, expanded, toggle }: {
+  item: VenueWineDetailBottle; data: StockWorkspace; historyId: string; expanded: boolean; toggle: () => void;
+}) {
+  return <li data-bottle-id={item.bottleId} className="min-w-0 border-t border-rule pt-sm">
+    <div className="flex items-start gap-sm">
+      {item.status === "open" ? <BottleGauge remainingMl={item.remainingMl} capacityMl={item.capturedCapacityMl} /> : null}
+      <div className="min-w-0 flex-1">
+        <p className="text-control font-medium">{item.status === "open" ? "Open" : "Sealed"} · {item.remainingMl} of {item.capturedCapacityMl} ml</p>
+        <p className="break-all font-mono text-control text-ink-soft">{item.bottleId}</p>
+        <PressButton className="mt-xs" aria-expanded={expanded} aria-controls={expanded ? historyId : undefined} onClick={toggle}>
+          {expanded ? "Hide history" : "View history"}<span className="sr-only"> of bottle {item.bottleId}</span>
+        </PressButton>
+      </div>
+    </div>
+    {expanded ? <div id={historyId} className="mt-sm min-w-0">
+      <BottleHistory actorUserId={data.actorUserId} scope={data.scope} bottleId={item.bottleId} readOnly />
+    </div> : null}
+  </li>;
+}

@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { summarizeAvailability, type AvailabilityRow } from "@/domains/custody/availability";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { filterVenueWines, sortVenueWines, summarizeVenueWines, venuePlaces, venueWineTotals, vintageText,
   type VenuePlaceOption, type VenueWine, type VenueWineOrder } from "@/domains/custody/venue-wines";
+import { VenueWineDetail } from "./venue-wine-detail";
 
 // Same input classes as the service search and action controls.
 const INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
@@ -17,7 +18,7 @@ const ORDERS: [VenueWineOrder, string][] = [["name", "Name"], ["quantity", "Quan
 const isOrder = (value: string): value is VenueWineOrder => ORDERS.some(([order]) => order === value);
 const known = (value: number | null) => value ?? "Unknown";
 
-type View = { all: VenueWine[]; inPlace: VenueWine[]; shown: VenueWine[]; places: VenuePlaceOption[]; activePlace: string };
+type View = { rows: AvailabilityRow[]; all: VenueWine[]; inPlace: VenueWine[]; shown: VenueWine[]; places: VenuePlaceOption[]; activePlace: string };
 type Summary = Omit<View, "shown">;
 // Records that do not agree never become quantities.
 function readRows(data: StockWorkspace): AvailabilityRow[] | undefined {
@@ -28,7 +29,7 @@ function summarize(rows: AvailabilityRow[], placeId: string): Summary | undefine
     const places = venuePlaces(rows);
     const activePlace = places.some((place) => place.id === placeId) ? placeId : "";
     const all = summarizeVenueWines(rows);
-    return { all, inPlace: activePlace ? summarizeVenueWines(rows, activePlace) : all, places, activePlace };
+    return { rows, all, inPlace: activePlace ? summarizeVenueWines(rows, activePlace) : all, places, activePlace };
   } catch { return undefined; }
 }
 
@@ -44,17 +45,24 @@ export function VenueWineView({ data }: { data: StockWorkspace }) {
   return <section aria-labelledby="venue-wines-heading" className="@container rounded-card border border-edge bg-surface p-md">
     <h3 id="venue-wines-heading" className="font-serif text-subheading">Wines in this venue</h3>
     {!view ? <p role="status" className="mt-sm text-control text-risk-ink">Wine view unavailable: records do not agree. Refresh the stock read.</p>
-      : <VenueWineList view={view} query={query} order={order} setQuery={setQuery} setPlaceId={setPlaceId} setOrder={setOrder} clear={clear} />}
+      : <VenueWineList data={data} view={view} query={query} order={order} setQuery={setQuery} setPlaceId={setPlaceId} setOrder={setOrder} clear={clear} />}
   </section>;
 }
 
-function VenueWineList({ view, query, order, setQuery, setPlaceId, setOrder, clear }: {
-  view: View; query: string; order: VenueWineOrder; clear: () => void;
+function VenueWineList({ data, view, query, order, setQuery, setPlaceId, setOrder, clear }: {
+  data: StockWorkspace; view: View; query: string; order: VenueWineOrder; clear: () => void;
   setQuery: (value: string) => void; setPlaceId: (value: string) => void; setOrder: (value: VenueWineOrder) => void;
 }) {
   const totals = venueWineTotals(view.shown);
   const placeText = new Map(view.places.map((place) => [place.id, place.text]));
   const empty = view.all.length === 0;
+  const prefix = useId();
+  // One wine detail at a time. A wine that a filter hides closes its detail instead of reopening later.
+  const [selected, setSelected] = useState<string | null>(null);
+  const selectedShown = selected !== null && view.shown.some((wine) => wine.packageId === selected);
+  if (selected !== null && !selectedShown) setSelected(null);
+  const toggleId = (packageId: string) => `${prefix}-toggle-${packageId}`;
+  const close = (packageId: string) => { setSelected(null); document.getElementById(toggleId(packageId))?.focus(); };
   return <>
     {empty ? null : <>
       <p aria-label="Totals for the wines shown" className="mt-xs text-control text-grey">{totals.wines} {totals.wines === 1 ? "wine" : "wines"} · Sealed packages {known(totals.sealedPackages)} · Open bottles {totals.openBottles} with {totals.remainingOpenMl} ml remaining</p>
@@ -89,6 +97,13 @@ function VenueWineList({ view, query, order, setQuery, setPlaceId, setOrder, cle
             <div><dt className={LABEL}>Open bottles</dt><dd><span className="font-mono">{wine.openBottles}</span> · {wine.remainingOpenMl} ml remaining</dd></div>
             <div className="col-span-2 min-w-0 @4xl:col-span-1"><dt className={LABEL}>Places</dt><dd className="break-words text-mark">{wine.places.map((place) => placeText.get(place.custodyLocationId) ?? place.label).join(", ")}</dd></div>
           </dl>
+          <PressButton id={toggleId(wine.packageId)} className="mt-sm @4xl:col-span-2 @4xl:justify-self-start" aria-expanded={selected === wine.packageId}
+            aria-controls={selected === wine.packageId ? `${prefix}-detail-${wine.packageId}` : undefined}
+            onClick={() => setSelected((current) => current === wine.packageId ? null : wine.packageId)}>
+            {selected === wine.packageId ? "Hide details" : "Inspect details"}<span className="sr-only"> for {wine.identity.producerName} {wine.identity.wineName} {vintageText(wine.identity)} {wine.identity.volumeMl} ml</span>
+          </PressButton>
+          {selected === wine.packageId ? <VenueWineDetail data={data} rows={view.rows} packageId={wine.packageId} placeId={view.activePlace}
+            panelId={`${prefix}-detail-${wine.packageId}`} placeText={placeText} onClose={() => close(wine.packageId)} /> : null}
         </li>)}
       </ul>
     </> : null}
