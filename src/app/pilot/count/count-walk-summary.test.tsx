@@ -159,9 +159,39 @@ describe("count walk", () => {
     expect(posts()).toHaveLength(0);
   });
 
-  it("renders an empty-safe summary without a ready claim", async () => {
-    const container = await render(<CountEndSummary lines={[]} />);
-    expect(container.textContent).toContain("0 of 0 reviewed");
-    expect(container.querySelector("details")).toBeNull();
+  it("renders an empty-safe summary without a ready claim and adapts wording to pending, recorded, and colliding rows", async () => {
+    const empty = await render(<CountEndSummary lines={[]} />);
+    expect(empty.textContent).toContain("0 of 0 reviewed");
+    expect(empty.querySelector("details")).toBeNull();
+
+    const colliding = [
+      { key: "bottle:a", id: "a", kind: "bottle" as const, locationId: "", location: "Shelf 2", wine: "Albarino", value: "300", expected: 400, max: 750, valid: true, reviewed: true, difference: -100 },
+      { key: "bottle:b", id: "b", kind: "bottle" as const, locationId: "", location: "Shelf 2", wine: "Albarino", value: "350", expected: 400, max: 750, valid: true, reviewed: true, difference: -50 },
+    ];
+    const tails = new Map([["bottle:a", "…00000001"], ["bottle:b", "…00000002"]]);
+
+    const pending = await render(<CountEndSummary lines={colliding} tails={tails} status="pending" />);
+    expect(pending.textContent).toContain("awaiting confirmation");
+    expect(pending.textContent).not.toContain("record when ready");
+    expect(pending.textContent).not.toContain("does not change stock");
+    expect(pending.textContent).toContain("Albarino · Shelf 2 · ID …00000001");
+    expect(pending.textContent).toContain("Albarino · Shelf 2 · ID …00000002");
+
+    const recorded = await render(<CountEndSummary lines={colliding} tails={tails} status="recorded" />);
+    expect(recorded.textContent).toContain("Count recorded with a matching receipt.");
+    expect(recorded.textContent).not.toContain("record when ready");
+    expect(recorded.textContent).not.toContain("before recording");
+  });
+
+  it("clears a stale hidden-line notice when filters or focused observation change", async () => {
+    const container = await mount();
+    await choose(selects(container)[0], "Shelf 10");
+    await click(button(container, "Next unreviewed"));
+    expect(container.textContent).toContain("Albarino at Shelf 2");
+    await choose(selects(container)[0], "");
+    expect(container.textContent).not.toContain("next unreviewed line");
+    await act(async () => { input(container, WALK[2]).focus(); });
+    await choose(selects(container)[0], "Shelf 10");
+    expect(container.textContent).not.toContain("next unreviewed line");
   });
 });
