@@ -2,7 +2,8 @@
 import { useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
-import type { ProposalView } from "@/domains/agents";
+import { proposalFailureMessage, type ProposalView } from "@/domains/agents";
+import { formatReceiptCost, receiptCostSchema } from "@/domains/pilot/receiving/cost";
 import styles from "../service/pilot-flow.module.css";
 import { loadCost, postDecision, type ActionOutcome, type VenueSelection } from "./today-api";
 
@@ -16,28 +17,35 @@ export function statusText(proposal: ProposalView): string {
 }
 
 export function formatProposalWine(summary: ProposalView["summary"]): string {
+  const names = [summary.producerName, summary.wineName]
+    .filter((part): part is string => typeof part === "string" && part.length > 0);
+  if (names.length === 0) return "Unknown wine";
   const vintage = summary.vintageKind === "year" && summary.vintageYear !== null
     ? String(summary.vintageYear)
     : summary.vintageKind === "non_vintage" ? "NV" : "Vintage unknown";
   const format = summary.volumeMl !== null
     ? `${summary.volumeMl} ml${summary.packageKind ? ` ${summary.packageKind}` : ""}`
     : "Format unknown";
-  const parts = [summary.producerName, summary.wineName, vintage, format]
-    .filter((part): part is string => typeof part === "string" && part.length > 0);
-  return parts.length > 0 ? parts.join(" · ") : "Unknown wine";
+  return [...names, vintage, format].join(" · ");
+}
+
+export function formatStockEffect(proposal: ProposalView): string {
+  const count = proposal.summary.packageCount;
+  if (proposal.undoState === "undone") {
+    return count !== null ? `Reversed (+${count} receipt undone). ` : "Receipt reversed. ";
+  }
+  if (proposal.status === "pending") {
+    return count !== null ? `Adds +${count} to venue stock when confirmed. ` : "";
+  }
+  if (proposal.status === "executed") {
+    return count !== null ? `Added +${count} to venue stock. ` : "";
+  }
+  return "No stock changed. ";
 }
 
 export function formatCost(cost: unknown): string | null {
-  if (!cost || typeof cost !== "object") return null;
-  const { costMinor, currency } = cost as { costMinor?: unknown; currency?: unknown };
-  if (typeof costMinor !== "string" || typeof currency !== "string") return null;
-  try {
-    const format = new Intl.NumberFormat(undefined, { style: "currency", currency });
-    const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
-    return `${format.format(Number(costMinor) / 10 ** digits)} per package`;
-  } catch {
-    return null;
-  }
+  const parsed = receiptCostSchema.safeParse(cost);
+  return parsed.success ? formatReceiptCost(parsed.data) : null;
 }
 
 type Props = { proposal: ProposalView; scope: VenueSelection; onChange: (proposal: ProposalView) => void };
@@ -45,6 +53,7 @@ type Props = { proposal: ProposalView; scope: VenueSelection; onChange: (proposa
 /** One proposal and the decisions a person can take on it. */
 export function ProposalCard({ proposal, scope, onChange }: Props) {
   const [busy, setBusy] = useState(false);
+  const [loadingCost, setLoadingCost] = useState(false);
   const [notice, setNotice] = useState("");
   const [reason, setReason] = useState("");
   const [cost, setCost] = useState<string | null>(null);
@@ -52,8 +61,10 @@ export function ProposalCard({ proposal, scope, onChange }: Props) {
   const undoKey = useRef<string | null>(null);
   const { summary } = proposal;
   const pending = proposal.status === "pending";
-  const undoable = proposal.undoEligible;
-  const undoBlocked = proposal.status === "executed" && proposal.undoState === "not_undone" && !proposal.undoEligible;
+  const undoable = proposal.canUndo;
+  const executedActive = proposal.status === "executed" && proposal.undoState === "not_undone";
+  const undoStockBlocked = executedActive && !proposal.undoEligible;
+  const undoPermissionBlocked = executedActive && proposal.undoEligible && !proposal.canUndo;
   const quantityLabel = summary.packageCount === null
     ? "Receive unknown quantity"
     : `Receive ${summary.packageCount} ${summary.packageCount === "1" ? "package" : "packages"}`;
@@ -72,8 +83,13 @@ export function ProposalCard({ proposal, scope, onChange }: Props) {
   }
 
   async function showCost() {
-    const answer = await loadCost(scope, proposal.id);
-    setCost(answer ? formatCost(answer.cost) ?? "No cost on this proposal." : "Cost is not available to you.");
+    setLoadingCost(true);
+    try {
+      const answer = await loadCost(scope, proposal.id);
+      setCost(answer ? formatCost(answer.cost) ?? "No cost on this proposal." : "Cost is not available to you.");
+    } finally {
+      setLoadingCost(false);
+    }
   }
 
   return (
@@ -82,15 +98,18 @@ export function ProposalCard({ proposal, scope, onChange }: Props) {
       <h2 className="font-serif text-xl">{quantityLabel}</h2>
       <p className="font-medium text-ink">{formatProposalWine(summary)}</p>
       <p>
-        {summary.packageCount !== null ? `Adds +${summary.packageCount} to venue stock. ` : ""}
+        {formatStockEffect(proposal)}
         Reference {summary.sourceRef ?? "not given"}. Proposed by the {proposal.agentRole} {proposal.proposer === "agent" ? "agent" : "person"}.
       </p>
-      {proposal.failureCode ? <p role="status">Stock refused it: {proposal.failureCode}.</p> : null}
+      {proposal.failureCode ? <p role="status">{proposalFailureMessage(proposal.failureCode)}</p> : null}
       {summary.hasCost && proposal.createdByMe ? (
-        <p>{cost ?? <PressButton onClick={showCost}>Show cost</PressButton>}</p>
+        <p>{cost ?? <PressButton busy={loadingCost} onClick={showCost}>Show cost</PressButton>}</p>
       ) : null}
-      {undoBlocked ? (
-        <p role="status" className="text-ink-soft">Undo is unavailable because these bottles have moved or already been reversed.</p>
+      {undoStockBlocked ? (
+        <p role="status" className="text-ink-soft">Undo is unavailable because these bottles have moved, been opened, or already been reversed.</p>
+      ) : null}
+      {undoPermissionBlocked ? (
+        <p role="status" className="text-ink-soft">Undo requires correction permission on this venue.</p>
       ) : null}
       {pending || undoable ? (
         <label className="mt-sm flex flex-col gap-xs">

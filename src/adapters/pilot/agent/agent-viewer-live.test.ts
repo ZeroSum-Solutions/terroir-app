@@ -42,16 +42,20 @@ function ownerQuery(sql: string): string[] {
   return runOwnerQuery(runtime.dbUrl, runtime.dbOwnerRole, sql);
 }
 
-function mutableRowCounts(): { ops: number; facts: number; drafts: number } {
-  const businesses = `${sqlLiteral(fixture.ids.businesses.a)}, ${sqlLiteral(fixture.ids.businesses.b)}`;
-  const [ops, facts, drafts] = ownerQuery(`
+function mutableRowCounts(target: PilotFreshFixture = fixture): { ops: number; facts: number; drafts: number; proposals: number; proposalEvents: number } {
+  const businesses = `${sqlLiteral(target.ids.businesses.a)}, ${sqlLiteral(target.ids.businesses.b)}`;
+  const [ops, facts, drafts, proposals, proposalEvents] = ownerQuery(`
     select count(*) from public.stock_operations where owner_tenant_id in (${businesses})
     union all
     select count(*) from public.pilot_wine_fact_assertions where owner_tenant_id in (${businesses})
     union all
     select count(*) from public.pilot_receiving_cost_drafts where owner_tenant_id in (${businesses})
+    union all
+    select count(*) from public.agent_proposals where owner_tenant_id in (${businesses})
+    union all
+    select count(*) from public.agent_proposal_events where owner_tenant_id in (${businesses})
   `).map(Number);
-  return { ops: ops ?? 0, facts: facts ?? 0, drafts: drafts ?? 0 };
+  return { ops: ops ?? 0, facts: facts ?? 0, drafts: drafts ?? 0, proposals: proposals ?? 0, proposalEvents: proposalEvents ?? 0 };
 }
 
 /** Arguments shaped well enough to get past each function's input checks. */
@@ -224,6 +228,82 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     }
     const escalate = await agent.from("scope_grants").update({ can_receive: true }).eq("venue_id", fixture.ids.venues.a1).select();
     expect(escalate.error?.code).toBe("42501");
-    expect(mutableRowCounts()).toEqual({ ops: 0, facts: 0, drafts: 0 });
+    expect(mutableRowCounts()).toEqual({ ops: 0, facts: 0, drafts: 0, proposals: 0, proposalEvents: 0 });
   });
+
+  test("the agent cannot confirm, reject, undo, or read cost on real seeded proposals", async () => {
+    const seeded = await createPilotFreshFixture();
+    try {
+      const seededAgent = (await seeded.createJwtClient("agent")).client;
+      const seededOwner = (await seeded.createJwtClient("a1Cost")).client;
+      const business = seeded.ids.businesses.a;
+      const venue = seeded.ids.venues.a1;
+
+      const pendingId = randomUUID();
+      const pendingRes = await seededOwner.rpc("pilot_agent_propose", {
+        p_business_id: business, p_venue_id: venue, p_id: pendingId, p_kind: "receive.commit",
+        p_payload: {
+          approvalId: seeded.ids.catalog.approvalId, packageId: seeded.ids.catalog.packageId,
+          packageCount: "1", sourceRef: "seeded pending", operationKey: randomUUID(),
+        },
+        p_proposer: "agent", p_agent_role: "receiving_agent",
+      });
+      expect(pendingRes.error).toBeNull();
+      const pendingDigest = (pendingRes.data as { digest: string }).digest;
+
+      const executedId = randomUUID();
+      const executedPropose = await seededOwner.rpc("pilot_agent_propose", {
+        p_business_id: business, p_venue_id: venue, p_id: executedId, p_kind: "receive.commit",
+        p_payload: {
+          approvalId: seeded.ids.catalog.approvalId, packageId: seeded.ids.catalog.packageId,
+          packageCount: "1", sourceRef: "seeded executed", operationKey: randomUUID(),
+        },
+        p_proposer: "agent", p_agent_role: "receiving_agent",
+      });
+      expect(executedPropose.error).toBeNull();
+      const executedDigest = (executedPropose.data as { digest: string }).digest;
+      const executedConfirm = await seededOwner.rpc("pilot_agent_confirm", {
+        p_business_id: business, p_venue_id: venue, p_id: executedId, p_digest: executedDigest,
+      });
+      expect(executedConfirm.error).toBeNull();
+
+      const before = mutableRowCounts(seeded);
+      const beforeStatuses = ownerQuery(`
+        select id || ':' || status || ':' || undo_state from public.agent_proposals
+        where id in (${sqlLiteral(pendingId)}, ${sqlLiteral(executedId)}) order by id`);
+
+      const confirm = await seededAgent.rpc("pilot_agent_confirm", {
+        p_business_id: business, p_venue_id: venue, p_id: pendingId, p_digest: pendingDigest,
+      });
+      expect(confirm.error?.code).toBe("42501");
+      expect(confirm.error?.message).toMatch(/_DENIED$/);
+
+      const reject = await seededAgent.rpc("pilot_agent_reject", {
+        p_business_id: business, p_venue_id: venue, p_id: pendingId, p_digest: pendingDigest, p_reason: "agent denial",
+      });
+      expect(reject.error?.code).toBe("42501");
+      expect(reject.error?.message).toMatch(/_DENIED$/);
+
+      const undo = await seededAgent.rpc("pilot_agent_undo", {
+        p_business_id: business, p_venue_id: venue, p_id: executedId, p_digest: executedDigest,
+        p_undo_key: randomUUID(), p_reason: "agent denial",
+      });
+      expect(undo.error?.code).toBe("42501");
+      expect(undo.error?.message).toMatch(/_DENIED$/);
+
+      const readCost = await seededAgent.rpc("pilot_agent_read_proposal_cost", {
+        p_business_id: business, p_venue_id: venue, p_id: pendingId,
+      });
+      expect(readCost.error?.code).toBe("42501");
+      expect(readCost.error?.message).toMatch(/_DENIED$/);
+
+      expect(mutableRowCounts(seeded)).toEqual(before);
+      const afterStatuses = ownerQuery(`
+        select id || ':' || status || ':' || undo_state from public.agent_proposals
+        where id in (${sqlLiteral(pendingId)}, ${sqlLiteral(executedId)}) order by id`);
+      expect(afterStatuses).toEqual(beforeStatuses);
+    } finally {
+      expect((await seeded.cleanup()).kind).toBe("retained");
+    }
+  }, 30_000);
 });

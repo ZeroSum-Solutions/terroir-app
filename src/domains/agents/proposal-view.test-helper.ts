@@ -12,15 +12,16 @@ export const DIGEST = "a".repeat(64);
 export function proposalView(overrides: Partial<ProposalView> = {}): ProposalView {
   const status = overrides.status ?? "pending";
   const undoState = overrides.undoState ?? "not_undone";
+  const undoEligible = overrides.undoEligible ?? (status === "executed" && undoState === "not_undone");
   return {
     version: 1, id: PROPOSAL, kind: "receive.commit", scopeKind: "venue", businessId: BUSINESS, venueId: VENUE,
     proposer: "agent", agentRole: "receiving", operationKey: OPERATION, digest: DIGEST, status,
-    undoState, undoEligible: overrides.undoEligible ?? (status === "executed" && undoState === "not_undone"),
+    undoState, undoEligible, canUndo: overrides.canUndo ?? undoEligible,
     failureCode: null, result: null, undoResult: null, createdAt: "2026-12-01T10:00:00Z",
     decidedAt: null, createdByMe: true,
     summary: {
       approvalId: APPROVAL, packageId: PACKAGE, packageCount: "2", sourceRef: "DEL-1", hasCost: false,
-      producerName: "Foucault", wineName: "Clos Rougeard", vintageKind: "year", vintageYear: 2019,
+      producerName: "Sample Estate", wineName: "Sample Reserve", vintageKind: "year", vintageYear: 2019,
       packageKind: "bottle", volumeMl: 750, venueName: "Synthetic Venue A1",
     },
     events: [{ kind: "proposed", at: "2026-12-01T10:00:00Z" }],

@@ -44,7 +44,7 @@ const lintPaths = [
   "scripts/local/candidate-target.test.mjs", "scripts/ci/select-tests.mjs", "scripts/ci/select-tests.test.mjs",
   "vitest.global-setup.ts", "scripts/db", "scripts/local/verify-phase.mjs", "scripts/local/verify-phase.test.mjs",
   "scripts/local/dev-local.mjs", "scripts/local/dev-local.test.mjs", "scripts/ci-commit-check.test.mjs",
-  "e2e/pilot-scope.test.ts", "e2e/pilot-receiving.test.ts", "e2e/sign-in.ts",
+  "e2e/pilot-scope.test.ts", "e2e/pilot-receiving.test.ts", "e2e/pilot-proposal-receiving.test.ts", "e2e/sign-in.ts",
 ];
 type Step = { name?: string; uses?: string; run?: string; with?: Record<string, unknown> };
 type Workflow = {

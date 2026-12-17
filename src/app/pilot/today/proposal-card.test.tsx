@@ -3,7 +3,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BUSINESS, DIGEST, PROPOSAL, VENUE, executedResult, proposalView } from "@/domains/agents/proposal-view.test-helper";
-import { ProposalCard, formatCost, statusText } from "./proposal-card";
+import { MAX_COST_MINOR } from "@/domains/pilot/receiving/cost";
+import { ProposalCard, formatCost, formatProposalWine, statusText } from "./proposal-card";
 
 vi.mock("motion/react", () => {
   const element = (tag: string) => function MockMotion(props: Record<string, unknown>) {
@@ -47,19 +48,20 @@ describe("ProposalCard", () => {
     vi.stubGlobal("fetch", fetchMock);
     const onChange = await render();
     expect(container.textContent).toContain("Receive 2 packages");
-    expect(container.textContent).toContain("Foucault · Clos Rougeard · 2019 · 750 ml bottle");
+    expect(container.textContent).toContain("Sample Estate · Sample Reserve · 2019 · 750 ml bottle");
     expect(container.textContent).toContain("Synthetic Venue A1");
-    expect(container.textContent).toContain("Adds +2 to venue stock.");
+    expect(container.textContent).toContain("Adds +2 to venue stock when confirmed.");
     await act(async () => button("Confirm receipt")!.click());
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/pilot/agent/proposals/confirm?businessId=${BUSINESS}&venueId=${VENUE}`);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ proposalId: PROPOSAL, digest: DIGEST });
     expect(onChange).toHaveBeenCalledWith(executed);
   });
 
-  it("hides undo when undoEligible is false and never renders ? for unknown counts", async () => {
+  it("hides undo when stock is ineligible or actor lacks correction rights, and never renders ? for unknown counts", async () => {
     await render(proposalView({
       status: "executed",
       undoEligible: false,
+      canUndo: false,
       result: executedResult(),
       summary: {
         ...proposalView().summary,
@@ -70,6 +72,16 @@ describe("ProposalCard", () => {
     expect(container.textContent).not.toContain("?");
     expect(button("Undo receipt")).toBeUndefined();
     expect(container.textContent).toContain("Undo is unavailable");
+
+    await render(proposalView({
+      status: "executed",
+      undoEligible: true,
+      canUndo: false,
+      result: executedResult(),
+    }));
+    expect(button("Undo receipt")).toBeUndefined();
+    expect(container.textContent).toContain("Added +2 to venue stock.");
+    expect(container.textContent).toContain("Undo requires correction permission on this venue.");
   });
 
   it("asks for a reason before undo, and retries undo with the same key", async () => {
@@ -99,12 +111,22 @@ describe("ProposalCard", () => {
     expect(container.querySelector("[role=alert]")?.textContent).toBe("This proposal changed.");
     await render(proposalView({ status: "stale" }));
     expect(container.querySelectorAll("button")).toHaveLength(0);
+    expect(container.textContent).toContain("No stock changed.");
+    expect(container.textContent).not.toContain("Adds +");
+    await render(proposalView({ status: "failed", failureCode: "STOCK_APPROVAL_UNAVAILABLE" }));
+    expect(container.textContent).toContain("This product is no longer approved for this venue.");
+    expect(container.textContent).not.toContain("STOCK_APPROVAL_UNAVAILABLE");
+    await render(proposalView({ status: "executed", undoState: "undone", result: executedResult() }));
+    expect(container.textContent).toContain("Reversed (+2 receipt undone).");
   });
 
-  it("names statuses and formats cost per package", () => {
+  it("names statuses, preserves exact bigint cost precision, and handles unknown wine names", () => {
     expect(statusText(proposalView({ status: "executed", undoState: "undone" }))).toBe("Undone");
     expect(statusText(proposalView({ status: "failed" }))).toBe("Refused by stock");
-    expect(formatCost({ costMinor: "1250", currency: "EUR", basis: "per_package" })).toMatch(/12[.,]50.*per package/);
+    expect(formatCost({ costMinor: "1250", currency: "EUR", basis: "per_package" })).toBe("EUR 12.50 per package");
+    expect(formatCost({ costMinor: MAX_COST_MINOR.toString(), currency: "USD", basis: "per_package" })).toBe("USD 92233720368547758.07 per package");
+    expect(formatCost({ costMinor: "1250", currency: "USD", basis: "bad" })).toBeNull();
     expect(formatCost(null)).toBeNull();
+    expect(formatProposalWine({ ...proposalView().summary, producerName: null, wineName: null })).toBe("Unknown wine");
   });
 });

@@ -4,7 +4,7 @@
 -- One session cannot hold a second committed transaction, so true two-session concurrency is proved in
 -- e2e/pilot-proposal-receiving.test.ts (parallel confirms); this file proves the replay branch it lands on.
 begin;
-select plan(84);
+select plan(91);
 \ir fixtures/0154_physical_stock.sql
 set constraints all deferred;
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
@@ -57,6 +57,10 @@ select throws_ok($$select public.pilot_agent_propose('f1534000-0000-4000-8000-00
  '23505','STOCK_OPERATION_CONFLICT','proposal-only: the same proposal id with a different payload conflicts');
 select throws_ok($$select public.pilot_agent_propose('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(1),'receive.commit',pg_temp.payload(99,1,'2'),'agent','receiving_agent')$$,
  '23505','STOCK_OPERATION_CONFLICT','proposal-only: the same proposal id with a different operationKey conflicts');
+select throws_ok($$select public.pilot_agent_propose('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(1),'receive.commit',jsonb_set(pg_temp.payload(1,1,'2'),'{operationKey}','null'::jsonb),'agent','receiving_agent')$$,
+ '22023','STOCK_COMMAND_INVALID','proposal-only: retry with null operationKey is refused');
+select throws_ok($$select public.pilot_agent_propose('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(98),'receive.commit',jsonb_set(pg_temp.payload(98,1,'2'),'{operationKey}','null'::jsonb),'agent','receiving_agent')$$,
+ '22023','STOCK_COMMAND_INVALID','proposal-only: fresh propose with null operationKey is refused');
 select ok((select (value->'summary'->>'producerName') is not null and (value->'summary'->>'wineName') is not null and (value->'summary'->>'volumeMl') is not null and (value->'summary'->>'venueName') is not null from agent_results where key='p1'),
  'proposal-only: summary carries authoritative wine identity, volume and venue name');
 select pg_temp.as_actor(4);
@@ -178,8 +182,24 @@ select is((select amount_minor from public.stock_receipt_costs where receipt_id=
 select is(public.pilot_agent_propose('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(5),'receive.commit_prepared_cost',
  '{"draftId":"f1702000-0000-4000-8000-000000000001","revision":2}','agent','receiving_agent')->>'status','executed','propose replay: a retried prepared-cost propose returns its proposal after the draft was recorded');
 select is(public.pilot_read_receiving_cost_draft('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001','f1702000-0000-4000-8000-000000000001')->>'state','recorded','prepared cost: the draft is recorded');
+-- Prepared-cost proposal freezes authoritative wine identity and turns stale if the catalog wine metadata changes before confirm.
+select public.pilot_write_receiving_cost_draft('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001','f1702000-0000-4000-8000-000000000009',0,'save',pg_temp.cost_draft('f1702000-0000-4000-8000-000000000009',pg_temp.key(45)));
+select public.pilot_write_receiving_cost_draft('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001','f1702000-0000-4000-8000-000000000009',1,'prepare',pg_temp.cost_submission(pg_temp.key(45)));
+insert into agent_results values('p45',public.pilot_agent_propose('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(45),'receive.commit_prepared_cost',
+ '{"draftId":"f1702000-0000-4000-8000-000000000009","revision":2}','agent','receiving_agent'));
+reset role;
+update public.pilot_wines set name='Renamed Synthetic Wine' where id=(select r.wine_id from public.pilot_packages p join public.pilot_releases r on r.id=p.release_id where p.id='f1537300-0000-4000-8000-000000000003');
+set local role authenticated;
+select pg_temp.as_actor(1);
+select is((select e->'summary'->>'wineName' from jsonb_array_elements(public.pilot_agent_list_proposals('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001')) e where e->>'id'=pg_temp.pid(45)::text),
+ (select value->'summary'->>'wineName' from agent_results where key='p45'),'prepared cost: view returns the frozen wine name reviewed at propose time');
+select is(pg_temp.confirm(45)->>'status','stale','prepared cost: catalog metadata change turns confirm stale with no ledger write');
+select is(pg_temp.ops(45),0::bigint,'prepared cost: stale catalog identity writes zero ledger operations');
 
 -- Undo invariants.
+select pg_temp.as_actor(4);
+select ok((select (e->>'undoEligible')::boolean and not (e->>'canUndo')::boolean from jsonb_array_elements(public.pilot_agent_list_proposals('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001')) e where e->>'id'=pg_temp.pid(1)::text),
+ 'undo: actor without can_correct sees undoEligible true and canUndo false');
 select pg_temp.as_actor(2);
 select throws_ok($$select pg_temp.undo(1,20)$$,'42501','STOCK_PERMISSION_DENIED','undo: an actor without can_correct cannot undo');
 select pg_temp.as_actor(1);
@@ -215,6 +235,18 @@ select public.pilot_commit_venue_place('f1534000-0000-4000-8000-000000000001','f
 select throws_ok($$select pg_temp.undo(10,28)$$,'22023','STOCK_REVERSAL_UNAVAILABLE','undo: refused when a bottle left the original account');
 select is(pg_temp.ops(28),0::bigint,'undo: the refused undo wrote no reversal');
 select is((select (e->>'undoEligible')::boolean from jsonb_array_elements(public.pilot_agent_list_proposals('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001')) e where e->>'id'=pg_temp.pid(10)::text),false,'undo: undoEligible becomes false once a bottle leaves the original account');
+-- Opening a materialized bottle from a receipt also makes undoEligible false (0155 sealed-bottle guard).
+insert into agent_results values('p46',pg_temp.propose(46,46,1));
+insert into agent_results values('c46',pg_temp.confirm(46));
+create temporary table agent_lot_open as select l.id from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+ join public.receipt_lines rl on rl.id=d.receipt_line_id where rl.receipt_id=((select value->'result'->>'receipt_id' from agent_results where key='c46'))::uuid;
+grant select on agent_lot_open to authenticated;
+select public.pilot_materialize_bottles('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.key(47),jsonb_build_object('version',1,'lotId',(select id from agent_lot_open)));
+reset role;
+update public.physical_bottles set status='open',remaining_ml=200 where id=(select b.id from public.physical_bottles b where b.lot_id=(select id from agent_lot_open) and not b.retired order by b.id limit 1);
+set local role authenticated;
+select pg_temp.as_actor(1);
+select is((select (e->>'undoEligible')::boolean from jsonb_array_elements(public.pilot_agent_list_proposals('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001')) e where e->>'id'=pg_temp.pid(46)::text),false,'undo: undoEligible becomes false when a bottle from the receipt is opened');
 
 -- Reject.
 insert into agent_results values('p11',pg_temp.propose(11,11,3));
