@@ -1,0 +1,119 @@
+# Agent CLI and MCP server (read-only, local)
+
+`pnpm agent` gives coding agents and people a small, read-only view of the local Terroir app.
+It runs as a command line tool and as a stdio MCP server. It talks only to the local app on
+`http://127.0.0.1:3140` (see `local-stack.md`), over the same pilot routes the browser uses.
+
+## What it can do
+
+| Command | Route | Returns |
+|---|---|---|
+| `workspaces_list` | `GET /api/pilot/workspaces` | Businesses and venues the viewer can see, with capability flags |
+| `stock_list` | `GET /api/pilot/stock` | Active stock for one venue: sealed lots by place (`sealedPackages`, `sealedTrackedBottles`, `untrackedSealedPackages`) and active tracked bottles (`sealed` or `open`, excluding `closed`) |
+| `catalog_list` | `GET /api/pilot/catalog` | Approved catalog wines, paged with `cursor` |
+
+`businessId` and `venueId` are given together or not at all. When the viewer can see more than
+one venue, the app answers `context_required` with the choices. `limit` is a positive base-10
+integer up to 200.
+
+It cannot receive, count, move, sell or change anything, and it never returns cost values.
+
+## Security model
+
+- The tool signs in as a **separate synthetic viewer**, not as a person's login. The viewer has
+  its own grant on one venue with catalog visibility only; every write capability is false, and
+  provisioning strips the legacy restaurant/owner membership that `handle_new_user()` creates on
+  Auth signup.
+- On every new session, the client calls `GET /api/pilot/workspaces` as a sanity check and
+  refuses to serve results if any of the five capabilities reported by that route (`receive`,
+  `correct`, `service`, `count`, `collection`) is true (catching an accidental operator login).
+  That check does not inspect other grant columns (`can_manage_places`, `can_place_sealed`,
+  `can_reconcile_pos`, `enter_cost`, `view_cost`) or mid-session grant changes; the database
+  grant and live denial suite remain the real enforcement boundary.
+- The app and database enforce the boundary, not the tool. `agent-viewer-live.test.ts` signs in
+  as the viewer and proves:
+  - all 14 pilot writer functions/procedures (plus alternate capability branches like `reverse`
+    and `move`) refuse it (`42501`, `*_DENIED`),
+  - direct table/column writes on pilot, stock, scope, receipts, and collection tables are refused,
+  - the viewer has 0 legacy `memberships` rows, cannot read seeded cost projections (`42501` /
+    empty, with `a1Cost` as positive control), cannot widen its own grant, and leaves the ledger
+    unchanged.
+- The client only calls the three GET routes above, only on the local origin, follows no
+  redirects, caps response bodies at 2 MB, deduplicates concurrent sign-ins, applies rotated
+  `Set-Cookie` headers on GETs, and keeps cookies in memory only. Always run through
+  `scripts/local/candidate-env.sh` so ambient proxy variables (`HTTP_PROXY`/`NODE_USE_ENV_PROXY`)
+  cannot intercept loopback traffic.
+- Not covered yet:
+  - Storage buckets and legacy tables with their own row-level security (e.g. `stock_adjustments`).
+  - `POST /api/pilot/discovery/advice` (authorizes on `can_view_catalog`; keep `TYPESAFE_API_KEY`
+    unset on local stacks or gate advice separately before non-local use).
+  - A revocable agent delegation credential that a person can issue and revoke (planned after
+    PR #10). Until then, use this only against the local stack with synthetic data.
+
+## Credentials file
+
+The tool opens one regular file once with `O_NOFOLLOW` (refusing symlinks), by default
+`~/.cache/terroir-rebuild/agent-viewer.json` (or `TERROIR_AGENT_CREDENTIALS` when run outside
+the wrapper). The file must belong to you, have exact mode `0600`, and be at most 16 KB:
+
+```json
+{
+  "kind": "terroir-agent-viewer",
+  "origin": "http://127.0.0.1:3140",
+  "email": "<viewer email from the fixture>",
+  "password": "<viewer password from the fixture>"
+}
+```
+
+The viewer comes from `createPilotFreshFixture()` (`src/test/fixtures/pilot-fresh.ts`, actor
+`agent`). To provision a local viewer on `terroir-rebuild-local`, verify it, and keep cleanup
+explicit:
+
+```bash
+node scripts/local/candidate-target.mjs config
+# Export FRESH_CANDIDATE_* from `supabase status -o json` (see src/test/fixtures/pilot-fresh.ts),
+# create the fixture, and write { kind: "terroir-agent-viewer", origin: "http://127.0.0.1:3140",
+# email: actors.agent.email, password: actors.agent.password } (mode 0600) to
+# ~/.cache/terroir-rebuild/agent-viewer.json, then verify with:
+bash scripts/local/candidate-env.sh pnpm -s agent workspaces_list
+```
+
+When finished with a local session, remove `~/.cache/terroir-rebuild/agent-viewer.json` and call
+`fixture.cleanup()` (or recreate the local stack via `docs/runbooks/local-stack.md`). Never commit
+this file and never put a real person's login in it.
+
+## Run
+
+```bash
+bash scripts/local/candidate-env.sh pnpm -s agent commands
+bash scripts/local/candidate-env.sh pnpm -s agent workspaces_list
+bash scripts/local/candidate-env.sh pnpm -s agent stock_list --businessId <id> --venueId <id> --limit 20
+bash scripts/local/candidate-env.sh pnpm -s agent catalog_list --businessId <id> --venueId <id>
+```
+
+The wrapper drops `TERROIR_AGENT_CREDENTIALS`, so it uses the default path.
+
+### As an MCP server
+
+```bash
+bash scripts/local/candidate-env.sh pnpm -s agent mcp
+```
+
+stdout carries only MCP protocol messages; diagnostics go to stderr. All three tools are marked
+read-only, idempotent and closed-world.
+
+## Tests
+
+Unit tests (through the wrapper):
+
+```bash
+bash scripts/local/candidate-env.sh pnpm exec vitest run src/adapters/pilot/agent/agent.test.ts src/test/fixtures/pilot-fresh-sql.test.ts src/test/fixtures/pilot-fresh-cleanup-sql.test.ts
+```
+
+The live denial suite (`src/adapters/pilot/agent/agent-viewer-live.test.ts`) needs the running
+local stack (`terroir-rebuild-local`), the `FRESH_CANDIDATE_*` variables from
+`supabase status -o json` (see `src/test/fixtures/pilot-fresh.ts`), and
+`RUN_PILOT_FRESH_LIVE_TESTS=1`. Because `candidate-env.sh` intentionally strips `FRESH_CANDIDATE_*`,
+verify the local target first (`node scripts/local/candidate-target.mjs config`) and run vitest with
+`--maxWorkers=1` next to the other fresh fixture suites. Without those variables the suite skips,
+and a skip is not a pass.

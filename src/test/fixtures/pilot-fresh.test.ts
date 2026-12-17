@@ -208,11 +208,13 @@ const FIXTURE_ID_LABELS = [
   "actor-b1",
   "actor-revoked",
   "actor-noGrant",
+  "actor-agent",
   "grant-a1",
   "grant-a1cost",
   "grant-a2",
   "grant-b1",
   "grant-revoked",
+  "grant-agent",
 ] as const;
 
 describe("fresh identity prefix and derivation", () => {

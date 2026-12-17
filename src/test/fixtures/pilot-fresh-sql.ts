@@ -36,6 +36,27 @@ function commandErrorDetail(error: unknown, dbUrl: string): string {
 }
 
 /**
+ * Builds a minimal libpq PG* environment from `dbUrl` so credentials never
+ * appear in argv and ambient PG* variables cannot override the candidate target.
+ */
+export function psqlConnectionEnv(dbUrl: string): NodeJS.ProcessEnv {
+  const url = new URL(dbUrl);
+  const env: Record<string, string | undefined> = {};
+  for (const key of ["PATH", "HOME", "TMPDIR", "LANG"] as const) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  if (url.hostname) env.PGHOST = url.hostname.replace(/^\[(.*)\]$/, "$1");
+  if (url.port) env.PGPORT = url.port;
+  const dbName = url.pathname.replace(/^\//, "");
+  if (dbName) env.PGDATABASE = decodeURIComponent(dbName);
+  if (url.username) env.PGUSER = decodeURIComponent(url.username);
+  if (url.password) env.PGPASSWORD = decodeURIComponent(url.password);
+  const sslMode = url.searchParams.get("sslmode");
+  if (sslMode) env.PGSSLMODE = sslMode;
+  return env as NodeJS.ProcessEnv;
+}
+
+/**
  * Runs `sqlBody` as the owner role behind FRESH_CANDIDATE_DB_URL, inside the
  * SAME psql session/transaction as an owner-role assertion — not a separate
  * invocation that could authenticate as a different session than the one
@@ -86,12 +107,51 @@ COMMIT;
   const file = join(dir, "provision.sql");
   try {
     writeFileSync(file, script, "utf8");
-    execFileSync("psql", [dbUrl, "-X", "-q", "-f", file], {
+    execFileSync("psql", ["-X", "-q", "-f", file], {
+      env: psqlConnectionEnv(dbUrl),
       stdio: ["ignore", "ignore", "pipe"],
     });
   } catch (error) {
     throw new Error(
       `Fresh pilot fixture owner-role provisioning failed: ${commandErrorDetail(error, dbUrl)}`,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Runs a single read-only SQL query as the verified owner role, keeping
+ * connection credentials out of argv and redacting any diagnostic output.
+ */
+export function runOwnerQuery(dbUrl: string, ownerRole: string, sqlQuery: string): string[] {
+  const script = `
+\\set ON_ERROR_STOP on
+BEGIN READ ONLY;
+DO $owner_guard$
+BEGIN
+  IF current_user <> ${sqlLiteral(ownerRole)} THEN
+    RAISE EXCEPTION 'OWNER_ROLE_MISMATCH: %', current_user;
+  END IF;
+END
+$owner_guard$;
+${sqlQuery.trim().replace(/;$/, "")};
+COMMIT;
+`.trim();
+
+  const dir = mkdtempSync(join(tmpdir(), "pilot-fresh-q-"));
+  const file = join(dir, "query.sql");
+  try {
+    writeFileSync(file, script, "utf8");
+    const output = execFileSync("psql", ["-X", "-q", "-At", "-f", file], {
+      env: psqlConnectionEnv(dbUrl),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return output.split("\n").filter(Boolean);
+  } catch (error) {
+    throw new Error(
+      `Fresh pilot fixture owner-role query failed: ${commandErrorDetail(error, dbUrl)}`,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -146,6 +206,7 @@ export function buildProvisioningSql(
     a2: freshId(runId, "grant-a2"),
     b1: freshId(runId, "grant-b1"),
     revoked: freshId(runId, "grant-revoked"),
+    agent: freshId(runId, "grant-agent"),
   };
   const actorRowIds = Object.fromEntries(
     names.map((name) => [name, freshId(runId, `actor-${name}`)]),
@@ -210,6 +271,10 @@ INSERT INTO public.scope_grants (
     // revoked keeps can_receive so that revocation, not a missing capability,
     // is what the revocation case proves.
     [sqlLiteral(grants.revoked), actorRow("revoked"), sqlLiteral(businesses.a), "'business'", "'venue'", sqlLiteral(venues.a1), "'owner'", "true", "true", "true", "false", "true", actorRow("a1Cost")],
+    // agent: the read-only agent viewer the CLI and MCP sign in as. A separate
+    // actor on A1 with catalog visibility only: no cost and no write capability,
+    // so a leaked agent session cannot commit stock through PostgREST either.
+    [sqlLiteral(grants.agent), actorRow("agent"), sqlLiteral(businesses.a), "'business'", "'venue'", sqlLiteral(venues.a1), "'staff'", "true", "false", "false", "false", "false", actorRow("a1Cost")],
   ])};
 
 -- One approved product for business A / venue A1: the Foucault Clos Rougeard
@@ -235,6 +300,26 @@ INSERT INTO public.pilot_catalog_approvals (id, package_id, business_id, venue_i
 -- Readable only through a grant carrying view_cost, i.e. a1Cost and not a1.
 INSERT INTO public.pilot_approval_costs (approval_id, cost_minor, currency, recorded_by) VALUES
   (${sqlLiteral(catalog.approvalId)}, 4250, 'EUR', ${sqlLiteral(actors.a1Cost.id)});
+
+-- Strip the legacy restaurant and owner membership handle_new_user() creates on
+-- Auth signup so the synthetic agent viewer holds zero legacy authority and
+-- leaves no orphan legacy restaurant behind.
+DELETE FROM public.restaurants
+WHERE id IN (
+  SELECT restaurant_id FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)}
+);
+DELETE FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)};
+
+DO $agent_no_legacy$
+DECLARE
+  legacy_count bigint;
+BEGIN
+  SELECT count(*) INTO legacy_count FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)};
+  IF legacy_count <> 0 THEN
+    RAISE EXCEPTION 'AGENT_LEGACY_MEMBERSHIP_REMAINS: % row(s)', legacy_count;
+  END IF;
+END
+$agent_no_legacy$;
 `.trim();
 
   return { ids: { groupId, businesses, venues, actorRowIds, catalog }, sql };
