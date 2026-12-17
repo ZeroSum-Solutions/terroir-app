@@ -1,0 +1,128 @@
+"use client";
+import { useRef, useState } from "react";
+
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { proposalFailureMessage, type ProposalView } from "@/domains/agents";
+import { formatReceiptCost, receiptCostSchema } from "@/domains/pilot/receiving/cost";
+import styles from "../service/pilot-flow.module.css";
+import { loadCost, postDecision, type ActionOutcome, type VenueSelection } from "./today-api";
+
+const STATUS_TEXT: Record<ProposalView["status"], string> = {
+  pending: "Waiting for you", executed: "Received", rejected: "Rejected",
+  failed: "Refused by stock", stale: "Out of date: the product or draft changed",
+};
+
+export function statusText(proposal: ProposalView): string {
+  return proposal.undoState === "undone" ? "Undone" : STATUS_TEXT[proposal.status];
+}
+
+export function formatProposalWine(summary: ProposalView["summary"]): string {
+  const names = [summary.producerName, summary.wineName]
+    .filter((part): part is string => typeof part === "string" && part.length > 0);
+  if (names.length === 0) return "Unknown wine";
+  const vintage = summary.vintageKind === "year" && summary.vintageYear !== null
+    ? String(summary.vintageYear)
+    : summary.vintageKind === "non_vintage" ? "NV" : "Vintage unknown";
+  const format = summary.volumeMl !== null
+    ? `${summary.volumeMl} ml${summary.packageKind ? ` ${summary.packageKind}` : ""}`
+    : "Format unknown";
+  return [...names, vintage, format].join(" · ");
+}
+
+export function formatStockEffect(proposal: ProposalView): string {
+  const count = proposal.summary.packageCount;
+  if (proposal.undoState === "undone") {
+    return count !== null ? `Reversed (+${count} receipt undone). ` : "Receipt reversed. ";
+  }
+  if (proposal.status === "pending") {
+    return count !== null ? `Adds +${count} to venue stock when confirmed. ` : "";
+  }
+  if (proposal.status === "executed") {
+    return count !== null ? `Added +${count} to venue stock. ` : "";
+  }
+  return "No stock changed. ";
+}
+
+export function formatCost(cost: unknown): string | null {
+  const parsed = receiptCostSchema.safeParse(cost);
+  return parsed.success ? formatReceiptCost(parsed.data) : null;
+}
+
+type Props = { proposal: ProposalView; scope: VenueSelection; onChange: (proposal: ProposalView) => void };
+
+/** One proposal and the decisions a person can take on it. */
+export function ProposalCard({ proposal, scope, onChange }: Props) {
+  const [busy, setBusy] = useState(false);
+  const [loadingCost, setLoadingCost] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [reason, setReason] = useState("");
+  const [cost, setCost] = useState<string | null>(null);
+  // Retained across retries: a repeated undo with this key replays, never doubles.
+  const undoKey = useRef<string | null>(null);
+  const { summary } = proposal;
+  const pending = proposal.status === "pending";
+  const undoable = proposal.canUndo;
+  const executedActive = proposal.status === "executed" && proposal.undoState === "not_undone";
+  const undoStockBlocked = executedActive && !proposal.undoEligible;
+  const undoPermissionBlocked = executedActive && proposal.undoEligible && !proposal.canUndo;
+  const quantityLabel = summary.packageCount === null
+    ? "Receive unknown quantity"
+    : `Receive ${summary.packageCount} ${summary.packageCount === "1" ? "package" : "packages"}`;
+
+  async function act(action: "confirm" | "reject" | "undo") {
+    if (action !== "confirm" && reason.trim() === "") { setNotice("Add a short reason first."); return; }
+    if (action === "undo") undoKey.current ??= crypto.randomUUID();
+    const body: Record<string, string> = { proposalId: proposal.id, digest: proposal.digest };
+    if (action !== "confirm") body.reason = reason.trim();
+    if (action === "undo" && undoKey.current) body.undoKey = undoKey.current;
+    setBusy(true); setNotice("");
+    const outcome: ActionOutcome = await postDecision(action, scope, body);
+    setBusy(false);
+    if (outcome.kind === "done") { setReason(""); onChange(outcome.proposal); return; }
+    setNotice(outcome.kind === "refused" ? outcome.message : "Not saved. Retry: the same request is sent again.");
+  }
+
+  async function showCost() {
+    setLoadingCost(true);
+    try {
+      const answer = await loadCost(scope, proposal.id);
+      setCost(answer ? formatCost(answer.cost) ?? "No cost on this proposal." : "Cost is not available to you.");
+    } finally {
+      setLoadingCost(false);
+    }
+  }
+
+  return (
+    <article className={styles.card} data-proposal-id={proposal.id} aria-label={`Proposal ${summary.sourceRef ?? proposal.id}`}>
+      <p className={styles.location}>{statusText(proposal)}{summary.venueName ? ` · ${summary.venueName}` : ""}</p>
+      <h2 className="font-serif text-xl">{quantityLabel}</h2>
+      <p className="font-medium text-ink">{formatProposalWine(summary)}</p>
+      <p>
+        {formatStockEffect(proposal)}
+        Reference {summary.sourceRef ?? "not given"}. Proposed by the {proposal.agentRole} {proposal.proposer === "agent" ? "agent" : "person"}.
+      </p>
+      {proposal.failureCode ? <p role="status">{proposalFailureMessage(proposal.failureCode)}</p> : null}
+      {summary.hasCost && proposal.createdByMe ? (
+        <p>{cost ?? <PressButton busy={loadingCost} onClick={showCost}>Show cost</PressButton>}</p>
+      ) : null}
+      {undoStockBlocked ? (
+        <p role="status" className="text-ink-soft">Undo is unavailable because these bottles have moved, been opened, or already been reversed.</p>
+      ) : null}
+      {undoPermissionBlocked ? (
+        <p role="status" className="text-ink-soft">Undo requires correction permission on this venue.</p>
+      ) : null}
+      {pending || undoable ? (
+        <label className="mt-sm flex flex-col gap-xs">
+          <span>{pending ? "Reason, if you reject" : "Reason, if you undo"}</span>
+          <input className="min-h-11 rounded-md border border-edge bg-surface px-sm" value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} />
+        </label>
+      ) : null}
+      <div className="mt-sm flex flex-wrap gap-sm">
+        {pending ? <PressButton tone="primary" busy={busy} onClick={() => act("confirm")}>Confirm receipt</PressButton> : null}
+        {pending ? <PressButton busy={busy} onClick={() => act("reject")}>Reject</PressButton> : null}
+        {undoable ? <PressButton tone="danger" busy={busy} onClick={() => act("undo")}>Undo receipt</PressButton> : null}
+      </div>
+      {notice ? <p role="alert">{notice}</p> : null}
+    </article>
+  );
+}

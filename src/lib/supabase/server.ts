@@ -13,7 +13,7 @@ import { requireSupabasePublicConfig } from "@/lib/supabase/config";
  */
 type SessionCookie = { name: string; value: string; options: CookieOptions };
 
-async function createCookieClient(deferWrites: boolean) {
+async function createCookieClient(deferWrites: boolean, transport?: typeof fetch) {
   const cookieStore = await cookies();
   const config = requireSupabasePublicConfig();
 
@@ -26,6 +26,7 @@ async function createCookieClient(deferWrites: boolean) {
     config.publishableKey,
     {
       ...(config.cookieName ? { cookieOptions: { name: config.cookieName } } : {}),
+      ...(transport ? { global: { fetch: transport } } : {}),
       cookies: {
         getAll() {
           const current = new Map(cookieStore.getAll().map((item) => [item.name, item]));
@@ -56,6 +57,15 @@ async function createCookieClient(deferWrites: boolean) {
 
 export async function createClient() {
   return (await createCookieClient(false)).client;
+}
+
+/**
+ * The caller's own session over a narrowed transport. Used for clients that
+ * must reach fewer endpoints than the person they act for (see
+ * src/adapters/agents/proposal-only-client.ts).
+ */
+export async function createClientWithTransport(transport: typeof fetch) {
+  return (await createCookieClient(false, transport)).client;
 }
 
 /** Sign-in cookies reach the response only after remote identity verification. */

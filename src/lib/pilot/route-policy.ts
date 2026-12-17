@@ -7,6 +7,7 @@ export type PilotRouteKind =
 const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
+  "/pilot/today",
 ]);
 
 const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
@@ -24,6 +25,12 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/receiving/correction", new Set(["POST"])],
   ["/api/pilot/receiving/history", new Set(["GET"])],
   ["/api/pilot/receiving/export", new Set(["GET"])],
+  // Agent proposals (0170): list and propose, then person-only decisions.
+  ["/api/pilot/agent/proposals", new Set(["GET", "POST"])],
+  ["/api/pilot/agent/proposals/confirm", new Set(["POST"])],
+  ["/api/pilot/agent/proposals/reject", new Set(["POST"])],
+  ["/api/pilot/agent/proposals/undo", new Set(["POST"])],
+  ["/api/pilot/agent/proposals/cost", new Set(["GET"])],
   ["/api/pilot/workspaces", new Set(["GET"])],
   ["/api/pilot/stock", new Set(["GET"])],
   ["/api/pilot/stock/export", new Set(["GET"])],
