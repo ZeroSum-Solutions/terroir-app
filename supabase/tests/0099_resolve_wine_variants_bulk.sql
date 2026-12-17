@@ -10,10 +10,9 @@ select plan(11);
 
 -- Fixtures: a real restaurant + membership, created as postgres (table
 -- owner bypasses RLS) since `authenticated` has no insert policy on
--- restaurants/memberships outside the signup trigger. Reuses an existing
--- seeded auth user rather than inserting into auth.users directly, since
--- a raw insert there would also fire handle_new_user (0001) and needs
--- columns only GoTrue normally populates.
+-- restaurants/memberships outside the signup trigger. Prefers an existing
+-- seeded auth user, and falls back to inserting one synthetic user inside
+-- this rolled-back transaction on an empty bootstrapped database.
 --
 -- The lookup PREFERS the dev-stack user but does not require it.
 -- scripts/local/seed-local.mjs creates DEV_BYPASS_EMAIL, which only
@@ -29,6 +28,11 @@ select plan(11);
 -- specific trap this ordering avoids. Any authenticated user works here;
 -- the test needs a user id to hang a membership on, not a named person.
 create temporary table _t9099_fixture (restaurant_id uuid, user_id uuid) on commit drop;
+-- On a cleanly bootstrapped empty database, auth.users has zero rows; seed one
+-- synthetic user inside this rolled-back transaction so the test is self-contained.
+insert into auth.users (id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+values ('f0990000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'rwvb-test@test.invalid', '{}', '{"restaurant_name":"P2 RWVB Seed"}', now(), now())
+on conflict (id) do nothing;
 with new_restaurant as (
   insert into public.restaurants (name) values ('P2 RWVB Test') returning id
 )

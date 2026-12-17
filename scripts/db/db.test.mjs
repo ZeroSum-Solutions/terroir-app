@@ -11,6 +11,7 @@ import { acquireStackLock, lockDirFor } from "./lock.mjs";
 import { applyAll, applyArgs, forwardMigrations, historyInsert } from "./migrations.mjs";
 import { parseArgs, preState } from "./bootstrap.mjs";
 import { compareHistory, expectedHistory, isEmptyState, isMissingObject, parseState, redact } from "./stack.mjs";
+import { auditSqlSuiteInventory, parseArgs as parseSuiteArgs } from "./sql-suites.mjs";
 import { generatorArgs, parseArgs as parseTypesArgs, writeAtomically, finishTypes, PGMETA_IMAGE_ID } from "./types.mjs";
 
 function tempHome() {
@@ -393,4 +394,18 @@ test("a missing Docker object is recognised in both daemon wordings, and nothing
   assert.ok(isMissingObject("Error response from daemon: No such container: supabase_db_x"));
   assert.ok(!isMissingObject("failed to connect to the docker API at unix:///var/run/docker.sock"));
   assert.ok(!isMissingObject("Error response from daemon: permission denied, image not found in registry"));
+});
+
+test("sql-suites classifies every file under supabase/tests and rejects unknown modes", () => {
+  assert.equal(parseSuiteArgs(["forward"]), "forward");
+  assert.equal(parseSuiteArgs(["rollback"]), "rollback");
+  assert.equal(parseSuiteArgs(["concurrency"]), "concurrency");
+  assert.equal(parseSuiteArgs(["inventory"]), "inventory");
+  assert.throws(() => parseSuiteArgs([]), /usage/);
+  assert.throws(() => parseSuiteArgs(["--all"]), /usage/);
+  assert.throws(() => parseSuiteArgs(["forward", "rollback"]), /usage/);
+  const audit = auditSqlSuiteInventory();
+  assert.deepEqual(audit.missing, []);
+  assert.deepEqual(audit.unclassified, []);
+  assert.ok(audit.totalFiles >= 50);
 });
