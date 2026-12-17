@@ -10,7 +10,7 @@ const nextConfig: NextConfig = {
   // Preserve Flight headers for document-only /login denial in the proxy.
   // Root chose this global normalization change; full route regression is required.
   skipProxyUrlNormalize: true,
-  serverExternalPackages: ["puppeteer", "@anthropic-ai/sdk"],
+  serverExternalPackages: ["puppeteer", "@anthropic-ai/sdk", "exceljs"],
   turbopack: {
     root: path.resolve(__dirname),
   },
