@@ -26,7 +26,8 @@ const runLive = process.env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
  * not read-only. A new one fails the pin below until it gets a denial case here.
  */
 const PILOT_WRITERS = [
-  "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_collection", "pilot_commit_count",
+  "pilot_agent_confirm", "pilot_agent_propose", "pilot_agent_read_proposal_cost", "pilot_agent_reject",
+  "pilot_agent_undo", "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_collection", "pilot_commit_count",
   "pilot_commit_physical_service", "pilot_commit_pos", "pilot_commit_pos_import", "pilot_commit_pos_mapping",
   "pilot_commit_prepared_receiving_cost", "pilot_commit_receipt", "pilot_commit_venue_place",
   "pilot_materialize_bottles", "pilot_read_receiving_cost_draft", "pilot_write_receiving_cost_draft",
@@ -59,6 +60,23 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
   const venue = fixture.ids.venues.a1;
   const physical = { p_tenant_id: business, p_venue_id: venue, p_operation_key: randomUUID(), p_command: {} };
   switch (name) {
+    case "pilot_agent_propose":
+      return {
+        p_business_id: business, p_venue_id: venue, p_id: randomUUID(), p_kind: "receive.commit",
+        p_payload: {
+          approvalId: fixture.ids.catalog.approvalId, packageId: fixture.ids.catalog.packageId,
+          packageCount: "1", sourceRef: "agent denial", operationKey: randomUUID(),
+        },
+        p_proposer: "agent", p_agent_role: "receiving",
+      };
+    case "pilot_agent_confirm":
+      return { p_business_id: business, p_venue_id: venue, p_id: randomUUID(), p_digest: "0".repeat(64) };
+    case "pilot_agent_reject":
+      return { p_business_id: business, p_venue_id: venue, p_id: randomUUID(), p_digest: "0".repeat(64), p_reason: "agent denial" };
+    case "pilot_agent_undo":
+      return { p_business_id: business, p_venue_id: venue, p_id: randomUUID(), p_digest: "0".repeat(64), p_undo_key: randomUUID(), p_reason: "agent denial" };
+    case "pilot_agent_read_proposal_cost":
+      return { p_business_id: business, p_venue_id: venue, p_id: randomUUID() };
     case "pilot_commit_receipt":
       return { p_business_id: business, p_venue_id: venue, p_operation_key: randomUUID(), p_command: {
         version: 1, kind: "receive", approval_id: fixture.ids.catalog.approvalId,
@@ -107,6 +125,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
       where n.nspname = 'public' and c.relkind in ('r', 'p', 'v')
         and (c.relname like 'pilot\\_%' or c.relname like 'stock\\_%' or c.relname like 'physical\\_%'
           or c.relname like 'receipt\\_%' or c.relname like 'custody\\_%' or c.relname like 'collection\\_%'
+          or c.relname like 'agent\\_%'
           or c.relname in ('actors', 'tenants', 'businesses', 'venues', 'scope_grants', 'operating_groups', 'receipts', 'personal_contexts'))
         and c.relname <> 'stock_adjustments'
         and (has_table_privilege('authenticated', c.oid, 'INSERT') or has_table_privilege('authenticated', c.oid, 'UPDATE')
@@ -199,7 +218,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
   });
 
   test("direct inserts and a self-granted capability are refused", async () => {
-    for (const table of ["stock_operations", "scope_grants", "pilot_catalog_approvals", "venues", "receipts"]) {
+    for (const table of ["stock_operations", "scope_grants", "pilot_catalog_approvals", "venues", "receipts", "agent_proposals", "agent_proposal_events"]) {
       const insert = await agent.from(table).insert({});
       expect(insert.error?.code, table).toBe("42501");
     }

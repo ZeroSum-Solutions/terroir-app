@@ -15,6 +15,18 @@ export function statusText(proposal: ProposalView): string {
   return proposal.undoState === "undone" ? "Undone" : STATUS_TEXT[proposal.status];
 }
 
+export function formatProposalWine(summary: ProposalView["summary"]): string {
+  const vintage = summary.vintageKind === "year" && summary.vintageYear !== null
+    ? String(summary.vintageYear)
+    : summary.vintageKind === "non_vintage" ? "NV" : "Vintage unknown";
+  const format = summary.volumeMl !== null
+    ? `${summary.volumeMl} ml${summary.packageKind ? ` ${summary.packageKind}` : ""}`
+    : "Format unknown";
+  const parts = [summary.producerName, summary.wineName, vintage, format]
+    .filter((part): part is string => typeof part === "string" && part.length > 0);
+  return parts.length > 0 ? parts.join(" · ") : "Unknown wine";
+}
+
 export function formatCost(cost: unknown): string | null {
   if (!cost || typeof cost !== "object") return null;
   const { costMinor, currency } = cost as { costMinor?: unknown; currency?: unknown };
@@ -40,7 +52,11 @@ export function ProposalCard({ proposal, scope, onChange }: Props) {
   const undoKey = useRef<string | null>(null);
   const { summary } = proposal;
   const pending = proposal.status === "pending";
-  const undoable = proposal.status === "executed" && proposal.undoState === "not_undone";
+  const undoable = proposal.undoEligible;
+  const undoBlocked = proposal.status === "executed" && proposal.undoState === "not_undone" && !proposal.undoEligible;
+  const quantityLabel = summary.packageCount === null
+    ? "Receive unknown quantity"
+    : `Receive ${summary.packageCount} ${summary.packageCount === "1" ? "package" : "packages"}`;
 
   async function act(action: "confirm" | "reject" | "undo") {
     if (action !== "confirm" && reason.trim() === "") { setNotice("Add a short reason first."); return; }
@@ -62,12 +78,19 @@ export function ProposalCard({ proposal, scope, onChange }: Props) {
 
   return (
     <article className={styles.card} data-proposal-id={proposal.id} aria-label={`Proposal ${summary.sourceRef ?? proposal.id}`}>
-      <p className={styles.location}>{statusText(proposal)}</p>
-      <h2 className="font-serif text-xl">Receive {summary.packageCount ?? "?"} {summary.packageCount === "1" ? "package" : "packages"}</h2>
-      <p>Reference {summary.sourceRef ?? "not given"}. Proposed by the {proposal.agentRole} {proposal.proposer === "agent" ? "agent" : "person"}.</p>
+      <p className={styles.location}>{statusText(proposal)}{summary.venueName ? ` · ${summary.venueName}` : ""}</p>
+      <h2 className="font-serif text-xl">{quantityLabel}</h2>
+      <p className="font-medium text-ink">{formatProposalWine(summary)}</p>
+      <p>
+        {summary.packageCount !== null ? `Adds +${summary.packageCount} to venue stock. ` : ""}
+        Reference {summary.sourceRef ?? "not given"}. Proposed by the {proposal.agentRole} {proposal.proposer === "agent" ? "agent" : "person"}.
+      </p>
       {proposal.failureCode ? <p role="status">Stock refused it: {proposal.failureCode}.</p> : null}
       {summary.hasCost && proposal.createdByMe ? (
         <p>{cost ?? <PressButton onClick={showCost}>Show cost</PressButton>}</p>
+      ) : null}
+      {undoBlocked ? (
+        <p role="status" className="text-ink-soft">Undo is unavailable because these bottles have moved or already been reversed.</p>
       ) : null}
       {pending || undoable ? (
         <label className="mt-sm flex flex-col gap-xs">

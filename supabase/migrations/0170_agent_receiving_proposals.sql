@@ -92,9 +92,16 @@ revoke all on public.agent_proposals,public.agent_proposal_events from public,an
 -- Basis: what a person reviewed. Confirm recomputes it; any difference is 'stale' and writes no ledger row.
 create function agent_internal.receive_basis(t uuid,v uuid,approval uuid,package uuid) returns jsonb
 language sql stable security definer set search_path='' as $$
- select coalesce((select jsonb_build_object('approvalId',a.id,'packageId',p.id,'volumeMl',p.volume_ml,'releaseId',p.release_id,
+ select coalesce((select jsonb_build_object(
+  'approvalId',a.id,'packageId',p.id,'packageKind',p.package_kind,'volumeMl',p.volume_ml,'releaseId',p.release_id,
+  'vintageKind',r.vintage_kind,'vintageYear',r.vintage_year,'wineName',w.name,'producerName',pr.name,'venueName',vn.name,
   'effectiveFrom',a.effective_from,'effectiveTo',a.effective_to,'withdrawn',a.withdrawn_at is not null)
-  from public.pilot_catalog_approvals a join public.pilot_packages p on p.id=a.package_id
+  from public.pilot_catalog_approvals a
+  join public.pilot_packages p on p.id=a.package_id
+  join public.pilot_releases r on r.id=p.release_id
+  join public.pilot_wines w on w.id=r.wine_id
+  join public.pilot_producers pr on pr.id=w.producer_id
+  join public.venues vn on vn.id=a.venue_id and vn.business_id=a.business_id
   where a.id=approval and a.package_id=package and a.business_id=t and a.venue_id=v),'{"available":false}'::jsonb) $$;
 create function agent_internal.draft_basis(d public.pilot_receiving_cost_drafts) returns jsonb
 language sql immutable set search_path='' as $$
@@ -103,20 +110,42 @@ create function agent_internal.digest(p public.agent_proposals) returns text
 language sql immutable set search_path='' as $$
  select encode(pg_catalog.sha256(convert_to(jsonb_build_array(1,p.id,p.kind,p.scope_kind,p.owner_tenant_id,p.venue_id,
   p.created_by_actor_id,p.created_by_auth_user_id,p.operation_key,p.binding,p.basis,p.cost_draft_id,p.cost_draft_revision)::text,'UTF8')),'hex') $$;
+create function agent_internal.undo_eligible(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select p.status='executed' and p.undo_state='not_undone' and (p.result->>'receipt_id') is not null
+  and not exists(select 1 from public.stock_movements m join public.stock_movements r on r.reverses_movement_id=m.id and r.owner_tenant_id=m.owner_tenant_id
+   where m.receipt_id=(p.result->>'receipt_id')::uuid and m.kind='receive' and m.owner_tenant_id=p.owner_tenant_id)
+  and not exists(select 1 from public.stock_movements m join public.stock_postings ps on ps.movement_id=m.id and ps.owner_tenant_id=m.owner_tenant_id
+   left join public.stock_balances bl on bl.account_id=ps.account_id and bl.lot_id=ps.lot_id and bl.owner_tenant_id=ps.owner_tenant_id
+   where m.receipt_id=(p.result->>'receipt_id')::uuid and m.kind='receive' and m.owner_tenant_id=p.owner_tenant_id
+    and ps.quantity_delta>0 and coalesce(bl.quantity,0)<ps.quantity_delta) $$;
 -- The non-cost view. binding.cost and the prepared submission's cost never leave through here.
 create function agent_internal.view(p public.agent_proposals) returns jsonb
 language sql stable security definer set search_path='' as $$
+ with id_info as (
+  select case when p.kind='receive.commit' then p.basis
+   else agent_internal.receive_basis(p.owner_tenant_id,p.venue_id,(p.binding->'submission'->>'approvalId')::uuid,(p.binding->'submission'->>'packageId')::uuid) end as b
+ )
  select jsonb_build_object('version',1,'id',p.id,'kind',p.kind,'scopeKind',p.scope_kind,'businessId',p.owner_tenant_id,'venueId',p.venue_id,
   'proposer',p.proposer,'agentRole',p.agent_role,'operationKey',p.operation_key,'digest',p.digest,'status',p.status,
-  'undoState',p.undo_state,'failureCode',p.failure_code,'result',p.result,'undoResult',p.undo_result,'createdAt',p.created_at,
+  'undoState',p.undo_state,'undoEligible',agent_internal.undo_eligible(p),'failureCode',p.failure_code,'result',p.result,'undoResult',p.undo_result,'createdAt',p.created_at,
   'decidedAt',p.decided_at,'createdByMe',p.created_by_actor_id=scope_internal.current_actor_id(),
-  'summary',case when p.kind='receive.commit' then jsonb_build_object('approvalId',p.binding->>'approval_id','packageId',p.binding->>'package_id',
-   'packageCount',p.binding->>'package_count','sourceRef',p.binding->>'source_ref','hasCost',false)
-  else jsonb_build_object('approvalId',p.binding->'submission'->>'approvalId','packageId',p.binding->'submission'->>'packageId',
-   'packageCount',p.binding->'submission'->>'packageCount','sourceRef',p.binding->'submission'->>'sourceRef',
-   'hasCost',p.binding->'submission'->'cost' is distinct from 'null'::jsonb) end,
+  'summary',jsonb_build_object(
+   'approvalId',case when p.kind='receive.commit' then p.binding->>'approval_id' else p.binding->'submission'->>'approvalId' end,
+   'packageId',case when p.kind='receive.commit' then p.binding->>'package_id' else p.binding->'submission'->>'packageId' end,
+   'packageCount',case when p.kind='receive.commit' then p.binding->>'package_count' else p.binding->'submission'->>'packageCount' end,
+   'sourceRef',case when p.kind='receive.commit' then p.binding->>'source_ref' else p.binding->'submission'->>'sourceRef' end,
+   'hasCost',case when p.kind='receive.commit' then false else p.binding->'submission'->'cost' is distinct from 'null'::jsonb end,
+   'producerName',id_info.b->>'producerName',
+   'wineName',id_info.b->>'wineName',
+   'vintageKind',id_info.b->>'vintageKind',
+   'vintageYear',(id_info.b->>'vintageYear')::integer,
+   'packageKind',id_info.b->>'packageKind',
+   'volumeMl',(id_info.b->>'volumeMl')::integer,
+   'venueName',id_info.b->>'venueName'),
   'events',coalesce((select jsonb_agg(jsonb_build_object('kind',e.event_kind,'at',e.occurred_at) order by e.occurred_at,e.id)
-   from public.agent_proposal_events e where e.proposal_id=p.id and e.owner_tenant_id=p.owner_tenant_id),'[]'::jsonb)) $$;
+   from public.agent_proposal_events e where e.proposal_id=p.id and e.owner_tenant_id=p.owner_tenant_id),'[]'::jsonb))
+ from id_info $$;
 create function agent_internal.event(p public.agent_proposals,k text,a uuid,detail jsonb default '{}'::jsonb) returns void
 language sql volatile security definer set search_path='' as $$
  insert into public.agent_proposal_events(proposal_id,owner_tenant_id,event_kind,actor_id,auth_user_id,detail,occurred_at)
@@ -159,7 +188,7 @@ returns jsonb language plpgsql stable security definer set search_path='' as $$
 begin
  if prior.owner_tenant_id<>p.owner_tenant_id or prior.venue_id is distinct from p.venue_id or prior.created_by_actor_id<>p.created_by_actor_id
  or prior.created_by_auth_user_id is distinct from p.created_by_auth_user_id or prior.kind<>p.kind or prior.proposer<>p.proposer
- or prior.agent_role<>p.agent_role or (p.kind='receive.commit' and prior.binding<>p.binding)
+ or prior.agent_role<>p.agent_role or (p.kind='receive.commit' and (prior.operation_key<>p.operation_key or prior.binding<>p.binding))
  or (p.kind<>'receive.commit' and (prior.cost_draft_id is distinct from p_draft or prior.cost_draft_revision is distinct from p_revision)) then
   raise exception using errcode='23505',message='STOCK_OPERATION_CONFLICT';end if;
  return agent_internal.view(prior);

@@ -4,7 +4,7 @@
 -- One session cannot hold a second committed transaction, so true two-session concurrency is proved in
 -- e2e/pilot-proposal-receiving.test.ts (parallel confirms); this file proves the replay branch it lands on.
 begin;
-select plan(81);
+select plan(84);
 \ir fixtures/0154_physical_stock.sql
 set constraints all deferred;
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
@@ -55,6 +55,10 @@ select is((select value->'events'->0->>'kind' from agent_results where key='p1')
 select is(pg_temp.propose(1,1),(select value from agent_results where key='p1'),'proposal-only: an identical propose replays the same view');
 select throws_ok($$select public.pilot_agent_propose('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(1),'receive.commit',pg_temp.payload(1,1,'3'),'agent','receiving_agent')$$,
  '23505','STOCK_OPERATION_CONFLICT','proposal-only: the same proposal id with a different payload conflicts');
+select throws_ok($$select public.pilot_agent_propose('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(1),'receive.commit',pg_temp.payload(99,1,'2'),'agent','receiving_agent')$$,
+ '23505','STOCK_OPERATION_CONFLICT','proposal-only: the same proposal id with a different operationKey conflicts');
+select ok((select (value->'summary'->>'producerName') is not null and (value->'summary'->>'wineName') is not null and (value->'summary'->>'volumeMl') is not null and (value->'summary'->>'venueName') is not null from agent_results where key='p1'),
+ 'proposal-only: summary carries authoritative wine identity, volume and venue name');
 select pg_temp.as_actor(4);
 select throws_ok($$select pg_temp.propose(9,9)$$,'42501','STOCK_PERMISSION_DENIED','proposal-only: a catalog-only actor cannot propose a receive');
 
@@ -210,6 +214,7 @@ select public.pilot_commit_venue_place('f1534000-0000-4000-8000-000000000001','f
  'reason','Synthetic move','confirmsSameBottlePresent',true) from agent_bottle b));
 select throws_ok($$select pg_temp.undo(10,28)$$,'22023','STOCK_REVERSAL_UNAVAILABLE','undo: refused when a bottle left the original account');
 select is(pg_temp.ops(28),0::bigint,'undo: the refused undo wrote no reversal');
+select is((select (e->>'undoEligible')::boolean from jsonb_array_elements(public.pilot_agent_list_proposals('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001')) e where e->>'id'=pg_temp.pid(10)::text),false,'undo: undoEligible becomes false once a bottle leaves the original account');
 
 -- Reject.
 insert into agent_results values('p11',pg_temp.propose(11,11,3));

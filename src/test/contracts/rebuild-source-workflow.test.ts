@@ -28,8 +28,8 @@ const allowedActions = [
 const eventArg = "--event=${{ github.event_name }}";
 const pilotVitestPaths = [
   "src/app/pilot", "src/app/login", "src/app/api/pilot", "src/domains/personas", "src/domains/pilot",
-  "src/domains/custody", "src/adapters/pilot", "src/lib/pilot", "src/lib/auth", "src/components/terroir-ui",
-  "src/test/next-ten",
+  "src/domains/custody", "src/domains/agents", "src/adapters/pilot", "src/adapters/agents", "src/lib/pilot",
+  "src/lib/auth", "src/components/terroir-ui", "src/test/next-ten",
 ];
 const requiredContracts = [
   "src/test/contracts/rebuild-source-workflow.test.ts", "src/test/contracts/live-db-skip-banner.test.ts",
@@ -37,9 +37,9 @@ const requiredContracts = [
   "src/test/contracts/playwright-safety.test.ts",
 ];
 const lintPaths = [
-  "src/app/login", "src/app/api/pilot", "src/adapters/pilot", "src/lib/pilot", "src/lib/auth",
+  "src/app/login", "src/app/api/pilot", "src/adapters/pilot", "src/adapters/agents", "src/lib/pilot", "src/lib/auth",
   "src/components/terroir-ui", "src/test/next-ten", "src/test/contracts", "src/app/pilot",
-  "src/domains/personas", "src/domains/pilot", "src/domains/custody",
+  "src/domains/personas", "src/domains/pilot", "src/domains/custody", "src/domains/agents",
   "scripts/release/rebuild-preflight.mjs", "scripts/release/rebuild-preflight.test.mjs",
   "scripts/local/candidate-target.test.mjs", "scripts/ci/select-tests.mjs", "scripts/ci/select-tests.test.mjs",
   "vitest.global-setup.ts", "scripts/db", "scripts/local/verify-phase.mjs", "scripts/local/verify-phase.test.mjs",

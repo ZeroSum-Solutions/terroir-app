@@ -41,16 +41,35 @@ async function render(proposal = proposalView(), onChange = vi.fn()) {
 }
 
 describe("ProposalCard", () => {
-  it("confirms with the digest the person reviewed", async () => {
+  it("confirms with the digest the person reviewed and shows authoritative wine identity and venue", async () => {
     const executed = proposalView({ status: "executed", result: executedResult() });
     const fetchMock = vi.fn().mockResolvedValue(answer(200, { scope, proposal: executed }));
     vi.stubGlobal("fetch", fetchMock);
     const onChange = await render();
     expect(container.textContent).toContain("Receive 2 packages");
+    expect(container.textContent).toContain("Foucault · Clos Rougeard · 2019 · 750 ml bottle");
+    expect(container.textContent).toContain("Synthetic Venue A1");
+    expect(container.textContent).toContain("Adds +2 to venue stock.");
     await act(async () => button("Confirm receipt")!.click());
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/pilot/agent/proposals/confirm?businessId=${BUSINESS}&venueId=${VENUE}`);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ proposalId: PROPOSAL, digest: DIGEST });
     expect(onChange).toHaveBeenCalledWith(executed);
+  });
+
+  it("hides undo when undoEligible is false and never renders ? for unknown counts", async () => {
+    await render(proposalView({
+      status: "executed",
+      undoEligible: false,
+      result: executedResult(),
+      summary: {
+        ...proposalView().summary,
+        packageCount: null,
+      },
+    }));
+    expect(container.textContent).toContain("Receive unknown quantity");
+    expect(container.textContent).not.toContain("?");
+    expect(button("Undo receipt")).toBeUndefined();
+    expect(container.textContent).toContain("Undo is unavailable");
   });
 
   it("asks for a reason before undo, and retries undo with the same key", async () => {
