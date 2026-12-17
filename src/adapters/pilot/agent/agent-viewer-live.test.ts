@@ -152,7 +152,12 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     const agentCostTable = await agent.from("pilot_approval_costs")
       .select("approval_id,cost_minor")
       .eq("approval_id", fixture.ids.catalog.approvalId);
-    expect(agentCostTable.data ?? []).toEqual([]);
+    if (agentCostTable.error) {
+      expect(agentCostTable.error.code).toBe("42501");
+      expect(agentCostTable.data).toBeNull();
+    } else {
+      expect(agentCostTable.data).toEqual([]);
+    }
   });
 
   test.each(PILOT_WRITERS)("%s refuses the agent with a permission error", async (name) => {

@@ -24,9 +24,12 @@ It cannot receive, count, move, sell or change anything, and it never returns co
   its own grant on one venue with catalog visibility only; every write capability is false, and
   provisioning strips the legacy restaurant/owner membership that `handle_new_user()` creates on
   Auth signup.
-- On every new session, the client calls `GET /api/pilot/workspaces` and refuses to serve results
-  if the signed-in account holds any write capability (catching an accidentally configured
-  operator login).
+- On every new session, the client calls `GET /api/pilot/workspaces` as a sanity check and
+  refuses to serve results if any of the five capabilities reported by that route (`receive`,
+  `correct`, `service`, `count`, `collection`) is true (catching an accidental operator login).
+  That check does not inspect other grant columns (`can_manage_places`, `can_place_sealed`,
+  `can_reconcile_pos`, `enter_cost`, `view_cost`) or mid-session grant changes; the database
+  grant and live denial suite remain the real enforcement boundary.
 - The app and database enforce the boundary, not the tool. `agent-viewer-live.test.ts` signs in
   as the viewer and proves:
   - all 14 pilot writer functions/procedures (plus alternate capability branches like `reverse`
@@ -63,9 +66,20 @@ the wrapper). The file must belong to you, have exact mode `0600`, and be at mos
 ```
 
 The viewer comes from `createPilotFreshFixture()` (`src/test/fixtures/pilot-fresh.ts`, actor
-`agent`). Call `fixture.cleanup()` when finished with a local session (or recreate the local
-stack via `docs/runbooks/local-stack.md`). Never commit this file and never put a real person's
-login in it.
+`agent`). To provision a local viewer on `terroir-rebuild-local`, verify it, and keep cleanup
+explicit:
+
+```bash
+node scripts/local/candidate-target.mjs config
+# Export FRESH_CANDIDATE_* from `supabase status -o json` (see src/test/fixtures/pilot-fresh.ts),
+# then create the fixture and write actors.agent to ~/.cache/terroir-rebuild/agent-viewer.json
+# with mode 0600, and verify with:
+bash scripts/local/candidate-env.sh pnpm -s agent workspaces_list
+```
+
+When finished with a local session, remove `~/.cache/terroir-rebuild/agent-viewer.json` and call
+`fixture.cleanup()` (or recreate the local stack via `docs/runbooks/local-stack.md`). Never commit
+this file and never put a real person's login in it.
 
 ## Run
 

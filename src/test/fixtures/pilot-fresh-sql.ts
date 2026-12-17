@@ -36,6 +36,27 @@ function commandErrorDetail(error: unknown, dbUrl: string): string {
 }
 
 /**
+ * Builds a minimal libpq PG* environment from `dbUrl` so credentials never
+ * appear in argv and ambient PG* variables cannot override the candidate target.
+ */
+export function psqlConnectionEnv(dbUrl: string): NodeJS.ProcessEnv {
+  const url = new URL(dbUrl);
+  const env: Record<string, string | undefined> = {};
+  for (const key of ["PATH", "HOME", "TMPDIR", "LANG"] as const) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  if (url.hostname) env.PGHOST = url.hostname.replace(/^\[(.*)\]$/, "$1");
+  if (url.port) env.PGPORT = url.port;
+  const dbName = url.pathname.replace(/^\//, "");
+  if (dbName) env.PGDATABASE = decodeURIComponent(dbName);
+  if (url.username) env.PGUSER = decodeURIComponent(url.username);
+  if (url.password) env.PGPASSWORD = decodeURIComponent(url.password);
+  const sslMode = url.searchParams.get("sslmode");
+  if (sslMode) env.PGSSLMODE = sslMode;
+  return env as NodeJS.ProcessEnv;
+}
+
+/**
  * Runs `sqlBody` as the owner role behind FRESH_CANDIDATE_DB_URL, inside the
  * SAME psql session/transaction as an owner-role assertion — not a separate
  * invocation that could authenticate as a different session than the one
@@ -64,19 +85,6 @@ function commandErrorDetail(error: unknown, dbUrl: string): string {
  * diagnostic aid, not a guarantee — and truncated to a safe length) instead
  * of a generic message.
  */
-/** Builds libpq PG* environment variables so credentials never appear in argv. */
-export function psqlConnectionEnv(dbUrl: string): NodeJS.ProcessEnv {
-  const url = new URL(dbUrl);
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  if (url.hostname) env.PGHOST = url.hostname;
-  if (url.port) env.PGPORT = url.port;
-  const dbName = url.pathname.replace(/^\//, "");
-  if (dbName) env.PGDATABASE = decodeURIComponent(dbName);
-  if (url.username) env.PGUSER = decodeURIComponent(url.username);
-  if (url.password) env.PGPASSWORD = decodeURIComponent(url.password);
-  return env;
-}
-
 export function runOwnerSql(dbUrl: string, ownerRole: string, sqlBody: string): void {
   const script = `
 \\set ON_ERROR_STOP on

@@ -95,7 +95,7 @@ export function wineLabel(identity: z.infer<typeof identitySchema>): string {
 
 function scopeParams(input: { businessId?: string; venueId?: string }): [string, string][] {
   return input.businessId && input.venueId
-    ? [["businessId", input.businessId], ["venueId", input.venueId]] : [];
+    ? [["businessId", input.businessId.toLowerCase()], ["venueId", input.venueId.toLowerCase()]] : [];
 }
 
 function boundErrorMessage(raw: string): string {
@@ -106,11 +106,17 @@ function boundErrorMessage(raw: string): string {
 
 /** Shared handling of the statuses every pilot GET can answer with. */
 export function interpret<T>(status: number, body: unknown, schema: z.ZodType<T>,
-  project: (value: T) => Record<string, unknown>): AgentResult {
+  project: (value: T) => Record<string, unknown> | AgentResult): AgentResult {
   if (status === 200) {
     const parsed = schema.safeParse(body);
-    return parsed.success ? { kind: "ok", data: project(parsed.data) }
-      : { kind: "error", status: 502, message: "The app answered in an unexpected shape." };
+    if (!parsed.success) {
+      return { kind: "error", status: 502, message: "The app answered in an unexpected shape." };
+    }
+    const projected = project(parsed.data);
+    if ("kind" in projected && (projected.kind === "ok" || projected.kind === "error" || projected.kind === "context_required")) {
+      return projected as AgentResult;
+    }
+    return { kind: "ok", data: projected as Record<string, unknown> };
   }
   if (status === 409) {
     const context = contextRequiredSchema.safeParse(body);
@@ -132,53 +138,66 @@ function defineCommand<S extends z.ZodType>(command: {
   return command;
 }
 
-function projectStock(value: z.infer<typeof stockSchema>, rows: number): Record<string, unknown> {
-  // Match inventory-export.ts semantics: exclude retired closed bottles and count
-  // sealed physical bottles per (lotId, custodyLocationId) so split-location lots
-  // never double-count or misreport sealed remainders.
+function projectStock(value: z.infer<typeof stockSchema>, rows: number): AgentResult {
+  // Match inventory-export.ts semantics: exclude retired closed bottles, verify
+  // every active bottle matches a lot at the same place, and reject concurrent
+  // sealed count conflicts instead of clamping negative remainders to zero.
+  const lotsBySlot = new Set(value.lots.map((lot) => `${lot.lotId}:${lot.custodyLocationId}`));
   const activeBottles = value.bottles.filter((row) => row.bottle.status !== "closed");
   const sealedBySlot = new Map<string, number>();
   let sealedBottleCount = 0;
   let openBottleCount = 0;
   for (const row of activeBottles) {
+    const slot = `${row.bottle.lotId}:${row.custodyLocationId}`;
+    if (!lotsBySlot.has(slot)) {
+      return { kind: "error", status: 409, message: "Stock changed during read. Request stock_list again." };
+    }
     if (row.bottle.status === "sealed") {
       sealedBottleCount += 1;
-      const slot = `${row.bottle.lotId}:${row.custodyLocationId}`;
       sealedBySlot.set(slot, (sealedBySlot.get(slot) ?? 0) + 1);
     } else {
       openBottleCount += 1;
     }
   }
+  const projectedLots = [];
+  for (const lot of value.lots) {
+    const sealedTrackedBottles = sealedBySlot.get(`${lot.lotId}:${lot.custodyLocationId}`) ?? 0;
+    const untrackedSealedPackages = lot.packageCount - sealedTrackedBottles;
+    if (untrackedSealedPackages < 0) {
+      return { kind: "error", status: 409, message: "Stock changed during read. Request stock_list again." };
+    }
+    projectedLots.push({
+      lotId: lot.lotId,
+      locationId: lot.custodyLocationId,
+      wine: wineLabel(lot.identity),
+      place: lot.locationLabel,
+      sealedPackages: lot.packageCount,
+      sealedTrackedBottles,
+      untrackedSealedPackages,
+    });
+  }
   return {
-    businessName: value.context.businessName,
-    venueName: value.context.venueName,
-    lotCount: value.lots.length,
-    bottleCount: activeBottles.length,
-    sealedBottleCount,
-    openBottleCount,
-    lots: value.lots.slice(0, rows).map((lot) => {
-      const sealedTrackedBottles = sealedBySlot.get(`${lot.lotId}:${lot.custodyLocationId}`) ?? 0;
-      return {
-        lotId: lot.lotId,
-        locationId: lot.custodyLocationId,
-        wine: wineLabel(lot.identity),
-        place: lot.locationLabel,
-        sealedPackages: lot.packageCount,
-        sealedTrackedBottles,
-        untrackedSealedPackages: Math.max(0, lot.packageCount - sealedTrackedBottles),
-      };
-    }),
-    bottles: activeBottles.slice(0, rows).map((row) => ({
-      bottleId: row.bottle.bottleId,
-      lotId: row.bottle.lotId,
-      locationId: row.custodyLocationId,
-      wine: wineLabel(row.identity),
-      place: row.locationLabel,
-      status: row.bottle.status,
-      remainingMl: row.bottle.remainingMl,
-      capacityMl: row.bottle.capturedCapacityMl,
-    })),
-    truncated: value.lots.length > rows || activeBottles.length > rows,
+    kind: "ok",
+    data: {
+      businessName: value.context.businessName,
+      venueName: value.context.venueName,
+      lotCount: value.lots.length,
+      bottleCount: activeBottles.length,
+      sealedBottleCount,
+      openBottleCount,
+      lots: projectedLots.slice(0, rows),
+      bottles: activeBottles.slice(0, rows).map((row) => ({
+        bottleId: row.bottle.bottleId,
+        lotId: row.bottle.lotId,
+        locationId: row.custodyLocationId,
+        wine: wineLabel(row.identity),
+        place: row.locationLabel,
+        status: row.bottle.status,
+        remainingMl: row.bottle.remainingMl,
+        capacityMl: row.bottle.capturedCapacityMl,
+      })),
+      truncated: value.lots.length > rows || activeBottles.length > rows,
+    },
   };
 }
 
@@ -214,7 +233,7 @@ export const READ_COMMANDS = [
     }).strict().refine(bothOrNeither, BOTH_OR_NEITHER),
     request: (input) => ({ path: "/api/pilot/catalog", params: [
       ...scopeParams(input), ["limit", String(input.limit ?? DEFAULT_ROWS)],
-      ...(input.cursor ? [["cursor", input.cursor] as [string, string]] : []),
+      ...(input.cursor ? [["cursor", input.cursor.toLowerCase()] as [string, string]] : []),
     ] }),
     interpret: (status, body) => interpret(status, body, catalogSchema, (value) => ({
       businessName: value.scope.businessName, venueName: value.scope.venueName,

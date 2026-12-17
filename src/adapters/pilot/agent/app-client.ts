@@ -123,11 +123,11 @@ export function createAgentAppClient(credentials: AgentCredentials, fetchImpl: t
 
   const cookieHeader = () => [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
 
-  async function verifyReadOnlySession(signal?: AbortSignal): Promise<void> {
+  async function verifyReadOnlySession(): Promise<void> {
     const response = await send("/api/pilot/workspaces", {
       method: "GET",
       headers: { Cookie: cookieHeader() },
-    }, signal);
+    });
     if (response.status >= 300 && response.status < 400) {
       await cancelBody(response);
       throw new AgentClientError("The app answered with a redirect, which this client does not follow.");
@@ -147,12 +147,12 @@ export function createAgentAppClient(credentials: AgentCredentials, fetchImpl: t
     }
   }
 
-  async function performSignIn(signal?: AbortSignal): Promise<void> {
+  async function performSignIn(): Promise<void> {
     const response = await send("/api/pilot/session", {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: parsed.origin },
       body: JSON.stringify({ email: parsed.email, password: parsed.password }),
-    }, signal);
+    });
     if (response.status >= 300 && response.status < 400) {
       await cancelBody(response);
       throw new AgentClientError("The app answered with a redirect, which this client does not follow.");
@@ -166,11 +166,12 @@ export function createAgentAppClient(credentials: AgentCredentials, fetchImpl: t
     const nextCookies = cookiePairs(response.headers.getSetCookie());
     if (nextCookies.size === 0) throw new AgentClientError("The app signed in without a session cookie.");
     cookies = nextCookies;
-    await verifyReadOnlySession(signal);
+    await verifyReadOnlySession();
     sessionEpoch += 1;
   }
 
   async function ensureSession(failedEpoch?: number, signal?: AbortSignal): Promise<number> {
+    if (signal?.aborted) throw new Error("Request aborted.");
     if (failedEpoch !== undefined && sessionEpoch > failedEpoch && cookies.size > 0) {
       return sessionEpoch;
     }
@@ -178,7 +179,7 @@ export function createAgentAppClient(credentials: AgentCredentials, fetchImpl: t
       return sessionEpoch;
     }
     if (!inFlightSignIn) {
-      const pending = performSignIn(signal).catch((error: unknown) => {
+      const pending = performSignIn().catch((error: unknown) => {
         cookies = new Map<string, string>();
         throw error;
       }).finally(() => {
@@ -187,10 +188,11 @@ export function createAgentAppClient(credentials: AgentCredentials, fetchImpl: t
       inFlightSignIn = pending;
     }
     await inFlightSignIn;
+    if (signal?.aborted) throw new Error("Request aborted.");
     return sessionEpoch;
   }
 
-  async function getOnce(request: AgentRequest, signal?: AbortSignal): Promise<AppResponse> {
+  async function getOnce(request: AgentRequest, epoch: number, signal?: AbortSignal): Promise<AppResponse> {
     const url = new URL(request.path, parsed.origin);
     for (const [key, value] of request.params) url.searchParams.append(key, value);
     const response = await send(`${url.pathname}${url.search}`, {
@@ -201,7 +203,10 @@ export function createAgentAppClient(credentials: AgentCredentials, fetchImpl: t
       await cancelBody(response);
       throw new AgentClientError("The app answered with a redirect, which this client does not follow.");
     }
-    applySetCookies(cookies, response.headers.getSetCookie());
+    // Only apply cookie updates to the originating session generation, never from a stale 401.
+    if (epoch === sessionEpoch && response.status !== 401) {
+      applySetCookies(cookies, response.headers.getSetCookie());
+    }
     const body = parseBody(await readCapped(response));
     return { status: response.status, body };
   }
@@ -212,10 +217,10 @@ export function createAgentAppClient(credentials: AgentCredentials, fetchImpl: t
         throw new AgentClientError(`Path is not on the agent read list: ${request.path}`);
       }
       const epoch = await ensureSession(undefined, signal);
-      const first = await getOnce(request, signal);
+      const first = await getOnce(request, epoch, signal);
       if (first.status !== 401) return first;
-      await ensureSession(epoch, signal);
-      return getOnce(request, signal);
+      const nextEpoch = await ensureSession(epoch, signal);
+      return getOnce(request, nextEpoch, signal);
     },
   };
 }

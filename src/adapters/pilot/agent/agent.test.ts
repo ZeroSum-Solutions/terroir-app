@@ -139,8 +139,17 @@ describe("read command list", () => {
       },
     });
     const catalogCall = calls.find((c) => new URL(c.url).pathname === "/api/pilot/catalog");
-    expect(new URL(catalogCall!.url).searchParams.get("cursor")).toBe(CURSOR);
+    expect(new URL(catalogCall!.url).searchParams.get("cursor")).toBe(CURSOR.toLowerCase());
     expect(new URL(catalogCall!.url).searchParams.get("limit")).toBe("10");
+
+    const conflict = fakeApp({
+      "/api/pilot/stock": () => json({
+        context: { businessName: "B", venueName: "V" },
+        lots: [{ lotId: LOT_1, custodyLocationId: LOC_A, locationLabel: "Cellar A", packageCount: 0, materializedCount: 1, identity }],
+        bottles: [{ custodyLocationId: LOC_A, locationLabel: "Cellar A", identity, bottle: { bottleId: "b-1", lotId: LOT_1, status: "sealed", remainingMl: 750, capturedCapacityMl: 750 } }],
+      }),
+    });
+    expect(await runReadCommand(command("stock_list"), {}, conflict.client)).toMatchObject({ kind: "error", status: 409 });
 
     const hugeErr = fakeApp({ "/api/pilot/catalog": () => json({ message: "e".repeat(1000) }, 500) });
     const errRes = await runReadCommand(command("catalog_list"), {}, hugeErr.client);
@@ -203,6 +212,33 @@ describe("agent app client", () => {
     const { client } = fakeApp({});
     await expect(client.get({ path: "/api/pilot/receiving" as never, params: [] })).rejects.toThrow(/not on the agent read list/);
     expect(() => createAgentAppClient({ ...CREDENTIALS, origin: "https://example.test" as never })).toThrow();
+  });
+
+  it("ignores clearing Set-Cookie headers from delayed staggered 401 responses", async () => {
+    let sessionNum = 0;
+    let firstWave = 0;
+    const fetchImpl = (async (input: URL | RequestInfo, init: RequestInit = {}) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/pilot/session") {
+        sessionNum += 1;
+        return new Response("{}", { status: 200, headers: [["Set-Cookie", `sb-session=token-${sessionNum}; Path=/; HttpOnly`]] });
+      }
+      if (path === "/api/pilot/workspaces") return json(READ_ONLY_WORKSPACES);
+      if (path === "/api/pilot/stock") {
+        const cookie = (init.headers as Record<string, string>)?.Cookie ?? "";
+        if (cookie === "sb-session=token-1") {
+          const delay = (firstWave++) * 5;
+          await new Promise((r) => setTimeout(r, delay));
+          return json({ message: "Expired." }, 401, [["Set-Cookie", "sb-session=; Max-Age=0; Path=/"]]);
+        }
+        return json({ context: { businessName: "B", venueName: "V" }, lots: [], bottles: [] });
+      }
+      return json({ message: "Not found." }, 404);
+    }) as typeof fetch;
+    const client = createAgentAppClient(CREDENTIALS, fetchImpl);
+    const results = await Promise.all(Array.from({ length: 6 }, () => runReadCommand(command("stock_list"), {}, client)));
+    expect(results.every((r) => r.kind === "ok")).toBe(true);
+    expect(sessionNum).toBe(2);
   });
 
   it("signs in again once after a 401", async () => {
