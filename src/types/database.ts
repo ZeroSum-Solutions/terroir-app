@@ -39,6 +39,173 @@ export type Database = {
         }
         Relationships: []
       }
+      agent_proposal_events: {
+        Row: {
+          actor_id: string
+          auth_user_id: string
+          detail: Json
+          event_kind: string
+          id: string
+          occurred_at: string
+          owner_tenant_id: string
+          proposal_id: string
+        }
+        Insert: {
+          actor_id: string
+          auth_user_id: string
+          detail?: Json
+          event_kind: string
+          id?: string
+          occurred_at: string
+          owner_tenant_id: string
+          proposal_id: string
+        }
+        Update: {
+          actor_id?: string
+          auth_user_id?: string
+          detail?: Json
+          event_kind?: string
+          id?: string
+          occurred_at?: string
+          owner_tenant_id?: string
+          proposal_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agent_proposal_events_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "agent_proposal_events_proposal_id_owner_tenant_id_fkey"
+            columns: ["proposal_id", "owner_tenant_id"]
+            referencedRelation: "agent_proposals"
+            referencedColumns: ["id", "owner_tenant_id"]
+          },
+        ]
+      }
+      agent_proposals: {
+        Row: {
+          agent_role: string
+          basis: Json
+          binding: Json
+          cost_draft_id: string | null
+          cost_draft_revision: number | null
+          created_at: string
+          created_by_actor_id: string
+          created_by_auth_user_id: string
+          decided_at: string | null
+          decided_by_actor_id: string | null
+          digest: string
+          failure_code: string | null
+          id: string
+          kind: string
+          operation_key: string
+          owner_tenant_id: string
+          proposer: string
+          result: Json | null
+          scope_kind: string
+          status: string
+          tenant_kind: string
+          undo_operation_key: string | null
+          undo_result: Json | null
+          undo_state: string
+          undone_at: string | null
+          undone_by_actor_id: string | null
+          venue_id: string | null
+        }
+        Insert: {
+          agent_role: string
+          basis: Json
+          binding: Json
+          cost_draft_id?: string | null
+          cost_draft_revision?: number | null
+          created_at: string
+          created_by_actor_id: string
+          created_by_auth_user_id: string
+          decided_at?: string | null
+          decided_by_actor_id?: string | null
+          digest: string
+          failure_code?: string | null
+          id: string
+          kind: string
+          operation_key: string
+          owner_tenant_id: string
+          proposer: string
+          result?: Json | null
+          scope_kind: string
+          status?: string
+          tenant_kind: string
+          undo_operation_key?: string | null
+          undo_result?: Json | null
+          undo_state?: string
+          undone_at?: string | null
+          undone_by_actor_id?: string | null
+          venue_id?: string | null
+        }
+        Update: {
+          agent_role?: string
+          basis?: Json
+          binding?: Json
+          cost_draft_id?: string | null
+          cost_draft_revision?: number | null
+          created_at?: string
+          created_by_actor_id?: string
+          created_by_auth_user_id?: string
+          decided_at?: string | null
+          decided_by_actor_id?: string | null
+          digest?: string
+          failure_code?: string | null
+          id?: string
+          kind?: string
+          operation_key?: string
+          owner_tenant_id?: string
+          proposer?: string
+          result?: Json | null
+          scope_kind?: string
+          status?: string
+          tenant_kind?: string
+          undo_operation_key?: string | null
+          undo_result?: Json | null
+          undo_state?: string
+          undone_at?: string | null
+          undone_by_actor_id?: string | null
+          venue_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agent_proposals_created_by_actor_id_fkey"
+            columns: ["created_by_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "agent_proposals_decided_by_actor_id_fkey"
+            columns: ["decided_by_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "agent_proposals_owner_tenant_id_tenant_kind_fkey"
+            columns: ["owner_tenant_id", "tenant_kind"]
+            referencedRelation: "tenants"
+            referencedColumns: ["id", "kind"]
+          },
+          {
+            foreignKeyName: "agent_proposals_undone_by_actor_id_fkey"
+            columns: ["undone_by_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "agent_proposals_venue_id_owner_tenant_id_fkey"
+            columns: ["venue_id", "owner_tenant_id"]
+            referencedRelation: "venues"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
       availability_events: {
         Row: {
           created_at: string
@@ -5987,6 +6154,56 @@ export type Database = {
       }
       merge_wines: {
         Args: { p_source_wine_id: string; p_target_wine_id: string }
+        Returns: Json
+      }
+      pilot_agent_confirm: {
+        Args: {
+          p_business_id: string
+          p_digest: string
+          p_id: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_agent_list_proposals: {
+        Args: { p_tenant_id: string; p_venue_id: string }
+        Returns: Json
+      }
+      pilot_agent_propose: {
+        Args: {
+          p_agent_role: string
+          p_business_id: string
+          p_id: string
+          p_kind: string
+          p_payload: Json
+          p_proposer: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_agent_read_proposal_cost: {
+        Args: { p_business_id: string; p_id: string; p_venue_id: string }
+        Returns: Json
+      }
+      pilot_agent_reject: {
+        Args: {
+          p_business_id: string
+          p_digest: string
+          p_id: string
+          p_reason: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_agent_undo: {
+        Args: {
+          p_business_id: string
+          p_digest: string
+          p_id: string
+          p_reason: string
+          p_undo_key: string
+          p_venue_id: string
+        }
         Returns: Json
       }
       pilot_assert_wine_facts: {

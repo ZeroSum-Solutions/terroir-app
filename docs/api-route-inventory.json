@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 125,
-  "discoveredOperationCount": 150,
+  "routeFileCount": 130,
+  "discoveredOperationCount": 156,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -517,6 +517,72 @@
       "path": "/api/pdf",
       "source": {
         "file": "src/app/api/pdf/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/agent/proposals",
+      "method": "GET",
+      "path": "/api/pilot/agent/proposals",
+      "source": {
+        "file": "src/app/api/pilot/agent/proposals/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/agent/proposals",
+      "method": "POST",
+      "path": "/api/pilot/agent/proposals",
+      "source": {
+        "file": "src/app/api/pilot/agent/proposals/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/agent/proposals/confirm",
+      "method": "POST",
+      "path": "/api/pilot/agent/proposals/confirm",
+      "source": {
+        "file": "src/app/api/pilot/agent/proposals/confirm/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/agent/proposals/cost",
+      "method": "GET",
+      "path": "/api/pilot/agent/proposals/cost",
+      "source": {
+        "file": "src/app/api/pilot/agent/proposals/cost/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/agent/proposals/reject",
+      "method": "POST",
+      "path": "/api/pilot/agent/proposals/reject",
+      "source": {
+        "file": "src/app/api/pilot/agent/proposals/reject/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/agent/proposals/undo",
+      "method": "POST",
+      "path": "/api/pilot/agent/proposals/undo",
+      "source": {
+        "file": "src/app/api/pilot/agent/proposals/undo/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
         "moduleSpecifier": null
