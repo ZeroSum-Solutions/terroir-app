@@ -8,10 +8,15 @@ allowBuilds:
 onlyBuiltDependencies:
   - puppeteer
 
-# Security overrides — pinned to the lowest version that clears every advisory
-# `pnpm audit` reports for that package, staying inside the existing major so no
-# consumer's peer range breaks. Every entry is TRANSITIVE: none is a direct
-# dependency, so none can be fixed by bumping our own deps instead.
+# Security overrides — pinned to the lowest version that clears `pnpm audit`
+# advisories. Entries stay inside the existing major except where no same-major
+# fix exists and usage is verified:
+#   - basic-ftp (^6.2.4): get-uri@6.0.5 (under puppeteer) declares ^5.0.2; only
+#     reached on ftp: URLs, which Terroir never fetches.
+#   - unzipper (^0.12.5): exceljs@4.4.0 declares ^0.10.11; only reached by
+#     exceljs's streaming reader, whereas Terroir uses workbook.xlsx.load(buffer).
+#   - sharp (0.35.6): direct dependency also pinned here so transitive consumers
+#     resolve the same patched version.
 #
 # Re-check with `pnpm audit` after any dependency bump, and drop an entry once
 # its parent has moved past the advisory on its own.
