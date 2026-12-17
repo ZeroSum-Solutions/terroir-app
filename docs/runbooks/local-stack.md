@@ -223,6 +223,17 @@ each file and its history row in one `psql -1` transaction, and a `commit` insid
 file would end that transaction early. Under `psql -1` the lock is held until the file
 commits, as before.
 
+The `do` block is only safe because each runner applies a whole file as one transaction.
+A probe on 2026-12-17 against CLI 3.6.0 showed this. A lock taken in a `do` block was still
+held at the end of the file, and two statements reported the same transaction id. A file
+that failed on its second statement left no table behind and no history row. Never mark a
+migration for per-statement execution (for example a `transaction=false` directive): the
+`do`-block lock would then end with its statement, and a failure would leave a partial file.
+
+Retained next-ten journals and stacks (`terroir-next-ten-20261014`) recorded the old sha256
+of 0166, so `scripts/local/next-ten-fixture.py` and `next-ten/fixture_completion.py` refuse
+them. Rebuild them rather than editing the recorded hash.
+
 `pnpm db:bootstrap` stays the supported way to build the local stack. The CLI now gets
 past 0166 (`supabase db reset` applied 0001 to 0169 on 2026-12-16), but it records each
 migration as split statements, which the bootstrap history check and

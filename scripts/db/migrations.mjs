@@ -36,7 +36,9 @@ export function forwardMigrations(directory) {
     // The history row follows the file on the same stdin stream; COPY FROM STDIN would read it as data.
     // The Supabase CLI runs a file outside an explicit transaction block, where Postgres
     // refuses a top-level LOCK; inside a DO block or function body it is accepted.
-    if (statementHeads(migration).includes("lock")) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} has a top-level LOCK statement; put it in a DO block so the Supabase CLI can apply the file.`);
+    // A per-statement directive would end a DO-block lock with its statement and leave a partial file on failure.
+    if (/transaction\s*=\s*false/i.test(sql)) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} opts out of one transaction per file.`);
+    if (statementHeads(migration).includes("lock")) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} has a top-level LOCK statement; put it in a DO block so the Supabase CLI can apply the file (safe only while the runner applies the file as one transaction).`);
     if (/\bcopy\b[\s\S]*?\bfrom\s+stdin\b/i.test(withoutComments(sql))) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} uses COPY ... FROM STDIN, which would swallow its history row.`);
     migrations.push(migration);
   }

@@ -157,6 +157,8 @@ test("migration validation rejects symlinks, top-level transaction statements an
       writeFileSync(join(dir, "0002_b.sql"), good);
       assert.equal(forwardMigrations(dir).length, 2, good);
     }
+    writeFileSync(join(dir, "0002_b.sql"), "-- pg-delta: transaction=false\nselect 1;");
+    assert.throws(() => forwardMigrations(dir), /opts out of one transaction per file/);
     writeFileSync(join(dir, "0002_b.sql"), "select $$unterminated;");
     assert.throws(() => forwardMigrations(dir), /could not be scanned/);
     rmSync(join(dir, "0002_b.sql"));
