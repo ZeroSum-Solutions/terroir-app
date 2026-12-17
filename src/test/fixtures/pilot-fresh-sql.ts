@@ -146,6 +146,7 @@ export function buildProvisioningSql(
     a2: freshId(runId, "grant-a2"),
     b1: freshId(runId, "grant-b1"),
     revoked: freshId(runId, "grant-revoked"),
+    agent: freshId(runId, "grant-agent"),
   };
   const actorRowIds = Object.fromEntries(
     names.map((name) => [name, freshId(runId, `actor-${name}`)]),
@@ -210,6 +211,10 @@ INSERT INTO public.scope_grants (
     // revoked keeps can_receive so that revocation, not a missing capability,
     // is what the revocation case proves.
     [sqlLiteral(grants.revoked), actorRow("revoked"), sqlLiteral(businesses.a), "'business'", "'venue'", sqlLiteral(venues.a1), "'owner'", "true", "true", "true", "false", "true", actorRow("a1Cost")],
+    // agent: the read-only agent viewer the CLI and MCP sign in as. A separate
+    // actor on A1 with catalog visibility only: no cost and no write capability,
+    // so a leaked agent session cannot commit stock through PostgREST either.
+    [sqlLiteral(grants.agent), actorRow("agent"), sqlLiteral(businesses.a), "'business'", "'venue'", sqlLiteral(venues.a1), "'staff'", "true", "false", "false", "false", "false", actorRow("a1Cost")],
   ])};
 
 -- One approved product for business A / venue A1: the Foucault Clos Rougeard

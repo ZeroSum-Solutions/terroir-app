@@ -194,7 +194,7 @@ export async function createPilotFreshFixture(): Promise<PilotFreshFixture> {
   const publishableKey = runtime.publishableKey;
   const runId = `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
 
-  const names: PilotFreshActorName[] = ["a1", "a1Cost", "a2", "b1", "revoked", "noGrant"];
+  const names: PilotFreshActorName[] = ["a1", "a1Cost", "a2", "b1", "revoked", "noGrant", "agent"];
   const actors = {} as Record<PilotFreshActorName, Actor>;
   // If creation or provisioning fails part-way, remove the Auth users already
   // created so a rerun starts clean; the live afterAll never sees this fixture.

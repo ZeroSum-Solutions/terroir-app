@@ -7,7 +7,7 @@ import { FRESH_ID_PREFIX, freshId } from "./pilot-fresh-env";
 import type { Actor, PilotFreshActorName } from "./pilot-fresh-env";
 import { buildProvisioningSql } from "./pilot-fresh-sql";
 
-const ACTOR_NAMES: PilotFreshActorName[] = ["a1", "a1Cost", "a2", "b1", "revoked", "noGrant"];
+const ACTOR_NAMES: PilotFreshActorName[] = ["a1", "a1Cost", "a2", "b1", "revoked", "noGrant", "agent"];
 
 function fakeActors(): Record<PilotFreshActorName, Actor> {
   return Object.fromEntries(ACTOR_NAMES.map((name, index) => [name, {
@@ -56,6 +56,15 @@ describe("buildProvisioningSql", () => {
       const tuple = grantTuple(sql, freshId("run-sql-1", label));
       expect(tuple).toMatch(/'(staff|owner)', true, (true|false), false, false, false/);
     }
+  });
+
+  it("gives the agent viewer its own A1 grant with catalog visibility only", () => {
+    const { ids, sql } = provision();
+    const tuple = grantTuple(sql, freshId("run-sql-1", "grant-agent"));
+    // role, can_view_catalog, view_cost, can_receive, can_correct, enter_cost;
+    // the later capability columns are omitted and default to false.
+    expect(tuple).toContain("'staff', true, false, false, false, false");
+    expect(tuple).toContain(`'${ids.venues.a1}'`);
   });
 
   it("provisions the approved product the receiving journey searches for", () => {
