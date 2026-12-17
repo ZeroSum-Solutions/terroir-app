@@ -64,6 +64,19 @@ function commandErrorDetail(error: unknown, dbUrl: string): string {
  * diagnostic aid, not a guarantee — and truncated to a safe length) instead
  * of a generic message.
  */
+/** Builds libpq PG* environment variables so credentials never appear in argv. */
+export function psqlConnectionEnv(dbUrl: string): NodeJS.ProcessEnv {
+  const url = new URL(dbUrl);
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (url.hostname) env.PGHOST = url.hostname;
+  if (url.port) env.PGPORT = url.port;
+  const dbName = url.pathname.replace(/^\//, "");
+  if (dbName) env.PGDATABASE = decodeURIComponent(dbName);
+  if (url.username) env.PGUSER = decodeURIComponent(url.username);
+  if (url.password) env.PGPASSWORD = decodeURIComponent(url.password);
+  return env;
+}
+
 export function runOwnerSql(dbUrl: string, ownerRole: string, sqlBody: string): void {
   const script = `
 \\set ON_ERROR_STOP on
@@ -86,12 +99,51 @@ COMMIT;
   const file = join(dir, "provision.sql");
   try {
     writeFileSync(file, script, "utf8");
-    execFileSync("psql", [dbUrl, "-X", "-q", "-f", file], {
+    execFileSync("psql", ["-X", "-q", "-f", file], {
+      env: psqlConnectionEnv(dbUrl),
       stdio: ["ignore", "ignore", "pipe"],
     });
   } catch (error) {
     throw new Error(
       `Fresh pilot fixture owner-role provisioning failed: ${commandErrorDetail(error, dbUrl)}`,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Runs a single read-only SQL query as the verified owner role, keeping
+ * connection credentials out of argv and redacting any diagnostic output.
+ */
+export function runOwnerQuery(dbUrl: string, ownerRole: string, sqlQuery: string): string[] {
+  const script = `
+\\set ON_ERROR_STOP on
+BEGIN READ ONLY;
+DO $owner_guard$
+BEGIN
+  IF current_user <> ${sqlLiteral(ownerRole)} THEN
+    RAISE EXCEPTION 'OWNER_ROLE_MISMATCH: %', current_user;
+  END IF;
+END
+$owner_guard$;
+${sqlQuery.trim().replace(/;$/, "")};
+COMMIT;
+`.trim();
+
+  const dir = mkdtempSync(join(tmpdir(), "pilot-fresh-q-"));
+  const file = join(dir, "query.sql");
+  try {
+    writeFileSync(file, script, "utf8");
+    const output = execFileSync("psql", ["-X", "-q", "-At", "-f", file], {
+      env: psqlConnectionEnv(dbUrl),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return output.split("\n").filter(Boolean);
+  } catch (error) {
+    throw new Error(
+      `Fresh pilot fixture owner-role query failed: ${commandErrorDetail(error, dbUrl)}`,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -240,6 +292,26 @@ INSERT INTO public.pilot_catalog_approvals (id, package_id, business_id, venue_i
 -- Readable only through a grant carrying view_cost, i.e. a1Cost and not a1.
 INSERT INTO public.pilot_approval_costs (approval_id, cost_minor, currency, recorded_by) VALUES
   (${sqlLiteral(catalog.approvalId)}, 4250, 'EUR', ${sqlLiteral(actors.a1Cost.id)});
+
+-- Strip the legacy restaurant and owner membership handle_new_user() creates on
+-- Auth signup so the synthetic agent viewer holds zero legacy authority and
+-- leaves no orphan legacy restaurant behind.
+DELETE FROM public.restaurants
+WHERE id IN (
+  SELECT restaurant_id FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)}
+);
+DELETE FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)};
+
+DO $agent_no_legacy$
+DECLARE
+  legacy_count bigint;
+BEGIN
+  SELECT count(*) INTO legacy_count FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)};
+  IF legacy_count <> 0 THEN
+    RAISE EXCEPTION 'AGENT_LEGACY_MEMBERSHIP_REMAINS: % row(s)', legacy_count;
+  END IF;
+END
+$agent_no_legacy$;
 `.trim();
 
   return { ids: { groupId, businesses, venues, actorRowIds, catalog }, sql };

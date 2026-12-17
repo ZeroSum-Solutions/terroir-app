@@ -71,17 +71,19 @@
 //                                     (auth.admin.createUser), never for
 //                                     table reads/writes in this module
 //
-// WHAT THIS FIXTURE PROVISIONS (all through the owner-role psql session): six
+// WHAT THIS FIXTURE PROVISIONS (all through the owner-role psql session): seven
 // Auth users, one per PilotFreshActorName; one operating group, two business
-// tenants, three venues; one actor row per Auth user; five scope grants whose
+// tenants, three venues; one actor row per Auth user; six scope grants whose
 // capabilities are per-actor (a1 can_receive only — the no-cost receiving
 // operator the receiving journey signs in as; a1Cost adds enter_cost/view_cost
 // and can_correct; a2 and b1 catalog rights alone, so a receiving denial is
 // about capability rather than a missing grant; revoked keeps can_receive so
-// revocation is what denies it; noGrant has no grant); and one approved
-// product (producer -> wine -> release -> package -> catalog approval ->
-// approval cost) in business A / venue A1, so `pilot_v1_approved_catalog` is
-// non-empty for a1 and a1Cost and the cost projection is a1Cost's alone.
+// revocation is what denies it; agent has catalog visibility only on A1 and has
+// its auto-created legacy owner membership stripped; noGrant has no grant); and
+// one approved product (producer -> wine -> release -> package -> catalog
+// approval -> approval cost) in business A / venue A1, so
+// `pilot_v1_approved_catalog` is non-empty for a1, a1Cost and agent and the
+// cost projection is a1Cost's alone.
 //
 // It cannot un-provision a COMMITTED receive: 0153's history is immutable for
 // every role. See ./pilot-fresh-cleanup-sql.ts and `cleanup()` below.

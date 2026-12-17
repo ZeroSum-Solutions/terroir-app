@@ -20,8 +20,10 @@ export type AgentReadPath = (typeof AGENT_READ_PATHS)[number];
 
 export const MAX_ROWS = 200;
 const DEFAULT_ROWS = 50;
+const MAX_ERROR_MESSAGE = 300;
 
-const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+// Avoid `/i` so JSON Schema generated for MCP tools/list accepts uppercase UUIDs too.
+const uuid = z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/);
 const scopeShape = {
   businessId: uuid.optional().describe("Business id from workspaces_list. Pass with venueId."),
   venueId: uuid.optional().describe("Venue id from workspaces_list. Pass with businessId."),
@@ -62,12 +64,16 @@ const identitySchema = z.object({
 const stockSchema = z.object({
   context: z.object({ businessName: z.string(), venueName: z.string() }),
   lots: z.array(z.object({
-    lotId: z.string(), locationLabel: z.string(), packageCount: z.number(),
-    materializedCount: z.number(), identity: identitySchema,
+    lotId: z.string(), custodyLocationId: z.string(), locationLabel: z.string(),
+    packageCount: z.number(), materializedCount: z.number(), identity: identitySchema,
   })),
   bottles: z.array(z.object({
-    locationLabel: z.string(), identity: identitySchema,
-    bottle: z.object({ bottleId: z.string() }),
+    custodyLocationId: z.string(), locationLabel: z.string(), identity: identitySchema,
+    bottle: z.object({
+      bottleId: z.string(), lotId: z.string(),
+      status: z.enum(["sealed", "open", "closed"]),
+      remainingMl: z.number(), capturedCapacityMl: z.number(),
+    }),
   })),
 });
 const catalogSchema = z.object({
@@ -92,6 +98,12 @@ function scopeParams(input: { businessId?: string; venueId?: string }): [string,
     ? [["businessId", input.businessId], ["venueId", input.venueId]] : [];
 }
 
+function boundErrorMessage(raw: string): string {
+  const clean = raw.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (clean.length === 0) return "Request failed.";
+  return clean.length > MAX_ERROR_MESSAGE ? `${clean.slice(0, MAX_ERROR_MESSAGE - 1)}…` : clean;
+}
+
 /** Shared handling of the statuses every pilot GET can answer with. */
 export function interpret<T>(status: number, body: unknown, schema: z.ZodType<T>,
   project: (value: T) => Record<string, unknown>): AgentResult {
@@ -105,7 +117,11 @@ export function interpret<T>(status: number, body: unknown, schema: z.ZodType<T>
     if (context.success) return { kind: "context_required", contexts: context.data.contexts };
   }
   const message = messageSchema.safeParse(body);
-  return { kind: "error", status, message: message.success ? message.data.message : `Request failed (${status}).` };
+  return {
+    kind: "error",
+    status,
+    message: message.success ? boundErrorMessage(message.data.message) : `Request failed (${status}).`,
+  };
 }
 
 function defineCommand<S extends z.ZodType>(command: {
@@ -114,6 +130,56 @@ function defineCommand<S extends z.ZodType>(command: {
   interpret: (status: number, body: unknown, input: z.infer<S>) => AgentResult;
 }) {
   return command;
+}
+
+function projectStock(value: z.infer<typeof stockSchema>, rows: number): Record<string, unknown> {
+  // Match inventory-export.ts semantics: exclude retired closed bottles and count
+  // sealed physical bottles per (lotId, custodyLocationId) so split-location lots
+  // never double-count or misreport sealed remainders.
+  const activeBottles = value.bottles.filter((row) => row.bottle.status !== "closed");
+  const sealedBySlot = new Map<string, number>();
+  let sealedBottleCount = 0;
+  let openBottleCount = 0;
+  for (const row of activeBottles) {
+    if (row.bottle.status === "sealed") {
+      sealedBottleCount += 1;
+      const slot = `${row.bottle.lotId}:${row.custodyLocationId}`;
+      sealedBySlot.set(slot, (sealedBySlot.get(slot) ?? 0) + 1);
+    } else {
+      openBottleCount += 1;
+    }
+  }
+  return {
+    businessName: value.context.businessName,
+    venueName: value.context.venueName,
+    lotCount: value.lots.length,
+    bottleCount: activeBottles.length,
+    sealedBottleCount,
+    openBottleCount,
+    lots: value.lots.slice(0, rows).map((lot) => {
+      const sealedTrackedBottles = sealedBySlot.get(`${lot.lotId}:${lot.custodyLocationId}`) ?? 0;
+      return {
+        lotId: lot.lotId,
+        locationId: lot.custodyLocationId,
+        wine: wineLabel(lot.identity),
+        place: lot.locationLabel,
+        sealedPackages: lot.packageCount,
+        sealedTrackedBottles,
+        untrackedSealedPackages: Math.max(0, lot.packageCount - sealedTrackedBottles),
+      };
+    }),
+    bottles: activeBottles.slice(0, rows).map((row) => ({
+      bottleId: row.bottle.bottleId,
+      lotId: row.bottle.lotId,
+      locationId: row.custodyLocationId,
+      wine: wineLabel(row.identity),
+      place: row.locationLabel,
+      status: row.bottle.status,
+      remainingMl: row.bottle.remainingMl,
+      capacityMl: row.bottle.capturedCapacityMl,
+    })),
+    truncated: value.lots.length > rows || activeBottles.length > rows,
+  };
 }
 
 export const READ_COMMANDS = [
@@ -133,24 +199,11 @@ export const READ_COMMANDS = [
   defineCommand({
     name: "stock_list",
     title: "List venue stock",
-    description: "Lists sealed stock at one venue: lots by place and the individually tracked bottles. Read only.",
+    description: "Lists active stock at one venue: sealed lots by place and active tracked bottles (sealed or open, excluding closed). Read only.",
     input: z.object({ ...scopeShape, limit }).strict().refine(bothOrNeither, BOTH_OR_NEITHER),
     request: (input) => ({ path: "/api/pilot/stock", params: scopeParams(input) }),
-    interpret: (status, body, input) => interpret(status, body, stockSchema, (value) => {
-      const rows = input.limit ?? DEFAULT_ROWS;
-      return {
-        businessName: value.context.businessName, venueName: value.context.venueName,
-        lotCount: value.lots.length, bottleCount: value.bottles.length,
-        lots: value.lots.slice(0, rows).map((lot) => ({
-          lotId: lot.lotId, wine: wineLabel(lot.identity), place: lot.locationLabel,
-          packages: lot.packageCount, trackedBottles: lot.materializedCount,
-        })),
-        bottles: value.bottles.slice(0, rows).map((row) => ({
-          bottleId: row.bottle.bottleId, wine: wineLabel(row.identity), place: row.locationLabel,
-        })),
-        truncated: value.lots.length > rows || value.bottles.length > rows,
-      };
-    }),
+    interpret: (status, body, input) => interpret(status, body, stockSchema, (value) =>
+      projectStock(value, input.limit ?? DEFAULT_ROWS)),
   }),
   defineCommand({
     name: "catalog_list",

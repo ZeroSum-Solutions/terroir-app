@@ -21,21 +21,18 @@ export function toolResult(result: AgentResult) {
 
 /** One MCP tool per read command, each annotated read-only and closed-world. */
 export function createTerroirMcpServer(client: () => AgentAppClient, version: string) {
-  const server = new McpServer({ name: "terroir", version }, { instructions: SERVER_INSTRUCTIONS });
+  const server = new McpServer(
+    { name: "terroir", version },
+    { instructions: SERVER_INSTRUCTIONS, capabilities: { tools: { listChanged: false } } },
+  );
   for (const command of READ_COMMANDS) {
     server.registerTool(command.name, {
       title: command.title,
       description: command.description,
       inputSchema: command.input,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    }, async (input: unknown) => {
-      let app: AgentAppClient;
-      try { app = client(); } catch (error) {
-        return toolResult({ kind: "error", status: 500,
-          message: error instanceof Error ? error.message : "Agent credentials are unavailable." });
-      }
-      return toolResult(await runReadCommand(command, input, app));
-    });
+    }, async (input: unknown, ctx?: { mcpReq?: { signal?: AbortSignal } }) =>
+      toolResult(await runReadCommand(command, input, client, ctx?.mcpReq?.signal)));
   }
   return server;
 }

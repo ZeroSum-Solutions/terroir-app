@@ -58,13 +58,16 @@ describe("buildProvisioningSql", () => {
     }
   });
 
-  it("gives the agent viewer its own A1 grant with catalog visibility only", () => {
+  it("gives the agent viewer its own A1 grant with catalog visibility only and strips its legacy owner membership", () => {
     const { ids, sql } = provision();
     const tuple = grantTuple(sql, freshId("run-sql-1", "grant-agent"));
     // role, can_view_catalog, view_cost, can_receive, can_correct, enter_cost;
     // the later capability columns are omitted and default to false.
     expect(tuple).toContain("'staff', true, false, false, false, false");
     expect(tuple).toContain(`'${ids.venues.a1}'`);
+    expect(sql).toContain("DELETE FROM public.restaurants");
+    expect(sql).toContain("DELETE FROM public.memberships WHERE user_id = '00000000-0000-4000-8000-000000000006'");
+    expect(sql).toContain("AGENT_LEGACY_MEMBERSHIP_REMAINS");
   });
 
   it("provisions the approved product the receiving journey searches for", () => {

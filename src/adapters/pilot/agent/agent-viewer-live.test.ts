@@ -1,15 +1,15 @@
 // @vitest-environment node
 //
 // Live denial tests for the agent viewer: the separate actor the CLI and MCP
-// sign in as. It holds one A1 grant with catalog visibility only. These tests
-// call the database directly as that actor through PostgREST, the way a
-// leaked agent session could, and require every stock-changing function and
-// every table write to refuse it, with the stock ledger left unchanged.
+// sign in as. It holds one A1 grant with catalog visibility only and zero
+// legacy memberships. These tests call the database directly as that actor
+// through PostgREST, the way a leaked agent session could, and require every
+// stock-changing function, every table write, cost projections, and
+// cross-tenant reads to refuse it, with the stock ledger left unchanged.
 //
 // Gated behind RUN_PILOT_FRESH_LIVE_TESTS=1 like pilot-fresh-live.test.ts; it
 // needs the bootstrapped local stack and the FRESH_CANDIDATE_* variables
 // documented in src/test/fixtures/pilot-fresh.ts.
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -17,12 +17,13 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { loadFreshRuntimeEnv } from "@/test/fixtures/pilot-fresh-env";
+import { runOwnerQuery, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
 const runLive = process.env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
 
 /**
- * Every public `pilot_*` function `authenticated` may execute that is not
- * read-only. A new one fails the pin below until it gets a denial case here.
+ * Every public `pilot_*` function/procedure `authenticated` may execute that is
+ * not read-only. A new one fails the pin below until it gets a denial case here.
  */
 const PILOT_WRITERS = [
   "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_collection", "pilot_commit_count",
@@ -33,16 +34,23 @@ const PILOT_WRITERS = [
 
 let fixture: PilotFreshFixture;
 let agent: SupabaseClient;
+let a1Cost: SupabaseClient;
 
 function ownerQuery(sql: string): string[] {
   const runtime = loadFreshRuntimeEnv();
-  return execFileSync("psql", [runtime.dbUrl, "-X", "-At", "-v", "ON_ERROR_STOP=1", "-c", sql], {
-    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  }).split("\n").filter(Boolean);
+  return runOwnerQuery(runtime.dbUrl, runtime.dbOwnerRole, sql);
 }
 
-function ledgerCount(): number {
-  return Number(ownerQuery(`select count(*) from public.stock_operations where owner_tenant_id = '${fixture.ids.businesses.a}'`)[0]);
+function mutableRowCounts(): { ops: number; facts: number; drafts: number } {
+  const businesses = `${sqlLiteral(fixture.ids.businesses.a)}, ${sqlLiteral(fixture.ids.businesses.b)}`;
+  const [ops, facts, drafts] = ownerQuery(`
+    select count(*) from public.stock_operations where owner_tenant_id in (${businesses})
+    union all
+    select count(*) from public.pilot_wine_fact_assertions where owner_tenant_id in (${businesses})
+    union all
+    select count(*) from public.pilot_receiving_cost_drafts where owner_tenant_id in (${businesses})
+  `).map(Number);
+  return { ops: ops ?? 0, facts: facts ?? 0, drafts: drafts ?? 0 };
 }
 
 /** Arguments shaped well enough to get past each function's input checks. */
@@ -75,16 +83,17 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
   beforeAll(async () => {
     fixture = await createPilotFreshFixture();
     agent = (await fixture.createJwtClient("agent")).client;
+    a1Cost = (await fixture.createJwtClient("a1Cost")).client;
   }, 30_000);
 
   afterAll(async () => {
     if (fixture) expect((await fixture.cleanup()).kind).toBe("removed");
   }, 30_000);
 
-  test("the pinned writer list matches every non-read-only pilot function authenticated can execute", () => {
+  test("the pinned writer list matches every non-read-only pilot function or procedure authenticated can execute", () => {
     const executable = ownerQuery(`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'public' and p.proname like 'pilot\\_%' and p.prokind = 'f' and p.provolatile = 'v'
+      where n.nspname = 'public' and p.proname like 'pilot\\_%' and p.prokind in ('f', 'p') and p.provolatile = 'v'
         and has_function_privilege('authenticated', p.oid, 'EXECUTE')
       order by 1`);
     expect(executable).toEqual([...PILOT_WRITERS].sort());
@@ -92,24 +101,31 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
 
   // stock_adjustments (0063) is the legacy restaurant-scoped table, outside the
   // pilot ledger; its RLS write policies are the legacy ACL work's business.
-  test("authenticated holds no direct write privilege on any pilot, stock or scope table", () => {
-    const writable = ownerQuery(`
+  test("authenticated holds no direct table or column write privilege on pilot, stock, scope or collection tables", () => {
+    const directWritable = ownerQuery(`
       select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind in ('r', 'p', 'v')
         and (c.relname like 'pilot\\_%' or c.relname like 'stock\\_%' or c.relname like 'physical\\_%'
-          or c.relname like 'receipt\\_%' or c.relname like 'custody\\_%'
-          or c.relname in ('actors', 'tenants', 'businesses', 'venues', 'scope_grants', 'operating_groups'))
+          or c.relname like 'receipt\\_%' or c.relname like 'custody\\_%' or c.relname like 'collection\\_%'
+          or c.relname in ('actors', 'tenants', 'businesses', 'venues', 'scope_grants', 'operating_groups', 'receipts', 'personal_contexts'))
         and c.relname <> 'stock_adjustments'
         and (has_table_privilege('authenticated', c.oid, 'INSERT') or has_table_privilege('authenticated', c.oid, 'UPDATE')
-          or has_table_privilege('authenticated', c.oid, 'DELETE') or has_table_privilege('authenticated', c.oid, 'TRUNCATE'))
+          or has_table_privilege('authenticated', c.oid, 'DELETE') or has_table_privilege('authenticated', c.oid, 'TRUNCATE')
+          or has_any_column_privilege('authenticated', c.oid, 'INSERT') or has_any_column_privilege('authenticated', c.oid, 'UPDATE'))
       order by 1`);
-    expect(writable).toEqual([]);
+    expect(directWritable).toEqual([]);
   });
 
-  test("the agent reads its venue and sees no write capability", async () => {
+  test("the agent holds no legacy owner membership, reads only its venue and sees no write capability", async () => {
+    const memberships = ownerQuery(
+      `select count(*) from public.memberships where user_id = ${sqlLiteral(fixture.actors.agent.id)}`,
+    );
+    expect(Number(memberships[0])).toBe(0);
+
     const venues = await agent.from("venues").select("id");
     expect(venues.error).toBeNull();
     expect(venues.data?.map((row) => row.id)).toEqual([fixture.ids.venues.a1]);
+
     const grants = await agent.from("scope_grants")
       .select("can_view_catalog,view_cost,can_receive,can_correct,enter_cost,can_service,can_count,can_manage_collection,can_reconcile_pos,can_manage_places,can_place_sealed");
     expect(grants.error).toBeNull();
@@ -120,22 +136,70 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     }]);
   });
 
+  test("the agent cannot read seeded cost projections (positive control: a1Cost can)", async () => {
+    const ownerCosts = await a1Cost.from("pilot_v1_approved_catalog_cost")
+      .select("approval_id,cost_minor,currency")
+      .eq("approval_id", fixture.ids.catalog.approvalId);
+    expect(ownerCosts.error).toBeNull();
+    expect(ownerCosts.data).toEqual([{ approval_id: fixture.ids.catalog.approvalId, cost_minor: 4250, currency: "EUR" }]);
+
+    const agentCostView = await agent.from("pilot_v1_approved_catalog_cost")
+      .select("approval_id,cost_minor,currency")
+      .eq("approval_id", fixture.ids.catalog.approvalId);
+    expect(agentCostView.error).toBeNull();
+    expect(agentCostView.data).toEqual([]);
+
+    const agentCostTable = await agent.from("pilot_approval_costs")
+      .select("approval_id,cost_minor")
+      .eq("approval_id", fixture.ids.catalog.approvalId);
+    expect(agentCostTable.data ?? []).toEqual([]);
+  });
+
   test.each(PILOT_WRITERS)("%s refuses the agent with a permission error", async (name) => {
-    const before = ledgerCount();
+    const before = mutableRowCounts();
     const result = await agent.rpc(name, writerCall(name));
     expect(result.data ?? null).toBeNull();
     expect(result.error?.code).toBe("42501");
     expect(result.error?.message).toMatch(/_DENIED$/);
-    expect(ledgerCount()).toBe(before);
+    expect(mutableRowCounts()).toEqual(before);
+  });
+
+  test("alternate capability branches (reverse receipt, move sealed placement) also refuse the agent", async () => {
+    const before = mutableRowCounts();
+    const reverse = await agent.rpc("pilot_commit_receipt", {
+      p_business_id: fixture.ids.businesses.a,
+      p_venue_id: fixture.ids.venues.a1,
+      p_operation_key: randomUUID(),
+      p_command: { version: 1, kind: "reverse", receipt_id: randomUUID(), source_ref: "agent denial", reason: "agent denial" },
+    });
+    expect(reverse.error?.code).toBe("42501");
+    expect(reverse.error?.message).toMatch(/_DENIED$/);
+
+    const move = await agent.rpc("pilot_commit_venue_place", {
+      p_tenant_id: fixture.ids.businesses.a,
+      p_venue_id: fixture.ids.venues.a1,
+      p_operation_key: randomUUID(),
+      p_command: {
+        version: 1, kind: "move", bottleId: randomUUID(), lotId: randomUUID(),
+        packageId: fixture.ids.catalog.packageId, wineId: fixture.ids.catalog.wineId,
+        capturedCapacityMl: 750, expectedVersion: 0, expectedRemainingMl: 750,
+        expectedStatus: "sealed", expectedRetired: false,
+        sourcePlaceId: randomUUID(), destinationPlaceId: randomUUID(),
+        reason: "Agent denial move", confirmsSameBottlePresent: true,
+      },
+    });
+    expect(move.error?.code).toBe("42501");
+    expect(move.error?.message).toMatch(/_DENIED$/);
+    expect(mutableRowCounts()).toEqual(before);
   });
 
   test("direct inserts and a self-granted capability are refused", async () => {
-    for (const table of ["stock_operations", "scope_grants", "pilot_catalog_approvals", "venues"]) {
+    for (const table of ["stock_operations", "scope_grants", "pilot_catalog_approvals", "venues", "receipts"]) {
       const insert = await agent.from(table).insert({});
       expect(insert.error?.code, table).toBe("42501");
     }
     const escalate = await agent.from("scope_grants").update({ can_receive: true }).eq("venue_id", fixture.ids.venues.a1).select();
     expect(escalate.error?.code).toBe("42501");
-    expect(ledgerCount()).toBe(0);
+    expect(mutableRowCounts()).toEqual({ ops: 0, facts: 0, drafts: 0 });
   });
 });
