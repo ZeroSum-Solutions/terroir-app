@@ -8,6 +8,8 @@ const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
   "/pilot/today",
+  "/practice", "/practice/wines", "/practice/count", "/practice/service",
+  "/practice/collector", "/practice/collector/cellar", "/practice/collector/tonight", "/practice/collector/activity",
 ]);
 
 const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
@@ -58,6 +60,21 @@ const REQUIRED_ASSETS = new Set([
   "/apple-icon.png",
   "/favicon.ico",
   "/icon.png",
+  "/fonts/instrument-sans.woff2",
+  "/photos/bottle-red.jpg",
+  "/photos/bottle-rose.jpg",
+  "/photos/bottle-sparkling.jpg",
+  "/photos/bottle-white.jpg",
+  "/photos/bottles-row.jpg",
+  "/photos/chip-red.jpg",
+  "/photos/chip-rose.jpg",
+  "/photos/chip-sparkling.jpg",
+  "/photos/chip-white.jpg",
+  "/photos/glass-empty.jpg",
+  "/photos/hands.jpg",
+  "/photos/lens-bead.jpg",
+  "/photos/pour.jpg",
+
   // Reviewed Lit Rack font files and their copied notices. Exact paths only:
   // registering these reads does not expose the public directory or writers.
   "/icon.svg",

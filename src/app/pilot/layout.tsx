@@ -1,3 +1,4 @@
+import "../lens.css";
 import { Suspense, type ReactNode } from "react";
 import { WorkspaceNavigation } from "./workspace-navigation";
 

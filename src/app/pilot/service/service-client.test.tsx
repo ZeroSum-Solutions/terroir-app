@@ -138,7 +138,8 @@ describe("real-data service workflow", () => {
   it("shows recorded volume gauges and real location cues without inventing a wine style", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(workspace)));
     const { container } = await mount();
-    const gauges = container.querySelectorAll('[role="meter"]');
+    const gauges = container.querySelectorAll('[aria-label="Physical venue bottles"] [role="meter"]');
+    expect(container.querySelectorAll('[aria-label="Wine brief"] [role="meter"]')).toHaveLength(workspace.bottles.filter(row=>row.bottle.status==="open").length);
     expect(gauges).toHaveLength(workspace.bottles.length);
     expect(gauges[0].getAttribute("aria-valuenow")).toBe(String(bottle.remainingMl));
     expect(gauges[0].getAttribute("aria-valuemax")).toBe(String(bottle.capturedCapacityMl));

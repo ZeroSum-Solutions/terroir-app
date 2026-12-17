@@ -9,12 +9,29 @@ import { loadProposals, scopeQuery, type ProposalLoad, type VenueSelection } fro
 
 /** The person's review surface for agent proposals in one venue. */
 export function TodayClient({ initialScope }: { initialScope?: VenueSelection }) {
+  const [revision,setRevision]=useState(0);
+  useEffect(()=>{
+    const reset=()=>setRevision(value=>value+1);
+    window.addEventListener("terroir:session-changed",reset);
+    return ()=>window.removeEventListener("terroir:session-changed",reset);
+  },[]);
+  return <ProposalList key={scopeQuery(initialScope)+":"+revision} initialScope={initialScope}/>;
+}
+
+function ProposalList({initialScope}:{initialScope?:VenueSelection}){
   const [load, setLoad] = useState<ProposalLoad | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    loadProposals(initialScope, controller.signal).then(setLoad, () => undefined);
+    loadProposals(initialScope, controller.signal).then(result=>{
+      if(controller.signal.aborted)return;
+      if(initialScope && result.kind==="loaded" && scopeQuery(result.scope)!==scopeQuery(initialScope)){
+        setLoad({kind:"unavailable"});
+        return;
+      }
+      setLoad(result);
+    }, () => {if(!controller.signal.aborted)setLoad({kind:"unavailable"});});
     return () => controller.abort();
   }, [initialScope, attempt]);
 

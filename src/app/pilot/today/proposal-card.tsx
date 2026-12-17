@@ -97,6 +97,7 @@ export function ProposalCard({ proposal, scope, onChange }: Props) {
       <p className={styles.location}>{statusText(proposal)}{summary.venueName ? ` · ${summary.venueName}` : ""}</p>
       <h2 className="font-serif text-xl">{quantityLabel}</h2>
       <p className="font-medium text-ink">{formatProposalWine(summary)}</p>
+      {pending && summary.vintageKind==="unknown" && <p className="lens-check">Check vintage against the delivery</p>}
       <p>
         {formatStockEffect(proposal)}
         Reference {summary.sourceRef ?? "not given"}. Proposed by the {proposal.agentRole} {proposal.proposer === "agent" ? "agent" : "person"}.

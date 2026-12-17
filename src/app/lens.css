@@ -1,0 +1,232 @@
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("/fonts/instrument-sans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-style: normal;
+  font-display: swap;
+}
+
+.lens-practice, .lit-rack-shell:has(.lit-rack-workspace):not([data-theme="dark"] *) {
+  --font-sans: "Instrument Sans", sans-serif;
+  --font-serif: var(--font-sans);
+  --t-primary: #0b0b0f;
+  --t-primary-hover: #2a2a32;
+  --t-accent: #0b0b0f;
+  --t-mark: #0b0b0f;
+  --t-focus: #0b0b0f;
+  --t-canvas: #f5f6f8;
+  --t-surface: #fbfbfc;
+  --t-surface-raised: #ffffff;
+  --t-surface-sunken: #e9ebef;
+  --t-wash: #eef0f3;
+  --lens-well: #e9ebef;
+  --t-ink: #0b0b0f;
+  --t-ink-soft: #4a4f5a;
+  --lens-ink-mute: #5e6470;
+  --t-grey: #5e6470;
+  --t-ink-disabled: #8a909c;
+  --t-grey-1: #c9cdd6; /* never text */
+  --t-grey-2: #8a909c; /* non-text only */
+  --t-rule: #d9dce2;
+  --t-rule-strong: #c9cdd6;
+  --t-hairline: #e3e5ea;
+  --t-edge: #8a909c;
+  --t-seal-ink: #ffffff;
+  /* "Ready" is plain ink on a neutral well: never green. */
+  --t-ready: #0b0b0f;
+  --t-ready-wash: #e9ebef;
+  --t-ready-ink: #0b0b0f;
+  --t-hold: #4a4f5a;
+  --t-hold-wash: #e9ebef;
+  --t-hold-ink: #0b0b0f;
+  --t-peak-wash: #e9ebef;
+  --t-peak-ink: #0b0b0f;
+  /* Risk areas are neutral wells; only the dot and the short status word carry --t-risk-ink. */
+  --t-risk-wash: #e9ebef;
+  --t-risk-ink: #4a1fe0;
+  --t-risk-fill: #5b2bff;
+  --t-risk-fill-hover: #4a1fe0;
+  --t-on-risk: #ffffff;
+  --t-window-ramp-start: #e3e5ea;
+  --t-window-marker: #0b0b0f;
+  --t-card-highlight: rgb(255 255 255 / 0.95);
+  --t-surface-inverse: #0b0b0f;
+  --t-on-inverse: #ffffff;
+  --t-scrim: rgb(11 11 15 / 0.32);
+  --t-glass: rgb(255 255 255 / 0.72);
+  --t-glass-solid: rgb(255 255 255 / 0.96);
+  --t-glass-edge: rgb(11 11 15 / 0.08);
+  --t-glass-shadow: rgb(20 22 40 / 0.1);
+  /* The lit slot is white glass; its ring is ink (see .rack-slot). */
+  --t-lit: #ffffff;
+  /* Ultraviolet: lens rim, "Check", open-checks counter. Nothing else. */
+  --lens-uv: #5b2bff;
+  --lens-uv-split: #2f5bff;
+  --lens-uv-lume: #9c7bff;
+
+  --shadow-glass-1: inset 0 1px 0 rgb(255 255 255 / 0.95), 0 0 0 1px rgb(11 11 15 / 0.05), 0 1px 2px rgb(20 22 40 / 0.06), 0 6px 14px -6px rgb(20 22 40 / 0.1), 0 22px 40px -24px rgb(20 22 40 / 0.22);
+  --shadow-glass-2: inset 0 1px 0 #fff, 0 0 0 1px rgb(11 11 15 / 0.05), 0 2px 4px rgb(20 22 40 / 0.05), 0 18px 36px -14px rgb(20 22 40 / 0.22);
+  --shadow-lens: 0 22px 34px -14px rgb(20 22 40 / 0.42), 0 4px 10px rgb(20 22 40 / 0.12);
+  --shadow-well: inset 0 1px 3px rgb(20 22 40 / 0.12);
+  --t-shadow-card: var(--shadow-glass-1);
+  --t-shadow-glass: var(--shadow-glass-2);
+  --glass-edge: linear-gradient(180deg, #fff, #e3e5ea 45%, #c9cdd6);
+
+  --lens-size: 96px;
+  --lens-magnify: 1.25;
+  --undo-duration: 10s;
+  color-scheme: light;
+}
+
+/*
+ * Layers Named because `z-50` used to mean both "toast"
+ * and "modal", so whether feedback landed above or below a dialog depended on
+ * DOM order. Nothing outside this ladder.
+ *
+ * Chrome geometry and the safe areas it reserves live here too: there were six
+ * hand-written safe-area formulas in the tree and two different header heights.
+ */
+.lens-practice, .lit-rack-shell:has(.lit-rack-workspace):not([data-theme="dark"] *) {
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-chrome: 20;
+  --z-drag: 30;
+  --z-overlay: 40;
+  --z-dialog: 50;
+  --z-toast: 60;
+
+  --chrome-header: 56px;
+  --chrome-tabbar: 64px;
+  --chrome-fab: 56px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --chrome-header-total: calc(var(--chrome-header) + var(--safe-top));
+  --chrome-tabbar-total: calc(var(--chrome-tabbar) + var(--safe-bottom));
+  /* The open ask panel around its answer: padding, title row, question, suggestions, input, gaps, bottom inset. */
+  --chrome-ask-frame: 226px;
+  /* The undo bar and its gap, above the ask panel while undo is possible. */
+  --chrome-undo: 72px;
+  /* The ask answer fills the space between the header and the panel's own chrome, never less than 12rem. */
+  --chrome-ask-answer: max(12rem, calc(100dvh - var(--chrome-header-total) - var(--chrome-tabbar-total) - var(--chrome-ask-frame)));
+  --chrome-ask-answer-undo: max(12rem, calc(var(--chrome-ask-answer) - var(--chrome-undo)));
+
+  /* Motion. Nothing animates without a token. Springs live in motion.ts. */
+  --motion-fast: 120ms;
+  --motion-normal: 200ms;
+  --motion-slow: 320ms;
+  --motion-press: 160ms;
+}
+
+
+.lens-practice, .lit-rack-shell:has(.lit-rack-workspace) {
+  font-family: "Instrument Sans", system-ui, sans-serif;
+  background: var(--t-canvas);
+  color: var(--t-ink);
+  --radius-card: 24px;
+  --radius-pill: 999px;
+}
+.lens-practice .font-display, .lit-rack-shell:has(.lit-rack-workspace) :is(.font-serif,h1,h2,h3,.lit-rack-brand) {
+  font-family: "Instrument Sans", system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: -.035em;
+}
+.lens-practice .card-surface, .lens-hero, .lens-panel,
+.lit-rack-shell:has(.lit-rack-workspace) :is([aria-label="Workspace quick actions"] a,article[data-proposal-id],.rounded-card:not(button):not(a)) {
+  background: linear-gradient(160deg,var(--t-surface-raised),var(--t-surface)) padding-box, var(--glass-edge,linear-gradient(var(--t-edge),var(--t-rule))) border-box;
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-glass-1,var(--t-shadow-card));
+  border-radius: 24px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lit-rack-shell:has(.lit-rack-workspace) main {background:var(--t-canvas)}
+.lit-rack-shell .lit-rack-tabs a { border-radius:18px }
+.lit-rack-shell .lit-rack-tabs a[aria-current="page"], .lens-facts button[aria-pressed="true"] {
+  color:var(--t-surface-raised); background:var(--t-ink);box-shadow: inset 0 2px 3px #ffffff30,0 4px 10px #0b0b0f22;
+}
+.lens-hero {overflow:hidden}
+.lens-scene {height:clamp(120px,22vh,210px); background:center 47% / cover url("/photos/bottles-row.jpg")}
+.lens-scene.personal {background-image:url("/photos/hands.jpg")}
+.lens-orb {display:inline-block; flex:none; width:38px;height:38px;border-radius:50%; background:center / cover url("/photos/lens-bead.jpg");box-shadow:0 2px 5px #0b0b0f20}
+.lens-panel {padding:clamp(14px,3vw,24px)}
+.lens-ask,.lens-action,.lens-practice-link {display:flex; align-items:center;gap:12px; min-height:48px; padding:8px 16px; border-radius:999px;box-shadow:var(--shadow-glass-2,var(--t-shadow-card)); background:var(--t-surface-raised)}
+.lens-action,.lens-practice-link {justify-content:space-between;flex-wrap:wrap;font-weight:600}
+.lens-action {background:linear-gradient(#303039,#0b0b0f);color:white;border:1px solid #ffffff40;box-shadow:inset 0 2px 4px #ffffff25,0 7px 14px -8px #0b0b0f70}
+.lens-action:disabled {background:var(--t-surface-sunken);color:var(--t-ink-soft)}
+.lens-practice-link span {font-weight:400;font-size:14px}
+.lens-ask {border:1px solid var(--t-edge);padding-inline-start:6px}
+.lens-ask input {min-width:0; flex:1; background:transparent}
+.lens-facts {display:flex;gap:8px;flex-wrap:wrap}
+.lens-facts>* {border-radius:999px;padding:8px 12px;background:var(--t-surface-sunken);font-weight:550;font-size:14px}
+.lens-facts button {min-height:44px;border:1px solid var(--t-edge)}
+.lens-result {padding:14px 0;border-bottom:1px solid var(--t-rule)}
+.lens-tiles {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px}
+.lens-tiles article {padding:16px;border-radius:20px;box-shadow:var(--shadow-glass-1);background:var(--t-surface-raised)}
+.lens-tiles [role=meter] {float:right;margin-left:10px}
+.lens-tiles p {font-size:14px;margin-block:6px}
+.lens-check {font-weight:600;color:var(--lens-uv,var(--t-ink));display:flex;gap:10px;align-items:center}
+.lens-check::before {content:"";display:block;width:30px;height:30px;border-radius:50%;border:2px solid currentColor;background:center / cover url("/photos/lens-bead.jpg")}
+@media(prefers-reduced-motion:no-preference){
+  .lens-check::before {animation:lens-review 2s ease-in-out 2 alternate}
+  @keyframes lens-review {to{transform:translateX(5px) scale(1.12)}}
+}
+
+.lens-practice .text-ink-mute {color:var(--lens-ink-mute)}
+.lens-practice .font-figure {font-variant-numeric:tabular-nums}
+@media (prefers-color-scheme:dark) {
+  :root:not([data-theme]) .lit-rack-shell:has(.lit-rack-workspace) {
+    --t-primary:inherit;
+    --t-primary-hover:inherit;
+    --t-accent:inherit;
+    --t-mark:inherit;
+    --t-focus:inherit;
+    --t-canvas:inherit;
+    --t-surface:inherit;
+    --t-surface-raised:inherit;
+    --t-surface-sunken:inherit;
+    --t-wash:inherit;
+    --t-ink:inherit;
+    --t-ink-soft:inherit;
+    --t-grey:inherit;
+    --t-ink-disabled:inherit;
+    --t-grey-1:inherit;
+    --t-grey-2:inherit;
+    --t-rule:inherit;
+    --t-rule-strong:inherit;
+    --t-hairline:inherit;
+    --t-edge:inherit;
+    --t-seal-ink:inherit;
+    --t-ready:inherit;
+    --t-ready-wash:inherit;
+    --t-ready-ink:inherit;
+    --t-hold:inherit;
+    --t-hold-wash:inherit;
+    --t-hold-ink:inherit;
+    --t-peak-wash:inherit;
+    --t-peak-ink:inherit;
+    --t-risk-wash:inherit;
+    --t-risk-ink:inherit;
+    --t-risk-fill:inherit;
+    --t-risk-fill-hover:inherit;
+    --t-on-risk:inherit;
+    --t-window-ramp-start:inherit;
+    --t-window-marker:inherit;
+    --t-card-highlight:inherit;
+    --t-surface-inverse:inherit;
+    --t-on-inverse:inherit;
+    --t-scrim:inherit;
+    --t-glass:inherit;
+    --t-glass-solid:inherit;
+    --t-glass-edge:inherit;
+    --t-glass-shadow:inherit;
+    --t-lit:inherit;
+    --t-shadow-card:inherit;
+    --t-shadow-glass:inherit;
+    color-scheme:dark;
+    --glass-edge:linear-gradient(var(--t-edge),var(--t-rule));
+    --shadow-glass-1:var(--t-shadow-card);
+    --shadow-glass-2:var(--t-shadow-glass);
+    --lens-uv:var(--t-ink);
+  }
+}

@@ -1,0 +1,351 @@
+.lens-practice {
+/*
+ * Lens component recipes. Everything sits in the components layer, so a
+ * Tailwind utility on the same element still wins (features keep their
+ * aria-pressed and state classes). Values come from the tokens in globals.css.
+ */
+@layer components {
+  /* ── Buttons ───────────────────────────────────────────── */
+  .btn {
+    position: relative;
+    isolation: isolate;
+    /* The default padding lives here, under the utilities layer, so a caller's px-* or p-* always wins. */
+    padding: var(--spacing-xs) var(--spacing-md);
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    transition: filter var(--motion-press) var(--ease-out), box-shadow var(--motion-press) var(--ease-out);
+  }
+  .btn-ink {
+    color: #fff;
+    border-color: transparent;
+    background:
+      radial-gradient(120% 90% at 50% -30%, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0) 58%),
+      linear-gradient(180deg, #2a2a32, #0b0b0f 62%);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), inset 0 -1px 0 rgb(0 0 0 / 0.6), 0 1px 0 rgb(255 255 255 / 0.9), 0 10px 20px -10px rgb(11 11 15 / 0.6);
+  }
+  .btn-ink::before {
+    content: "";
+    position: absolute;
+    inset-inline: 14px;
+    top: 3px;
+    height: 42%;
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0));
+    pointer-events: none;
+  }
+  .btn-glass {
+    color: var(--t-ink);
+    border-color: transparent;
+    background: linear-gradient(180deg, #fff, #f1f2f5) padding-box, var(--glass-edge) border-box;
+    box-shadow: inset 0 1px 0 #fff, inset 0 -1px 0 rgb(20 22 40 / 0.04), 0 0 0 1px rgb(11 11 15 / 0.06), 0 1px 2px rgb(20 22 40 / 0.07), 0 8px 16px -9px rgb(20 22 40 / 0.26);
+  }
+  @media (hover: hover) {
+    .btn-ink:not(:disabled):hover, .btn-glass:not(:disabled):hover { filter: brightness(1.04); }
+  }
+  /* Selected toggle: an ink ring inside the glass. */
+  .btn-glass[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 2px var(--t-ink), 0 1px 2px rgb(20 22 40 / 0.06);
+  }
+  /* A control that is waiting: recessed into the well, never greyed-out text. */
+  .btn-wait,
+  .btn:disabled {
+    color: var(--t-ink-soft);
+    border-color: transparent;
+    background: var(--lens-well);
+    box-shadow: inset 0 1px 3px rgb(20 22 40 / 0.12), inset 0 -1px 0 rgb(255 255 255 / 0.9);
+    filter: none;
+    cursor: not-allowed;
+  }
+  .btn:disabled::before { display: none; }
+
+  /* ── Open-checks counter: ultraviolet pill ─────────────── */
+  .uv-counter {
+    display: inline-grid;
+    place-items: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #fff;
+    background: var(--lens-uv);
+    box-shadow: 0 0 0 2px rgb(91 43 255 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.35);
+  }
+
+  /* ── Sample tag ─────────────────────────────────────────── */
+  .tag-well {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--t-ink-soft);
+    background: var(--lens-well);
+    box-shadow: inset 0 1px 2px rgb(20 22 40 / 0.1);
+  }
+
+  /* ── Glass slab variants ────────────────────────────────── */
+  .slab-hi { box-shadow: var(--shadow-glass-2); }
+  .well-panel {
+    border-radius: var(--radius-md);
+    background: linear-gradient(180deg, #f7f8fa, #f1f2f5);
+    box-shadow: inset 0 1px 0 #fff, inset 0 0 0 1px rgb(11 11 15 / 0.05);
+  }
+
+  /* ── The lens ───────────────────────────────────────────── */
+  .lens {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: var(--lens-size);
+    height: var(--lens-size);
+    flex: none;
+    border-radius: 50%;
+    background: #fff;
+  }
+  .lens-shadow {
+    position: absolute;
+    left: 14%;
+    top: 26%;
+    width: 100%;
+    height: 94%;
+    border-radius: 50%;
+    z-index: -1;
+    filter: blur(4px);
+    background:
+      radial-gradient(40% 22% at 56% 70%, #fff, rgb(255 255 255 / 0) 72%),
+      radial-gradient(closest-side, rgb(20 22 48 / 0.04) 55%, rgb(20 22 48 / 0.2) 80%, rgb(20 22 48 / 0));
+    pointer-events: none;
+  }
+  .lens-glass {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    pointer-events: none;
+    background:
+      radial-gradient(30% 16% at 34% 17%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0) 75%),
+      radial-gradient(circle at 50% 50%, rgb(255 255 255 / 0) 0 64%, rgb(150 158 182 / 0.34) 74%, rgb(255 255 255 / 0.92) 84%, rgb(160 168 190 / 0.3) 92%, rgb(255 255 255 / 0.95) 97%, rgb(200 205 218 / 0.6) 100%),
+      radial-gradient(30% 10% at 60% 88%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0) 75%);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.95), inset 0 10px 14px rgb(255 255 255 / 0.6), inset 0 -12px 18px rgb(91 43 255 / 0.14), inset 0 0 24px rgb(20 22 40 / 0.12), var(--shadow-lens);
+  }
+  .lens-rim,
+  .lens-rim::before,
+  .lens-rim::after {
+    position: absolute;
+    inset: -1px;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .lens-rim { border: 2px solid var(--lens-uv); }
+  .lens-rim::before { content: ""; inset: -2px; border: 1px solid var(--lens-uv-split); transform: translate(1px, 0.5px); opacity: 0.8; }
+  .lens-rim::after { content: ""; inset: -2px; border: 1px solid var(--lens-uv-lume); transform: translate(-1px, -0.5px); opacity: 0.85; }
+  /* The magnified value: the plain 1.25x scale is the refraction. */
+  .lens-value {
+    position: relative;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    transform: scale(var(--lens-magnify));
+  }
+  .lens .lens-word {
+    position: absolute;
+    inset-inline: 0;
+    top: 11px;
+    text-align: center;
+    line-height: 1;
+  }
+  .lens .lens-value { margin-top: 10px; }
+  .lens-word {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--lens-uv);
+  }
+
+  /* ── Wine-style photo chip ──────────────────────────────── */
+  .wine-chip {
+    display: inline-block;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background:
+      radial-gradient(48% 34% at 32% 22%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0) 70%),
+      radial-gradient(circle at 50% 60%, #f4f5f7, #dfe2e7 80%);
+    background-size: 260%;
+    background-position: 48% 56%;
+    box-shadow: inset 0 0 0 1px rgb(11 11 15 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.7), 0 4px 8px -4px rgb(20 22 40 / 0.3);
+  }
+
+  /* ── Level gauge: glass tube on a darker neutral backing ── */
+  .gauge-tube {
+    position: relative;
+    flex: none;
+    width: 20px;
+    height: 56px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: linear-gradient(90deg, #cfd3da, #dde0e5 45%, #cfd3da);
+    box-shadow: inset 0 0 0 1px rgb(11 11 15 / 0.22), inset 0 2px 3px rgb(20 22 40 / 0.18), 0 6px 10px -6px rgb(20 22 40 / 0.3);
+  }
+  .gauge-liq {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    background: linear-gradient(90deg, #3a3e47, #5e6470 50%, #3a3e47);
+    background-size: auto 280%;
+    background-position: 42% 59%;
+    /* The fill boundary: a crisp ink meniscus line on top of the liquid. */
+    box-shadow: inset 0 2px 0 var(--t-ink), inset 0 3px 0 rgb(255 255 255 / 0.6);
+  }
+  .gauge-tube::after {
+    content: "";
+    position: absolute;
+    left: 22%;
+    top: 6%;
+    width: 22%;
+    height: 88%;
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.15));
+    pointer-events: none;
+  }
+
+  /* ── Rack: a recessed well of slots ─────────────────────── */
+  .rack-well {
+    border-radius: 20px;
+    padding: 14px 12px 10px;
+    background: linear-gradient(180deg, #eef0f3, #e6e8ec);
+    box-shadow: inset 0 1px 3px rgb(20 22 40 / 0.1), inset 0 -1px 0 #fff, 0 1px 0 #fff;
+  }
+  .rack-slot {
+    position: relative;
+    aspect-ratio: 1;
+    width: 100%;
+    max-width: 40px;
+    justify-self: center;
+    border-radius: 50%;
+  }
+  .rack-slot[data-slot="empty"] {
+    background: radial-gradient(circle at 50% 40%, #dde0e5, #e9ebef 70%);
+    box-shadow: inset 0 2px 4px rgb(20 22 40 / 0.16), inset 0 -1px 0 rgb(255 255 255 / 0.9);
+  }
+  .rack-slot[data-slot="filled"] {
+    background: radial-gradient(circle at 34% 28%, #fff 0 8%, rgb(255 255 255 / 0) 30%), radial-gradient(circle at 50% 55%, #cdd1d9, #aeb3be 75%);
+    box-shadow: inset 0 -2px 4px rgb(20 22 40 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.8), 0 3px 5px -2px rgb(20 22 40 / 0.35);
+  }
+  /* This wine: its own colour behind an ink ring, lifted on light. */
+  .rack-slot[data-slot="this"] {
+    background: radial-gradient(circle at 34% 26%, rgb(255 255 255 / 0.95) 0 9%, rgb(255 255 255 / 0) 32%), radial-gradient(circle at 50% 60%, #4a4f5a, #0b0b0f 80%);
+    background-size: 100%, 300%;
+    background-position: 0 0, 50% 70%;
+    box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px var(--t-ink), 0 8px 14px -4px rgb(20 22 40 / 0.45), inset 0 -3px 6px rgb(0 0 0 / 0.25);
+    transform: translateY(-2px);
+  }
+  .rack-slot[data-slot="this"][aria-current="location"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 10%;
+    bottom: -14px;
+    height: 10px;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, #fff, rgb(255 255 255 / 0));
+    filter: blur(1px);
+  }
+
+  /* ── Undo pill drain ────────────────────────────────────── */
+  .undo-drain {
+    position: absolute;
+    inset: 0;
+    transform-origin: 0 50%;
+    background: linear-gradient(180deg, rgb(201 205 214 / 0.55), rgb(201 205 214 / 0.75));
+    z-index: 0;
+    pointer-events: none;
+  }
+
+  /* ── Floating glass: ask pill and sheet, undo pill ───────── */
+  .glass-float {
+    border: 1px solid transparent;
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.95), rgb(246 247 249 / 0.92)) padding-box, var(--glass-edge) border-box;
+    box-shadow: var(--shadow-glass-2);
+  }
+  @supports (backdrop-filter: blur(14px)) or (-webkit-backdrop-filter: blur(14px)) {
+    .glass-float {
+      background: linear-gradient(180deg, rgb(255 255 255 / 0.9), rgb(246 247 249 / 0.86)) padding-box, var(--glass-edge) border-box;
+      -webkit-backdrop-filter: blur(14px) saturate(1.2);
+      backdrop-filter: blur(14px) saturate(1.2);
+    }
+  }
+  /* The open ask panel clips what grows inside it; the closed pill does not, so its focus ring stays whole. */
+  .ask-island:not([data-state="closed"]) { overflow: clip; }
+  /* The ask row's floor: canvas from the tab bar up to the middle of the pill, so the page does not show
+     through the gap between the pill and the tab bar. It fades out by the top of the pill. */
+  .ask-floor {
+    background: linear-gradient(to top, var(--t-canvas) calc(var(--spacing-xs) + var(--chrome-fab) / 2), rgb(245 246 248 / 0) calc(var(--spacing-xs) + var(--chrome-fab)));
+  }
+  /* The ask form is the panel's fixed floor: a backing in the panel's own glass hides an answer that slides up behind it. */
+  .ask-dock { position: relative; z-index: 1; }
+  .ask-dock::before {
+    content: "";
+    position: absolute;
+    inset: calc(var(--spacing-xs) * -1) calc(var(--spacing-sm) * -1) calc(var(--spacing-sm) * -1);
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgb(246 247 249 / 0), rgb(246 247 249) var(--spacing-xs));
+  }
+  .ask-bead {
+    position: relative;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background:
+      radial-gradient(48% 34% at 32% 22%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0) 70%),
+      radial-gradient(circle, rgb(255 255 255 / 0) 58%, rgb(185 192 210 / 0.4) 80%, rgb(255 255 255 / 0.9) 92%),
+      #f1f2f6;
+    box-shadow: inset 0 0 0 1px #fff, 0 0 0 1px rgb(11 11 15 / 0.1), 0 6px 10px -4px rgb(20 22 40 / 0.35);
+  }
+
+  /* ── Tab bar ────────────────────────────────────────────── */
+  .tabs-frost {
+    background: linear-gradient(180deg, rgb(245 246 248 / 0.86), rgb(245 246 248 / 0.98));
+    border-top: 1px solid rgb(255 255 255 / 0.9);
+    box-shadow: 0 -1px 0 rgb(11 11 15 / 0.06);
+  }
+  @supports (backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px)) {
+    .tabs-frost {
+      background: linear-gradient(180deg, rgb(245 246 248 / 0.72), rgb(245 246 248 / 0.96));
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+    }
+  }
+  /* The header's frost sits on a pseudo-element: a backdrop-filter on the header itself would make it the
+     containing block of the menu's fixed dismissal layer and shrink that layer to the header's 56 px. */
+  .header-frost { isolation: isolate; background: none; }
+  .header-frost::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgb(245 246 248 / 0.86), rgb(245 246 248 / 0.98));
+  }
+  @supports (backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px)) {
+    .header-frost::before {
+      background: linear-gradient(180deg, rgb(245 246 248 / 0.72), rgb(245 246 248 / 0.96));
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+    }
+  }
+  .tab-on {
+    color: var(--t-ink);
+    border: 1px solid transparent;
+    background: linear-gradient(180deg, #fff, #f3f4f7) padding-box, var(--glass-edge) border-box;
+    box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgb(11 11 15 / 0.05), 0 2px 4px rgb(20 22 40 / 0.08), 0 14px 22px -12px rgb(20 22 40 / 0.4);
+    transform: translateY(-1px);
+  }
+}
+}

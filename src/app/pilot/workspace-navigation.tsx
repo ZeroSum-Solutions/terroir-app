@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Archive, Compass, ListChecks, PackageOpen, SlidersHorizontal, Wine } from "lucide-react";
-import { LitRackMark } from "@/components/terroir-ui/lit-rack-mark";
+import { CalendarDays, Archive, Compass, ListChecks, PackageOpen, SlidersHorizontal, Wine } from "lucide-react";
+
 import { ThemeToggle } from "@/app/(app)/theme-toggle";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -25,6 +25,7 @@ function sections(context: WorkspaceContext): { path: WorkspacePath; label: stri
     { path: "/pilot/discovery", label: "Discover" },
   ];
   return [
+    ...(context.capabilities.receive || context.capabilities.correct ? [{ path: "/pilot/today" as const, label: "Today" }] : []),
     ...(context.capabilities.service ? [{ path: "/pilot/service" as const, label: "Service" }] : []),
     ...(context.capabilities.receive || context.capabilities.correct ? [{ path: "/pilot/receiving" as const, label: "Receive" }] : []),
     ...(context.capabilities.count ? [{ path: "/pilot/count" as const, label: "Count" }] : []),
@@ -33,7 +34,7 @@ function sections(context: WorkspaceContext): { path: WorkspacePath; label: stri
 }
 
 function SectionIcon({ path }: { path: WorkspacePath }) {
-  const Icon = path === "/pilot/service" ? Wine : path === "/pilot/receiving" ? PackageOpen : path === "/pilot/count" ? ListChecks : path === "/pilot/collection" ? Archive : Compass;
+  const Icon = path === "/pilot/today" ? CalendarDays : path === "/pilot/service" ? Wine : path === "/pilot/receiving" ? PackageOpen : path === "/pilot/count" ? ListChecks : path === "/pilot/collection" ? Archive : Compass;
   return <Icon size={22} strokeWidth={1.75} aria-hidden="true" />;
 }
 
@@ -72,7 +73,7 @@ export function WorkspaceNavigation() {
     <header className="lit-rack-workspace">
       <div>
         <div className="lit-rack-bar">
-          <Link href="/pilot" onClick={(event) => { if (!requestWorkspaceNavigation("/pilot")) event.preventDefault(); }} className="lit-rack-brand focus-ring" aria-label="Terroir home"><LitRackMark /> <span>terroir</span></Link>
+          <Link href="/pilot" onClick={(event) => { if (!requestWorkspaceNavigation("/pilot")) event.preventDefault(); }} className="lit-rack-brand focus-ring" aria-label="Terroir home"><span className="lens-orb" aria-hidden="true" /> <span>terroir</span></Link>
           {current ? (
             <label className="lit-rack-workspace-picker">
               <span className="sr-only">Authenticated workspace</span>

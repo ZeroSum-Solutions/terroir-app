@@ -8,3 +8,7 @@ Third-party material in this repository:
 - **Fonts.** Geist, Geist Mono and Newsreader in `public/terroir-v3/fonts/`, under the SIL Open Font License. The licence texts are beside the files.
 - **Icons.** Lucide (ISC) and Feather (MIT) in `public/terroir-v3/identity/icons.svg`. The licence text is beside the file.
 - **Map outlines.** `src/lib/atlas/world-paths.generated.ts` derives from the `world-atlas` package (ISC licence), which is built from Natural Earth data (public domain).
+
+## Terroir Lens
+
+Instrument Sans is distributed under the SIL Open Font License 1.1. See public/fonts/instrument-sans-OFL.txt. The generic Terroir Lens photographs are described in public/photos/NOTICE.md.
