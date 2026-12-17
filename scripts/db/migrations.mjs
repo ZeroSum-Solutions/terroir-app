@@ -2,6 +2,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { topLevelStatementHeads } from "./sql-statements.mjs";
+
 const FILE = /^(\d{4})_([a-z0-9_]+)\.sql$/;
 // A migration that ends or opens its own transaction would split the file from
 // its history row, which share one `psql -1` transaction.
@@ -32,6 +34,11 @@ export function forwardMigrations(directory) {
     // Checked here, before any lock or teardown, so a collision never costs a database.
     historyTag(migration);
     // The history row follows the file on the same stdin stream; COPY FROM STDIN would read it as data.
+    // The Supabase CLI runs a file outside an explicit transaction block, where Postgres
+    // refuses a top-level LOCK; inside a DO block or function body it is accepted.
+    // A per-statement directive would end a DO-block lock with its statement and leave a partial file on failure.
+    if (/transaction\s*=\s*false/i.test(sql)) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} opts out of one transaction per file.`);
+    if (statementHeads(migration).includes("lock")) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} has a top-level LOCK statement; put it in a DO block so the Supabase CLI can apply the file (safe only while the runner applies the file as one transaction).`);
     if (/\bcopy\b[\s\S]*?\bfrom\s+stdin\b/i.test(withoutComments(sql))) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} uses COPY ... FROM STDIN, which would swallow its history row.`);
     migrations.push(migration);
   }
@@ -44,6 +51,14 @@ export function forwardMigrations(directory) {
 /** SQL with comments blanked, so a comment can neither hide COPY ... FROM STDIN nor trip the check. */
 export function withoutComments(sql) {
   return sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ");
+}
+
+function statementHeads(migration) {
+  try {
+    return topLevelStatementHeads(migration.sql);
+  } catch (error) {
+    throw new Error(`REFUSING: migration ${migration.version}_${migration.name} could not be scanned: ${error.message}.`);
+  }
 }
 
 export const HISTORY_TABLE_SQL = `create schema if not exists supabase_migrations;

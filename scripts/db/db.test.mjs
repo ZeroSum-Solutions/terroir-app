@@ -128,7 +128,7 @@ test("migrations are ordered, named strictly and unique", () => {
   }
 });
 
-test("migration validation rejects symlinks and top-level transaction statements before any teardown", () => {
+test("migration validation rejects symlinks, top-level transaction statements and top-level locks before any teardown", () => {
   const dir = mkdtempSync(join(tmpdir(), "terroir-migrations-"));
   try {
     writeFileSync(join(dir, "0001_a.sql"), "create table t(id int);\n");
@@ -139,6 +139,28 @@ test("migration validation rejects symlinks and top-level transaction statements
       writeFileSync(join(dir, "0002_b.sql"), bad);
       assert.throws(() => forwardMigrations(dir), /top-level transaction statement/, bad);
     }
+    writeFileSync(join(dir, "0002_b.sql"), "do $$begin\n lock table t in access exclusive mode nowait;\nend $$;\n");
+    assert.equal(forwardMigrations(dir).length, 2, "a lock inside a DO block is accepted");
+    for (const bad of [
+      "lock table t in access exclusive mode nowait;", "select 1;\n  LOCK t;", "do $tag$ begin end $tag$;\nlock table t;",
+      "select 1; lock table t;", "select '$$';\nlock t;\nselect '$$';", "select '/*';\nlock t;\nselect '*/';",
+      "-- /*\nlock t;\n-- */", "do $$ begin perform '--'; end $$;\nlock t;\ndo $$ begin end $$;",
+    ]) {
+      writeFileSync(join(dir, "0002_b.sql"), bad);
+      assert.throws(() => forwardMigrations(dir), /top-level LOCK statement/, bad);
+    }
+    for (const good of [
+      "/* a /* b */\nlock t;\n*/ select 1;", "do 'begin\nlock t;\nend';", "select 'first\nlock t;\nlast';",
+      "create table demo (\n lock boolean\n);", "do $café$ begin\nlock t;\nend $café$;", "select x$tag$ from y;\n",
+      "select e'it\\'s; lock t';", "select \"lock\" from t;",
+    ]) {
+      writeFileSync(join(dir, "0002_b.sql"), good);
+      assert.equal(forwardMigrations(dir).length, 2, good);
+    }
+    writeFileSync(join(dir, "0002_b.sql"), "-- pg-delta: transaction=false\nselect 1;");
+    assert.throws(() => forwardMigrations(dir), /opts out of one transaction per file/);
+    writeFileSync(join(dir, "0002_b.sql"), "select $$unterminated;");
+    assert.throws(() => forwardMigrations(dir), /could not be scanned/);
     rmSync(join(dir, "0002_b.sql"));
     symlinkSync(join(dir, "0001_a.sql"), join(dir, "0003_link.sql"));
     assert.throws(() => forwardMigrations(dir), /not a regular file/);
