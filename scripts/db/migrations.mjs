@@ -2,6 +2,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { topLevelStatementHeads } from "./sql-statements.mjs";
+
 const FILE = /^(\d{4})_([a-z0-9_]+)\.sql$/;
 // A migration that ends or opens its own transaction would split the file from
 // its history row, which share one `psql -1` transaction.
@@ -34,7 +36,7 @@ export function forwardMigrations(directory) {
     // The history row follows the file on the same stdin stream; COPY FROM STDIN would read it as data.
     // The Supabase CLI runs a file outside an explicit transaction block, where Postgres
     // refuses a top-level LOCK; inside a DO block or function body it is accepted.
-    if (/^\s*lock\b/im.test(withoutDollarQuoted(withoutComments(sql)))) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} has a top-level LOCK statement; put it in a DO block so the Supabase CLI can apply the file.`);
+    if (statementHeads(migration).includes("lock")) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} has a top-level LOCK statement; put it in a DO block so the Supabase CLI can apply the file.`);
     if (/\bcopy\b[\s\S]*?\bfrom\s+stdin\b/i.test(withoutComments(sql))) throw new Error(`REFUSING: migration ${migration.version}_${migration.name} uses COPY ... FROM STDIN, which would swallow its history row.`);
     migrations.push(migration);
   }
@@ -49,9 +51,12 @@ export function withoutComments(sql) {
   return sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ");
 }
 
-/** SQL with dollar-quoted bodies blanked, leaving only top-level statement text. */
-export function withoutDollarQuoted(sql) {
-  return sql.replace(/\$([A-Za-z_][A-Za-z0-9_]*)?\$[\s\S]*?\$\1\$/g, " ");
+function statementHeads(migration) {
+  try {
+    return topLevelStatementHeads(migration.sql);
+  } catch (error) {
+    throw new Error(`REFUSING: migration ${migration.version}_${migration.name} could not be scanned: ${error.message}.`);
+  }
 }
 
 export const HISTORY_TABLE_SQL = `create schema if not exists supabase_migrations;

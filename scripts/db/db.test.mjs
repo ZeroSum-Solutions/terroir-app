@@ -141,10 +141,24 @@ test("migration validation rejects symlinks, top-level transaction statements an
     }
     writeFileSync(join(dir, "0002_b.sql"), "do $$begin\n lock table t in access exclusive mode nowait;\nend $$;\n");
     assert.equal(forwardMigrations(dir).length, 2, "a lock inside a DO block is accepted");
-    for (const bad of ["lock table t in access exclusive mode nowait;", "select 1;\n  LOCK t;", "do $tag$ begin end $tag$;\nlock table t;"]) {
+    for (const bad of [
+      "lock table t in access exclusive mode nowait;", "select 1;\n  LOCK t;", "do $tag$ begin end $tag$;\nlock table t;",
+      "select 1; lock table t;", "select '$$';\nlock t;\nselect '$$';", "select '/*';\nlock t;\nselect '*/';",
+      "-- /*\nlock t;\n-- */", "do $$ begin perform '--'; end $$;\nlock t;\ndo $$ begin end $$;",
+    ]) {
       writeFileSync(join(dir, "0002_b.sql"), bad);
       assert.throws(() => forwardMigrations(dir), /top-level LOCK statement/, bad);
     }
+    for (const good of [
+      "/* a /* b */\nlock t;\n*/ select 1;", "do 'begin\nlock t;\nend';", "select 'first\nlock t;\nlast';",
+      "create table demo (\n lock boolean\n);", "do $café$ begin\nlock t;\nend $café$;", "select x$tag$ from y;\n",
+      "select e'it\\'s; lock t';", "select \"lock\" from t;",
+    ]) {
+      writeFileSync(join(dir, "0002_b.sql"), good);
+      assert.equal(forwardMigrations(dir).length, 2, good);
+    }
+    writeFileSync(join(dir, "0002_b.sql"), "select $$unterminated;");
+    assert.throws(() => forwardMigrations(dir), /could not be scanned/);
     rmSync(join(dir, "0002_b.sql"));
     symlinkSync(join(dir, "0001_a.sql"), join(dir, "0003_link.sql"));
     assert.throws(() => forwardMigrations(dir), /not a regular file/);

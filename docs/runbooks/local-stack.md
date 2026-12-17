@@ -223,9 +223,13 @@ each file and its history row in one `psql -1` transaction, and a `commit` insid
 file would end that transaction early. Under `psql -1` the lock is held until the file
 commits, as before.
 
-A local stack built before this change records the old text of 0166, so the history
-check refuses it. Rebuild it with `pnpm db:bootstrap --recreate`, which removes this
-project's volumes and any synthetic data in them.
+`pnpm db:bootstrap` stays the supported way to build the local stack. The CLI now gets
+past 0166 (`supabase db reset` applied 0001 to 0169 on 2026-12-16), but it records each
+migration as split statements, which the bootstrap history check and
+`scripts/local/verify-phase.mjs` do not accept. A stack the bootstrap built before this
+change records the old text of 0166 and is refused the same way. Rebuild either with
+`pnpm db:bootstrap --recreate`, which removes this project's volumes and any synthetic
+data in them.
 
 ## Hand-built stacks: default privileges
 

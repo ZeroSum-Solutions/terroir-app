@@ -6,7 +6,7 @@
 //      (`--recreate` first stops this project's stack and removes its volumes,
 //      whatever the database looks like);
 //   3. start the stack from a staged workdir whose migrations folder is empty,
-//      so the CLI applies nothing (it cannot apply 0166: no transaction);
+//      so the CLI applies nothing (bootstrap owns the history rows it checks);
 //   4. check the stack is ours, then revoke public default privileges;
 //   5. apply every migration with `psql -1`, each with its history row;
 //   6. print the post-state and check the history matches the files exactly.
