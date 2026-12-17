@@ -133,7 +133,7 @@ language sql stable security definer set search_path='' as $$
   and (p.kind<>'receive.commit_prepared_cost' or (
    p.created_by_actor_id=scope_internal.current_actor_id() and p.created_by_auth_user_id=auth.uid()
    and exists(select 1 from public.scope_grants g where g.actor_id=scope_internal.current_actor_id()
-    and g.tenant_id=p.owner_tenant_id and g.tenant_kind='business' and g.revoked_at is null and g.enter_cost and g.view_cost
+    and g.tenant_id=p.owner_tenant_id and g.tenant_kind='business' and g.revoked_at is null and g.can_receive and g.enter_cost and g.view_cost
     and (g.scope_kind='business_all' or (g.scope_kind='venue' and g.venue_id=p.venue_id))))) $$;
 -- The non-cost view. Authoritative identity comes strictly from the frozen basis; cost never leaves through here.
 create function agent_internal.view(p public.agent_proposals) returns jsonb

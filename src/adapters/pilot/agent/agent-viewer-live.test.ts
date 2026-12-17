@@ -266,6 +266,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
         p_business_id: business, p_venue_id: venue, p_id: executedId, p_digest: executedDigest,
       });
       expect(executedConfirm.error).toBeNull();
+      expect((executedConfirm.data as { status: string }).status).toBe("executed");
 
       const before = mutableRowCounts(seeded);
       const beforeStatuses = ownerQuery(`
