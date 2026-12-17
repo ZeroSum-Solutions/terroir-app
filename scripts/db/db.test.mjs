@@ -128,7 +128,7 @@ test("migrations are ordered, named strictly and unique", () => {
   }
 });
 
-test("migration validation rejects symlinks and top-level transaction statements before any teardown", () => {
+test("migration validation rejects symlinks, top-level transaction statements and top-level locks before any teardown", () => {
   const dir = mkdtempSync(join(tmpdir(), "terroir-migrations-"));
   try {
     writeFileSync(join(dir, "0001_a.sql"), "create table t(id int);\n");
@@ -138,6 +138,12 @@ test("migration validation rejects symlinks and top-level transaction statements
     for (const bad of ["commit;", "select 1;\nROLLBACK;", "begin;\nselect 1;", "start transaction;", "abort;"]) {
       writeFileSync(join(dir, "0002_b.sql"), bad);
       assert.throws(() => forwardMigrations(dir), /top-level transaction statement/, bad);
+    }
+    writeFileSync(join(dir, "0002_b.sql"), "do $$begin\n lock table t in access exclusive mode nowait;\nend $$;\n");
+    assert.equal(forwardMigrations(dir).length, 2, "a lock inside a DO block is accepted");
+    for (const bad of ["lock table t in access exclusive mode nowait;", "select 1;\n  LOCK t;", "do $tag$ begin end $tag$;\nlock table t;"]) {
+      writeFileSync(join(dir, "0002_b.sql"), bad);
+      assert.throws(() => forwardMigrations(dir), /top-level LOCK statement/, bad);
     }
     rmSync(join(dir, "0002_b.sql"));
     symlinkSync(join(dir, "0001_a.sql"), join(dir, "0003_link.sql"));
