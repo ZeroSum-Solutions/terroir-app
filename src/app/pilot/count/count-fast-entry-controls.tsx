@@ -54,24 +54,28 @@ export function CountFastEntryControls({ kind, max, value, subject, disabled, on
 
 function focusCountInput(key: string): boolean {
   const target = [...document.querySelectorAll<HTMLInputElement>("input[data-count-key]")].find(input => input.dataset.countKey === key);
-  if (!target) return false;
+  if (!target || target.disabled) return false;
   target.focus();
-  return true;
+  return document.activeElement === target;
 }
 
 /** The last edited lines of this cutoff. A chip moves focus to that line's input. */
-export function CountRecentStrip({ entries }: { entries: readonly RecentCountEntry[] }) {
+export function CountRecentStrip({ entries, visibleKeys, disabled = false }: {
+  entries: readonly RecentCountEntry[]; visibleKeys?: ReadonlySet<string>; disabled?: boolean;
+}) {
   const [hidden, setHidden] = useState<string | null>(null);
   if (entries.length === 0) return null;
+  const showHiddenNotice = hidden !== null && entries.some(entry => entry.key === hidden) && (!visibleKeys || !visibleKeys.has(hidden));
   return <nav aria-label="Recently entered counts" className="mt-md rounded-card border border-edge p-md">
     <p className="text-control text-ink-soft">Recently entered · tap to return to that line</p>
     <ul className={ROW}>
       {entries.map(entry => <li key={entry.key} className="min-w-0 max-w-full">
-        <PressButton type="button" className={`${CHIP} max-w-full truncate`} aria-label={`Go to ${entry.wine} at ${entry.place}, entered ${recentEntryValue(entry)}`}
+        <PressButton type="button" disabled={disabled} className={`${CHIP} max-w-full truncate`}
+          aria-label={`Go to ${entry.wine} at ${entry.place}${entry.tail ? `, ID ${entry.tail}` : ""}, entered ${recentEntryValue(entry)}`}
           onClick={() => setHidden(focusCountInput(entry.key) ? null : entry.key)}>{entry.wine} · {recentEntryValue(entry)}</PressButton>
       </li>)}
     </ul>
-    {hidden !== null && entries.some(entry => entry.key === hidden)
+    {showHiddenNotice
       ? <p role="status" className="mt-xs text-control text-ink-soft">That line is hidden by the current filters. Change the filters to show it.</p> : null}
   </nav>;
 }

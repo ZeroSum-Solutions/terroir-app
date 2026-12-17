@@ -107,14 +107,22 @@ describe("CountFastEntryControls", () => {
 });
 
 describe("CountRecentStrip", () => {
-  it("renders nothing without entries and focuses the matching input from a chip", async () => {
+  it("renders nothing without entries, disambiguates tails, focuses visible inputs, and clears hidden warnings when visibility returns", async () => {
     const empty = await render(<CountRecentStrip entries={[]} />); expect(empty.container.innerHTML).toBe("");
-    const { container } = await render(<><input data-count-key="lot:a" /><CountRecentStrip entries={[{ key: "lot:a", wine: "Wine", place: "Bin", value: "6", unit: "pkg" }, { key: "gone", wine: "Other", place: "Bin", value: "375", unit: "ml" }]} /></>);
-    expect(container.textContent).toContain("Wine · 6 pkg"); expect(container.textContent).toContain("Other · 375 ml");
-    await tap(named(container, "Go to Wine at Bin, entered 6 pkg"));
+    const entries = [
+      { key: "lot:a", wine: "Wine", place: "Bin", value: "6", unit: "pkg" as const, tail: "…00000001" },
+      { key: "gone", wine: "Wine", place: "Bin", value: "6", unit: "pkg" as const, tail: "…00000002" },
+    ];
+    const { container, root } = await render(<><input data-count-key="lot:a" /><CountRecentStrip entries={entries} visibleKeys={new Set(["lot:a"])} /></>);
+    expect(container.textContent).toContain("Wine · 6 pkg");
+    await tap(named(container, "Go to Wine at Bin, ID …00000001, entered 6 pkg"));
     expect(document.activeElement).toBe(container.querySelector('input[data-count-key="lot:a"]'));
-    await tap(named(container, "Go to Other at Bin, entered 375 ml"));
+    await tap(named(container, "Go to Wine at Bin, ID …00000002, entered 6 pkg"));
     expect(container.textContent).toContain("hidden by the current filters");
+    await act(async () => root.render(<><input data-count-key="lot:a" /><input data-count-key="gone" /><CountRecentStrip entries={entries} visibleKeys={new Set(["lot:a", "gone"])} /></>));
+    expect(container.textContent).not.toContain("hidden by the current filters");
+    await act(async () => root.render(<><input data-count-key="lot:a" disabled /><CountRecentStrip entries={entries} visibleKeys={new Set(["lot:a"])} disabled /></>));
+    expect([...container.querySelectorAll("button")].every(item => item.disabled)).toBe(true);
   });
 });
 

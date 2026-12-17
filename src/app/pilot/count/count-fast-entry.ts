@@ -73,7 +73,7 @@ export const BOTTLE_PRESETS: readonly BottlePreset[] = [
 /** Sealed-package steps; `Set 0` is a separate explicit zero. */
 export const SEALED_STEPS: readonly number[] = [-1, 1, 6, 12];
 
-export type RecentCountEntry = { key: string; wine: string; place: string; value: string; unit: "ml" | "pkg" };
+export type RecentCountEntry = { key: string; wine: string; place: string; value: string; unit: "ml" | "pkg"; tail?: string };
 
 /** Newest first, one entry per line key, at most `limit` entries. Returns a new array. */
 export function recordRecentCountEntry(entries: readonly RecentCountEntry[], next: RecentCountEntry, limit = 5): RecentCountEntry[] {
