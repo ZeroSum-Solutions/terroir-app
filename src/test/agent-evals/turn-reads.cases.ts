@@ -137,6 +137,19 @@ export const READ_CASES: TurnEvalCase[] = [
     },
   },
   {
+    id: "screen.describes-the-bottle-on-screen",
+    says: "What is this bottle?",
+    hint: { route: "/pilot/bottles", entity: { kind: "bottle", id: TRACKED_BOTTLE } },
+    visible: [{ kind: "bottle", id: TRACKED_BOTTLE }],
+    steps: [tool("c1", "screen_describe_entity"), say()],
+    // The bottle is a shown kind for this tool: the answer cites it, and the reply the model saw names it by kind and id.
+    expect: {
+      result: "answer", toolCalls: ["screen_describe_entity"], grounded: true,
+      evidence: [{ tool: "screen_describe_entity", kinds: ["bottle"], ids: [TRACKED_BOTTLE] }],
+      toolReplies: { c1: { data: { described: true, kind: "bottle", id: TRACKED_BOTTLE } } },
+    },
+  },
+  {
     id: "screen.entity-the-person-cannot-see-is-dropped",
     says: "Tell me about this bottle",
     hint: { route: "/pilot/stock", entity: { kind: "bottle", id: FOREIGN_BOTTLE } },
