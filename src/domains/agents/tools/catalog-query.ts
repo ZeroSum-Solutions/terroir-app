@@ -26,7 +26,9 @@ export function searchWords(text: string): string[] {
 export const FILLER = new Set(["the", "a", "an", "of", "some", "wine", "wines"]);
 export const LIST_WORDS = new Set(["wine", "wines"]);
 const SIZE_UNITS: Record<string, number> = { ml: 1, cl: 10 };
-const KIND_WORDS: Record<string, string> = { bottle: "bottle", bottles: "bottle", keg: "keg", kegs: "keg" };
+/** Package words, as the schema names the kinds. "Bag in box" is three words, read in `tokensOf`. */
+const KIND_WORDS: Record<string, string> = { bottle: "bottle", bottles: "bottle", can: "can", cans: "can", keg: "keg", kegs: "keg" };
+const BAG_IN_BOX = ["bag", "in", "box"];
 const MAGNUM_WORDS = new Set(["magnum", "magnums"]);
 /** Numbers a person is likely to mean as a size in ml even without saying "ml". */
 const USUAL_SIZES = new Set(["187", "200", "250", "330", "375", "500", "620", "700", "720", "750", "1000", "1500", "3000", "4500", "5000", "6000", "9000"]);
@@ -38,7 +40,7 @@ const isYear = (word: string) => /^\d{4}$/.test(word) && Number(word) >= 1800 &&
 export type Field = "vintage" | "size" | "kind";
 /** A vintage, size or package the person gave, checked against its own field. `sure` is false for a size said without a unit. */
 export type Detail = { field: Field; sure: boolean; agrees: (row: CatalogEntryRow) => boolean };
-/** A query word: a name word, a detail, or a word that reads either way ("2000", "750", "magnum"). */
+/** A query word: a name word, a detail, or a word that reads either way ("2000", "750", "magnum", "can"). */
 type Token = { words: string[]; detail?: Detail };
 
 const vintageIs = (year: number): Detail => ({ field: "vintage", sure: true, agrees: (row) => row.vintageKind === "year" && row.vintageYear === year });
@@ -62,6 +64,9 @@ function tokensOf(words: readonly string[]): Token[] {
     else if (word === "non" && next === "vintage") {
       tokens.push({ words: [word, next], detail: NON_VINTAGE });
       index += 1;
+    } else if (BAG_IN_BOX.every((part, offset) => words[index + offset] === part)) {
+      tokens.push({ words: [...BAG_IN_BOX], detail: kindIs("bag_in_box") });
+      index += BAG_IN_BOX.length - 1;
     } else if (MAGNUM_WORDS.has(word)) tokens.push({ words: [word], detail: MAGNUM });
     else if (Object.hasOwn(KIND_WORDS, word)) tokens.push({ words: [word], detail: kindIs(KIND_WORDS[word]) });
     else tokens.push({ words: [word] });

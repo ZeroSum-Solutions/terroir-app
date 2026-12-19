@@ -90,6 +90,12 @@ describe("catalog_search", () => {
     expect(searchCatalog(catalog, "rougeard 2018")).toMatchObject({ match: "partial" });
     expect(searchCatalog(catalog, "rougeard 375")).toMatchObject({ match: "partial" });
     expect(searchCatalog(catalog, "rougeard keg")).toMatchObject({ match: "partial" });
+    // Every package kind the schema has is a detail: a can or a bag in box is never a bottle.
+    const can = catalogEntry(8, { producerName: "Synthetic Estate", wineName: "Rosé", packageKind: "can", volumeMl: 250 });
+    const box = catalogEntry(9, { producerName: "Synthetic Estate", wineName: "Rosé", packageKind: "bag_in_box", volumeMl: 3000 });
+    expect(searchCatalog([can, box], "Rosé can")).toEqual({ match: "exact", rows: [can] });
+    expect(searchCatalog([can, box], "Rosé bag-in-box")).toEqual({ match: "exact", rows: [box] });
+    expect(searchCatalog([can, box], "Rosé bottle")).toMatchObject({ match: "partial" });
     // A 2000 ml package is not the 2000 vintage.
     const riesling = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Riesling", vintageYear: 2019, volumeMl: 2000 });
     expect(searchCatalog([riesling], "Riesling 2000")).toEqual({ match: "partial", rows: [riesling] });
@@ -221,6 +227,7 @@ describe("catalog_search", () => {
     expect(listing?.description).toMatch(/never shows it is not approved/);
     expect(listing?.description).not.toMatch(/not listed is not approved/);
     expect(listing?.description).toMatch(/only when match is exact, matched is 1 and the reply is not truncated/);
+    expect(listing?.description).toMatch(/never propose a wine whose vintage, size or package kind differs/);
   });
 
   it("says when an exact match is more than one wine or was cut off", async () => {
