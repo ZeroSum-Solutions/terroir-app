@@ -15,6 +15,7 @@ import { OWNED_ENDPOINTS } from "../../../scripts/db/stack.mjs";
 import { journalDirFor } from "../../../scripts/local/live-journal.mjs";
 import { VERIFICATION_VARIABLE } from "../../../scripts/local/live-verification.mjs";
 import { cleanupPilotFreshRun, createPilotFreshFixture, freshId } from "../fixtures/pilot-fresh";
+import { reachesAuth } from "../fixtures/pilot-fresh-guarded";
 import { ownerScript } from "../fixtures/pilot-fresh-sql";
 import { fakeStack } from "./fake-stack.harness";
 import { CLUSTER, DB, inspectAs, issueAs } from "./verified-run.harness";
@@ -136,6 +137,24 @@ describe("the fixture's guarded operations", () => {
     }
     expect(stack.log.sent.slice(sent).filter((one) => one.method !== "GET")).toEqual([]);
     expect(stack.db.users.size).toBe(7);
+  });
+
+  it("treats every spelling of an Auth path as Auth: repeated slashes, percent-encoding, case", async () => {
+    const stack = fakeStack(home);
+    const fixture = await createPilotFreshFixture(stack.deps);
+    stack.hooks.authElsewhere = true;
+    const auth = fixture.createAnonymousClient().auth as unknown as { fetch: typeof fetch; url: string };
+    const sent = stack.log.sent.length;
+    for (const spelling of ["//auth/v1", "/%61uth/v1", "/%2561uth/v1", "/AUTH/V1", "/rest/v1/..//auth/v1"]) {
+      const url = auth.url.replace("/auth/v1", spelling);
+      for (const method of ["HEAD", "POST"]) {
+        await expect(auth.fetch(`${url}/token`, { method }), `${method} ${spelling}`).rejects.toThrow(/No Auth write was sent/);
+      }
+    }
+    expect(stack.log.sent.slice(sent).filter((one) => one.method !== "GET")).toEqual([]);
+    expect(stack.db.users.size).toBe(7);
+    expect(reachesAuth("http://127.0.0.1:58321/%E0%A4%A/token")).toBe(true); // does not decode: counted
+    expect(reachesAuth("http://127.0.0.1:58321/rest/v1/restaurants?next=/auth/v1")).toBe(false);
   });
 
   it("refuses once the runner's record changed after the fixture was created (identity changed after issuance)", async () => {

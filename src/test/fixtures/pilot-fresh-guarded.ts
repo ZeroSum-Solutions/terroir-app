@@ -112,6 +112,22 @@ function requestOf(input: Parameters<typeof fetch>[0], init?: RequestInit): { ur
   return { url, method: method.toUpperCase() };
 }
 
+/**
+ * Whether a request path could reach Auth: percent-decoded until it is stable, repeated
+ * slashes and backslashes collapsed, case folded. A path that does not decode counts.
+ */
+export function reachesAuth(url: string): boolean {
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+    for (let round = 0; round < 4 && /%[0-9a-f]{2}/i.test(path); round += 1) path = decodeURIComponent(path);
+    if (/%[0-9a-f]{2}/i.test(path)) return true;
+  } catch {
+    return true;
+  }
+  return path.replace(/\\/g, "/").replace(/\/{2,}/g, "/").toLowerCase().includes("/auth/v1");
+}
+
 export type GuardedOps = ReturnType<typeof guardedOps>;
 
 export function guardedOps(deps: PilotFreshDeps) {
@@ -147,8 +163,9 @@ export function guardedOps(deps: PilotFreshDeps) {
 
   const guardedFetch: typeof fetch = async (input, init) => {
     const { url, method } = requestOf(input, init);
-    // Every Auth request but GET counts as an Auth write, HEAD and OPTIONS included.
-    const authWrite = method !== "GET" && new URL(url).pathname.startsWith("/auth/v1/");
+    // Every Auth request but GET counts as an Auth write, HEAD and OPTIONS included,
+    // whatever spelling of the path reaches it (`//auth/v1`, `/%61uth/v1`).
+    const authWrite = method !== "GET" && reachesAuth(url);
     if (authWrite || !SAFE_METHODS.has(method)) {
       try {
         assertHttpStillVerified(runtime, deps.guard);
