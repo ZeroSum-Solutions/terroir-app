@@ -1,0 +1,30 @@
+# Mandatory live-database suites that CI does not run.
+#
+# Each file below throws at import when CI is set and no database is reachable
+# ("MANDATORY live-DB suite ... refusing to skip silently"). This repository's
+# CI has no database by design, so scripts/ci/select-tests.mjs adds one
+# --exclude flag per line to every vitest command it spawns: the full run, the
+# related run and the fs-reading run. The suites run against the local stack
+# (docs/runbooks/local-stack.md). Do not change their guard.
+# src/test/contracts/live-db-suites-excluded.test.ts keeps this list equal to
+# the set of src test files that contain the guard text.
+src/app/api/search/unified-search-live.test.ts
+src/app/api/search/xwines-search-live.test.ts
+src/app/api/wines/search/fuzzy-search-live.test.ts
+src/domains/cellar/wine-ownership-write-policies.test.ts
+src/domains/identity/identity-on-write.test.ts
+src/domains/identity/lwin-xwines-links.test.ts
+src/domains/identity/merge.test.ts
+src/domains/identity/normalize.test.ts
+src/domains/identity/producer-backfill-audit.test.ts
+src/domains/identity/tenant-isolation.test.ts
+src/domains/import/import-hardening-live.test.ts
+src/domains/import/p3-live.test.ts
+src/domains/import/tenant-isolation.test.ts
+src/domains/notes/descriptor-families.test.ts
+src/domains/notes/note-service.test.ts
+src/domains/notes/wine-notes-rls.test.ts
+src/domains/wine-profile/resolve-cellar-context.db.test.ts
+src/domains/wine-profile/resolve-house-profile.db.test.ts
+src/domains/wine-profile/resolve-reference-profile.db.test.ts
+src/lib/jobs/tenant-isolation.test.ts

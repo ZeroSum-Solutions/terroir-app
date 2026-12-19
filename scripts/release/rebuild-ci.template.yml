@@ -60,5 +60,8 @@ jobs:
 # step from the diff against the merge base with main, and only for the
 # pull_request event; every other step always runs (build and the whole
 # src/test/contracts directory included), and any other event runs every full list.
+# The mandatory live-database suites listed in scripts/ci/live-db-suites.txt need
+# the local database and do not run in CI: select-tests.mjs excludes each of them
+# from every vitest command (full, related and fs-reading).
 # Source gates only. Synthetic SQL/Auth/browser/restore and hosted rehearsal
 # remain separate release evidence; omitted live suites do not prove product readiness.

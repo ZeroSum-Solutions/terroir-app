@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyFile, commandsFor, fsReadingTests, readDiff, selectChecks } from "./select-tests.mjs";
+import { classifyFile, commandsFor, fsReadingTests, liveDbSuites, readDiff, selectChecks } from "./select-tests.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..");
@@ -42,7 +42,9 @@ function makeRepo(/** @type {Record<string, string>} */ onMain, /** @type {Recor
 const cli = (/** @type {string[]} */ args, /** @type {string} */ cwd, entry = script) =>
   spawnSync("node", [entry, ...args], { cwd, encoding: "utf8" });
 
-const fullCommand = ["pnpm", "exec", "vitest", "run", ...pilotArgs];
+// Every vitest command carries one --exclude per mandatory live-database suite (scripts/ci/live-db-suites.txt).
+const liveExcludes = liveDbSuites(repoRoot).map(file => `--exclude=${file}`);
+const fullCommand = ["pnpm", "exec", "vitest", "run", ...pilotArgs, ...liveExcludes];
 
 test("a prose file added, modified, deleted or renamed out of docs/ selects the full vitest list", () => {
   for (const file of ["docs/runbooks/local-stack.md", "docs/api-route-inventory.json", "docs/new/file.txt"]) {
@@ -112,7 +114,7 @@ test("one pilot component runs its related tests and lints that file with the sa
   const plan = pr(["src/components/terroir-ui/stepper.tsx"]);
   assert.equal(plan.vitest, "related");
   const [related] = commandsFor("vitest", plan, pilotArgs, repoRoot);
-  assert.deepEqual(related, ["pnpm", "exec", "vitest", "run", `--changed=${base}`, "--passWithNoTests", ...pilotArgs]);
+  assert.deepEqual(related, ["pnpm", "exec", "vitest", "run", `--changed=${base}`, "--passWithNoTests", ...pilotArgs, ...liveExcludes]);
   assert.deepEqual(commandsFor("lint", plan, [...lintScope, "--max-warnings=0"]),
     [["pnpm", "exec", "eslint", "--max-warnings=0", "--", "src/components/terroir-ui/stepper.tsx"]]);
   assert.deepEqual(commandsFor("lint", pr(["package.json"]), [...lintScope, "--max-warnings=0"]),
@@ -155,7 +157,7 @@ test("a shared root selects every full list", () => {
     assert.equal(classifyFile(file), "shared", file);
     assert.equal(plan.vitest, "full", file);
     assert.equal(plan.lint, "full", file);
-    assert.deepEqual(commandsFor("vitest", plan, pilotArgs), [["pnpm", "exec", "vitest", "run", ...pilotArgs]]);
+    assert.deepEqual(commandsFor("vitest", plan, pilotArgs), [fullCommand]);
     assert.deepEqual(commandsFor("lint", plan, lintScope), [["pnpm", "exec", "eslint", ...lintScope]]);
   }
   assert.equal(classifyFile("README.md"), "docs");
@@ -312,7 +314,26 @@ test("the whole-src scope passes its exclude flag to the related run and to the 
   const plan = pr(["src/app/layout.tsx"]);
   const commands = commandsFor("vitest", plan, args, repoRoot);
   assert.equal(commands.length, 2);
-  assert.deepEqual(commands[0], ["pnpm", "exec", "vitest", "run", `--changed=${base}`, "--passWithNoTests", ...args]);
+  assert.deepEqual(commands[0], ["pnpm", "exec", "vitest", "run", `--changed=${base}`, "--passWithNoTests", ...args, ...liveExcludes]);
   assert.ok(commands[1].includes("--exclude=src/test/contracts/**") && commands[1].includes("--maxWorkers=2"));
-  assert.deepEqual(commandsFor("vitest", pr(["package.json"]), args), [["pnpm", "exec", "vitest", "run", ...args]]);
+  assert.deepEqual(commandsFor("vitest", pr(["package.json"]), args, repoRoot), [["pnpm", "exec", "vitest", "run", ...args, ...liveExcludes]]);
+});
+
+test("the mandatory live-database suites are excluded on the full, related and fs-reading runs", () => {
+  const live = liveDbSuites(repoRoot);
+  assert.equal(live.length, 20);
+  const args = ["src", "--exclude=src/test/contracts/**", "--maxWorkers=2"];
+  // A pull request that touches a live suite itself (a module change selects the related run).
+  const plan = pr([live[0], "src/app/layout.tsx"]);
+  assert.equal(plan.vitest, "related");
+  const commands = commandsFor("vitest", plan, args, repoRoot);
+  const full = commandsFor("vitest", pr(["package.json"]), args, repoRoot);
+  for (const command of [...commands, ...full]) {
+    for (const file of live) assert.ok(command.includes(`--exclude=${file}`), `${file} excluded in: ${command.slice(0, 6).join(" ")}`);
+  }
+  // The fs-reading run never names a live suite as a file argument.
+  for (const command of commands.slice(1)) for (const file of live) assert.ok(!command.includes(file));
+  // The dry-run command line from the CLI carries the same flags.
+  const dry = cli(["run", "vitest", "--event=push", "--dry-run", "src", "--exclude=src/test/contracts/**"], repoRoot);
+  for (const file of live) assert.match(dry.stdout, new RegExp(`--exclude=${file.replace(/[.*+?^${}()|[\\\]]/gu, "\\$&")}`, "u"));
 });
