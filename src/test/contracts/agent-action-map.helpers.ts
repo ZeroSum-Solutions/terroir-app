@@ -2,7 +2,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 // The repo's own route inventory extractor (the one `verify:api-contract` gates).
-// It reads `route.ts` files only; this helper adds no second extractor.
+// It reads `route.ts` files under one source root; this helper runs it once for src/app/api and once
+// for each `api` folder that sits under route groups only, and adds no second extractor.
 import { discoverRouteOperations } from "../../../scripts/generate-api-route-inventory.mjs";
 
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
@@ -12,8 +13,10 @@ import type { ActionRow, TransportUser } from "./agent-action-map.data";
 export const WRITE_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
 export const SERVER_ACTION = "server action";
 
-/** Proposal transport markers: the two writer factories and the function migration 0170 defines to create a proposal. */
-export const TRANSPORT_MARKERS = ["createProposalOnlyWriter", "createProposalWriter", "pilot_agent_propose"] as const;
+/** Proposal transport markers: the two writer factories, the function migration 0170 defines to create a proposal, and the propose-only client's path and fetch. */
+export const TRANSPORT_MARKERS = [
+  "createProposalOnlyWriter", "createProposalWriter", "pilot_agent_propose", "PROPOSE_RPC_PATH", "proposalOnlyFetch",
+] as const;
 
 export type Handler = Readonly<{ file: string; method: string }>;
 
@@ -24,13 +27,43 @@ const USE_SERVER = /["'`]use server["'`]/;
 
 type RouteOp = { method: string; path: string; source: { file: string } };
 
-/** Every pilot write the shared inventory reports: by URL at or under /api/pilot, or by file under src/app/api/pilot/. */
+const isGroup = (name: string) => /^\([^/()]+\)$/.test(name);
+const isDynamic = (segment: string) => /^\[.+\]$/.test(segment);
+
+/** A pilot URL, or one a dynamic segment right after /api could serve (such as /api/[area]/x). */
+function mayServePilot(urlPath: string): boolean {
+  if (urlPath === "/api/pilot" || urlPath.startsWith("/api/pilot/")) return true;
+  const second = urlPath.split("/")[2];
+  return second !== undefined && isDynamic(second);
+}
+
+/** `src/app/api` plus every `api` folder reached through route groups only, such as `src/app/(g)/api`. */
+export function apiSourceRoots(root: string): string[] {
+  const roots = ["src/app/api"];
+  const visit = (rel: string) => {
+    const dir = path.join(root, rel);
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (!isGroup(entry.name) && !(rel !== "src/app" && entry.name === "api")) continue;
+      if (entry.isSymbolicLink()) throw new Error(`symbolic link under src/app is not supported: ${rel}/${entry.name}`);
+      if (!entry.isDirectory()) continue;
+      if (isGroup(entry.name)) visit(`${rel}/${entry.name}`);
+      else roots.push(`${rel}/${entry.name}`);
+    }
+  };
+  visit("src/app");
+  return roots;
+}
+
+/** Every pilot write the shared inventory reports: by URL, or by file under src/app/api/pilot/. */
 export function discoverRouteWrites(root: string): Handler[] {
-  const { operations } = discoverRouteOperations({ projectRoot: root }) as { operations: RouteOp[] };
-  return operations
-    .filter((op) => (WRITE_METHODS as readonly string[]).includes(op.method))
-    .filter((op) => op.path === "/api/pilot" || op.path.startsWith("/api/pilot/") || op.source.file.startsWith("src/app/api/pilot/"))
-    .map((op) => ({ file: op.source.file, method: op.method }));
+  return apiSourceRoots(root).flatMap((sourceRoot) => {
+    const { operations } = discoverRouteOperations({ projectRoot: root, sourceRoot }) as { operations: RouteOp[] };
+    return operations
+      .filter((op) => (WRITE_METHODS as readonly string[]).includes(op.method))
+      .filter((op) => mayServePilot(op.path) || op.source.file.startsWith("src/app/api/pilot/"))
+      .map((op) => ({ file: op.source.file, method: op.method }));
+  });
 }
 
 /** Every non-test file under `dir`, sorted; a symbolic link throws. */
@@ -108,6 +141,6 @@ export function compareTransportUsers(found: readonly string[], listed: readonly
     seen.add(u.file);
     if (!found.includes(u.file)) failures.push(`listed file holds no proposal transport marker: ${u.file}`);
   }
-  for (const f of found) if (!seen.has(f)) failures.push(`file reaches a proposal transport and is not listed: ${f}`);
+  for (const f of found) if (!seen.has(f)) failures.push(`file names a proposal transport and is not listed: ${f}`);
   return failures;
 }

@@ -7,13 +7,14 @@ Every write the pilot pages and the pilot API routes make, one row each, marked
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
 and the contract test in `src/test/contracts/agent-action-map.test.ts` fails when it differs from the render
 or when the data and the source tree disagree. Do not edit it by hand: change the data, then run
-`pnpm exec vitest run src/test/contracts/agent-action-map.test.ts -u` to update it. CI runs the test on every pull request.
+`bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts/agent-action-map.test.ts -u` to update it. CI runs the test on every pull request.
 
 ## What counts as a write
 
 - Routes: every `POST`, `PUT`, `PATCH` or `DELETE` that the repo's own route inventory
   (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for a URL at or under
-  `/api/pilot`, or for a file under `src/app/api/pilot/`. `GET`-only routes are reads and are not listed.
+  `/api/pilot` (including a dynamic segment right after `/api`, which could serve it), or for a file under `src/app/api/pilot/`.
+  The inventory is run on `src/app/api` and on each `api` folder under route groups, such as `src/app/(group)/api`. `GET`-only routes are reads and are not listed.
   Two `POST` routes (advice and recheck) are read in effect but are listed, because method alone cannot tell.
 - Server actions: any file under `src/app/pilot/**`, of any extension, whose text holds a `"use server"`
   directive anywhere. Each such file has one row with method `server action`. Test files (`*.test.*`, `*.spec.*`)
@@ -59,12 +60,12 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 
 - Client-only state (nothing leaves the browser).
 - Routes outside `src/app/api/pilot/**` whose URL is not under `/api/pilot`, and server actions outside `src/app/pilot/**` (the login actions in `src/app/login/actions.ts` change sign-in state and are not pilot pages).
-- Route files the shared inventory does not read. It reads only files named `route.ts`, so a `route.tsx`, `route.js` or `route.mjs` is not seen. `pnpm verify:api-contract` has the same limit, and this test does not add a second extractor.
+- Route files the shared inventory does not read. It reads only files named `route.ts`, so a `route.tsx`, `route.js` or `route.mjs` is not seen. `pnpm verify:api-contract` has the same limit, and this test does not add a second extractor. It also reads one source root at a time: this test runs it on `src/app/api` and on each `api` folder reached through route groups only. An `api` folder anywhere else under `src/app` (outside a route group) is not read.
 - Route handlers under `src/app/pilot/**`, which the inventory does not read.
 - `"use server"` modules outside `src/app/pilot/**` that a pilot page imports.
-- The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it: a file that reaches a proposal transport and is not listed fails the test until a person decides its row.
+- The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it: a file whose text names a proposal transport marker and is not listed fails the test until a person decides its row. The check is on marker text: a route that reaches a transport only through an import or a re-export is not seen unless it names a marker.
 
-## Files that reach a proposal transport
+## Files that name a proposal transport marker
 
 Every non-test file under `src/` whose text holds a proposal transport marker must be listed here, and every listed file
 must still hold one. A new path to a proposal fails the test until a person decides its row.

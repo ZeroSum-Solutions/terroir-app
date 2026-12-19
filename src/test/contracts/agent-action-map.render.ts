@@ -8,6 +8,11 @@ export type ActionMapData = Readonly<{
   proposalTransportUsers: readonly TransportUser[];
 }>;
 
+function serverActionSentence(rows: readonly ActionRow[]): string {
+  const n = rows.filter((r) => r.method === "server action").length;
+  return n === 0 ? "  None exist on main today, so the table has no such row." : `  ${n} such ${n === 1 ? "row is" : "rows are"} in the table.`;
+}
+
 const cell = (text: string) => (text === "" ? "" : text.split("|").join("\\|"));
 
 /** The whole of docs/agent/action-map.md, as a pure function of the data. */
@@ -23,18 +28,19 @@ export function renderActionMap(data: ActionMapData): string {
     "`src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,",
     "and the contract test in `src/test/contracts/agent-action-map.test.ts` fails when it differs from the render",
     "or when the data and the source tree disagree. Do not edit it by hand: change the data, then run",
-    "`pnpm exec vitest run src/test/contracts/agent-action-map.test.ts -u` to update it. CI runs the test on every pull request.",
+    "`bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts/agent-action-map.test.ts -u` to update it. CI runs the test on every pull request.",
     "",
     "## What counts as a write",
     "",
     "- Routes: every `POST`, `PUT`, `PATCH` or `DELETE` that the repo's own route inventory",
     "  (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for a URL at or under",
-    "  `/api/pilot`, or for a file under `src/app/api/pilot/`. `GET`-only routes are reads and are not listed.",
+    "  `/api/pilot` (including a dynamic segment right after `/api`, which could serve it), or for a file under `src/app/api/pilot/`.",
+    "  The inventory is run on `src/app/api` and on each `api` folder under route groups, such as `src/app/(group)/api`. `GET`-only routes are reads and are not listed.",
     "  Two `POST` routes (advice and recheck) are read in effect but are listed, because method alone cannot tell.",
     "- Server actions: any file under `src/app/pilot/**`, of any extension, whose text holds a `\"use server\"`",
     "  directive anywhere. Each such file has one row with method `server action`. Test files (`*.test.*`, `*.spec.*`)",
     "  and `__tests__` folders are skipped, and a symbolic link under `src/app/pilot` fails the test.",
-    "  None exist on main today, so the table has no such row.",
+    serverActionSentence(data.rows),
     "",
     "## The \"assistant can propose\" column",
     "",
@@ -59,7 +65,7 @@ export function renderActionMap(data: ActionMapData): string {
     "",
     ...data.notCovered.map((n) => `- ${n}`),
     "",
-    "## Files that reach a proposal transport",
+    "## Files that name a proposal transport marker",
     "",
     "Every non-test file under `src/` whose text holds a proposal transport marker must be listed here, and every listed file",
     "must still hold one. A new path to a proposal fails the test until a person decides its row.",

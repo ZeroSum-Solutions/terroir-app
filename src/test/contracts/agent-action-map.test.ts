@@ -8,7 +8,7 @@ import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 import { actionRows, notCovered, proposalTransportUsers, type ActionRow } from "./agent-action-map.data";
 import {
   checkKinds, compareHandlers, compareTransportUsers, discoverHandlers, discoverRouteWrites, discoverServerActionFiles,
-  discoverTransportFiles,
+  discoverTransportFiles, apiSourceRoots,
 } from "./agent-action-map.helpers";
 import { renderActionMap } from "./agent-action-map.render";
 
@@ -64,6 +64,18 @@ describe("render", () => {
     expect(text).toContain("- `src/a.ts`: why");
     expect(text).toContain("-u");
     expect(text.includes("\r")).toBe(false);
+  });
+
+  it("computes the server action sentence from the rows", () => {
+    expect(make([row()])).toContain("None exist on main today");
+    const withAction = make([row(), row({ handler: "src/app/pilot/x/actions.ts", method: "server action" })]);
+    expect(withAction).not.toContain("None exist on main today");
+    expect(withAction).toContain("1 such row is in the table.");
+    expect(withAction).toContain("Assistant can propose: 0 of 2 write actions.");
+  });
+
+  it("gives the update command through the repo wrapper", () => {
+    expect(make([row()])).toContain("bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts/agent-action-map.test.ts -u");
   });
 
   it("changes when a row flips, so a stale file cannot pass", () => {
@@ -144,6 +156,28 @@ describe("handler discovery fails when a rule is broken", () => {
     expect(discoverRouteWrites(probeRoot({ [above]: rootRoute }))).toContainEqual({ file: above, method: "POST" });
   });
 
+  it("lists a write route in an api folder above route groups and serving a pilot URL", () => {
+    const file = "src/app/(zz-probe-g)/api/pilot/zz/route.ts";
+    const root = probeRoot({ [file]: rootRoute });
+    expect(compareHandlers(discoverHandlers(root), [])).toEqual([`write handler has no row: POST ${file}`]);
+    expect(compareHandlers(discoverHandlers(root), [rowFor(file, "POST")])).toEqual([]);
+    const nested = "src/app/(zz-a)/(zz-b)/api/pilot/zz/route.ts";
+    expect(discoverRouteWrites(probeRoot({ [nested]: rootRoute }))).toContainEqual({ file: nested, method: "POST" });
+  });
+
+  it("finds api folders through route groups only and ignores others", () => {
+    const root = probeRoot({
+      "src/app/(zz-g)/api/pilot/zz/route.ts": rootRoute,
+      "src/app/zz-plain/api/pilot/zz/route.ts": rootRoute,
+    });
+    expect(apiSourceRoots(root)).toEqual(["src/app/api", "src/app/(zz-g)/api"]);
+  });
+
+  it("lists a write route under a dynamic segment right after /api, which can serve a pilot URL", () => {
+    const file = "src/app/api/[zzArea]/zz/route.ts";
+    expect(compareHandlers(discoverHandlers(probeRoot({ [file]: rootRoute })), [])).toEqual([`write handler has no row: POST ${file}`]);
+  });
+
   const forms: [string, string][] = [
     ["a.ts", '"use server";\nexport async function save() {}\n'],
     ["b.js", "'use server'\nexport default async function () {}\n"],
@@ -192,10 +226,18 @@ describe("proposal transport allowlist fails closed", () => {
     expect(discoverTransportFiles(root)).toEqual([user, "src/lib/a.ts", "src/lib/b.js"].sort());
   });
 
-  it("fails for a new path to a proposal that is not listed, however it is spelled", () => {
+  it("fails for a new path to a proposal that is not listed, in an export or a comment", () => {
     for (const text of ["export { createProposalOnlyWriter } from './x';\n", "const n = 'pilot_' + 'agent'; // pilot_agent_propose\n"]) {
       expect(compareTransportUsers(found({ [user]: text }), []).join()).toContain(`not listed: ${user}`);
     }
+  });
+
+  it("names the propose-only client's path and fetch as markers", () => {
+    const files = {
+      [user]: 'import { PROPOSE_RPC_PATH } from "@/adapters/agents/proposal-only-client";\nexport async function POST() { await fetch(PROPOSE_RPC_PATH); }\n',
+      "src/lib/zz-f.ts": "const f = proposalOnlyFetch(fetch);\n",
+    };
+    expect(found(files)).toEqual([user, "src/lib/zz-f.ts"].sort());
   });
 
   it("fails for a listed file that holds no marker, and for a file listed twice", () => {
