@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   CATALOGS, fieldsOf, lookup, ROWS, rowsOf, type CatalogName, type Lookup, type LookupInput, type Name,
 } from "./catalog-eval.test-helper";
+import { catalogEntry, context, fakePorts } from "./fixtures.test-helper";
+import { createReadToolRegistry } from "./index";
 import type { CatalogEntryRow } from "./ports";
 
 /**
@@ -124,4 +126,116 @@ describe("catalog_search: close, with the package, when the words and fields nam
     expect(found.match).toBe("close");
     expect(found.wines).toContain(expected);
   });
+});
+
+/**
+ * Random catalogs, the same on every run (a seeded generator), for the rule
+ * that an unknown vintage never counts against a release (review B1 at
+ * 8f97241). Some rows are other releases of a wine already drawn; vintages are
+ * a year, NV or unknown. For each catalog, each row's own name forms, a cut
+ * word, a spelling slip and random words are queried with and without a
+ * vintage. Three properties, each unless the result says it was truncated:
+ * - with a query: every unknown-vintage row listed without the vintage is
+ *   listed with it (the review probe's shape);
+ * - a row's own name, with its own size and package, and a vintage its
+ *   recorded vintage allows (any, when unknown) lists that row;
+ * - fields only: every unknown-vintage row whose size and package agree is listed.
+ */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const WORDS = ["Lot", "Rouge", "Alpha", "Reserve", "Reserva", "Speciale", "Clos", "Exemple", "Brut", "Rosé", "Noir", "Estate", "28", "-", "the"];
+const PRODUCERS = ["Synthetic Estate", "Example Cellars", "Estate", "Noir Estate"];
+const VINTAGES: Pick<CatalogEntryRow, "vintageKind" | "vintageYear">[] = [
+  { vintageKind: "unknown", vintageYear: null }, { vintageKind: "unknown", vintageYear: null }, { vintageKind: "non_vintage", vintageYear: null },
+  { vintageKind: "year", vintageYear: 2018 }, { vintageKind: "year", vintageYear: 2019 },
+];
+const GIVEN: (number | "NV")[] = [2018, 2019, 2020, "NV"];
+
+function randomCatalog(next: () => number): CatalogEntryRow[] {
+  const choose = <T,>(items: readonly T[]) => items[Math.floor(next() * items.length)];
+  const rows: CatalogEntryRow[] = [];
+  const size = 2 + Math.floor(next() * 7);
+  for (let n = 1; n <= size; n += 1) {
+    const twin = rows.length > 0 && next() < 0.35 ? choose(rows) : undefined;
+    const name = twin ? { wineId: twin.wineId, producerName: twin.producerName, wineName: twin.wineName }
+      : { producerName: choose(PRODUCERS), wineName: Array.from({ length: 1 + Math.floor(next() * 3) }, () => choose(WORDS)).join(" ") };
+    rows.push(catalogEntry(n, { ...name, ...choose(VINTAGES), volumeMl: choose([375, 750, 1500]), packageKind: choose(["bottle", "can"]) }));
+  }
+  return rows;
+}
+
+/** The row's own name forms, the last word cut by a letter, a swap of two letters, and two random words. */
+function queriesFor(row: CatalogEntryRow, next: () => number): string[] {
+  const words = row.wineName.split(" ");
+  const last = words[words.length - 1];
+  const longest = [...words].sort((a, b) => b.length - a.length)[0];
+  const swapped = longest.length >= 5 ? `${longest[0]}${longest[2]}${longest[1]}${longest.slice(3)}` : longest;
+  return [
+    ...nameForms(row),
+    [...words.slice(0, -1), last.length >= 4 ? last.slice(0, -1) : last].join(" "),
+    row.wineName.replace(longest, swapped),
+    `${WORDS[Math.floor(next() * WORDS.length)]} ${WORDS[Math.floor(next() * WORDS.length)]}`,
+  ];
+}
+
+type Seen = { ids: string[]; unknown: string[]; truncated: boolean };
+async function seen(rows: readonly CatalogEntryRow[], input: LookupInput): Promise<Seen> {
+  const registry = createReadToolRegistry(fakePorts({ catalog: [...rows] }).ports);
+  const result = await registry.run(context({ maxRows: 1000 }), "catalog_search", input);
+  const wines = (result.data as { wines: { approvalId: string; vintage: unknown }[] }).wines;
+  return { ids: wines.map((row) => row.approvalId), unknown: wines.filter((row) => row.vintage === "unknown").map((row) => row.approvalId), truncated: result.truncated };
+}
+
+/** One random case: a query (none for fields only) with a vintage; `own` when the query is the row's own name with its own fields. */
+type RandomCase = { catalog: number; rows: CatalogEntryRow[]; row: CatalogEntryRow; query?: string; fields: Omit<LookupInput, "query" | "vintage">; vintage: number | "NV"; own: boolean };
+
+const RANDOM_CATALOGS = 150;
+const RANDOM: RandomCase[] = (() => {
+  const next = seeded(897241);
+  const given = () => GIVEN[Math.floor(next() * GIVEN.length)];
+  const planned: RandomCase[] = [];
+  for (let catalog = 0; catalog < RANDOM_CATALOGS; catalog += 1) {
+    const rows = randomCatalog(next);
+    for (const row of rows) {
+      const own = { volumeMl: row.volumeMl, packageKind: row.packageKind as LookupInput["packageKind"] };
+      for (const [position, query] of queriesFor(row, next).entries()) {
+        const withOwn = next() < 0.5;
+        planned.push({ catalog, rows, row, query, fields: withOwn ? own : {}, vintage: given(), own: withOwn && position < 2 });
+      }
+      planned.push({ catalog, rows, row, fields: own, vintage: given(), own: false });
+    }
+  }
+  return planned;
+})();
+
+describe("catalog_search: an unknown vintage never counts against a release, over random catalogs", () => {
+  it(`keeps every unknown-vintage release a vintage cannot rule out (${RANDOM_CATALOGS} catalogs, ${RANDOM.length} cases)`, async () => {
+    const failures: string[] = [];
+    for (const { catalog, rows, row, query, fields, vintage, own } of RANDOM) {
+      const unknown = (other: CatalogEntryRow) => other.vintageKind === "unknown";
+      const withVintage = await seen(rows, { query, ...fields, vintage });
+      const shown = `catalog ${catalog} ${JSON.stringify({ query, ...fields, vintage })}`;
+      if (withVintage.truncated) continue;
+      if (query === undefined) {
+        const missing = rows.filter((other) => unknown(other) && other.volumeMl === fields.volumeMl && other.packageKind === fields.packageKind
+          && !withVintage.ids.includes(other.approvalId));
+        if (missing.length > 0) failures.push(`${shown}: fields only, missing ${missing.map((other) => other.approvalId).join(", ")}`);
+        continue;
+      }
+      const without = await seen(rows, { query, ...fields });
+      const lost = without.unknown.filter((approvalId) => !withVintage.ids.includes(approvalId));
+      if (lost.length > 0) failures.push(`${shown}: listed without the vintage, lost with it: ${lost.join(", ")}`);
+      const allows = unknown(row) || (row.vintageKind === "year" ? row.vintageYear === vintage : vintage === "NV");
+      if (own && allows && !withVintage.ids.includes(row.approvalId)) failures.push(`${shown}: own row ${row.approvalId} not listed`);
+    }
+    expect({ failures: failures.length, examples: failures.slice(0, 10) }).toEqual({ failures: 0, examples: [] });
+  }, 60_000);
 });

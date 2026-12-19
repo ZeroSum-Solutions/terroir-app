@@ -108,10 +108,11 @@ describe("catalog_search", () => {
     expect(find([riesling], "Riesling", { vintage: 2000 })).toEqual({ match: "partial", rows: [riesling] });
     expect(find([riesling], "Riesling", { vintage: "NV" })).toEqual({ match: "partial", rows: [riesling] });
     expect(find([riesling], "Riesling", { volumeMl: 2000, vintage: 2019 })).toEqual({ match: "close", rows: [riesling] });
-    // A wine whose vintage is not recorded agrees with no vintage given.
+    // changed: a wine whose vintage is not recorded once agreed with no vintage given (partial); an unknown vintage
+    // never counts against a row now, since it may be that vintage, so these are close (8f97241 B1 and N2).
     const unknown = catalogEntry(6, { producerName: "Synthetic Estate", wineName: "Mystery", vintageKind: "unknown", vintageYear: null });
-    expect(find([unknown], "Mystery", { vintage: "NV" })).toEqual({ match: "partial", rows: [unknown] });
-    expect(find([unknown], "Mystery", { vintage: 2020 })).toEqual({ match: "partial", rows: [unknown] });
+    expect(find([unknown], "Mystery", { vintage: "NV" })).toEqual({ match: "close", rows: [unknown] });
+    expect(find([unknown], "Mystery", { vintage: 2020 })).toEqual({ match: "close", rows: [unknown] });
     expect(find([unknown], "Mystery")).toEqual({ match: "close", rows: [unknown] });
   });
 
@@ -246,6 +247,10 @@ describe("catalog_search", () => {
     expect(description).toMatch(/Before you propose a receive, name the producer, wine, vintage and size back to the person and let them confirm, whatever match says/);
     expect(description).not.toMatch(/exact/i);
     expect(description).not.toMatch(/without checking|only when match is/i);
+    // The vintage rule as the search applies it (8f97241 N2): an unknown vintage never counts against a row.
+    expect(description).toMatch(/An unknown vintage never counts against a row/);
+    expect(description).toMatch(/its row says vintage unknown/);
+    expect(description).not.toMatch(/apart from the vintage of a row|a release of a listed wine/);
     const properties = (listing?.inputJsonSchema as { properties: Record<string, { description?: string }> }).properties;
     for (const property of Object.values(properties)) expect(property.description).not.toMatch(/exact/i);
   });
@@ -271,8 +276,9 @@ describe("catalog_search", () => {
     expect(find(rows, "Lot Rouge", { vintage: 2019, volumeMl: 750 })).toEqual({ match: "close", rows: [lot19, unknown] });
     // NV too: an unknown release may be the non-vintage one.
     expect(find(rows, "Lot Rouge", { vintage: "NV", volumeMl: 750 })).toEqual({ match: "close", rows: [unknown, nv] });
-    // Fields alone: the same, and never another wine's unknown release.
-    expect(find(rows, undefined, { vintage: 2019, volumeMl: 750 })).toEqual({ match: "partial", rows: [lot19, unknown] });
+    // changed: fields alone once left out another wine's unknown release (round 3 W2); an unknown vintage never
+    // counts against a row now, so any wine's unknown release that agrees with the size given is listed (8f97241 W1).
+    expect(find(rows, undefined, { vintage: 2019, volumeMl: 750 })).toEqual({ match: "partial", rows: [lot19, unknown, otherWine] });
   });
 
   it("gives each row its recorded vintage, so the model can say when it is not recorded", async () => {
