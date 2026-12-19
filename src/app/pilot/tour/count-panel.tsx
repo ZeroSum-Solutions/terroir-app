@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowRight, Check, ChevronRight, Minus, Plus } from "lucide-react";
 import { Field } from "@/components/field";
 import { IconButton } from "@/components/icon-button";
@@ -9,6 +9,8 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { useTerroirReducedMotion } from "@/components/terroir-ui/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import { completeText } from "./change-log";
+import { FinishedCount } from "./count-finished";
+import { isFinished } from "./count-entries";
 import type { CountEntries, CountEntry, CountPanelProps, TourWine } from "./types";
 
 export const COUNT_REASONS = [
@@ -52,8 +54,22 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
   const [draft, setDraft] = useState<Draft | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const editor = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Where focus goes once the next render has replaced the control that held it.
+  const handoff = useRef<"heading" | "input" | null>(null);
   const reduced = useTerroirReducedMotion();
   const id = useId();
+  const complete = isFinished(wines, entries);
+
+  useEffect(() => {
+    const target = handoff.current;
+    handoff.current = null;
+    if (target === "heading" && complete) heading.current?.focus({ preventScroll: true });
+    if (target === "input" && !complete) {
+      input.current?.focus({ preventScroll: true });
+      input.current?.select();
+    }
+  }, [complete]);
   const wine = wines.find((item) => item.id === active) ?? wines[0];
 
   if (!wine) {
@@ -68,8 +84,7 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
   const entry = entryFor(wine, entries);
   const done = isCounted(wine, entries);
   const finished = new Set(wines.filter((item) => isCounted(item, entries)).map((item) => item.id));
-  const total = finished.size;
-  const complete = total === wines.length;
+  const total = complete ? wines.length : finished.size;
   const percent = Math.round((100 * total) / wines.length);
   const index = wines.indexOf(wine);
   const rest = [...wines.slice(index + 1), ...wines.slice(0, index)];
@@ -106,6 +121,7 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
 
   function startNewCount() {
     // A new count changes no stock, so it writes nothing to the change log.
+    handoff.current = "input";
     setEntries({});
     setDraft(null);
     setActive(wines[0].id);
@@ -147,7 +163,10 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
       }
       setEntries((prev) => ({ ...prev, [wine.id]: { ...entry, expected: wine.bottles, submitted: true } }));
       // Counting the last bin finishes the count: that is the one change this path confirms.
-      if (total + 1 === wines.length) record(completeText(wines.length));
+      if (total + 1 === wines.length) {
+        handoff.current = "heading";
+        record(completeText(wines.length));
+      }
     }
     if (next) jump(next, keyboard);
   }
@@ -169,7 +188,14 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
   return (
     <section className="flex flex-col gap-lg" aria-labelledby={id}>
       <header className="flex flex-col gap-sm">
-        <h1 id={id} className="font-serif text-heading text-ink">Cellar count</h1>
+        <h1
+          id={id}
+          ref={heading}
+          tabIndex={complete ? -1 : undefined}
+          className={cn("font-serif text-heading text-ink", complete && "focus-ring")}
+        >
+          Cellar count
+        </h1>
         <div className="flex items-baseline justify-between gap-sm">
           <strong id={`${id}-progress`} className="text-body font-medium text-ink">
             {complete ? "Count complete" : `${total} of ${wines.length} bins counted`}
@@ -190,29 +216,7 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
       </header>
 
       {complete ? (
-        <div className="flex min-w-0 flex-col gap-md">
-          <ul aria-label="Counted bins" className="card-surface flex min-w-0 flex-col divide-y divide-rule rounded-card">
-            {wines.map((item) => {
-              const counted = entryFor(item, entries).value;
-              return (
-                <li key={item.id} data-counted-row={item.id} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-md gap-y-3xs p-md">
-                  <span className="min-w-0 flex-1 basis-40">
-                    <span className="block font-mono text-caption uppercase tracking-[0.18em] text-grey">Bin {item.bin}</span>
-                    <span className="block text-body text-ink">{item.name} {item.vintage}</span>
-                  </span>
-                  <span className="tabular text-body font-medium text-ink">Counted {counted}</span>
-                </li>
-              );
-            })}
-          </ul>
-          <div className="flex flex-wrap justify-end gap-xs">
-            <PressButton onClick={startNewCount}>Start a new count</PressButton>
-            <PressButton tone="primary" onClick={() => go("cellar")} className="inline-flex items-center gap-xs">
-              View cellar
-              <ArrowRight size={18} aria-hidden="true" />
-            </PressButton>
-          </div>
-        </div>
+        <FinishedCount wines={wines} entries={entries} onNew={startNewCount} onView={() => go("cellar")} />
       ) : (
       <div className="grid grid-cols-[minmax(0,1fr)] gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div ref={editor} className="card-surface flex min-w-0 flex-col gap-md rounded-card p-md">

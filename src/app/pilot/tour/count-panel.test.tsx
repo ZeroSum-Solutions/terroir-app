@@ -234,6 +234,63 @@ describe("CountPanel", () => {
     expect(calls.propose).not.toHaveBeenCalled();
   });
 
+  it("moves focus to the finished heading, not to Start a new count", async () => {
+    const wines = sampleCellar(YEAR);
+    const rest = Object.fromEntries(
+      wines.filter((wine) => wine.id !== "A1").map((wine) => [wine.id, { expected: wine.bottles, value: wine.bottles, reason: "", submitted: true }]),
+    );
+    const { container, calls } = await render(rest);
+    quantity(container).focus();
+    await key(quantity(container), "Enter");
+    const heading = container.querySelector("h1")!;
+    expect(container.textContent).toContain("Count complete");
+    expect(heading.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(heading);
+    // A second Enter does not start a new count.
+    await key(heading, "Enter");
+    expect(container.textContent).toContain("Count complete");
+    expect(calls.log).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves focus to the finished heading after the Finish count button too", async () => {
+    const wines = sampleCellar(YEAR);
+    const rest = Object.fromEntries(
+      wines.filter((wine) => wine.id !== "A1").map((wine) => [wine.id, { expected: wine.bottles, value: wine.bottles, reason: "", submitted: true }]),
+    );
+    const { container } = await render(rest);
+    await click(byText(container, "Finish count"));
+    expect(document.activeElement).toBe(container.querySelector("h1"));
+    expect(document.activeElement).not.toBe(byText(container, "Start a new count"));
+  });
+
+  it("moves focus to the first bin's input on Start a new count", async () => {
+    const wines = sampleCellar(YEAR);
+    const all = Object.fromEntries(
+      wines.map((wine) => [wine.id, { expected: wine.bottles, value: wine.bottles, reason: "", submitted: true }]),
+    );
+    const { container } = await render(all);
+    await click(byText(container, "Start a new count"));
+    expect(document.activeElement).toBe(quantity(container));
+    expect(container.querySelector("h1")!.hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("keeps a finished count finished when stock moves, and notes the change on the bin's row", async () => {
+    const wines = sampleCellar(YEAR);
+    const all = Object.fromEntries(
+      wines.map((wine) => [wine.id, { expected: wine.bottles, value: wine.bottles, reason: "", submitted: true }]),
+    );
+    const moved = wines.map((wine) => (wine.id === "A1" ? { ...wine, bottles: wine.bottles - 1 } : wine));
+    const { container } = await render(all, moved);
+    expect(container.textContent).toContain("Count complete");
+    expect(container.textContent).not.toContain("14 of 15");
+    expect(container.querySelectorAll("input, select, textarea")).toHaveLength(0);
+    const stale = container.querySelectorAll("[data-stale-line]");
+    expect(stale).toHaveLength(1);
+    expect(stale[0].textContent).toBe(`Stock changed to ${wines[0].bottles - 1} since counted.`);
+    expect(container.querySelector('[data-counted-row="A1"]')!.textContent).toContain(`Counted ${wines[0].bottles}`);
+    expect(container.querySelectorAll("[aria-live], [role=status], [role=alert], [role=log]")).toHaveLength(0);
+  });
+
   it("logs a finished count once, only when the last bin is counted", async () => {
     const wines = sampleCellar(YEAR);
     const rest = Object.fromEntries(

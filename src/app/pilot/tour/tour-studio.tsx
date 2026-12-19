@@ -10,7 +10,7 @@ import { AskPanel } from "./ask-panel";
 import { AtlasPanel } from "./atlas-panel";
 import { CellarPanel } from "./cellar-panel";
 import { appendLogged, ChangeLog, completeText, loggedText, type LoggedChange } from "./change-log";
-import { entryAfterSave, withEntry } from "./count-entries";
+import { entryAfterSave, isFinished, withEntry } from "./count-entries";
 import { CountPanel, isCounted } from "./count-panel";
 import { InsightsPanel } from "./insights-panel";
 import { OverviewPanel } from "./overview-panel";
@@ -132,7 +132,7 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
   function save(change: Change) {
     const id = change.wine.id;
     const prior = entries[id];
-    const after = entryAfterSave(change, prior);
+    const after = entryAfterSave(change, prior, isFinished(wines, entries));
     setWines((items) => items.map((item) => (item.id === id ? change.next : item)));
     if (after !== prior) setEntries((current) => withEntry(current, id, after));
     // One confirmed change is one log item, and a count that this change finishes says so in that item.
