@@ -45,6 +45,8 @@ const SIX_SUMMARY = {
 };
 const SIX_MESSAGE = "I proposed receiving 6 bottles of Synthetic Reserve 2020. Nothing is in stock until you confirm it.";
 const START_KEY = "5a000000-0000-4000-8000-0000000000e2";
+/** The catalog lookup that returns SIX's pair: a proposal may name only a pair a tool returned in the same turn. */
+const LOOKUP = { kind: "tool", callId: "c2", name: "catalog_search", input: { query: "synthetic reserve" } };
 const OWNER = { userId: IDS.user, actorId: IDS.actor, ...here };
 
 const post = (body: unknown, query = `businessId=${IDS.business}&venueId=${IDS.venue}`) =>
@@ -91,7 +93,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   turn.models = [];
   turn.data = STOCK;
-  turn.script = [{ kind: "tool", callId: "c1", name: "stock_on_hand", input: { packageId: WINE.packageId } }, { kind: "propose", intent: SIX }];
+  turn.script = [{ kind: "tool", callId: "c1", name: "stock_on_hand", input: { packageId: WINE.packageId } }, LOOKUP, { kind: "propose", intent: SIX }];
   proposals = new Map();
   transportClientMock.mockResolvedValue({ rpc: vi.fn(proposeRpc) });
   signIn();
@@ -120,7 +122,7 @@ describe("POST /api/pilot/agent/turn over the real context resolver and read too
 
   it("refuses a changed proposal on the same turn, as the database's replay check does", async () => {
     expect((await (await POST(post(first()))).json()).message).toBe(SIX_MESSAGE);
-    turn.script = [{ kind: "propose", intent: { ...SIX, packageCount: "7" } }];
+    turn.script = [LOOKUP, { kind: "propose", intent: { ...SIX, packageCount: "7" } }];
     const changed = await POST(post(first("Receive seven bottles of Synthetic Reserve.")));
     expect(changed.status).toBe(200);
     const body = await changed.json();

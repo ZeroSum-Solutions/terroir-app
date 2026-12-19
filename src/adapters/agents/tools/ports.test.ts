@@ -129,6 +129,10 @@ describe("agent tool ports over the pilot reads", () => {
     const catalog = await ports.catalog.readPackage(scope, id(201));
     expect(vi.mocked(readApprovedCatalog)).toHaveBeenCalledWith(client, { businessId: id(1), venueId: id(2) }, id(201));
     expect(catalog[0]).toMatchObject({ approvalId: id(801), packageId: id(201), wineId: id(101), countryCode: "FR" });
+    const listed = await ports.catalog.listApproved(scope);
+    expect(vi.mocked(readApprovedCatalog)).toHaveBeenLastCalledWith(client, { businessId: id(1), venueId: id(2) });
+    expect(listed).toEqual([{ businessId: id(1), venueId: id(2), approvalId: id(801), packageId: id(201), packageKind: "bottle",
+      countryCode: "FR", wineId: id(101), producerName: "Producer 1", wineName: "Cuvee 1", vintageKind: "year", vintageYear: 2020, volumeMl: 750 }]);
   });
 });
 
