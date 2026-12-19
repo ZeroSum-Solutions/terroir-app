@@ -11,8 +11,17 @@
 // from test code in a vitest worker. It is not a sandbox against hostile code.
 // It validates a null-prototype snapshot of the caller's own enumerable options
 // and forwards that snapshot, so Node runs with exactly the timeout it checked,
-// and a timeout always ends the child with SIGKILL. The limits are listed at the
-// top of child-guard.ts; this file proves the rules inside them.
+// and a timeout always ends the child with SIGKILL. This file proves the rules
+// inside these limits (the same list heads child-guard.ts):
+// - A function reference copied out of the module before installation: it is the
+//   unwrapped original.
+// - process.binding and internalBinding: they reach the native spawn below the module.
+// - A worker_threads Worker: it loads its own copy of the child module, without the guard.
+// - Native addons: they start processes without the module.
+// - Descendants of the direct child (shell background jobs): SIGKILL reaches the
+//   direct child only, and for execSync or shell: true that child is the shell, so
+//   descendants keep running or hold its output open (the cases below use exec).
+// - Children started outside vitest (plain node scripts): only vitest.setup.ts installs it.
 //
 // Each probe runs in its own bounded node process, so that this file can install
 // and call the guard from a clean start. Each case uses a command that would

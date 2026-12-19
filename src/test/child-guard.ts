@@ -34,7 +34,8 @@
 // - A worker_threads Worker: it loads its own copy of the child module, without the guard.
 // - Native addons: they start processes without the module.
 // - Descendants of the direct child (shell background jobs): SIGKILL reaches the
-//   direct child only, so they keep running or hold its output open.
+//   direct child only, and for execSync or shell: true that child is the shell, so
+//   descendants keep running or hold its output open.
 // - Children started outside vitest (plain node scripts): only vitest.setup.ts installs it.
 // The guard stays for the worker's lifetime.
 import { createRequire, syncBuiltinESMExports } from "node:module";
