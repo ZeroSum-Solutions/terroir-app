@@ -2,17 +2,18 @@
 //
 // Live Auth/PostgREST containment tests for the fresh candidate profile
 // (terroir-rebuild-local after `pnpm db:bootstrap`, 58321/58322), gated behind
-// RUN_PILOT_FRESH_LIVE_TESTS=1 exactly like pilot-live.test.ts is gated
-// behind RUN_PILOT_LIVE_TESTS=1. Everything below is skipped unless that
-// flag is set — running it requires a healthy fresh-profile stack and the
-// env vars documented at the top of ./pilot-fresh.ts. See that file's header
-// for the full authority/provisioning-path rationale.
+// RUN_PILOT_FRESH_LIVE_TESTS=1, which only `pnpm verify:phase <this file>`
+// hands over together with its verification marker; live variables handed
+// over any other way fail the file at load (scripts/local/live-verification.mjs).
+// See ./pilot-fresh.ts for the authority/provisioning-path rationale.
 //
 // Each run derives a fresh runId (Date.now + random bytes, see
 // createPilotFreshFixture) so concurrent/repeated runs never collide on
 // identity, and afterAll below deletes every row and Auth user the run
 // created — the suite is idempotent and self-cleaning rather than
 // accumulating fresh-profile state across runs.
+import { randomUUID } from "node:crypto";
+
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
@@ -21,9 +22,11 @@ import {
   type PilotFreshActorName,
   type PilotFreshFixture,
 } from "./pilot-fresh";
+import { liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor } from "./pilot-fresh-env";
+import { runOwnerQuery, runOwnerSql, sqlLiteral } from "./pilot-fresh-sql";
 
 let fixture: PilotFreshFixture;
-const runPilotFreshLiveTests = process.env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
+const runPilotFreshLiveTests = liveRunRequested();
 
 async function rows<T>(
   promise: PromiseLike<{ data: T[] | null; error: { code?: string } | null }>,
@@ -122,5 +125,47 @@ describe.skipIf(!runPilotFreshLiveTests).sequential(
       );
       expect(grants.every((row) => row.revoked_at !== null)).toBe(true);
     });
+
+    test("an owner statement bound to another cluster is refused by the database and changes nothing", () => {
+      const target = ownerTargetFor(loadFreshRuntimeEnv());
+      const venue = sqlLiteral(fixture.ids.venues.a1);
+      const read = `select name from public.venues where id = ${venue}`;
+      const [before] = runOwnerQuery(target, read);
+      const elsewhere = { ...target, systemIdentifier: String(BigInt(target.systemIdentifier) + BigInt(1)) };
+      expect(() => runOwnerSql(elsewhere, `update public.venues set name = 'moved' where id = ${venue};`))
+        .toThrow(/CLUSTER_MISMATCH/);
+      expect(() => runOwnerQuery(elsewhere, read)).toThrow(/CLUSTER_MISMATCH/);
+      expect(runOwnerQuery(target, read)).toEqual([before]);
+    });
   },
 );
+
+describe.skipIf(!runPilotFreshLiveTests).sequential("the agent's legacy strip (live)", () => {
+  test("refuses provisioning when the agent belongs to another restaurant, and that restaurant survives", async () => {
+    const target = ownerTargetFor(loadFreshRuntimeEnv());
+    const other = randomUUID();
+    const name = `Pilot Fresh strip probe ${other}`;
+    const exists = () => runOwnerQuery(target, `select count(*) from public.restaurants where id = ${sqlLiteral(other)}`);
+    let created: string[] = [];
+    try {
+      await expect(createPilotFreshFixture({
+        beforeProvisioning: (actors) => {
+          created = Object.values(actors).map((actor) => actor.id);
+          // Another restaurant the agent signup belongs to besides its captured one.
+          runOwnerSql(target, `insert into public.restaurants (id, name) values (${sqlLiteral(other)}, ${sqlLiteral(name)});
+            insert into public.memberships (user_id, restaurant_id, role)
+            values (${sqlLiteral(actors.agent.id)}, ${sqlLiteral(other)}, 'owner');`);
+        },
+      })).rejects.toThrow(/AGENT_UNEXPECTED_MEMBERSHIP/);
+      // The strip deletes by the captured id and name only; the other restaurant is untouched.
+      expect(exists()).toEqual(["1"]);
+      // The failed setup rolled back: none of its Auth users is left.
+      expect(created).toHaveLength(7);
+      expect(runOwnerQuery(target, `select count(*) from auth.users where id in (${created.map(sqlLiteral).join(", ")})`)).toEqual(["0"]);
+    } finally {
+      runOwnerSql(target, `delete from public.restaurants where id = ${sqlLiteral(other)} and name = ${sqlLiteral(name)};`);
+    }
+    expect(exists()).toEqual(["0"]);
+  }, 60_000);
+});
+

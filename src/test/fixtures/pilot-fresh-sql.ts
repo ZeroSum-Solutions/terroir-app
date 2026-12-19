@@ -9,7 +9,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { freshId, type Actor, type PilotFreshActorName } from "./pilot-fresh-env";
+import { clusterGuardSql } from "../../../scripts/local/live-verification.mjs";
+
+import {
+  freshId, provisioningIds, type Actor, type OwnerTarget, type PilotFreshActorName, type ProvisioningIds,
+} from "./pilot-fresh-env";
+
+export type { OwnerTarget, ProvisioningIds };
 
 export const sqlLiteral = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
@@ -57,105 +63,102 @@ export function psqlConnectionEnv(dbUrl: string): NodeJS.ProcessEnv {
 }
 
 /**
- * Runs `sqlBody` as the owner role behind FRESH_CANDIDATE_DB_URL, inside the
- * SAME psql session/transaction as an owner-role assertion — not a separate
- * invocation that could authenticate as a different session than the one
- * that performs the writes. The generated script is:
+ * The script for one owner statement batch: a single transaction that first
+ * refuses another cluster (clusterGuardSql, compared with the id the runner
+ * verified) and another role, and only then runs the caller's SQL:
  *
  *   \set ON_ERROR_STOP on
- *   BEGIN;
- *   DO $owner_guard$ ... RAISE EXCEPTION ... END $owner_guard$;
- *   <sqlBody>
+ *   BEGIN;                      (BEGIN READ ONLY; for a query)
+ *   DO $cluster_guard$ ... $cluster_guard$;
+ *   DO $owner_guard$ ... $owner_guard$;
+ *   <body>
  *   COMMIT;
  *
- * so if `current_user` doesn't match `ownerRole` the DO block raises before
- * any caller-supplied statement runs, and the whole thing rolls back
- * together on any later error (ON_ERROR_STOP + one transaction). The
- * expected owner role is embedded as a JS-escaped SQL string literal
- * (sqlLiteral) rather than via psql `-v`/`:'var'` substitution, whose
- * interpolation inside a dollar-quoted DO body is easy to get subtly wrong;
- * `ownerRole` only ever originates from the already-validated
- * FRESH_CANDIDATE_DB_OWNER_ROLE env var, never from row data.
- *
- * This is the ONLY authorized write path for the canonical scope/catalog
- * tables — see the module header. Never pass service-role or anon
- * credentials here. On any psql failure, the thrown error carries psql's
- * stderr (best-effort redacted of the connection string/password —
- * substring matching, not a general secret scanner, so treat it as a
- * diagnostic aid, not a guarantee — and truncated to a safe length) instead
- * of a generic message.
+ * ON_ERROR_STOP plus the one transaction roll everything back on any error. The
+ * expected values are embedded as SQL literals, not psql variables, whose
+ * interpolation inside a dollar-quoted DO body is easy to get wrong. The bodies
+ * this fixture builds contain no BEGIN/COMMIT of their own.
  */
-export function runOwnerSql(dbUrl: string, ownerRole: string, sqlBody: string): void {
-  const script = `
+export function ownerScript(target: OwnerTarget, body: string, mode: "write" | "read" = "write"): string {
+  return `
 \\set ON_ERROR_STOP on
-BEGIN;
+${mode === "read" ? "BEGIN READ ONLY;" : "BEGIN;"}
+
+${clusterGuardSql(target.systemIdentifier)}
 
 DO $owner_guard$
 BEGIN
-  IF current_user <> ${sqlLiteral(ownerRole)} THEN
+  IF current_user <> ${sqlLiteral(target.ownerRole)} THEN
     RAISE EXCEPTION 'OWNER_ROLE_MISMATCH: %', current_user;
   END IF;
 END
 $owner_guard$;
 
-${sqlBody}
+${body}
 
 COMMIT;
 `.trim();
+}
 
+/** Runs psql on one script file with the connection in PG* variables, never argv. */
+function runScript(target: OwnerTarget, script: string, what: string, readOutput: boolean): string {
   const dir = mkdtempSync(join(tmpdir(), "pilot-fresh-"));
-  const file = join(dir, "provision.sql");
+  const file = join(dir, "owner.sql");
   try {
     writeFileSync(file, script, "utf8");
-    execFileSync("psql", ["-X", "-q", "-f", file], {
-      env: psqlConnectionEnv(dbUrl),
-      stdio: ["ignore", "ignore", "pipe"],
-    });
+    return execFileSync("psql", ["-X", "-q", ...(readOutput ? ["-At"] : []), "-f", file], {
+      env: psqlConnectionEnv(target.dbUrl),
+      encoding: "utf8",
+      stdio: ["ignore", readOutput ? "pipe" : "ignore", "pipe"],
+    }) ?? "";
   } catch (error) {
-    throw new Error(
-      `Fresh pilot fixture owner-role provisioning failed: ${commandErrorDetail(error, dbUrl)}`,
-    );
+    throw new Error(`Fresh pilot fixture owner-role ${what} failed: ${commandErrorDetail(error, target.dbUrl)}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 /**
- * Runs a single read-only SQL query as the verified owner role, keeping
- * connection credentials out of argv and redacting any diagnostic output.
+ * Runs `sqlBody` as the owner role on the verified cluster, in one transaction
+ * behind the cluster and role guards (ownerScript). This is the ONLY authorized
+ * write path for the canonical scope/catalog tables — see the module header.
+ * Never pass service-role or anon credentials here. A failure carries psql's
+ * stderr, best-effort redacted of the connection string and password and
+ * truncated, as a diagnostic aid rather than a guarantee.
  */
-export function runOwnerQuery(dbUrl: string, ownerRole: string, sqlQuery: string): string[] {
-  const script = `
-\\set ON_ERROR_STOP on
-BEGIN READ ONLY;
-DO $owner_guard$
-BEGIN
-  IF current_user <> ${sqlLiteral(ownerRole)} THEN
-    RAISE EXCEPTION 'OWNER_ROLE_MISMATCH: %', current_user;
-  END IF;
-END
-$owner_guard$;
-${sqlQuery.trim().replace(/;$/, "")};
-COMMIT;
-`.trim();
+export function runOwnerSql(target: OwnerTarget, sqlBody: string): void {
+  runScript(target, ownerScript(target, sqlBody), "provisioning", false);
+}
 
-  const dir = mkdtempSync(join(tmpdir(), "pilot-fresh-q-"));
-  const file = join(dir, "query.sql");
-  try {
-    writeFileSync(file, script, "utf8");
-    const output = execFileSync("psql", ["-X", "-q", "-At", "-f", file], {
-      env: psqlConnectionEnv(dbUrl),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return output.split("\n").filter(Boolean);
-  } catch (error) {
-    throw new Error(
-      `Fresh pilot fixture owner-role query failed: ${commandErrorDetail(error, dbUrl)}`,
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+/** Runs one read-only query as the owner role on the verified cluster. */
+export function runOwnerQuery(target: OwnerTarget, sqlQuery: string): string[] {
+  const output = runScript(target, ownerScript(target, `${sqlQuery.trim().replace(/;$/, "")};`, "read"), "query", true);
+  return output.split("\n").filter(Boolean);
+}
+
+/**
+ * Runs a whole transaction script the caller built (the live journal's replay,
+ * scripts/local/live-journal.mjs undoTransaction) as the owner role and returns its
+ * output. Refused unless the script is exactly one transaction whose first statement
+ * after BEGIN is the cluster guard for the verified cluster; the owner-role guard is
+ * added right after it, and ON_ERROR_STOP rolls everything back on any error.
+ */
+export function runOwnerTransaction(target: OwnerTarget, script: string): string {
+  return runScript(target, ownerTransactionScript(target, script), "journal replay", true);
+}
+
+/** A statement that ends or starts a transaction (not a PL/pgSQL block's BEGIN). */
+const TRANSACTION_CONTROL = /^\s*(?:BEGIN|COMMIT|ROLLBACK|END|ABORT|START\s+TRANSACTION)(?:\s+(?:WORK|TRANSACTION|READ\s+\w+))*\s*;/im;
+
+/** The script runOwnerTransaction sends: the caller's statements inside ownerScript. */
+export function ownerTransactionScript(target: OwnerTarget, script: string): string {
+  const head = `BEGIN;\n${clusterGuardSql(target.systemIdentifier)}\n`;
+  const body = script.trim();
+  const inner = body.startsWith(head) && body.endsWith("\nCOMMIT;") ? body.slice(head.length, -"COMMIT;".length).trim() : null;
+  if (inner === null || TRANSACTION_CONTROL.test(inner)) {
+    throw new Error("REFUSING: an owner transaction must be one BEGIN ... COMMIT that starts with the verified cluster's guard.");
   }
+  return ownerScript(target, inner);
 }
 
 /** `source_system` for every synthetic catalog row this fixture writes. */
@@ -164,42 +167,23 @@ const SOURCE_SYSTEM = "'pilot_fresh_fixture'";
 const values = (rows: string[][]): string =>
   rows.map((row) => `(${row.join(", ")})`).join(",\n  ");
 
-export type ProvisioningIds = {
-  groupId: string;
-  businesses: { a: string; b: string };
-  venues: { a1: string; a2: string; b1: string };
-  actorRowIds: Record<PilotFreshActorName, string>;
-  /** The one approved product this run publishes into business A / venue A1. */
-  catalog: {
-    producerId: string;
-    wineId: string;
-    releaseId: string;
-    packageId: string;
-    approvalId: string;
-  };
-};
-
 /**
  * Builds the owner-role provisioning SQL (canonical scope rows + synthetic
  * catalog rows for one run) and the ids it inserts. No BEGIN/COMMIT here:
  * runOwnerSql wraps this body in its own single transaction alongside the
  * owner-role guard.
  */
+/** The signup restaurant handle_new_user() gave one user, as the owner session captured it. */
+export type CapturedSignup = { restaurantId: string; restaurantName: string };
+
 export function buildProvisioningSql(
   runId: string,
   names: PilotFreshActorName[],
   actors: Record<PilotFreshActorName, Actor>,
+  agentSignup: CapturedSignup,
 ): { ids: ProvisioningIds; sql: string } {
-  const groupId = freshId(runId, "group");
-  const businesses = {
-    a: freshId(runId, "business-a"),
-    b: freshId(runId, "business-b"),
-  };
-  const venues = {
-    a1: freshId(runId, "venue-a1"),
-    a2: freshId(runId, "venue-a2"),
-    b1: freshId(runId, "venue-b1"),
-  };
+  const ids = provisioningIds(runId);
+  const { groupId, businesses, venues, actorRowIds, catalog } = ids;
   const grants = {
     a1: freshId(runId, "grant-a1"),
     a1Cost: freshId(runId, "grant-a1cost"),
@@ -207,16 +191,6 @@ export function buildProvisioningSql(
     b1: freshId(runId, "grant-b1"),
     revoked: freshId(runId, "grant-revoked"),
     agent: freshId(runId, "grant-agent"),
-  };
-  const actorRowIds = Object.fromEntries(
-    names.map((name) => [name, freshId(runId, `actor-${name}`)]),
-  ) as Record<PilotFreshActorName, string>;
-  const catalog = {
-    producerId: freshId(runId, "producer-foucault"),
-    wineId: freshId(runId, "wine-clos-rougeard"),
-    releaseId: freshId(runId, "release-clos-rougeard-2019"),
-    packageId: freshId(runId, "package-clos-rougeard-2019-750"),
-    approvalId: freshId(runId, "approval-clos-rougeard-2019-750"),
   };
   const actorRow = (name: PilotFreshActorName): string =>
     `(SELECT id FROM public.actors WHERE auth_user_id = ${sqlLiteral(actors[name].id)})`;
@@ -301,14 +275,28 @@ INSERT INTO public.pilot_catalog_approvals (id, package_id, business_id, venue_i
 INSERT INTO public.pilot_approval_costs (approval_id, cost_minor, currency, recorded_by) VALUES
   (${sqlLiteral(catalog.approvalId)}, 4250, 'EUR', ${sqlLiteral(actors.a1Cost.id)});
 
--- Strip the legacy restaurant and owner membership handle_new_user() creates on
--- Auth signup so the synthetic agent viewer holds zero legacy authority and
--- leaves no orphan legacy restaurant behind.
-DELETE FROM public.restaurants
-WHERE id IN (
-  SELECT restaurant_id FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)}
-);
-DELETE FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)};
+-- Strip the legacy restaurant and owner membership handle_new_user() created on the
+-- agent's signup, so the synthetic agent viewer holds zero legacy authority. Only the
+-- captured signup restaurant (its id AND its name) is removed, and only while the
+-- agent is its one member and that is the agent's one membership; anything else is
+-- refused and the whole provisioning transaction rolls back.
+DO $agent_strip$
+DECLARE
+  removed bigint;
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)}::uuid AND restaurant_id <> ${sqlLiteral(agentSignup.restaurantId)}::uuid) THEN
+    RAISE EXCEPTION 'AGENT_UNEXPECTED_MEMBERSHIP: the agent signup belongs to a restaurant other than its captured signup restaurant';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.memberships WHERE restaurant_id = ${sqlLiteral(agentSignup.restaurantId)}::uuid AND user_id <> ${sqlLiteral(actors.agent.id)}::uuid) THEN
+    RAISE EXCEPTION 'AGENT_SIGNUP_SHARED: the captured signup restaurant has another member';
+  END IF;
+  DELETE FROM public.restaurants WHERE id = ${sqlLiteral(agentSignup.restaurantId)}::uuid AND name = ${sqlLiteral(agentSignup.restaurantName)};
+  GET DIAGNOSTICS removed = ROW_COUNT;
+  IF removed <> 1 THEN
+    RAISE EXCEPTION 'AGENT_SIGNUP_MISSING: the captured signup restaurant is not in the verified database with its name';
+  END IF;
+END
+$agent_strip$;
 
 DO $agent_no_legacy$
 DECLARE
@@ -322,7 +310,7 @@ END
 $agent_no_legacy$;
 `.trim();
 
-  return { ids: { groupId, businesses, venues, actorRowIds, catalog }, sql };
+  return { ids, sql };
 }
 
 /**

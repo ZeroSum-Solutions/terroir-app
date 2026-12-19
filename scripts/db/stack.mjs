@@ -126,26 +126,70 @@ export function candidateStatus(workdir) {
   return status;
 }
 
-/** The running API and database containers belong to this project, network and loopback ports. */
-export function assertOwnedStack(networkId) {
-  for (const [name, port, hostPort] of [[DB_CONTAINER, "5432/tcp", "58322"], [CANDIDATE.kong, "8000/tcp", "58321"]]) {
-    const container = inspectContainer(name);
-    const bindings = container?.NetworkSettings?.Ports?.[port];
+/** Where Postgres keeps its cluster inside the database container (its data_directory). */
+export const DATA_DIRECTORY = "/var/lib/postgresql/data";
+/** The project's own database volume, created by the CLI for this project and no other. */
+export const DB_VOLUME = `supabase_db_${CANDIDATE.project}`;
+
+/**
+ * The two endpoints the candidate exposes: container, container port and the one host
+ * binding it must have. The database endpoint also names the one volume that must hold
+ * its data directory.
+ */
+export const OWNED_ENDPOINTS = Object.freeze([
+  Object.freeze({ name: DB_CONTAINER, port: "5432/tcp", host: "127.0.0.1", hostPort: "58322", volume: DB_VOLUME }),
+  Object.freeze({ name: CANDIDATE.kong, port: "8000/tcp", host: "127.0.0.1", hostPort: "58321", volume: null }),
+]);
+
+/**
+ * The storage behind the data directory: exactly one mount there, a named Docker volume
+ * (not a bind of some host directory) with the project's database volume name. Read from
+ * the container inspect only; no volume command runs.
+ */
+function dataVolumeOf(container, expected) {
+  const mounts = Array.isArray(container?.Mounts) ? container.Mounts : [];
+  const data = mounts.filter((mount) => mount?.Destination === DATA_DIRECTORY);
+  if (data.length !== 1 || data[0].Type !== "volume" || data[0].Name !== expected) {
+    throw new Error(`REFUSING: ${DB_CONTAINER} does not keep ${DATA_DIRECTORY} on the project's volume ${expected} (found ${
+      data.map((mount) => `${mount?.Type}:${mount?.Name ?? mount?.Source}`).join(", ") || "no mount"}).`);
+  }
+  return data[0].Name;
+}
+
+/**
+ * The running API and database containers belong to this project and network, and
+ * each publishes exactly one port binding: the canonical IPv4 loopback address and
+ * the configured port. An IPv6, wildcard or extra binding is refused, because the
+ * suites connect to 127.0.0.1 and another listener could answer elsewhere. The
+ * database container must keep its data directory on the project's own volume.
+ * Returns the identity (container id, start time, and the database volume) of each endpoint.
+ */
+export function assertOwnedStack(networkId, inspect = inspectContainer) {
+  const identity = {};
+  for (const { name, port, host, hostPort, volume } of OWNED_ENDPOINTS) {
+    const container = inspect(name);
     const all = Object.values(container?.NetworkSettings?.Ports ?? {}).flatMap((value) => value ?? []);
+    const only = all.length === 1 ? all[0] : null;
     if (container?.Config?.Labels?.["com.supabase.cli.project"] !== CANDIDATE.project ||
         !container?.State?.Running || container?.State?.Paused ||
         container?.NetworkSettings?.Networks?.[NETWORK]?.NetworkID !== networkId ||
-        !Array.isArray(bindings) || bindings.length === 0 ||
-        !bindings.every((binding) => binding.HostPort === hostPort) ||
-        !all.every((binding) => ["127.0.0.1", "::1"].includes(binding.HostIp))) {
-      throw new Error(`REFUSING: ${name} is not this project's container on ${NETWORK} with loopback port ${hostPort}.`);
+        container?.NetworkSettings?.Ports?.[port]?.length !== 1 ||
+        only?.HostIp !== host || only?.HostPort !== hostPort ||
+        typeof container?.Id !== "string" || !container.Id ||
+        typeof container?.State?.StartedAt !== "string" || !container.State.StartedAt) {
+      throw new Error(`REFUSING: ${name} is not this project's container on ${NETWORK} with the one binding ${host}:${hostPort}.`);
     }
+    identity[name] = { id: container.Id, startedAt: container.State.StartedAt, ...(volume ? { volume: dataVolumeOf(container, volume) } : {}) };
   }
+  return identity;
 }
 
-/** Runs SQL in the database container. Returns trimmed stdout; throws with stderr on failure. */
-export function psql(args, input) {
-  const result = spawnSync("docker", ["exec", "-i", DB_CONTAINER, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
+/**
+ * Runs SQL in the database container (by name, or by the id an ownership check
+ * returned). Returns trimmed stdout; throws with stderr on failure.
+ */
+export function psql(args, input, container = DB_CONTAINER) {
+  const result = spawnSync("docker", ["exec", "-i", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
     "-U", "postgres", "-d", "postgres", ...args],
   { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: PSQL_TIMEOUT_MS, killSignal: "SIGKILL" });
   if (result.status !== 0) {
@@ -155,6 +199,23 @@ export function psql(args, input) {
     throw error;
   }
   return result.stdout.trim();
+}
+
+const CONTAINER_ID = /^[0-9a-f]{64}$/;
+
+/**
+ * psql pinned to the database container `assertOwnedStack` inspected: `docker exec`
+ * by its full id, so a container recreated under the same name since the check is
+ * not reached.
+ * @param {{ containers: Record<string, { id: string }> }} owned
+ * @param {(args: string[], input: string | undefined, container: string) => string} [exec] tests inject a recorder
+ */
+export function pinnedPsql(owned, exec = psql) {
+  const id = owned?.containers?.[DB_CONTAINER]?.id;
+  if (typeof id !== "string" || !CONTAINER_ID.test(id)) {
+    throw new Error("REFUSING: the inspected database container has no full container id to pin psql to.");
+  }
+  return (args, input) => exec(args, input, id);
 }
 
 export function sqlValue(query) {
@@ -229,9 +290,21 @@ export function compareHistory(recordedJson, migrations) {
   return legacy ? "legacy" : "mismatch";
 }
 
-/** The recorded history must equal the migration files of this checkout, in order. */
-export function assertHistoryMatches(migrations, log = console.log) {
-  const result = compareHistory(sqlValue(HISTORY_QUERY), migrations);
+/** One-value reads in the inspected database container, pinned by its id (see pinnedPsql). */
+export function pinnedQuery(owned, exec = psql) {
+  const run = pinnedPsql(owned, exec);
+  return (query) => run(["-At", "-c", query]);
+}
+
+/**
+ * The recorded history must equal the migration files of this checkout, in order.
+ * `read` is required: the caller passes the reader pinned to the container it inspected
+ * (pinnedQuery), so the history is never read from whatever container holds the name.
+ * @param {(query: string) => string} read
+ */
+export function assertHistoryMatches(migrations, read, log = console.log) {
+  if (typeof read !== "function") throw new Error("REFUSING: the history check needs the reader pinned to the inspected container.");
+  const result = compareHistory(read(HISTORY_QUERY), migrations);
   if (result === "legacy") {
     log("notice: schema_migrations matches every version and name but holds no statements (built before statements were recorded); file text not compared. pnpm db:bootstrap --recreate records it, and removes this project's volumes.");
     return;

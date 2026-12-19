@@ -2,12 +2,13 @@ import type { AgentConversation } from "../context/contract";
 import { canonicalId } from "./ids";
 
 /**
- * Conversation ids: derived, owner-bound, unordered, with no durable issuance.
+ * Conversation ids: derived, owner-bound, unordered, and never stored.
  *
- * There is no conversation table. The server DERIVES an id from the caller's
- * start key and the owner; it records nothing, so it never "issues" or "owns"
- * a conversation in the sense of remembering one. An id is a UUID (RFC 9562
- * version 8) in two halves:
+ * There is no conversation table and nothing is stored, so nothing shows that
+ * the server made a given id. An id is a deterministic function of a start key
+ * and an owner, which a caller can compute too (see below). What the server does
+ * is CHECK the id against the authenticated owner on every request. An id is a
+ * UUID (RFC 9562 version 8) in two halves:
  *
  * - the first 8 bytes are a nonce, hashed from the caller's `startKey` (a UUID
  *   the browser makes once per new conversation, so a retried first turn gets
@@ -15,17 +16,20 @@ import { canonicalId } from "./ids";
  * - the last 8 bytes are a binding tag, hashed from the nonce AND the owner:
  *   the signed-in user, the ledger actor, the business and the venue.
  *
- * On every later turn the server recomputes the tag from the id's own nonce
- * and the CURRENT owner and refuses the id when it differs. So an id derived for
- * one person in one venue does not verify for another person, another ledger
- * actor behind the same account (or another account behind the same actor),
- * another business or another venue: a venue switch ends the conversation.
+ * On every request the server recomputes the tag from the id's own nonce and
+ * the CURRENT authenticated owner and refuses the id when it differs. So an id
+ * bound to one person in one venue does not verify for another person, another
+ * ledger actor behind the same account (or another account behind the same
+ * actor), another business or another venue: a venue switch ends the
+ * conversation.
  *
  * What this proves, and what it does not:
- * - It proves binding, not server origin. The hash is unkeyed, so a caller can
- *   compute an id bound to ITSELF without asking; that is the same as starting
- *   a new conversation, which it may always do. It cannot compute one that
- *   verifies for anyone else.
+ * - It proves binding to the owner, not that the server made the id. The hash
+ *   is unkeyed, so anyone who knows an owner's binding inputs (user id, ledger
+ *   actor id, business id, venue id) can compute an id that verifies for that
+ *   owner, without the server. For a caller's own inputs that is the same as
+ *   starting a new conversation. Verification only shows the id is bound to the
+ *   owner making the current request; it is not a secret and grants nothing.
  * - It cannot enforce turn order. Without stored state the server cannot tell
  *   turn 7 from a skipped turn 6. Replay safety does not depend on order:
  *   proposal ids are derived from (business, venue, user, conversation, turn)
@@ -43,7 +47,7 @@ const LABEL = "terroir.agent.conversation.v1";
 
 export type ConversationOwner = { userId: string; actorId: string; businessId: string; venueId: string };
 
-/** What the caller claims: a new conversation (`startKey`, turn 1) or an id derived for it earlier. */
+/** What the caller claims: a new conversation (`startKey`, turn 1) or an id it holds from an earlier turn. */
 export type ConversationClaim = { startKey: string; conversationId?: undefined; turn: number }
   | { conversationId: string; startKey?: undefined; turn: number };
 
