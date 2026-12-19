@@ -93,4 +93,34 @@ describe("undo after a confirmed count", () => {
     expect(quantity().value).toBe(String(start + 1));
     expect(reason()?.value).toBe("New delivery");
   });
+
+  it("lets only the Undo receipt speak for a confirm and its undo, not the count panel too", async () => {
+    const root = await mount(<TourStudio currentYear={2026} />);
+    await click(root.querySelector('button[aria-label^="Switch role"]')!);
+    await click(buttonByText(dialog()!, /^Manager/)!);
+    const main = root.querySelector("main")!;
+    const panelRegions = main.querySelectorAll("[aria-live]");
+    expect(panelRegions).toHaveLength(1);
+    const panel = panelRegions[0];
+    const receipt = () =>
+      [...document.querySelectorAll("[aria-live], [role='status']")]
+        .filter((node) => !main.contains(node))
+        .map((node) => node.textContent ?? "")
+        .join(" ");
+
+    const start = Number(quantity().value);
+    await type(quantity(), String(start + 1));
+    await choose(reason()!, "New delivery");
+    const before = panel.textContent;
+    expect(before).toBe("Bin A1: 1 extra. 0 of 15 bins counted.");
+    await click(buttonByText(main, /^Review count/)!);
+    await click(buttonByText(dialog()!, /^Confirm$/)!);
+
+    expect(receipt()).toContain("in bin A1. Undo puts it back.");
+    expect(panel.textContent).toBe(before);
+
+    await click(buttonByText(document.body, /^Undo$/)!);
+    expect(receipt()).toContain(`Undone. Bin A1 is back to ${start} sealed bottles.`);
+    expect(panel.textContent).toBe(before);
+  });
 });
