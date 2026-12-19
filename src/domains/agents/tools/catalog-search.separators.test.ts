@@ -15,18 +15,19 @@ const wine = (n: number, wineName: string, volumeMl: number) => catalogEntry(n, 
 const BRUTS = [wine(26, "Brut 1", 500), wine(27, "Brut", 1500)];
 
 /**
- * Every BMP character the word split treats as a gap (no surrogate halves).
- * A character whose compatibility form holds a letter or digit is left out:
- * "\u33b5" is the letters "nv", so "Brut 1\u33b5500ml" is "Brut 1 NV 500ml".
+ * Every BMP character the word split treats as a gap (no surrogate halves),
+ * but one: "\u33b5" folds to the letters "nv", so "Brut 1\u33b5500ml" says
+ * "Brut 1 NV 500ml" and is checked on its own below.
  */
+const NOT_A_GAP = "\u33b5";
 const GAP_CHARACTERS: string[] = [];
 for (let code = 0; code <= 0xffff; code += 1) {
   if (code >= 0xd800 && code <= 0xdfff) continue;
   const character = String.fromCharCode(code);
-  if (!/[\p{L}\p{N}\p{M}]/u.test(character) && !/[\p{L}\p{N}]/u.test(character.normalize("NFKC"))) GAP_CHARACTERS.push(character);
+  if (!/[\p{L}\p{N}\p{M}]/u.test(character) && character !== NOT_A_GAP) GAP_CHARACTERS.push(character);
 }
-/** Runs of gap characters, and gap characters outside the BMP (a wine glass, a tag space). */
-const RUNS = [", ", " - ", "  ", "\t", " \u200b", "\u00a0\u00a0", "._", "\u3001 ", "\u{1f377}", "\u{e0020}"];
+/** Runs of gap characters, a lone surrogate half, and gap characters outside the BMP (a wine glass, a tag space). */
+const RUNS = [", ", " - ", "  ", "\t", " \u200b", "\u00a0\u00a0", "._", "\u3001 ", "\ud800", "\udc00", "\u{1f377}", "\u{e0020}"];
 const GAPS = [...GAP_CHARACTERS, ...RUNS];
 const shown = (gap: string) => [...gap].map((character) => `U+${character.codePointAt(0)!.toString(16).padStart(4, "0")}`).join(" ");
 
@@ -38,6 +39,11 @@ describe("catalog_search: grouped sizes", () => {
   it("never picks one package for a grouped size, whatever separates the digit groups", () => {
     expect(GAP_CHARACTERS.length).toBeGreaterThan(1000);
     expect(exactFor((gap) => `Brut 1${gap}500ml`)).toEqual([]);
+  });
+
+  it("reads the one character that folds to letters as those letters", () => {
+    expect(searchCatalog(BRUTS, `Brut 1${NOT_A_GAP}500ml`)).toEqual(searchCatalog(BRUTS, "Brut 1 NV 500ml"));
+    expect(searchCatalog(BRUTS, "Brut 1 NV 500ml")).toEqual({ match: "exact", rows: [BRUTS[0]] });
   });
 
   it("never picks one package for a grouped size, whatever separates the number from its unit", () => {
