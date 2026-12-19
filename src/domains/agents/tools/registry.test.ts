@@ -34,6 +34,21 @@ describe("tool registry", () => {
     expect(registry.list({ ...context(), version: 2 } as never)).toEqual([]);
   });
 
+  it("tells the model in each description what truncated and partial mean, from fixed text only", () => {
+    const listed = createReadToolRegistry(fakePorts().ports).list(context());
+    const description = (name: string) => listed.find((tool) => tool.name === name)?.description ?? "";
+    for (const tool of listed) {
+      expect(tool.description).toMatch(/truncated/);
+      expect(tool.description).toMatch(/never .*(complete|whole|all)/i);
+    }
+    expect(description("stock_on_hand")).toMatch(/partial/);
+    expect(description("stock_on_hand")).toMatch(/never .*amount on hand/i);
+    expect(description("receiving_recent")).toMatch(/costs/);
+    // A description is fixed text: the same with no records as with records full of names.
+    const full = createReadToolRegistry(fakePorts({ stock }).ports).list(context());
+    expect(full.map((tool) => tool.description)).toEqual(listed.map((tool) => tool.description));
+  });
+
   it("refuses an unknown tool", async () => {
     const registry = createReadToolRegistry(fakePorts().ports);
     expect(await refusal(registry.run(context(), "stock_delete", {}))).toBe("unknown_tool");

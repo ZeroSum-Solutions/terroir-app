@@ -26,18 +26,23 @@ async function bottleExists(client: ReceivingDb, tenantId: string, venueId: stri
 type History = Awaited<ReturnType<typeof readBottleHistory>>;
 type Located = ReturnType<typeof projectPhysicalStockRow>;
 
+type BottleState = History["bottle"];
+
+/** One bottle state: version, status, ml, lot, wine and capacity. Moves and retirements bump `state_version`. */
+function sameState(a: BottleState, b: BottleState): boolean {
+  return a.bottleId === b.bottleId && a.stateVersion === b.stateVersion && a.status === b.status
+    && a.remainingMl === b.remainingMl && a.lotId === b.lotId && a.wineId === b.wineId
+    && a.capturedCapacityMl === b.capturedCapacityMl;
+}
+
 /**
  * The history read and the place read are two moments. They describe one
- * bottle state only when the place row exists exactly when the bottle is not
- * retired, and the place row's state (version, status, ml, lot, wine,
- * capacity) is the history's. Moves and retirements bump `state_version`.
+ * bottle state when the place row is missing for a retired bottle, or present
+ * for a bottle that is not retired with the history's state.
  */
 function agrees(history: History, located: Located | null): boolean {
   if (located === null) return history.retired;
-  const a = located.bottle, b = history.bottle;
-  return !history.retired && a.bottleId === b.bottleId && a.stateVersion === b.stateVersion && a.status === b.status
-    && a.remainingMl === b.remainingMl && a.lotId === b.lotId && a.wineId === b.wineId
-    && a.capturedCapacityMl === b.capturedCapacityMl;
+  return !history.retired && sameState(located.bottle, history.bottle);
 }
 
 const ATTEMPTS = 2;
@@ -46,13 +51,21 @@ const ATTEMPTS = 2;
  * One bottle: its history from the existing `readBottleHistory` (the caller-checked
  * RPC, bounded by that reader), and its current place from one row of
  * `pilot_stock_bottles`. A retired bottle has no row there, so it has no place.
- * A pair of reads that disagree is read again once, then refused; `observedAt`
- * is when the agreeing pair completed.
+ *
+ * The place view also leaves out a bottle that is not retired but whose place
+ * it cannot show: it inner-joins `custody_locations`, whose read policy hides
+ * inactive locations. With no place row there is no state to compare, so the
+ * pair is read again: when both history reads show the same live state and
+ * neither pair has a place row, the bottle is returned with no place and
+ * `placeUnavailable`, never with a guessed one. A pair of reads that disagree
+ * is read again once, then refused; `observedAt` is when the last pair completed.
  */
 export function createBottleReadPort(client: ReceivingDb, now: () => Date): BottleReadPort {
   return {
     async readBottle(scope, bottleId) {
       const custody = custodyScope(scope);
+      // The history of a live bottle whose place row was missing on the previous attempt.
+      let unplaced: History | null = null;
       for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
         let history: History;
         try {
@@ -67,7 +80,12 @@ export function createBottleReadPort(client: ReceivingDb, now: () => Date): Bott
         if (error || !Array.isArray(data) || data.length > 1) throw new BottleReadUnavailable("bottle_place_unavailable");
         const located = data.length === 1 ? projectPhysicalStockRow(data[0], custody) : null;
         if (located && located.bottle.bottleId !== history.bottle.bottleId) throw new BottleReadUnavailable("bottle_place_mismatch");
-        if (!agrees(history, located)) continue;
+        const placeUnavailable = located === null && !history.retired && unplaced !== null && !unplaced.retired
+          && sameState(unplaced.bottle, history.bottle);
+        if (!agrees(history, located) && !placeUnavailable) {
+          unplaced = located === null && !history.retired ? history : null;
+          continue;
+        }
         const observedAt = now().toISOString();
         const { bottle } = history;
         return {
@@ -75,6 +93,7 @@ export function createBottleReadPort(client: ReceivingDb, now: () => Date): Bott
           wineId: bottle.wineId, status: bottle.status, remainingMl: bottle.remainingMl, capacityMl: bottle.capturedCapacityMl,
           retired: history.retired,
           place: located ? { locationId: located.custodyLocationId, label: located.locationLabel } : null,
+          ...(placeUnavailable ? { placeUnavailable: true as const } : {}),
           identity: located ? wineIdentity(located.identity) : null,
           events: history.events.map((event) => ({
             eventId: event.eventId, kind: event.kind, occurredAt: event.occurredAt, recordedAt: event.recordedAt,

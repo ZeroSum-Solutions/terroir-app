@@ -26,19 +26,21 @@ const physical = { tenantId: id(1), venueId: id(2), bottleId: id(501), lotId: id
 const observation = { startedAt: "2026-06-15T11:59:58.000Z", completedAt: "2026-06-15T11:59:59.000Z", consistency: "multiquery" as const };
 
 type Call = [string, string, ...unknown[]];
-type Answer = { data: unknown; error: unknown };
+type Answer = { data: unknown; error: unknown; count?: number | null };
 /**
  * A chainable stand-in for the caller's client. Each table answers with its fixed
  * result, or with the next of a list of results, one per query (the last repeats).
+ * An answer's exact `count` defaults to its row count: a short page sets it higher.
  */
 function stubClient(results: Record<string, Answer | Answer[]>) {
   const calls: Call[] = [];
   const served: Record<string, number> = {};
+  const counted = (result: Answer): Answer => ({ count: Array.isArray(result.data) ? result.data.length : null, ...result });
   const answer = (table: string): Answer => {
     const result = results[table];
-    if (!Array.isArray(result)) return result ?? { data: null, error: { message: "unexpected table" } };
+    if (!Array.isArray(result)) return counted(result ?? { data: null, error: { message: "unexpected table" } });
     const n = served[table] = (served[table] ?? 0) + 1;
-    return result[Math.min(n, result.length) - 1];
+    return counted(result[Math.min(n, result.length) - 1]);
   };
   const client = { from(table: string) {
     const query: Record<string, unknown> = {};
@@ -155,7 +157,6 @@ describe("bottle port", () => {
   it("refuses after a second disagreement: a moved, retired or reappearing bottle", async () => {
     const cases: [typeof history, unknown[]][] = [
       [history, [{ ...stockRow, state_version: 4 }]],
-      [history, []],
       [{ ...history, retired: true }, [stockRow]],
       [history, [{ ...stockRow, remaining_ml: 300 }]],
     ];
@@ -166,6 +167,22 @@ describe("bottle port", () => {
       await expect(createAgentToolPorts(stub.client, now).bottles.readBottle(scope, id(501))).rejects.toThrow("bottle_read_inconsistent");
       expect(vi.mocked(readBottleHistory)).toHaveBeenCalledTimes(2);
     }
+  });
+
+  it("reports a non-retired bottle with no place row as placeUnavailable when two reads agree on its state", async () => {
+    // An inactive location drops the bottle from the place view; its history is still readable.
+    vi.mocked(readBottleHistory).mockResolvedValue(history);
+    const { client } = stubClient({ pilot_stock_bottles: { data: [], error: null } });
+    const record = await createAgentToolPorts(client, now).bottles.readBottle(scope, id(501));
+    expect(record).toMatchObject({ retired: false, status: "open", remainingMl: 450, place: null, identity: null, placeUnavailable: true });
+    expect(vi.mocked(readBottleHistory)).toHaveBeenCalledTimes(2);
+  });
+
+  it("still refuses a missing place row when the two history reads disagree on the bottle's state", async () => {
+    const moved = { ...history, bottle: { ...physical, stateVersion: 4 } };
+    vi.mocked(readBottleHistory).mockResolvedValueOnce(history).mockResolvedValueOnce(moved);
+    const { client } = stubClient({ pilot_stock_bottles: { data: [], error: null } });
+    await expect(createAgentToolPorts(client, now).bottles.readBottle(scope, id(501))).rejects.toThrow("bottle_read_inconsistent");
   });
 
   it("refuses a place read that does not match", async () => {
@@ -186,7 +203,8 @@ describe("receipt cost port", () => {
     const { client, calls } = stubClient({ stock_receipt_costs: { data: [cost(1), cost(2, { amount_minor: null, normalization_status: "unresolved" })], error: null } });
     const result = await createAgentToolPorts(client, now).costs.readCosts(scope, [id(601), id(601)], 5);
     expect(calls).toEqual([
-      ["stock_receipt_costs", "select", "id,owner_tenant_id,venue_id,receipt_id,receipt_line_id,component_kind,amount_minor::text,currency,basis,normalization_status,recorded_at"],
+      ["stock_receipt_costs", "select", "id,owner_tenant_id,venue_id,receipt_id,receipt_line_id,component_kind,amount_minor::text,currency,basis,normalization_status,recorded_at",
+        { count: "exact" }],
       ["stock_receipt_costs", "eq", "owner_tenant_id", id(1)], ["stock_receipt_costs", "eq", "venue_id", id(2)],
       ["stock_receipt_costs", "in", "receipt_id", [id(601)]], ["stock_receipt_costs", "order", "receipt_id"],
       ["stock_receipt_costs", "order", "id"], ["stock_receipt_costs", "limit", 6],
@@ -195,15 +213,34 @@ describe("receipt cost port", () => {
     expect(result.rows.map((row) => row.amountMinor)).toEqual(["12345", null]);
   });
 
-  it("cuts at the limit and says so", async () => {
-    const { client } = stubClient({ stock_receipt_costs: { data: [cost(1), cost(2), cost(3)], error: null } });
+  it("cuts at the limit and says so: a receipt cut part-way is not read in full", async () => {
+    const { client } = stubClient({ stock_receipt_costs: { data: [cost(1), cost(2), cost(3)], count: 3, error: null } });
     const result = await createAgentToolPorts(client, now).costs.readCosts(scope, [id(601)], 2);
-    expect(result).toMatchObject({ truncated: true, rows: [{ costId: id(701) }, { costId: id(702) }] });
+    expect(result).toMatchObject({ truncated: true, rows: [{ costId: id(701) }, { costId: id(702) }], completeReceiptIds: [] });
+  });
+
+  it("names the receipts read in full: those ordered before the first row left out", async () => {
+    const rows = [cost(1), cost(2, { receipt_id: id(602) }), cost(3, { receipt_id: id(602) })];
+    const { client } = stubClient({ stock_receipt_costs: { data: rows, count: 5, error: null } });
+    const result = await createAgentToolPorts(client, now).costs.readCosts(scope, [id(603), id(602), id(601)], 2);
+    expect(result).toMatchObject({ truncated: true, completeReceiptIds: [id(601)] });
+    const all = stubClient({ stock_receipt_costs: { data: [cost(1)], error: null } });
+    expect(await createAgentToolPorts(all.client, now).costs.readCosts(scope, [id(602), id(601)], 2))
+      .toMatchObject({ truncated: false, completeReceiptIds: [id(602), id(601)] });
+  });
+
+  it("refuses a short page: three receipts with one cost each, a server cap of two rows", async () => {
+    const rows = [cost(1), cost(2, { receipt_id: id(602) })];
+    for (const answer of [{ data: rows, count: 3 }, { data: rows, count: null }, { data: rows, count: 1 }]) {
+      const stub = stubClient({ stock_receipt_costs: { ...answer, error: null } });
+      await expect(createAgentToolPorts(stub.client, now).costs.readCosts(scope, [id(601), id(602), id(603)], 50))
+        .rejects.toThrow("receipt_cost_incomplete");
+    }
   });
 
   it("never queries for no receipts, and refuses errors and rows for other receipts", async () => {
     const empty = stubClient({});
-    expect(await createAgentToolPorts(empty.client, now).costs.readCosts(scope, [], 5)).toEqual({ rows: [], truncated: false });
+    expect(await createAgentToolPorts(empty.client, now).costs.readCosts(scope, [], 5)).toEqual({ rows: [], truncated: false, completeReceiptIds: [] });
     expect(empty.calls).toEqual([]);
     const failing = stubClient({ stock_receipt_costs: { data: null, error: { message: "denied" } } });
     await expect(createAgentToolPorts(failing.client, now).costs.readCosts(scope, [id(601)], 5)).rejects.toBeInstanceOf(ReceiptCostUnavailable);
@@ -238,6 +275,18 @@ describe("catalog port by wine", () => {
     ]);
     expect(result).toMatchObject({ truncated: true, rows: [{ approvalId: id(801), wineId: id(101), packageId: id(201), businessId: id(1) },
       { approvalId: id(802) }] });
+  });
+
+  it("asks for an exact count and refuses a short page: three approvals, a server cap of two rows", async () => {
+    const { client, calls } = stubClient({ pilot_v1_approved_catalog: { data: [approval(1), approval(2)], count: 3, error: null } });
+    const error = await createAgentToolPorts(client, now).catalog.readWine(scope, id(101), 99).catch((caught: unknown) => caught);
+    expect(calls).toContainEqual(["pilot_v1_approved_catalog", "select", expect.any(String), { count: "exact" }]);
+    expect(error).toBeInstanceOf(CatalogReadUnavailable);
+    expect(error).toMatchObject({ message: "catalog_wine_incomplete" });
+    for (const count of [null, 1]) {
+      const stub = stubClient({ pilot_v1_approved_catalog: { data: [approval(1), approval(2)], count, error: null } });
+      await expect(createAgentToolPorts(stub.client, now).catalog.readWine(scope, id(101), 99)).rejects.toThrow("catalog_wine_incomplete");
+    }
   });
 
   it("refuses errors, unreadable rows and rows for another wine", async () => {

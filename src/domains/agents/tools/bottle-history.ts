@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { scopeOf } from "./context";
 import {
-  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, type AgentTool, type EvidenceRef,
+  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type BottleRecord, type ToolPorts } from "./ports";
@@ -37,6 +37,8 @@ const outputSchema = z.discriminatedUnion("found", [
       retired: z.boolean(),
       place: z.string().nullable(),
       locationId: toolUuid.nullable(),
+      /** Present only for a bottle that is not retired but whose place could not be read: its place is unknown, not empty. */
+      placeUnavailable: z.literal(true).optional(),
     }),
     /** The latest events, oldest first. */
     events: z.array(eventSchema),
@@ -69,7 +71,8 @@ export function bottleHistoryTool(ports: ToolPorts): AgentTool<BottleHistoryInpu
   return {
     name: "bottle_history",
     description: "Where one tracked bottle is, how much is left, and what happened to it (opened, poured, wasted, "
-      + "moved, counted, closed), from the bottle's own ledger events at this venue.",
+      + "moved, counted, closed), from the bottle's own ledger events at this venue. placeUnavailable means the "
+      + "bottle's place could not be read: never name a place for it. " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],
@@ -93,7 +96,8 @@ export function bottleHistoryTool(ports: ToolPorts): AgentTool<BottleHistoryInpu
           asOf: record.observedAt,
           bottle: { bottleId: record.bottleId, wine, status: record.status, remainingMl: record.remainingMl,
             capacityMl: record.capacityMl, retired: record.retired, place: record.place?.label ?? null,
-            locationId: record.place?.locationId ?? null },
+            locationId: record.place?.locationId ?? null,
+            ...(record.placeUnavailable && !record.retired && record.place === null ? { placeUnavailable: true as const } : {}) },
           events: shown.map((event) => ({ eventId: event.eventId, kind: event.kind, occurredAt: event.occurredAt,
             changeMl: event.afterMl - event.beforeMl, remainingMlAfter: event.afterMl, statusAfter: event.statusAfter,
             locationId: event.locationId, reversesEventId: event.reversesEventId })),

@@ -36,6 +36,17 @@ const catalogRowSchema = z.object({
   country_code: z.string().nullable(),
 });
 
+/**
+ * A page asked for `limit + 1` rows with an exact count is whole only when it
+ * holds `min(count, limit + 1)` rows. PostgREST can cap a response below the
+ * requested limit without an error, so a short page is refused here rather
+ * than read as "that is all there is".
+ */
+function pageIsWhole(rows: unknown[], count: number | null | undefined, limit: number): boolean {
+  return typeof count === "number" && Number.isSafeInteger(count) && count >= 0
+    && rows.length === Math.min(count, limit + 1);
+}
+
 export class CatalogReadUnavailable extends Error {
   constructor(reason: string) {
     super(reason);
@@ -45,8 +56,9 @@ export class CatalogReadUnavailable extends Error {
 
 /**
  * Approvals for one package over the existing `readApprovedCatalog` (package
- * filter), and for one wine with ONE bounded query (`limit + 1` rows) on the
- * same view, with the same scope predicates.
+ * filter), and for one wine with ONE bounded query (`limit + 1` rows and an
+ * exact count) on the same view, with the same scope predicates. A page the
+ * server cut short is refused, never reported as the whole list.
  */
 export function createCatalogReadPort(client: ReceivingDb): CatalogReadPort {
   return {
@@ -60,12 +72,13 @@ export function createCatalogReadPort(client: ReceivingDb): CatalogReadPort {
     },
     async readWine(scope, wineId, limit) {
       const wanted = uuid.parse(wineId);
-      const { data, error } = await client.from("pilot_v1_approved_catalog").select(CATALOG_COLUMNS)
+      const { data, error, count } = await client.from("pilot_v1_approved_catalog").select(CATALOG_COLUMNS, { count: "exact" })
         .eq("business_id", scope.businessId).eq("venue_id", scope.venueId).eq("wine_id", wanted)
         .order("approval_id").limit(limit + 1);
       if (error) throw new CatalogReadUnavailable("catalog_wine_unavailable");
       const parsed = z.array(catalogRowSchema).safeParse(data ?? []);
       if (!parsed.success) throw new CatalogReadUnavailable("catalog_wine_unreadable");
+      if (!pageIsWhole(parsed.data, count, limit)) throw new CatalogReadUnavailable("catalog_wine_incomplete");
       if (parsed.data.some((row) => row.wine_id !== wanted)) throw new CatalogReadUnavailable("catalog_wine_mismatch");
       const rows = parsed.data.slice(0, limit).map((row) => ({
         businessId: row.business_id, venueId: row.venue_id, approvalId: row.approval_id, packageId: row.package_id,
@@ -109,7 +122,10 @@ export class ReceiptCostUnavailable extends Error {
 
 /**
  * Money components of the receipts a tool already shows: ONE bounded query
- * (`limit + 1` rows) over `stock_receipt_costs`, keyed by those receipt ids.
+ * (`limit + 1` rows and an exact count) over `stock_receipt_costs`, keyed by
+ * those receipt ids and ordered by receipt. A page the server cut short is
+ * refused. After a cut at `limit`, only the receipts ordered before the first
+ * row left out were read in full; the rest are not named complete.
  * The domain calls it only when the context says cost is visible; RLS on the
  * view still decides what the caller can read. An unresolved amount is
  * reported as null, never as zero.
@@ -118,13 +134,14 @@ export function createReceiptCostPort(client: ReceivingDb): ReceiptCostPort {
   return {
     async readCosts(scope, receiptIds, limit) {
       const ids = [...new Set(receiptIds.map((id) => uuid.parse(id)))];
-      if (ids.length === 0) return { rows: [], truncated: false };
-      const { data, error } = await client.from("stock_receipt_costs").select(COST_COLUMNS)
+      if (ids.length === 0) return { rows: [], truncated: false, completeReceiptIds: [] };
+      const { data, error, count } = await client.from("stock_receipt_costs").select(COST_COLUMNS, { count: "exact" })
         .eq("owner_tenant_id", scope.businessId).eq("venue_id", scope.venueId).in("receipt_id", ids)
         .order("receipt_id").order("id").limit(limit + 1);
       if (error) throw new ReceiptCostUnavailable("receipt_cost_unavailable");
       const parsed = z.array(costRowSchema).safeParse(data ?? []);
       if (!parsed.success) throw new ReceiptCostUnavailable("receipt_cost_unreadable");
+      if (!pageIsWhole(parsed.data, count, limit)) throw new ReceiptCostUnavailable("receipt_cost_incomplete");
       const wanted = new Set(ids);
       if (parsed.data.some((row) => !wanted.has(row.receipt_id))) throw new ReceiptCostUnavailable("receipt_cost_scope_mismatch");
       const rows = parsed.data.slice(0, limit).map((row) => ({
@@ -133,7 +150,11 @@ export function createReceiptCostPort(client: ReceivingDb): ReceiptCostPort {
         amountMinor: row.normalization_status === "normalized" ? row.amount_minor : null,
         recordedAt: row.recorded_at,
       }));
-      return { rows, truncated: parsed.data.length > limit };
+      // Rows come ordered by receipt id (uuid order is lowercase hex order), so a receipt ordered
+      // before the first row left out has had every row read, including a receipt with none.
+      const next = parsed.data[limit];
+      return { rows, truncated: next !== undefined,
+        completeReceiptIds: next === undefined ? ids : ids.filter((receiptId) => receiptId < next.receipt_id) };
     },
   };
 }

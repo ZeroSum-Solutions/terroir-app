@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { scopeOf } from "./context";
 import {
-  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, ToolRefusal, toolUuid, type AgentTool, type EvidenceRef,
+  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, ToolRefusal, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type StockSnapshot, type ToolPorts, type WineIdentity } from "./ports";
@@ -14,20 +14,37 @@ const inputSchema = z.strictObject({
 export type StockOnHandInput = z.infer<typeof inputSchema>;
 
 const count = z.number().int().min(0);
-const groupSchema = z.strictObject({
+const head = {
   packageId: toolUuid,
   wineId: toolUuid,
   wine: z.string(),
   locationId: toolUuid,
   place: z.string(),
+  evidenceIds: z.array(z.string()).min(1),
+};
+/** Every record of the package at the place is cited: these are the amounts on hand. */
+const completeGroupSchema = z.strictObject({
+  coverage: z.literal("complete"),
+  ...head,
   sealedPackages: count,
   openBottles: count,
   openRemainingMl: count,
-  evidenceIds: z.array(z.string()).min(1),
-  /** Set when this one group has more records than an answer can cite: its numbers cover only the cited records. */
-  partial: z.literal(true).optional(),
 });
+/**
+ * More records than one answer can cite. No field carries an amount on hand:
+ * only lower bounds over the cited records, each present only when above
+ * zero, and a plain reason.
+ */
+const partialGroupSchema = z.strictObject({
+  coverage: z.literal("partial"),
+  ...head,
+  sealedPackagesAtLeast: count.min(1).optional(),
+  openBottlesAtLeast: count.min(1).optional(),
+  reason: z.string(),
+});
+const groupSchema = z.discriminatedUnion("coverage", [completeGroupSchema, partialGroupSchema]);
 export type StockGroup = z.infer<typeof groupSchema>;
+type CompleteGroup = z.infer<typeof completeGroupSchema>;
 
 const outputSchema = z.strictObject({
   asOf: isoTime,
@@ -41,19 +58,29 @@ export type StockFilter = { packageId?: string; wineId?: string };
 
 /** One record's share of a group: the ref that proves it and the numbers it adds. */
 type Contribution = { ref: EvidenceRef; sealed: number; open: number; ml: number };
-type Draft = Omit<StockGroup, "sealedPackages" | "openBottles" | "openRemainingMl" | "evidenceIds" | "partial">
-  & { identity: WineIdentity; parts: Contribution[] };
+type Draft = { packageId: string; wineId: string; wine: string; locationId: string; place: string;
+  identity: WineIdentity; parts: Contribution[] };
 
-/** A group's numbers, summed from exactly the records it cites. */
-function settle(draft: Draft, parts: Contribution[], partial: boolean): StockGroup & { evidence: EvidenceRef[] } {
-  const { identity: _identity, parts: _parts, ...head } = draft;
-  return { ...head,
-    sealedPackages: parts.reduce((sum, part) => sum + part.sealed, 0),
-    openBottles: parts.reduce((sum, part) => sum + part.open, 0),
-    openRemainingMl: parts.reduce((sum, part) => sum + part.ml, 0),
-    evidenceIds: parts.map((part) => `${part.ref.kind}:${part.ref.id}`),
-    ...(partial ? { partial: true as const } : {}),
-    evidence: parts.map((part) => part.ref) };
+/**
+ * A group's numbers, summed from exactly the records it cites. With every
+ * record cited they are the amounts on hand; with fewer they are only lower
+ * bounds, named so, and a zero bound is left out because it says nothing.
+ */
+function settle(draft: Draft, cited: Contribution[]): StockGroup & { evidence: EvidenceRef[] } {
+  const { identity: _identity, parts, ...place } = draft;
+  const sum = (pick: (part: Contribution) => number) => cited.reduce((total, part) => total + pick(part), 0);
+  const cites = { evidenceIds: cited.map((part) => `${part.ref.kind}:${part.ref.id}`), evidence: cited.map((part) => part.ref) };
+  if (cited.length === parts.length) {
+    return { coverage: "complete", ...place, sealedPackages: sum((part) => part.sealed), openBottles: sum((part) => part.open),
+      openRemainingMl: sum((part) => part.ml), ...cites };
+  }
+  const sealed = sum((part) => part.sealed), open = sum((part) => part.open);
+  return { coverage: "partial", ...place,
+    ...(sealed > 0 ? { sealedPackagesAtLeast: sealed } : {}),
+    ...(open > 0 ? { openBottlesAtLeast: open } : {}),
+    reason: `${parts.length} records hold this package at this place and ${cited.length} are cited. `
+      + "Any AtLeast figure is a lower bound over the cited records, not the amount on hand.",
+    ...cites };
 }
 
 function checkConsistent(snapshot: StockSnapshot, slot: (lotId: string, locationId: string) => string) {
@@ -81,8 +108,8 @@ function checkConsistent(snapshot: StockSnapshot, slot: (lotId: string, location
  *
  * The answer fits two budgets: `cap` groups and `TOOL_EVIDENCE_CEILING` refs.
  * Whole groups are taken in order while both hold. When even the first group
- * has more records than refs allow, it is shown `partial`, its numbers summed
- * over only the records it cites. Anything left out sets `truncated`, and then
+ * has more records than refs allow, it is shown with coverage `partial`: lower
+ * bounds over only the records it cites, never an amount on hand. Anything left out sets `truncated`, and then
  * there are no totals.
  */
 export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap: number) {
@@ -125,23 +152,24 @@ export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap
   for (const draft of sorted) {
     if (shown.length >= cap) break;
     if (refs + draft.parts.length <= TOOL_EVIDENCE_CEILING) {
-      shown.push(settle(draft, draft.parts, false));
+      shown.push(settle(draft, draft.parts));
       refs += draft.parts.length;
       continue;
     }
     if (shown.length === 0) {
-      shown.push(settle(draft, draft.parts.slice(0, TOOL_EVIDENCE_CEILING), true));
+      shown.push(settle(draft, draft.parts.slice(0, TOOL_EVIDENCE_CEILING)));
       partial = true;
     }
     break;
   }
   const truncated = partial || shown.length < sorted.length;
+  const complete = shown.filter((row): row is CompleteGroup & { evidence: EvidenceRef[] } => row.coverage === "complete");
   // An empty answer is a list with nothing in it, not a zero total without evidence.
-  const totals = truncated || shown.length === 0 ? undefined : {
-    sealedPackages: shown.reduce((sum, row) => sum + row.sealedPackages, 0),
-    openBottles: shown.reduce((sum, row) => sum + row.openBottles, 0),
-    openRemainingMl: shown.reduce((sum, row) => sum + row.openRemainingMl, 0),
-    groups: shown.length,
+  const totals = truncated || shown.length === 0 || complete.length !== shown.length ? undefined : {
+    sealedPackages: complete.reduce((sum, row) => sum + row.sealedPackages, 0),
+    openBottles: complete.reduce((sum, row) => sum + row.openBottles, 0),
+    openRemainingMl: complete.reduce((sum, row) => sum + row.openRemainingMl, 0),
+    groups: complete.length,
   };
   return {
     groups: shown.map(({ evidence: _evidence, ...row }) => row),
@@ -157,7 +185,9 @@ export function stockOnHandTool(ports: ToolPorts): AgentTool<StockOnHandInput, S
   return {
     name: "stock_on_hand",
     description: "What is in stock at this venue right now, by wine and place: sealed packages and open bottles, "
-      + "counted from the stock ledger. Filter by packageId or wineId, or leave both out for the whole venue.",
+      + "counted from the stock ledger. Filter by packageId or wineId, or leave both out for the whole venue. "
+      + "A group with coverage partial has more records than one answer can cite: its AtLeast figures are lower "
+      + "bounds, so never state one as the amount on hand. " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],

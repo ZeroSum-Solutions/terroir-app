@@ -86,6 +86,21 @@ describe("bottle_history", () => {
     expect(data.bottle).toMatchObject({ retired: true, place: null, wine: null });
   });
 
+  it("says the place is unavailable, with no invented location, when only the bottle's place row is missing", async () => {
+    const { data } = await run({ bottleId: id(501) }, [bottleRecord({ place: null, identity: null, placeUnavailable: true })]);
+    if (!data.found) throw new Error("expected found");
+    expect(data.bottle).toMatchObject({ retired: false, status: "open", remainingMl: 450, place: null, locationId: null, placeUnavailable: true });
+    expect(isPlainJson(data)).toBe(true);
+  });
+
+  it("marks only that case: a placed bottle and a retired one carry no placeUnavailable", async () => {
+    for (const record of [bottleRecord(), bottleRecord({ retired: true, status: "closed", remainingMl: 0, place: null, identity: null })]) {
+      const { data } = await run({ bottleId: id(501) }, [record]);
+      if (!data.found) throw new Error("expected found");
+      expect(data.bottle).not.toHaveProperty("placeUnavailable");
+    }
+  });
+
   it("refuses a bottle from another business", async () => {
     await expect(run({ bottleId: id(501) }, [bottleRecord({ businessId: OTHER_BUSINESS })])).rejects.toMatchObject({ code: "scope_mismatch" });
   });

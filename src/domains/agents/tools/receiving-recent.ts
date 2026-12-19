@@ -2,9 +2,9 @@ import { z } from "zod";
 
 import { scopeOf } from "./context";
 import {
-  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, type AgentTool, type EvidenceRef,
+  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
-import { evidenceRef, wineLabel } from "./labels";
+import { evidenceRef, receiptName, wineLabel } from "./labels";
 import { assertScoped, type ReceiptCostRow, type ReceiptLineRow, type ToolPorts } from "./ports";
 import { readReceiptsConsistently } from "./receipt-read";
 
@@ -36,7 +36,7 @@ const receiptSchema = z.strictObject({
   lines: z.array(z.strictObject({ packageId: toolUuid, wine: z.string(), packageCount: count })),
   /** Present only when every line of the receipt is shown. */
   packagesReceived: count.optional(),
-  /** Present only when the actor may see cost and the cost read reached this receipt; [] means none recorded. */
+  /** Present only when the actor may see cost and every cost row of this receipt was read; [] means none recorded. */
   costs: z.array(costSchema).optional(),
 });
 const outputSchema = z.strictObject({
@@ -64,7 +64,7 @@ export function lineEvidence(row: ReceiptLineRow): EvidenceRef {
 /** The reversal is cited at the time it happened, by its own ledger event. */
 export function reversalEvidence(row: ReceiptLineRow): EvidenceRef {
   return evidenceRef("receipt_reversal", row.correctionEventId ?? row.receiptId,
-    `reversed · receipt received ${row.receivedAt.slice(0, 10)}`, row.reversedAt ?? row.receivedAt);
+    `reversed · ${receiptName(row, false)}`, row.reversedAt ?? row.receivedAt);
 }
 
 function costEvidence(row: ReceiptCostRow): EvidenceRef {
@@ -76,7 +76,8 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
   return {
     name: "receiving_recent",
     description: "What was received at this venue recently, newest receipt first, with package counts per wine "
-      + "from the receiving ledger. Reversed receipts are marked and left out of totals.",
+      + "from the receiving ledger. Reversed receipts are marked and left out of totals. A receipt without a costs "
+      + "list had its costs left unread or hidden: that never means no cost was recorded. " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],
@@ -127,10 +128,11 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
           const costs = await ports.costs.readCosts(scope, receipts.map((receipt) => receipt.receiptId), budget);
           assertScoped(scope, costs.rows);
           costsCut = costs.truncated;
+          const complete = new Set(costs.completeReceiptIds);
           for (const receipt of receipts) {
+            // A receipt read part-way, or not reached, gets no list: a short or empty one would look whole.
+            if (!complete.has(receipt.receiptId)) { costsCut = true; continue; }
             const own = costs.rows.filter((row) => row.receiptId === receipt.receiptId);
-            // After a cut, an empty list could hide rows that were not read, so it is left out.
-            if (own.length === 0 && costsCut) continue;
             receipt.costs = own.map((row) => ({ costId: row.costId, component: row.component, basis: row.basis,
               amountMinor: row.amountMinor, currency: row.currency }));
             evidence.push(...own.map(costEvidence));

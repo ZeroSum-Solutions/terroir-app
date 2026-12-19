@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createReadToolRegistry } from "./index";
+import { receiptName } from "./labels";
 import type { DescribeEntityOutput } from "./describe-entity";
 import type { ToolContext } from "./context";
 import {
@@ -89,7 +90,7 @@ describe("screen_describe_entity", () => {
 
   it("describes a delivery from its receipt lines", async () => {
     const { data, evidence } = await describeOn({ kind: "delivery", id: id(601) }, 50, {}, true);
-    expect(data).toMatchObject({ described: true, kind: "delivery", title: "Receipt INV-1",
+    expect(data).toMatchObject({ described: true, kind: "delivery", title: "Receipt INV-1 · 00000000",
       facts: expect.arrayContaining([{ label: "packages received", value: 18 }, { label: "wines", value: 2 }]) });
     expect(evidence).toHaveLength(2);
   });
@@ -97,10 +98,10 @@ describe("screen_describe_entity", () => {
   it("never shows a typed receipt reference without cost visibility", async () => {
     const receipts = [receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z", { sourceRef: PRICED_REF })];
     const hidden = await describeOn({ kind: "delivery", id: id(601) }, 50, { receipts });
-    expect(hidden.data).toMatchObject({ title: "Receipt received 2026-06-01" });
+    expect(hidden.data).toMatchObject({ title: "Receipt received 2026-06-01 UTC · 00000000" });
     expect(JSON.stringify([hidden.data, hidden.evidence])).not.toMatch(/INV-42|\$18/);
     const shown = await describeOn({ kind: "delivery", id: id(601) }, 50, { receipts }, true);
-    expect(shown.data).toMatchObject({ title: `Receipt ${PRICED_REF}` });
+    expect(shown.data).toMatchObject({ title: `Receipt ${PRICED_REF} · 00000000` });
   });
 
   it("cites a reversed delivery's reversal at the time it happened", async () => {
@@ -110,6 +111,49 @@ describe("screen_describe_entity", () => {
       { label: "reversed at", value: "2026-06-03T09:00:00.000Z" }]) });
     expect(evidence).toEqual([expect.objectContaining({ kind: "receipt_line", asOf: "2026-06-01T10:00:00.000Z" }),
       expect.objectContaining({ kind: "receipt_reversal", id: id(1201), asOf: "2026-06-03T09:00:00.000Z" })]);
+  });
+
+  it("names two receipts received on one day apart, by a short id and a UTC date", async () => {
+    const first = "a1b2c3d4-0000-4000-8000-000000000601", second = "e5f6a7b8-0000-4000-8000-000000000602";
+    const receipts = [receiptLine(1, 1, 6, "2026-06-01T08:00:00.000Z", { receiptId: first }),
+      receiptLine(2, 2, 3, "2026-06-01T21:00:00.000Z", { receiptId: second })];
+    const titles: string[] = [];
+    for (const receipt of [first, second]) {
+      const { data } = await describeOn({ kind: "delivery", id: receipt }, 50, { receipts });
+      if (!data.described) throw new Error("expected described");
+      titles.push(data.title);
+    }
+    expect(titles).toEqual(["Receipt received 2026-06-01 UTC · a1b2c3d4", "Receipt received 2026-06-01 UTC · e5f6a7b8"]);
+    // A stored time with an offset is labelled by its UTC date, never by its local date text.
+    expect(receiptName({ receiptId: first, sourceRef: "INV-1", receivedAt: "2026-06-01T23:30:00-02:00" }, false))
+      .toBe("Receipt received 2026-06-02 UTC · a1b2c3d4");
+    expect(receiptName({ receiptId: first, sourceRef: "INV-1", receivedAt: "2026-06-01T23:30:00-02:00" }, true))
+      .toBe("Receipt INV-1 · a1b2c3d4");
+  });
+
+  it("never names a vintage from an incomplete approval read: 99 of 100 shown, the omitted one is 2019", async () => {
+    const catalog = Array.from({ length: 100 }, (_, i) => catalogEntry(1, { approvalId: id(10_000 + i), packageId: id(20_000 + i),
+      vintageYear: i === 99 ? 2019 : 2020 }));
+    const { data, evidence, truncated } = await describeOn({ kind: "wine", id: identity(1).wineId }, 100, { stock: { lots: [] }, catalog });
+    expect(truncated).toBe(true);
+    expect(evidence).toHaveLength(100);
+    expect(data).toMatchObject({ described: true, title: "Producer 1 · Cuvee 1" });
+    // Each approval's own label names its own package's vintage; the wine's title and the stock read do not.
+    expect(evidence[0].kind).toBe("stock_read");
+    expect(JSON.stringify([data, evidence[0]])).not.toMatch(/2020|2019/);
+  });
+
+  it("never names a vintage from a cut stock read", async () => {
+    const { data, truncated } = await describeOn({ kind: "wine", id: identity(1).wineId }, 1);
+    expect(truncated).toBe(true);
+    expect(data).toMatchObject({ described: true, title: "Producer 1 · Cuvee 1" });
+  });
+
+  it("says a bottle's place is unavailable, without inventing one, when only its place row is missing", async () => {
+    const record = bottleRecord({ place: null, identity: null, placeUnavailable: true });
+    const { data } = await describeOn({ kind: "bottle", id: id(501) }, 50, { bottles: [record] });
+    expect(data).toMatchObject({ described: true, facts: expect.arrayContaining([{ label: "place", value: "unavailable" }]) });
+    expect(JSON.stringify(data)).not.toMatch(/Rack/);
   });
 
   it("returns plain JSON only, for every kind", async () => {

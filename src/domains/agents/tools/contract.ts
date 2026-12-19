@@ -86,6 +86,14 @@ export const TOOL_ROW_CEILING = 200;
  */
 export const TOOL_EVIDENCE_CEILING = 200;
 
+/**
+ * Every tool description ends with this, so the model reads what `truncated`
+ * means before it answers. Descriptions are fixed text: no record value (a
+ * producer, wine or place name) is ever written into one.
+ */
+export const TRUNCATED_NOTE = "When a result says truncated, records were left out: never present its counts, "
+  + "lists or totals as complete.";
+
 export function rowCap(context: ToolContext): number {
   return Math.max(1, Math.min(context.limits.maxRows, TOOL_ROW_CEILING));
 }

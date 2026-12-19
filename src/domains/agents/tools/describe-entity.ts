@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 import { ENTITY_KINDS, scopeOf, UUID_PATTERN, type EntityKind, type ToolContext } from "./context";
-import { rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, type AgentTool, type EvidenceRef, type ToolResult } from "./contract";
+import {
+  rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, TRUNCATED_NOTE, type AgentTool, type EvidenceRef, type ToolResult,
+} from "./contract";
 import { bottleEvidence } from "./bottle-history";
 import { evidenceRef, receiptName, wineLabel, wineTitle } from "./labels";
 import { assertScoped, type ToolPorts } from "./ports";
@@ -47,7 +49,7 @@ async function describeBottle(ports: ToolPorts, context: ToolContext, id: string
       { label: "status", value: record.retired ? `${record.status}, retired` : record.status },
       { label: "remaining ml", value: record.remainingMl },
       { label: "capacity ml", value: record.capacityMl },
-      { label: "place", value: record.place?.label ?? "no current place" },
+      { label: "place", value: record.place?.label ?? (record.retired ? "none, retired" : "unavailable") },
     ] }, evidence: [bottleEvidence(record)], truncated: false };
 }
 
@@ -78,7 +80,8 @@ async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: 
   const { rows, truncated } = await ports.catalog.readWine(scope, id, Math.max(1, budgetOf(context) - 1));
   assertScoped(scope, rows);
   const approvals = rows.filter((row) => row.wineId === id);
-  const title = wineTitle(approvals);
+  // An approval left out of a cut read could carry another vintage, so a cut read names none.
+  const title = wineTitle(approvals, !truncated);
   if (title === null) return missing("wine");
   const asOf = ports.now().toISOString();
   const evidence: EvidenceRef[] = [
@@ -97,7 +100,7 @@ async function describeWine(ports: ToolPorts, context: ToolContext, id: string):
   const snapshot = await ports.stock.readStock(scope);
   assertScoped(scope, [...snapshot.lots, ...snapshot.bottles]);
   const summary = summarizeStock(snapshot, { wineId: id }, rowCap(context));
-  const title = wineTitle(summary.identities);
+  const title = wineTitle(summary.identities, !summary.truncated);
   if (title === null) return describeApprovedWine(ports, context, id, snapshot.observedAt);
   // A group is a package at a place, so a 750 ml and a magnum on one rack are one place.
   const facts = summary.totals ? [
@@ -135,7 +138,7 @@ export function describeEntityTool(ports: ToolPorts): AgentTool<DescribeEntityIn
   return {
     name: "screen_describe_entity",
     description: "Describes the bottle, wine, package or delivery open on the user's screen, from this venue's records. "
-      + "Takes no input: the entity comes from the screen, never from the conversation.",
+      + "Takes no input: the entity comes from the screen, never from the conversation. " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],

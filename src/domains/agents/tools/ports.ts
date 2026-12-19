@@ -64,7 +64,12 @@ export type BottleEventRow = {
   reversesEventId: string | null;
 };
 
-/** A bottle and its history, oldest event first. `place` is null when the bottle is retired. */
+/**
+ * A bottle and its history, oldest event first. `place` is null when the bottle
+ * is retired, and also when it is not retired but its place could not be read
+ * (the place view leaves out a bottle whose location it cannot show, such as an
+ * inactive one): then `placeUnavailable` is true and `identity` is null.
+ */
 export type BottleRecord = Scoped & {
   bottleId: string;
   lotId: string;
@@ -74,6 +79,8 @@ export type BottleRecord = Scoped & {
   capacityMl: number;
   retired: boolean;
   place: { locationId: string; label: string } | null;
+  /** Set only for a bottle that is not retired and has no readable place. */
+  placeUnavailable?: true;
   identity: WineIdentity | null;
   events: BottleEventRow[];
   observedAt: string;
@@ -127,8 +134,15 @@ export type ReceiptCostRow = Scoped & {
 };
 
 export interface ReceiptCostPort {
-  /** At most `limit` rows for these receipts; `truncated` when more exist. Only called when cost is visible. */
-  readCosts(scope: ToolScope, receiptIds: string[], limit: number): Promise<{ rows: ReceiptCostRow[]; truncated: boolean }>;
+  /**
+   * At most `limit` rows for these receipts; `truncated` when more exist. A cut
+   * can stop part-way through a receipt, so `completeReceiptIds` names the
+   * receipts whose every row was read (none of them, or all of them, may have
+   * rows). Only those may be reported as a receipt's whole cost, or as "no cost
+   * recorded". Only called when cost is visible.
+   */
+  readCosts(scope: ToolScope, receiptIds: string[], limit: number):
+    Promise<{ rows: ReceiptCostRow[]; truncated: boolean; completeReceiptIds: string[] }>;
 }
 
 export type CatalogEntryRow = Scoped & WineIdentity & {

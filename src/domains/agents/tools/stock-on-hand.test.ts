@@ -43,7 +43,7 @@ describe("stock_on_hand", () => {
     const stock = { lots: [lot(1, 1, 3, red), lot(2, 2, 4, red), lot(3, 1, 1, magnum), lot(4, 1, 5, white)] };
     expect((await run(stock)).data.groups).toHaveLength(4);
     const byPackage = await run(stock, { packageId: red.packageId });
-    expect(byPackage.data.groups.map((group) => group.sealedPackages)).toEqual([3, 4]);
+    expect(byPackage.data.groups.map((group) => group.coverage === "complete" && group.sealedPackages)).toEqual([3, 4]);
     const byWine = await run(stock, { wineId: red.wineId });
     expect(byWine.data.totals?.sealedPackages).toBe(8);
     expectCited(byWine.data, byWine.evidence);
@@ -51,7 +51,7 @@ describe("stock_on_hand", () => {
 
   it("skips zero balances: they support no number", async () => {
     const { data, evidence } = await run({ lots: [lot(1, 1, 0), lot(2, 1, 2)] });
-    expect(data.groups[0].sealedPackages).toBe(2);
+    expect(data.groups[0]).toMatchObject({ coverage: "complete", sealedPackages: 2 });
     expect(evidence).toHaveLength(1);
   });
 
@@ -110,17 +110,33 @@ describe("stock_on_hand", () => {
       expect(truncated).toBe(false);
       expect(evidence).toHaveLength(n);
       expect(data.groups[0]).toMatchObject({ sealedPackages: n });
-      expect(data.groups[0].partial).toBeUndefined();
+      expect(data.groups[0].coverage).toBe("complete");
       expect(data.totals).toEqual({ sealedPackages: n, openBottles: 0, openRemainingMl: 0, groups: 1 });
       expectCited(data, evidence);
     });
 
-    it.each([200, 1])("shows a 201-ref group as partial, numbers over its 200 cited records only (maxRows %i)", async (maxRows) => {
+    it.each([200, 1])("shows a 201-ref group as partial, with lower bounds over its 200 cited records only (maxRows %i)", async (maxRows) => {
       const { data, evidence, truncated } = await run({ lots: lotsOf(201) }, {}, maxRows);
       expect(truncated).toBe(true);
       expect(evidence).toHaveLength(200);
       expect(data.groups).toHaveLength(1);
-      expect(data.groups[0]).toMatchObject({ partial: true, sealedPackages: 200 });
+      expect(data.groups[0]).toMatchObject({ coverage: "partial", sealedPackagesAtLeast: 200 });
+      expect(data.totals).toBeUndefined();
+      expectCited(data, evidence);
+    });
+
+    it("never shows a cut mixed sealed and open group as the amount on hand: named lower bounds and a reason only", async () => {
+      const wine = identity(1);
+      // 200 one-package lots and one open bottle of 450 ml, all of one package at one place: 201 records.
+      const open = bottle(1, 1, 1, "open", 450, wine, { lotId: id(10_001) });
+      const { data, evidence, truncated } = await run({ lots: lotsOf(200, wine), bottles: [open] }, {}, 200);
+      expect(truncated).toBe(true);
+      expect(evidence).toHaveLength(200);
+      const [group] = data.groups;
+      expect(group).toMatchObject({ coverage: "partial", sealedPackagesAtLeast: 200, reason: expect.stringMatching(/not the amount on hand/) });
+      for (const key of ["sealedPackages", "openBottles", "openRemainingMl", "openBottlesAtLeast", "openRemainingMlAtLeast"]) {
+        expect(group).not.toHaveProperty(key);
+      }
       expect(data.totals).toBeUndefined();
       expectCited(data, evidence);
     });
@@ -131,7 +147,7 @@ describe("stock_on_hand", () => {
       expect(truncated).toBe(true);
       expect(data.groups).toHaveLength(1);
       expect(data.groups[0]).toMatchObject({ sealedPackages: 150 });
-      expect(data.groups[0].partial).toBeUndefined();
+      expect(data.groups[0].coverage).toBe("complete");
       expect(evidence).toHaveLength(150);
       expect(data.totals).toBeUndefined();
     });

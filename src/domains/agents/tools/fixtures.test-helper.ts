@@ -106,8 +106,14 @@ export function fakePorts(data: FakeData = {}) {
     } },
     costs: { async readCosts(scope, receiptIds, limit) {
       record("costs", scope, receiptIds, limit);
-      const rows = (data.costs ?? []).filter((row) => receiptIds.includes(row.receiptId));
-      return { rows: rows.slice(0, limit), truncated: rows.length > limit };
+      // Like the adapter: ordered by receipt then cost, cut at `limit`. A receipt is read in full only when it
+      // sorts before the first row left out; the rows of a receipt cut part-way still come back.
+      const ids = [...new Set(receiptIds)];
+      const rows = (data.costs ?? []).filter((row) => ids.includes(row.receiptId))
+        .sort((a, b) => a.receiptId.localeCompare(b.receiptId) || a.costId.localeCompare(b.costId));
+      const next = rows[limit];
+      return { rows: rows.slice(0, limit), truncated: next !== undefined,
+        completeReceiptIds: next === undefined ? ids : ids.filter((receiptId) => receiptId < next.receiptId) };
     } },
     catalog: { async readPackage(scope, packageId) {
       record("catalog", scope, packageId);

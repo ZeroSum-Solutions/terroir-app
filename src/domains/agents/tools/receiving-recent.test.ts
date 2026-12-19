@@ -99,16 +99,28 @@ describe("receiving_recent", () => {
     expect(truncated).toBe(false);
   });
 
-  it("marks truncated when the cost read was cut, and leaves unread receipts without a cost list", async () => {
+  it("marks truncated when the cost read was cut, and gives no cost list to a receipt read part-way or not at all", async () => {
+    // Two of the first receipt's three components fit: a list of two would look like its whole cost.
     const costs = [costRow(1, 1), costRow(2, 1), costRow(3, 1)];
+    const two = [receipts[0], receipts[2]];
+    const { truncated, data, evidence } = await run({}, { canSeeCost: true, maxRows: 4, data: { costs, receipts: two } });
+    expect(truncated).toBe(true);
+    const byId = new Map(data.receipts.map((row) => [row.receiptId, row]));
+    expect(byId.get(id(601))).not.toHaveProperty("costs");
+    expect(byId.get(id(602))).not.toHaveProperty("costs");
+    expect(evidence.some((ref) => ref.kind === "receipt_cost")).toBe(false);
+    // The line totals are complete, so they stay.
+    expect(data.totals).toEqual({ receipts: 2, packagesReceived: 9, reversedReceipts: 0 });
+  });
+
+  it("keeps the cost list of a receipt read in full before the cut, and only that one", async () => {
+    const costs = [costRow(1, 1), costRow(2, 2), costRow(3, 2)];
     const two = [receipts[0], receipts[2]];
     const { truncated, data } = await run({}, { canSeeCost: true, maxRows: 4, data: { costs, receipts: two } });
     expect(truncated).toBe(true);
     const byId = new Map(data.receipts.map((row) => [row.receiptId, row]));
-    expect(byId.get(id(601))?.costs).toHaveLength(2);
+    expect(byId.get(id(601))?.costs).toEqual([expect.objectContaining({ costId: id(701) })]);
     expect(byId.get(id(602))).not.toHaveProperty("costs");
-    // The line totals are complete, so they stay.
-    expect(data.totals).toEqual({ receipts: 2, packagesReceived: 9, reversedReceipts: 0 });
   });
 
   it("skips the cost read when lines used the whole budget", async () => {
