@@ -291,7 +291,7 @@ begin
    public.pilot_count_exact_lot_integrity,public.pilot_count_exact_reconciliation_integrity deferred;
  exception when others then
   get stacked diagnostics st=returned_sqlstate,msg=message_text;
-  if msg in ('AGENT_COUNT_BASIS_CHANGED','PHYSICAL_COUNT_STALE_CUTOFF','PHYSICAL_IDENTITY_MISMATCH','PHYSICAL_EXACT_COUNT_BINDING') then
+  if st='PT409' or msg in ('AGENT_COUNT_BASIS_CHANGED','PHYSICAL_COUNT_STALE_CUTOFF','PHYSICAL_IDENTITY_MISMATCH','PHYSICAL_EXACT_COUNT_BINDING') then
    update public.agent_proposals set status='stale',decided_by_actor_id=au.actor_id,decided_at=clock_timestamp() where id=p.id returning * into p;
    perform agent_internal.event(p,'stale',au.actor_id,jsonb_build_object('sqlstate',st,'code',left(msg,200)));
    return agent_internal.count_view(p,true);
@@ -359,7 +359,7 @@ begin
    public.pilot_count_exact_lot_integrity,public.pilot_count_exact_reconciliation_integrity deferred;
  exception when others then
   get stacked diagnostics st=returned_sqlstate,msg=message_text;
-  if msg in ('AGENT_COUNT_UNDO_UNAVAILABLE','PHYSICAL_COUNT_STALE_CUTOFF','PHYSICAL_IDENTITY_MISMATCH','PHYSICAL_EXACT_COUNT_BINDING')
+  if st='PT409' or msg in ('AGENT_COUNT_UNDO_UNAVAILABLE','PHYSICAL_COUNT_STALE_CUTOFF','PHYSICAL_IDENTITY_MISMATCH','PHYSICAL_EXACT_COUNT_BINDING')
   or (agent_internal.is_refusal(st,msg) and msg like 'PHYSICAL\_%') then
    raise exception using errcode='22023',message='AGENT_COUNT_UNDO_UNAVAILABLE';end if;
   raise;

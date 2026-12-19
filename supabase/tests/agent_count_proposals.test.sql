@@ -53,6 +53,8 @@ create function pg_temp.reject(i integer,reason text) returns jsonb language sql
 create function pg_temp.undo(i integer,k integer) returns jsonb language sql as $$
  select public.pilot_agent_undo('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(i),pg_temp.digest(i),
  case when k is null then null else pg_temp.key(k) end,'Synthetic count undo') $$;
+create function pg_temp.sorted(a text[]) returns text[] language sql immutable as $$ select array(select x from unnest(a) x order by x collate "C") $$;
+create function pg_temp.keys(j jsonb) returns text[] language sql immutable as $$ select array(select k from jsonb_object_keys(j) k order by k collate "C") $$;
 create function pg_temp.view(i integer) returns jsonb language sql as $$
  select public.pilot_agent_view_proposal('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(i)) $$;
 create function pg_temp.counts() returns jsonb language sql as $$
@@ -150,6 +152,21 @@ select is(jsonb_array_length(pg_temp.counts()),1,'visibility: a catalog reader s
 select ok(not (pg_temp.counts()->0 ? 'items'),'visibility: the list returns a summary without basis items');
 select is((pg_temp.counts()->0->'summary'->>'itemCount')::integer,2,'visibility: the summary counts the items');
 select is(jsonb_array_length(pg_temp.view(1)->'items'),2,'visibility: the view call returns the basis items');
+-- Shape pins: the app parses these strictly, so the exact keys and the number types are part of the contract.
+select is(pg_temp.keys(pg_temp.counts()->0),pg_temp.sorted(array['version','id','kind','scopeKind','businessId','venueId','proposer','agentRole',
+ 'operationKey','digest','status','undoState','undoEligible','canUndo','failureCode','result','undoResult','createdAt','decidedAt','createdByMe','summary','events']),
+ 'shape: the count summary has the receiving view keys');
+select is(pg_temp.keys(pg_temp.counts()->0->'summary'),pg_temp.sorted(array['itemCount','bottleCount','sealedCount','venueName','undoRestoresWithNewBottles']),
+ 'shape: the count summary block');
+select is(pg_temp.keys(pg_temp.view(1)),pg_temp.sorted(pg_temp.keys(pg_temp.counts()->0)||array['items']),'shape: the view is the summary plus items');
+select is(pg_temp.keys(pg_temp.view(1)->'items'->0),pg_temp.sorted(array['kind','bottleId','lotId','wineName','locationLabel','capturedCapacityMl',
+ 'expectedRemainingMl','countedRemainingMl','stateVersion']),'shape: a bottle item');
+select is(pg_temp.keys(pg_temp.view(1)->'items'->1),pg_temp.sorted(array['kind','lotId','custodyLocationId','wineName','locationLabel',
+ 'expectedPackages','countedPackages','postingVersion']),'shape: a sealed item');
+select ok((select bool_and(jsonb_typeof(pg_temp.view(1)->'items'->0->k)='number') from unnest(array['capturedCapacityMl','expectedRemainingMl','countedRemainingMl','stateVersion']) k)
+ and (select bool_and(jsonb_typeof(pg_temp.view(1)->'items'->1->k)='number') from unnest(array['expectedPackages','countedPackages','postingVersion']) k)
+ and (select bool_and(jsonb_typeof(pg_temp.view(1)->'summary'->k)='number') from unnest(array['itemCount','bottleCount','sealedCount']) k),
+ 'shape: counts, volumes and versions are JSON numbers');
 select pg_temp.as_actor(1);
 select is((select count(*)::integer from jsonb_array_elements(public.pilot_agent_list_proposals('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001')) x where x->>'kind'='count.commit'),0,
  'visibility: the receiving list carries no count proposal');
@@ -164,6 +181,7 @@ insert into count_results values('c1',pg_temp.confirm(1));
 set constraints all immediate;
 set constraints all deferred;
 select is(pg_temp.got('c1')->>'status','executed','confirm: the count executes');
+select is(pg_temp.keys(pg_temp.got('c1')->'result'),pg_temp.sorted(array['sessionId','cutoff','beginOperationKey','commitOperationKey']),'shape: the result block hides the raw writer result');
 select is(pg_temp.ops(pg_temp.key(1)),1::bigint,'confirm: exactly one count operation under the proposal key');
 select is(pg_temp.balance(pg_temp.lot1()),3::bigint,'confirm: the sealed balance is the counted three');
 select is(pg_temp.live_sealed(pg_temp.lot1()),3::bigint,'confirm: a count-up adds a sealed bottle');
