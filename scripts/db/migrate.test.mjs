@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import * as migrateModule from "./migrate.mjs";
 import { MAX_PENDING, main, openJournal, parseArgs, readDownFile, revertArgs } from "./migrate.mjs";
-import { applyArgs, forwardMigrations, transactionControlIn } from "./migrations.mjs";
+import { applyArgs, clientEncodingIn, forwardMigrations, transactionControlIn } from "./migrations.mjs";
 import { DB_CONTAINER, HISTORY_QUERY, expectedHistory } from "./stack.mjs";
 
 const NAMES = ["alpha", "bravo", "charlie", "delta", "echo"];
@@ -594,3 +594,53 @@ test("a forward and a down file that name the client encoding only in comments a
   main([], deps(g, stack).deps);
   assert.deepEqual(state.rows, expectedHistory(g.migrations));
 }));
+
+// In SJIS, BIG5 or GBK a byte 0x40-0x7E can end a two-byte character, so psql under
+// such an encoding would not see a backslash in a string, or one of @ [ ] ^ ` { | } ~
+// in code, right after a non-ASCII character. These would hide a commit if the pin
+// were undone at run time (a name built from pieces), so they are refused as well.
+const ENCODING_REPORTED = {
+  "the review's E-string probe without a SET (U+00D5)": ["select e'\u00d5\\';\ncommit;\n-- '\n", ["line 1: a non-ASCII character before a backslash in a string"]],
+  "the review's E-string probe without a SET (U+00C1)": ["select e'\u00c1\\';\ncommit;\n-- '\n", ["line 1: a non-ASCII character before a backslash in a string"]],
+  "the review's dollar probe without a SET": ["select 1 as \u00d5[$$;\ncommit;\nselect 1 as \u00d5[$$;\n", ["line 1: a non-ASCII character before [ in code"]],
+  "a backslash after a non-ASCII character in a plain string": ["select 'a',\n '\u2019\\\\';\n", ["line 2: a non-ASCII character before a backslash in a string"]],
+  "each trail-byte punctuation after a non-ASCII character in code": [
+    [..."@[]^`{|}~"].map((ch) => `select 1 as \u00d5${ch};`).join("\n"),
+    [..."@[]^`{|}~"].map((ch, i) => `line ${i + 1}: a non-ASCII character before ${ch} in code`),
+  ],
+};
+
+for (const [name, [sql, expected]] of Object.entries(ENCODING_REPORTED)) {
+  test(`the encoding check reports ${name}`, () => {
+    assert.deepEqual(clientEncodingIn(sql), expected);
+  });
+}
+
+const ENCODING_ACCEPTED = {
+  "punctuation after a non-ASCII character inside a string (as in 0097)": "select '[\u2019]s', e'\u00d5[', '\u00d5@';",
+  "both forms in comments (as in down/0138)": "-- \u2026` and \u00d5\\\n/* \u00d5[ \u00d5\\ */ select 1;",
+  "both forms in a dollar-quoted body and a quoted identifier": "do $$ begin raise notice '\u00d5\\ \u00d5['; end $$;\nselect 1 as \"\u00d5[\\\";",
+  "a blank between the character and the punctuation": "select 1 as \u00d5 ~ 2, \u00d5 [1];",
+  "a non-ASCII character before letters, digits, quotes, $ and parentheses": "select \u00d5a1, \u00d5'x', \u00d5$1, (\u00d5), \"\u00d5\";",
+};
+
+for (const [name, sql] of Object.entries(ENCODING_ACCEPTED)) {
+  test(`the encoding check accepts ${name}`, () => {
+    assert.deepEqual(clientEncodingIn(sql), []);
+  });
+}
+
+for (const name of ["the review's E-string probe without a SET (U+00D5)", "the review's dollar probe without a SET"]) {
+  const [sql] = ENCODING_REPORTED[name];
+  test(`a pending forward file with ${name} is refused before the lock with nothing written`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "0006_foxtrot.sql"), sql);
+    writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "drop table public.t_foxtrot;\n");
+    assertRefused(f, [], recorded(f, 5), /migration 0006_foxtrot\.sql names or relies on the client encoding \(line 1: a non-ASCII character/, { lockTaken: 0 });
+  }));
+
+  test(`a down file with ${name} is refused for an apply and a revert`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), `drop table if exists public.t_echo;\n${sql}`);
+    assertRefused(f, [], recorded(f, 4), /down file of 0005_echo names or relies on the client encoding \(line 2: a non-ASCII character/);
+    assertRefused(f, ["--revert", "0005"], recorded(f, 5), /down file of 0005_echo names or relies on the client encoding/);
+  }));
+}
