@@ -52,8 +52,8 @@ import { runOwnerQuery, runOwnerSql, sqlLiteral } from "./pilot-fresh-sql";
 
 /**
  * Injection points for the guard tests. A live run (see assertNoLiveInjection) may
- * pass only onPlanned and beforeProvisioning; the guard, the transport and the owner
- * session are always this module's own there.
+ * pass only onPlanned, beforeProvisioning and onWitness; the guard, the transport
+ * and the owner session are always this module's own there.
  */
 export type PilotFreshDeps = {
   guard?: GuardOptions;
@@ -68,6 +68,11 @@ export type PilotFreshDeps = {
   onPlanned?: (planned: { runId: string; systemIdentifier: string; ids: ProvisioningIds }) => void | Promise<void>;
   /** Live tests only: runs after the signups and before the provisioning transaction. */
   beforeProvisioning?: (actors: Record<PilotFreshActorName, Actor>) => void | Promise<void>;
+  /**
+   * Runs with each witness token before that witness is written, so a caller can
+   * record it (pnpm agent:viewer does); a throw stops the batch before the witness.
+   */
+  onWitness?: (token: string) => void | Promise<void>;
 };
 
 /** The Auth admin calls this fixture makes. */
@@ -213,7 +218,9 @@ export function guardedOps(deps: PilotFreshDeps) {
    * serve it, runs `body` with it, and removes it again whatever happens.
    */
   async function underWitness<T>(body: (armed: Witness) => Promise<T>): Promise<T> {
-    const armed = witnessFor(randomBytes(12).toString("hex"));
+    const token = randomBytes(12).toString("hex");
+    await deps.onWitness?.(token);
+    const armed = witnessFor(token);
     owner(witnessInsertSql(armed));
     let failure: unknown = null;
     try {

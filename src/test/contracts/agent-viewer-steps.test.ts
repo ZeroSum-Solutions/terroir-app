@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { viewerPaths } from "../../../scripts/local/agent-viewer-files.mjs";
 import { checkViewer, cleanupViewer, provisionViewer } from "../../../scripts/local/agent-viewer-steps";
 import { provisioningIds } from "../fixtures/pilot-fresh-env";
+import { witnessFor } from "../fixtures/pilot-fresh-guarded";
 import { fakeStack } from "./fake-stack.harness";
 
 type RunFile = Record<string, unknown> & { state?: string; email?: string; run: Record<string, unknown> & { runId: string; ids: Record<string, unknown> } };
@@ -100,8 +101,10 @@ describe("agent:viewer steps", () => {
     await provisionViewer(paths.credentials, paths.run, stack.deps);
     expect(seen).not.toBeNull();
     const pending = seen!;
-    expect(Object.keys(pending).sort()).toEqual(["credentials", "email", "kind", "run", "state"]);
+    expect(Object.keys(pending).sort()).toEqual(["credentials", "email", "kind", "run", "state", "witnesses"]);
     expect(pending.state).toBe("pending");
+    // The batch's witness token was recorded before the witness was written.
+    expect(pending.witnesses).toEqual([expect.stringMatching(/^[0-9a-f]{24}$/)]);
     expect(Object.keys(pending.run).sort()).toEqual(["ids", "runId", "systemIdentifier"]);
     expect(pending.run.ids).toEqual(provisioningIds(pending.run.runId));
     expect(pending.email).toBe(`pilot-fresh-${pending.run.runId}-agent@example.test`);
@@ -191,5 +194,132 @@ describe("agent:viewer steps", () => {
       expect(stack.log.sql).toEqual([]);
       expect(stack.db.users.size).toBe(7);
     }
+  });
+});
+
+// A process killed at any point of a witness's life leaves the witness user and its
+// restaurant behind. Each case snapshots the database model and the files at one
+// point, lets the run finish, puts the snapshot back (what a kill there leaves) and
+// runs the cleanup from the run record alone: nothing may be left.
+const WITNESS_INSERT = /^INSERT INTO auth\.users [\s\S]*'pilot-fresh-witness-([0-9a-f]{24})@example\.test'/;
+
+type Stack = ReturnType<typeof fakeStack>;
+type Paths = ReturnType<typeof viewerPaths>;
+type Snapshot = { users: Map<string, string>; restaurants: [string, { name: string; member: string | null }][]; groups: Set<string>; files: (string | null)[] };
+
+const fileOf = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : null);
+function snapshot(stack: Stack, paths: Paths): Snapshot {
+  return {
+    users: new Map(stack.db.users),
+    restaurants: [...stack.db.restaurants].map(([id, row]) => [id, { ...row }]),
+    groups: new Set(stack.db.groups),
+    files: [fileOf(paths.run), fileOf(paths.credentials)],
+  };
+}
+function restore(stack: Stack, paths: Paths, killed: Snapshot): void {
+  stack.db.users = new Map(killed.users);
+  stack.db.restaurants = new Map(killed.restaurants);
+  stack.db.groups = new Set(killed.groups);
+  [paths.run, paths.credentials].forEach((path, i) => {
+    const body = killed.files[i];
+    if (body === null) rmSync(path, { force: true });
+    else writeFileSync(path, body);
+  });
+}
+async function cleanedFromRecord(stack: Stack, paths: Paths, killed: Snapshot | null): Promise<void> {
+  expect(killed).not.toBeNull();
+  restore(stack, paths, killed!);
+  expect([...stack.db.users.values()].some((email) => email.startsWith("pilot-fresh-witness-"))).toBe(true);
+  stack.hooks.sql = () => undefined;
+  stack.hooks.created = () => undefined;
+  stack.hooks.authRead = () => undefined;
+  stack.hooks.createStatus = () => 200;
+  stack.hooks.deleteStatus = () => 200;
+  await checkViewer(paths.run, stack.deps);
+  await cleanupViewer(paths.run, stack.deps);
+  expect(existsSync(paths.run)).toBe(false);
+  expect(stack.db.users.size).toBe(0);
+  expect(stack.db.restaurants.size).toBe(0);
+  expect(stack.db.groups.size).toBe(0);
+}
+
+describe("agent:viewer witness kill points", () => {
+  it("records the witness token in the pending record before the witness user is written", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    let killed: Snapshot | null = null;
+    let token = "";
+    stack.hooks.sql = (sql) => {
+      const insert = sql.match(WITNESS_INSERT);
+      if (insert && killed === null) { token = insert[1]; killed = snapshot(stack, paths); }
+    };
+    await provisionViewer(paths.credentials, paths.run, stack.deps);
+    expect(killed!.users.size).toBe(0);
+    expect(JSON.parse(killed!.files[0]!)).toMatchObject({ state: "pending", witnesses: [token] });
+    // The kill came after the insert was sent: the witness exists, and the record names it.
+    restore(stack, paths, killed!);
+    stack.hooks.sql = () => undefined;
+    const armed = witnessFor(token);
+    stack.db.users.set(armed.userId, armed.email);
+    stack.db.restaurants.set("00000000-0000-4000-7000-999999999999", { name: armed.name, member: armed.userId });
+    await cleanupViewer(paths.run, stack.deps);
+    expect(existsSync(paths.run)).toBe(false);
+    expect(stack.db.users.size).toBe(0);
+    expect(stack.db.restaurants.size).toBe(0);
+  });
+
+  it("cleans up a run killed after its witness was read and before the first create", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    let killed: Snapshot | null = null;
+    stack.hooks.authRead = (n) => { if (n === 1) killed = snapshot(stack, paths); };
+    await provisionViewer(paths.credentials, paths.run, stack.deps);
+    await cleanedFromRecord(stack, paths, killed);
+  });
+
+  it.each([1, 4, 7])("cleans up a run killed after create %i, witness included", async (at) => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    let killed: Snapshot | null = null;
+    stack.hooks.created = (n) => { if (n === at) killed = snapshot(stack, paths); };
+    await provisionViewer(paths.credentials, paths.run, stack.deps);
+    await cleanedFromRecord(stack, paths, killed);
+  });
+
+  it("cleans up a run killed inside the rollback batch of a part-way failure", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    let killed: Snapshot | null = null;
+    stack.hooks.createStatus = (n) => (n === 4 ? 500 : 200);
+    stack.hooks.deleteStatus = () => { killed ??= snapshot(stack, paths); return 200; };
+    await expect(provisionViewer(paths.credentials, paths.run, stack.deps)).rejects.toThrow(/Auth creation failed/);
+    expect(JSON.parse(killed!.files[0]!).witnesses).toHaveLength(2);
+    await cleanedFromRecord(stack, paths, killed);
+  });
+
+  it("cleans up a run killed inside the cleanup batch of a complete record", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    await provisionViewer(paths.credentials, paths.run, stack.deps);
+    let killed: Snapshot | null = null;
+    stack.hooks.deleteStatus = () => { killed ??= snapshot(stack, paths); return 200; };
+    await cleanupViewer(paths.run, stack.deps);
+    expect(JSON.parse(killed!.files[0]!)).toMatchObject({ state: "complete", witnesses: [expect.any(String), expect.any(String)] });
+    await cleanedFromRecord(stack, paths, killed);
+  });
+
+  it("refuses to remove a recorded witness whose user holds another email, and changes nothing", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    await provisionViewer(paths.credentials, paths.run, stack.deps);
+    const [token] = read(paths.run).witnesses as string[];
+    const armed = witnessFor(token);
+    stack.db.users.set(armed.userId, "someone-else@example.test");
+    stack.log.sql.length = 0;
+    await expect(checkViewer(paths.run, stack.deps)).rejects.toThrow(/^REFUSING: the recorded witness user .* holds another email/);
+    await expect(cleanupViewer(paths.run, stack.deps)).rejects.toThrow(/^REFUSING: the recorded witness user .* holds another email/);
+    expect(stack.log.sql).toEqual([]);
+    expect(stack.db.users.get(armed.userId)).toBe("someone-else@example.test");
+    expect(existsSync(paths.run)).toBe(true);
   });
 });

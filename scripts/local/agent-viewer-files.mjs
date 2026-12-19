@@ -9,6 +9,11 @@
 // run is provisioned, provisioning replaces it (an exclusive temporary file renamed
 // over it) with the "complete" record. A record without a state is a complete record
 // written before pending records existed.
+//
+// Each witness token (src/test/fixtures/pilot-fresh-guarded.ts) is added to the
+// record's "witnesses" list, again by a rename, before that witness is written, so a
+// cleanup after a kill can remove the witness user and restaurant it left. A record
+// without the list predates it and names no witness.
 import { randomBytes } from "node:crypto";
 import { closeSync, constants, lstatSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
@@ -75,6 +80,8 @@ export function credentialsFor({ email, password }) {
 const RUN_ID = /^[0-9a-z]{1,12}-[0-9a-f]{12}$/;
 const RECORD_KEYS = ["credentials", "email", "kind", "run"];
 const STATED_KEYS = ["credentials", "email", "kind", "run", "state"];
+const WITNESSED_KEYS = ["credentials", "email", "kind", "run", "state", "witnesses"];
+const WITNESS_TOKEN = /^[0-9a-f]{24}$/;
 const RUN_KEYS = ["authUserIds", "ids", "runId", "signupRestaurantIds", "systemIdentifier"];
 const PENDING_RUN_KEYS = ["ids", "runId", "systemIdentifier"];
 
@@ -92,9 +99,10 @@ function hasExactKeys(value, keys) {
  * Reads the run record and checks its outer shape exactly, before the stack lock:
  * the known keys of its state and no other, the viewer's deterministic email for the
  * run id, and no password. A pending record names only the run id, the cluster and
- * the ids. The fixture checks the rest under the lock (ids recomputed from the run id,
- * the cluster, and each target in the owner session). Returns the record with its
- * state ("pending" or "complete").
+ * the ids; either state may list witness tokens. The fixture checks the rest under
+ * the lock (ids recomputed from the run id, the cluster, and each target in the owner
+ * session). Returns the record with its state ("pending" or "complete") and its
+ * witness tokens (none for a record without the list).
  */
 export function readRunRecord(path) {
   let value;
@@ -106,16 +114,24 @@ export function readRunRecord(path) {
   }
   const run = value?.run;
   const state = hasExactKeys(value, RECORD_KEYS) ? "complete" : isObject(value) && value.state;
-  const pending = state === "pending" && hasExactKeys(value, STATED_KEYS) && hasExactKeys(run, PENDING_RUN_KEYS) &&
-    isObject(run.ids);
-  const complete = state === "complete" && (hasExactKeys(value, RECORD_KEYS) || hasExactKeys(value, STATED_KEYS)) &&
+  const stated = hasExactKeys(value, STATED_KEYS) || (hasExactKeys(value, WITNESSED_KEYS) && Array.isArray(value.witnesses) &&
+    value.witnesses.every((token) => typeof token === "string" && WITNESS_TOKEN.test(token)));
+  const pending = state === "pending" && stated && hasExactKeys(run, PENDING_RUN_KEYS) && isObject(run.ids);
+  const complete = state === "complete" && (hasExactKeys(value, RECORD_KEYS) || stated) &&
     hasExactKeys(run, RUN_KEYS) && ["authUserIds", "signupRestaurantIds", "ids"].every((key) => isObject(run[key]));
   const valid = (pending || complete) && value.kind === RUN_KIND &&
     typeof value.credentials === "string" && isAbsolute(value.credentials) &&
     typeof run.runId === "string" && RUN_ID.test(run.runId) &&
     value.email === `pilot-fresh-${run.runId}-agent@example.test` && typeof run.systemIdentifier === "string";
   if (!valid) throw new Error(`REFUSING: ${path} is not a viewer run record written by pnpm agent:viewer.`);
-  return { ...value, state };
+  return { ...value, state, witnesses: value.witnesses ?? [] };
+}
+
+/** Adds one witness token to the run record, in one rename, before that witness is written. */
+export function recordWitness(path, token) {
+  if (typeof token !== "string" || !WITNESS_TOKEN.test(token)) throw new Error("REFUSING: a witness token is 24 hex characters.");
+  const record = readRunRecord(path);
+  replaceRunRecord(path, { ...record, witnesses: [...record.witnesses, token] });
 }
 
 /** Removes the credentials file only when it is the one this run wrote; any other file stays. */

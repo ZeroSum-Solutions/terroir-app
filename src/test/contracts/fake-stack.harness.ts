@@ -114,6 +114,12 @@ export function fakeStack(home: string) {
     if (byEmail) return [...db.users].filter(([, email]) => email === byEmail[1]).map(([id]) => id);
     const groupRow = sql.match(/^SELECT 1 FROM public\.operating_groups WHERE id = '([^']+)'::uuid$/);
     if (groupRow) return db.groups.has(groupRow[1]) ? ["1"] : [];
+    // A witness's restaurants by name, each with its count of other members.
+    const named = sql.match(/FILTER \(WHERE m\.user_id <> '([^']+)'::uuid\) FROM public\.restaurants r LEFT JOIN public\.memberships m ON m\.restaurant_id = r\.id WHERE r\.name = '([^']+)' GROUP BY r\.id$/);
+    if (named) {
+      return [...db.restaurants].filter(([, row]) => row.name === named[2])
+        .map(([id, row]) => `${id} ${row.member !== null && row.member !== named[1] ? 1 : 0}`);
+    }
     const signup = sql.match(/m\.user_id = '([^']+)'::uuid AND m\.role = 'owner' AND r\.name = '([^']+)'/);
     if (signup) {
       return [...db.restaurants].filter(([, row]) => row.member === signup[1] && row.name === signup[2]).map(([id]) => id);
