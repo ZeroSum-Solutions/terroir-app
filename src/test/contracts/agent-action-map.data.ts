@@ -22,7 +22,7 @@ export type ActionRow = Readonly<{
 
 export type TransportUser = Readonly<{ file: string; reason: string }>;
 
-/** A folder (path under src/ ending in "/") whose write files are outside the map on purpose, with the reason. */
+/** A folder (path under src/ ending in "/") or one file (path under src/ without it) whose write files are outside the map on purpose, with the reason. */
 export type OutsideEntry = Readonly<{ prefix: string; reason: string }>;
 
 const ASSISTANT_BOTH: readonly ProposalKind[] = ["receive.commit", "receive.commit_prepared_cost"];

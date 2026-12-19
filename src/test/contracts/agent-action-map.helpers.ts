@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 // The repo's own route inventory extractor (the one `verify:api-contract` gates). Coverage does not use it:
-// it only checks the method column of rowed route files, which it reads when they are `route.ts` under src/app/api.
+// it checks the method column of rowed route files and the file-exact exclusions, which it reads when they are `route.ts` under src/app/api.
 import { discoverRouteOperations } from "../../../scripts/generate-api-route-inventory.mjs";
 
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
@@ -116,7 +116,7 @@ type RouteOp = { method: string; source: { file: string } };
  * the rows' methods equal the write methods the shared route inventory reports for it; a route file for which the
  * inventory reports none needs no method row. A file-exact exclusion may not name a route file the inventory reports a
  * write method for. An unrowed, unexcluded write route file is left to coverageFailures. */
-export function routeMethodFailures(root: string, rows: readonly RowKey[], outside: readonly Pick<OutsideEntry, "prefix">[] = []): string[] {
+export function routeMethodFailures(root: string, rows: readonly RowKey[], outside: readonly Pick<OutsideEntry, "prefix">[]): string[] {
   const routeRows = rows.filter((r) => r.method !== SERVER_ACTION);
   const rowedFiles = new Set(rows.map((r) => r.handler));
   const writeRouteFiles = discoverWriteFiles(root).filter((f) => f.route && rowedFiles.has(f.file)).map((f) => f.file);

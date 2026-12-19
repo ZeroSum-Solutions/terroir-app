@@ -26,14 +26,19 @@ dynamic and catch-all segments, parallel-route slots and `node_modules` folders 
   when its text matches one of these markers: `POST`, `PUT`, `PATCH` or `DELETE` as a whole upper-case word anywhere
   (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a
   `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\u`); or `module.exports`, `exports`
-  followed by `.` or `[`, or `require(`, with optional white space before the `.`, the `[` or the `(`.
+  followed by `.` or `[`, or `require(`, with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others.
   A write route file that has any row, and any route file a method row names, needs one row for each write method the
   shared route inventory (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for it,
   and no row for another method. A write route file rowed only as a `server action` therefore fails when the inventory
-  reports a write method for it. A write route file whose markers match but for which the inventory reports no write method
-  (a `GET` route that names `POST` in a comment or a `fetch` call) is cleared by a `server action` row, when it holds a
-  server action, or by an exclusion that names the file exactly. An exclusion that names a route file with a reported write
-  method fails, and an exclusion that names a file never covers another route file, a sibling or a child.
+  reports a write method for it.
+  A write route file whose markers match but for which the inventory reports no write method (a `GET` route that names
+  `POST` in a comment or a `fetch` call) is cleared as follows. A `route.ts` under `src/app/api`, the only files the inventory
+  reads, is cleared by a `server action` row when it holds a server action, or by an exclusion that names the file exactly.
+  Any other write route file (another name such as `route.tsx` or `route.js`, or a `route.ts` outside `src/app/api`) is cleared
+  only by an exclusion that names the file exactly, with a reason; a `server action` row alone leaves it failing.
+  An exclusion that names a `route.ts` under `src/app/api` with a reported write method fails. That check runs only for those
+  files: an exclusion of another route file is trusted on its reason. An exclusion that names a file never covers another route
+  file, a sibling or a child.
   Two `POST` routes (`advice` and `recheck`) are read in effect but are listed, because method alone cannot tell.
 - Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words
   use server, with one space between them and a quote character directly on each side: a double quote, a single quote

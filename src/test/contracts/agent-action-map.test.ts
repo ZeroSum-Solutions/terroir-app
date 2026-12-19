@@ -26,7 +26,7 @@ describe("pilot action map (real tree)", () => {
     expect(readFileSync(path.join(REAL, DOC), "utf8").includes("\r")).toBe(false);
   });
 
-  it("covers every write file under src by a row or an outside-the-map folder, and has no stale row or folder", () => {
+  it("covers every write file under src by a row or an outside-the-map exclusion, and has no stale row or exclusion", () => {
     expect(actionRows.length).toBeGreaterThan(0);
     expect(outsideTheMap.length).toBeGreaterThan(0);
     expect(unsupportedRouterRoots(REAL)).toEqual([]);
@@ -109,9 +109,13 @@ describe("render", () => {
 
   it("says how a marker-only route file is cleared, and keeps the revised wording", () => {
     const text = make([row()]).replace(/\s+/g, " ");
-    expect(text).toContain("is cleared by a `server action` row, when it holds a server action, or by an exclusion that names the file exactly");
+    expect(text).toContain("A `route.ts` under `src/app/api`, the only files the inventory reads, is cleared by a `server action` row when it holds a server action, or by an exclusion that names the file exactly.");
+    expect(text).toContain("Any other write route file (another name such as `route.tsx` or `route.js`, or a `route.ts` outside `src/app/api`) is cleared only by an exclusion that names the file exactly, with a reason; a `server action` row alone leaves it failing.");
+    expect(text).toContain("an exclusion of another route file is trusted on its reason");
+    expect(text).not.toContain("is cleared by a `server action` row, when it holds a server action");
     expect(text).toContain("A symbolic link under `src/` outside a `__tests__` folder fails the test.");
-    expect(text).toContain("with optional white space before the `.`, the `[` or the `(`");
+    expect(text).toContain("with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others");
+    expect(text).not.toContain("with optional white space before the `.`, the `[` or the `(`.");
   });
 
   it("gives the update command through the repo wrapper", () => {
