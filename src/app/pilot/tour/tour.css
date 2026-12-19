@@ -1,0 +1,13 @@
+/* Sample cellar tour shell. Layout lives in Tailwind utilities; this file only
+   holds what utilities cannot express. */
+.tour-nav { scrollbar-width: thin; }
+body:has(.tour-sheet[open]) { overflow: hidden; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tour-sheet[open] { animation: tour-rise var(--motion-normal) cubic-bezier(0.22, 1, 0.36, 1); }
+  @keyframes tour-rise { from { transform: translateY(24px); opacity: 0; } }
+}
+@media (prefers-reduced-motion: no-preference) and (min-width: 640px) {
+  .tour-sheet[open] { animation-name: tour-slide; }
+  @keyframes tour-slide { from { transform: translateX(24px); opacity: 0; } }
+}

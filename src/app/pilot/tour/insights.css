@@ -1,0 +1,34 @@
+/* Sample cellar tour: drinking-window heatmap cells. Shade comes from the
+   inline --tour-v percentage, mixed from the primary token into the sunken
+   surface, so every theme keeps its own palette. */
+.tour-heat-strip {
+  display: flex;
+  gap: 2px;
+}
+
+.tour-heat-cell {
+  position: relative;
+  flex: 1 1 0;
+  min-inline-size: 0;
+  block-size: 1.5rem;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--t-primary) var(--tour-v, 0%), var(--t-surface-sunken));
+}
+
+.tour-heat-cell[data-now] {
+  z-index: 1;
+  outline: 2px solid var(--t-ink);
+  outline-offset: 1px;
+}
+
+@media (min-width: 640px) {
+  .tour-heat-cell {
+    block-size: 1.75rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .tour-heat-cell {
+    border: 1px solid CanvasText;
+  }
+}
