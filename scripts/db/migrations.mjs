@@ -69,9 +69,10 @@ function dollarQuoteEnd(sql, i) {
 /**
  * One reading of the file. `plainEscapes` is how a plain '' (or N'') string reads:
  * false with standard_conforming_strings on, true with it off. E'' always takes
- * backslash escapes; B'', X'' and U&'' never do.
+ * backslash escapes; B'', X'' and U&'' never do. `spans`, when given, receives every
+ * skipped span as [kind, start, end] (comment, string, identifier, dollar), in order.
  */
-function scan(sql, plainEscapes, diverge) {
+function scan(sql, plainEscapes, diverge, spans) {
   const found = [];
   const lineAt = (index) => sql.slice(0, index).split("\n").length;
   let head = null;
@@ -80,17 +81,23 @@ function scan(sql, plainEscapes, diverge) {
     if (TRANSACTION_HEADS.has(head)) found.push(`line ${lineAt(headAt)}: ${head}`);
     head = null;
   };
+  const skipped = (kind, start, end) => { spans?.push([kind, start, end]); return end; };
   const string = (at, prefix) => {
     const plain = prefix === "" || prefix === "n";
     const escapes = prefix === "e" || (plainEscapes && plain);
-    return quotedEnd(sql, at, "'", escapes, plain && diverge ? (j) => diverge(lineAt(j)) : undefined);
+    return skipped("string", at, quotedEnd(sql, at, "'", escapes, plain && diverge ? (j) => diverge(lineAt(j)) : undefined));
   };
   // psql drops a UTF-8 byte order mark at the start of the input.
   for (let i = sql[0] === "\ufeff" ? 1 : 0; i < sql.length;) {
     const ch = sql[i];
     // A line comment ends at LF or CR, as in the PostgreSQL and psql lexers.
-    if (ch === "-" && sql[i + 1] === "-") { while (i < sql.length && sql[i] !== "\n" && sql[i] !== "\r") i += 1; continue; }
-    if (ch === "/" && sql[i + 1] === "*") { i = blockCommentEnd(sql, i); continue; }
+    if (ch === "-" && sql[i + 1] === "-") {
+      let j = i;
+      while (j < sql.length && sql[j] !== "\n" && sql[j] !== "\r") j += 1;
+      i = skipped("comment", i, j);
+      continue;
+    }
+    if (ch === "/" && sql[i + 1] === "*") { i = skipped("comment", i, blockCommentEnd(sql, i)); continue; }
     if (BLANK.test(ch)) { i += 1; continue; }
     if (ch === ";") { endStatement(); i += 1; continue; }
     if (ch === "\\") {
@@ -112,10 +119,10 @@ function scan(sql, plainEscapes, diverge) {
       continue;
     }
     if (ch === "'") { i = string(i, ""); continue; }
-    if (ch === '"') { i = quotedEnd(sql, i, ch, false); continue; }
+    if (ch === '"') { i = skipped("identifier", i, quotedEnd(sql, i, ch, false)); continue; }
     if (ch === "$") {
       const end = dollarQuoteEnd(sql, i);
-      if (end !== -1) { i = end; continue; }
+      if (end !== -1) { i = skipped("dollar", i, end); continue; }
     }
     i += 1;
   }
@@ -164,6 +171,58 @@ export function transactionControlIn(sql) {
   return all.sort((left, right) => lineNumber(left) - lineNumber(right));
 }
 
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * A file's bytes as text, or null when they are not valid UTF-8 (a lone or truncated
+ * sequence, a Latin-1 or SJIS byte). A leading byte order mark is kept, as
+ * readFileSync keeps it, so the text checked and recorded does not change.
+ * @param {Uint8Array} bytes
+ */
+export function utf8Text(bytes) {
+  try { return UTF8.decode(bytes); } catch { return null; }
+}
+
+/** `sql` with the spans of the given kinds blanked to spaces (line breaks and length kept). */
+function blanked(sql, spans, kinds) {
+  let out = "";
+  let at = 0;
+  for (const [kind, start, end] of spans) {
+    if (!kinds.includes(kind)) continue;
+    out += sql.slice(at, start) + sql.slice(start, end).replace(/[^\n\r]/g, " ");
+    at = end;
+  }
+  return out + sql.slice(at);
+}
+
+/**
+ * What in a file names the client encoding, as "line N: <what>" entries (empty when
+ * none). The lexer is a drift guard for plainly written UTF-8 files: it reads Unicode
+ * text, which is what psql reads only while the session's client encoding is UTF8.
+ * db:migrate pins that encoding for its session; this refuses what would undo the pin:
+ * client_encoding or SET [LOCAL | SESSION] NAMES anywhere outside a comment: in code,
+ * a string (set_config takes the name as a string), a quoted identifier or a
+ * dollar-quoted body.
+ * Throws on an unterminated span (transactionControlIn refuses those first).
+ * @param {string} sql
+ * @returns {string[]}
+ */
+export function clientEncodingIn(sql) {
+  const spans = [];
+  scan(sql, false, undefined, spans);
+  const found = [];
+  const report = (text, pattern, what, offset = 0) => {
+    for (const match of text.matchAll(pattern)) {
+      const index = offset + match.index;
+      found.push([index, `line ${sql.slice(0, index).split("\n").length}: ${what(match[0])}`]);
+    }
+  };
+  const named = blanked(sql, spans, ["comment"]);
+  report(named, /client_encoding/gi, () => "client_encoding (a client encoding change)");
+  report(named, /\bset\s+(?:(?:local|session)\s+)?names\b/gi, () => "SET NAMES (a client encoding change)");
+  return found.sort((left, right) => left[0] - right[0]).map(([, entry]) => entry);
+}
+
 /**
  * Validates every file name, symlink and transaction statement and reads the SQL
  * once, so nothing can fail after a teardown and the text applied is the text
@@ -181,10 +240,15 @@ export function forwardMigrations(directory) {
     const match = name.match(FILE);
     if (!match) throw new Error(`REFUSING: unexpected migration file name ${name}.`);
     const file = resolve(directory, name);
-    const sql = readFileSync(file, "utf8");
+    const sql = utf8Text(readFileSync(file));
+    if (sql === null) throw new Error(`REFUSING: migration ${name} is not valid UTF-8; every migration file is read and checked as UTF-8.`);
     const control = scannedTransactionControl(sql, name);
     if (control.length) {
       throw new Error(`REFUSING: migration ${name} has a top-level transaction statement or psql meta-command (${control.join("; ")}); it runs inside one psql -1 transaction with its history row.`);
+    }
+    const encoding = clientEncodingIn(sql);
+    if (encoding.length) {
+      throw new Error(`REFUSING: migration ${name} names or relies on the client encoding (${encoding.join("; ")}); db:migrate runs every file with the client encoding pinned to UTF8.`);
     }
     const migration = { version: match[1], name: match[2], file, sql };
     // Checked here, before any lock or teardown, so a collision never costs a database.

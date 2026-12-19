@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "../local/candidate-target.mjs";
 import { confirmCluster, stackReaders } from "../local/live-stack.mjs";
 import { acquireStackLock } from "./lock.mjs";
-import { applyArgs, forwardMigrations, transactionControlIn, withoutComments } from "./migrations.mjs";
+import { applyArgs, clientEncodingIn, forwardMigrations, transactionControlIn, utf8Text, withoutComments } from "./migrations.mjs";
 import {
   HISTORY_QUERY, PSQL_TIMEOUT_MS, assertHistoryMatches, assertOwnedStack, candidateStatus, compareHistory, pinnedPsql, pinnedQuery,
   redact, requireNetworkId,
@@ -77,7 +77,7 @@ export function assertDownDirectory(directory) {
 }
 
 /**
- * The file's text, opened without following a symlink (O_NOFOLLOW) and without
+ * The file's bytes, opened without following a symlink (O_NOFOLLOW) and without
  * waiting for a writer (O_NONBLOCK: a FIFO would otherwise block the open), and only
  * when it is a regular file. `refuse(reason)` builds the refusal; null means missing.
  */
@@ -91,7 +91,7 @@ function readRegularFile(file, refuse) {
   }
   try {
     if (!fstatSync(fd).isFile()) throw refuse("is not a regular file (a directory, FIFO or other special file)");
-    return readFileSync(fd, "utf8");
+    return readFileSync(fd);
   } finally {
     closeSync(fd);
   }
@@ -99,18 +99,23 @@ function readRegularFile(file, refuse) {
 
 /**
  * The paired down file of a migration, checked as forwardMigrations checks a forward
- * file: in a real down directory, a regular file (not a symlink), no transaction control
- * or psql meta-command (transactionControlIn), no COPY ... FROM STDIN (the history delete
+ * file: in a real down directory, a regular file (not a symlink), valid UTF-8, no
+ * transaction control or psql meta-command (transactionControlIn), nothing that names
+ * the client encoding (clientEncodingIn), no COPY ... FROM STDIN (the history delete
  * follows it on the same stdin), and at least one statement.
  */
 export function readDownFile(directory, migration) {
   assertDownDirectory(directory);
   const file = resolve(directory, "down", `${label(migration)}.down.sql`);
-  const sql = readRegularFile(file, (reason) => new Error(`REFUSING: the down file of ${label(migration)} ${reason}; nothing was written.`));
-  if (sql === null) throw new Error(`REFUSING: migration ${label(migration)} has no paired down file supabase/migrations/down/${label(migration)}.down.sql.`);
+  const bytes = readRegularFile(file, (reason) => new Error(`REFUSING: the down file of ${label(migration)} ${reason}; nothing was written.`));
+  if (bytes === null) throw new Error(`REFUSING: migration ${label(migration)} has no paired down file supabase/migrations/down/${label(migration)}.down.sql.`);
+  const sql = utf8Text(bytes);
+  if (sql === null) throw new Error(`REFUSING: the down file of ${label(migration)} is not valid UTF-8; nothing was written.`);
   let control;
   try { control = transactionControlIn(sql); } catch (error) { throw new Error(`REFUSING: the down file of ${label(migration)} could not be scanned: ${error.message}.`); }
   if (control.length) throw new Error(`REFUSING: the down file of ${label(migration)} has a top-level transaction statement or psql meta-command (${control.join("; ")}).`);
+  const encoding = clientEncodingIn(sql);
+  if (encoding.length) throw new Error(`REFUSING: the down file of ${label(migration)} names or relies on the client encoding (${encoding.join("; ")}); nothing was written.`);
   const code = withoutComments(sql);
   if (/\bcopy\b[\s\S]*?\bfrom\s+stdin\b/i.test(code)) throw new Error(`REFUSING: the down file of ${label(migration)} uses COPY ... FROM STDIN.`);
   if (!code.replace(/[\s;]/g, "")) throw new Error(`REFUSING: the down file of ${label(migration)} holds no statement (an irreversible migration); it cannot be applied here.`);
