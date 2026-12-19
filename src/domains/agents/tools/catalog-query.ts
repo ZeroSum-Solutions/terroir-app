@@ -10,7 +10,8 @@
  * folded (marks of other scripts tell words apart and stay), a mark on no
  * letter or digit dropped, lower case. Folding only ever makes two texts the
  * same words, never two words of one text different, so it can only add
- * rivals, never remove one.
+ * rivals, never remove one. It ranks candidates; spellings it does not join
+ * are a search-quality limit, not a safety one (see `searchCatalog`).
  */
 const fold = (text: string) => text.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1")
   .replace(/(^|[^\p{L}\p{N}\p{M}])\p{M}+/gu, "$1").normalize("NFKC").toLowerCase();
@@ -24,6 +25,7 @@ const GAP = /[^\p{L}\p{N}\p{M}]+/u;
  * words. Every word, digits included, is a name word. The receiving lookup
  * normalizes much the same way; it lives outside this boundary, so the rule is
  * restated here.
+ * The digit/letter split is the one case beyond the fold: it only joins texts ("Lot28", "Lot 28"), so it only adds rivals.
  */
 export function searchWords(text: string): string[] {
   const words = fold(text).replace(/(\p{N})(\p{L})/gu, "$1 $2").replace(/(\p{L})(\p{N})/gu, "$1 $2").split(GAP);

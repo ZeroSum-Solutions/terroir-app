@@ -66,7 +66,6 @@ export function paired(left: readonly string[], right: readonly string[], fits: 
 export const carries = (word: string) => !FILLER.has(word) && !isNumber(word) && (word.length >= 3 || !/^[a-z]+$/.test(word));
 
 const within = (small: ReadonlySet<string>, large: ReadonlySet<string>) => [...small].every((word) => large.has(word));
-const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && within(a, b);
 
 /** A wine's two name forms, as word sets: the wine name alone, and producer plus wine name. */
 export type Forms = { wine: ReadonlySet<string>; full: ReadonlySet<string> };
@@ -76,21 +75,15 @@ export const formsOf = (row: CatalogEntryRow): Forms => ({
 });
 
 /**
- * A row the query could mean under some reading: the query words are all in
- * one of its forms, or one of its forms is all in the query words. Typed
- * words that are not part of a name (a size, a year, "bottles") can only ever
- * add rivals here, never remove one. A form with no word in it ("-") is in
- * every query, so such a wine is a rival of every query: fails closed.
+ * A row the query could mean, as far as its words show: the query words are
+ * all in one of its forms, or one of its forms is all in the query words.
+ * Rivals only rank candidates (see `searchCatalog`); a name spelled another
+ * way is no rival, which is why no answer claims to be the only fit. A form
+ * with no word in it ("-") is in every query, so such a wine is a rival of
+ * every query.
  */
 export const rivals = (query: ReadonlySet<string>, forms: Forms) =>
   query.size > 0 && [forms.wine, forms.full].some((form) => within(query, form) || within(form, query));
-
-/**
- * The query words are one of the row's forms, word for word. A wine name with
- * no word in it is never named: the producer alone never names the wine.
- */
-export const names = (query: ReadonlySet<string>, forms: Forms) =>
-  forms.wine.size > 0 && (same(query, forms.wine) || same(query, forms.full));
 
 /** Every query word takes a name word of its own, loosely (the start of a word or a spelling slip). */
 export const covers = (query: readonly string[], forms: Forms) => query.length > 0 && paired(query, [...forms.full], loose) === query.length;
