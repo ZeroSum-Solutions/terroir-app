@@ -195,16 +195,23 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     A listed name (`fetch`, `eval`, `Function`, `constructor`, `createRequire`,
     `sendBeacon` and the like) is refused as an identifier, or as a plain string literal
     (quoted, or a backtick literal with no substitution) written directly inside the
-    brackets of a member access (`x["constructor"]`, `x?.["constructor"]`); a literal key
-    anywhere else is not checked for these names (see the limits below). Supabase and
-    service-role names are refused in decoded strings and names.
+    brackets of a member access (`x["constructor"]`, `x?.["constructor"]`). The six
+    network names (`fetch`, `undici`, `XMLHttpRequest`, `WebSocket`, `EventSource`,
+    `sendBeacon`) are also refused as a whole word in any decoded string, wherever it is
+    written: a quoted or backtick literal, each text part of a template, the specifier
+    of an import that is not type-only, and so a literal key in any position. For the
+    other listed names a literal key anywhere but directly inside member-access brackets
+    is not checked (see the limits below). Supabase and service-role names are refused in
+    decoded strings and names.
   - Local means a relative or `@/` specifier, resolved the way Vite could resolve it.
     Anything Vite could read differently is refused: a query or hash, no match or more
     than one (`twin.ts` beside `twin.mjs`, a file beside a directory index), a directory
     with a `package.json`, a file reached through a symbolic link, or a file the scan
     cannot read as code.
   - No scanned module may import `scripts/db/stack.mjs` or `scripts/db/lock.mjs`
-    directly; the check is on the resolved path, whatever the specifier.
+    directly; the check is on the resolved path, whatever the specifier. A type-only
+    import (`import type { ... } from` either helper) is admitted, because it is erased
+    at run time and loads nothing.
 
   Exempt by exact path, though their own local imports are still followed: the fixture's
   transport (`pilot-fresh.ts`, `pilot-fresh-guarded.ts`, `pilot-fresh-env.ts`), the
@@ -213,8 +220,10 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   (`scripts/db/stack.mjs`, `scripts/db/lock.mjs`), which read the environment and the
   process by design. `stack.mjs` is the stack tooling's own helper module: its `psql()`
   and `sqlValue()` run any SQL as `postgres` in the database container, past the marker,
-  the cluster check and the undo journal. A live suite, or any module it imports, may not
-  import `stack.mjs` or `lock.mjs`; only the exempt verification record does.
+  the cluster check and the undo journal. `lock.mjs` takes and releases the host-wide
+  stack lock. Each reaches the stack outside the shared fixture. A live suite, or any
+  module it imports, may not import `stack.mjs` or `lock.mjs`; only the exempt
+  verification record does.
 
   Vitest reads a positional path as a substring filter, so `a-live.test.ts` also selects
   `a-live.test.tsx` and `x/src/a-live.test.ts`. Before the lock the runner asks Vitest
@@ -237,15 +246,16 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     (`import g = globalThis.process`), whose entity name the scan does not check.
   - A suite that rewrites a scanned module on disk (for example with `node:fs`) before
     it imports it: the scan read the file before the run.
-  - A listed name as a literal key that is not a plain literal directly inside
-    member-access brackets, for example a destructured computed key
-    (`const { ["constructor"]: x } = f`), a destructured quoted key
+  - A listed name other than the six network names as a literal key that is not a
+    plain literal directly inside member-access brackets, for example a destructured
+    computed key (`const { ["constructor"]: x } = f`), a destructured quoted key
     (`const { "constructor": x } = f`), a parenthesised literal key
     (`x[("constructor")]`) or a literal with a type assertion
     (`x["constructor" as const]`).
   - Computed member access on an ordinary object (`(() => 0)["constr" + "uctor"]`): a
-    key built at run time is not seen. The worker flag stops the code built from strings
-    that it would lead to, but not every other computed member.
+    key built at run time is not seen, whatever name it builds (`x["fet" + "ch"]` too).
+    The worker flag stops the code built from strings that it would lead to, but not
+    every other computed member.
   - Changing `process.env` (an assignment, or `delete process.env.NAME`) before the
     fixture reads it. `assertNoLiveInjection` reads that same environment when it is
     called, so a suite that clears the marker and the live variables first also turns

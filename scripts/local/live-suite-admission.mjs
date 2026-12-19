@@ -11,9 +11,12 @@
 // index), a directory with a package.json, a file reached through a symbolic
 // link, and a file the scan cannot read as code. A raw-text marker scan runs
 // first, over comments included. The guarded transport, the stack and lock
-// helpers and the verification record are exempt by exact path; their local
-// imports are still followed. A scanned module may not import the stack or lock
-// helpers: they run any SQL as postgres outside the fixture.
+// helpers, the target check and the verification record are exempt by exact
+// path; their local imports are still followed. A scanned module may not import
+// the stack or lock helpers, which reach the stack outside the shared fixture:
+// stack.mjs runs any SQL as postgres, and lock.mjs takes and releases the
+// host-wide stack lock. A type-only import of either is admitted, because it is
+// erased at run time and loads nothing.
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { posix, resolve, sep } from "node:path";
@@ -43,9 +46,11 @@ export const EXEMPT_MODULES = Object.freeze([
 ]);
 
 /**
- * The stack and lock helpers: `psql()` and `sqlValue()` run any SQL as postgres in the
- * database container, past the marker, the cluster check and the undo journal. Only an
- * exempt module may import them; a scanned one is refused by the resolved path.
+ * The stack and lock helpers, which reach the stack outside the shared fixture: in
+ * stack.mjs, `psql()` and `sqlValue()` run any SQL as postgres in the database container,
+ * past the marker, the cluster check and the undo journal; lock.mjs takes and releases the
+ * host-wide stack lock. Only an exempt module may import them; a scanned one is refused by
+ * the resolved path. A type-only import is admitted: it is erased at run time.
  */
 export const STACK_HELPERS = Object.freeze(["scripts/db/stack.mjs", "scripts/db/lock.mjs"]);
 
@@ -135,7 +140,7 @@ export function admissionProblems(suite, { read, exists, linked = () => false })
         continue;
       }
       if (STACK_HELPERS.includes(resolved.path) && !EXEMPT_MODULES.includes(path)) {
-        reasons.push(`${path} imports ${resolved.path} directly, which runs SQL outside the shared fixture`);
+        reasons.push(`${path} imports ${resolved.path} directly, which reaches the stack outside the shared fixture`);
       }
       if (path === suite && FIXTURE_ENTRIES.includes(resolved.path)) entry = true;
       queue.push(resolved.path);
