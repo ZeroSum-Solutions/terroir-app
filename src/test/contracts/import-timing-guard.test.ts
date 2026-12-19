@@ -12,10 +12,10 @@ import { describe, expect, test } from "vitest";
 import { REPO_ROOT } from "../../../scripts/local/candidate-target.mjs";
 import { runBounded } from "../bounded-child";
 
-// Each refusal took 0.2 s under a full local run; the bound is the 8 s floor for short
-// children (src/test/bounded-child.ts), well inside the 60 s test timeout.
+// Each refusal took 0.2 s under a full local run. The tsx loader starts cold here, so
+// the bound is 20 s (src/test/bounded-child.ts), still well inside the 60 s test timeout.
 function runScript(url: string) {
-  return runBounded(process.execPath, ["--import", "tsx", join(REPO_ROOT, "scripts/run-live-import-timing.ts"), "no-such-file.csv"], 8_000, {
+  return runBounded(process.execPath, ["--import", "tsx", join(REPO_ROOT, "scripts/run-live-import-timing.ts"), "no-such-file.csv"], 20_000, {
     cwd: REPO_ROOT,
     env: {
       PATH: process.env.PATH ?? "",

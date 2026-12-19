@@ -50,12 +50,14 @@ export const RUNNER_SH = join(process.cwd(), "scripts", "run-bulk-import-test.sh
 
 // Bounds for the synchronous CLI runs below (see src/test/bounded-child.ts). Under a
 // full local run of the src tree the slowest validator run took 1.2 s, the slowest
-// generator run 0.15 s and the runner 3.9 s. Short runs get an 8 s floor, so three
-// in one test still fit its 30 s timeout. The runner gets 20 s: about 3x its
-// estimated hosted CI time, inside the 30 s beforeAll that makes the call.
+// generator run 0.15 s and the runner 3.9 s. Short runs get an 8 s floor as headroom
+// for scheduling noise and cold starts, and three in one test still fit its 30 s
+// timeout. The runner gets 15 s, about 3x its estimated hosted CI time (this file
+// takes about 15 s there against 13 s locally), inside the 30 s beforeAll that
+// makes the call.
 export const VALIDATOR_BOUND_MS = 8_000;
 export const GENERATOR_BOUND_MS = 8_000;
-export const RUNNER_BOUND_MS = 20_000;
+export const RUNNER_BOUND_MS = 15_000;
 
 export function runValidator(csvPath: string, manifestPath?: string) {
   const args = manifestPath ? [VALIDATOR_CLI, csvPath, manifestPath] : [VALIDATOR_CLI, csvPath];

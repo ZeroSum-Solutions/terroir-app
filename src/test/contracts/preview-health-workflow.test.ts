@@ -137,7 +137,7 @@ function runPreviewHealth(
   const dashboardUrl =
     `https://railway.com/project/project-id?environmentId=${railwayEnvironmentId}`;
   // Bound for one run of the extracted workflow script (see src/test/bounded-child.ts):
-  // the slowest case took 1.7 s under a full local run; short runs get an 8 s floor.
+  // the slowest case took 1.7 s under a full local run; short runs get an 8 s floor for scheduling noise.
   const result = runBounded("bash", [scriptPath], 8_000, {
     env: {
       ...process.env,

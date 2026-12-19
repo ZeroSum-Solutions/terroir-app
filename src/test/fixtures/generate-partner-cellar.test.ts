@@ -29,7 +29,7 @@ import { CANONICAL_HEADERS } from "@/domains/import/constants";
 
 const CLI = join(process.cwd(), "scripts", "fixtures", "generate-partner-cellar.mjs");
 // Bound for one generator run (see src/test/bounded-child.ts): the slowest took
-// 0.13 s under a full local run; short runs get an 8 s floor.
+// 0.13 s under a full local run; short runs get an 8 s floor for scheduling noise.
 const CLI_BOUND_MS = 8_000;
 
 function runCli(args: string[]) {

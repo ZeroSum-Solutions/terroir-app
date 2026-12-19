@@ -7,7 +7,7 @@ import { runBounded } from "../bounded-child";
 
 const checkerPath = join(process.cwd(), "scripts", "check-down-migrations.mjs");
 // Bound for one checker run (see src/test/bounded-child.ts): it took 0.04 s under a
-// full local run; short runs get an 8 s floor.
+// full local run; short runs get an 8 s floor for scheduling noise.
 const CHECKER_BOUND_MS = 8_000;
 
 const fixtureRoots: string[] = [];
