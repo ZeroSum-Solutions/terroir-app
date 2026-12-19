@@ -36,13 +36,18 @@ The runner owns the transaction of every forward suite. For each file it sends:
 
 The preflight is a drift guard over the forward suite files, which are committed and
 reviewed, and ordinarily written as UTF-8 text. It is not a byte-exact emulation of psql's
-scanner, and it can read a file differently from psql in corners of the SQL and psql syntax.
-The boundary that holds for every form of a file is the runner: the `BEGIN` it opens, the
-marker it sets right after it and checks before its `ROLLBACK`, and that `ROLLBACK`.
+scanner, and it can read a file differently from psql in corners of the SQL and psql syntax
+(see [Limits](#limits)). In such a corner a file can hide transaction control or a psql
+meta-command from the check. Behind the preflight stands the runner: the `BEGIN` it opens,
+the marker it sets right after it and checks before its `ROLLBACK`, and that `ROLLBACK`.
+These cover only the runner's own psql session. A hidden meta-command such as `\!` runs a
+shell, and what that shell does (a second session, a file write) is outside them.
 
 If a suite still ends the runner's transaction (a `COMMIT` the preflight did not see), the
-marker is gone, the check raises `FORWARD_SUITE_LEFT_RUNNER_TRANSACTION`, and the run fails
-and names the suite. The check does not undo the commit: the rows that suite wrote before it
+marker is normally gone, the check raises `FORWARD_SUITE_LEFT_RUNNER_TRANSACTION`, and the
+run fails and names the suite. A suite that copies the marker to session level first (for
+example with `set_config('terroir.forward_runner', ..., false)`) keeps it past its own
+`COMMIT`, and then the check does not fire. The check does not undo the commit: the rows that suite wrote before it
 stay on the local stack. Fix the suite file before the next run. The forward assertions are
 scoped to each suite's own fixture ids, so they do not count the rows left behind. A fixture
 that inserts fixed keys without `on conflict` stops at that insert with a duplicate key while
@@ -62,11 +67,14 @@ Before it takes the lock, the runner checks every forward suite and refuses the 
 the suite or any file it includes:
 
 - is not valid UTF-8,
-- contains a carriage return anywhere,
+- contains a carriage return anywhere (so `\r\n` line endings are refused too),
+- contains any other control byte except tab and line feed: `0x00` to `0x08`, `0x0b`, `0x0c`,
+  `0x0e` to `0x1f` and `0x7f`. psql's line reader stops a line at a NUL byte and joins the
+  next line to it, which the check cannot follow,
 - contains a string continuation: a quote, then only spaces, line breaks and `--` comments,
   with at least one line break, then a quote. Write one string, or join strings with `||`.
 
-These three rules read the bytes of each file, comments and strings included. The
+These four rules read the bytes of each file, comments and strings included. The
 continuation rule also reads the suite with its includes inlined, because psql reads that
 text: a string can continue from one file into the next. Then the runner
 refuses the suite (includes inlined) if it:
@@ -74,7 +82,14 @@ refuses the suite (includes inlined) if it:
 - does not start with the transaction probe `FORWARD_SUITE_HEADER` (comment lines may come first),
 - contains its own transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`,
   `ROLLBACK`, `ABORT`, `SAVEPOINT`, `RELEASE`, `PREPARE TRANSACTION`),
-- contains any other psql meta-command, such as `\c`, `\gexec` or `\set AUTOCOMMIT on`,
+- contains another psql meta-command that the check reads as one (an unquoted backslash
+  outside comments, strings and dollar-quoted bodies), such as `\c`, `\gexec` or
+  `\set AUTOCOMMIT on`,
+- contains a number the check reads differently from psql: a `$` right after a number or a
+  parameter (`1$a$`, `1_$a$`, `$1$a$`), or an exponent sign with no digit after it (`1e-`,
+  `1e+x`). psql reads `1e-` as one token, so in `1e--\!` the `--` is not a comment, and it
+  reads `1_$a$` as one token, so no dollar-quoted body opens there. Write a space between a
+  number and a dollar quote,
 - uses psql variable interpolation (`:name`, `:'name'`, `:"name"`), which the check does not follow,
 - contains the text `standard_conforming_strings`, `client_encoding` or `SET NAMES`, which
   change how psql reads the rest of the file, or
@@ -89,17 +104,27 @@ comments, strings, quoted identifiers and dollar-quoted bodies, so a plpgsql
 dollar-quote tags may hold non-ASCII characters, and a tag may have any length. An
 unterminated quote, comment or dollar-quoted body is refused.
 
+The check splits at a `;` that psql keeps inside one statement: a `;` inside parentheses,
+and the `;` inside a SQL function body written with `BEGIN ATOMIC ... END`. This only adds
+statement boundaries, so it can only cause a false refusal (the `END` of a `BEGIN ATOMIC`
+body reads as transaction control), never a missed statement.
+
 ### Limits
 
-The preflight does not try to catch:
+The preflight does not catch:
 
 - dynamic SQL that builds a name or a statement at run time, for example
   `execute 'create extension db' || 'link'`. Only the marker check and the `ROLLBACK` apply;
   a second session opened this way is outside both;
 - `COPY ... TO PROGRAM` with a `;` inside a string before `PROGRAM`, such as
-  `copy (select ';') to program '...'`;
-- corners of psql's scanner beyond the plain file rules above, where psql could read a
-  statement boundary that the check does not. The marker check is the boundary for these.
+  `copy (select ';') to program '...'`: the text search stops at that `;`;
+- a corner of psql's scanner that the rules above do not name, where psql reads a statement
+  boundary or a meta-command that the check does not. The rules above close the corners the
+  reviews found (a carriage return, a string continuation, a control byte, a number next to
+  a dollar quote or a `--`). They are not a proof that no other corner exists. A hidden
+  `COMMIT` meets the marker check, unless the suite copied the marker to session level
+  first (see [Scope](#scope)); a hidden meta-command runs in psql, and what it starts
+  outside the runner's session is outside the marker check and the `ROLLBACK`.
 
 ### The probe in each suite
 
