@@ -41,8 +41,9 @@ the script name, for example `pnpm eval:assistant --bar 95`.
 The wrapper starts commands with an empty environment, so the command takes flags,
 not environment variables.
 
-CI's vitest list does not include `src/test/agent-evals` yet. The cases run in CI once
-CI runs every vitest file under `src/`.
+CI runs every vitest file under `src/`, so CI runs these cases and the scoring tests
+whenever it runs the source vitest (see `scripts/ci/select-tests.mjs`). CI does not run
+`pnpm eval:assistant` itself.
 
 | Exit code | Meaning |
 |---|---|
