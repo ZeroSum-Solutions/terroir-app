@@ -14,6 +14,7 @@
 // directory or file, transaction control or a psql meta-command in a file it would run,
 // and more than three pending migrations. Each real apply or revert appends one line to
 // ~/.cache/terroir-rebuild/migrate-journal.jsonl. See docs/runbooks/local-migrate.md.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -24,8 +25,8 @@ import { confirmCluster, stackReaders } from "../local/live-stack.mjs";
 import { acquireStackLock } from "./lock.mjs";
 import { applyArgs, forwardMigrations, transactionControlIn, withoutComments } from "./migrations.mjs";
 import {
-  HISTORY_QUERY, assertHistoryMatches, assertOwnedStack, candidateStatus, compareHistory, pinnedPsql, pinnedQuery,
-  requireNetworkId,
+  HISTORY_QUERY, PSQL_TIMEOUT_MS, assertHistoryMatches, assertOwnedStack, candidateStatus, compareHistory, pinnedPsql, pinnedQuery,
+  redact, requireNetworkId,
 } from "./stack.mjs";
 
 export const MAX_PENDING = 3;
@@ -171,6 +172,42 @@ export function openJournal(home) {
   return (entry) => appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
 }
 
+/** The client encoding of every db:migrate session (see clientEncodingIn in migrations.mjs). */
+export const CLIENT_ENCODING = "UTF8";
+
+/**
+ * stack.mjs's psql in the database container, with PGCLIENTENCODING=UTF8 set for psql
+ * inside the container (docker exec -e; an environment on the docker CLI would not
+ * reach it). libpq sends it as a startup parameter, which outranks a role or database
+ * default, so psql scans the file as the UTF-8 the checks read.
+ * @param {typeof spawnSync} spawn tests inject a recorder
+ */
+function encodingPinnedPsql(spawn) {
+  return (args, input, container) => {
+    const result = spawn("docker", ["exec", "-i", "-e", `PGCLIENTENCODING=${CLIENT_ENCODING}`, container, "psql", "-X", "-q",
+      "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", ...args],
+    { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: PSQL_TIMEOUT_MS, killSignal: "SIGKILL" });
+    if (result.status !== 0) {
+      const why = result.error ? result.error.message : (result.stderr || "").trim().slice(0, 2000);
+      throw new Error(`psql failed (exit ${result.status ?? result.signal}): ${redact(why)}`);
+    }
+    return result.stdout.trim();
+  };
+}
+
+/** The reader and writer db:migrate uses: pinned to the inspected container, client encoding UTF8. */
+export function pinnedClients(owned, spawn = spawnSync) {
+  const exec = encodingPinnedPsql(spawn);
+  return { exec, read: pinnedQuery(owned, exec), write: pinnedPsql(owned, exec) };
+}
+
+/** The session's client encoding, read through the pinned reader, must be UTF8. */
+export function assertClientEncoding(read, log) {
+  const encoding = read("show client_encoding");
+  if (encoding !== CLIENT_ENCODING) throw new Error(`REFUSING: the db:migrate session's client encoding is ${encoding}, not ${CLIENT_ENCODING}; nothing was written.`);
+  log(`db:migrate stack: client encoding ${CLIENT_ENCODING} (pinned for this session)`);
+}
+
 /** The real stack: the verify:phase checks, then readers and a writer pinned to the inspected container. */
 function connectStack(log) {
   const status = candidateStatus();
@@ -178,8 +215,10 @@ function connectStack(log) {
   const networkId = requireNetworkId();
   const containers = assertOwnedStack(networkId);
   const owned = { networkId, containers };
-  const systemIdentifier = confirmCluster({ log, read: stackReaders(owned) });
-  return { systemIdentifier, read: pinnedQuery(owned), write: pinnedPsql(owned) };
+  const { exec, read, write } = pinnedClients(owned);
+  const systemIdentifier = confirmCluster({ log, read: stackReaders(owned, exec) });
+  assertClientEncoding(read, log);
+  return { systemIdentifier, read, write };
 }
 
 export const REAL = Object.freeze({
