@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 131,
-  "discoveredOperationCount": 157,
+  "routeFileCount": 132,
+  "discoveredOperationCount": 159,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -519,6 +519,28 @@
         "file": "src/app/api/pdf/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/agent/conversations/{param}",
+      "method": "GET",
+      "path": "/api/pilot/agent/conversations/[id]",
+      "source": {
+        "file": "src/app/api/pilot/agent/conversations/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:DELETE:/api/pilot/agent/conversations/{param}",
+      "method": "DELETE",
+      "path": "/api/pilot/agent/conversations/[id]",
+      "source": {
+        "file": "src/app/api/pilot/agent/conversations/[id]/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "DELETE",
         "moduleSpecifier": null
       }
     },
