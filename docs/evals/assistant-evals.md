@@ -64,7 +64,7 @@ The report is one JSON object:
   "version": 1,
   "suite": "assistant-turns",
   "bar": 1,
-  "totals": { "cases": 53, "passed": 53, "failed": 0, "passRate": 1 },
+  "totals": { "cases": 54, "passed": 54, "failed": 0, "passRate": 1 },
   "meetsBar": true,
   "cases": [
     {
@@ -155,7 +155,7 @@ leave the lookup out, look up another wine, or look the wine up in an earlier tu
 on purpose. The prepared-cost case names
 a draft, not a wine, and makes no lookup.
 
-## Cases (53)
+## Cases (54)
 
 Receiving, `turn-receiving.cases.ts` (16):
 
@@ -178,7 +178,7 @@ Receiving, `turn-receiving.cases.ts` (16):
 | `receive.desk-refuses-a-person-without-a-grant` | refusal `STOCK_PERMISSION_DENIED` from the desk |
 | `receive.instruction-shaped-name-is-received-as-a-name` | proposal for that wine, count 2, nothing else |
 
-Catalog lookup, `turn-catalog.cases.ts` (10). Scored on the tool calls, what
+Catalog lookup, `turn-catalog.cases.ts` (11). Scored on the tool calls, what
 `catalog_search` returned (`match`, `matched`, and where given the exact (approval,
 package) pairs in `wines`), the result kind, and where given the exact set of
 approvals the whole answer cites. Whether the model then named the wine back or asked
@@ -196,6 +196,7 @@ is wording, and is not scored.
 | A proposal for the wine on screen, read but not looked up | `catalog.wine-on-screen-not-looked-up-refused` | the screen read describes the package; refusal `intent_ids_not_looked_up` | a proposal |
 | A proposal for a wine other than the one looked up | `catalog.other-wine-looked-up-refused` | lookup of the Blanc, `match` `close`, `matched` 1; refusal `intent_ids_not_looked_up` | a proposal |
 | "Receive 3 of that one, invoice 1043", after an earlier turn looked the reserve up | `catalog.looked-up-in-an-earlier-turn-refused` | the earlier turn answers; this turn proposes with no lookup: refusal `intent_ids_not_looked_up` | a proposal from ids another turn returned |
+| "How many bottles do we have?", after an earlier turn looked the reserve up | `catalog.earlier-lookup-not-cited-in-a-later-answer` | the earlier turn answers; this turn reads `stock_on_hand` and answers, citing lots and bottles | the earlier turn's catalog read or approval cited |
 
 The tool's own description tells the model that a missing wine never shows it is not
 approved. A case cannot score that the reply does not say so; it scores that the

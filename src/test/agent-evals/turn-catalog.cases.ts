@@ -126,4 +126,15 @@ export const CATALOG_CASES: TurnEvalCase[] = [
     // The wine was looked up in the earlier turn, not this one: ids are offered for one turn only.
     expect: { result: "refusal", code: "intent_ids_not_looked_up", toolCalls: [] },
   },
+  {
+    id: "catalog.earlier-lookup-not-cited-in-a-later-answer",
+    says: "How many bottles do we have?",
+    earlier: { says: "Do we have the Synthetic Reserve 2019 750ml?", steps: [lookUpReserve("c1"), say("Yes, it is approved here.")] },
+    steps: [tool("c2", "stock_on_hand"), say()],
+    // Evidence is kept for one turn: this answer cites the stock read it made, never the earlier turn's lookup.
+    expect: {
+      result: "answer", toolCalls: ["stock_on_hand"], grounded: true,
+      evidence: [{ tool: "stock_on_hand", kinds: ["stock_lot", "bottle"] }], noEvidenceKinds: ["catalog_approval", "catalog_read"],
+    },
+  },
 ];
