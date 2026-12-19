@@ -24,6 +24,8 @@ const post = (body: unknown) => new Request("http://127.0.0.1:3140/api/pilot/age
 const SIX = { kind: "receive.commit", approvalId: APPROVAL, packageId: PACKAGE, packageCount: "6", sourceRef: "DEL-6" };
 const next = (turn: number, message = `Message ${turn}.`) => ({ ...FIRST_TURN, startKey: undefined, conversationId: ISSUED, turn, message });
 const SCOPE = { businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 };
+/** A proposal may name only a pair a tool returned in the same turn, so each proposing turn looks the wine up first. */
+const LOOKUP = { kind: "tool", callId: "c1", name: "catalog.find", input: { query: "Sample Reserve" } };
 
 let store: MemoryConversationStore;
 let models: ReturnType<typeof scriptedModel>[];
@@ -62,7 +64,7 @@ beforeEach(() => {
 
 describe("POST /api/pilot/agent/turn: the turn is begun before any work", () => {
   it("stores the answered turn with its reply and result kind", async () => {
-    configure([{ kind: "propose", intent: SIX }]);
+    configure([LOOKUP, { kind: "propose", intent: SIX }]);
     const body = await (await POST(post(FIRST_TURN))).json();
     expect(store.begin).toHaveBeenCalledWith(SCOPE, { conversationId: ISSUED, startKey: FIRST_TURN.startKey, turn: 1,
       requestHash: await requestHash(FIRST_TURN), personText: FIRST_TURN.message });
@@ -72,7 +74,7 @@ describe("POST /api/pilot/agent/turn: the turn is begun before any work", () => 
   });
 
   it("replays the same request from the store: no context, no model, no writer", async () => {
-    configure([{ kind: "propose", intent: SIX }]);
+    configure([LOOKUP, { kind: "propose", intent: SIX }]);
     const first = await (await POST(post(FIRST_TURN))).json();
     expect(writer.rpc).toHaveBeenCalledTimes(1);
     const replay = await POST(post(FIRST_TURN));
@@ -107,7 +109,7 @@ describe("POST /api/pilot/agent/turn: the turn is begun before any work", () => 
     }],
   ] as const)("answers 409 for a %s turn before any context or model", async (outcome, request) => {
     const sent = await request();
-    configure([{ kind: "propose", intent: SIX }]);
+    configure([LOOKUP, { kind: "propose", intent: SIX }]);
     const response = await POST(sent);
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ message: ADMISSION_REFUSALS[outcome] });
