@@ -70,14 +70,16 @@ export const actionRows: readonly ActionRow[] = [
     domainFunction: "`createConversationStore` (`pilot_agent_conversation_forget`)", pages: "none on main", assistantCanPropose: false, kinds: [],
     note: "Person action; deletes the caller's own conversation and its turns. Proposals and stock are untouched." },
   { action: "Create a proposal", handler: "src/app/api/pilot/agent/proposals/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`proposeReceiving`, `createProposalDesk`", pages: "none on main", assistantCanPropose: true, kinds: ASSISTANT_BOTH,
-    note: "Creates one proposal row through the propose-only writer. No stock change." },
+    domainFunction: "`proposeReceiving`, `proposeCount`, `createProposalDesk`", pages: "none on main", assistantCanPropose: true, kinds: ASSISTANT_BOTH,
+    note: "Creates one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change." },
   { action: "Confirm a proposal", handler: "src/app/api/pilot/agent/proposals/confirm/route.ts", method: "POST", changes: ["stock", "money"],
-    domainFunction: "`createProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [], note: "Person action; executes a receiving proposal." },
+    domainFunction: "`createAnyProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [],
+    note: "Person action; executes a receiving proposal, or a count proposal through the exact count writers." },
   { action: "Reject a proposal", handler: "src/app/api/pilot/agent/proposals/reject/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`createProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [], note: "Person action; sets proposal state." },
+    domainFunction: "`createAnyProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [], note: "Person action; sets proposal state." },
   { action: "Undo a proposal", handler: "src/app/api/pilot/agent/proposals/undo/route.ts", method: "POST", changes: ["stock"],
-    domainFunction: "`createProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [], note: "Person action; undoes an executed receiving proposal." },
+    domainFunction: "`createAnyProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [],
+    note: "Person action; undoes an executed receiving proposal, or a count proposal through a compensating exact count." },
 ];
 
 /** Rendered at the top of "What counts as a write". */

@@ -1,12 +1,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { z } from "zod";
+import { z } from "zod";
 
 import {
+  COUNT_PROPOSAL_KIND,
   PROPOSAL_ERROR_CODES,
   ProposalError,
+  anyProposalViewSchema,
+  countProposalViewSchema,
+  parseProposalList,
   proposalCostSchema,
   proposalListSchema,
   proposalViewSchema,
+  type AnyProposalDesk,
+  type AnyProposalKind,
+  type CountProposalWriter,
   type ProposalDesk,
   type ProposalErrorCode,
   type ProposalWriter,
@@ -37,6 +44,8 @@ export function mapProposalError(error: RpcError): Error {
   return new ProposalAdapterError("proposal_unavailable", { cause: error });
 }
 
+const rawJson = z.unknown();
+
 async function call<T>(client: RpcClient, fn: string, args: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
   let answer: { data: unknown; error: RpcError | null };
   try {
@@ -50,17 +59,23 @@ async function call<T>(client: RpcClient, fn: string, args: Record<string, unkno
   return parsed.data;
 }
 
-export function createProposalWriter(client: RpcClient): ProposalWriter {
+/** The propose-only writer: a receiving draft through `propose`, a count through `proposeCount`. Both reach `pilot_agent_propose` only. */
+export function createProposalWriter(client: RpcClient): ProposalWriter & CountProposalWriter {
   return {
     propose: (scope, draft) => call(client, "pilot_agent_propose", {
       p_business_id: scope.businessId, p_venue_id: scope.venueId, p_id: draft.id, p_kind: draft.kind,
       p_payload: draft.payload, p_proposer: "agent", p_agent_role: draft.agentRole,
     }, proposalViewSchema),
+    proposeCount: (scope, intent, agentRole) => call(client, "pilot_agent_propose", {
+      p_business_id: scope.businessId, p_venue_id: scope.venueId, p_id: intent.proposalId, p_kind: COUNT_PROPOSAL_KIND,
+      p_payload: { operationKey: intent.operationKey, items: intent.items }, p_proposer: "agent", p_agent_role: agentRole,
+    }, countProposalViewSchema),
   };
 }
 
+const scoped = (scope: { businessId: string; venueId: string }) => ({ p_business_id: scope.businessId, p_venue_id: scope.venueId });
+
 export function createProposalDesk(client: RpcClient): ProposalDesk {
-  const scoped = (scope: { businessId: string; venueId: string }) => ({ p_business_id: scope.businessId, p_venue_id: scope.venueId });
   return {
     list: (scope) => call(client, "pilot_agent_list_proposals", { p_tenant_id: scope.businessId, p_venue_id: scope.venueId }, proposalListSchema),
     confirm: (scope, d) => call(client, "pilot_agent_confirm", { ...scoped(scope), p_id: d.proposalId, p_digest: d.digest }, proposalViewSchema),
@@ -68,5 +83,30 @@ export function createProposalDesk(client: RpcClient): ProposalDesk {
     undo: (scope, d) => call(client, "pilot_agent_undo",
       { ...scoped(scope), p_id: d.proposalId, p_digest: d.digest, p_undo_key: d.undoKey, p_reason: d.reason }, proposalViewSchema),
     readCost: (scope, id) => call(client, "pilot_agent_read_proposal_cost", { ...scoped(scope), p_id: id }, proposalCostSchema),
+  };
+}
+
+/**
+ * Person reads and decisions over every kind (0172). The receiving desk above
+ * keeps its receiving-only shapes; this one reads a decision's answer by kind,
+ * lists by an explicit kind filter and reads one proposal with its full basis.
+ */
+export function createAnyProposalDesk(client: RpcClient): AnyProposalDesk {
+  return {
+    listByKind: async (scope, kinds: readonly AnyProposalKind[]) => {
+      const raw = await call(client, "pilot_agent_list_proposals_by_kind",
+        { p_tenant_id: scope.businessId, p_venue_id: scope.venueId, p_kinds: [...kinds] }, rawJson);
+      try {
+        return parseProposalList(raw, kinds);
+      } catch (cause) {
+        throw new ProposalAdapterError("proposal_unreadable", { cause });
+      }
+    },
+    view: (scope, id) => call(client, "pilot_agent_view_proposal", { ...scoped(scope), p_id: id }, anyProposalViewSchema),
+    confirm: (scope, d) => call(client, "pilot_agent_confirm", { ...scoped(scope), p_id: d.proposalId, p_digest: d.digest }, anyProposalViewSchema),
+    reject: (scope, d) => call(client, "pilot_agent_reject", { ...scoped(scope), p_id: d.proposalId, p_digest: d.digest, p_reason: d.reason },
+      anyProposalViewSchema),
+    undo: (scope, d) => call(client, "pilot_agent_undo",
+      { ...scoped(scope), p_id: d.proposalId, p_digest: d.digest, p_undo_key: d.undoKey, p_reason: d.reason }, anyProposalViewSchema),
   };
 }
