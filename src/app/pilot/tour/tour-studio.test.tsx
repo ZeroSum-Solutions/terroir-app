@@ -227,6 +227,23 @@ describe("sample cellar tour shell", () => {
     expect(dialog()).toBe(sheet);
   });
 
+  it("keeps a sheet open when a press starts on the backdrop and is released inside the sheet", async () => {
+    await mount(<TourStudio currentYear={2026} />);
+    await click(document.querySelector('button[aria-label^="Switch role"]')!);
+    const sheet = dialog()!;
+    const inside = sheet.querySelector('button[aria-label="Close"]')!.parentElement!;
+    await act(async () => {
+      sheet.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      inside.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      // The browser reports the click on the nearest common ancestor, which is the dialog.
+      sheet.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(dialog()).toBe(sheet);
+    // The next full backdrop press still closes it.
+    await press(sheet);
+    expect(dialog()).toBeNull();
+  });
+
   it("hands focus back to the control that opened each sheet as the sheets close", async () => {
     await mount(<TourStudio currentYear={2026} />);
     const roles = document.querySelector<HTMLButtonElement>('button[aria-label^="Switch role"]')!;

@@ -210,19 +210,51 @@ describe("one announcement per confirmed change", () => {
     await mount(<TourStudio currentYear={2026} />);
     await visit("Insights");
     await click(byText(main(), /^Grape$/)!);
-    const order = () => [...main().querySelectorAll<HTMLButtonElement>('button[aria-controls="tour-insights-drill"]')]
-      .map((row) => row.textContent ?? "");
-    const before = order();
+    // Group labels only: a row's amounts change with every drink, its label does not.
+    const labels = () => [...main().querySelectorAll<HTMLButtonElement>('button[aria-controls="tour-insights-drill"]')]
+      .map((row) => row.firstElementChild!.firstElementChild!.textContent ?? "");
     const shown = () => main().querySelector("#tour-insights-drill-title")!.textContent;
+    const before = labels();
     const group = shown();
-    for (let turn = 0; turn < 2; turn += 1) {
+    expect(new Set(before).size).toBe(before.length);
+    // Drink the first bottle to close until the labels reorder (four drinks in the Grape lens at the time of writing).
+    let drinks = 0;
+    while (drinks < 12 && labels().join("|") === before.join("|")) {
+      const logged = logItems().length;
       await expectOneAnnouncement(async () => {
         await click(byText(main(), /^Drink the first to close/)!);
         await confirm();
       }, /^Bottle logged in bin/);
+      drinks += 1;
+      expect(logItems().length).toBe(Math.min(5, logged + 1));
+      expect(shown()).toBe(group);
     }
-    expect(order()).not.toEqual(before);
+    const after = labels();
+    expect(drinks).toBeGreaterThan(2);
+    expect(after).not.toEqual(before);
+    expect([...after].sort()).toEqual([...before].sort());
     expect(shown()).toBe(group);
+  });
+
+  it("makes a finished count read-only, starts a new count without a log item and logs the next finish once", async () => {
+    await mount(<TourStudio currentYear={2026} />);
+    await pickRole("Manager");
+    await visit("Count");
+    for (let bin = 0; bin < 14; bin += 1) await click(byText(main(), /^Count and next/)!);
+    await expectOneAnnouncement(async () => {
+      await click(byText(main(), /^Finish count/)!);
+    }, /^Count complete: 15 bins counted\.$/);
+    expect(main().querySelectorAll("input")).toHaveLength(0);
+    expect(main().textContent).toContain("Count complete");
+    const logged = logItems();
+    await expectSilence(async () => { await click(byText(main(), /^Start a new count$/)!); });
+    expect(logItems()).toEqual(logged);
+    expect(main().textContent).toContain("0 of 15 bins counted");
+    expect(quantity().value).toBe("5");
+    for (let bin = 0; bin < 14; bin += 1) await click(byText(main(), /^Count and next/)!);
+    await expectOneAnnouncement(async () => {
+      await click(byText(main(), /^Finish count/)!);
+    }, /^Count complete: 15 bins counted\.$/);
   });
 
   it("says nothing for selection, navigation, drill-down or sheets", async () => {

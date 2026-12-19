@@ -212,16 +212,26 @@ describe("CountPanel", () => {
     expect(view.container.textContent).not.toContain("since you typed");
   });
 
-  it("keeps a finished count finished when a counted bin's own figure is typed back in", async () => {
+  it("shows a finished count as read-only text and starts a new one without logging", async () => {
     const wines = sampleCellar(YEAR);
     const all = Object.fromEntries(
       wines.map((wine) => [wine.id, { expected: wine.bottles, value: wine.bottles, reason: "", submitted: true }]),
     );
     const { container, calls } = await render(all);
-    await type(quantity(container), "");
-    await type(quantity(container), String(wines[0].bottles));
     expect(container.textContent).toContain("Count complete");
-    expect(calls.latest.entries.A1.submitted).toBe(true);
+    expect(container.querySelectorAll("input, select, textarea")).toHaveLength(0);
+    expect(byLabel(container, "Add one bottle")).toBeNull();
+    const rows = container.querySelectorAll("[data-counted-row]");
+    expect(rows).toHaveLength(wines.length);
+    expect(rows[0].textContent).toContain(`Counted ${wines[0].bottles}`);
+
+    await click(byText(container, "Start a new count"));
+    expect(container.textContent).toContain("0 of 15 bins counted");
+    expect(calls.latest.entries).toEqual({});
+    expect(quantity(container).value).toBe(String(wines[0].bottles));
+    expect(container.textContent).toContain("Bin A1");
+    expect(calls.log).not.toHaveBeenCalled();
+    expect(calls.propose).not.toHaveBeenCalled();
   });
 
   it("logs a finished count once, only when the last bin is counted", async () => {

@@ -104,6 +104,13 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
     });
   }
 
+  function startNewCount() {
+    // A new count changes no stock, so it writes nothing to the change log.
+    setEntries({});
+    setDraft(null);
+    setActive(wines[0].id);
+  }
+
   function change(value: string) {
     setDraft({ id: wine.id, text: value });
     if (!WHOLE.test(value)) return;
@@ -143,7 +150,6 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
       if (total + 1 === wines.length) record(completeText(wines.length));
     }
     if (next) jump(next, keyboard);
-    else if (complete) go("cellar");
   }
 
   const result = variance
@@ -152,15 +158,13 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
         ? "Counted"
         : "Matches stock";
   const tone = !valid || variance ? "attention" : done ? "neutral" : "optimal";
-  const primary = complete
-    ? "View cellar"
-    : done
-      ? `Next bin, ${next?.bin ?? ""}`
-      : variance
-        ? "Review count"
-        : next
-          ? "Count and next"
-          : "Finish count";
+  const primary = done
+    ? `Next bin, ${next?.bin ?? ""}`
+    : variance
+      ? "Review count"
+      : next
+        ? "Count and next"
+        : "Finish count";
 
   return (
     <section className="flex flex-col gap-lg" aria-labelledby={id}>
@@ -185,6 +189,31 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
         </div>
       </header>
 
+      {complete ? (
+        <div className="flex min-w-0 flex-col gap-md">
+          <ul aria-label="Counted bins" className="card-surface flex min-w-0 flex-col divide-y divide-rule rounded-card">
+            {wines.map((item) => {
+              const counted = entryFor(item, entries).value;
+              return (
+                <li key={item.id} data-counted-row={item.id} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-md gap-y-3xs p-md">
+                  <span className="min-w-0 flex-1 basis-40">
+                    <span className="block font-mono text-caption uppercase tracking-[0.18em] text-grey">Bin {item.bin}</span>
+                    <span className="block text-body text-ink">{item.name} {item.vintage}</span>
+                  </span>
+                  <span className="tabular text-body font-medium text-ink">Counted {counted}</span>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap justify-end gap-xs">
+            <PressButton onClick={startNewCount}>Start a new count</PressButton>
+            <PressButton tone="primary" onClick={() => go("cellar")} className="inline-flex items-center gap-xs">
+              View cellar
+              <ArrowRight size={18} aria-hidden="true" />
+            </PressButton>
+          </div>
+        </div>
+      ) : (
       <div className="grid grid-cols-[minmax(0,1fr)] gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div ref={editor} className="card-surface flex min-w-0 flex-col gap-md rounded-card p-md">
           <div className="flex items-start gap-md">
@@ -353,10 +382,11 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
             <kbd className="rounded-sm border border-rule px-2xs font-mono">↓</kbd>
             <span className="mr-sm">Adjust count</span>
             <kbd className="rounded-sm border border-rule px-2xs font-mono">Enter</kbd>
-            <span>{complete ? "View cellar" : done ? "Next bin" : variance ? "Review" : "Count"}</span>
+            <span>{done ? "Next bin" : variance ? "Review" : "Count"}</span>
           </p>
         </section>
       </div>
+      )}
     </section>
   );
 }

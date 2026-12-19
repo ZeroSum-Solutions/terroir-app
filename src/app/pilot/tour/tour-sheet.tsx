@@ -38,20 +38,30 @@ export function TourSheet({ title, close, back, children }: TourSheetProps) {
       else dialog.setAttribute("open", "");
     }
     // The scrolling body fills the dialog box, so only a backdrop press lands on the dialog itself.
-    // Close when the gesture ends, and only if it began and ended on the backdrop. Closing on press
-    // would hand the rest of the gesture to whatever sits underneath and lose the opener's focus.
-    let pressedBackdrop = false;
-    const press = (event: PointerEvent) => { pressedBackdrop = event.target === dialog; };
-    const release = (event: MouseEvent) => {
-      const whole = pressedBackdrop && event.target === dialog;
-      pressedBackdrop = false;
+    // Close when the gesture ends, and only if it began and ended on the backdrop: a press that starts
+    // there and is released inside the sheet still clicks the dialog (their common ancestor), so the
+    // release target is recorded and the click decides. Closing on press would hand the rest of the
+    // gesture to whatever sits underneath and lose the opener's focus.
+    let downOnBackdrop = false;
+    let upOnBackdrop = false;
+    const down = (event: PointerEvent) => {
+      downOnBackdrop = event.target === dialog;
+      upOnBackdrop = false;
+    };
+    const up = (event: PointerEvent) => { upOnBackdrop = event.target === dialog; };
+    const click = (event: MouseEvent) => {
+      const whole = downOnBackdrop && upOnBackdrop && event.target === dialog;
+      downOnBackdrop = false;
+      upOnBackdrop = false;
       if (whole) closeRef.current();
     };
-    dialog.addEventListener("pointerdown", press);
-    dialog.addEventListener("click", release);
+    dialog.addEventListener("pointerdown", down);
+    dialog.addEventListener("pointerup", up);
+    dialog.addEventListener("click", click);
     return () => {
-      dialog.removeEventListener("pointerdown", press);
-      dialog.removeEventListener("click", release);
+      dialog.removeEventListener("pointerdown", down);
+      dialog.removeEventListener("pointerup", up);
+      dialog.removeEventListener("click", click);
       if (typeof dialog.close === "function") dialog.close();
       else dialog.removeAttribute("open");
     };
