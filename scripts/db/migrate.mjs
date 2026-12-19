@@ -10,26 +10,30 @@
 // the loopback network, container ownership with exact bindings, the cluster behind
 // the canonical URL), and every statement goes to the database container it inspected
 // (pinned by id). It refuses, before any write, a history that is not an exact prefix
-// of this checkout, a pending migration without a paired down file, and more than
-// three pending migrations. Each real apply or revert appends one line to
+// of this checkout, a pending migration without a paired down file, a symlinked down
+// directory or file, a file that is not valid UTF-8, transaction control or a psql
+// meta-command in a file it would run, a file that names the client encoding, and more
+// than three pending migrations. Every psql it starts has PGCLIENTENCODING=UTF8: in the
+// database container (docker exec -e) and the one host psql that reads the cluster id over
+// the canonical URL. Each real apply or revert appends one line to
 // ~/.cache/terroir-rebuild/migrate-journal.jsonl. See docs/runbooks/local-migrate.md.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "../local/candidate-target.mjs";
 import { confirmCluster, stackReaders } from "../local/live-stack.mjs";
 import { acquireStackLock } from "./lock.mjs";
-import { applyArgs, forwardMigrations, withoutComments } from "./migrations.mjs";
+import { applyArgs, clientEncodingIn, forwardMigrations, transactionControlIn, utf8Text, withoutComments } from "./migrations.mjs";
 import {
-  HISTORY_QUERY, assertHistoryMatches, assertOwnedStack, candidateStatus, compareHistory, pinnedPsql, pinnedQuery,
-  requireNetworkId,
+  HISTORY_QUERY, PSQL_TIMEOUT_MS, assertHistoryMatches, assertOwnedStack, candidateStatus, compareHistory, pinnedPsql, pinnedQuery,
+  redact, requireNetworkId,
 } from "./stack.mjs";
 
 export const MAX_PENDING = 3;
 const VERSION = /^\d{4}$/;
-const TRANSACTION_CONTROL = /^\s*(commit|rollback|abort|start\s+transaction|begin(\s+transaction)?)\s*;/im;
 const USAGE = "usage: pnpm db:migrate [--dry-run] | pnpm db:migrate --revert <version> [--dry-run]";
 
 /** The four accepted forms; anything else is refused before any check runs. */
@@ -64,19 +68,58 @@ function recordedRows(json) {
 }
 
 /**
+ * Refuses a supabase/migrations/down that is a symlink or not a directory. lstat
+ * checks only the last path component, so a down file is not proof on its own: a
+ * symlinked directory would make every file under it look regular. A missing
+ * directory passes here; readDownFile then names the missing down file.
+ */
+export function assertDownDirectory(directory) {
+  let stat;
+  try { stat = lstatSync(resolve(directory, "down")); } catch { return; }
+  if (!stat.isDirectory()) throw new Error("REFUSING: supabase/migrations/down is not a real directory (a symlink or a file); nothing was written.");
+}
+
+/**
+ * The file's bytes, opened without following a symlink (O_NOFOLLOW) and without
+ * waiting for a writer (O_NONBLOCK: a FIFO would otherwise block the open), and only
+ * when it is a regular file. `refuse(reason)` builds the refusal; null means missing.
+ */
+function readRegularFile(file, refuse) {
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw refuse(error.code === "ELOOP" ? "is not a regular file (a symlink)" : `could not be opened (${error.code ?? error.message})`);
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw refuse("is not a regular file (a directory, FIFO or other special file)");
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * The paired down file of a migration, checked as forwardMigrations checks a forward
- * file: a regular file, no top-level transaction statement, no COPY ... FROM STDIN (the
- * history delete follows it on the same stdin), and at least one statement.
+ * file: in a real down directory, a regular file (not a symlink), valid UTF-8, no
+ * transaction control or psql meta-command (transactionControlIn), nothing that names
+ * the client encoding (clientEncodingIn), no COPY ... FROM STDIN (the history delete
+ * follows it on the same stdin), and at least one statement.
  */
 export function readDownFile(directory, migration) {
+  assertDownDirectory(directory);
   const file = resolve(directory, "down", `${label(migration)}.down.sql`);
-  let stat;
-  try { stat = lstatSync(file); } catch { stat = null; }
-  if (!stat) throw new Error(`REFUSING: migration ${label(migration)} has no paired down file supabase/migrations/down/${label(migration)}.down.sql.`);
-  if (!stat.isFile()) throw new Error(`REFUSING: the down file of ${label(migration)} is not a regular file (a symlink or directory).`);
-  const sql = readFileSync(file, "utf8");
+  const bytes = readRegularFile(file, (reason) => new Error(`REFUSING: the down file of ${label(migration)} ${reason}; nothing was written.`));
+  if (bytes === null) throw new Error(`REFUSING: migration ${label(migration)} has no paired down file supabase/migrations/down/${label(migration)}.down.sql.`);
+  const sql = utf8Text(bytes);
+  if (sql === null) throw new Error(`REFUSING: the down file of ${label(migration)} is not valid UTF-8; nothing was written.`);
+  let control;
+  try { control = transactionControlIn(sql); } catch (error) { throw new Error(`REFUSING: the down file of ${label(migration)} could not be scanned: ${error.message}.`); }
+  if (control.length) throw new Error(`REFUSING: the down file of ${label(migration)} has a top-level transaction statement or psql meta-command (${control.join("; ")}).`);
+  const encoding = clientEncodingIn(sql);
+  if (encoding.length) throw new Error(`REFUSING: the down file of ${label(migration)} names or relies on the client encoding (${encoding.join("; ")}); nothing was written.`);
   const code = withoutComments(sql);
-  if (TRANSACTION_CONTROL.test(code)) throw new Error(`REFUSING: the down file of ${label(migration)} has a top-level transaction statement.`);
   if (/\bcopy\b[\s\S]*?\bfrom\s+stdin\b/i.test(code)) throw new Error(`REFUSING: the down file of ${label(migration)} uses COPY ... FROM STDIN.`);
   if (!code.replace(/[\s;]/g, "")) throw new Error(`REFUSING: the down file of ${label(migration)} holds no statement (an irreversible migration); it cannot be applied here.`);
   return { file, sql };
@@ -137,15 +180,87 @@ export function openJournal(home) {
   return (entry) => appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
 }
 
+/** The client encoding of every db:migrate session (see clientEncodingIn in migrations.mjs). */
+export const CLIENT_ENCODING = "UTF8";
+
+/**
+ * stack.mjs's psql in the database container, with PGCLIENTENCODING=UTF8 set for psql
+ * inside the container (docker exec -e; an environment on the docker CLI would not
+ * reach it). libpq sends it as a startup parameter, which outranks a role or database
+ * default, so psql scans the file as the UTF-8 the checks read.
+ * @param {typeof spawnSync} spawn tests inject a recorder
+ */
+function encodingPinnedPsql(spawn) {
+  return (args, input, container) => {
+    const result = spawn("docker", ["exec", "-i", "-e", `PGCLIENTENCODING=${CLIENT_ENCODING}`, container, "psql", "-X", "-q",
+      "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", ...args],
+    { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: PSQL_TIMEOUT_MS, killSignal: "SIGKILL" });
+    if (result.status !== 0) {
+      const why = result.error ? result.error.message : (result.stderr || "").trim().slice(0, 2000);
+      throw new Error(`psql failed (exit ${result.status ?? result.signal}): ${redact(why)}`);
+    }
+    return result.stdout.trim();
+  };
+}
+
+/** The reader and writer db:migrate uses: pinned to the inspected container, client encoding UTF8. */
+export function pinnedClients(owned, spawn = spawnSync) {
+  const exec = encodingPinnedPsql(spawn);
+  return { exec, read: pinnedQuery(owned, exec), write: pinnedPsql(owned, exec) };
+}
+
+/**
+ * The cluster id read over the canonical database URL with the host psql: the same read
+ * as verify:phase's (live-stack.mjs), with PGCLIENTENCODING=UTF8 added to its environment.
+ * @param {typeof spawnSync} spawn tests inject one that runs a fake psql
+ */
+function pinnedUrlIdentity(spawn) {
+  return (dbUrl) => {
+    const url = new URL(dbUrl);
+    const result = spawn("psql", ["-X", "-At", "-c", "select system_identifier from pg_control_system()"], {
+      encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL",
+      env: {
+        PATH: process.env.PATH, PGHOST: url.hostname, PGPORT: url.port, PGUSER: decodeURIComponent(url.username),
+        PGPASSWORD: decodeURIComponent(url.password), PGDATABASE: url.pathname.replace(/^\//, ""), PGCONNECT_TIMEOUT: "10",
+        PGCLIENTENCODING: CLIENT_ENCODING,
+      },
+    });
+    if (result.status !== 0) {
+      const why = result.error ? result.error.message : (result.stderr || "").trim().slice(0, 500);
+      throw new Error(`REFUSING: the database URL could not be read to confirm its cluster: ${redact(why)}`);
+    }
+    return result.stdout.trim();
+  };
+}
+
+/**
+ * After the ownership check: the cluster check (container read and URL read), then the
+ * session encoding check. Every psql these start, and every one the returned reader and
+ * writer start, has PGCLIENTENCODING=UTF8.
+ * @param {typeof spawnSync} spawn tests inject a recorder
+ */
+export function connectPinned(owned, log, spawn = spawnSync) {
+  const { exec, read, write } = pinnedClients(owned, spawn);
+  const readers = { ...stackReaders(owned, exec), url: pinnedUrlIdentity(spawn) };
+  const systemIdentifier = confirmCluster({ log, read: readers });
+  assertClientEncoding(read, log);
+  return { systemIdentifier, read, write };
+}
+
+/** The session's client encoding, read through the pinned reader, must be UTF8. */
+export function assertClientEncoding(read, log) {
+  const encoding = read("show client_encoding");
+  if (encoding !== CLIENT_ENCODING) throw new Error(`REFUSING: the db:migrate session's client encoding is ${encoding}, not ${CLIENT_ENCODING}; nothing was written.`);
+  log(`db:migrate stack: client encoding ${CLIENT_ENCODING} (pinned for this session)`);
+}
+
 /** The real stack: the verify:phase checks, then readers and a writer pinned to the inspected container. */
 function connectStack(log) {
   const status = candidateStatus();
   log(`db:migrate stack: candidate status ${status.API_URL} and database port ${new URL(status.DB_URL).port}`);
   const networkId = requireNetworkId();
   const containers = assertOwnedStack(networkId);
-  const owned = { networkId, containers };
-  const systemIdentifier = confirmCluster({ log, read: stackReaders(owned) });
-  return { systemIdentifier, read: pinnedQuery(owned), write: pinnedPsql(owned) };
+  return connectPinned({ networkId, containers }, log);
 }
 
 export const REAL = Object.freeze({
@@ -216,8 +331,11 @@ function revert({ migrations, stack, readDown, version, dryRun, deps }) {
 export function main(argv = process.argv.slice(2), deps = REAL) {
   const { mode, version, dryRun } = parseArgs(argv);
   deps.preflight();
-  // Checked before the lock: a bad file name, symlink or transaction statement refuses early.
+  // Checked before the lock: a bad file name, symlink, non-UTF-8 file, transaction
+  // statement, psql meta-command or client encoding name, or a symlinked down
+  // directory, refuses early.
   const migrations = forwardMigrations(deps.directory);
+  assertDownDirectory(deps.directory);
   const readDown = (migration) => readDownFile(deps.directory, migration);
   const release = deps.lock();
   try {
