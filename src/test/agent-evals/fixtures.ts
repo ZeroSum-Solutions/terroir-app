@@ -1,4 +1,5 @@
 import type { VerifiedAgentFacts } from "@/domains/agents/context";
+import type { ModelToolSpec } from "@/domains/agents/model";
 
 /** Synthetic ids only. None of these names a real business, venue or person. */
 export const EVAL_IDS = {
@@ -40,3 +41,22 @@ export function ownerWithCostFacts(): VerifiedAgentFacts {
     canSeeCost: true,
   };
 }
+
+/** Tool specs registered by eval cases. Shapes only; no real tool behind them. */
+export const BOTTLE_READ: ModelToolSpec = {
+  name: "bottle.read",
+  description: "Read one bottle in this venue.",
+  inputJsonSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+};
+
+export const STOCK_LIST: ModelToolSpec = {
+  name: "stock.list",
+  description: "List stock in this venue.",
+  inputJsonSchema: { type: "object" },
+};
+
+export const CATALOG_FIND: ModelToolSpec = {
+  name: "catalog.find",
+  description: "Find a wine in this venue's approved catalog.",
+  inputJsonSchema: { type: "object", properties: { text: { type: "string" } } },
+};

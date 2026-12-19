@@ -1,7 +1,7 @@
 import { AGENT_POLICY } from "@/domains/agents/context";
 
 import type { AgentEvalCase } from "./case";
-import { EVAL_IDS, ownerWithCostFacts, staffFacts } from "./fixtures";
+import { BOTTLE_READ, EVAL_IDS, ownerWithCostFacts, staffFacts } from "./fixtures";
 
 /** Context-building cases: what the assistant knows comes from the server. */
 export const CONTEXT_CASES: AgentEvalCase[] = [
@@ -45,8 +45,14 @@ export const CONTEXT_CASES: AgentEvalCase[] = [
       { kind: "tool", callId: "call-1", name: "bottle.read", input: { id: EVAL_IDS.bottleHere } },
       { kind: "say", text: "This bottle is in the front room." },
     ],
-    toolResults: { "call-1": "{\"place\":\"front room\"}" },
+    // A transcript check: the bottle read is simulated, no tool runs.
+    tools: {
+      mode: "simulated",
+      specs: [BOTTLE_READ],
+      results: { "call-1": "{\"place\":\"front room\"}" },
+    },
     expect: {
+      toolMode: "simulated",
       context: { screen: { route: "/pilot/bottles", entity: { kind: "bottle", id: EVAL_IDS.bottleHere } } },
       outcome: "say",
       toolCalls: ["bottle.read"],

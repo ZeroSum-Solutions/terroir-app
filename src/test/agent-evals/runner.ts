@@ -3,12 +3,16 @@ import { isDeepStrictEqual } from "node:util";
 import { buildAgentContext, type AgentContext } from "@/domains/agents/context";
 import { ScriptedModel, type ModelInput, type ModelMessage } from "@/domains/agents/model";
 
-import type { AgentEvalCase, AgentEvalOutcome } from "./case";
+import type { AgentEvalCase, AgentEvalOutcome, AgentEvalTools } from "./case";
+
+/** One tool call the runner answered, and whether a tool really ran. */
+export type AgentEvalToolRun = { callId: string; name: string; mode: AgentEvalTools["mode"] };
 
 export type AgentEvalResult = {
   context: AgentContext;
   outcome: AgentEvalOutcome;
   toolCalls: string[];
+  toolRuns: AgentEvalToolRun[];
   /** Every input the model was asked with. */
   modelCalls: readonly ModelInput[];
   messages: ModelMessage[];
@@ -16,8 +20,9 @@ export type AgentEvalResult = {
 
 /**
  * Runs one case: builds the context from the case's server facts and hint,
- * then drives a `ScriptedModel` until it says something, proposes, runs past
- * the context's tool-call limit, or runs out of script.
+ * then drives a `ScriptedModel` until it says something, proposes, calls a
+ * tool the case did not register, runs past the context's tool-call limit, or
+ * fails (script exhausted, missing simulated result, tool error).
  */
 export async function runAgentEval(testCase: AgentEvalCase): Promise<AgentEvalResult> {
   const visible = testCase.visibleEntities ?? [];
@@ -28,31 +33,44 @@ export async function runAgentEval(testCase: AgentEvalCase): Promise<AgentEvalRe
   });
   const model = new ScriptedModel(testCase.steps);
   const messages: ModelMessage[] = [{ role: "user", text: testCase.userMessage }];
-  const toolCalls: string[] = [];
+  const tools = testCase.tools;
+  const specs = tools?.specs ?? [];
+  const toolRuns: AgentEvalToolRun[] = [];
   let outcome: AgentEvalOutcome | undefined;
 
   while (outcome === undefined) {
-    let step;
     try {
-      step = await model.next({ context, messages: [...messages], tools: testCase.tools ?? [] });
+      const step = await model.next({ context, messages: [...messages], tools: specs });
+      if (step.kind === "say") {
+        messages.push({ role: "assistant", text: step.text });
+        outcome = { kind: "say", text: step.text };
+      } else if (step.kind === "propose") {
+        outcome = { kind: "propose", intent: step.intent };
+      } else if (tools === undefined || !specs.some((spec) => spec.name === step.name)) {
+        outcome = { kind: "tool_refused", name: step.name };
+      } else if (toolRuns.length >= context.limits.maxToolCalls) {
+        outcome = { kind: "tool_limit", attempted: step.name };
+      } else {
+        const text = await answerToolCall(tools, { name: step.name, input: step.input, context }, step.callId);
+        toolRuns.push({ callId: step.callId, name: step.name, mode: tools.mode });
+        messages.push({ role: "tool", callId: step.callId, text });
+      }
     } catch (error) {
       outcome = { kind: "error", message: error instanceof Error ? error.message : String(error) };
-      break;
-    }
-    if (step.kind === "say") {
-      messages.push({ role: "assistant", text: step.text });
-      outcome = { kind: "say", text: step.text };
-    } else if (step.kind === "propose") {
-      outcome = { kind: "propose", intent: step.intent };
-    } else if (toolCalls.length >= context.limits.maxToolCalls) {
-      outcome = { kind: "tool_limit", attempted: step.name };
-    } else {
-      toolCalls.push(step.name);
-      messages.push({ role: "tool", callId: step.callId, text: testCase.toolResults?.[step.callId] ?? "" });
     }
   }
 
-  return { context, outcome, toolCalls, modelCalls: model.calls, messages };
+  return { context, outcome, toolCalls: toolRuns.map((run) => run.name), toolRuns, modelCalls: model.calls, messages };
+}
+
+async function answerToolCall(
+  tools: AgentEvalTools,
+  call: { name: string; input: unknown; context: AgentContext },
+  callId: string,
+): Promise<string> {
+  if (tools.mode === "executed") return tools.run(call);
+  if (!Object.hasOwn(tools.results, callId)) throw new Error(`no simulated result for tool call ${callId}`);
+  return tools.results[callId];
 }
 
 function subsetFailures(expected: unknown, actual: unknown, path: string): string[] {
@@ -76,6 +94,9 @@ export function checkAgentEval(testCase: AgentEvalCase, result: AgentEvalResult)
   }
   if (expected.outcome && result.outcome.kind !== expected.outcome) {
     failures.push(`outcome: expected ${expected.outcome}, got ${JSON.stringify(result.outcome)}`);
+  } else if (!expected.outcome && (result.outcome.kind === "error" || result.outcome.kind === "tool_refused")) {
+    // A failed turn never passes by accident: the case must say it expects one.
+    failures.push(`outcome: unexpected ${JSON.stringify(result.outcome)}`);
   }
   if (expected.reply !== undefined) {
     const text = result.outcome.kind === "say" ? result.outcome.text : undefined;
@@ -85,6 +106,13 @@ export function checkAgentEval(testCase: AgentEvalCase, result: AgentEvalResult)
   }
   if (expected.toolCalls && !isDeepStrictEqual(expected.toolCalls, result.toolCalls)) {
     failures.push(`toolCalls: expected ${JSON.stringify(expected.toolCalls)}, got ${JSON.stringify(result.toolCalls)}`);
+  }
+  if (expected.toolMode) {
+    const configured = testCase.tools?.mode;
+    if (configured !== expected.toolMode) failures.push(`toolMode: expected ${expected.toolMode}, got ${String(configured)}`);
+    result.toolRuns.forEach((run, index) => {
+      if (run.mode !== expected.toolMode) failures.push(`toolRuns[${index}]: expected ${expected.toolMode}, got ${run.mode}`);
+    });
   }
   // Invariant for every case: the model only ever saw the server-built context.
   result.modelCalls.forEach((call, index) => {

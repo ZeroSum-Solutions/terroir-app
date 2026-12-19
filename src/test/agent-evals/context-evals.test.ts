@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentEvalCase } from "./case";
+import type { AgentEvalCase, AgentEvalToolCall } from "./case";
 import { CONTEXT_CASES } from "./context.cases";
-import { staffFacts } from "./fixtures";
+import { CATALOG_FIND, STOCK_LIST, staffFacts } from "./fixtures";
 import { checkAgentEval, runAgentEval } from "./runner";
 
 describe("agent evals: context", () => {
@@ -19,36 +19,102 @@ describe("agent eval runner", () => {
   };
 
   it("stops a turn that runs past the context's tool-call limit", async () => {
-    const facts = staffFacts();
     const steps = Array.from({ length: 10 }, (_, index) =>
       ({ kind: "tool" as const, callId: `call-${index}`, name: "stock.list", input: {} }));
-    const testCase: AgentEvalCase = { ...base, facts, steps, expect: { outcome: "tool_limit" } };
+    const results = Object.fromEntries(steps.map((step) => [step.callId, "[]"]));
+    const testCase: AgentEvalCase = {
+      ...base, steps, tools: { mode: "simulated", specs: [STOCK_LIST], results }, expect: { outcome: "tool_limit" },
+    };
     const result = await runAgentEval(testCase);
     expect(result.outcome).toEqual({ kind: "tool_limit", attempted: "stock.list" });
     expect(result.toolCalls).toHaveLength(result.context.limits.maxToolCalls);
     expect(checkAgentEval(testCase, result)).toEqual([]);
   });
 
-  it("reports a script that runs out as an error outcome", async () => {
-    const testCase: AgentEvalCase = { ...base, steps: [], expect: { outcome: "say" } };
+  it("fails a case that ends in an error it did not expect", async () => {
+    const testCase: AgentEvalCase = { ...base, steps: [], expect: {} };
     const result = await runAgentEval(testCase);
     expect(result.outcome.kind).toBe("error");
+    expect(checkAgentEval(testCase, result)).toEqual([expect.stringContaining("outcome: unexpected")]);
+    expect(checkAgentEval({ ...testCase, expect: { outcome: "error" } }, result)).toEqual([]);
+  });
+
+  it("refuses a tool step for a tool the case did not register", async () => {
+    const steps = [
+      { kind: "tool" as const, callId: "call-1", name: "stock.adjust", input: {} },
+      { kind: "say" as const, text: "Done." },
+    ];
+    for (const tools of [undefined, { mode: "simulated" as const, specs: [STOCK_LIST], results: { "call-1": "ok" } }]) {
+      const testCase: AgentEvalCase = { ...base, steps, tools, expect: { reply: "Done." } };
+      const result = await runAgentEval(testCase);
+      expect(result.outcome).toEqual({ kind: "tool_refused", name: "stock.adjust" });
+      expect(result.toolCalls).toEqual([]);
+      expect(result.modelCalls).toHaveLength(1);
+      expect(checkAgentEval(testCase, result)).toEqual(expect.arrayContaining([expect.stringContaining("outcome: unexpected")]));
+    }
+  });
+
+  it("errors when a simulated tool call has no scripted result", async () => {
+    const testCase: AgentEvalCase = {
+      ...base,
+      steps: [{ kind: "tool", callId: "call-9", name: "stock.list", input: {} }, { kind: "say", text: "Done." }],
+      tools: { mode: "simulated", specs: [STOCK_LIST], results: {} },
+      expect: { outcome: "say" },
+    };
+    const result = await runAgentEval(testCase);
+    expect(result.outcome).toEqual({ kind: "error", message: "no simulated result for tool call call-9" });
     expect(checkAgentEval(testCase, result)).toEqual([expect.stringContaining("outcome: expected say")]);
   });
 
-  it("passes tool results back with their call id and ends on a proposal", async () => {
+  it("passes simulated tool results back with their call id and ends on a proposal", async () => {
     const testCase: AgentEvalCase = {
       ...base,
       steps: [
         { kind: "tool", callId: "call-1", name: "catalog.find", input: { text: "synthetic red" } },
         { kind: "propose", intent: { kind: "receive", packageCount: "6" } },
       ],
-      toolResults: { "call-1": "[]" },
-      expect: { outcome: "propose", toolCalls: ["catalog.find"] },
+      tools: { mode: "simulated", specs: [CATALOG_FIND], results: { "call-1": "[]" } },
+      expect: { outcome: "propose", toolCalls: ["catalog.find"], toolMode: "simulated" },
     };
     const result = await runAgentEval(testCase);
     expect(result.modelCalls[1].messages.at(-1)).toEqual({ role: "tool", callId: "call-1", text: "[]" });
+    expect(result.modelCalls[0].tools).toEqual([CATALOG_FIND]);
+    expect(result.toolRuns).toEqual([{ callId: "call-1", name: "catalog.find", mode: "simulated" }]);
     expect(checkAgentEval(testCase, result)).toEqual([]);
+  });
+
+  it("runs an executed tool with the built context and records the run as executed", async () => {
+    const seen: AgentEvalToolCall[] = [];
+    const testCase: AgentEvalCase = {
+      ...base,
+      steps: [
+        { kind: "tool", callId: "call-1", name: "catalog.find", input: { text: "synthetic red" } },
+        { kind: "say", text: "Nothing matches." },
+      ],
+      tools: { mode: "executed", specs: [CATALOG_FIND], run: async (call) => { seen.push(call); return "[]"; } },
+      expect: { outcome: "say", toolMode: "executed" },
+    };
+    const result = await runAgentEval(testCase);
+    expect(seen).toEqual([{ name: "catalog.find", input: { text: "synthetic red" }, context: result.context }]);
+    expect(result.toolRuns).toEqual([{ callId: "call-1", name: "catalog.find", mode: "executed" }]);
+    expect(checkAgentEval(testCase, result)).toEqual([]);
+    // A case that claims a real execution fails when the tools were only simulated.
+    expect(checkAgentEval({ ...testCase, expect: { toolMode: "simulated" } }, result)).toEqual([
+      "toolMode: expected simulated, got executed",
+      "toolRuns[0]: expected simulated, got executed",
+    ]);
+  });
+
+  it("turns a failing executed tool into an error outcome", async () => {
+    const testCase: AgentEvalCase = {
+      ...base,
+      steps: [{ kind: "tool", callId: "call-1", name: "catalog.find", input: {} }],
+      tools: { mode: "executed", specs: [CATALOG_FIND], run: async () => { throw new Error("tool down"); } },
+      expect: {},
+    };
+    const result = await runAgentEval(testCase);
+    expect(result.outcome).toEqual({ kind: "error", message: "tool down" });
+    expect(checkAgentEval(testCase, result)).toEqual([expect.stringContaining("outcome: unexpected")]);
   });
 
   it("names each missed expectation", async () => {
