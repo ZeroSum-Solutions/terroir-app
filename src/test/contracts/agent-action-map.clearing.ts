@@ -47,6 +47,9 @@ const TSX = "src/app/zz/route.tsx";
 const JS = "src/app/api/zz/route.js";
 const PAGE = "src/app/pilot/zz/route.ts";
 const SLOT = "src/app/api/@s/zz/route.ts";
+const ZZ = "src/app/zz/route.ts";
+const JSX = "src/app/zz-jsx/route.jsx";
+const MJS = "src/app/zz-mjs/route.mjs";
 const PRIVATE = "src/app/api/_zz/route.ts";
 const ACTION = "src/lib/zz-action.ts";
 
@@ -90,6 +93,12 @@ export const CLEARING_CASES: readonly ClearingCase[] = [
   ...unread("route.tsx", TSX),
   ...unread("route.js under src/app/api", JS),
   ...unread("route.ts outside src/app/api", PAGE),
+  ...unread("route.jsx", JSX),
+  ...unread("route.mjs", MJS),
+  { label: "route.ts under src/app/api, a server action and no HTTP method: a server action row", files: one(API, "directive"), rows: [row(API, "server action")], outside: [],
+    expected: throws("APIINV006") },
+  { label: "route.ts outside src/app/api, marker only: a file-exact exclusion does not cover route.tsx beside it",
+    files: { [ZZ]: "getActionComment", [TSX]: "getActionComment" }, rows: [], outside: [exact(ZZ)], expected: fails(`unclassified write file: ${TSX}`) },
   { label: "route.tsx, POST export: a POST row", files: one(TSX, "post"), rows: [row(TSX, "POST")], outside: [],
     expected: fails(`route inventory does not read the rowed file: ${TSX}`) },
   { label: "route.tsx, POST export: a file-exact exclusion", files: one(TSX, "post"), rows: [], outside: [exact(TSX)], expected: passes },

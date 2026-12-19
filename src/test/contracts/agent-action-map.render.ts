@@ -15,6 +15,9 @@ export type ActionMapData = Readonly<{
   proposalTransportUsers: readonly TransportUser[];
 }>;
 
+/** The one pointer line a section may hold. It states no rule: the cases in the table are the rule. */
+export const POINTER = "The Clearing cases table says which files a row or an exclusion clears.";
+
 function serverActionSentence(rows: readonly ActionRow[]): string {
   const n = rows.filter((r) => r.method === "server action").length;
   return n === 0 ? "  No row in the table has method `server action` today." : `  ${n} such ${n === 1 ? "row is" : "rows are"} in the table.`;
@@ -47,7 +50,7 @@ function clearingSection(cases: readonly ClearingCase[]): string[] {
   return [
     "## Clearing cases",
     "",
-    "Which rows and exclusions clear a write file. `src/test/contracts/agent-action-map.clearing.test.ts` runs each case below",
+    "`src/test/contracts/agent-action-map.clearing.test.ts` runs each case below",
     "through `coverageFailures` and `routeMethodFailures` (`src/test/contracts/agent-action-map.helpers.ts`; the second reads the",
     "shared route inventory, `scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) in a temporary tree",
     `and asserts the outcome shown. Every case also holds ${code(CLEARING_BASE.file)} (${CLEARING_CONTENTS[CLEARING_BASE.content].summary}) with a`,
@@ -79,9 +82,7 @@ export function renderActionMap(data: ActionMapData): string {
     "",
     `Assistant can propose: ${yes} of ${data.rows.length} write actions.`,
     "",
-    "One row for each write method of each write route file, and one `server action` row for each server action file,",
-    'that the checks below find under `src/` outside the exclusions in "Outside the map". Each row is marked',
-    '"assistant can propose: yes" or "no". This file is generated from',
+    'Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from',
     "`src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,",
     "and the contract test in `src/test/contracts/agent-action-map.test.ts` fails when it differs from the render",
     "or when one of the checks below finds that the data and the source tree disagree. Do not edit it by hand: change the data, then run",
@@ -100,13 +101,13 @@ export function renderActionMap(data: ActionMapData): string {
     "  (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a",
     "  `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\\u`); or `module.exports`, `exports`",
     "  followed by `.` or `[`, or `require(`, with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others.",
-    "  The rows and exclusions that clear a write route file are not stated here: they are the cases in \"Clearing cases\" below.",
     readInEffectSentence(data.rows),
     "- Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words",
     "  use server, with one space between them and a quote character directly on each side: a double quote, a single quote",
     "  or a backtick, and the two need not match. A comment or a string counts, not only a directive.",
-    "  The rows and exclusions that clear a server action file, or a file that is both, are the cases in \"Clearing cases\" below.",
     serverActionSentence(data.rows),
+    "",
+    POINTER,
     "",
     "## The \"assistant can propose\" column",
     "",
@@ -130,9 +131,7 @@ export function renderActionMap(data: ActionMapData): string {
     "",
     "## Outside the map",
     "",
-    `Every write file is a row above or sits under exactly one of these ${data.outsideTheMap.length} exclusions, never both.`,
-    "An exclusion that ends in `/` is a folder and covers every file under it; any other exclusion names one file and covers only that file.",
-    "An exclusion that covers no write file fails the test, and so does a write file in neither place.",
+    POINTER,
     "",
     ...data.outsideTheMap.map((o) => `- \`${o.prefix}\`: ${o.reason}`),
     "",

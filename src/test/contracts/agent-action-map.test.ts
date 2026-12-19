@@ -11,7 +11,7 @@ import {
   TRANSPORT_MARKERS, unsupportedRouterRoots,
 } from "./agent-action-map.helpers";
 import { probeRoots } from "./agent-action-map.probe";
-import { renderActionMap } from "./agent-action-map.render";
+import { POINTER, renderActionMap } from "./agent-action-map.render";
 
 const REAL = process.cwd();
 const DOC = "docs/agent/action-map.md";
@@ -118,11 +118,11 @@ describe("render", () => {
   it("states no clearing rule as prose: it points to the clearing cases and prints them as a table", () => {
     const text = make([row()]);
     const flat = text.replace(/\s+/g, " ");
-    expect(flat).toContain("The rows and exclusions that clear a write route file are not stated here: they are the cases in \"Clearing cases\" below.");
-    expect(flat).toContain("The rows and exclusions that clear a server action file, or a file that is both, are the cases in \"Clearing cases\" below.");
+    expect(text.split(POINTER).length - 1).toBe(2);
     for (const gone of [
       "is cleared by a `server action` row", "is cleared only by an exclusion that names the file exactly", "trusted on its reason",
       "needs one row for each write method the shared route inventory", "needs both: a row for each write method", "never covers another route file",
+      "sits under exactly one of these", "is a folder and covers every file under it", "covers no write file fails the test", "outside the exclusions in",
     ]) expect(flat).not.toContain(gone);
     expect(text).toContain("| Case | Files | Rows | Exclusions | Outcome |");
     expect(text).toContain("| c \\| one | `src/app/zz/route.tsx`: a `POST` export | `server action` `src/app/zz/route.tsx` | `src/app/zz/` (folder, blank reason) | fails: `f one`; `f two` |");
@@ -131,6 +131,18 @@ describe("render", () => {
     expect(flat).toContain("A symbolic link under `src/` outside a `__tests__` folder fails the test.");
     expect(flat).toContain("with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others");
     expect(flat).not.toContain("with optional white space before the `.`, the `[` or the `(`.");
+  });
+
+  it("mentions an exclusion in prose only in the pointer lines, outside the Clearing cases table and the Not covered list", () => {
+    const prose = make([row()])
+      .split(/^## /m)
+      .filter((section) => !section.startsWith("Clearing cases") && !section.startsWith("Not covered"))
+      .flatMap((section) => section.split("\n").slice(1))
+      .filter((line) => !line.startsWith("|") && !line.startsWith("- `src/"))
+      .join(" ")
+      .split(/(?<=\.)\s+/)
+      .filter((sentence) => /\bexclusions?\b/i.test(sentence) && sentence.trim() !== POINTER);
+    expect(prose).toEqual([]);
   });
 
   it("gives the update command through the repo wrapper", () => {

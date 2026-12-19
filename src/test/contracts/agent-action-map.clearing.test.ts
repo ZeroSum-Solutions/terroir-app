@@ -30,6 +30,11 @@ describe("clearing cases: each case in the doc's table is run and has the stated
     expect(CLEARING_CASES.filter((c) => CLEARING_BASE.file in c.files)).toEqual([]);
   });
 
+  it("has unique summaries for the exact-text list", () => {
+    const summaries = Object.values(CLEARING_CONTENTS).map((c) => c.summary);
+    expect(new Set(summaries).size).toBe(summaries.length);
+  });
+
   it("passes the base route file and its row alone", () => {
     expect(run({ label: "base", files: {}, rows: [], outside: [], expected: { kind: "passes" } })).toEqual({ kind: "passes" });
   });

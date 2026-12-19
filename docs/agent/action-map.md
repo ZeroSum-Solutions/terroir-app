@@ -2,9 +2,7 @@
 
 Assistant can propose: 2 of 21 write actions.
 
-One row for each write method of each write route file, and one `server action` row for each server action file,
-that the checks below find under `src/` outside the exclusions in "Outside the map". Each row is marked
-"assistant can propose: yes" or "no". This file is generated from
+Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
 and the contract test in `src/test/contracts/agent-action-map.test.ts` fails when it differs from the render
 or when one of the checks below finds that the data and the source tree disagree. Do not edit it by hand: change the data, then run
@@ -27,13 +25,13 @@ dynamic and catch-all segments, parallel-route slots and `node_modules` folders 
   (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a
   `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\u`); or `module.exports`, `exports`
   followed by `.` or `[`, or `require(`, with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others.
-  The rows and exclusions that clear a write route file are not stated here: they are the cases in "Clearing cases" below.
   Two `POST` routes (`advice` and `recheck`) are read in effect but are listed, because method alone cannot tell.
 - Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words
   use server, with one space between them and a quote character directly on each side: a double quote, a single quote
   or a backtick, and the two need not match. A comment or a string counts, not only a directive.
-  The rows and exclusions that clear a server action file, or a file that is both, are the cases in "Clearing cases" below.
   No row in the table has method `server action` today.
+
+The Clearing cases table says which files a row or an exclusion clears.
 
 ## The "assistant can propose" column
 
@@ -73,9 +71,7 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 
 ## Outside the map
 
-Every write file is a row above or sits under exactly one of these 25 exclusions, never both.
-An exclusion that ends in `/` is a folder and covers every file under it; any other exclusion names one file and covers only that file.
-An exclusion that covers no write file fails the test, and so does a write file in neither place.
+The Clearing cases table says which files a row or an exclusion clears.
 
 - `src/app/api/bins/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
 - `src/app/api/brand-kit/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
@@ -105,7 +101,7 @@ An exclusion that covers no write file fails the test, and so does a write file 
 
 ## Clearing cases
 
-Which rows and exclusions clear a write file. `src/test/contracts/agent-action-map.clearing.test.ts` runs each case below
+`src/test/contracts/agent-action-map.clearing.test.ts` runs each case below
 through `coverageFailures` and `routeMethodFailures` (`src/test/contracts/agent-action-map.helpers.ts`; the second reads the
 shared route inventory, `scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) in a temporary tree
 and asserts the outcome shown. Every case also holds `src/app/api/pilot/zz-base/route.ts` (a `POST` export) with a
@@ -140,6 +136,18 @@ and asserts the outcome shown. Every case also holds `src/app/api/pilot/zz-base/
 | route.ts outside src/app/api, marker only: a folder exclusion | `src/app/pilot/zz/route.ts`: a `GET` export, an inline server action and `POST` in a comment | none | `src/app/pilot/zz/` (folder) | passes |
 | route.ts outside src/app/api, marker only: a file-exact exclusion with a blank reason | `src/app/pilot/zz/route.ts`: a `GET` export, an inline server action and `POST` in a comment | none | `src/app/pilot/zz/route.ts` (file, blank reason) | fails: `exclusion has no reason: src/app/pilot/zz/route.ts` |
 | route.ts outside src/app/api, no write word: a server action row alone | `src/app/pilot/zz/route.ts`: a `GET` export and an inline server action, no write word | `server action` `src/app/pilot/zz/route.ts` | none | passes |
+| route.jsx, marker only: a server action row alone | `src/app/zz-jsx/route.jsx`: a `GET` export, an inline server action and `POST` in a comment | `server action` `src/app/zz-jsx/route.jsx` | none | fails: `route inventory does not read the rowed file: src/app/zz-jsx/route.jsx` |
+| route.jsx, marker only: a file-exact exclusion | `src/app/zz-jsx/route.jsx`: a `GET` export, an inline server action and `POST` in a comment | none | `src/app/zz-jsx/route.jsx` (file) | passes |
+| route.jsx, marker only: a folder exclusion | `src/app/zz-jsx/route.jsx`: a `GET` export, an inline server action and `POST` in a comment | none | `src/app/zz-jsx/` (folder) | passes |
+| route.jsx, marker only: a file-exact exclusion with a blank reason | `src/app/zz-jsx/route.jsx`: a `GET` export, an inline server action and `POST` in a comment | none | `src/app/zz-jsx/route.jsx` (file, blank reason) | fails: `exclusion has no reason: src/app/zz-jsx/route.jsx` |
+| route.jsx, no write word: a server action row alone | `src/app/zz-jsx/route.jsx`: a `GET` export and an inline server action, no write word | `server action` `src/app/zz-jsx/route.jsx` | none | passes |
+| route.mjs, marker only: a server action row alone | `src/app/zz-mjs/route.mjs`: a `GET` export, an inline server action and `POST` in a comment | `server action` `src/app/zz-mjs/route.mjs` | none | fails: `route inventory does not read the rowed file: src/app/zz-mjs/route.mjs` |
+| route.mjs, marker only: a file-exact exclusion | `src/app/zz-mjs/route.mjs`: a `GET` export, an inline server action and `POST` in a comment | none | `src/app/zz-mjs/route.mjs` (file) | passes |
+| route.mjs, marker only: a folder exclusion | `src/app/zz-mjs/route.mjs`: a `GET` export, an inline server action and `POST` in a comment | none | `src/app/zz-mjs/` (folder) | passes |
+| route.mjs, marker only: a file-exact exclusion with a blank reason | `src/app/zz-mjs/route.mjs`: a `GET` export, an inline server action and `POST` in a comment | none | `src/app/zz-mjs/route.mjs` (file, blank reason) | fails: `exclusion has no reason: src/app/zz-mjs/route.mjs` |
+| route.mjs, no write word: a server action row alone | `src/app/zz-mjs/route.mjs`: a `GET` export and an inline server action, no write word | `server action` `src/app/zz-mjs/route.mjs` | none | passes |
+| route.ts under src/app/api, a server action and no HTTP method: a server action row | `src/app/api/pilot/zz/route.ts`: a server action directive | `server action` `src/app/api/pilot/zz/route.ts` | none | throws `APIINV006` |
+| route.ts outside src/app/api, marker only: a file-exact exclusion does not cover route.tsx beside it | `src/app/zz/route.ts`: a `GET` export, an inline server action and `POST` in a comment; `src/app/zz/route.tsx`: a `GET` export, an inline server action and `POST` in a comment | none | `src/app/zz/route.ts` (file) | fails: `unclassified write file: src/app/zz/route.tsx` |
 | route.tsx, POST export: a POST row | `src/app/zz/route.tsx`: a `POST` export | `POST` `src/app/zz/route.tsx` | none | fails: `route inventory does not read the rowed file: src/app/zz/route.tsx` |
 | route.tsx, POST export: a file-exact exclusion | `src/app/zz/route.tsx`: a `POST` export | none | `src/app/zz/route.tsx` (file) | passes |
 | route.ts outside src/app/api, POST export: a folder exclusion | `src/app/pilot/zz/route.ts`: a `POST` export | none | `src/app/pilot/zz/` (folder) | passes |
