@@ -1,5 +1,8 @@
 -- Actual transaction/executor proof. All fixtures roll back. No external Auth claim.
-begin;
+-- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions,pg_catalog;
 select no_plan();
@@ -160,4 +163,3 @@ select ok(not exists(select 1 from public.stock_postings group by movement_id,lo
 select ok(not exists(select 1 from public.stock_balances b where b.quantity<>(select sum(p.quantity_delta::numeric) from public.stock_postings p where p.lot_id=b.lot_id and p.account_id=b.account_id)),'all projections equal immutable postings');
 select lives_ok('set constraints all immediate','complete actual executors pass deferred integrity');
 select * from finish();
-rollback;

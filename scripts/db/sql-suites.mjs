@@ -3,7 +3,8 @@
 // Splits `supabase/tests/` into explicit categories so forward pgTAP runs never
 // trip over historical pre-0152 tests, down-assertion files, or multi-session
 // concurrency helper scripts, and fails closed if any file under `supabase/tests/`
-// is left unclassified.
+// is left unclassified. Every forward suite runs inside a transaction this runner
+// opens and rolls back; a suite file with its own transaction control is refused.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
@@ -12,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "../local/candidate-target.mjs";
 import { confirmCluster, stackReaders } from "../local/live-stack.mjs";
 import { clusterGuardSql } from "../local/live-verification.mjs";
-import { parseTap, sqlSuiteScript } from "../local/verify-phase.mjs";
+import { PGTAP_PRELUDE, inlineIncludes, parseTap } from "../local/verify-phase.mjs";
 import { acquireStackLock } from "./lock.mjs";
 import { forwardMigrations } from "./migrations.mjs";
 import { assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedQuery, requireNetworkId } from "./stack.mjs";
@@ -88,6 +89,133 @@ export const CONCURRENCY_HELPER_DIRS = [
 ];
 export const FIXTURE_DIR = "supabase/tests/fixtures";
 
+/**
+ * The first lines of every forward suite. The runner sends each suite inside its own
+ * BEGIN ... ROLLBACK; this probe makes any other way of sending the file safe too:
+ * with AUTOCOMMIT off psql opens a transaction itself and never commits it, and a
+ * session that is still outside a transaction block stops before the first write.
+ */
+export const FORWARD_SUITE_HEADER = [
+  "\\set AUTOCOMMIT off",
+  "set local terroir.forward_suite = 'on';",
+  "do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;",
+].join("\n");
+
+const CONTROL_KEYWORDS = new Set(["begin", "commit", "end", "rollback", "abort", "savepoint", "release"]);
+const DOLLAR_TAG = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/;
+const identChar = (c) => c !== undefined && /[A-Za-z0-9_$]/.test(c);
+
+function closingQuote(text, from, quote, backslashEscapes) {
+  for (let i = from + 1; i < text.length; i += 1) {
+    if (backslashEscapes && text[i] === "\\") { i += 1; continue; }
+    if (text[i] !== quote) continue;
+    if (text[i + 1] === quote) { i += 1; continue; }
+    return i + 1;
+  }
+  throw new Error(`unterminated ${quote === "'" ? "quoted string" : "quoted identifier"}`);
+}
+
+function closingComment(text, from) {
+  let depth = 0;
+  for (let i = from; i < text.length - 1; i += 1) {
+    if (text[i] === "/" && text[i + 1] === "*") { depth += 1; i += 1; }
+    else if (text[i] === "*" && text[i + 1] === "/") { depth -= 1; i += 1; if (depth === 0) return i + 1; }
+  }
+  throw new Error("unterminated block comment");
+}
+
+/**
+ * Splits psql input into top-level statements the way psql does: comments, quoted
+ * strings, quoted identifiers and dollar-quoted bodies (plpgsql `begin ... end`) are
+ * opaque, and an unquoted backslash starts a meta-command that runs to the end of the line.
+ * @returns {{ keyword: string, control: boolean, meta: boolean, text: string }[]}
+ */
+export function sqlStatements(text) {
+  const out = [];
+  let code = "", start = -1, i = 0;
+  const flush = (end) => {
+    const words = code.toLowerCase().match(/[a-z_][a-z0-9_]*/g) ?? [];
+    if (words.length) {
+      const [keyword, second] = words;
+      const control = CONTROL_KEYWORDS.has(keyword) || ((keyword === "start" || keyword === "prepare") && second === "transaction");
+      out.push({ keyword, control, meta: false, text: text.slice(start, end).trim() });
+    }
+    code = ""; start = -1;
+  };
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "-" && text[i + 1] === "-") { const eol = text.indexOf("\n", i); i = eol < 0 ? text.length : eol; continue; }
+    if (c === "/" && text[i + 1] === "*") { i = closingComment(text, i); code += " "; continue; }
+    if (c === ";") { flush(i + 1); i += 1; continue; }
+    if (c === "\\") {
+      flush(i);
+      const eol = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
+      out.push({ keyword: "\\", control: false, meta: true, text: text.slice(i, eol).trim() });
+      i = eol;
+      continue;
+    }
+    if (start < 0 && !/\s/.test(c)) start = i;
+    if (c === "'") {
+      const escaped = /[eE]/.test(text[i - 1] ?? "") && !identChar(text[i - 2]);
+      i = closingQuote(text, i, "'", escaped); code += " ";
+      continue;
+    }
+    if (c === '"') { i = closingQuote(text, i, '"', false); code += " "; continue; }
+    const tag = c === "$" && !identChar(text[i - 1]) ? DOLLAR_TAG.exec(text.slice(i, i + 80)) : null;
+    if (tag) {
+      const close = text.indexOf(tag[0], i + tag[0].length);
+      if (close < 0) throw new Error(`unterminated dollar-quoted body ${tag[0]}`);
+      i = close + tag[0].length; code += " ";
+      continue;
+    }
+    code += c; i += 1;
+  }
+  flush(text.length);
+  return out;
+}
+
+/**
+ * Refuses a forward suite (with its includes inlined) that does not start with the
+ * transaction probe, or that has transaction control or a psql meta-command of its own.
+ * Returns the inlined text.
+ */
+export function preflightForwardSuite(path, root = REPO_ROOT) {
+  const refuse = (why) => new Error(`REFUSING: ${path} ${why}. The runner owns the transaction of every forward suite (docs/runbooks/sql-suites.md).`);
+  const text = inlineIncludes(path, root);
+  const lines = text.split("\n");
+  let first = 0;
+  while (first < lines.length && /^\s*(--.*)?$/.test(lines[first])) first += 1;
+  const rest = lines.slice(first).join("\n");
+  if (!rest.startsWith(`${FORWARD_SUITE_HEADER}\n`)) throw refuse("does not start with the transaction probe (FORWARD_SUITE_HEADER)");
+  let statements;
+  try {
+    statements = sqlStatements(rest.slice(FORWARD_SUITE_HEADER.length));
+  } catch (error) {
+    throw refuse(`cannot be checked: ${error.message}`);
+  }
+  const bad = statements.find((s) => s.control || s.meta);
+  if (bad) throw refuse(`${bad.meta ? "has a psql meta-command" : "has its own transaction control"}: ${bad.text.slice(0, 80)}`);
+  return text;
+}
+
+/** One forward suite as the runner sends it: cluster check, pgTAP prelude, then the file inside BEGIN ... ROLLBACK. */
+export function forwardSuiteScript(path, systemIdentifier, root = REPO_ROOT) {
+  const text = preflightForwardSuite(path, root);
+  return `${clusterGuardSql(systemIdentifier)}\n${PGTAP_PRELUDE}BEGIN;\n${text}\nROLLBACK;\n`;
+}
+
+/** The `not ok` lines of a TAP stream with the diagnostics that follow each, and any bail out. */
+export function failedTapLines(text) {
+  const out = [];
+  let failing = false;
+  for (const line of text.split("\n").map((l) => l.replace(/\r$/, ""))) {
+    if (/^not ok \d+/.test(line) || /^Bail out!/i.test(line)) { out.push(line); failing = true; }
+    else if (failing && line.startsWith("#") && !/^# Looks like/.test(line)) out.push(line);
+    else failing = false;
+  }
+  return out;
+}
+
 const MODES = new Set(["forward", "rollback", "concurrency", "inventory"]);
 
 export function parseArgs(argv) {
@@ -144,6 +272,8 @@ function assertCleanInventory() {
 
 function runForward() {
   assertCleanInventory();
+  // Every suite is checked before the lock is taken and before any of them runs.
+  for (const path of FORWARD_SQL_SUITES) preflightForwardSuite(path);
   const release = acquireStackLock({ command: "db:test:forward", worktree: REPO_ROOT });
   try {
     candidateStatus();
@@ -155,14 +285,17 @@ function runForward() {
     assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned));
     let passed = 0, failed = 0, skipped = 0;
     for (const path of FORWARD_SQL_SUITES) {
-      let counts;
+      let counts, output = "";
       try {
-        counts = parseTap(read.sql(sqlSuiteScript(path, systemIdentifier)));
+        output = read.sql(forwardSuiteScript(path, systemIdentifier));
+        counts = parseTap(output);
       } catch (error) {
         console.error(`${path}: ${error.message}`);
+        output = typeof error.stdout === "string" ? error.stdout : "";
         counts = { passed: 0, failed: 1, skipped: 0 };
       }
       console.log(`${path}: passed ${counts.passed} skipped ${counts.skipped} failed ${counts.failed}`);
+      for (const line of failedTapLines(output)) console.log(`  ${line}`);
       passed += counts.passed; failed += counts.failed; skipped += counts.skipped;
     }
     console.log(`NOT RUN (known failing legacy merge gap): ${KNOWN_FAILING_LEGACY_SUITES.join(", ")}`);

@@ -1,6 +1,9 @@
 -- Run as postgres against exact manifest-bound fresh target; rollback-only fixtures.
 -- SQL role/JWT claims prove DB boundary, not external Auth transport.
-begin;
+-- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 select plan(40);
 \ir fixtures/0153_stock_ledger.sql
 set constraints all immediate;
@@ -109,4 +112,3 @@ select lives_ok($$insert into public.custody_locations(tenant_id,venue_id,parent
  select tenant_id,venue_id,id,'room','Valid room' from public.custody_locations where kind='venue' and tenant_id='f1534000-0000-4000-8000-000000000001'$$,'room inherits exact parent scope');
 select lives_ok('set constraints all immediate','deferred integrity passes complete transaction');
 select * from finish();
-rollback;

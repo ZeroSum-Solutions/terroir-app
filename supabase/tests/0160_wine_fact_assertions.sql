@@ -1,4 +1,7 @@
-begin;
+-- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions,pg_catalog;
 select no_plan();
@@ -33,4 +36,3 @@ select is((select count(*) from public.stock_movements),0::bigint,'assertions do
 select throws_ok($$update public.pilot_wine_fact_assertions set source_ref='tamper'$$,'23514','STOCK_HISTORY_IMMUTABLE','assertion history remains immutable for database owner');
 set constraints all immediate;
 select * from finish();
-rollback;
