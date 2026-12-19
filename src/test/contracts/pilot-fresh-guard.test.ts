@@ -8,13 +8,15 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { lockDirFor } from "../../../scripts/db/lock.mjs";
 import { OWNED_ENDPOINTS } from "../../../scripts/db/stack.mjs";
 import { journalDirFor } from "../../../scripts/local/live-journal.mjs";
 import { VERIFICATION_VARIABLE } from "../../../scripts/local/live-verification.mjs";
-import { cleanupPilotFreshRun, createPilotFreshFixture, freshId } from "../fixtures/pilot-fresh";
+import {
+  checkPendingPilotFreshRun, cleanupPilotFreshRun, createPilotFreshFixture, freshId,
+} from "../fixtures/pilot-fresh";
 import { reachesAuth } from "../fixtures/pilot-fresh-guarded";
 import { ownerScript } from "../fixtures/pilot-fresh-sql";
 import { fakeStack } from "./fake-stack.harness";
@@ -250,6 +252,57 @@ describe("the fixture's guarded operations", () => {
     rmSync(lockDirFor(home), { recursive: true, force: true });
     await expect(cleanupPilotFreshRun(record, stack.deps)).rejects.toThrow(/REFUSING/);
     expect(stack.deletes()).toEqual([]);
+  });
+});
+
+describe("caller-supplied dependencies under a live marker", () => {
+  // A live run gets the marker and the live flag in its own environment; the fake
+  // stack injects its guard, transport and owner session through deps instead.
+  const INJECTED = /^REFUSING: a live run \(the verification marker or a live variable is set\) takes no injected guard, fetch, runSql or runQuery; got: /;
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  const nothingSent = (stack: ReturnType<typeof fakeStack>) => {
+    expect(stack.log.sql).toEqual([]);
+    expect(stack.log.sent).toEqual([]);
+    expect(journal()).toEqual([]);
+  };
+
+  it("refuses the injected guard, transport and owner session when the marker is set", async () => {
+    const stack = fakeStack(home);
+    vi.stubEnv(VERIFICATION_VARIABLE, "a".repeat(64));
+    await expect(createPilotFreshFixture(stack.deps)).rejects.toThrow(INJECTED);
+    await expect(createPilotFreshFixture(stack.deps)).rejects.toThrow(/got: guard, fetch, runSql, runQuery\.$/);
+    nothingSent(stack);
+  });
+
+  it.each(["guard", "fetch", "runSql", "runQuery"] as const)("refuses %s alone when the marker is set", async (key) => {
+    const stack = fakeStack(home);
+    vi.stubEnv(VERIFICATION_VARIABLE, "a".repeat(64));
+    await expect(createPilotFreshFixture({ [key]: stack.deps[key] })).rejects.toThrow(new RegExp(`got: ${key}\\.$`));
+    nothingSent(stack);
+  });
+
+  it("refuses them when only the live flag is set, and in the teardown entry points too", async () => {
+    const stack = fakeStack(home);
+    const record = (await createPilotFreshFixture(stack.deps)).record();
+    const sent = stack.log.sent.length;
+    const statements = stack.log.sql.length;
+    vi.stubEnv("RUN_PILOT_FRESH_LIVE_TESTS", "1");
+    await expect(createPilotFreshFixture(stack.deps)).rejects.toThrow(INJECTED);
+    await expect(cleanupPilotFreshRun(record, stack.deps)).rejects.toThrow(INJECTED);
+    const pending = { runId: record.runId, systemIdentifier: record.systemIdentifier, ids: record.ids };
+    await expect(checkPendingPilotFreshRun(pending, stack.deps)).rejects.toThrow(INJECTED);
+    expect(stack.log.sent).toHaveLength(sent);
+    expect(stack.log.sql).toHaveLength(statements);
+    expect(stack.deletes()).toEqual([]);
+  });
+
+  it("keeps the hooks a live run may pass, and accepts injection without a marker", async () => {
+    const stack = fakeStack(home);
+    const planned: string[] = [];
+    const fixture = await createPilotFreshFixture({ ...stack.deps, onPlanned: (run) => { planned.push(run.runId); } });
+    expect(planned).toEqual([fixture.runId]);
+    expect(await fixture.cleanup()).toEqual({ kind: "removed" });
   });
 });
 

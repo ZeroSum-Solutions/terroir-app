@@ -35,6 +35,8 @@ import { randomBytes } from "node:crypto";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+import { VERIFICATION_VARIABLE, handedLiveVariables } from "../../../scripts/local/live-verification.mjs";
+
 import {
   assertHttpStillVerified,
   freshId,
@@ -48,7 +50,11 @@ import {
 } from "./pilot-fresh-env";
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "./pilot-fresh-sql";
 
-/** Injection points for the guard tests; live suites call with none. */
+/**
+ * Injection points for the guard tests. A live run (see assertNoLiveInjection) may
+ * pass only onPlanned and beforeProvisioning; the guard, the transport and the owner
+ * session are always this module's own there.
+ */
 export type PilotFreshDeps = {
   guard?: GuardOptions;
   /** The transport under the guard; the global fetch by default. */
@@ -130,7 +136,24 @@ export function reachesAuth(url: string): boolean {
 
 export type GuardedOps = ReturnType<typeof guardedOps>;
 
+const INJECTABLE = ["guard", "fetch", "runSql", "runQuery"] as const;
+
+/**
+ * Refuses a caller-supplied guard, transport or owner session when this process
+ * carries the verification marker or a live variable: a live run uses only the
+ * record, the global fetch and psql that this module reads itself. The fake-stack
+ * contracts inject all four and run with neither.
+ */
+export function assertNoLiveInjection(deps: PilotFreshDeps, env: Record<string, string | undefined> = process.env): void {
+  const live = Boolean(env[VERIFICATION_VARIABLE]) || handedLiveVariables(env);
+  const injected = INJECTABLE.filter((key) => deps[key] !== undefined);
+  if (live && injected.length > 0) {
+    throw new Error(`REFUSING: a live run (the verification marker or a live variable is set) takes no injected guard, fetch, runSql or runQuery; got: ${injected.join(", ")}.`);
+  }
+}
+
 export function guardedOps(deps: PilotFreshDeps) {
+  assertNoLiveInjection(deps);
   const runtime = loadFreshRuntimeEnv(deps.guard);
   const runSql = deps.runSql ?? runOwnerSql;
   const runQuery = deps.runQuery ?? runOwnerQuery;
