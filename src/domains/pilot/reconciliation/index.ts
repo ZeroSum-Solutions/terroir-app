@@ -4,7 +4,7 @@ import {
 } from "./contract";
 import { applyConsumption, applyMovements, type Cited } from "./balances";
 import { inWindow, prepareEvidence, type Evidence } from "./evidence";
-import { explain, suggest } from "./explain";
+import { countGroup, explain, suggest } from "./explain";
 import { inputSha256 } from "./hash";
 
 type Package = ReconciliationInput["packages"][number];
@@ -79,7 +79,7 @@ export function reconcile(raw: unknown): ReconciliationResult {
     }
   }
   for (const row of rows.values()) totals(row);
-  explain([...rows.values()]);
+  explain([...rows.values()], new Set(input.packages.filter(item => blocked.has(item.packageId)).map(countGroup)));
   const body = {
     scope: input.scope, openingAt: input.openingAt, cutoff: input.cutoff,
     rows: input.packages.map(item => rows.get(item.packageId)

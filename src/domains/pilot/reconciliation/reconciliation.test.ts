@@ -113,6 +113,42 @@ it("requires unique equal and opposite evidence for a possible count swap", () =
   expect(rows(reconcile(ambiguous)).every(row => !row.candidates.length)).toBe(true);
 });
 
+describe("a count swap next to an unavailable row of the same wine and session", () => {
+  // The third row counts 2,100 against one 150 ml sale: +750 once its revision is known.
+  function trio(revisions: string[], sessionId = id(6), wineId = id(5)) {
+    const input = pair();
+    const third = structuredClone(input.packages[1]);
+    Object.assign(third, { packageId: id(51), wineId });
+    third.count = { ...third.count, sessionId, eventIds: [id(52)], sealedPackageCount: 2, openMl: 600 };
+    input.packages.push(third);
+    input.observations = revisions.map((sourceRevision, n) => ({ ...sale, id: id(53 + n), packageId: id(51), sourceRevision }));
+    return input;
+  }
+  const swaps = (input: ReconciliationInput) => reconcile(input).rows
+    .flatMap(row => row.status === "available" ? row.candidates.map(item => item.kind) : []);
+
+  it("offers nothing when all three rows resolve to -750, +750 and +750", () => {
+    const result = rows(reconcile(trio(["a"])));
+    expect(result.map(row => row.varianceMl)).toEqual([-750, 750, 750]);
+    expect(result.flatMap(row => row.candidates)).toEqual([]);
+  });
+
+  it("offers no swap between the remaining rows while the third is unavailable", () => {
+    const result = reconcile(trio(["a", "b"]));
+    expect(result.rows.map(row => row.status)).toEqual(["available", "available", "unavailable"]);
+    expect(swaps(trio(["a", "b"]))).toEqual([]);
+    expect(result.rows.slice(0, 2).map(row => row.status === "available" && row.unexplainedMl)).toEqual([-750, 750]);
+  });
+
+  it("still offers the swap when the unavailable row counts in another session", () => {
+    expect(swaps(trio(["a", "b"], id(8)))).toEqual(["wrong_package_or_vintage", "wrong_package_or_vintage"]);
+  });
+
+  it("still offers the swap when the unavailable row is another wine in the same session", () => {
+    expect(swaps(trio(["a", "b"], id(6), id(50)))).toEqual(["wrong_package_or_vintage", "wrong_package_or_vintage"]);
+  });
+});
+
 function competing() {
   return shift(1500, {
     observations: [voided, sale, refund, duplicate], unmapped: [abstention],
@@ -196,6 +232,13 @@ it("coalesces immutable replays across pages", () => {
     .toEqual(reconcile(input));
 });
 
+it("accepts a link made at the instant its pour is undone, and refuses one a microsecond later", () => {
+  const input = shift(1500, { ...linked, events: [pour, undo], links: [{ ...link, linkedAt: cutoff }] });
+  expect(only(reconcile(input)).links).toEqual([{ ...link, linkedAt: cutoff, reversed: true }]);
+  input.links[0].linkedAt = after;
+  expect(() => reconcile(input)).toThrow(new ReconciliationError("invalid_link"));
+});
+
 it("enforces strict and bounded contracts on both sides", () => {
   const input = shift(1500);
   expect(reconciliationInputSchema.safeParse({ ...input, events: Array(10001).fill(pour) }).success).toBe(false);
@@ -219,6 +262,7 @@ const invalid: [ReconciliationError["code"], unknown][] = [
   ["invalid_link", shift(1500, { ...linked, events: [{ ...pour, quantityMl: 100 }] })],
   ["invalid_link", shift(1500, { ...linked, observations: [{ ...sale, financialStatus: "void" }] })],
   ["invalid_link", shift(1500, { ...linked, links: [link, { ...link, id: id(99) }] })],
+  ["invalid_link", shift(1500, { ...linked, events: [pour, undo], links: [{ ...link, linkedAt: after }] })],
   ["invalid_transfer", shift(1500, { movements: [{ ...transfer, occurredAt: after }] })],
   ["invalid_bottle", shift(1500, { events: [{ ...pour, quantityMl: 751 }] })],
   ["invalid_duplicate", shift(1500, { observations: [duplicate] })],
