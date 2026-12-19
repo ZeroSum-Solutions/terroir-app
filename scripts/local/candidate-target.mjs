@@ -16,9 +16,13 @@ export const CANDIDATE = Object.freeze({
   ports: [3140, 58320, 58321, 58322, 58323, 58324, 58327, 58328, 58329],
 });
 
-/** @param {string} raw */
+/**
+ * Only the canonical IPv4 address: "localhost" can resolve to ::1, where another
+ * process may listen on the same port number.
+ * @param {string} raw
+ */
 export function isCandidateApiUrl(raw) {
-  return raw === CANDIDATE.api || raw === "http://localhost:58321";
+  return raw === CANDIDATE.api;
 }
 
 /** @param {string} raw */
@@ -33,9 +37,7 @@ export function assertCandidateApiUrl(raw) {
 /** @param {string} raw */
 export function assertCandidateDbUrl(raw) {
   assertCandidateConfig();
-  const allowed = ["postgresql", "postgres"].flatMap((scheme) =>
-    ["127.0.0.1", "localhost"].map((host) => `${scheme}://postgres:postgres@${host}:58322/postgres`),
-  );
+  const allowed = [CANDIDATE.db, CANDIDATE.db.replace(/^postgresql:/, "postgres:")];
   if (!allowed.includes(raw) || Object.keys(process.env).some((key) => key.startsWith("PG"))) {
     throw new Error("REFUSING: direct SQL requires the exact candidate database on 58322 and no PG* environment overrides.");
   }

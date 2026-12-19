@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { acquireStackLock, lockDirFor } from "./lock.mjs";
 import { applyAll, applyArgs, forwardMigrations, historyInsert } from "./migrations.mjs";
 import { parseArgs, preState } from "./bootstrap.mjs";
-import { compareHistory, expectedHistory, isEmptyState, isMissingObject, parseState, redact } from "./stack.mjs";
+import { DATA_DIRECTORY, NETWORK, OWNED_ENDPOINTS, assertHistoryMatches, assertOwnedStack, compareHistory, expectedHistory, isEmptyState, isMissingObject, parseState, pinnedQuery, redact } from "./stack.mjs";
 import { auditSqlSuiteInventory, parseArgs as parseSuiteArgs } from "./sql-suites.mjs";
 import { generatorArgs, parseArgs as parseTypesArgs, writeAtomically, finishTypes, PGMETA_IMAGE_ID } from "./types.mjs";
 
@@ -408,4 +408,85 @@ test("sql-suites classifies every file under supabase/tests and rejects unknown 
   assert.deepEqual(audit.missing, []);
   assert.deepEqual(audit.unclassified, []);
   assert.ok(audit.totalFiles >= 50);
+});
+
+const DATA_MOUNT = [{ Type: "volume", Name: "supabase_db_terroir-rebuild-local", Source: "/var/lib/docker/volumes/x/_data", Destination: DATA_DIRECTORY }];
+
+/** A container as docker inspect shows it, owning `endpoint` with the given bindings. */
+function ownedContainer(endpoint, bindings, extra = {}, mounts = DATA_MOUNT) {
+  return {
+    Id: `id-${endpoint.name}`,
+    Mounts: endpoint.volume ? mounts : [],
+    Config: { Labels: { "com.supabase.cli.project": "terroir-rebuild-local" } },
+    State: { Running: true, Paused: false, StartedAt: "2026-12-19T00:00:00Z" },
+    NetworkSettings: { Networks: { [NETWORK]: { NetworkID: "net-1" } }, Ports: { [endpoint.port]: bindings, ...extra } },
+  };
+}
+
+function inspectWith(bindingsFor) {
+  return (name) => {
+    const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name);
+    return ownedContainer(endpoint, bindingsFor(endpoint));
+  };
+}
+
+test("owned stack: exactly one 127.0.0.1 binding per endpoint is accepted and returns each container identity", () => {
+  const identity = assertOwnedStack("net-1", inspectWith(({ hostPort }) => [{ HostIp: "127.0.0.1", HostPort: hostPort }]));
+  assert.deepEqual(Object.keys(identity).sort(), OWNED_ENDPOINTS.map(({ name }) => name).sort());
+  for (const { name, volume } of OWNED_ENDPOINTS) {
+    assert.deepEqual(identity[name], { id: `id-${name}`, startedAt: "2026-12-19T00:00:00Z", ...(volume ? { volume } : {}) });
+  }
+  assert.equal(identity[OWNED_ENDPOINTS[0].name].volume, "supabase_db_terroir-rebuild-local");
+});
+
+test("owned stack: the database's data directory must be the project's own named volume", () => {
+  const withMounts = (mounts) => (name) => {
+    const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name);
+    return ownedContainer(endpoint, [{ HostIp: "127.0.0.1", HostPort: endpoint.hostPort }], {}, mounts);
+  };
+  const cases = [
+    [],
+    [{ Type: "bind", Source: "/srv/other-cluster", Destination: DATA_DIRECTORY }],
+    [{ Type: "volume", Name: "supabase_db_another-project", Destination: DATA_DIRECTORY }],
+    [{ ...DATA_MOUNT[0] }, { Type: "volume", Name: "supabase_db_terroir-rebuild-local", Destination: DATA_DIRECTORY }],
+    [{ ...DATA_MOUNT[0], Destination: "/var/lib/postgresql" }],
+  ];
+  for (const mounts of cases) {
+    assert.throws(() => assertOwnedStack("net-1", withMounts(mounts)), /REFUSING: .* does not keep \/var\/lib\/postgresql\/data on the project's volume/);
+  }
+});
+
+test("history: read only through the reader pinned to the inspected container id, never by name", () => {
+  const migrations = [];
+  assert.throws(() => assertHistoryMatches(migrations), /REFUSING: the history check needs the reader pinned/);
+  const calls = [];
+  const exec = (args, input, container) => { calls.push({ args, container }); return "[]"; };
+  const id = "a".repeat(64);
+  assertHistoryMatches(migrations, pinnedQuery({ containers: { [OWNED_ENDPOINTS[0].name]: { id } } }, exec), () => {});
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].container, id);
+  assert.match(calls[0].args.join(" "), /supabase_migrations\.schema_migrations/);
+  assert.throws(() => pinnedQuery({ containers: { [OWNED_ENDPOINTS[0].name]: { id: "supabase_db_terroir-rebuild-local" } } }, exec), /REFUSING/);
+});
+
+test("owned stack: an IPv6-only binding is refused", () => {
+  assert.throws(() => assertOwnedStack("net-1", inspectWith(({ hostPort }) => [{ HostIp: "::1", HostPort: hostPort }])),
+    /REFUSING: .* with the one binding 127\.0\.0\.1:5832[12]/);
+});
+
+test("owned stack: dual-stack, wildcard, wrong-port and extra bindings are refused", () => {
+  const cases = [
+    ({ hostPort }) => [{ HostIp: "127.0.0.1", HostPort: hostPort }, { HostIp: "::1", HostPort: hostPort }],
+    ({ hostPort }) => [{ HostIp: "0.0.0.0", HostPort: hostPort }],
+    ({ hostPort }) => [{ HostIp: "", HostPort: hostPort }],
+    () => [{ HostIp: "127.0.0.1", HostPort: "54321" }],
+    () => [],
+  ];
+  for (const bindings of cases) assert.throws(() => assertOwnedStack("net-1", inspectWith(bindings)), /REFUSING/);
+  const extra = (name) => {
+    const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name);
+    return ownedContainer(endpoint, [{ HostIp: "127.0.0.1", HostPort: endpoint.hostPort }], { "9999/tcp": [{ HostIp: "127.0.0.1", HostPort: "9999" }] });
+  };
+  assert.throws(() => assertOwnedStack("net-1", extra), /REFUSING/);
+  assert.throws(() => assertOwnedStack("net-2", inspectWith(({ hostPort }) => [{ HostIp: "127.0.0.1", HostPort: hostPort }])), /REFUSING/);
 });

@@ -5,7 +5,7 @@ import { createReadToolRegistry, type ToolPorts } from "../tools";
 import {
   bottle, bottleRecord, catalogEntry, costRow, fakePorts, identity, lot, receiptLine, type FakeData,
 } from "../tools/fixtures.test-helper";
-import type { TurnContext, TurnResult } from "./ports";
+import type { ModelStep, TurnContext, TurnModel, TurnResult } from "./ports";
 import { TURN_EVIDENCE_LIMIT } from "./evidence";
 import { MAX_SIZE } from "./json-value";
 import { runTurn } from "./run-turn";
@@ -63,7 +63,7 @@ const toolReplies = (seen: { role: string; text: string }[][]) =>
   seen.at(-1)!.filter((message) => message.role === "tool").map((message) => JSON.parse(message.text) as Record<string, unknown>);
 
 describe("runTurn over the real read tools", () => {
-  it("runs all four tools in one turn and answers grounded in their evidence", async () => {
+  it("runs the stock, bottle, receiving and screen tools in one turn and answers grounded in their evidence", async () => {
     const { result, model } = run([
       call("c1", "stock_on_hand"), call("c2", "bottle_history", { bottleId: bottleRecord().bottleId }),
       call("c3", "receiving_recent"), call("c4", "screen_describe_entity"), say,
@@ -139,8 +139,9 @@ describe("runTurn over the real read tools", () => {
       expect(reply.truncated).toBe(true);
       expect((reply.data as { groups: unknown[] }).groups).toHaveLength(TOOL_ROW_CEILING);
     }
-    // Worst-case labels make each reply about 440 KB: inside the snapshot cap, far past a model context. Sizing a
-    // transcript budget is left to the change that connects a real model (see the PR's deferrals).
+    // Worst-case labels make each reply about 440,000 UTF-16 code units of JSON (string length, not bytes): inside
+    // the 2,000,000-code-unit snapshot cap (MAX_SIZE), far past a model context. Sizing a transcript budget is left
+    // to the change that connects a real model (see the PR's deferrals).
     for (const message of model.seen.at(-1)!.filter((entry) => entry.role === "tool")) {
       expect(message.text.length).toBeGreaterThan(400_000);
       expect(message.text.length).toBeLessThan(MAX_SIZE);
@@ -154,7 +155,7 @@ describe("runTurn over the real read tools", () => {
   it("receives six bottles: reads, proposes once, and a replay of the same turn returns the same proposal", async () => {
     const store = memoryProposals();
     const script = [
-      call("c1", "stock_on_hand", { packageId: WINE.packageId }),
+      call("c1", "catalog_search", { query: "synthetic reserve" }),
       { kind: "propose", intent: { kind: "receive.commit", approvalId: catalogEntry(1).approvalId, packageId: WINE.packageId, packageCount: "6", sourceRef: "DEL-6" } },
     ];
     const first = await run(script, context(), world, store).result;
@@ -165,5 +166,39 @@ describe("runTurn over the real read tools", () => {
     expect(again.proposal.id).toBe(first.proposal.id);
     expect(store.rows.size).toBe(1);
     expect(store.stock.bottles).toBe(0);
+  });
+
+  it("receives a wine never stocked here: the model proposes with the ids it read from the lookup", async () => {
+    const store = memoryProposals();
+    const approved = catalogEntry(1, { ...at, ...WINE });
+    // Nothing but the approval exists: no stock, no bottle, no earlier receipt to borrow ids from.
+    const tools = createReadToolRegistry(fakePorts({ catalog: [approved] }).ports);
+    const replies: { match: string; wines: { approvalId: string; packageId: string }[] }[] = [];
+    const model: TurnModel = {
+      async next({ messages }) {
+        const reply = messages.filter((message) => message.role === "tool").at(-1);
+        if (!reply) return call("c1", "catalog_search", { query: "synthetic resreve" }) as ModelStep;
+        const { data } = JSON.parse(reply.text) as { data: (typeof replies)[number] };
+        replies.push(data);
+        const [wine] = data.wines;
+        return { kind: "propose", intent: { kind: "receive.commit", approvalId: wine.approvalId, packageId: wine.packageId, packageCount: "6", sourceRef: "DEL-6" } } as ModelStep;
+      },
+    };
+    const done = await runTurn({ context: context(), message: "Receive six Synthetic Resreve, delivery DEL-6", history: [], model, tools, writer: store.writer });
+    expect(done.kind).toBe("proposal");
+    expect(replies).toEqual([expect.objectContaining({ match: "close", matched: 1, approvedPackages: 1 })]);
+    expect(replies[0].wines).toEqual([expect.objectContaining({ approvalId: approved.approvalId, packageId: approved.packageId })]);
+    expect(store.rows.size).toBe(1);
+    expect(JSON.stringify([...store.rows.values()])).toContain(approved.approvalId);
+    expect(store.stock.bottles).toBe(0);
+  });
+
+  it("answers which wines can be received here, grounded in the catalog read even when none is approved", async () => {
+    const listed = answer(await run([call("c1", "catalog_search"), say]).result);
+    expect(listed).toMatchObject({ grounded: true, refusals: [] });
+    expect(listed.evidence.map((group) => group.tool)).toEqual(["catalog_search"]);
+    const empty = answer(await run([call("c1", "catalog_search", { query: "sancerre" }), say], context(), { ...world, catalog: [] }).result);
+    expect(empty).toMatchObject({ grounded: true });
+    expect(empty.evidence.flatMap((group) => group.refs).map((ref) => ref.kind)).toEqual(["catalog_read"]);
   });
 });

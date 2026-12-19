@@ -29,7 +29,7 @@ jobs:
       - name: Frozen install without lifecycle scripts
         run: bash scripts/local/candidate-env.sh pnpm install --frozen-lockfile --ignore-scripts
       - name: Release guard tests
-        run: bash scripts/local/candidate-env.sh node --test scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.test.mjs scripts/local/verify-phase.test.mjs scripts/local/dev-local.test.mjs scripts/db/db.test.mjs scripts/ci-commit-check.test.mjs
+        run: bash scripts/local/candidate-env.sh node --test scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.test.mjs scripts/local/verify-phase.test.mjs scripts/local/dev-local.test.mjs scripts/db/db.test.mjs scripts/db/migrate.test.mjs scripts/ci-commit-check.test.mjs
       - name: Fixture journal durability tests
         run: bash scripts/local/candidate-env.sh python3 scripts/local/next-ten/fixture_cases.test.py
       - name: Exact committed source preflight
@@ -39,13 +39,13 @@ jobs:
       - name: Typecheck
         run: bash scripts/local/candidate-env.sh pnpm exec tsc --noEmit
       - name: Affected pilot application and domain source tests
-        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run vitest --event=${{ github.event_name }} src/app/pilot src/app/login src/app/api/pilot src/domains/personas src/domains/pilot src/domains/custody src/domains/agents src/adapters/pilot src/adapters/agents src/lib/pilot src/lib/auth src/components/terroir-ui src/test/next-ten --maxWorkers=2
+        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run vitest --event=${{ github.event_name }} src/app/pilot src/app/login src/app/api/pilot src/domains/personas src/domains/pilot src/domains/custody src/domains/agents src/adapters/pilot src/adapters/agents src/lib/pilot src/lib/auth src/components/terroir-ui src/test/next-ten src/lib/api-route-inventory --maxWorkers=2
       - name: Required workflow contract suites exist
         run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs require src/test/contracts/rebuild-source-workflow.test.ts src/test/contracts/live-db-skip-banner.test.ts src/test/contracts/database-backup-workflow.test.ts src/test/contracts/preview-health-workflow.test.ts src/test/contracts/playwright-safety.test.ts
       - name: Workflow safety and archived contracts
         run: bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts --maxWorkers=2
       - name: Changed pilot and release surface lint
-        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run lint --event=${{ github.event_name }} src/app/login src/app/api/pilot src/adapters/pilot src/adapters/agents src/lib/pilot src/lib/auth src/components/terroir-ui src/test/next-ten src/test/contracts src/app/pilot src/domains/personas src/domains/pilot src/domains/custody src/domains/agents scripts/release/rebuild-preflight.mjs scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.mjs scripts/ci/select-tests.test.mjs vitest.global-setup.ts scripts/db scripts/local/verify-phase.mjs scripts/local/verify-phase.test.mjs scripts/local/dev-local.mjs scripts/local/dev-local.test.mjs scripts/ci-commit-check.test.mjs e2e/pilot-scope.test.ts e2e/pilot-receiving.test.ts e2e/pilot-proposal-receiving.test.ts e2e/sign-in.ts
+        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run lint --event=${{ github.event_name }} src/app/login src/app/api/pilot src/adapters/pilot src/adapters/agents src/lib/pilot src/lib/auth src/lib/api-route-inventory src/components/terroir-ui src/test/next-ten src/test/contracts src/app/pilot src/domains/personas src/domains/pilot src/domains/custody src/domains/agents scripts/release/rebuild-preflight.mjs scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.mjs scripts/ci/select-tests.test.mjs vitest.global-setup.ts scripts/db scripts/local/verify-phase.mjs scripts/local/verify-phase.test.mjs scripts/local/dev-local.mjs scripts/local/dev-local.test.mjs scripts/ci-commit-check.test.mjs e2e/pilot-scope.test.ts e2e/pilot-receiving.test.ts e2e/pilot-proposal-receiving.test.ts e2e/sign-in.ts
       - name: Design, size and source contract gates
         run: |
           bash scripts/local/candidate-env.sh pnpm check:design

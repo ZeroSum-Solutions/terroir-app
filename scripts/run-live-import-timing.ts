@@ -20,9 +20,10 @@
  *
  * Requires a live local Supabase stack (NEXT_PUBLIC_SUPABASE_URL,
  * NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, SUPABASE_SERVICE_ROLE_KEY in env —
- * same convention as src/domains/import/tenant-isolation.test.ts). Never
- * targets production: refuses to run against any URL that doesn't look
- * like a local stack (127.0.0.1/localhost).
+ * same convention as src/domains/import/tenant-isolation.test.ts). Refuses
+ * anything but the verified candidate API inside a verified run
+ * (src/test/live-db-target.ts); no runner issues that run for this script
+ * yet, so it is withheld from the stack.
  *
  * Test-setup note (see p3-live.test.ts's own header for the same caveat):
  * a local dev stack's lwin_catalog is typically unseeded, so every row is
@@ -37,6 +38,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+import { assertLiveDbTargetIsLocal } from "../src/test/live-db-target";
+
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -45,8 +48,13 @@ if (!supabaseUrl || !publishableKey || !serviceRoleKey) {
   console.error("Missing NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY / SUPABASE_SERVICE_ROLE_KEY.");
   process.exit(1);
 }
-if (!/127\.0\.0\.1|localhost/.test(supabaseUrl)) {
-  console.error(`Refusing to run: ${supabaseUrl} does not look like a local stack.`);
+// The same exact check as every privileged live suite: the verified candidate API, inside
+// a verified run (stack lock, marker, cluster and containers). A loopback-looking host
+// name is not enough. No runner hands this script a marker, so it is withheld until one does.
+try {
+  assertLiveDbTargetIsLocal(supabaseUrl);
+} catch (error) {
+  console.error(`Refusing to run: ${(error as Error).message}`);
   process.exit(1);
 }
 

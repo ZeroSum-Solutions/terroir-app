@@ -7,18 +7,20 @@
 // grant. Entity visibility and tenant isolation live in
 // agent-context-entities-live.test.ts.
 //
-// ENVIRONMENT: runs only with RUN_PILOT_FRESH_LIVE_TESTS=1 AND the verified
-// local fixture environment (FRESH_CANDIDATE_*, see ./live.test-helper.ts and
-// src/test/fixtures/pilot-fresh.ts). scripts/local/candidate-env.sh strips
-// those variables, so pass them explicitly. Without them the suite is skipped.
+// ENVIRONMENT: runs only through `pnpm verify:phase <this file>`, which holds the
+// stack lock, verifies the local stack and hands over RUN_PILOT_FRESH_LIVE_TESTS=1,
+// FRESH_CANDIDATE_* and its verification marker (see ./live.test-helper.ts). Live
+// variables handed over any other way fail the file at load; with none the suite
+// is skipped, and a skip is not a pass.
 //
 // ADMINISTRATIVE ACCESS: the shared fixture's administrative client only
 // provisions and cleans up the synthetic Auth users; owner SQL only arranges
 // and undoes synthetic rows. Every context is resolved with an ordinary
 // signed-in client: no administrative client is ever in the context path.
-// Every mutation is undone in a `finally` or removed by the fixture cleanup.
-import { randomUUID } from "node:crypto";
-
+// Every deliberate change (the account move, the disabled actor, the archived
+// business, the extra business grant) is journaled before it is made and undone
+// by the journal's own conditional undo, in a `finally` or an `onTestFinished`
+// restore; everything else goes with the fixture cleanup.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { privateCacheKey } from "@/domains/agents/context";
@@ -26,8 +28,8 @@ import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures
 import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
 import {
-  actorIdOf, contextOf, insertBusinessGrant, ownerSql, resolveAs, revokeGrant, runLive, signIn, statusOf,
-  venueGrantIdOf,
+  actorIdOf, archiveBusiness, contextOf, disableActor, insertBusinessGrant, moveAccount, ownerQuery, resolveAs,
+  revokeGrant, runLive, signIn, statusOf, venueGrantIdOf,
 } from "./live.test-helper";
 
 let fixture: PilotFreshFixture;
@@ -70,12 +72,8 @@ describe.skipIf(!runLive).sequential("agent context against the live schema, RLS
     const noGrantActor = actorIdOf(fixture, "noGrant");
     const before = contextOf(await resolveAs(await signIn(fixture, "a2"), business, venue));
 
-    // Move a2's ledger actor to the noGrant Auth user (auth_user_id is UNIQUE,
-    // so the noGrant actor lets go of it first).
-    ownerSql(`
-      update public.actors set auth_user_id = null where id = ${sqlLiteral(noGrantActor)};
-      update public.actors set auth_user_id = ${sqlLiteral(fixture.actors.noGrant.id)} where id = ${sqlLiteral(a2Actor)};
-    `);
+    // Move a2's ledger actor to the noGrant Auth user: one journaled swap.
+    const restore = moveAccount(fixture, { account: "noGrant", toActorOf: "a2" });
     try {
       const after = contextOf(await resolveAs(await signIn(fixture, "noGrant"), business, venue));
       expect(after.actor.memberId).toBe(before.actor.memberId);
@@ -85,35 +83,36 @@ describe.skipIf(!runLive).sequential("agent context against the live schema, RLS
       // The old account no longer maps to any actor.
       expect(statusOf(await resolveAs(await signIn(fixture, "a2"), business, venue))).toBe(403);
     } finally {
-      ownerSql(`
-        update public.actors set auth_user_id = ${sqlLiteral(fixture.actors.a2.id)} where id = ${sqlLiteral(a2Actor)};
-        update public.actors set auth_user_id = ${sqlLiteral(fixture.actors.noGrant.id)} where id = ${sqlLiteral(noGrantActor)};
-      `);
+      restore();
     }
+    expect(actorIdOf(fixture, "a2")).toBe(a2Actor);
+    expect(actorIdOf(fixture, "noGrant")).toBe(noGrantActor);
   }, 30_000);
 
   test("a disabled actor is denied", async () => {
     const actor = actorIdOf(fixture, "a2");
     const client = await signIn(fixture, "a2");
     expect(statusOf(await resolveAs(client, fixture.ids.businesses.a, fixture.ids.venues.a2))).toBe("resolved");
-    ownerSql(`update public.actors set disabled_at = now() where id = ${sqlLiteral(actor)};`);
+    const restore = disableActor(fixture, "a2");
     try {
       expect(statusOf(await resolveAs(client, fixture.ids.businesses.a, fixture.ids.venues.a2))).toBe(403);
     } finally {
-      ownerSql(`update public.actors set disabled_at = null where id = ${sqlLiteral(actor)};`);
+      restore();
     }
+    expect(ownerQuery(`select disabled_at is null from public.actors where id = ${sqlLiteral(actor)}`)).toEqual(["t"]);
   }, 30_000);
 
   test("an archived business is denied", async () => {
     const { b } = fixture.ids.businesses;
     const client = await signIn(fixture, "b1");
     expect(statusOf(await resolveAs(client, b, fixture.ids.venues.b1))).toBe("resolved");
-    ownerSql(`update public.tenants set archived_at = now() where id = ${sqlLiteral(b)};`);
+    const restore = archiveBusiness(fixture, b);
     try {
       expect(statusOf(await resolveAs(client, b, fixture.ids.venues.b1))).toBe(403);
     } finally {
-      ownerSql(`update public.tenants set archived_at = null where id = ${sqlLiteral(b)};`);
+      restore();
     }
+    expect(ownerQuery(`select archived_at is null from public.tenants where id = ${sqlLiteral(b)}`)).toEqual(["t"]);
   }, 30_000);
 
   test("overlapping grants: the venue grant speaks at its venue, and the business grant takes over once it is revoked", async () => {
@@ -121,7 +120,7 @@ describe.skipIf(!runLive).sequential("agent context against the live schema, RLS
     // wider business-wide grant too; nothing else in this suite uses it.
     const business = fixture.ids.businesses.a;
     insertBusinessGrant(fixture, {
-      id: randomUUID(), actor: "agent", businessId: business, role: "owner", viewCost: true, canCount: true, grantedBy: "a1Cost",
+      actor: "agent", businessId: business, role: "owner", viewCost: true, canCount: true, grantedBy: "a1Cost",
     });
     const client = await signIn(fixture, "agent");
 

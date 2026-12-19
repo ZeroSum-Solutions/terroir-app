@@ -42,13 +42,70 @@ function makeRepo(/** @type {Record<string, string>} */ onMain, /** @type {Recor
 const cli = (/** @type {string[]} */ args, /** @type {string} */ cwd, entry = script) =>
   spawnSync("node", [entry, ...args], { cwd, encoding: "utf8" });
 
-test("docs-only change skips vitest and lint, and there is no build gate to skip", () => {
-  const plan = pr(["docs/runbooks/local-stack.md", "README.md", "docs/plans/INDEX.md"]);
-  assert.equal(plan.vitest, "skip");
-  assert.equal(plan.lint, "skip");
-  assert.equal(plan.reason, "docs-only change");
-  assert.deepEqual(commandsFor("vitest", plan, pilotArgs), []);
-  assert.deepEqual(commandsFor("lint", plan, lintScope), []);
+const fullCommand = ["pnpm", "exec", "vitest", "run", ...pilotArgs];
+
+test("a prose file added, modified, deleted or renamed out of docs/ selects the full vitest list", () => {
+  for (const file of ["docs/runbooks/local-stack.md", "docs/api-route-inventory.json", "docs/new/file.txt"]) {
+    assert.equal(classifyFile(file), "docs", file);
+    const plan = pr([file]);
+    assert.equal(plan.vitest, "full", file);
+    assert.equal(plan.lint, "skip", file);
+    assert.deepEqual(commandsFor("vitest", plan, pilotArgs), [fullCommand], file);
+    assert.deepEqual(commandsFor("lint", plan, lintScope), [], file);
+  }
+  // Deleted: the path stays in the changed list as well as the deleted list.
+  assert.equal(pr(["docs/old.md"], ["docs/old.md"]).vitest, "full");
+});
+
+test("real git: an added, modified, deleted and renamed-out prose file each reach the selector and select the full list", () => {
+  const onMain = { "docs/keep.md": "a\n", "docs/gone.md": "b\n", "docs/moved.md": "c\n", "src/a/m.ts": "export {};\n" };
+  const cases = {
+    added: [{ "docs/added.md": "x\n" }, []],
+    modified: [{ "docs/keep.md": "changed\n" }, []],
+    deleted: [{}, ["docs/gone.md"]],
+    renamed: [{ "src/a/moved.md": "c\n" }, ["docs/moved.md"]],
+  };
+  for (const [name, [onBranch, remove]] of Object.entries(cases)) {
+    const dir = makeRepo(onMain, onBranch, remove);
+    try {
+      const diff = readDiff(dir, "pull_request");
+      const plan = selectChecks(diff, lintScope);
+      assert.equal(plan.vitest, "full", `${name}: ${diff.changed}`);
+      assert.deepEqual(commandsFor("vitest", plan, pilotArgs), [fullCommand], name);
+      assert.deepEqual(commandsFor("lint", plan, lintScope), [], name);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test("a root Markdown file alone selects the full vitest list and skips lint", () => {
+  for (const file of ["README.md", "CONTRIBUTING.md"]) {
+    assert.equal(classifyFile(file), "docs", file);
+    const plan = pr([file]);
+    assert.equal(plan.vitest, "full", file);
+    assert.deepEqual(commandsFor("vitest", plan, pilotArgs), [fullCommand], file);
+    assert.deepEqual(commandsFor("lint", plan, lintScope), [], file);
+  }
+});
+
+test("prose next to a source module selects the full vitest list and still lints the source file", () => {
+  const plan = pr(["docs/api-route-inventory.json", "src/components/terroir-ui/stepper.tsx"]);
+  assert.equal(plan.vitest, "full");
+  assert.deepEqual(plan.lintFiles, ["src/components/terroir-ui/stepper.tsx"]);
+  assert.deepEqual(commandsFor("vitest", plan, pilotArgs, repoRoot), [fullCommand]);
+  assert.deepEqual(commandsFor("lint", plan, [...lintScope, "--max-warnings=0"]),
+    [["pnpm", "exec", "eslint", "--max-warnings=0", "--", "src/components/terroir-ui/stepper.tsx"]]);
+  // A prose file next to an unlinted source file lints nothing.
+  assert.equal(pr(["README.md", "src/domains/cellar/value.ts"]).lint, "skip");
+});
+
+test("a source-only change keeps its related run and the api inventory is linted", () => {
+  const plan = pr(["src/components/terroir-ui/stepper.tsx"]);
+  assert.equal(plan.vitest, "related");
+  assert.equal(commandsFor("vitest", plan, pilotArgs, repoRoot)[0][4], `--changed=${base}`);
+  const inventory = pr(["src/lib/api-route-inventory/x.ts"], [], [...lintScope, "src/lib/api-route-inventory"]);
+  assert.equal(inventory.vitest, "related");
+  assert.deepEqual(inventory.lintFiles, ["src/lib/api-route-inventory/x.ts"]);
+  assert.equal(pr(["src/lib/api-route-inventory/x.ts"]).lint, "skip");
 });
 
 test("one pilot component runs its related tests and lints that file with the same flags after --", () => {
@@ -219,11 +276,23 @@ test("CLI dispatch: scoped PR, push, missing event and missing scope path", () =
     }
     const lint = cli(["run", "lint", "--event=pull_request", "--dry-run", "src/app", "--max-warnings=0"], dir);
     assert.match(lint.stdout, /eslint --max-warnings=0 -- src\/app\/layout\.tsx\n$/u);
+    assert.match(lint.stdout, /^select-tests: lint: run \(lint the changed modules in the lint scope\)$/mu);
     const missing = cli(["run", "lint", "--event=pull_request", "--dry-run", "src/app", "src/app/renamed.test.ts"], dir);
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /scope path does not exist: src\/app\/renamed\.test\.ts/u);
     assert.equal(cli(["run", "vitest", "--event=pull_request", "--dry-run", "src/gone"], dir).status, 1);
     assert.equal(cli(["nonsense"], dir).status, 2);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the lint log line names the lint reason, not the vitest reason", () => {
+  const dir = makeRepo({ "src/lib/api-route-inventory/a.test.ts": "export {};\n" }, { "docs/a.md": "changed\n" });
+  try {
+    const lint = cli(["run", "lint", "--event=pull_request", "--dry-run", "src/lib/api-route-inventory"], dir);
+    assert.equal(lint.status, 0, lint.stderr);
+    assert.equal(lint.stdout, "select-tests: lint: skip (no changed module in the lint scope)\n");
+    const vitest = cli(["run", "vitest", "--event=pull_request", "--dry-run", "src/lib/api-route-inventory"], dir);
+    assert.match(vitest.stdout, /^select-tests: vitest: run \(prose changed: run the full vitest list \(docs\/a\.md\)\)$/mu);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

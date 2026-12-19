@@ -188,58 +188,56 @@ export function retainedLedgerOutcome(error: unknown): PilotFreshRetained | null
 // last redefined by 0053_reason_codes.sql:66-90): one restaurant named after the
 // `restaurant_name` metadata, an owner membership and seven reason codes. Deleting
 // the Auth user cascades the membership (0001:44) but not the restaurant, so the
-// restaurants are captured through this run's memberships and deleted BEFORE the
-// users go; their reason codes and other children cascade (0053:11).
+// fixture reads each signup's restaurant id in the owner session right after the
+// signup, and cleanup deletes exactly those restaurants BEFORE the users go; their
+// memberships, reason codes and other children cascade (0053:11).
 
 /** The restaurant name handle_new_user() gives one fixture signup. */
 export function signupRestaurantName(runId: string, name: string): string {
   return `Pilot Fresh ${runId} ${name}`;
 }
 
-export type FixtureSignup = { userId: string; restaurantName: string };
+export type FixtureSignup = { userId: string; restaurantId: string; restaurantName: string };
 
 /**
  * Owner-role SQL that removes what this run's signups provisioned and nothing
- * else: a restaurant is taken only through an owner membership of one of THESE
- * users, only under the exact name that user's signup gave it, and only when no
- * other user belongs to it. A verify block then fails the transaction if a named
- * restaurant, its membership or one of its reason codes is left.
+ * else: exactly the restaurant ids captured at signup, each only under the name
+ * that signup gave it and only while no other user belongs to it. A verify block
+ * then fails the transaction if one of those restaurants or its reason codes is
+ * left, or if one of these users still owns a restaurant under its run name (a
+ * signup row the capture missed). An id that is already gone counts as removed.
  */
 export function buildSignupCleanupSql(signups: FixtureSignup[]): string {
   if (signups.length === 0) throw new Error("buildSignupCleanupSql needs at least one signup.");
   const userIdList = signups.map((signup) => `${sqlLiteral(signup.userId)}::uuid`).join(", ");
-  const pairs = signups
+  const restaurantIdList = signups.map((signup) => `${sqlLiteral(signup.restaurantId)}::uuid`).join(", ");
+  const restaurants = signups
+    .map((signup) => `(${sqlLiteral(signup.restaurantId)}::uuid, ${sqlLiteral(signup.restaurantName)})`)
+    .join(",\n    ");
+  const owners = signups
     .map((signup) => `(${sqlLiteral(signup.userId)}::uuid, ${sqlLiteral(signup.restaurantName)})`)
     .join(",\n    ");
   return `
-CREATE TEMP TABLE pilot_fresh_signup_restaurants ON COMMIT DROP AS
-SELECT m.restaurant_id
-FROM public.memberships m
-JOIN public.restaurants r ON r.id = m.restaurant_id
-WHERE m.role = 'owner'
-  AND (m.user_id, r.name) IN (
-    ${pairs}
+DELETE FROM public.restaurants r
+WHERE (r.id, r.name) IN (
+    ${restaurants}
   )
   AND NOT EXISTS (
     SELECT 1 FROM public.memberships other
-    WHERE other.restaurant_id = m.restaurant_id AND other.user_id NOT IN (${userIdList})
+    WHERE other.restaurant_id = r.id AND other.user_id NOT IN (${userIdList})
   );
-
-DELETE FROM public.restaurants WHERE id IN (SELECT restaurant_id FROM pilot_fresh_signup_restaurants);
 
 DO $signup_verify$
 DECLARE
   remaining bigint;
 BEGIN
   SELECT
-      (SELECT count(*) FROM public.memberships m JOIN public.restaurants r ON r.id = m.restaurant_id
+      (SELECT count(*) FROM public.restaurants WHERE id IN (${restaurantIdList}))
+    + (SELECT count(*) FROM public.reason_codes WHERE restaurant_id IN (${restaurantIdList}))
+    + (SELECT count(*) FROM public.memberships m JOIN public.restaurants r ON r.id = m.restaurant_id
         WHERE (m.user_id, r.name) IN (
-    ${pairs}
+    ${owners}
         ))
-    + (SELECT count(*) FROM public.restaurants
-        WHERE id IN (SELECT restaurant_id FROM pilot_fresh_signup_restaurants))
-    + (SELECT count(*) FROM public.reason_codes
-        WHERE restaurant_id IN (SELECT restaurant_id FROM pilot_fresh_signup_restaurants))
     INTO remaining;
   IF remaining <> 0 THEN
     RAISE EXCEPTION 'FRESH_SIGNUP_CLEANUP_INCOMPLETE: % signup row(s) of this run remain', remaining;
