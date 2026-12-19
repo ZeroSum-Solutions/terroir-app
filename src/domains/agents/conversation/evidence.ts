@@ -8,7 +8,7 @@ import type { EvidenceRef } from "./ports";
  * dropped any.
  */
 export const TOOL_EVIDENCE_CEILING = 10_000;
-export const TURN_EVIDENCE_LIMIT = 100;
+export const TURN_EVIDENCE_LIMIT = 200;
 
 export function evidenceCollector() {
   const kept: EvidenceRef[] = [];

@@ -99,6 +99,11 @@ describe("round 3, item 2: long evidence lists are trimmed, not faults", () => {
     expect(result.kind === "answer" && result.evidence).toHaveLength(TURN_EVIDENCE_LIMIT);
   });
 
+  it("keeps a whole 200-reference result untrimmed", async () => {
+    const tools = toolsRunning(() => ({ data: {}, evidence: refs(200), truncated: false }));
+    expect(await go([LOOKUP, SAY], tools)).toMatchObject({ kind: "answer", evidence: refs(200), evidenceTrimmed: false });
+  });
+
   it("does not mark a short list as trimmed", async () => {
     const tools = toolsRunning(() => ({ data: {}, evidence: refs(3), truncated: false }));
     expect(await go([LOOKUP, SAY], tools)).toMatchObject({ evidenceTrimmed: false, evidence: refs(3) });
@@ -116,6 +121,7 @@ describe("round 3, item 3: tool input and output must be plain JSON data", () =>
     ["a function inside data", { data: { count: () => 6 } }],
     ["undefined inside data", { data: { count: undefined } }],
     ["undefined in an array", { data: [1, undefined] }],
+    ["a hole in an array", { data: new Array(2) }],
     ["missing data", {}],
     ["a symbol", { data: Symbol("six") }],
     ["a symbol key", { data: { [Symbol("six")]: 6 } }],
