@@ -4,7 +4,10 @@
 -- The admission rows follow src/domains/agents/conversation/conversation-state.test.ts in the same order.
 -- One session cannot hold a second committed transaction, so two parallel begins are proved in
 -- src/adapters/agents/conversation-store-live.test.ts; this file proves the branch the second one lands on.
-begin;
+-- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 select plan(78);
 \ir fixtures/0154_physical_stock.sql
 set constraints all deferred;
@@ -181,4 +184,3 @@ select is(pg_temp.forget(1)->>'forgotten','false','forget: a second forget finds
 select is(pg_temp.admit(1,1,1,1)->>'outcome','admitted','forget: the same start key starts afresh');
 
 select * from finish();
-rollback;
