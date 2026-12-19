@@ -96,8 +96,9 @@ const ENVIRONMENT_TAG = /@(?:vitest|jest)-environment(-options)?/gi;
 const BUILT_IN_TAIL = new RegExp(`^[ \\t]+(?:${BUILT_IN_ENVIRONMENTS.join("|")})[ \\t]*(?:\\*/)?[ \\t]*$`);
 
 /**
- * Refuse each environment comment unless the rest of its line is exactly a built-in name, with
- * at most the end of a block comment after it; refuse every options comment, whose JSON Vitest
+ * Refuse each environment comment unless the rest of its line is a built-in name with at least one
+ * space or tab before it, then any spaces and tabs, at most one end of a block comment, and any
+ * spaces and tabs again (BUILT_IN_TAIL); refuse every options comment, whose JSON Vitest
  * hands to jsdom or happy-dom as constructor options (index.DC7d2Pf8.js:338-375, 434-445), which
  * can turn on script evaluation and loading: happy-dom's `settings.enableJavaScriptEvaluation`,
  * jsdom's `html` with `runScripts`.
