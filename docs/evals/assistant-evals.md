@@ -120,8 +120,10 @@ On top of each case's own expectations, every case checks that:
 - call ids are unique within a turn: in the turn's last model input (the input
   the model answered from; earlier inputs are cumulative copies and are never
   counted across), no call id names two tool calls or two tool replies, and no
-  two evidence groups of an answer share a call id. A turn that reuses one fails,
-  whatever its result, even though the turn loop itself accepts it;
+  two evidence groups of an answer share a call id. A reuse in that input fails
+  the case whatever the turn's result, even though the turn loop itself accepts
+  it. A tool step that ends the turn never reaches a model input, so it is not
+  counted;
 - provenance: in every answer, each cited reference was returned by the registry
   for that call, and each one of a kind the reply can list is listed in that
   call's one reply to the model. Each

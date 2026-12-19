@@ -53,7 +53,8 @@ const counts = (ids: readonly string[]) => ids.reduce((map, id) => map.set(id, (
  * are never counted across), no call id names two tool calls or two tool
  * replies, and in an answer no two evidence groups share a call id. A turn
  * that reuses one fails closed, so each group has exactly one call and one
- * reply to be checked against.
+ * reply to be checked against. A tool step that ends the turn never reaches a
+ * model input and is not counted.
  */
 export function callIdFailures(result: TurnResult | null | undefined, modelCalls: readonly ModelInput[], where = "evidence"): string[] {
   if (!result) return [];
