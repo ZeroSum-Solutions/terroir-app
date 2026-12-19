@@ -116,11 +116,67 @@ describe("undo after a confirmed count", () => {
     await click(buttonByText(main, /^Review count/)!);
     await click(buttonByText(dialog()!, /^Confirm$/)!);
 
-    expect(receipt()).toContain("in bin A1. Undo puts it back.");
-    expect(panel.textContent).toBe(before);
+    expect(receipt()).toContain(`Count saved in bin A1: ${start} → ${start + 1} sealed. Undo puts it back.`);
+    // The panel's region says nothing new: its old figures no longer hold, so it is emptied
+    // (which is not spoken) rather than left contradicting the screen.
+    expect(panel.textContent).toBe("");
 
     await click(buttonByText(document.body, /^Undo$/)!);
     expect(receipt()).toContain(`Undone. Bin A1 is back to ${start} sealed bottles.`);
-    expect(panel.textContent).toBe(before);
+    // Undo restores the old figures, and the panel's region still does not speak them a second time.
+    expect(panel.textContent).toBe("");
+  });
+});
+
+describe("a receipt for each confirmed change", () => {
+  const outside = (main: Element) => () =>
+    [...document.querySelectorAll("[aria-live], [role='status']")]
+      .filter((node) => !main.contains(node))
+      .map((node) => node.textContent ?? "")
+      .join(" ");
+
+  it("speaks a second like pour from the same bin, with the figures that changed", async () => {
+    const root = await mount(<TourStudio currentYear={2026} />);
+    await click(root.querySelector('button[aria-label^="Switch role"]')!);
+    await click(buttonByText(dialog()!, /^Staff/)!);
+    const main = root.querySelector("main")!;
+    const receipt = outside(main);
+    const pour = () => buttonByText(main, /^Pour 75 ml/)!;
+
+    await click(buttonByText(main, /^75 ml$/) ?? pour());
+    await click(pour());
+    await click(buttonByText(dialog()!, /^Confirm$/)!);
+    const first = receipt();
+    expect(first).toContain("75 ml poured in bin");
+
+    await click(pour());
+    await click(buttonByText(dialog()!, /^Confirm$/)!);
+    const second = receipt();
+    expect(second).toContain("75 ml poured in bin");
+    expect(second).not.toBe(first);
+  });
+
+  it("speaks a recount of the same bin to a new figure", async () => {
+    const root = await mount(<TourStudio currentYear={2026} />);
+    await click(root.querySelector('button[aria-label^="Switch role"]')!);
+    await click(buttonByText(dialog()!, /^Manager/)!);
+    const main = root.querySelector("main")!;
+    const receipt = outside(main);
+
+    const start = Number(quantity().value);
+    await type(quantity(), String(start + 1));
+    await choose(reason()!, "New delivery");
+    await click(buttonByText(main, /^Review count/)!);
+    await click(buttonByText(dialog()!, /^Confirm$/)!);
+    const first = receipt();
+    expect(first).toContain(`Count saved in bin A1: ${start} → ${start + 1} sealed.`);
+
+    await type(quantity(), String(start + 2));
+    if (reason()?.value === "") await choose(reason()!, "New delivery");
+    await click(buttonByText(main, /^Review count/)!);
+    await click(buttonByText(dialog()!, /^Confirm$/)!);
+    const second = receipt();
+    expect(second).toContain(`Count saved in bin A1: ${start + 1} → ${start + 2} sealed.`);
+    expect(second).not.toBe(first);
   });
 });

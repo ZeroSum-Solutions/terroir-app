@@ -10,6 +10,7 @@ function Probe() {
     <>
       <p role="status">{announced}</p>
       <button type="button" onClick={() => setState({ id: "all", text: "15 wines · 86 sealed" })}>Stock</button>
+      <button type="button" onClick={() => setState({ id: "all", text: "15 wines · 87 sealed" })}>Undo</button>
       <button type="button" onClick={() => setState({ id: "hold", text: "3 wines · 9 sealed" })}>Filter</button>
     </>
   );
@@ -26,9 +27,14 @@ describe("useKeyedAnnouncement", () => {
     const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === text)!;
     expect(status()).toBe("15 wines · 87 sealed");
 
-    // A confirmed stock change under the same filter is left to the Undo receipt.
+    // A confirmed stock change under the same filter is left to the Undo receipt,
+    // and the region is emptied rather than left holding figures the screen no longer shows.
     await click(button("Stock"));
-    expect(status()).toBe("15 wines · 87 sealed");
+    expect(status()).toBe("");
+
+    // An Undo that restores the old figures is not spoken a second time by this region.
+    await click(button("Undo"));
+    expect(status()).toBe("");
 
     await click(button("Filter"));
     expect(status()).toBe("3 wines · 9 sealed");

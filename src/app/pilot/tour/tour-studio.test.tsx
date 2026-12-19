@@ -123,7 +123,7 @@ describe("sample cellar tour shell", () => {
     expect(dialog()).toBeNull();
     expect(a1()).toBe("4");
     expect(status()).toBe(
-      "Bottle logged in bin A1. Undo puts it back. The Undo button goes away after 10 seconds, and waits while you point at it or it has focus.",
+      "Bottle logged in bin A1: 5 → 4 sealed. Undo puts it back. The Undo button goes away after 10 seconds, and waits while you point at it or it has focus.",
     );
 
     await act(async () => { vi.advanceTimersByTime(5_000); });

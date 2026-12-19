@@ -79,9 +79,12 @@ type UndoPillProps = {
 export function UndoPill({ undo, notice, onHold, onLeave, onUndo }: UndoPillProps) {
   const button = useRef<HTMLButtonElement>(null);
   const change = undo?.change;
+  // The spoken receipt carries the change's own before and after figures, so two
+  // like changes in a row (two pours, two recounts of one bin) never leave the
+  // status text unchanged, and each confirmed change is announced.
   const text = undo ? `${undo.change.receipt} · Bin ${undo.change.wine.bin}` : "";
   const spoken = undo
-    ? `${undo.change.receipt} in bin ${undo.change.wine.bin}. Undo puts it back. The Undo button goes away after ${UNDO_MS / 1000} seconds, and waits while you point at it or it has focus.`
+    ? `${undo.change.receipt} in bin ${undo.change.wine.bin}: ${undo.change.summary}. Undo puts it back. The Undo button goes away after ${UNDO_MS / 1000} seconds, and waits while you point at it or it has focus.`
     : notice;
 
   useEffect(() => {

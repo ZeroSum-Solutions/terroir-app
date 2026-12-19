@@ -35,7 +35,12 @@ export function entriesAfterUndo(entries: CountEntries, change: Change, trail: E
   const now = entries[id];
   if (now === trail.after) return withEntry(entries, id, trail.prior);
   if (now && !now.submitted && now.expected === change.next.bottles) {
-    return withEntry(entries, id, { ...now, expected: change.wine.bottles });
+    // A reason explains a shortfall or a surplus. If re-basing flips the draft
+    // from one side to the other, or onto the restored figure, the reason no
+    // longer applies, the same as when the count is typed across sides.
+    const expected = change.wine.bottles;
+    const sameSide = Math.sign(now.value - expected) === Math.sign(now.value - now.expected);
+    return withEntry(entries, id, { ...now, expected, reason: sameSide ? now.reason : "" });
   }
   return entries;
 }
