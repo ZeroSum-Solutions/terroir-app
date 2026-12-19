@@ -18,8 +18,11 @@ export function listedPairs(reply: unknown): { approvalId: string; packageId: st
  * A kind not named for a tool cannot be listed by that tool's reply:
  * `catalog_search` never lists its `catalog_read` (the venue's read itself),
  * `receiving_recent` never lists a `receipt_reversal` (the reply has the
- * reversed flag, not the correction event id), and `screen_describe_entity`
- * lists only a described bottle's own id.
+ * reversed flag, not the correction event id). `screen_describe_entity` lists
+ * no kind here: which kinds a describe reply lists depends on what it
+ * describes, and reading that from the reply would let the reply decide what
+ * is checked. A described bottle is not scored yet; it fails closed under
+ * `DESCRIBED_BOTTLE_PENDING` in `shownFailures`.
  */
 export const LISTINGS: Record<string, (data: Row) => Listing> = {
   catalog_search: (data) => ({ kinds: ["catalog_approval"], keys: listedPairs({ data }).map((pair) => `catalog_approval ${pair.approvalId}`) }),
@@ -30,9 +33,16 @@ export const LISTINGS: Record<string, (data: Row) => Listing> = {
   receiving_recent: (data) => ({ kinds: ["receipt_line", "receipt_cost"], keys: rows(data.receipts).flatMap((receipt) => [
     ...rows(receipt.lines).map((line) => `receipt_line ${String(receipt.receiptId)}:${String(line.packageId)}`),
     ...rows(receipt.costs).map((cost) => `receipt_cost ${String(cost.costId)}`)]) }),
-  screen_describe_entity: (data) => (data.kind === "bottle"
-    ? { kinds: ["bottle"], keys: typeof data.id === "string" ? [`bottle ${data.id}`] : [] } : { kinds: [], keys: [] }),
+  // Static: see DESCRIBED_BOTTLE_PENDING. Never read the reply to choose these kinds.
+  screen_describe_entity: () => ({ kinds: [], keys: [] }),
 };
+
+/**
+ * Pending: a bottle cited under a `screen_describe_entity` group is not scored
+ * yet, so it fails closed. The rule reads only the group's tool name and its
+ * refs, never a reply.
+ */
+export const DESCRIBED_BOTTLE_PENDING = "described-bottle evidence is pending (not scored yet)";
 
 function parsed(text: string): Row | null {
   try { return row(JSON.parse(text)); } catch { return null; }
@@ -85,7 +95,8 @@ function calledTool(text: string): string | null {
  * name, and exactly one data reply with its call id; zero or several is a
  * failure, never a pick. Every cited ref of a kind that tool's reply can list
  * appears in that one reply, and a group that dropped nothing cites every ref
- * of those kinds the reply lists.
+ * of those kinds the reply lists. Before any of that, a group of
+ * `screen_describe_entity` that cites a bottle fails closed as pending.
  */
 export function shownFailures(result: TurnResult | null | undefined, modelCalls: readonly ModelInput[], where = "evidence"): string[] {
   if (result?.kind !== "answer") return [];
@@ -93,6 +104,7 @@ export function shownFailures(result: TurnResult | null | undefined, modelCalls:
   const failures: string[] = [];
   for (const group of result.evidence) {
     const at = `${where}.${group.callId}`;
+    if (group.tool === "screen_describe_entity" && group.refs.some((ref) => ref.kind === "bottle")) failures.push(`${at}: ${DESCRIBED_BOTTLE_PENDING}`);
     const own = calls.filter((message) => message.callId === group.callId && calledTool(message.text) === group.tool).length;
     const data = replies.filter((message) => message.callId === group.callId).map((message) => parsed(message.text))
       .filter((reply): reply is Row => reply !== null && "data" in reply);

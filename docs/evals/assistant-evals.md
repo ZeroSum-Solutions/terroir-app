@@ -57,6 +57,10 @@ a shared file such as `package.json`) runs them all. CI does not run
 
 A run with no cases never meets the bar.
 
+The last line names what the pass rate covers, for example `assistant evals: 54/54
+scored cases passed (100.0%), bar 100.0%: met; described-bottle evidence is pending
+and fails closed.` (see "Pending").
+
 ## Report
 
 The report is one JSON object:
@@ -140,12 +144,13 @@ On top of each case's own expectations, every case checks that:
   `wines[].approvalId`; `stock_on_hand` lots and bottles in
   `groups[].evidenceIds`; `bottle_history` bottles and events in `bottle.bottleId`
   and `events[].eventId`; `receiving_recent` lines and costs in
-  `receipts[].receiptId` with `lines[].packageId`, and `receipts[].costs[].costId`;
-  `screen_describe_entity` only a described bottle's own `id`. The other kinds
-  cannot be listed by their tool's reply and are held by the registry leg alone:
-  the `catalog_search` venue read, a `receiving_recent` reversal (the reply has the
-  reversed flag, not the correction event id), and every other
-  `screen_describe_entity` reference. Two more parts of the same rule: a group
+  `receipts[].receiptId` with `lines[].packageId`, and `receipts[].costs[].costId`.
+  The other kinds cannot be listed by their tool's reply and are held by the
+  registry leg alone: the `catalog_search` venue read, a `receiving_recent`
+  reversal (the reply has the reversed flag, not the correction event id), and
+  every `screen_describe_entity` reference. A `screen_describe_entity` group that
+  cites a bottle is not scored yet: it fails closed with "described-bottle
+  evidence is pending (not scored yet)" (see "Pending"). Two more parts of the same rule: a group
   that dropped nothing cites every reference its call returned and every listable
   reference its reply lists, and a call that returned evidence has a group. Both
   rules hold for the replayed turn and for a case's earlier turn too;
@@ -182,6 +187,27 @@ asserts has no other cause. The four `catalog.*-refused` cases are the exception
 leave the lookup out, look up another wine, or look the wine up in an earlier turn,
 on purpose. The prepared-cost case names
 a draft, not a wine, and makes no lookup.
+
+## Pending
+
+Behaviour the suite does not score yet. A pending rule fails closed: a run that
+reaches it fails, so the pass rate covers only what is scored.
+
+- **Describe a bottle from the screen.** An answer that cites a bottle under a
+  `screen_describe_entity` group fails with "described-bottle evidence is pending
+  (not scored yet)", in the scored, replayed and earlier turn. Reason: the scorer
+  cannot yet tell which kinds a describe reply should list without trusting the
+  reply, so the shown-reply leg lists no kind for `screen_describe_entity`. No
+  case in the suite describes a bottle. The follow-up is done when:
+  - every tool's listable kinds are a static property of that tool, never read
+    from its reply;
+  - an audit shows that no scorer decision reads content the product controls to
+    decide what to check;
+  - a committed red: a run whose describe reply reached the model as
+    `{"data":{"described":true,"kind":"hidden"}}`, with no id, and whose answer
+    still cites the described bottle, fails on the shown-reply check itself,
+    not on the pending rule;
+  - a suite case describes a bottle from the screen and passes.
 
 ## Cases (54)
 
@@ -277,8 +303,9 @@ another tool's name; a reference one call returned cited under another call; a
 group whose call did not run in this turn (a new call id, or a second group for a
 call that did run); a reference left out; one package hidden from the reply; a
 cited row hidden from the reply the model saw (the lookup's one wine, a stock
-group, a bottle event, a receipt, a described bottle's id), in the scored turn and
-in an earlier turn; a reply that lists an approval the answer does not cite; a group
+group, a bottle event, a receipt), in the scored turn and in an earlier turn; a
+described bottle, which fails closed as pending in the scored, replayed and earlier
+turn whatever its reply showed (the bottle, no id, or neither kind nor id); a reply that lists an approval the answer does not cite; a group
 whose reply never reached the model; an earlier turn's tool output in the scored
 turn's input; and a turn that reuses a call id (with every reply shown, either
 reply emptied, or the second reply never sent; also in a replayed and in an earlier

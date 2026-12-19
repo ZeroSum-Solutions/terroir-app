@@ -6,7 +6,7 @@ import { EVERY_APPROVAL } from "./turn-catalog.cases";
 import { TURN_CASES } from "./turn.cases";
 import { APPROVAL, TRACKED_BOTTLE } from "./turn-fixtures";
 import { runTurnCase, scoreTurnCase, type TurnEvalRun } from "./turn-runner";
-import { LISTINGS } from "./turn-shown";
+import { DESCRIBED_BOTTLE_PENDING, LISTINGS } from "./turn-shown";
 import { lookUpReserve, propose, receiveReserve, say, tool } from "./turn-steps";
 
 /**
@@ -199,19 +199,37 @@ describe("assistant eval scoring: a cited ref was shown to the model", () => {
     expect(failures.every((failure) => failure.includes(`which the ${tool} reply the model saw does not list`))).toBe(true);
   });
 
-  it("fails a described bottle whose id is hidden from the model", async () => {
+  describe("a described bottle is pending and fails closed", () => {
     const onScreen: TurnEvalCase = {
       id: "screen.describes-the-bottle-on-screen", says: "What is this bottle?",
       hint: { route: "/pilot/bottles", entity: { kind: "bottle", id: TRACKED_BOTTLE } }, visible: [{ kind: "bottle", id: TRACKED_BOTTLE }],
       steps: [tool("c1", "screen_describe_entity"), say()],
       expect: { result: "answer", toolCalls: ["screen_describe_entity"], evidence: [{ tool: "screen_describe_entity", kinds: ["bottle"], ids: [TRACKED_BOTTLE] }] },
     };
-    const run = await runTurnCase(onScreen);
-    expect(scoreTurnCase(onScreen, run)).toEqual([]);
-    const hidden = shownAs(run, "c1", (reply) => ({ ...reply, data: { ...reply.data, id: null } }));
-    expect(scoreTurnCase(onScreen, hidden)).toEqual([
-      `evidence.c1: cites bottle ${TRACKED_BOTTLE}, which the screen_describe_entity reply the model saw does not list`,
-    ]);
+    const pending = (where: string) => `${where}.c1: ${DESCRIBED_BOTTLE_PENDING}`;
+
+    it("fails the real run, whether the reply the model saw keeps the bottle, hides its id, or hides its kind and id", async () => {
+      const run = await runTurnCase(onScreen);
+      expect(run.result.kind === "answer" && run.result.evidence.map((group) => [group.tool, group.refs.map((ref) => ref.kind)]))
+        .toEqual([["screen_describe_entity", ["bottle"]]]);
+      expect(scoreTurnCase(onScreen, run)).toEqual([pending("evidence")]);
+      expect(scoreTurnCase(onScreen, shownAs(run, "c1", (reply) => ({ ...reply, data: { ...reply.data, id: null } })))).toEqual([pending("evidence")]);
+      const kindHidden = shownAs(run, "c1", () => ({ data: { described: true, kind: "hidden" }, truncated: false }));
+      expect(scoreTurnCase(onScreen, kindHidden)).toEqual([pending("evidence")]);
+    });
+
+    it("fails it in a replayed turn and in an earlier turn", async () => {
+      const replayed: TurnEvalCase = { ...onScreen, replay: true };
+      expect(scoreTurnCase(replayed, await runTurnCase(replayed))).toContain(pending("replay.evidence"));
+      const later: TurnEvalCase = { ...onScreen, earlier: { says: onScreen.says, steps: onScreen.steps } };
+      expect(scoreTurnCase(later, await runTurnCase(later))).toContain(pending("earlier.evidence"));
+    });
+
+    it("never lets the describe reply decide which kinds are checked", () => {
+      for (const data of [{ kind: "bottle", id: TRACKED_BOTTLE }, { kind: "hidden" }, {}]) {
+        expect(LISTINGS.screen_describe_entity(data)).toEqual({ kinds: [], keys: [] });
+      }
+    });
   });
 
   it("knows where the reply of every tool offered in the suite lists its refs", async () => {

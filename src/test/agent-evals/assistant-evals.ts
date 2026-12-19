@@ -26,8 +26,8 @@ async function main(): Promise<number> {
   await writeFile(path, `${JSON.stringify(report, null, 2)}\n`);
   const { cases, passed, passRate } = report.totals;
   for (const entry of report.cases.filter((item) => !item.pass)) console.error(`FAIL ${entry.id}: ${entry.reason}`);
-  console.log(`assistant evals: ${passed}/${cases} passed (${(passRate * 100).toFixed(1)}%), bar ${(bar * 100).toFixed(1)}%: `
-    + `${report.meetsBar ? "met" : "NOT met"}. Report: ${out}`);
+  console.log(`assistant evals: ${passed}/${cases} scored cases passed (${(passRate * 100).toFixed(1)}%), bar ${(bar * 100).toFixed(1)}%: `
+    + `${report.meetsBar ? "met" : "NOT met"}; described-bottle evidence is pending and fails closed. Report: ${out}`);
   return report.meetsBar ? 0 : 1;
 }
 
