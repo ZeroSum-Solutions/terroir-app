@@ -198,6 +198,21 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     TypeScript reads these names in block comments in any case; esbuild (in any comment
     of the file) and Oxc (in the leading comments) read them in block and line comments,
     case-sensitively.
+  - A test environment comment that names anything but a built-in environment. Vitest
+    loads a name in `@vitest-environment <name>` (or `@jest-environment <name>`) that is
+    not built in as the package `vitest-environment-<name>` or, when there is none, as the
+    module at `<name>` under the repository root (`instrumentation` loads
+    `instrumentation.ts`), which no import names. Each walked code file (the exempt ones
+    included) is refused for every occurrence of either tag, in any case, anywhere in its
+    raw text, unless the rest of that line is exactly one of `node`, `jsdom`, `happy-dom`
+    or `edge-runtime`, optionally followed by the `*/` that closes a block comment. An
+    empty, quoted or path name, another name, and a name with more on the line after it are
+    refused. Vitest 4.1 reads the first `@(?:vitest|jest)-environment\s+([\w-]+)\b` in
+    the raw text of a test file, case-sensitively; the refusal is wider. An environment
+    options comment (`@vitest-environment-options`, `@jest-environment-options`) is
+    refused in any form: Vitest hands its JSON to jsdom or happy-dom, and jsdom runs the
+    scripts in its `html` option and, with `resources`, fetches them. The admitted suites
+    use `node`.
   - A parse of the module, which decodes JavaScript escapes (`\u0066`) in names and in
     string literals and template text, but not an HTML character reference in JSX. An
     import or re-export declaration, an `import()` call and an `import x = require()` are
@@ -314,11 +329,6 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     (`react/jsx-dev-runtime`, a package, unless a pragma names another, which is
     refused), the JSX settings in `tsconfig.json` (`jsx`, `jsxImportSource`), Vite plugins,
     and the Vitest `setupFiles` and `globalSetup`. A suite cannot set these by itself.
-  - A `@vitest-environment <name>` comment (or `@jest-environment`). A name that is not a
-    built-in environment is loaded as the package `vitest-environment-<name>` or, when
-    there is none, as the module at `<name>` under the repository root (for example
-    `instrumentation` loads `instrumentation.ts`). The walk does not read that module or
-    package, and admission does not check the name; the admitted suites use `node`.
   - A psql meta-command later in a line (`select 1; \! cmd`): the owner session refuses
     only lines that start with a backslash, because a backslash inside a string
     (`like 'pilot\_%'`) is ordinary SQL and telling the two apart needs psql's own lexer.

@@ -374,6 +374,70 @@ test("a JSX pragma is refused, in the suite or in a module it imports, in any ca
   assert.equal(refusal("src/p/zz-probe-clean-live.test.tsx"), "admitted");
 });
 
+// The PR #54 review's W1 probe: a name that is not built in makes Vitest load the package
+// vitest-environment-<name> or, failing that, <name> under the repository root, which no import names.
+const ENV_BODY = 'import { test } from "vitest";\nimport { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n' +
+  'test("x", () => { void createPilotFreshFixture; });\n';
+const envRefusal = (path, name) =>
+  new RegExp(`REFUSING: .*${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} names test environment ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, which loads a module the walk does not read`);
+
+test("a test environment comment that names anything but a built-in environment is refused, in the suite or a module it imports", () => {
+  const refused = {
+    "instrumentation": ["/** @vitest-environment instrumentation */\n", "instrumentation"],
+    "dot": ["/** @vitest-environment ./x */\n", "./x"],
+    "dotdot": ["// @vitest-environment ../x\n", "../x"],
+    "package": ["/** @vitest-environment vitest-environment-foo */\n", "vitest-environment-foo"],
+    "bare-package": ["/** @vitest-environment foo */\n", "foo"],
+    "jest": ["/** @jest-environment instrumentation */\n", "instrumentation"],
+    "upper-tag": ["/** @VITEST-ENVIRONMENT instrumentation */\n", "instrumentation"],
+    "upper-name": ["/** @vitest-environment Node */\n", "Node"],
+    "line": ["// @vitest-environment instrumentation\n", "instrumentation"],
+    "after-built-in": ["/**\n * @vitest-environment node\n * @vitest-environment instrumentation\n */\n", "instrumentation"],
+    "skipped-first": ["// @vitest-environment ./x\n// @vitest-environment instrumentation\n", "instrumentation"],
+    "next-line": ["/* @vitest-environment\n instrumentation */\n", '""'],
+    "empty": ["/** @vitest-environment */\n", '""'],
+    "quoted": ['/** @vitest-environment "node" */\n', '"node"'],
+    "trailing": ["// @vitest-environment node extra\n", "node extra"],
+    "suffix": ["// @vitest-environment node-x\n", "node-x"],
+    "absolute": ["/** @vitest-environment /x */\n", "/x"],
+    "string": ['export const tag = "@vitest-environment instrumentation";\n', 'instrumentation";'],
+  };
+  const probes = {};
+  for (const [name, [comment]] of Object.entries(refused)) probes[`src/p/zz-probe-env-${name}-live.test.ts`] = comment + ENV_BODY;
+  probes["src/p/zz-probe-env-helper.ts"] = "// @vitest-environment instrumentation\nexport const helper = 1;\n";
+  probes["src/p/zz-probe-env-imported-live.test.ts"] = `import { helper } from "./zz-probe-env-helper";\nvoid helper;\n${ENV_BODY}`;
+  const builtIns = ["node", "jsdom", "happy-dom", "edge-runtime"];
+  for (const env of builtIns) {
+    probes[`src/p/zz-probe-env-block-${env}-live.test.ts`] = `/** @vitest-environment ${env} */\n${ENV_BODY}`;
+    probes[`src/p/zz-probe-env-line-${env}-live.test.ts`] = `// @vitest-environment ${env}\n${ENV_BODY}`;
+    probes[`src/p/zz-probe-env-docblock-${env}-live.test.ts`] = `/**\n * @jest-environment ${env}\n */\n${ENV_BODY}`;
+  }
+  const refusal = refusalOverDisk(probes);
+  for (const [name, [, shown]] of Object.entries(refused)) {
+    const path = `src/p/zz-probe-env-${name}-live.test.ts`;
+    assert.match(refusal(path), envRefusal(path, shown), name);
+  }
+  assert.match(refusal("src/p/zz-probe-env-imported-live.test.ts"), envRefusal("src/p/zz-probe-env-helper.ts", "instrumentation"));
+  // Each built-in, in a block, a line or a docblock comment, is admitted: the refusal is the name, not the comment.
+  for (const env of builtIns) {
+    for (const form of ["block", "line", "docblock"]) assert.equal(refusal(`src/p/zz-probe-env-${form}-${env}-live.test.ts`), "admitted", `${form} ${env}`);
+  }
+});
+
+test("a test environment options comment is refused: it can make the environment run script the walk does not read", () => {
+  // Vitest hands the JSON to jsdom or happy-dom; jsdom runs the scripts of its `html` option and, with `resources`, fetches them.
+  const options = '{ "html": "<script src=\\"http://127.0.0.1/x.js\\"></script>", "resources": "usable" }';
+  const probes = {
+    "src/p/zz-probe-env-options-live.test.ts": `/**\n * @vitest-environment jsdom\n * @vitest-environment-options ${options}\n */\n${ENV_BODY}`,
+    "src/p/zz-probe-env-options-jest-live.test.ts": `// @JEST-environment-options {}\n${ENV_BODY}`,
+  };
+  const refusal = refusalOverDisk(probes);
+  for (const path of Object.keys(probes)) {
+    assert.match(refusal(path), /REFUSING: .*src\/p\/zz-probe-env-options[\w-]*-live\.test\.ts sets test environment options, which can make the environment load code the walk does not read/, path);
+    assert.doesNotMatch(refusal(path), /names test environment -options/, path);
+  }
+});
+
 
 // The PR #30 follow-up review's probes, kept as regressions (docs/runbooks/local-stack.md).
 const HIDDEN = { "src/p/hidden-net.ts": "export const send = (url: string) => globalThis.fetch(url);\n" };

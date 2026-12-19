@@ -9,7 +9,10 @@
 // followed. A JSX pragma comment (@jsx, @jsxFrag, @jsxImportSource,
 // @jsxRuntime) makes the JSX transform load a module no import names, so `@jsx`
 // in any case, anywhere in the text of a walked code file, exempt ones included, is
-// refused. Local means a relative or `@/`
+// refused. A test environment comment (@vitest-environment, @jest-environment) is
+// refused there too unless it names a built-in environment, and an environment
+// options comment always is: a name that is not built in makes Vitest load a
+// package or a module under the repository root that no import names. Local means a relative or `@/`
 // specifier. It is resolved the way Vite could resolve it, and these cases,
 // where Vite could read it differently, are refused: a specifier with a query
 // or hash, one that leaves the repository, one that matches no file or more
@@ -78,6 +81,40 @@ export const FORBIDDEN_MARKERS = Object.freeze([
  */
 export const JSX_PRAGMA = /@jsx/i;
 
+/** The environments Vitest 4 ships: any other name loads a package or a repository module. */
+export const BUILT_IN_ENVIRONMENTS = Object.freeze(["node", "jsdom", "happy-dom", "edge-runtime"]);
+
+/**
+ * A test environment comment. Vitest reads `@(?:vitest|jest)-environment\s+([\w-]+)\b` and
+ * `@(?:vitest|jest)-environment-options\s+(.+)` in the raw text of a test file, the first match
+ * of each, case-sensitively (node_modules/vitest/dist/chunks/cli-api.B0Pz1_R7.js:100-101 in
+ * 4.1.12); a name that is not built in is loaded as `vitest-environment-<name>` or as `<name>`
+ * under the root (init.k9zZ9sLh.js:53,71). This matches either tag in any case, anywhere in the
+ * raw text, and every occurrence is checked, which covers each match Vitest could take.
+ */
+const ENVIRONMENT_TAG = /@(?:vitest|jest)-environment(-options)?/gi;
+const BUILT_IN_TAIL = new RegExp(`^[ \\t]+(?:${BUILT_IN_ENVIRONMENTS.join("|")})[ \\t]*(?:\\*/)?[ \\t]*$`);
+
+/**
+ * Refuse each environment comment unless the rest of its line is exactly a built-in name, with
+ * at most the end of a block comment after it; refuse every options comment, whose JSON jsdom
+ * and happy-dom act on (jsdom runs the scripts in its `html` option and can fetch them).
+ */
+export function environmentProblems(path, source) {
+  const reasons = [];
+  for (const match of source.matchAll(ENVIRONMENT_TAG)) {
+    if (match[1]) {
+      reasons.push(`${path} sets test environment options, which can make the environment load code the walk does not read`);
+      continue;
+    }
+    const tail = source.slice(match.index + match[0].length).split(/[\r\n\u2028\u2029]/, 1)[0];
+    if (BUILT_IN_TAIL.test(tail)) continue;
+    const name = tail.trim().replace(/\s*\*\/$/, "") || '""';
+    reasons.push(`${path} names test environment ${name}, which loads a module the walk does not read`);
+  }
+  return reasons;
+}
+
 const TYPE_ONLY_SUPABASE =
   /^[ \t]*(?:import|export)[ \t]+type[ \t]+(?:\{[^}]*\}|\*[ \t]+as[ \t]+\w+|\w+)[ \t]+from[ \t]+(["'])@supabase\/[\w./-]+\1[ \t]*;?[ \t]*$/gm;
 
@@ -144,8 +181,10 @@ export function admissionProblems(suite, { read, exists, linked = () => false })
       reasons.push(`${path} is not a module the scan can read`);
       continue;
     }
-    // A pragma loads a module that no import names, so the walk could not follow it: refused in every walked file.
+    // A pragma or an environment name loads a module that no import names, so the walk could not follow it:
+    // refused in every walked code file.
     if (JSX_PRAGMA.test(source)) reasons.push(`${path} uses a JSX pragma (@jsx), which loads a module the walk does not read`);
+    reasons.push(...environmentProblems(path, source));
     const scanned = scanModule(path, source);
     if (!EXEMPT_MODULES.includes(path)) reasons.push(...rawMarkers(path, source), ...scanned.reasons.map((reason) => `${path} ${reason}`));
     for (const specifier of scanned.specifiers) {
@@ -168,7 +207,8 @@ export function admissionProblems(suite, { read, exists, linked = () => false })
 /**
  * Refuse, before the lock, each live suite that admission refuses: one whose walk (the
  * local modules reached through import and re-export declarations, import() and
- * import-equals) fails the scans, or that carries a JSX pragma. This covers the forms the
+ * import-equals) fails the scans, or that carries a JSX pragma, a test environment comment
+ * that names anything but a built-in environment, or an environment options comment. This covers the forms the
  * walk reads, not every way a suite could reach the stack (docs/runbooks/local-stack.md,
  * "Limits of admission"). `read`, `exists` and `linked` take repository-relative paths.
  */
