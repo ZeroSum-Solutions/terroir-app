@@ -1,130 +1,138 @@
 // The shared live fixture's guards, with no database: every owner statement and
-// every Auth administrative batch re-checks the runner's record first, and each
-// owner statement carries the cluster check inside its own transaction. psql and
-// the Auth admin client are replaced by recorders, so a refusal is proven by what
-// was NOT called.
+// every mutating HTTP request re-checks the runner's record first, each owner
+// statement carries the cluster check inside its own transaction, and each Auth
+// admin write also needs the batch's witness served back through the API. psql
+// and the HTTP transport are recording fakes (./fake-stack.harness), so a
+// refusal is proven by what was NOT sent.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { acquireStackLock, lockDirFor } from "../../../scripts/db/lock.mjs";
+import { lockDirFor } from "../../../scripts/db/lock.mjs";
 import { OWNED_ENDPOINTS } from "../../../scripts/db/stack.mjs";
-import { VERIFICATION_VARIABLE, issueVerification } from "../../../scripts/local/live-verification.mjs";
-import { cleanupPilotFreshRun, createPilotFreshFixture, type PilotFreshDeps } from "../fixtures/pilot-fresh";
-import { ownerScript, type OwnerTarget } from "../fixtures/pilot-fresh-sql";
-
-const API = "http://127.0.0.1:58321";
-const DB = "postgresql://postgres:postgres@127.0.0.1:58322/postgres";
-const RUNNER = 424243;
-const CLUSTER = "7400000000000000001";
-const alive = (pid: number) => pid === RUNNER;
-const started = (pid: number) => (pid === RUNNER ? "Sat Dec 19 07:00:00 2026" : null);
-const CONTAINERS = Object.fromEntries(OWNED_ENDPOINTS.map(({ name }) => [name, { id: `id-${name}`, startedAt: "t0" }]));
+import { VERIFICATION_VARIABLE } from "../../../scripts/local/live-verification.mjs";
+import { cleanupPilotFreshRun, createPilotFreshFixture } from "../fixtures/pilot-fresh";
+import { ownerScript } from "../fixtures/pilot-fresh-sql";
+import { fakeStack } from "./fake-stack.harness";
+import { CLUSTER, DB, inspectAs, issueAs } from "./verified-run.harness";
 
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), "pilot-fresh-guard-")); });
 afterEach(() => { rmSync(home, { recursive: true, force: true }); });
 
-function inspectAs(ids: Record<string, string> = {}) {
-  return (name: string) => {
-    const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name)!;
-    return {
-      Id: ids[name] ?? `id-${name}`,
-      Config: { Labels: { "com.supabase.cli.project": "terroir-rebuild-local" } },
-      State: { Running: true, Paused: false, StartedAt: "t0" },
-      NetworkSettings: {
-        Networks: { "terroir-rebuild-local-loopback": { NetworkID: "net-1" } },
-        Ports: { [endpoint.port]: [{ HostIp: "127.0.0.1", HostPort: endpoint.hostPort }] },
-      },
-    };
-  };
-}
-
-function issue(systemIdentifier = CLUSTER) {
-  return issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier, networkId: "net-1", containers: CONTAINERS, started });
-}
-
-/** The runner's lock and record, the live env, and recording fakes for psql and the Auth admin API. */
-function verifiedHarness() {
-  acquireStackLock({ home, command: "verify:phase test", worktree: "/repo", pid: RUNNER, signals: false });
-  const env: Record<string, string> = {
-    HOME: home, RUN_PILOT_FRESH_LIVE_TESTS: "1", [VERIFICATION_VARIABLE]: issue(),
-    FRESH_CANDIDATE_API_URL: API, FRESH_CANDIDATE_DB_URL: DB, FRESH_CANDIDATE_DB_OWNER_ROLE: "postgres",
-    FRESH_CANDIDATE_DB_NAME: "postgres", FRESH_CANDIDATE_PUBLISHABLE_KEY: "pk", FRESH_CANDIDATE_SERVICE_ROLE_KEY: "sk",
-  };
-  const calls = { sql: [] as OwnerTarget[], created: 0, deleted: [] as string[] };
-  const inspect = { current: inspectAs() };
-  const deps: PilotFreshDeps = {
-    guard: { env, alive, started, inspect: (name) => inspect.current(name) },
-    runSql: (target) => { calls.sql.push(target); },
-    admin: () => ({
-      createUser: async () => {
-        calls.created += 1;
-        return { data: { user: { id: `00000000-0000-4000-8000-${String(calls.created).padStart(12, "0")}` } }, error: null } as never;
-      },
-      deleteUser: async (id: string) => { calls.deleted.push(id); return { data: { user: null }, error: null } as never; },
-    }),
-  };
-  return { env, calls, deps, inspect };
-}
+const WITNESS_INSERT = /^INSERT INTO public\.restaurants \(id, name\) VALUES \('f153a000-[^']+', 'Pilot Fresh witness [0-9a-f]{24}'\);$/;
 
 describe("the fixture's guarded operations", () => {
-  it("provisions through owner statements bound to the verified cluster", async () => {
-    const { calls, deps } = verifiedHarness();
-    const fixture = await createPilotFreshFixture(deps);
-    expect(calls.created).toBe(7);
-    expect(calls.sql).toEqual([{ dbUrl: DB, ownerRole: "postgres", systemIdentifier: CLUSTER }]);
-    expect(fixture.verification()).toMatchObject({ nonce: deps.guard!.env![VERIFICATION_VARIABLE], systemIdentifier: CLUSTER });
+  it("provisions under a witness, binds the record to the verified cluster and removes everything on cleanup", async () => {
+    const stack = fakeStack(home);
+    const fixture = await createPilotFreshFixture(stack.deps);
+    expect(stack.posts()).toBe(7);
+    expect(stack.log.sql[0]).toMatch(WITNESS_INSERT);
+    expect(stack.log.sql[1]).toMatch(/^DELETE FROM public\.restaurants WHERE id = /);
+    expect(stack.log.sql[2]).toContain("INSERT INTO public.operating_groups");
+    // The witness was read back before the batch and before each of the seven creates.
+    expect(stack.log.sent.filter((sent) => sent.method === "GET")).toHaveLength(8);
+    const record = fixture.record();
+    expect(record.systemIdentifier).toBe(CLUSTER);
+    expect(Object.values(record.signupRestaurantIds)).toHaveLength(7);
+    expect(fixture.verification()).toMatchObject({ nonce: stack.env[VERIFICATION_VARIABLE], systemIdentifier: CLUSTER });
     expect(await fixture.cleanup()).toEqual({ kind: "removed" });
-    expect(calls.deleted).toHaveLength(7);
+    expect(stack.deletes()).toHaveLength(7);
+    expect(stack.db.users.size).toBe(0);
+    expect(stack.db.restaurants.size).toBe(0);
   });
 
   it("refuses cleanup once the lock is lost: no owner statement and no Auth deletion run", async () => {
-    const { calls, deps } = verifiedHarness();
-    const fixture = await createPilotFreshFixture(deps);
+    const stack = fakeStack(home);
+    const fixture = await createPilotFreshFixture(stack.deps);
+    const statements = stack.log.sql.length;
     rmSync(lockDirFor(home), { recursive: true, force: true });
     await expect(fixture.cleanup()).rejects.toThrow(/REFUSING: no verification record under a held stack lock/);
     await expect(fixture.revoke("revoked")).rejects.toThrow(/REFUSING/);
-    expect(calls.sql).toHaveLength(1);
-    expect(calls.deleted).toEqual([]);
+    expect(stack.log.sql).toHaveLength(statements);
+    expect(stack.deletes()).toEqual([]);
   });
 
   it("refuses once the runner's record changed after the fixture was created (identity changed after issuance)", async () => {
-    const { calls, deps } = verifiedHarness();
-    const fixture = await createPilotFreshFixture(deps);
-    const env = deps.guard!.env!;
-    env[VERIFICATION_VARIABLE] = issue("7400000000000000002");
+    const stack = fakeStack(home);
+    const fixture = await createPilotFreshFixture(stack.deps);
+    const statements = stack.log.sql.length;
+    stack.env[VERIFICATION_VARIABLE] = issueAs(home, "7400000000000000002");
     await expect(fixture.revoke("revoked")).rejects.toThrow(/record changed after this suite started/);
     await expect(fixture.cleanup()).rejects.toThrow(/record changed after this suite started/);
-    expect(calls.sql).toHaveLength(1);
-    expect(calls.deleted).toEqual([]);
+    expect(stack.log.sql).toHaveLength(statements);
+    expect(stack.deletes()).toEqual([]);
   });
 
   it("refuses the Auth deletions when a container was replaced after the runner inspected it", async () => {
-    const { calls, deps, inspect } = verifiedHarness();
-    const fixture = await createPilotFreshFixture(deps);
-    inspect.current = inspectAs({ [OWNED_ENDPOINTS[1].name]: "id-replaced" });
+    const stack = fakeStack(home);
+    const fixture = await createPilotFreshFixture(stack.deps);
+    stack.inspect.current = inspectAs({ [OWNED_ENDPOINTS[1].name]: "id-replaced" });
     await expect(fixture.cleanup()).rejects.toThrow(/is not the container the runner verified/);
-    expect(calls.deleted).toEqual([]);
+    expect(stack.deletes()).toEqual([]);
+    expect(stack.db.users.size).toBe(7);
   });
 
   it("creates no Auth user when a container was replaced before provisioning", async () => {
-    const { calls, deps, inspect } = verifiedHarness();
-    inspect.current = inspectAs({ [OWNED_ENDPOINTS[0].name]: "id-replaced" });
-    await expect(createPilotFreshFixture(deps)).rejects.toThrow(/is not the container the runner verified/);
-    expect(calls.created).toBe(0);
-    expect(calls.sql).toEqual([]);
+    const stack = fakeStack(home);
+    stack.inspect.current = inspectAs({ [OWNED_ENDPOINTS[0].name]: "id-replaced" });
+    await expect(createPilotFreshFixture(stack.deps)).rejects.toThrow(/is not the container the runner verified/);
+    expect(stack.posts()).toBe(0);
+    expect(stack.log.sent.filter((sent) => sent.path.startsWith("/auth/"))).toEqual([]);
+  });
+
+  it("stops a batch whose lock is lost after the first create before the next request goes out", async () => {
+    const stack = fakeStack(home);
+    stack.hooks.created = (n) => { if (n === 1) rmSync(lockDirFor(home), { recursive: true, force: true }); };
+    const failure = createPilotFreshFixture(stack.deps);
+    await expect(failure).rejects.toThrow(/REFUSING: no verification record under a held stack lock/);
+    // The rollback is refused too, and names the user it could not remove.
+    await expect(failure).rejects.toThrow(/the rollback was refused .*these Auth user\(s\) may remain: "a1" \(00000000-0000-4000-8000-000000000001\)/);
+    expect(stack.posts()).toBe(1);
+    expect(stack.deletes()).toEqual([]);
+  });
+
+  it("stops a batch whose container is replaced mid-way at the next mutating request, rollback deletions included", async () => {
+    const stack = fakeStack(home);
+    stack.hooks.created = (n) => {
+      if (n === 2) stack.inspect.current = inspectAs({ [OWNED_ENDPOINTS[1].name]: "id-replaced" });
+    };
+    const failure = createPilotFreshFixture(stack.deps);
+    await expect(failure).rejects.toThrow(/^REFUSING: .*is not the container the runner verified/);
+    await expect(failure).rejects.toThrow(/these Auth user\(s\) may remain: "a1" \([^)]+\), "a1Cost" \([^)]+\)\.$/);
+    expect(stack.posts()).toBe(2);
+    expect(stack.deletes()).toEqual([]);
+  });
+
+  it("sends no Auth write when the API does not serve the owner session's witness", async () => {
+    const stack = fakeStack(home);
+    stack.hooks.witnessTampered = true;
+    await expect(createPilotFreshFixture(stack.deps)).rejects.toThrow(/does not serve the witness .* No Auth write was sent/);
+    expect(stack.posts()).toBe(0);
+    expect(stack.log.sql).toHaveLength(2);
+    expect(stack.log.sql[0]).toMatch(WITNESS_INSERT);
+    expect(stack.db.restaurants.size).toBe(0);
+  });
+
+  it("stops after one create when Auth writes to a database the owner session cannot see, and never deletes there", async () => {
+    const stack = fakeStack(home);
+    stack.hooks.authElsewhere = true;
+    const failure = createPilotFreshFixture(stack.deps);
+    await expect(failure).rejects.toThrow(/Auth reported user "a1" created, but the verified database does not hold it/);
+    await expect(failure).rejects.toThrow(/"a1" \(00000000-0000-4000-8000-000000000001\) are not in the verified database and were not deleted/);
+    expect(stack.posts()).toBe(1);
+    expect(stack.deletes()).toEqual([]);
   });
 
   it("cleans up a persisted run record under the same guards", async () => {
-    const { calls, deps } = verifiedHarness();
-    const record = (await createPilotFreshFixture(deps)).record();
+    const stack = fakeStack(home);
+    const record = (await createPilotFreshFixture(stack.deps)).record();
     expect(JSON.stringify(record)).not.toMatch(/password|Terroir1-/);
     rmSync(lockDirFor(home), { recursive: true, force: true });
-    await expect(cleanupPilotFreshRun(record, deps)).rejects.toThrow(/REFUSING/);
-    expect(calls.deleted).toEqual([]);
+    await expect(cleanupPilotFreshRun(record, stack.deps)).rejects.toThrow(/REFUSING/);
+    expect(stack.deletes()).toEqual([]);
   });
 });
 

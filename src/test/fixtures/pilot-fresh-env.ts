@@ -225,3 +225,36 @@ export function freshId(runId: string, label: string): string {
     hash.slice(12, 24),
   ].join("-");
 }
+
+export const NAMES: readonly PilotFreshActorName[] = Object.freeze(["a1", "a1Cost", "a2", "b1", "revoked", "noGrant", "agent"]);
+
+export type ProvisioningIds = {
+  groupId: string;
+  businesses: { a: string; b: string };
+  venues: { a1: string; a2: string; b1: string };
+  actorRowIds: Record<PilotFreshActorName, string>;
+  /** The one approved product this run publishes into business A / venue A1. */
+  catalog: { producerId: string; wineId: string; releaseId: string; packageId: string; approvalId: string };
+};
+
+/** Every id the provisioning transaction inserts, derived from the run id alone. */
+export function provisioningIds(runId: string): ProvisioningIds {
+  return {
+    groupId: freshId(runId, "group"),
+    businesses: { a: freshId(runId, "business-a"), b: freshId(runId, "business-b") },
+    venues: { a1: freshId(runId, "venue-a1"), a2: freshId(runId, "venue-a2"), b1: freshId(runId, "venue-b1") },
+    actorRowIds: Object.fromEntries(NAMES.map((name) => [name, freshId(runId, `actor-${name}`)])) as Record<PilotFreshActorName, string>,
+    catalog: {
+      producerId: freshId(runId, "producer-foucault"),
+      wineId: freshId(runId, "wine-clos-rougeard"),
+      releaseId: freshId(runId, "release-clos-rougeard-2019"),
+      packageId: freshId(runId, "package-clos-rougeard-2019-750"),
+      approvalId: freshId(runId, "approval-clos-rougeard-2019-750"),
+    },
+  };
+}
+
+/** The deterministic email of one fixture signup: the durable proof a user is this run's. */
+export function fixtureEmail(runId: string, name: PilotFreshActorName): string {
+  return `pilot-fresh-${runId}-${name.toLowerCase()}@example.test`;
+}

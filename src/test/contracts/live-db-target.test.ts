@@ -133,7 +133,7 @@ describe("live-DB target guard", () => {
     const guarded: Record<string, RegExp> = {
       "src/test/fixtures/pilot.ts": /function loadRuntime\(\)[^\n]*\n\s*assertLiveDbTargetIsLocal\(CANDIDATE\.api\);/,
       "src/test/fixtures/pilot-fresh-env.ts": /assertVerifiedLiveEnvironment\(env, processChecks\(options\)\)/,
-      "src/test/fixtures/pilot-fresh.ts": /loadFreshRuntimeEnv\(deps\.guard\)/,
+      "src/test/fixtures/pilot-fresh-guarded.ts": /loadFreshRuntimeEnv\(deps\.guard\)/,
       "src/adapters/agents/context/live.test-helper.ts": /export const runLive = liveRunRequested\(\);/,
     };
     for (const [file, pattern] of Object.entries(guarded)) {

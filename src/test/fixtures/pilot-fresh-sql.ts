@@ -11,9 +11,11 @@ import { join } from "node:path";
 
 import { clusterGuardSql } from "../../../scripts/local/live-verification.mjs";
 
-import { freshId, type Actor, type OwnerTarget, type PilotFreshActorName } from "./pilot-fresh-env";
+import {
+  freshId, provisioningIds, type Actor, type OwnerTarget, type PilotFreshActorName, type ProvisioningIds,
+} from "./pilot-fresh-env";
 
-export type { OwnerTarget };
+export type { OwnerTarget, ProvisioningIds };
 
 export const sqlLiteral = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
@@ -140,21 +142,6 @@ const SOURCE_SYSTEM = "'pilot_fresh_fixture'";
 const values = (rows: string[][]): string =>
   rows.map((row) => `(${row.join(", ")})`).join(",\n  ");
 
-export type ProvisioningIds = {
-  groupId: string;
-  businesses: { a: string; b: string };
-  venues: { a1: string; a2: string; b1: string };
-  actorRowIds: Record<PilotFreshActorName, string>;
-  /** The one approved product this run publishes into business A / venue A1. */
-  catalog: {
-    producerId: string;
-    wineId: string;
-    releaseId: string;
-    packageId: string;
-    approvalId: string;
-  };
-};
-
 /**
  * Builds the owner-role provisioning SQL (canonical scope rows + synthetic
  * catalog rows for one run) and the ids it inserts. No BEGIN/COMMIT here:
@@ -166,16 +153,8 @@ export function buildProvisioningSql(
   names: PilotFreshActorName[],
   actors: Record<PilotFreshActorName, Actor>,
 ): { ids: ProvisioningIds; sql: string } {
-  const groupId = freshId(runId, "group");
-  const businesses = {
-    a: freshId(runId, "business-a"),
-    b: freshId(runId, "business-b"),
-  };
-  const venues = {
-    a1: freshId(runId, "venue-a1"),
-    a2: freshId(runId, "venue-a2"),
-    b1: freshId(runId, "venue-b1"),
-  };
+  const ids = provisioningIds(runId);
+  const { groupId, businesses, venues, actorRowIds, catalog } = ids;
   const grants = {
     a1: freshId(runId, "grant-a1"),
     a1Cost: freshId(runId, "grant-a1cost"),
@@ -183,16 +162,6 @@ export function buildProvisioningSql(
     b1: freshId(runId, "grant-b1"),
     revoked: freshId(runId, "grant-revoked"),
     agent: freshId(runId, "grant-agent"),
-  };
-  const actorRowIds = Object.fromEntries(
-    names.map((name) => [name, freshId(runId, `actor-${name}`)]),
-  ) as Record<PilotFreshActorName, string>;
-  const catalog = {
-    producerId: freshId(runId, "producer-foucault"),
-    wineId: freshId(runId, "wine-clos-rougeard"),
-    releaseId: freshId(runId, "release-clos-rougeard-2019"),
-    packageId: freshId(runId, "package-clos-rougeard-2019-750"),
-    approvalId: freshId(runId, "approval-clos-rougeard-2019-750"),
   };
   const actorRow = (name: PilotFreshActorName): string =>
     `(SELECT id FROM public.actors WHERE auth_user_id = ${sqlLiteral(actors[name].id)})`;
@@ -298,7 +267,7 @@ END
 $agent_no_legacy$;
 `.trim();
 
-  return { ids: { groupId, businesses, venues, actorRowIds, catalog }, sql };
+  return { ids, sql };
 }
 
 /**

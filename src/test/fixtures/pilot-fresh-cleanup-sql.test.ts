@@ -156,40 +156,34 @@ describe("buildSignupCleanupSql", () => {
   // membership and seven reason codes; deleting the Auth user removes only the
   // membership. These pin the statements that take the rest with it.
   const signups = [
-    { userId: "00000000-0000-4000-8000-000000000001", restaurantName: signupRestaurantName("run-s", "a1") },
-    { userId: "00000000-0000-4000-8000-000000000002", restaurantName: signupRestaurantName("run-s", "a1Cost") },
+    { userId: "00000000-0000-4000-8000-000000000001", restaurantId: "00000000-0000-4000-8000-0000000000a1", restaurantName: signupRestaurantName("run-s", "a1") },
+    { userId: "00000000-0000-4000-8000-000000000002", restaurantId: "00000000-0000-4000-8000-0000000000a2", restaurantName: signupRestaurantName("run-s", "a1Cost") },
   ];
 
   it("names each signup's restaurant after the run and the actor", () => {
     expect(signupRestaurantName("run-s", "a1Cost")).toBe("Pilot Fresh run-s a1Cost");
   });
 
-  it("captures restaurants only through this run's owner memberships under their exact names", () => {
+  it("deletes exactly the captured restaurant ids under their names, and never one another user belongs to", () => {
     const sql = buildSignupCleanupSql(signups);
-    const capture = sql.slice(0, sql.indexOf("DELETE FROM"));
-    expect(capture).toContain("FROM public.memberships m");
-    expect(capture).toContain("m.role = 'owner'");
-    expect(capture).toContain("('00000000-0000-4000-8000-000000000001'::uuid, 'Pilot Fresh run-s a1')");
-    expect(capture).toContain("('00000000-0000-4000-8000-000000000002'::uuid, 'Pilot Fresh run-s a1Cost')");
-    // A restaurant another user belongs to is never taken.
-    expect(capture).toContain("other.user_id NOT IN ('00000000-0000-4000-8000-000000000001'::uuid, '00000000-0000-4000-8000-000000000002'::uuid)");
+    const deletes = sql.split("\n").filter((line) => line.startsWith("DELETE FROM"));
+    expect(deletes).toEqual(["DELETE FROM public.restaurants r"]);
+    const statement = sql.slice(0, sql.indexOf("DO $signup_verify$"));
+    expect(statement).toContain("WHERE (r.id, r.name) IN (");
+    expect(statement).toContain("('00000000-0000-4000-8000-0000000000a1'::uuid, 'Pilot Fresh run-s a1')");
+    expect(statement).toContain("('00000000-0000-4000-8000-0000000000a2'::uuid, 'Pilot Fresh run-s a1Cost')");
+    expect(statement).toContain("other.user_id NOT IN ('00000000-0000-4000-8000-000000000001'::uuid, '00000000-0000-4000-8000-000000000002'::uuid)");
+    expect(statement).not.toContain("memberships m");
     expect(sql).not.toMatch(/LIKE|ILIKE|~/);
   });
 
-  it("deletes only the captured restaurants, so their memberships and reason codes cascade", () => {
-    const sql = buildSignupCleanupSql(signups);
-    const deletes = sql.split("\n").filter((line) => line.startsWith("DELETE FROM"));
-    expect(deletes).toEqual([
-      "DELETE FROM public.restaurants WHERE id IN (SELECT restaurant_id FROM pilot_fresh_signup_restaurants);",
-    ]);
-  });
-
-  it("fails the transaction if a named restaurant, its membership or a reason code is left", () => {
+  it("fails the transaction if a captured restaurant, a reason code or a missed signup restaurant is left", () => {
     const sql = buildSignupCleanupSql(signups);
     const verify = sql.slice(sql.indexOf("DO $signup_verify$"));
+    expect(verify).toContain("FROM public.restaurants WHERE id IN ('00000000-0000-4000-8000-0000000000a1'::uuid, '00000000-0000-4000-8000-0000000000a2'::uuid)");
+    expect(verify).toContain("FROM public.reason_codes WHERE restaurant_id IN ('00000000-0000-4000-8000-0000000000a1'::uuid, '00000000-0000-4000-8000-0000000000a2'::uuid)");
     expect(verify).toContain("FROM public.memberships m JOIN public.restaurants r");
-    expect(verify).toContain("FROM public.restaurants\n        WHERE id IN (SELECT restaurant_id FROM pilot_fresh_signup_restaurants)");
-    expect(verify).toContain("FROM public.reason_codes\n        WHERE restaurant_id IN (SELECT restaurant_id FROM pilot_fresh_signup_restaurants)");
+    expect(verify).toContain("('00000000-0000-4000-8000-000000000001'::uuid, 'Pilot Fresh run-s a1')");
     expect(verify).toContain("RAISE EXCEPTION 'FRESH_SIGNUP_CLEANUP_INCOMPLETE");
   });
 

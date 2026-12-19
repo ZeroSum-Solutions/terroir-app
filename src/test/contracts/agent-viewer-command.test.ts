@@ -14,8 +14,9 @@ import {
 import { parseViewerArgs } from "../../../scripts/local/agent-viewer.mjs";
 import { REPO_ROOT } from "../../../scripts/local/candidate-target.mjs";
 
-const EMAIL = "pilot-fresh-run-agent@example.test";
-const RUN = { runId: "run", authUserIds: {}, ids: {} };
+const RUN_ID = "mjabc123-0123456789ab";
+const EMAIL = `pilot-fresh-${RUN_ID}-agent@example.test`;
+const RUN = { runId: RUN_ID, systemIdentifier: "7400000000000000001", authUserIds: {}, signupRestaurantIds: {}, ids: {} };
 
 let home: string;
 beforeEach(() => {
@@ -74,6 +75,21 @@ describe("cleanup files", () => {
     expect(() => readRunRecord(run)).toThrow(/not a viewer run record/);
     writeFileSync(run, JSON.stringify({ kind: RUN_KIND, credentials, email: EMAIL, run: RUN }));
     expect(readRunRecord(run)).toMatchObject({ email: EMAIL });
+  });
+
+  it("takes the outer shape exactly: no extra key, every run key, and the run's own viewer email", () => {
+    const { credentials, run } = viewerPaths(home);
+    const refused = (value: unknown) => {
+      writeFileSync(run, JSON.stringify(value));
+      expect(() => readRunRecord(run)).toThrow(/not a viewer run record/);
+    };
+    refused({ kind: RUN_KIND, credentials, email: EMAIL, run: RUN, note: "x" });
+    refused({ kind: RUN_KIND, credentials, email: EMAIL, run: { ...RUN, extra: 1 } });
+    const { signupRestaurantIds: _dropped, ...older } = RUN;
+    refused({ kind: RUN_KIND, credentials, email: EMAIL, run: older });
+    refused({ kind: RUN_KIND, credentials, email: "pilot-fresh-other-agent@example.test", run: RUN });
+    refused({ kind: RUN_KIND, credentials, email: EMAIL, run: { ...RUN, runId: "../x" } });
+    refused({ kind: RUN_KIND, credentials: "relative.json", email: EMAIL, run: RUN });
   });
 
   it("removes the credentials file only when it belongs to the recorded viewer", () => {

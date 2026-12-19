@@ -53,7 +53,26 @@ export function credentialsFor({ email, password }) {
   return { kind: CREDENTIALS_KIND, origin: ORIGIN, email, password };
 }
 
-/** Reads and validates the run record; refuses anything this command did not write. */
+const RUN_ID = /^[0-9a-z]{1,12}-[0-9a-f]{12}$/;
+const RECORD_KEYS = ["credentials", "email", "kind", "run"];
+const RUN_KEYS = ["authUserIds", "ids", "runId", "signupRestaurantIds", "systemIdentifier"];
+
+/** @param {unknown} value */
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** @param {unknown} value @param {string[]} keys */
+function hasExactKeys(value, keys) {
+  if (!isObject(value)) return false;
+  const actual = Object.keys(value).sort();
+  return actual.length === keys.length && actual.every((key, i) => key === keys[i]);
+}
+
+/**
+ * Reads the run record and checks its outer shape exactly, before the stack lock:
+ * the known keys and no other, the viewer's deterministic email for the run id, and
+ * no password. The fixture checks the rest under the lock (ids recomputed from the
+ * run id, the cluster, and each target in the owner session).
+ */
 export function readRunRecord(path) {
   let value;
   try {
@@ -62,21 +81,23 @@ export function readRunRecord(path) {
     if (error.code === "ENOENT") throw new Error(`REFUSING: no viewer run is recorded at ${path}; there is nothing to clean up.`);
     throw new Error(`REFUSING: the viewer run record at ${path} is unreadable.`);
   }
-  if (value?.kind !== RUN_KIND || typeof value.credentials !== "string" || !isAbsolute(value.credentials) ||
-      typeof value.email !== "string" || !value.run || typeof value.run.runId !== "string" ||
-      typeof value.run.authUserIds !== "object" || typeof value.run.ids !== "object" || "password" in value) {
-    throw new Error(`REFUSING: ${path} is not a viewer run record written by pnpm agent:viewer.`);
-  }
+  const run = value?.run;
+  const valid = hasExactKeys(value, RECORD_KEYS) && value.kind === RUN_KIND &&
+    typeof value.credentials === "string" && isAbsolute(value.credentials) &&
+    hasExactKeys(run, RUN_KEYS) && typeof run.runId === "string" && RUN_ID.test(run.runId) &&
+    value.email === `pilot-fresh-${run.runId}-agent@example.test` && typeof run.systemIdentifier === "string" &&
+    ["authUserIds", "signupRestaurantIds", "ids"].every((key) => isObject(run[key]));
+  if (!valid) throw new Error(`REFUSING: ${path} is not a viewer run record written by pnpm agent:viewer.`);
   return value;
 }
 
-/** Removes the credentials file only when it is the one this run wrote. */
+/** Removes the credentials file only when it is the one this run wrote; any other file stays. */
 export function removeViewerFiles(record, runPath) {
   try {
     const credentials = JSON.parse(readFileSync(record.credentials, "utf8"));
     if (credentials?.kind === CREDENTIALS_KIND && credentials.email === record.email) rmSync(record.credentials, { force: true });
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
   }
   rmSync(runPath, { force: true });
 }

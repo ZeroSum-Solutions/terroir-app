@@ -69,8 +69,10 @@
 //   FRESH_CANDIDATE_PUBLISHABLE_KEY   the fresh profile's anon/publishable key
 //   FRESH_CANDIDATE_SERVICE_ROLE_KEY  the fresh profile's service_role key,
 //                                     used ONLY for the GoTrue admin API
-//                                     (auth.admin.createUser), never for
-//                                     table reads/writes in this module
+//                                     (createUser, deleteUser) and for the one
+//                                     witness read before each Auth batch and
+//                                     write (./pilot-fresh-guarded.ts); never
+//                                     for any other table read or any write
 //
 // WHAT THIS FIXTURE PROVISIONS (all through the owner-role psql session): seven
 // Auth users, one per PilotFreshActorName; one operating group, two business
@@ -98,41 +100,41 @@
 // isDisjointFromReserved, freshId, constants), ./pilot-fresh-sql.ts (SQL
 // literal helpers, runOwnerSql, the provisioning and revoke builders),
 // ./pilot-fresh-cleanup-sql.ts (cleanup SQL, the retained-ledger guard and its
-// verification) and this file (the fixture factory + public API). Every export
-// the tests import is re-exported from here.
+// verification), ./pilot-fresh-guarded.ts (the guarded owner and HTTP doors, the
+// witness and the owner-session Auth checks), ./pilot-fresh-record.ts (the run
+// record and its checks) and this file (the fixture factory + public API). Every
+// export the tests import is re-exported from here.
 
 import { randomBytes } from "node:crypto";
 
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
   FRESH_CANDIDATE,
   FRESH_ID_PREFIX,
+  NAMES,
   RESERVED_ID_PREFIXES,
-  assertHttpStillVerified,
+  fixtureEmail,
   freshId,
   isDisjointFromReserved,
   loadFreshRuntimeEnv,
-  ownerTargetFor,
   parseFreshRuntimeEnv,
   type Actor,
   type FreshRuntime,
-  type GuardOptions,
-  type OwnerTarget,
   type PilotFreshActorName,
   type VerifiedRuntime,
 } from "./pilot-fresh-env";
 import {
   buildCleanupSql,
+  buildSignupCleanupSql,
   retainedLedgerOutcome,
+  signupRestaurantName,
+  type FixtureSignup,
   type PilotFreshCleanupOutcome,
 } from "./pilot-fresh-cleanup-sql";
-import {
-  buildProvisioningSql,
-  buildRevokeSql,
-  runOwnerSql,
-  type ProvisioningIds,
-} from "./pilot-fresh-sql";
+import { guardedOps, type GuardedOps, type PilotFreshDeps } from "./pilot-fresh-guarded";
+import { RECORD_MISMATCH_MARKER, buildRecordCheckSql, parseRunRecord, type PilotFreshRunRecord } from "./pilot-fresh-record";
+import { buildProvisioningSql, buildRevokeSql, type ProvisioningIds } from "./pilot-fresh-sql";
 
 export {
   FRESH_CANDIDATE,
@@ -143,17 +145,11 @@ export {
   loadFreshRuntimeEnv,
   parseFreshRuntimeEnv,
 };
-export type { FreshRuntime, PilotFreshActorName, PilotFreshCleanupOutcome };
+export type { FreshRuntime, PilotFreshActorName, PilotFreshCleanupOutcome, PilotFreshDeps, PilotFreshRunRecord };
 
 // The checked-in src/types/database.ts is generated from the pre-0152/0153
-// schema and does not yet declare actors/tenants/operating_groups/
-// businesses/venues/scope_grants (tracked as the C8 generation gap in
-// docs/plans/2026-09-08-session-checkpoint/outputs/
-// database-remaining-execution-readiness.md). That file must never be
-// hand-edited, so this fixture's clients are deliberately untyped rather
-// than typed against a Database shape that would misrepresent the fresh
-// schema. Once fresh-profile type generation lands, callers should switch
-// to SupabaseClient<Database> the way src/test/fixtures/pilot.ts does.
+// schema and does not yet declare the fresh scope tables, and it must never be
+// hand-edited, so this fixture's clients are deliberately untyped.
 type FreshDb = SupabaseClient;
 
 export type PilotFreshFixture = {
@@ -162,183 +158,210 @@ export type PilotFreshFixture = {
   ids: {
     businesses: { a: string; b: string };
     venues: { a1: string; a2: string; b1: string };
-    /**
-     * The single approved product this run publishes into business A / venue
-     * A1 — the Foucault Clos Rougeard 2019 750 ml bottle the receiving journey
-     * searches for (e2e/pilot-receiving.test.ts).
-     */
-    catalog: {
-      producerId: string;
-      wineId: string;
-      releaseId: string;
-      packageId: string;
-      approvalId: string;
-    };
+    /** The Foucault Clos Rougeard 2019 750 ml bottle the receiving journey searches for. */
+    catalog: ProvisioningIds["catalog"];
   };
   /** Ids for a later cleanup, without passwords. */
   record(): PilotFreshRunRecord;
   /** The runner's marker and cluster id as this fixture first read them. */
   verification(): VerifiedRuntime["verification"];
+  /** Clients whose every mutating request passes the guard (./pilot-fresh-guarded). */
   createAnonymousClient(): FreshDb;
-  createJwtClient(actor: PilotFreshActorName):
-    Promise<{ client: FreshDb; accessToken: string }>;
+  createJwtClient(actor: PilotFreshActorName): Promise<{ client: FreshDb; accessToken: string }>;
   revoke(actor: "revoked"): Promise<void>;
   /**
-   * Deletes every row and Auth user this fixture created (owner-SQL delete
-   * of the run's scope/catalog rows, then GoTrue admin deletion of each
-   * Auth user), so repeated live runs stay idempotent and self-cleaning
-   * rather than accumulating rows in the fresh profile.
+   * Deletes every row and Auth user this fixture created: the signups' restaurants
+   * (with their memberships and reason codes), then the run's scope and catalog
+   * rows, then each Auth user after the owner session confirms it is this run's.
+   * Every transaction starts with the record check (./pilot-fresh-record). A target
+   * already gone counts as done, so a failed cleanup can be run again.
    *
    * Answers `retained` instead when the run committed through
    * `pilot_commit_receipt`: 0153's history triggers refuse a delete from every
    * role (see ./pilot-fresh-cleanup-sql), those rows pin the scope and catalog
    * rows above them, and the Auth users stay too because `actors.auth_user_id`
-   * is ON DELETE SET NULL. Reruns are still safe — every identity is per-run —
-   * so this is reported, not thrown.
+   * is ON DELETE SET NULL. The signup rows are removed either way.
    */
   cleanup(): Promise<PilotFreshCleanupOutcome>;
 };
 
-/** The Auth admin calls this fixture makes. */
-type AdminAuth = Pick<SupabaseClient["auth"]["admin"], "createUser" | "deleteUser">;
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Injection points for the guard tests; live suites call with none. */
-export type PilotFreshDeps = {
-  guard?: GuardOptions;
-  admin?: (runtime: VerifiedRuntime) => AdminAuth;
-  runSql?: (target: OwnerTarget, sql: string) => void;
-};
-
-/** What cleanup needs, without passwords: enough to clean a run up later. */
-export type PilotFreshRunRecord = {
-  runId: string;
-  authUserIds: Record<PilotFreshActorName, string>;
-  ids: ProvisioningIds;
-};
-
-const NAMES: PilotFreshActorName[] = ["a1", "a1Cost", "a2", "b1", "revoked", "noGrant", "agent"];
-
-/**
- * The guarded operations. Every owner statement re-checks the runner's record
- * and runs behind the in-transaction cluster check; every Auth admin batch
- * re-checks the record and the container identity first.
- */
-function guardedOps(deps: PilotFreshDeps) {
-  const runtime = loadFreshRuntimeEnv(deps.guard);
-  const admin = deps.admin?.(runtime) ?? createClient(runtime.apiUrl, runtime.serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  }).auth.admin;
-  const runSql = deps.runSql ?? runOwnerSql;
-  return {
-    runtime,
-    owner: (sql: string) => runSql(ownerTargetFor(runtime, deps.guard), sql),
-    /** The admin client, handed out only after the check; call it right away. */
-    admin: (): AdminAuth => { assertHttpStillVerified(runtime, deps.guard); return admin; },
-  };
+/** A guard refusal the Auth client turned into a returned error is thrown, never read as a failed call. */
+function throwIfRefused(ops: GuardedOps): void {
+  const refusal = ops.takeRefusal();
+  if (refusal) throw refusal;
 }
 
-async function cleanupRun(record: PilotFreshRunRecord, ops: ReturnType<typeof guardedOps>): Promise<PilotFreshCleanupOutcome> {
-  const { groupId, businesses, venues, actorRowIds, catalog } = record.ids;
+/**
+ * Deletes users through the guarded admin client, each only after the owner
+ * session confirms it is this run's, and confirms each is gone. Already absent
+ * counts as done. Returns the users left, as `"name" (id)`.
+ */
+async function deleteRunUsers(ops: GuardedOps, runId: string, users: [PilotFreshActorName, string][]): Promise<string[]> {
+  if (users.length === 0) return [];
+  return ops.withWitness(async () => {
+    const left: string[] = [];
+    for (const [name, id] of users) {
+      const email = fixtureEmail(runId, name);
+      const state = ops.userState(id, email);
+      if (state === "absent") continue;
+      if (state === "expected") {
+        const result = await ops.admin().deleteUser(id).catch((error: unknown) => ({ error }));
+        throwIfRefused(ops);
+        if (!result.error && ops.userState(id, email) === "absent") continue;
+      }
+      left.push(`"${name}" (${id})`);
+    }
+    return left;
+  });
+}
+
+function signupsOf(record: PilotFreshRunRecord, names: readonly PilotFreshActorName[]): FixtureSignup[] {
+  return names.map((name) => ({
+    userId: record.authUserIds[name],
+    restaurantId: record.signupRestaurantIds[name],
+    restaurantName: signupRestaurantName(record.runId, name),
+  }));
+}
+
+async function cleanupRun(raw: PilotFreshRunRecord, ops: GuardedOps): Promise<PilotFreshCleanupOutcome> {
+  const record = parseRunRecord(raw, ops.runtime.verification.systemIdentifier);
+  const check = buildRecordCheckSql(record);
+  // Signup rows first, in their own transaction: they hang off the Auth users,
+  // not the scope rows, so a retained ledger does not keep them.
+  let signupFailure: string | null = null;
   try {
-    ops.owner(buildCleanupSql({ groupId, businesses, venues, actorRowIds, catalog }));
+    ops.owner(`${check}\n\n${buildSignupCleanupSql(signupsOf(record, NAMES))}`);
   } catch (error) {
-    const retained = retainedLedgerOutcome(error);
-    if (retained === null) throw error;
+    if (/REFUSING|FRESH_RECORD_MISMATCH/.test(message(error))) throw refusalOf(error);
+    signupFailure = message(error);
+  }
+  let retained: PilotFreshCleanupOutcome | null = null;
+  try {
+    ops.owner(`${check}\n\n${buildCleanupSql(record.ids)}`);
+  } catch (error) {
+    retained = retainedLedgerOutcome(error);
+    if (retained === null) {
+      if (signupFailure === null) throw refusalOf(error);
+      throw new Error(`${message(error)} Signup rows were not removed either: ${signupFailure}`);
+    }
     console.warn(`[pilot-fresh] cleanup retained rows: ${retained.detail}`);
-    return retained;
   }
-  // Attempt every deletion, then report all failures at once so a rerun
-  // never collides on actors an earlier failure left behind.
-  const admin = ops.admin();
-  const failed: string[] = [];
-  for (const name of NAMES) {
-    const { error } = await admin.deleteUser(record.authUserIds[name]);
-    if (error) failed.push(name);
+  if (signupFailure !== null) {
+    // The Auth users are kept: their memberships are what scopes a retry to this run.
+    throw new Error(`Fresh pilot fixture cleanup could not remove this run's signup rows: ${signupFailure}`);
   }
-  if (failed.length > 0) {
-    throw new Error(
-      `Fresh pilot fixture cleanup failed to delete Auth user(s) ${failed.map((n) => `"${n}"`).join(", ")}; details redacted.`,
-    );
+  if (retained !== null) return retained;
+  const left = await deleteRunUsers(ops, record.runId, NAMES.map((name) => [name, record.authUserIds[name]]));
+  if (left.length > 0) {
+    throw new Error(`Fresh pilot fixture cleanup failed to delete Auth user(s) ${left.join(", ")}; details redacted.`);
   }
   return { kind: "removed" };
 }
 
+/** A record mismatch is reported as a refusal that changed nothing. */
+function refusalOf(error: unknown): Error {
+  if (!message(error).includes(RECORD_MISMATCH_MARKER)) return error instanceof Error ? error : new Error(message(error));
+  return new Error(`REFUSING: the run record does not match the verified database; nothing was changed. ${message(error)}`, { cause: error });
+}
+
 /** Cleans up a run from its persisted record (the agent viewer command uses this). */
-export async function cleanupPilotFreshRun(record: PilotFreshRunRecord, deps: PilotFreshDeps = {}): Promise<PilotFreshCleanupOutcome> {
-  return cleanupRun(record, guardedOps(deps));
+export async function cleanupPilotFreshRun(record: unknown, deps: PilotFreshDeps = {}): Promise<PilotFreshCleanupOutcome> {
+  return cleanupRun(record as PilotFreshRunRecord, guardedOps(deps));
+}
+
+/**
+ * After a part-way setup failure the provisioning transaction rolled back, so only
+ * the Auth users created so far and their signup rows exist. Removes those and
+ * returns what could not be removed; never instead of the setup failure.
+ */
+async function rollbackSetup(ops: GuardedOps, runId: string, created: [PilotFreshActorName, Actor][], restaurants: Partial<Record<PilotFreshActorName, string>>): Promise<string[]> {
+  const ours = created.filter(([name, actor]) => ops.userState(actor.id, fixtureEmail(runId, name)) === "expected");
+  // A user Auth created that the verified database cannot see lives somewhere
+  // else: it is never deleted through this API, only reported.
+  const unseen = created.filter(([name]) => !ours.some(([own]) => own === name));
+  if (unseen.length > 0) {
+    return [`Auth user(s) ${unseen.map(([name, actor]) => `"${name}" (${actor.id})`).join(", ")} are not in the verified database and were not deleted`];
+  }
+  const signups = ours.flatMap(([name, actor]) => {
+    const restaurantId = restaurants[name] ?? ops.signupRestaurant(actor.id, signupRestaurantName(runId, name));
+    return restaurantId ? [{ userId: actor.id, restaurantId, restaurantName: signupRestaurantName(runId, name) }] : [];
+  });
+  if (signups.length > 0) {
+    try {
+      ops.owner(buildSignupCleanupSql(signups));
+    } catch (error) {
+      // Users stay when their signup rows could not be removed: their memberships
+      // are what scopes a retry to this run.
+      return [`signup rows were not removed (${message(error)})`];
+    }
+  }
+  const left = await deleteRunUsers(ops, runId, created.map(([name, actor]) => [name, actor.id]));
+  return left.length === 0 ? [] : [`Auth user(s) ${left.join(", ")} were not deleted`];
 }
 
 export async function createPilotFreshFixture(deps: PilotFreshDeps = {}): Promise<PilotFreshFixture> {
   const ops = guardedOps(deps);
   const { runtime } = ops;
-  const publishableKey = runtime.publishableKey;
   const runId = `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
-
-  const names = NAMES;
   const actors = {} as Record<PilotFreshActorName, Actor>;
-  // If creation or provisioning fails part-way, remove the Auth users already
-  // created so a rerun starts clean; the live afterAll never sees this fixture.
-  // A failed guard deletes nothing: the original error is what is reported.
-  const deleteCreatedUsers = async () => {
-    let admin: AdminAuth;
-    try { admin = ops.admin(); } catch { return; }
-    for (const created of Object.values(actors)) {
-      await admin.deleteUser(created.id).catch(() => undefined);
-    }
-  };
+  const restaurants: Partial<Record<PilotFreshActorName, string>> = {};
   let ids: ProvisioningIds;
   try {
-  const admin = ops.admin();
-  for (const name of names) {
-    const email = `pilot-fresh-${runId}-${name.toLowerCase()}@example.test`;
-    const password = `Terroir1-${randomBytes(24).toString("base64url")}!`;
-    const { data, error } = await admin.createUser({
-      email,
-      password,
-      email_confirm: true,
-      user_metadata: { restaurant_name: `Pilot Fresh ${runId} ${name}` },
+    await ops.withWitness(async () => {
+      for (const name of NAMES) {
+        const email = fixtureEmail(runId, name);
+        const password = `Terroir1-${randomBytes(24).toString("base64url")}!`;
+        const { data, error } = await ops.admin().createUser({
+          email, password, email_confirm: true, user_metadata: { restaurant_name: signupRestaurantName(runId, name) },
+        });
+        throwIfRefused(ops);
+        if (error || !data.user) throw new Error("Fresh pilot fixture Auth creation failed; details redacted.");
+        actors[name] = { id: data.user.id, email, password };
+        // Auth's database is proven per user before the next request goes out.
+        if (ops.userState(data.user.id, email) !== "expected") {
+          throw new Error(`REFUSING: Auth reported user "${name}" created, but the verified database does not hold it with this run's email.`);
+        }
+        const restaurantId = ops.signupRestaurant(data.user.id, signupRestaurantName(runId, name));
+        if (restaurantId === null) throw new Error(`Fresh pilot fixture signup "${name}" has no restaurant of this run in the verified database.`);
+        restaurants[name] = restaurantId;
+      }
     });
-    if (error || !data.user) {
-      throw new Error("Fresh pilot fixture Auth creation failed; details redacted.");
-    }
-    actors[name] = { id: data.user.id, email, password };
-  }
-
-  const built = buildProvisioningSql(runId, names, actors);
-  ids = built.ids;
-  ops.owner(built.sql);
+    const built = buildProvisioningSql(runId, [...NAMES], actors);
+    ids = built.ids;
+    ops.owner(built.sql);
   } catch (error) {
-    await deleteCreatedUsers();
-    throw error;
+    const created = NAMES.filter((name) => actors[name] !== undefined).map((name): [PilotFreshActorName, Actor] => [name, actors[name]]);
+    const listed = created.map(([name, actor]) => `"${name}" (${actor.id})`).join(", ");
+    const problems = await rollbackSetup(ops, runId, created, restaurants).catch((rollback: unknown) => [
+      `the rollback was refused (${message(rollback)})${listed ? `; these Auth user(s) may remain: ${listed}` : ""}`,
+    ]);
+    if (problems.length === 0) throw error;
+    throw new Error(`${message(error)} Cleanup after the failed setup also failed: ${problems.join("; ")}.`, { cause: error });
   }
 
-  const { businesses, venues, catalog } = ids;
   const record: PilotFreshRunRecord = {
     runId,
-    authUserIds: Object.fromEntries(names.map((name) => [name, actors[name].id])) as Record<PilotFreshActorName, string>,
+    systemIdentifier: runtime.verification.systemIdentifier,
+    authUserIds: Object.fromEntries(NAMES.map((name) => [name, actors[name].id])) as Record<PilotFreshActorName, string>,
+    signupRestaurantIds: restaurants as Record<PilotFreshActorName, string>,
     ids,
   };
+  const { businesses, venues, catalog } = ids;
 
   return {
     runId,
     actors,
     ids: { businesses, venues, catalog },
-    record: () => record,
+    record: () => structuredClone(record),
     verification: () => runtime.verification,
-    createAnonymousClient() {
-      return createClient(runtime.apiUrl, publishableKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
-    },
+    createAnonymousClient: () => ops.anon(),
     async createJwtClient(actorName) {
       const actor = actors[actorName];
-      const loginClient = createClient(runtime.apiUrl, publishableKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
-      const { data, error } = await loginClient.auth.signInWithPassword({
-        email: actor.email,
-        password: actor.password,
-      });
+      const loginClient = ops.anon();
+      const { data, error } = await loginClient.auth.signInWithPassword({ email: actor.email, password: actor.password });
+      throwIfRefused(ops);
       if (error || !data.session?.access_token || data.user.id !== actor.id) {
         throw new Error("Fresh pilot fixture password sign-in failed.");
       }
@@ -347,13 +370,7 @@ export async function createPilotFreshFixture(deps: PilotFreshDeps = {}): Promis
       if (verified.error || verified.data.user.id !== actor.id) {
         throw new Error("Fresh pilot fixture Auth actor verification failed.");
       }
-      return {
-        accessToken,
-        client: createClient(runtime.apiUrl, publishableKey, {
-          auth: { persistSession: false, autoRefreshToken: false },
-          global: { headers: { Authorization: `Bearer ${accessToken}` } },
-        }),
-      };
+      return { accessToken, client: ops.jwt(accessToken) };
     },
     async revoke(actorName) {
       ops.owner(buildRevokeSql(actors[actorName].id));
