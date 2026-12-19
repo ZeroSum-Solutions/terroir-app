@@ -196,13 +196,18 @@ function blanked(sql, spans, kinds) {
 }
 
 /**
- * What in a file names the client encoding, as "line N: <what>" entries (empty when
- * none). The lexer is a drift guard for plainly written UTF-8 files: it reads Unicode
- * text, which is what psql reads only while the session's client encoding is UTF8.
- * db:migrate pins that encoding for its session; this refuses what would undo the pin:
- * client_encoding or SET [LOCAL | SESSION] NAMES anywhere outside a comment: in code,
- * a string (set_config takes the name as a string), a quoted identifier or a
- * dollar-quoted body.
+ * What in a file names the client encoding or would read differently under another
+ * one, as "line N: <what>" entries (empty when none). The lexer is a drift guard for
+ * plainly written UTF-8 files: it reads Unicode text, which is what psql reads only
+ * while the session's client encoding is UTF8. db:migrate pins that encoding for its
+ * session; this refuses what would undo the pin or depend on it:
+ * (a) client_encoding or SET [LOCAL | SESSION] NAMES anywhere outside a comment: in
+ * code, a string (set_config takes the name as a string), a quoted identifier or a
+ * dollar-quoted body;
+ * (b) a non-ASCII character directly followed by a backslash in code or in a ''
+ * string, or by one of @ [ ] ^ ` { | } ~ in code. In SJIS, BIG5 or GBK such a byte can
+ * end a two-byte character, so psql would not see it. This also covers an encoding
+ * change (a) cannot see, such as a name built from pieces at run time.
  * Throws on an unterminated span (transactionControlIn refuses those first).
  * @param {string} sql
  * @returns {string[]}
@@ -220,6 +225,11 @@ export function clientEncodingIn(sql) {
   const named = blanked(sql, spans, ["comment"]);
   report(named, /client_encoding/gi, () => "client_encoding (a client encoding change)");
   report(named, /\bset\s+(?:(?:local|session)\s+)?names\b/gi, () => "SET NAMES (a client encoding change)");
+  const code = blanked(sql, spans, ["comment", "string", "identifier", "dollar"]);
+  report(code, /[\u0080-\uffff][\\@[\]^`{|}~]/g, (pair) => `a non-ASCII character before ${pair.at(-1)} in code`);
+  for (const [kind, start, end] of spans) {
+    if (kind === "string") report(sql.slice(start, end), /[\u0080-\uffff]\\/g, () => "a non-ASCII character before a backslash in a string", start);
+  }
   return found.sort((left, right) => left[0] - right[0]).map(([, entry]) => entry);
 }
 
