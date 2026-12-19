@@ -11,8 +11,9 @@
 // the canonical URL), and every statement goes to the database container it inspected
 // (pinned by id). It refuses, before any write, a history that is not an exact prefix
 // of this checkout, a pending migration without a paired down file, a symlinked down
-// directory or file, transaction control or a psql meta-command in a file it would run,
-// and more than three pending migrations. Each real apply or revert appends one line to
+// directory or file, a file that is not valid UTF-8, transaction control or a psql
+// meta-command in a file it would run, a file that names the client encoding, and more
+// than three pending migrations. Every psql session it opens has client encoding UTF8. Each real apply or revert appends one line to
 // ~/.cache/terroir-rebuild/migrate-journal.jsonl. See docs/runbooks/local-migrate.md.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -294,8 +295,9 @@ function revert({ migrations, stack, readDown, version, dryRun, deps }) {
 export function main(argv = process.argv.slice(2), deps = REAL) {
   const { mode, version, dryRun } = parseArgs(argv);
   deps.preflight();
-  // Checked before the lock: a bad file name, symlink, transaction statement or psql
-  // meta-command, or a symlinked down directory, refuses early.
+  // Checked before the lock: a bad file name, symlink, non-UTF-8 file, transaction
+  // statement, psql meta-command or client encoding name, or a symlinked down
+  // directory, refuses early.
   const migrations = forwardMigrations(deps.directory);
   assertDownDirectory(deps.directory);
   const readDown = (migration) => readDownFile(deps.directory, migration);

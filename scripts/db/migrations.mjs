@@ -134,8 +134,14 @@ const lineNumber = (entry) => Number(/^line (\d+)/.exec(entry)[1]);
 
 /**
  * What in a SQL file would break the one transaction `psql -1` runs it in, as
- * "line N: <what>" entries (empty when none). A small lexer that follows psql's
- * token rules skips -- and nested block comments, '' strings, quoted identifiers
+ * "line N: <what>" entries (empty when none).
+ *
+ * Scope: this is a drift guard for migrations written plainly in UTF-8 (committed,
+ * reviewed, immutable on main), not a byte-exact emulation of psql under every client
+ * encoding. db:migrate pins the client encoding to UTF8, every file must be valid
+ * UTF-8, and clientEncodingIn refuses a file that would undo the pin or depend on it.
+ *
+ * A small lexer that follows psql's token rules (for UTF-8 text) skips -- and nested block comments, '' strings, quoted identifiers
  * and dollar-quoted bodies, then reports (a) every top-level statement whose first
  * keyword is in TRANSACTION_HEADS and (b) every backslash outside those spans: psql
  * reads an unquoted backslash anywhere as a meta-command (\q, \i, \!), and no SQL

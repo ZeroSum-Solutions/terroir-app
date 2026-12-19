@@ -5,6 +5,21 @@ checkout that adds one to three migrations, and takes the newest one back off. I
 does not rebuild anything. Read [local-stack.md](local-stack.md) first: the same
 candidate identity, wrapper and host lock apply.
 
+## Scope
+
+The file checks below are a drift guard for migrations written plainly in UTF-8. Such
+files are committed, reviewed, and never edited once they are on `main`. The checks
+are not a byte-exact copy of psql under every client encoding. Instead, the encoding
+is fixed:
+
+- db:migrate pins its psql session's client encoding to UTF8.
+- A file that is not valid UTF-8 is refused.
+- A file that names the client encoding outside a comment is refused.
+- A file whose meaning would change under a two-byte client encoding is refused.
+
+The section [The client encoding](#the-client-encoding) gives the details, and
+[Limits](#limits) lists what the checks do not try to catch.
+
 ## When to use it
 
 - A branch adds a migration that is not on the stack yet, and `pnpm verify:phase`
@@ -36,13 +51,17 @@ Under the host stack lock (`~/.cache/terroir-rebuild/db.lock`, command `db:migra
 it makes the checks `pnpm verify:phase` makes: candidate status, the loopback
 network, container ownership with exactly one binding each, and the cluster behind
 the canonical database URL. Every statement goes to the database container that was
-inspected, pinned by its id. The lock is released on every exit.
+inspected, pinned by its id. Every psql it runs in that container has
+`PGCLIENTENCODING=UTF8`, and `show client_encoding` must answer `UTF8` before
+anything is written (a dry run makes this check too). The lock is
+released on every exit.
 
 Before the lock, for every run, after the preflight (a clean environment and the
 candidate config):
 
-- Every forward file in `supabase/migrations/` is a regular file with a valid name,
-  and none holds transaction control or a psql meta-command (see below).
+- Every forward file in `supabase/migrations/` is a regular file with a valid name
+  and valid UTF-8. No forward file holds transaction control or a psql meta-command,
+  names the client encoding, or holds `COPY ... FROM STDIN` (see below).
 - `supabase/migrations/down`, when it exists, is a real directory, not a symlink or a
   file. A missing down directory passes this check; the down-file check under the
   lock then names the missing down file.
@@ -54,10 +73,18 @@ Apply:
 - At most three may be pending. A stack further behind is told to rebuild
   (`pnpm db:bootstrap`) before any down file is checked.
 - Each pending migration needs a paired down file in `supabase/migrations/down/`
-  that is a regular file (not a symlink, a directory or a FIFO; it is opened without
-  following a symlink and without waiting on a FIFO) with at least one statement, no
-  transaction control and no psql meta-command. A down file that cannot be opened is
-  refused with its error code (for example `EACCES`).
+  that passes these checks:
+  - It is a regular file, not a symlink, a directory or a FIFO. It is opened without
+    following a symlink and without waiting on a FIFO.
+  - It is valid UTF-8.
+  - It holds at least one statement.
+  - It holds no transaction control and no psql meta-command.
+  - It does not name the client encoding (see below).
+  - It holds no `COPY ... FROM STDIN`, which would read the history delete that
+    follows it on stdin as data.
+
+  A down file that cannot be opened is refused with its error code (for example
+  `EACCES`).
 - Each file runs in one `psql -1` transaction with its history row. Afterwards the
   history must match the whole checkout.
 - With nothing pending it prints `nothing to apply` and exits 0.
@@ -89,13 +116,14 @@ small lexer that follows psql's token rules skips `--` and nested `/* */` commen
   string, such as `'a\'`;
 - a NUL character: psql reads a line as a C string and drops the rest of it.
 
-The token rules are psql's. Every character outside ASCII is an identifier
-character, so `×$$`, a word that ends in a combining accent before `$$`, and a word
+The token rules are psql's, for a file read as UTF-8 with the client encoding UTF8.
+Every character outside ASCII is then an identifier character, so `×$$`, a word that ends in a combining accent before `$$`, and a word
 followed by a no-break space and `$$` are identifiers, not dollar quotes. Only space, tab, line
 feed, carriage return, form feed and vertical tab are blanks. A digit does not start
 an identifier, so in `1$$` the `$$` opens a dollar quote, and a word right after a
-digit is number junk, not a string prefix (`1e'x'` holds a plain string). `E''`
-strings always take backslash escapes; `B''`, `X''` and `U&''` strings never do. A
+digit is number junk, not a string prefix (`1e'x'` holds a plain string). In UTF-8,
+`E''` strings always take backslash escapes, and `B''`, `X''` and `U&''` strings never
+do. A
 UTF-8 byte order mark at the start of a file is skipped, as psql skips it.
 
 A plain `''` string takes backslash escapes only while `standard_conforming_strings`
@@ -116,6 +144,67 @@ pending migration or for the newest recorded one, so these are never read on a s
 at `main`'s history. Migrations on `main` are not edited; a revert of one of these
 versions is not available here. No forward file is refused.
 
+## The client encoding
+
+The lexer reads the file as Unicode text. psql reads bytes in the session's client
+encoding. In SJIS, BIG5 or GBK, a byte from 0x40 to 0x7E can be the second byte of a
+two-byte character. Under those encodings psql can skip a backslash or a bracket that
+the lexer sees, and a top-level `commit` can then run without the lexer seeing it. So
+db:migrate fixes the encoding instead of reading every encoding:
+
+- **The pin.** db:migrate runs psql in the database container as
+  `docker exec -e PGCLIENTENCODING=UTF8 ... psql`. libpq sends the encoding as a
+  startup parameter, and a startup parameter outranks a role or database default. The
+  stack check reads `show client_encoding` through the same session settings and
+  refuses anything but `UTF8`.
+- **UTF-8 only.** A forward or down file that is not valid UTF-8 is refused (a Latin-1
+  or SJIS byte, a truncated sequence). A leading byte order mark is kept and skipped,
+  as before.
+- **No encoding change.** A file is refused when `client_encoding`, or `SET NAMES`
+  (also `SET LOCAL NAMES` and `SET SESSION NAMES`), appears outside a comment, in any
+  letter case. This covers code, strings (`set_config('client_encoding', ...)`),
+  quoted identifiers and dollar-quoted bodies. A comment inside a dollar-quoted body is
+  part of the body and counts. A mention in a top-level `--` or `/* */` comment is
+  accepted. `pg_client_encoding()` contains the name and is refused too.
+- **No two-byte reading.** A file is refused when a non-ASCII character is directly
+  followed by a backslash in code or in a `''` string of any kind. It is also refused
+  when a non-ASCII character is directly followed by one of `@`, `[`, `]`, `^`,
+  `` ` `` (backtick), `{`, `|`, `}` or `~` in code. These are the characters a
+  two-byte encoding can hide and that change what the lexer reads. Letters, digits and `_` read the same either way. Inside a comment,
+  a dollar-quoted body or a quoted identifier, these characters do not change the
+  reading, so they are accepted there.
+
+No committed forward or down file is refused by these encoding checks. Forward files
+are checked by `forwardMigrations`, so `pnpm db:bootstrap` and `pnpm verify:phase`
+refuse the same files. Only db:migrate pins the session encoding.
+
+## Limits
+
+The checks do not try to catch these:
+
+- **A role or database default for `client_encoding`.** An earlier migration could
+  set one. The pin overrides it for db:migrate's session, and the session check
+  confirms `UTF8`.
+- **An encoding change the name check cannot see.** Examples are a function created
+  by an earlier migration that calls `set_config` when a later file runs it, and a
+  name built at run time (`'client_' || 'encoding'`, `chr()`, `U&` or `E''`
+  escapes). The two-byte rule above still refuses the byte patterns that SJIS, BIG5 or
+  GBK could hide.
+- **Anything that needs a non-UTF-8 file.** Such a file is refused, not read.
+- **`1.e'...'`.** The lexer reads it as an `E''` string, but psql reads number junk
+  and then a plain string. The server rejects the junk, and `ON_ERROR_STOP` stops the
+  run inside the `-1` transaction.
+- **A swap of the down directory during a run.** `lstat` checks that
+  `supabase/migrations/down` is a real directory, before the lock and again just
+  before a down file is read. The down file is then opened with `O_NOFOLLOW`, which
+  checks only the last path component. A directory replaced by a symlink between the
+  `lstat` and the open would be read through. This needs local write access during
+  the run.
+- **psql variable interpolation (`:name`).** It is not modelled. With `-X` and only
+  `ON_ERROR_STOP` set, interpolation cannot produce transaction control.
+- **A statement that is a syntax error.** The lexer and psql can read it differently.
+  psql runs with `ON_ERROR_STOP=1` inside `-1`, so nothing after that statement runs.
+
 ## Refusals, and checks after a write
 
 These refuse before anything is written: no database write, no new journal file and
@@ -125,8 +214,10 @@ cluster checks and the history query).
 - Any argument other than the four forms (before the preflight and the lock).
 - The preflight: a clean process environment and the candidate config (before the
   lock).
-- A forward file or down directory check above (before the lock).
-- The candidate, network, container and cluster checks (under the lock).
+- A forward file or down directory check above (before the lock), including a file
+  that is not valid UTF-8 or that names the client encoding.
+- The candidate, network, container and cluster checks, and the session's client
+  encoding (under the lock).
 - A history that is not an exact prefix (apply) or not the whole checkout (revert),
   more than three pending, a revert of anything but the newest, and every down-file
   check (under the lock, before the first write).
