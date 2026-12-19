@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDS, fakeClient, grant, world } from "@/adapters/agents/context/fake-client.test-helper";
 import { issueConversationId } from "@/domains/agents/conversation";
 import { scriptedModel } from "@/domains/agents/conversation/turn-fakes.test-helper";
+import type { ProposalView } from "@/domains/agents/proposal";
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
 import { createReadToolRegistry } from "@/domains/agents/tools";
 import { catalogEntry, fakePorts, identity, lot, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
@@ -37,6 +38,12 @@ const here = { businessId: IDS.business, venueId: IDS.venue };
 const WINE = identity(1, { wineName: "Synthetic Reserve" });
 const STOCK: FakeData = { stock: { lots: [lot(1, 1, 4, WINE, here)], bottles: [] }, catalog: [catalogEntry(1, { ...here, ...WINE })] };
 const SIX = { kind: "receive.commit", approvalId: catalogEntry(1).approvalId, packageId: WINE.packageId, packageCount: "6", sourceRef: "DEL-6" };
+/** What the proposal must say: the submitted six bottles, named from the venue's catalog. */
+const SIX_SUMMARY = {
+  approvalId: SIX.approvalId, packageId: SIX.packageId, packageCount: "6", sourceRef: "DEL-6", hasCost: false,
+  producerName: "Producer 1", wineName: "Synthetic Reserve", vintageKind: "year", vintageYear: 2020, packageKind: "bottle", volumeMl: 750,
+};
+const SIX_MESSAGE = "I proposed receiving 6 bottles of Synthetic Reserve 2020. Nothing is in stock until you confirm it.";
 const START_KEY = "5a000000-0000-4000-8000-0000000000e2";
 const OWNER = { userId: IDS.user, actorId: IDS.actor, ...here };
 
@@ -46,7 +53,35 @@ const post = (body: unknown, query = `businessId=${IDS.business}&venueId=${IDS.v
 const first = (message = "Receive six bottles of Synthetic Reserve.") =>
   ({ startKey: START_KEY, turn: 1, message, history: [], screen: { route: "/pilot/stock" } });
 
-let proposals: Map<string, unknown>;
+type ProposeArgs = { p_id: string; p_business_id: string; p_venue_id: string; p_payload: Record<string, string> };
+type Stored = { request: string; view: ProposalView };
+let proposals: Map<string, Stored>;
+
+/**
+ * `pilot_agent_propose` as far as this route can tell: the view is built from
+ * the submitted payload and the venue's catalog, a retry of the same request
+ * returns it, and a changed request under the same id is refused with the
+ * conflict 0170's `replay_proposal` raises.
+ */
+async function proposeRpc(_name: string, args: ProposeArgs) {
+  const { operationKey, approvalId, packageId, packageCount, sourceRef } = args.p_payload;
+  const request = JSON.stringify([args.p_business_id, args.p_venue_id, operationKey, approvalId, packageId, packageCount, sourceRef]);
+  const prior = proposals.get(args.p_id);
+  if (prior) {
+    return prior.request === request ? { data: prior.view, error: null } : { data: null, error: { code: "23505", message: "STOCK_OPERATION_CONFLICT" } };
+  }
+  const entry = STOCK.catalog!.find((row) => row.approvalId === approvalId && row.packageId === packageId)!;
+  const view = proposalView({
+    id: args.p_id, businessId: args.p_business_id, venueId: args.p_venue_id, operationKey,
+    summary: {
+      ...proposalView().summary, approvalId, packageId, packageCount, sourceRef, hasCost: false,
+      producerName: entry.producerName, wineName: entry.wineName, vintageKind: entry.vintageKind, vintageYear: entry.vintageYear,
+      packageKind: entry.packageKind, volumeMl: entry.volumeMl,
+    },
+  });
+  proposals.set(args.p_id, { request, view });
+  return { data: view, error: null };
+}
 
 function signIn(grants = [grant({ can_receive: true })], userId: string | null = IDS.user) {
   createClientMock.mockResolvedValue(fakeClient(world(grants), { userId }).client);
@@ -58,12 +93,7 @@ beforeEach(() => {
   turn.data = STOCK;
   turn.script = [{ kind: "tool", callId: "c1", name: "stock_on_hand", input: { packageId: WINE.packageId } }, { kind: "propose", intent: SIX }];
   proposals = new Map();
-  transportClientMock.mockResolvedValue({ rpc: vi.fn(async (_name: string, args: { p_id: string; p_business_id: string; p_venue_id: string; p_payload: { operationKey: string } }) => {
-    if (!proposals.has(args.p_id)) {
-      proposals.set(args.p_id, proposalView({ id: args.p_id, businessId: args.p_business_id, venueId: args.p_venue_id, operationKey: args.p_payload.operationKey }));
-    }
-    return { data: proposals.get(args.p_id), error: null };
-  }) });
+  transportClientMock.mockResolvedValue({ rpc: vi.fn(proposeRpc) });
   signIn();
 });
 
@@ -75,13 +105,27 @@ describe("POST /api/pilot/agent/turn over the real context resolver and read too
     const body = await response.json();
     expect(body.conversation).toEqual({ id: issued, turn: 1 });
     expect(body.scope).toEqual(here);
-    expect(body.result).toMatchObject({ kind: "proposal", proposal: { status: "pending" } });
+    expect(body.result).toMatchObject({ kind: "proposal", proposal: { status: "pending", summary: SIX_SUMMARY } });
+    expect(body.message).toBe(SIX_MESSAGE);
     const shown = turn.models[0].seen[1].at(-1)!;
     expect(shown.role).toBe("tool");
     expect(JSON.parse(shown.text).data.groups[0]).toMatchObject({ packageId: WINE.packageId, sealedPackages: 4 });
 
     const replay = await (await POST(post(first()))).json();
     expect(replay.result.proposal.id).toBe(body.result.proposal.id);
+    expect(replay.result.proposal.summary).toMatchObject(SIX_SUMMARY);
+    expect(replay.message).toBe(SIX_MESSAGE);
+    expect(proposals.size).toBe(1);
+  });
+
+  it("refuses a changed proposal on the same turn, as the database's replay check does", async () => {
+    expect((await (await POST(post(first()))).json()).message).toBe(SIX_MESSAGE);
+    turn.script = [{ kind: "propose", intent: { ...SIX, packageCount: "7" } }];
+    const changed = await POST(post(first("Receive seven bottles of Synthetic Reserve.")));
+    expect(changed.status).toBe(200);
+    const body = await changed.json();
+    expect(body.result).toEqual({ kind: "refused", reason: "STOCK_OPERATION_CONFLICT" });
+    expect(body.message).toBe("This proposal conflicts with stock that was already recorded.");
     expect(proposals.size).toBe(1);
   });
 
