@@ -22,9 +22,10 @@ const MAX_ROUTE = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const routeSchema = z.string().max(MAX_ROUTE)
-  // A same-site path only: one leading slash, path characters, no query,
-  // fragment, scheme, backslash, whitespace or control character.
-  .regex(/^\/(?!\/)[A-Za-z0-9\-._~/[\]%]*$/)
+  // A same-site path only: one leading slash and plain path characters. No
+  // percent escape (so no encoded dot segment), query, fragment, scheme,
+  // backslash, whitespace or control character.
+  .regex(/^\/(?!\/)[A-Za-z0-9\-._~/[\]]*$/)
   .refine((value) => !value.split("/").some((segment) => segment === ".." || segment === "."));
 
 const uuidSchema = z.string().regex(UUID).transform((value) => value.toLowerCase());
