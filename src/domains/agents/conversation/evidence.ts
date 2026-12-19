@@ -17,6 +17,9 @@ import type { EvidenceGroup, EvidenceRef } from "./ports";
  *   call keeps at least 12.
  * - Each group says how many observations the call made and how many were
  *   dropped; `evidenceTrimmed` is true whenever any call lost one.
+ * - The collector holds only each call's leading `TURN_EVIDENCE_LIMIT`
+ *   distinct references plus its count (no call can keep more than the whole
+ *   turn budget), so its state stays bounded whatever the tools return.
  */
 export const TOOL_EVIDENCE_CEILING = 10_000;
 export const TURN_EVIDENCE_LIMIT = 200;
@@ -39,28 +42,32 @@ export function shareBudget(sizes: readonly number[], budget: number): number[] 
 }
 
 export function evidenceCollector() {
-  const calls: { callId: string; tool: string; refs: EvidenceRef[] }[] = [];
+  const calls: { callId: string; tool: string; refs: EvidenceRef[]; observed: number }[] = [];
   return {
     add(callId: string, tool: string, refs: readonly EvidenceRef[]): void {
       const seen = new Set<string>();
-      const observed: EvidenceRef[] = [];
+      const kept: EvidenceRef[] = [];
       for (const ref of refs) {
         const key = JSON.stringify([ref.kind, ref.id, ref.asOf]);
         if (seen.has(key)) continue;
         seen.add(key);
-        observed.push({ kind: ref.kind, id: ref.id, label: ref.label, asOf: ref.asOf });
+        if (kept.length < TURN_EVIDENCE_LIMIT) kept.push({ kind: ref.kind, id: ref.id, label: ref.label, asOf: ref.asOf });
       }
-      if (observed.length > 0) calls.push({ callId, tool, refs: observed });
+      if (seen.size > 0) calls.push({ callId, tool, refs: kept, observed: seen.size });
+    },
+    /** How many references the collector holds right now (at most `TURN_EVIDENCE_LIMIT` per call). */
+    retained(): number {
+      return calls.reduce((sum, call) => sum + call.refs.length, 0);
     },
     result(): { evidence: EvidenceGroup[]; evidenceTrimmed: boolean } {
-      const quota = shareBudget(calls.map((call) => call.refs.length), TURN_EVIDENCE_LIMIT);
+      const quota = shareBudget(calls.map((call) => call.observed), TURN_EVIDENCE_LIMIT);
       const evidence = calls.map((call, index) => ({
         callId: call.callId,
         tool: call.tool,
         refs: call.refs.slice(0, quota[index]).map((ref) => ({ ...ref })),
-        observed: call.refs.length,
-        dropped: call.refs.length - quota[index],
-        trimmed: quota[index] < call.refs.length,
+        observed: call.observed,
+        dropped: call.observed - quota[index],
+        trimmed: quota[index] < call.observed,
       }));
       return { evidence, evidenceTrimmed: evidence.some((group) => group.trimmed) };
     },

@@ -18,4 +18,4 @@ export type {
   TurnTools,
 } from "./ports";
 export { RECEIVE_CAPABILITIES, proposalText } from "./propose-step";
-export { FAULT_BUDGET, TOOL_CALL_CEILING, runTurn } from "./run-turn";
+export { EVIDENCE_FIELD_LIMITS, FAULT_BUDGET, TOOL_CALL_CEILING, runTurn } from "./run-turn";
