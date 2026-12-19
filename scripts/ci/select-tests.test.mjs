@@ -350,7 +350,7 @@ function docsMentions(/** @type {string} */ root, /** @type {readonly string[]} 
   return hits.sort();
 }
 
-test("drift guard: no test outside DOCS_READING_ROOTS mentions docs/; add its root to the list if one does", async () => {
+test("drift guard: no test outside DOCS_READING_ROOTS, or module it imports, mentions docs/ (comments count)", async () => {
   const { load } = await import("js-yaml");
   const workflow = load(readFileSync(join(repoRoot, ".github/workflows/rebuild-source.yml"), "utf8"));
   const step = workflow.jobs.source.steps.find((/** @type {{ name: string }} */ item) => item.name === "Affected pilot application and domain source tests");
@@ -359,7 +359,8 @@ test("drift guard: no test outside DOCS_READING_ROOTS mentions docs/; add its ro
   assert.ok(docsMentions(repoRoot, DOCS_READING_ROOTS).length > 0, "the guard sees the inventory tests read docs/");
   const others = roots.filter((/** @type {string} */ root) => !DOCS_READING_ROOTS.includes(root));
   const drifted = docsMentions(repoRoot, others);
-  assert.deepEqual(drifted, [], `these files mention docs/ outside DOCS_READING_ROOTS; add their root to the list: ${drifted.join(", ")}`);
+  assert.deepEqual(drifted, [], `these files mention docs/ outside DOCS_READING_ROOTS: ${drifted.join(", ")}. ` +
+    "A real read: add its root to DOCS_READING_ROOTS. A plain citation: add the exact substring to NOT_READS with a reason.");
 });
 
 /** Synthetic trees for the drift guard; each top-level folder is one case. */
