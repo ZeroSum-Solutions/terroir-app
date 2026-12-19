@@ -6,6 +6,7 @@ import {
   coverageFailures, discoverTransportFiles, discoverWriteFiles, routeMethodFailures, unsupportedRouterRoots,
 } from "./agent-action-map.helpers";
 import { probeRoots, rowFor } from "./agent-action-map.probe";
+import type { ActionRow, OutsideEntry } from "./agent-action-map.data";
 
 // Every probe lives in a temporary directory with the repo layout. No file is written inside the real src/.
 const probes = probeRoots();
@@ -154,8 +155,8 @@ describe("rows and the outside-the-map list fail closed both ways", () => {
 
   it("fails a malformed, duplicate or reasonless exclusion, and a file under two exclusions", () => {
     const rows = [rowFor(route, "POST")];
-    expect(coverageFailures(files(), rows, [out("src/lib")]).join()).toContain("exclusion prefix must be a folder under src/ ending in /: src/lib");
-    expect(coverageFailures(files(), rows, [out("lib/")]).join()).toContain("exclusion prefix must be a folder under src/ ending in /: lib/");
+    expect(coverageFailures(files(), rows, [out("src/lib")])).toContain("stale exclusion: src/lib");
+    expect(coverageFailures(files(), rows, [out("lib/")]).join()).toContain("exclusion must name a file or a folder under src/: lib/");
     expect(coverageFailures(files(), rows, [out("src/lib/"), out("src/lib/")]).join()).toContain("exclusion listed twice: src/lib/");
     expect(coverageFailures(files(), rows, [out("src/lib/", " ")])).toEqual(["exclusion has no reason: src/lib/"]);
     expect(coverageFailures(files(), rows, [out("src/"), out("src/lib/")]).join()).toContain(`write file under more than one exclusion: ${action}`);
@@ -172,27 +173,27 @@ describe("the method column of a rowed route file is checked against the shared 
   const both = `${POST}export async function DELETE() { return new Response(null); }\n`;
 
   it("passes when the rows name exactly the file's write methods", () => {
-    expect(routeMethodFailures(probe({ [route]: both }), [rowFor(route, "POST"), rowFor(route, "DELETE")])).toEqual([]);
+    expect(routeMethodFailures(probe({ [route]: both }), [rowFor(route, "POST"), rowFor(route, "DELETE")], [])).toEqual([]);
   });
 
   it("fails an unrowed write method on a rowed file, and a row for a method the file does not export", () => {
     const root = probe({ [route]: both });
-    expect(routeMethodFailures(root, [rowFor(route, "POST")])).toEqual([`write method has no row: DELETE ${route}`]);
-    expect(routeMethodFailures(root, [rowFor(route, "POST"), rowFor(route, "DELETE"), rowFor(route, "PUT")])).toEqual([`row method is not exported: PUT ${route}`]);
+    expect(routeMethodFailures(root, [rowFor(route, "POST")], [])).toEqual([`write method has no row: DELETE ${route}`]);
+    expect(routeMethodFailures(root, [rowFor(route, "POST"), rowFor(route, "DELETE"), rowFor(route, "PUT")], [])).toEqual([`row method is not exported: PUT ${route}`]);
   });
 
   it("fails a rowed route file that the inventory does not read", () => {
     const file = "src/app/zz/route.tsx";
-    expect(routeMethodFailures(probe({ [file]: POST }), [rowFor(file, "POST")])).toEqual([`route inventory does not read the rowed file: ${file}`]);
+    expect(routeMethodFailures(probe({ [file]: POST }), [rowFor(file, "POST")], [])).toEqual([`route inventory does not read the rowed file: ${file}`]);
   });
 
   it("checks a write route file rowed only as a server action", () => {
     const file = "src/app/api/pilot/zz-sa/route.ts";
     const root = probe({ [file]: `"use server";\n${POST}` });
-    expect(routeMethodFailures(root, [rowFor(file, "server action")])).toEqual([`write method has no row: POST ${file}`]);
-    expect(routeMethodFailures(root, [rowFor(file, "POST"), rowFor(file, "server action")])).toEqual([]);
+    expect(routeMethodFailures(root, [rowFor(file, "server action")], [])).toEqual([`write method has no row: POST ${file}`]);
+    expect(routeMethodFailures(root, [rowFor(file, "POST"), rowFor(file, "server action")], [])).toEqual([]);
     const tsx = "src/app/zz-sa/route.tsx";
-    expect(routeMethodFailures(probe({ [tsx]: `"use server";\n${POST}` }), [rowFor(tsx, "server action")]))
+    expect(routeMethodFailures(probe({ [tsx]: `"use server";\n${POST}` }), [rowFor(tsx, "server action")], []))
       .toEqual([`route inventory does not read the rowed file: ${tsx}`]);
   });
 });
@@ -209,11 +210,13 @@ describe("a file that is both a write route file and a server action file needs 
   it("passes with a row for each write method and a server action row", () => {
     const rows = [rowFor(file, "POST"), rowFor(file, "DELETE"), rowFor(file, "server action")];
     expect(coverageFailures(files(), rows, [])).toEqual([]);
-    expect(routeMethodFailures(probe({ [file]: text }), rows)).toEqual([]);
+    expect(routeMethodFailures(probe({ [file]: text }), rows, [])).toEqual([]);
   });
 
-  it("fails when it is rowed only as a server action", () => {
-    expect(coverageFailures(files(), [rowFor(file, "server action")], [])).toEqual([`route write file has no method row: ${file}`]);
+  it("fails when it is rowed only as a server action while the inventory reports a write method", () => {
+    const rows = [rowFor(file, "server action")];
+    expect(coverageFailures(files(), rows, [])).toEqual([]);
+    expect(routeMethodFailures(probe({ [file]: text }), rows, [])).toEqual([`write method has no row: POST ${file}`, `write method has no row: DELETE ${file}`]);
   });
 
   it("fails when it is rowed only by its methods", () => {
@@ -222,5 +225,88 @@ describe("a file that is both a write route file and a server action file needs 
 
   it("still reports a wholly unrowed file once, as unclassified", () => {
     expect(coverageFailures(files(), [], [])).toEqual([`unclassified write file: ${file}`]);
+  });
+});
+
+describe("a route.ts under src/app/api whose markers fire but for which the inventory reports no write method", () => {
+  const all = (root: string, rows: readonly ActionRow[], outside: readonly OutsideEntry[] = []) => [
+    ...coverageFailures(discoverWriteFiles(root), rows, outside), ...routeMethodFailures(root, rows, outside),
+  ];
+  const file = (prefix: string, reason = "why"): OutsideEntry => ({ prefix, reason });
+  const inline = 'export async function GET() { return new Response(null); }\nasync function save() {\n  "use server";\n}\n';
+
+  describe("(a) a GET-only route that names POST in a fetch call", () => {
+    const route = "src/app/api/pilot/zz-fetch/route.ts";
+    const root = () => probe({ [route]: `${GET}export const load = (u: string) => fetch(u, { method: "POST" });\n` });
+
+    it("is unclassified without a row or an exclusion", () => {
+      expect(all(root(), [])).toEqual([`unclassified write file: ${route}`]);
+    });
+    it("is cleared by an exclusion that names the file", () => {
+      expect(all(root(), [], [file(route)])).toEqual([]);
+    });
+    it("is not cleared by a method row, nor by a server action row it does not hold", () => {
+      expect(all(root(), [rowFor(route, "POST")])).toEqual([`row method is not exported: POST ${route}`]);
+      expect(all(root(), [rowFor(route, "server action")])).toEqual([`row file is not a write file: server action ${route}`]);
+    });
+  });
+
+  describe("(b) the same route with an inline server action", () => {
+    const route = "src/app/api/pilot/zz-inline/route.ts";
+    const root = () => probe({ [route]: `${inline}export const load = (u: string) => fetch(u, { method: "POST" });\n` });
+
+    it("is cleared by a server action row alone", () => {
+      expect(all(root(), [rowFor(route, "server action")])).toEqual([]);
+    });
+    it("is not cleared by a method row, and a file exclusion is not needed", () => {
+      expect(all(root(), [rowFor(route, "POST"), rowFor(route, "server action")])).toEqual([`row method is not exported: POST ${route}`]);
+      expect(all(root(), [], [file(route)])).toEqual([]);
+    });
+  });
+
+  describe("(c) a GET-only parent route that names POST in a comment, and a child route with a POST row", () => {
+    const parent = "src/app/api/pilot/zz/route.ts";
+    const child = "src/app/api/pilot/zz/facts/route.ts";
+    const root = () => probe({ [parent]: `// the child takes POST\n${GET}`, [child]: POST });
+
+    it("passes with the parent excluded by file and the child rowed", () => {
+      expect(all(root(), [rowFor(child, "POST")], [file(parent)])).toEqual([]);
+    });
+    it("does not let the file exclusion cover the child route file", () => {
+      expect(all(root(), [], [file(parent)])).toEqual([`unclassified write file: ${child}`]);
+    });
+    it("keeps a folder exclusion covering every file under it", () => {
+      expect(all(root(), [rowFor(child, "POST")], [file("src/app/api/pilot/zz/")])).toEqual([`write file both rowed and excluded: ${child}`]);
+    });
+    it("fails a file exclusion for a route file the inventory reports a write method for", () => {
+      expect(all(root(), [], [file(child), file(parent)])).toEqual([`exclusion names a route file with a write method: POST ${child}`]);
+    });
+  });
+});
+
+describe("two disclosed limits are pinned so they cannot go stale silently", () => {
+  it("exempts a symbolic link inside a __tests__ folder, and fails a linked __tests__ folder or a link named *.test.ts", () => {
+    const root = probe({ "src/lib/__tests__/real.ts": "export {};\n", "src/lib/__tests__/sub/real.ts": "export {};\n", "src/lib/real.ts": "export {};\n" });
+    symlinkSync(path.join(root, "src/lib/real.ts"), path.join(root, "src/lib/__tests__/link.ts"));
+    symlinkSync(path.join(root, "src/lib/real.ts"), path.join(root, "src/lib/__tests__/sub/link.ts"));
+    expect(() => discoverWriteFiles(root)).not.toThrow();
+    const linkedDir = probe({ "src/lib/real/x.ts": "export {};\n" });
+    symlinkSync(path.join(linkedDir, "src/lib/real"), path.join(linkedDir, "src/lib/__tests__"));
+    expect(() => discoverWriteFiles(linkedDir)).toThrow(/symbolic link/);
+    const linkedTest = probe({ "src/lib/real.ts": "export {};\n" });
+    symlinkSync(path.join(linkedTest, "src/lib/real.ts"), path.join(linkedTest, "src/lib/x.test.ts"));
+    expect(() => discoverWriteFiles(linkedTest)).toThrow(/symbolic link/);
+  });
+
+  it.each(['module["exports"] = { [m]: h };\n', "Object.defineProperty(exports, m, { value: h });\n"])("does not detect the CommonJS form %j", (text) => {
+    const file = "src/app/api/zz-cjs/route.js";
+    expect(discoverWriteFiles(probe({ [file]: text }))).toEqual([]);
+  });
+});
+
+describe("the CommonJS marker allows white space around the dot of module.exports and before the dot, the bracket or the parenthesis of the others", () => {
+  it.each(["module . exports = h;\n", "module. exports = h;\n", "module .exports = h;\n", "exports [m] = h;\n", "exports . x = h;\n", "const r = require ('./h');\n"])("classifies %j", (text) => {
+    const file = "src/app/api/zz-ws/route.js";
+    expect(unclassified(probe({ [file]: text }))).toEqual([`unclassified write file: ${file}`]);
   });
 });

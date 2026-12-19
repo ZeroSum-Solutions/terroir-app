@@ -4,17 +4,18 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
+import { CLEARING_CASES, type ClearingCase } from "./agent-action-map.clearing";
 import { actionRows, notCovered, outsideTheMap, proposalTransportUsers, scope, type ActionRow } from "./agent-action-map.data";
 import {
   checkKinds, compareTransportUsers, coverageFailures, discoverTransportFiles, discoverWriteFiles, routeMethodFailures,
   TRANSPORT_MARKERS, unsupportedRouterRoots,
 } from "./agent-action-map.helpers";
 import { probeRoots } from "./agent-action-map.probe";
-import { renderActionMap } from "./agent-action-map.render";
+import { POINTER, renderActionMap } from "./agent-action-map.render";
 
 const REAL = process.cwd();
 const DOC = "docs/agent/action-map.md";
-const data = { scope, rows: actionRows, notCovered, outsideTheMap, proposalTransportUsers };
+const data = { scope, rows: actionRows, notCovered, outsideTheMap, clearingCases: CLEARING_CASES, proposalTransportUsers };
 
 describe("pilot action map (real tree)", () => {
   it("is exactly the render of the typed data (run with -u to update it)", async () => {
@@ -26,7 +27,7 @@ describe("pilot action map (real tree)", () => {
     expect(readFileSync(path.join(REAL, DOC), "utf8").includes("\r")).toBe(false);
   });
 
-  it("covers every write file under src by a row or an outside-the-map folder, and has no stale row or folder", () => {
+  it("covers every write file under src by a row or an outside-the-map exclusion, and has no stale row or exclusion", () => {
     expect(actionRows.length).toBeGreaterThan(0);
     expect(outsideTheMap.length).toBeGreaterThan(0);
     expect(unsupportedRouterRoots(REAL)).toEqual([]);
@@ -34,7 +35,7 @@ describe("pilot action map (real tree)", () => {
   });
 
   it("has a row for each write method of each rowed route file, by the shared route inventory", () => {
-    expect(routeMethodFailures(REAL, actionRows)).toEqual([]);
+    expect(routeMethodFailures(REAL, actionRows, outsideTheMap)).toEqual([]);
   });
 
   it("keeps kinds on yes rows only, names every proposal kind, and has exactly the two yes rows", () => {
@@ -59,8 +60,14 @@ describe("render", () => {
     action: "A | B", handler: "src/app/api/pilot/x/route.ts", method: "POST", changes: ["stock", "money"], domainFunction: "f",
     pages: "none", assistantCanPropose: false, kinds: [], note: "", ...over,
   });
+  const clearing: ClearingCase[] = [
+    { label: "c | one", files: { "src/app/zz/route.tsx": "post" }, rows: [{ handler: "src/app/zz/route.tsx", method: "server action" }],
+      outside: [{ prefix: "src/app/zz/", reason: " " }], expected: { kind: "fails", failures: ["f one", "f two"] } },
+    { label: "c two", files: {}, rows: [], outside: [{ prefix: "src/app/zz/route.tsx", reason: "why" }], expected: { kind: "throws", code: "APIINV001" } },
+  ];
   const make = (rows: ActionRow[]) => renderActionMap({
-    scope: ["scope one", "scope two"], rows, notCovered: ["nc one"], outsideTheMap: [{ prefix: "src/zz/", reason: "out why" }], proposalTransportUsers: [{ file: "src/a.ts", reason: "why" }],
+    scope: ["scope one", "scope two"], rows, notCovered: ["nc one"], outsideTheMap: [{ prefix: "src/zz/", reason: "out why" }], clearingCases: clearing,
+    proposalTransportUsers: [{ file: "src/a.ts", reason: "why" }],
   });
 
   it("computes the header, escapes pipes and holds every section", () => {
@@ -71,6 +78,7 @@ describe("render", () => {
       "## The \"assistant can propose\" column",
       "## Write actions",
       "## Outside the map",
+      "## Clearing cases",
       "## Not covered",
       "## Files that name a proposal transport marker",
     ]);
@@ -107,12 +115,58 @@ describe("render", () => {
     expect(two).toContain("Two routes (`advice` `POST` and `recheck` `PUT`) are read in effect but are listed, because method alone cannot tell.");
   });
 
+  it("states no clearing rule as prose: it points to the clearing cases and prints them as a table", () => {
+    const text = make([row()]);
+    const flat = text.replace(/\s+/g, " ");
+    expect(text.split(POINTER).length - 1).toBe(2);
+    for (const gone of [
+      "is cleared by a `server action` row", "is cleared only by an exclusion that names the file exactly", "trusted on its reason",
+      "needs one row for each write method the shared route inventory", "needs both: a row for each write method", "never covers another route file",
+      "sits under exactly one of these", "is a folder and covers every file under it", "covers no write file fails the test", "outside the exclusions in",
+    ]) expect(flat).not.toContain(gone);
+    expect(text).toContain("| Case | Files | Rows | Exclusions | Outcome |");
+    expect(text).toContain("| c \\| one | `src/app/zz/route.tsx`: a `POST` export | `server action` `src/app/zz/route.tsx` | `src/app/zz/` (folder, blank reason) | fails: `f one`; `f two` |");
+    expect(text).toContain("| c two |  | none | `src/app/zz/route.tsx` (file) | throws `APIINV001` |");
+    expect(text).toContain("Every case also holds `src/app/api/pilot/zz-base/route.ts` (a `POST` export) with a\n`POST` row");
+    expect(flat).toContain("A symbolic link under `src/` outside a `__tests__` folder fails the test.");
+    expect(flat).toContain("with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others");
+    expect(flat).not.toContain("with optional white space before the `.`, the `[` or the `(`.");
+  });
+
+  it("mentions an exclusion in prose only in the pointer lines, outside the Clearing cases table and the Not covered list", () => {
+    const prose = make([row()])
+      .split(/^## /m)
+      .filter((section) => !section.startsWith("Clearing cases") && !section.startsWith("Not covered"))
+      .flatMap((section) => section.split("\n").slice(1))
+      .filter((line) => !line.startsWith("|") && !line.startsWith("- `src/"))
+      .join(" ")
+      .split(/(?<=\.)\s+/)
+      .filter((sentence) => /\bexclusions?\b/i.test(sentence) && sentence.trim() !== POINTER);
+    expect(prose).toEqual([]);
+  });
+
   it("gives the update command through the repo wrapper", () => {
     expect(make([row()])).toContain("bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts/agent-action-map.test.ts -u");
   });
 
   it("renders a different text when one row flips", () => {
     expect(make([row()])).not.toBe(make([row({ assistantCanPropose: true, kinds: ["receive.commit"] })]));
+  });
+});
+
+describe("the real data wording", () => {
+  const all = renderActionMap(data);
+  const flat = all.replace(/\s+/g, " ");
+  it("states the write path, the policy gap and the new not-covered forms", () => {
+    expect(flat).toContain("Coverage reads text markers, so it does not defend against source written to evade it");
+    expect(flat).not.toContain("It reads text markers and does not parse the code");
+    expect(flat).toContain("The assistant's only write path is its runtime transport allowlist");
+    expect(flat).not.toContain("can only reach what its runtime transport allowlist names");
+    expect(all).toContain("`agent/turn` is not in the route policy on main (`src/lib/pilot/route-policy.ts`), so it answers 404 until that policy entry lands");
+    expect(all).toContain("`pageExtensions` set in a module that the root config imports and spreads");
+    expect(all).toContain("builds the method name at run time");
+    expect(flat).not.toContain("A rowed route file of another name or place fails the test until that inventory reads it");
+    expect(flat).toContain("reads only files named `route.ts` under `src/app/api`. For a route file of another name or place, see \"Clearing cases\" above.");
   });
 });
 
@@ -176,9 +230,14 @@ describe("proposal transport allowlist fails closed", () => {
   });
 
   it("fails for a listed file that holds no marker, and for a file listed twice", () => {
-    expect(compareTransportUsers(found({ [user]: "export {};\n" }), [{ file: user }]).join()).toContain("holds no proposal transport marker");
-    expect(compareTransportUsers([user], [{ file: user }, { file: user }]).join()).toContain("listed twice");
-    expect(compareTransportUsers([user], [{ file: user }])).toEqual([]);
+    expect(compareTransportUsers(found({ [user]: "export {};\n" }), [{ file: user, reason: "why" }]).join()).toContain("holds no proposal transport marker");
+    expect(compareTransportUsers([user], [{ file: user, reason: "why" }, { file: user, reason: "why" }]).join()).toContain("listed twice");
+    expect(compareTransportUsers([user], [{ file: user, reason: "why" }])).toEqual([]);
+  });
+
+  it("fails for a listed file whose reason is empty", () => {
+    expect(compareTransportUsers([user], [{ file: user, reason: "" }])).toEqual([`transport user has no reason: ${user}`]);
+    expect(compareTransportUsers([user], [{ file: user, reason: "  " }])).toEqual([`transport user has no reason: ${user}`]);
   });
 
   it("throws when a symbolic link sits under src", () => {
