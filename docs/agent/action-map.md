@@ -1,45 +1,61 @@
 # Pilot action map
 
-Assistant can propose: 1 of 21 write handlers.
+Assistant can propose: 2 of 21 write actions.
 
-This table lists every write the pilot makes through `src/app/api/pilot/**` and every
-`"use server"` module under `src/app/pilot/**`. The test in `src/test/agent-action-map/`
-reads this file and fails when the table and the source tree disagree.
+Every write the pilot pages and the pilot API routes make, one row each, marked
+"assistant can propose: yes" or "no". `src/test/contracts/agent-action-map.test.ts` reads this file
+and fails when the table and the source tree disagree. CI runs it on every pull request
+(the "Workflow safety and archived contracts" step runs `src/test/contracts`).
 
 ## What counts as a write
 
-A write handler is a `route.ts` under `src/app/api/pilot/**` that exports `POST`, `PUT`,
-`PATCH` or `DELETE`, or a module under `src/app/pilot/**` that starts with `"use server"`
-(one row per exported server action, default export included, and one per function
-that carries its own `"use server"` directive). One row per route file and HTTP method. In the Method column a route row holds the HTTP
-method and a server-action row holds `action:<export name>` (`action:default` for a default
-export); the test matches rows to handlers on that value. `GET`-only
-routes are reads and are not listed. A route that is only a read in effect but is reached
-by `POST` (the advice and recheck routes) is listed, because the test cannot tell reads
-from writes by method alone.
+- Routes: every `POST`, `PUT`, `PATCH` or `DELETE` that `src/app/api/pilot/**/route.ts` exports,
+  as the repo's own route inventory (`scripts/generate-api-route-inventory.mjs`, the extractor
+  `pnpm verify:api-contract` gates) reports them. `GET`-only routes are reads and are not listed.
+  Two `POST` routes (advice and recheck) are read in effect but are listed, because method alone
+  cannot tell.
+- Server actions: any file under `src/app/pilot/**`, of any extension, whose text holds a
+  `"use server"` directive anywhere. Each such file needs exactly one row with Method `server action`
+  and the file path in the Handler file column; its Note lists the actions it holds in words.
+  The test reads text, not syntax, so default, destructured, inline, anonymous and object-method
+  actions are all covered. Test files (`*.test.*`, `*.spec.*`) and `__tests__` folders are skipped.
+  None exist on main today, so the table has no such row.
 
-Not covered: client-only state, routes outside `src/app/api/pilot/**` and server actions
-outside `src/app/pilot/**` (the login actions in `src/app/login/actions.ts` change
-sign-in state and are not pilot pages).
+The Method column holds the HTTP method (`POST`, `PUT`, `PATCH`, `DELETE`) for a route row, or
+`server action` for a server-action file row.
+
+## Not covered
+
+- Client-only state (nothing leaves the browser).
+- Routes outside `src/app/api/pilot/**`, and server actions outside `src/app/pilot/**` (the
+  login actions in `src/app/login/actions.ts` change sign-in state and are not pilot pages).
+- Route files the shared inventory does not read. The extractor reads only files named
+  `route.ts`, so a `route.tsx`, `route.js` or `route.mjs` is not seen. `pnpm verify:api-contract`
+  has the same limit, and this test does not add a second extractor.
 
 ## The "assistant can propose" column
 
-`yes` means the assistant can propose this action as a proposal row that a person then
-confirms. `no` means it cannot. Today only receiving a delivery can be proposed, as the
-proposal kinds `receive.commit` and `receive.commit_prepared_cost`.
+`yes` means the assistant creates a proposal row through this action, which a person then
+confirms, rejects or undoes. It is tied to code, not to prose:
 
-The agent routes need a note:
+- A yes row must be a route under `src/app/api/pilot/agent/` that reaches the propose-only
+  writer (`createProposalOnlyWriter`), and every such route must be marked yes. The test computes
+  the set from the source and compares it with the yes rows.
+- A yes row's Note must name the proposal kind it creates, taken from `PROPOSAL_KINDS` in
+  `src/domains/agents/proposal.ts` (`receive.commit`, `receive.commit_prepared_cost`), and
+  every kind must be named by some yes row.
+- The header count "X of N" must equal the yes rows and the total rows.
 
-- `agent/turn` and `agent/proposals` (POST) are the channel the assistant uses to propose.
-  They write the proposal row, not stock, so they are `no`.
-- `confirm`, `reject` and `undo` are person actions on a proposal. The assistant cannot
-  propose them, so they are `no`.
+Today two routes create a proposal: `agent/proposals` (POST, the direct channel) and
+`agent/turn` (POST, a conversation turn that ends in at most one proposal). The receiving route
+is a person's direct commit, so it is `no`. `confirm`, `reject` and `undo` are person actions
+on a proposal and are `no`.
 
-## Table
+## Write actions
 
 | Action | Handler file | Method | Changes | Calls | Triggered from | Assistant can propose | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Receive a delivery | `src/app/api/pilot/receiving/route.ts` | POST | stock, money | `receive`, `createStockLedgerAdapter` (`pilot_commit_receipt`); `commitPreparedCost` (`pilot_commit_prepared_receiving_cost`) | `/pilot/receiving` | yes | Proposal kinds `receive.commit` and `receive.commit_prepared_cost`; a person confirms. |
+| Receive a delivery | `src/app/api/pilot/receiving/route.ts` | POST | stock, money | `receive`, `createStockLedgerAdapter` (`pilot_commit_receipt`); `commitPreparedCost` (`pilot_commit_prepared_receiving_cost`) | `/pilot/receiving` | no | A person's direct commit. The assistant proposes the same two kinds through `agent/proposals`. |
 | Correct or replace a receipt | `src/app/api/pilot/receiving/correction/route.ts` | POST | stock | `correct`, `replaceReceipt` | `/pilot/receiving` | no | |
 | Save a private cost draft | `src/app/api/pilot/receiving/cost-draft/route.ts` | POST | money | `writeCostRecord` (`pilot_write_receiving_cost_draft`) | `/pilot/receiving` | no | |
 | Begin or commit a count | `src/app/api/pilot/count/route.ts` | POST | stock | `physicalPost`, `commitPhysicalRequest` | `/pilot/count`, `/pilot/service` | no | |
@@ -53,10 +69,10 @@ The agent routes need a note:
 | Assert wine facts | `src/app/api/pilot/discovery/facts/route.ts` | POST | catalog | `commitWineAssertion` (`pilot_assert_wine_facts`) | `/pilot/discovery` | no | |
 | Ask for stock advice | `src/app/api/pilot/discovery/advice/route.ts` | POST | other | `evaluateStockAdvice` | `/pilot/discovery` | no | Read in effect; no database write seen. |
 | Recheck advice candidates | `src/app/api/pilot/discovery/recheck/route.ts` | POST | other | `readAdviceCandidates` | `/pilot/discovery` | no | Read in effect; no database write seen. |
-| Sign in | `src/app/api/pilot/session/route.ts` | POST | permissions | Supabase `createClient` | `/pilot`, `/login` | no | Sets the session cookie. |
+| Sign in | `src/app/api/pilot/session/route.ts` | POST | permissions | Supabase `createClient` | `/login` (`src/app/login/password-form.tsx`), `/pilot` | no | Sets the session cookie. |
 | Sign out | `src/app/api/pilot/session/route.ts` | DELETE | permissions | Supabase `createClient` | `/pilot` | no | Clears the session cookie. |
-| Run an assistant turn | `src/app/api/pilot/agent/turn/route.ts` | POST | other | `createProposalOnlyWriter` | none (called by the assistant client in `src/adapters/pilot/agent/`) | no | The assistant's channel; ends in at most one receiving proposal row. No stock change. |
-| Create a proposal | `src/app/api/pilot/agent/proposals/route.ts` | POST | other | `proposeReceiving`, `createProposalDesk` | none (called by the assistant client in `src/adapters/pilot/agent/`) | no | The assistant's channel; writes the proposal row only. |
+| Run an assistant turn | `src/app/api/pilot/agent/turn/route.ts` | POST | other | `createProposalOnlyWriter` | none on main | yes | Creates at most one proposal row, of kind `receive.commit` or `receive.commit_prepared_cost`, through the propose-only writer. No stock change. |
+| Create a proposal | `src/app/api/pilot/agent/proposals/route.ts` | POST | other | `proposeReceiving`, `createProposalDesk` | none on main | yes | Creates one proposal row, of kind `receive.commit` or `receive.commit_prepared_cost`, through the propose-only writer. No stock change. |
 | Confirm a proposal | `src/app/api/pilot/agent/proposals/confirm/route.ts` | POST | stock, money | `createProposalDesk` | `/pilot/today` | no | Person action; executes a receiving proposal. |
 | Reject a proposal | `src/app/api/pilot/agent/proposals/reject/route.ts` | POST | other | `createProposalDesk` | `/pilot/today` | no | Person action; sets proposal state. |
 | Undo a proposal | `src/app/api/pilot/agent/proposals/undo/route.ts` | POST | stock | `createProposalDesk` | `/pilot/today` | no | Person action; undoes an executed receiving proposal. |
