@@ -1,4 +1,4 @@
-import { FILLER, isNumber, type Reading } from "./catalog-query";
+import { FILLER, isNumber, searchWords } from "./catalog-query";
 import type { CatalogEntryRow } from "./ports";
 
 /** Edits between two words, a swap of neighbours counted once; stops caring past `limit`. */
@@ -37,7 +37,7 @@ export function loose(queryWord: string, nameWord: string): boolean {
  * matching). One name word serves one query word, so "blanc de blancs" does
  * not match a name that says "blancs" once.
  */
-function paired(left: readonly string[], right: readonly string[], fits: (l: string, r: string) => boolean): number {
+export function paired(left: readonly string[], right: readonly string[], fits: (l: string, r: string) => boolean): number {
   const known = new Map<string, boolean[]>();
   const rowOf = (word: string) => {
     let found = known.get(word);
@@ -62,50 +62,35 @@ function paired(left: readonly string[], right: readonly string[], fits: (l: str
   return placed;
 }
 
-const sameWords = (a: readonly string[], b: readonly string[]) => {
-  if (a.length !== b.length) return false;
-  const left = [...a].sort();
-  const right = [...b].sort();
-  return left.every((word, index) => word === right[index]);
-};
-
 /** A word long enough, or in a script compact enough, to point at a wine by itself. A number never does. */
-const carries = (word: string) => !FILLER.has(word) && !isNumber(word) && (word.length >= 3 || !/^[a-z]+$/.test(word));
+export const carries = (word: string) => !FILLER.has(word) && !isNumber(word) && (word.length >= 3 || !/^[a-z]+$/.test(word));
 
-/** A wine's words: the wine name alone, and producer plus wine name. Either one, whole, names the wine. */
-export type RowWords = { wine: string[]; full: string[] };
+const within = (small: ReadonlySet<string>, large: ReadonlySet<string>) => [...small].every((word) => large.has(word));
+const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && within(a, b);
 
-/** How one reading of a query stands against one row. */
-export type Fit = { equal: boolean; exact: boolean; close: boolean; named: boolean; candidate: boolean; agreement: number };
+/** A wine's two name forms, as word sets: the wine name alone, and producer plus wine name. */
+export type Forms = { wine: ReadonlySet<string>; full: ReadonlySet<string> };
+
+export const formsOf = (row: CatalogEntryRow): Forms => ({
+  wine: new Set(searchWords(row.wineName)), full: new Set(searchWords(`${row.producerName} ${row.wineName}`)),
+});
 
 /**
- * - equal: the name words are, one for one, the wine-name words or the
- *   producer-plus-wine-name words, whatever the details. A wine name with
- *   no word in it is never equal.
- * - exact: the name words are, one for one, the wine-name words or the
- *   producer-plus-wine-name words, and every detail agrees, each field given
- *   once. Nothing typed is left over.
- * - close: every typed word takes a name word of its own, loosely (the start
- *   of a word or a spelling slip), and every detail agrees, each field once.
- * - named: the typed words cover the wine name or the full name, loosely,
- *   whatever the details and whatever else was typed.
- * - candidate: some word that carries meaning points at the row.
- * - agreement: words that point at the row plus details that agree.
+ * A row the query could mean under some reading: the query words are all in
+ * one of its forms, or one of its forms is all in the query words. Typed
+ * words that are not part of a name (a size, a year, "bottles") can only ever
+ * add rivals here, never remove one. A form with no word in it ("-") is in
+ * every query, so such a wine is a rival of every query: fails closed.
  */
-export function fitRow(reading: Reading, row: CatalogEntryRow, words: RowWords): Fit {
-  const { names, details } = reading;
-  const detailsAgree = !reading.clash && details.every((detail) => detail.agrees(row));
-  // A wine name with no word in it ("-") is never typed in full, so the producer alone never equals the wine.
-  const equal = names.length > 0 && words.wine.length > 0 && (sameWords(names, words.wine) || sameWords(names, words.full));
-  const close = detailsAgree && names.length > 0 && paired(names, words.full, loose) === names.length;
-  const covers = (target: readonly string[]) => target.length > 0 && paired(target, names, (nameWord, typed) => loose(typed, nameWord)) === target.length;
-  const meaningful = names.filter((word) => !FILLER.has(word));
-  return {
-    equal,
-    exact: equal && detailsAgree,
-    close,
-    named: covers(words.wine) || covers(words.full),
-    candidate: meaningful.some((word) => carries(word) && words.full.some((nameWord) => loose(word, nameWord))),
-    agreement: paired(meaningful, words.full, loose) + details.filter((detail) => detail.agrees(row)).length,
-  };
-}
+export const rivals = (query: ReadonlySet<string>, forms: Forms) =>
+  query.size > 0 && [forms.wine, forms.full].some((form) => within(query, form) || within(form, query));
+
+/**
+ * The query words are one of the row's forms, word for word. A wine name with
+ * no word in it is never named: the producer alone never names the wine.
+ */
+export const names = (query: ReadonlySet<string>, forms: Forms) =>
+  forms.wine.size > 0 && (same(query, forms.wine) || same(query, forms.full));
+
+/** Every query word takes a name word of its own, loosely (the start of a word or a spelling slip). */
+export const covers = (query: readonly string[], forms: Forms) => query.length > 0 && paired(query, [...forms.full], loose) === query.length;
