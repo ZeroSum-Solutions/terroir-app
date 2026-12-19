@@ -132,7 +132,7 @@ describe("candidate source CI boundary", () => {
     const env = "bash scripts/local/candidate-env.sh ";
     expect(named("Frozen install without lifecycle scripts"))
       .toEqual([`${env}pnpm install --frozen-lockfile --ignore-scripts`]);
-    expect(named("Release guard tests")).toEqual([`${env}node --test scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.test.mjs scripts/local/verify-phase.test.mjs scripts/local/dev-local.test.mjs scripts/db/db.test.mjs scripts/db/migrate.test.mjs scripts/ci-commit-check.test.mjs`]);
+    expect(named("Release guard tests")).toEqual([`${env}node --test scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.test.mjs scripts/local/verify-phase.test.mjs scripts/local/dev-local.test.mjs scripts/local/fresh-database-c5-auth-fixture.test.mjs scripts/local/fresh-database-c7-restore-profile.test.mjs scripts/local/fresh-database-c7-sql-fixture.test.mjs scripts/local/next-ten-bootstrap-policy.test.mjs scripts/db/db.test.mjs scripts/db/migrate.test.mjs scripts/ci-commit-check.test.mjs`]);
     expect(named("Fixture journal durability tests")).toEqual([`${env}python3 scripts/local/next-ten/fixture_cases.test.py`]);
     expect(named("Exact committed source preflight")).toEqual([`${env}node scripts/release/rebuild-preflight.mjs`]);
     expect(named("Select affected checks")).toEqual([`${env}node scripts/ci/select-tests.mjs plan ${eventArg}`]);
