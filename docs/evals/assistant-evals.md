@@ -43,8 +43,10 @@ the script name, for example `pnpm eval:assistant --bar 95`.
 The wrapper starts commands with an empty environment, so the command takes flags,
 not environment variables.
 
-CI runs every vitest file under `src/`, so CI runs these cases and the scoring tests
-whenever it runs the source vitest (see `scripts/ci/select-tests.mjs`). CI does not run
+The CI vitest scope is the whole `src` tree, so CI runs these cases and the scoring
+tests whenever `scripts/ci/select-tests.mjs` selects them: a change to a file they
+import runs them, and every full list (the nightly and on-demand runs, and a change to
+a shared file such as `package.json`) runs them all. CI does not run
 `pnpm eval:assistant` itself.
 
 | Exit code | Meaning |
