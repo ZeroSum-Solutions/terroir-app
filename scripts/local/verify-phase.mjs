@@ -5,7 +5,12 @@
 //                                  FRESH_CANDIDATE_* from `supabase status`, no skips;
 //   supabase/tests/**/*.sql     -> TAP through the database container's psql (rollback-only
 //                                  test files; `\ir` includes are inlined);
-//   any other repo path         -> vitest.
+//   src/**/*-live.test.ts       -> vitest against the bootstrapped stack, one file at a time,
+//                                  live flag on, FRESH_CANDIDATE_* and a verification marker;
+//   any other repo path         -> vitest (no live variables).
+// Live and e2e runs get their variables only after the lock is held and the status,
+// containers, history and the cluster behind the database URL are checked; the shared
+// fixture refuses live variables without the marker (./live-verification.mjs).
 // The only flag is `--project=<name>` (Playwright projects, e2e paths only). Every other
 // flag is refused: a flag can select another config, add retries or filter tests out.
 //
@@ -25,6 +30,8 @@ import { acquireStackLock } from "../db/lock.mjs";
 import { forwardMigrations } from "../db/migrations.mjs";
 import { assertHistoryMatches, assertOwnedStack, candidateStatus, psql, requireNetworkId } from "../db/stack.mjs";
 import { CANDIDATE, REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "./candidate-target.mjs";
+import { verifyLiveTarget } from "./live-stack.mjs";
+import { VERIFICATION_VARIABLE } from "./live-verification.mjs";
 
 const SQL_ROOT = "supabase/tests";
 const MAX_INCLUDE_DEPTH = 4;
@@ -42,7 +49,7 @@ function repoRelative(arg) {
 }
 
 export function classify(argv) {
-  const groups = { e2e: [], sql: [], unit: [], projects: [] };
+  const groups = { e2e: [], sql: [], live: [], unit: [], projects: [] };
   for (const arg of argv) {
     if (arg.startsWith("-")) {
       const project = /^--project=([a-z0-9][a-z0-9_-]*)$/i.exec(arg);
@@ -63,12 +70,14 @@ export function classify(argv) {
         throw new Error(`REFUSING: ${path} is a down-assertion, fixture or concurrency script, not a bootstrapped-database test.`);
       }
       bucket = groups.sql;
+    } else if (/^src\/.+-live\.test\.ts$/.test(path)) {
+      bucket = groups.live;
     } else {
       bucket = groups.unit;
     }
     if (!bucket.includes(path)) bucket.push(path);
   }
-  if (groups.e2e.length + groups.sql.length + groups.unit.length === 0) {
+  if (groups.e2e.length + groups.sql.length + groups.live.length + groups.unit.length === 0) {
     throw new Error("usage: pnpm verify:phase <test paths...> [--project=<name>]");
   }
   if (groups.projects.length && groups.e2e.length === 0) {
@@ -220,10 +229,14 @@ function runSql(paths) {
   return totals;
 }
 
-export function e2eEnvironment(status, base = process.env) {
+const LIVE_KEY = /^(FRESH_CANDIDATE_|RUN_PILOT_FRESH_LIVE_TESTS$|TERROIR_LIVE_VERIFICATION$)/;
+
+export function e2eEnvironment(status, base = process.env, marker) {
   const db = new URL(status.DB_URL);
+  const inherited = Object.fromEntries(Object.entries(base).filter(([key]) => !LIVE_KEY.test(key)));
   return {
-    ...base,
+    ...inherited,
+    ...(marker ? { [VERIFICATION_VARIABLE]: marker } : {}),
     RUN_PILOT_FRESH_LIVE_TESTS: "1",
     FAIL_ON_SKIPPED_TESTS: "1",
     NEXT_PUBLIC_SUPABASE_URL: CANDIDATE.api,
@@ -236,9 +249,18 @@ export function e2eEnvironment(status, base = process.env) {
   };
 }
 
-function runPlaywright(paths, projects, status, out) {
+function runLiveVitest(paths, status, marker, out) {
+  const file = join(out, "vitest-live.json");
+  const code = run("pnpm", ["exec", "vitest", "run", ...paths, "--maxWorkers=1", "--no-file-parallelism",
+    "--reporter=default", "--reporter=json", `--outputFile.json=${file}`], e2eEnvironment(status, process.env, marker));
+  const report = readJson(file);
+  if (!report) return { passed: 0, failed: 1, skipped: 0, missing: [], note: `vitest wrote no report (exit ${code})` };
+  return analyzeVitest(report, paths, REPO_ROOT, code);
+}
+
+function runPlaywright(paths, projects, status, marker, out) {
   const file = join(out, "playwright.json");
-  const env = { ...e2eEnvironment(status), PLAYWRIGHT_JSON_OUTPUT_NAME: file };
+  const env = { ...e2eEnvironment(status, process.env, marker), PLAYWRIGHT_JSON_OUTPUT_NAME: file };
   const code = run("pnpm", ["exec", "playwright", "test", ...paths, ...projects.map((project) => `--project=${project}`),
     "--reporter=list,json,./e2e/no-skips-reporter.ts"], env);
   const report = readJson(file);
@@ -259,8 +281,9 @@ export function main(argv = process.argv.slice(2)) {
   assertCleanProcessEnvironment();
   assertCandidateConfig();
   const groups = classify(argv);
-  assertPathsExist([...groups.e2e, ...groups.sql, ...groups.unit]);
-  const needsStack = groups.sql.length > 0 || groups.e2e.length > 0;
+  assertPathsExist([...groups.e2e, ...groups.sql, ...groups.live, ...groups.unit]);
+  const needsLive = groups.e2e.length > 0 || groups.live.length > 0;
+  const needsStack = groups.sql.length > 0 || needsLive;
   const release = needsStack ? acquireStackLock({ command: `verify:phase ${argv.join(" ")}`, worktree: REPO_ROOT }) : () => {};
   let out;
   try {
@@ -268,11 +291,18 @@ export function main(argv = process.argv.slice(2)) {
     const results = [];
     if (groups.unit.length) results.push({ runner: "vitest", ...runVitest(groups.unit, out) });
     if (needsStack) {
+      console.log(`verify:phase stack: lock held by pid ${process.pid}`);
       const status = candidateStatus();
+      console.log(`verify:phase stack: candidate status ${status.API_URL} and database port ${new URL(status.DB_URL).port}`);
       assertOwnedStack(requireNetworkId());
-      assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
+      console.log(`verify:phase stack: ${CANDIDATE.project} containers own loopback ports 58321 and 58322`);
+      const migrations = forwardMigrations(resolve(REPO_ROOT, "supabase/migrations"));
+      assertHistoryMatches(migrations);
+      console.log(`verify:phase stack: schema_migrations checked against the ${migrations.length} migration files of this checkout`);
+      const marker = needsLive ? verifyLiveTarget(status) : undefined;
       if (groups.sql.length) results.push({ runner: "sql", ...runSql(groups.sql) });
-      if (groups.e2e.length) results.push({ runner: "playwright", ...runPlaywright(groups.e2e, groups.projects, status, out) });
+      if (groups.live.length) results.push({ runner: "vitest-live", ...runLiveVitest(groups.live, status, marker, out) });
+      if (groups.e2e.length) results.push({ runner: "playwright", ...runPlaywright(groups.e2e, groups.projects, status, marker, out) });
     }
     for (const result of results) {
       console.log(`verify:phase ${result.runner}: passed ${result.passed} skipped ${result.skipped} failed ${result.failed}${result.note ? ` (${result.note})` : ""}`);

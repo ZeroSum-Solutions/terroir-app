@@ -6,10 +6,11 @@
 // survive only while the context is operating in A1: dropped in A2 (same
 // business, grant still active) and dropped in business B.
 //
-// ENVIRONMENT: runs only with RUN_PILOT_FRESH_LIVE_TESTS=1 AND the verified
-// local fixture environment (FRESH_CANDIDATE_*, see ./live.test-helper.ts and
-// src/test/fixtures/pilot-fresh.ts). scripts/local/candidate-env.sh strips
-// those variables, so pass them explicitly. Without them the suite is skipped.
+// ENVIRONMENT: runs only through `pnpm verify:phase <this file>`, which holds the
+// stack lock, verifies the local stack and hands over RUN_PILOT_FRESH_LIVE_TESTS=1,
+// FRESH_CANDIDATE_* and its verification marker (see ./live.test-helper.ts). Live
+// variables handed over any other way fail the file at load; with none the suite
+// is skipped, and a skip is not a pass.
 //
 // ADMINISTRATIVE ACCESS: the shared fixture's administrative client only
 // provisions and cleans up the synthetic Auth users; owner SQL only arranges
@@ -31,7 +32,7 @@ import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
 import { queryEntity } from "./entity-lookup";
 import {
-  contextOf, insertBusinessGrant, ownerQuery, ownerSql, resolveAs, runLive, signIn, venueGrantIdOf, withLedgerFixture,
+  contextOf, insertBusinessGrant, ownerQuery, raiseGrantFlags, resolveAs, runLive, signIn, withLedgerFixture,
 } from "./live.test-helper";
 
 describe.skipIf(!runLive).sequential("agent context entity visibility and tenant isolation (live)", () => {
@@ -56,8 +57,7 @@ describe.skipIf(!runLive).sequential("agent context entity visibility and tenant
 
       // Bottle and count need can_service (0155 pilot_materialize_bottles) and
       // can_count (0156 pilot_begin_count) on the covering grant.
-      ownerSql(`update public.scope_grants set can_service = true, can_count = true
-        where id = ${sqlLiteral(venueGrantIdOf(seeded, "a1Cost", a1))};`);
+      raiseGrantFlags(seeded, "a1Cost", a1, ["can_service", "can_count"]);
       const [lotId] = ownerQuery(`select l.id from public.stock_lots l
         join public.receipt_line_dispositions d on d.id = l.origin_disposition_id
         join public.receipt_lines rl on rl.id = d.receipt_line_id
