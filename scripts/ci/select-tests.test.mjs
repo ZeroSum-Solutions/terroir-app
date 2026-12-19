@@ -654,3 +654,58 @@ test("the mandatory live-database suites are excluded on the full, related and f
   const dry = cli(["run", "vitest", "--event=push", "--dry-run", "src", "--exclude=src/test/contracts/**"], repoRoot);
   for (const file of live) assert.match(dry.stdout, new RegExp(`--exclude=${file.replace(/[.*+?^${}()|[\\\]]/gu, "\\$&")}`, "u"));
 });
+
+/** An untracked test file that holds the live-suite guard text and reads files with fs. */
+const scratchTestText = () =>
+  `// ${["MANDATORY", "live-DB suite"].join(" ")}\nimport { readFileSync } from "node:fs";\nreadFileSync("x");\n`;
+
+test("an untracked scratch test under src enters neither the guard comparison nor the fs-reading run", () => {
+  // Another test process may create and delete scratch files under the real src at any moment.
+  // Only committed files are tested in CI, so only tracked files may be selected or compared.
+  const dir = mkdtempSync(join(repoRoot, "src", "zz-select-scratch-"));
+  const rel = `src/${dir.split(/[\\/]/u).pop()}`;
+  try {
+    writeFileSync(join(dir, "a-live.test.ts"), scratchTestText());
+    mkdirSync(join(dir, "nested"));
+    writeFileSync(join(dir, "nested", "reads.test.tsx"), scratchTestText());
+    const scratch = [`${rel}/a-live.test.ts`, `${rel}/nested/reads.test.tsx`];
+    const guarded = guardedLiveSuites();
+    const fsSrc = fsReadingTests(repoRoot, ["src"]);
+    for (const file of scratch) {
+      assert.ok(!guarded.includes(file), `${file} entered the guard comparison`);
+      assert.ok(!fsSrc?.includes(file), `${file} entered the fs-reading list`);
+    }
+    assert.deepEqual(fsReadingTests(repoRoot, [rel, scratch[0]]), []);
+    assert.deepEqual(guarded, liveDbSuites(repoRoot));
+    const run = fsRun(["src/app/layout.tsx"]);
+    for (const file of scratch) assert.ok(!run.includes(file), `${file} entered the fs-reading run`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("real git: untracked test files under a scope path, or named as one, are never selected", () => {
+  const dir = makeRepo({ "src/a/reads.test.ts": 'import { readFileSync } from "node:fs";\n' }, {});
+  try {
+    writeFileSync(join(dir, "src/a/untracked.test.ts"), scratchTestText());
+    mkdirSync(join(dir, "src/new"));
+    writeFileSync(join(dir, "src/new/untracked.test.ts"), scratchTestText());
+    assert.deepEqual(fsReadingTests(dir, ["src"]), ["src/a/reads.test.ts"]);
+    assert.deepEqual(fsReadingTests(dir, ["src/a/untracked.test.ts", "src/new"]), []);
+    // A tracked file deleted from the worktree is not read.
+    rmSync(join(dir, "src/a/reads.test.ts"));
+    assert.deepEqual(fsReadingTests(dir, ["src"]), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("when git cannot list the scope, the related selection fails closed to the full list", () => {
+  // A .git file that points nowhere stops git from finding any repository, here or above.
+  const dir = mkdtempSync(join(tmpdir(), "select-tests-nogit-"));
+  try {
+    writeFileSync(join(dir, ".git"), "gitdir: ./missing\n");
+    mkdirSync(join(dir, "src/a"), { recursive: true });
+    writeFileSync(join(dir, "src/a/reads.test.ts"), 'import { readFileSync } from "node:fs";\n');
+    assert.equal(fsReadingTests(dir, ["src"]), null);
+    const plan = pr(["src/a/m.ts"]);
+    assert.equal(plan.vitest, "related");
+    assert.deepEqual(commandsFor("vitest", plan, pilotArgs, dir), [["pnpm", "exec", "vitest", "run", ...pilotArgs]]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
