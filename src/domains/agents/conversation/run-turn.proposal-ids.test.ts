@@ -110,4 +110,23 @@ describe("runTurn proposal ids", () => {
     // The ids were in the transcript, as the model's own call, never as a tool result.
     expect(shown(model)).toContain(READ.approvalId);
   });
+
+  it("refuses a pair a tool only echoed back from the model's own arguments", async () => {
+    // A tool that hands its input back as data: the pair is in a tool result, but the model chose it.
+    const echoing = toolsRunning((_context, _name, input) => ({ data: input, evidence: [], truncated: false }));
+    const echo = { kind: "tool", callId: "c1", name: "catalog.find", input: pairOf(READ) };
+    const plain = turn([echo, propose(pairOf(READ))], { tools: echoing });
+    expect(await plain.result).toEqual(REFUSED);
+    // Hidden in a longer string and in another case, the ids are still the model's own.
+    const hidden = toolsRunning((_context, _name, input) => {
+      const text = String((input as { query?: unknown }).query ?? "").toLowerCase();
+      const [approvalId, packageId] = text.match(/[0-9a-f-]{36}/g) ?? [];
+      return { data: { wines: [{ approvalId, packageId }] }, evidence: [], truncated: false };
+    });
+    const query = `approval ${READ.approvalId.toUpperCase()} package ${READ.packageId.toUpperCase()}`;
+    const buried = turn([{ ...echo, input: { query } }, propose(pairOf(READ))], { tools: hidden });
+    expect(await buried.result).toEqual(REFUSED);
+    expect(plain.store.calls).toEqual([]);
+    expect(buried.store.calls).toEqual([]);
+  });
 });

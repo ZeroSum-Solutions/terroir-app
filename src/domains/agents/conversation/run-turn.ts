@@ -40,8 +40,9 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   rule the registry enforces; a reference that breaks it is a tool fault.
  * - A `say` step is an answer, whatever its text says. Only a `propose` step can
  *   reach the writer, and it ends the turn. A receive may name only an
- *   (approvalId, packageId) pair a tool returned in this turn; any other pair
- *   is refused (`intent_ids_not_looked_up`) before anything is written.
+ *   (approvalId, packageId) pair a tool returned in this turn, not echoed from
+ *   that call's own input; any other pair is refused
+ *   (`intent_ids_not_looked_up`) before anything is written.
  * - Grounding: an answer is `grounded` only when at least one tool call in THIS
  *   turn returned evidence. Otherwise it carries `grounded: false`, whatever its
  *   text claims, so a caller can mark it as not checked against the records.
@@ -64,18 +65,22 @@ const toolOutputSchema = z.object({ data: z.unknown().refine((value) => value !=
 /**
  * Every (approvalId, packageId) pair held side by side in one object of a
  * validated tool output, the data the model is shown. Nothing else feeds it.
+ * A pair with either id anywhere in the call's own input (`asked`, the input
+ * as lower-case JSON text) is skipped: a tool that echoes the model's
+ * arguments never turns ids the model chose into ids a tool returned.
  */
-function pairsIn(data: unknown, into: OfferedPair[]): void {
+function pairsIn(data: unknown, asked: string, into: OfferedPair[]): void {
   if (Array.isArray(data)) {
-    for (const item of data) pairsIn(item, into);
+    for (const item of data) pairsIn(item, asked, into);
     return;
   }
   if (typeof data !== "object" || data === null) return;
   const record = data as Record<string, unknown>;
   if (typeof record.approvalId === "string" && typeof record.packageId === "string") {
-    into.push({ approvalId: canonicalId(record.approvalId), packageId: canonicalId(record.packageId) });
+    const pair = { approvalId: canonicalId(record.approvalId), packageId: canonicalId(record.packageId) };
+    if (!asked.includes(pair.approvalId) && !asked.includes(pair.packageId)) into.push(pair);
   }
-  for (const value of Object.values(record)) pairsIn(value, into);
+  for (const value of Object.values(record)) pairsIn(value, asked, into);
 }
 
 function capOf(maxToolCalls: number): number {
@@ -194,7 +199,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       const output = raw ? toolOutputSchema.parse(raw.value) : null;
       if (output) {
         result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence };
-        pairsIn(output.data, offered);
+        pairsIn(output.data, JSON.stringify(toolInput.value).toLowerCase(), offered);
       }
     } catch {
       result = null;
