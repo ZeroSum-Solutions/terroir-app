@@ -8,9 +8,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import * as migrateModule from "./migrate.mjs";
 import { MAX_PENDING, main, openJournal, parseArgs, readDownFile, revertArgs } from "./migrate.mjs";
 import { applyArgs, forwardMigrations, transactionControlIn } from "./migrations.mjs";
-import { HISTORY_QUERY, expectedHistory } from "./stack.mjs";
+import { DB_CONTAINER, HISTORY_QUERY, expectedHistory } from "./stack.mjs";
 
 const NAMES = ["alpha", "bravo", "charlie", "delta", "echo"];
 
@@ -486,4 +487,110 @@ test("a down file that cannot be opened is refused with its error code, not call
   } finally {
     chmodSync(down, 0o600);
   }
+}));
+
+// Design round: the lexer is a drift guard for plainly written UTF-8 files. db:migrate
+// pins the session's client encoding to UTF8, refuses a file that is not valid UTF-8,
+// and refuses a file that names the client encoding outside a comment.
+const CONTAINER_ID = "a".repeat(64);
+
+/** A spawnSync stand-in that records each call and answers with `result`. */
+function recordingSpawn(result = { status: 0, stdout: "ok\n", stderr: "" }) {
+  const calls = [];
+  return { calls, spawn: (command, args, options) => { calls.push({ command, args, options }); return result; } };
+}
+
+test("db:migrate's writer and reader run psql in the container with PGCLIENTENCODING=UTF8", () => {
+  const { calls, spawn } = recordingSpawn();
+  const { read, write } = migrateModule.pinnedClients({ containers: { [DB_CONTAINER]: { id: CONTAINER_ID } } }, spawn);
+  assert.equal(write(["-1", "-f", "-"], "select 1;\n"), "ok");
+  assert.equal(read("select 2"), "ok");
+  assert.equal(calls.length, 2);
+  for (const { command, args } of calls) {
+    assert.equal(command, "docker");
+    // docker exec -e sets the variable for psql inside the container, not for the docker CLI.
+    assert.deepEqual(args.slice(0, 6), ["exec", "-i", "-e", "PGCLIENTENCODING=UTF8", CONTAINER_ID, "psql"]);
+  }
+  assert.deepEqual(calls[0].args.slice(-3), ["-1", "-f", "-"]);
+  assert.equal(calls[0].options.input, "select 1;\n");
+  assert.deepEqual(calls[1].args.slice(-3), ["-At", "-c", "select 2"]);
+});
+
+test("the pinned psql refuses an unpinned container id and reports a failure with its exit code", () => {
+  assert.throws(() => migrateModule.pinnedClients({ containers: { [DB_CONTAINER]: { id: "short" } } }, recordingSpawn().spawn), /no full container id/);
+  const { spawn } = recordingSpawn({ status: 3, stdout: "", stderr: "ERROR: boom\n" });
+  const { write } = migrateModule.pinnedClients({ containers: { [DB_CONTAINER]: { id: CONTAINER_ID } } }, spawn);
+  assert.throws(() => write(["-1", "-f", "-"], "select 1;\n"), /psql failed \(exit 3\): ERROR: boom/);
+});
+
+test("the stack check refuses a session whose client encoding is not UTF8", () => {
+  const log = [];
+  migrateModule.assertClientEncoding((query) => { assert.equal(query, "show client_encoding"); return "UTF8"; }, (line) => log.push(line));
+  assert.ok(log.some((line) => line.includes("client encoding UTF8")));
+  assert.throws(() => migrateModule.assertClientEncoding(() => "SJIS", () => undefined), /client encoding is SJIS, not UTF8/);
+});
+
+// Not valid UTF-8, with the bad byte in a comment so that only the decode can refuse it;
+// and the review's probe written in SJIS bytes (0x95 0x5C), which UTF-8 cannot hold.
+const NOT_UTF8 = {
+  "a Latin-1 byte in a comment": Buffer.concat([Buffer.from("create table public.t_foxtrot (id int); -- caf"), Buffer.from([0xe9]), Buffer.from("\n")]),
+  "a lead byte before a backslash (SJIS bytes)": Buffer.concat([Buffer.from("select e'"), Buffer.from([0x95, 0x5c]), Buffer.from("';\ncommit;\n-- '\n")]),
+};
+
+for (const [name, bytes] of Object.entries(NOT_UTF8)) {
+  test(`a pending forward file with ${name} is refused as not UTF-8 before the lock`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "0006_foxtrot.sql"), bytes);
+    writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "drop table public.t_foxtrot;\n");
+    assertRefused(f, [], recorded(f, 5), /migration 0006_foxtrot\.sql is not valid UTF-8/, { lockTaken: 0 });
+  }));
+
+  test(`a down file with ${name} is refused as not UTF-8 for an apply and a revert`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), Buffer.concat([Buffer.from("drop table if exists public.t_echo;\n"), bytes]));
+    assertRefused(f, [], recorded(f, 4), /down file of 0005_echo is not valid UTF-8; nothing was written/);
+    assertRefused(f, ["--revert", "0005", "--dry-run"], recorded(f, 5), /down file of 0005_echo is not valid UTF-8/);
+    assertRefused(f, ["--revert", "0005"], recorded(f, 5), /down file of 0005_echo is not valid UTF-8/);
+  }));
+}
+
+test("a forward file keeps its leading byte order mark (the text checked is the text applied)", () => withFixture((f) => {
+  writeFileSync(join(f.directory, "0006_foxtrot.sql"), "\ufeffcreate table public.t_foxtrot (id int);\n");
+  assert.equal(forwardMigrations(f.directory).at(-1).sql, "\ufeffcreate table public.t_foxtrot (id int);\n");
+}));
+
+// The client encoding named outside a comment: in code, a string, a quoted identifier
+// or a dollar-quoted body.
+const ENCODING_CHANGES = {
+  "SET client_encoding": "set client_encoding = 'SJIS';\n",
+  "SET NAMES": "SET NAMES 'SJIS';\n",
+  "SET LOCAL NAMES split by a comment and a line break": "set /* local */ local\nnames 'SJIS';\n",
+  "set_config with the name in a string": "select set_config('client_encoding', 'SJIS', false);\n",
+  "a quoted identifier": "set \"CLIENT_ENCODING\" to 'SJIS';\n",
+  "a role default": "alter role authenticated set client_encoding to 'SJIS';\n",
+  "a dollar-quoted body": "do $$ begin perform set_config('client_encoding', 'SJIS', false); end $$;\n",
+  "a mention after a string holding --": "select '--'; set client_encoding = 'SJIS';\n",
+  "the review's probe (client_encoding, then a non-ASCII character before a backslash)": "set client_encoding = 'SJIS';\nselect e'\u00d5\\';\ncommit;\n-- '\n",
+};
+
+for (const [name, sql] of Object.entries(ENCODING_CHANGES)) {
+  test(`a pending forward file with ${name} is refused before the lock with nothing written`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "0006_foxtrot.sql"), `create table public.t_foxtrot (id int);\n${sql}`);
+    writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "drop table public.t_foxtrot;\n");
+    assertRefused(f, [], recorded(f, 5), /migration 0006_foxtrot\.sql names or relies on the client encoding \(line \d+: /, { lockTaken: 0 });
+  }));
+
+  test(`a down file with ${name} is refused for an apply and a revert`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), `drop table if exists public.t_echo;\n${sql}`);
+    assertRefused(f, [], recorded(f, 4), /down file of 0005_echo names or relies on the client encoding \(line \d+: /);
+    assertRefused(f, ["--revert", "0005"], recorded(f, 5), /down file of 0005_echo names or relies on the client encoding/);
+  }));
+}
+
+test("a forward and a down file that name the client encoding only in comments are applied", () => withFixture((f) => {
+  writeFileSync(join(f.directory, "0006_foxtrot.sql"),
+    "-- client_encoding stays UTF8; SET NAMES is not used\n/* set client_encoding = 'SJIS'; /* set names 'SJIS' */ */\ncreate table public.t_foxtrot (id int);\n");
+  writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "-- set client_encoding is not used here\ndrop table public.t_foxtrot;\n");
+  const g = { ...f, migrations: forwardMigrations(f.directory) };
+  const { state, stack } = fakeStack(g, expectedHistory(g.migrations.slice(0, 5)));
+  main([], deps(g, stack).deps);
+  assert.deepEqual(state.rows, expectedHistory(g.migrations));
 }));
