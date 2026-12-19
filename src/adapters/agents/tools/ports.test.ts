@@ -81,7 +81,7 @@ describe("agent tool ports over the pilot reads", () => {
       place: { businessId: id(1), venueId: id(2), timezone: "UTC" }, screen: { route: "/pilot/stock" }, conversation: { id: "c", turn: 1 },
       limits: { maxToolCalls: 4, maxRows: 10, canSeeCost: false }, policyRevision: "p" };
     const result = await createAgentReadToolRegistry(stubClient({}).client, now).run(context, "stock_on_hand", {});
-    expect(result.data).toMatchObject({ totals: { sealedPackages: 4, openBottles: 0 } });
+    expect(result.data).toMatchObject({ totalsAtActivePlaces: { sealedPackages: 4, openBottles: 0 } });
   });
 
   it("maps receipt history and the catalog through the pilot scope", async () => {
@@ -229,13 +229,43 @@ describe("receipt cost port", () => {
       .toMatchObject({ truncated: false, completeReceiptIds: [id(602), id(601)] });
   });
 
-  it("refuses a short page: three receipts with one cost each, a server cap of two rows", async () => {
+  it("reads a short page as a cut: three receipts with one cost each, a server cap of two rows", async () => {
+    // Rows still come in receipt order, so only receipts before the last row read are whole.
     const rows = [cost(1), cost(2, { receipt_id: id(602) })];
-    for (const answer of [{ data: rows, count: 3 }, { data: rows, count: null }, { data: rows, count: 1 }]) {
-      const stub = stubClient({ stock_receipt_costs: { ...answer, error: null } });
-      await expect(createAgentToolPorts(stub.client, now).costs.readCosts(scope, [id(601), id(602), id(603)], 50))
-        .rejects.toThrow("receipt_cost_incomplete");
+    for (const count of [3, null]) {
+      const stub = stubClient({ stock_receipt_costs: { data: rows, count, error: null } });
+      expect(await createAgentToolPorts(stub.client, now).costs.readCosts(scope, [id(601), id(602), id(603)], 50))
+        .toMatchObject({ truncated: true, rows: [{ costId: id(701) }, { costId: id(702) }], completeReceiptIds: [id(601)] });
     }
+    const none = stubClient({ stock_receipt_costs: { data: [], count: 3, error: null } });
+    expect(await createAgentToolPorts(none.client, now).costs.readCosts(scope, [id(601)], 50))
+      .toEqual({ rows: [], truncated: true, completeReceiptIds: [] });
+  });
+
+  it("refuses a page with more rows than its count or its limit", async () => {
+    const rows = [cost(1), cost(2, { receipt_id: id(602) })];
+    for (const [answer, limit] of [[{ data: rows, count: 1 }, 50], [{ data: [...rows, cost(3, { receipt_id: id(603) })], count: 9 }, 1]] as const) {
+      const stub = stubClient({ stock_receipt_costs: { ...answer, error: null } });
+      await expect(createAgentToolPorts(stub.client, now).costs.readCosts(scope, [id(601), id(602), id(603)], limit))
+        .rejects.toThrow("receipt_cost_inconsistent");
+    }
+  });
+
+  it("answers receiving_recent end to end over a short cost page: lines kept, costs marked partial", async () => {
+    vi.mocked(readReceiptHistory).mockResolvedValue([601, 602, 603].map((n) => ({ receiptId: id(n), businessId: id(1), venueId: id(2),
+      sourceRef: `INV-${n}`, receivedAt: "2026-06-10T10:00:00.000Z", correctsReceiptId: null, packageId: id(201), packageCount: 2,
+      packageVolumeMl: 750, producerName: "Producer 1", wineName: "Cuvee 1", vintageKind: "year" as const, vintageYear: 2020,
+      reversed: false, reversedAt: null, correctionEventId: null })));
+    const rows = [cost(1), cost(2, { receipt_id: id(602) })];
+    const { client } = stubClient({ stock_receipt_costs: { data: rows, count: 3, error: null } });
+    const context = { version: 1 as const, actor: { userId: id(10), memberId: id(11), role: "owner", capabilities: ["can_view_catalog", "view_cost"],
+      grantRevision: "g" }, place: { businessId: id(1), venueId: id(2), timezone: "UTC" }, screen: { route: "/pilot/receiving" },
+      conversation: { id: "c", turn: 1 }, limits: { maxToolCalls: 4, maxRows: 50, canSeeCost: true }, policyRevision: "p" };
+    const result = await createAgentReadToolRegistry(client, now).run(context, "receiving_recent", {});
+    expect(result.truncated).toBe(true);
+    expect(result.data).toMatchObject({ costCoverage: "partial", totals: { receipts: 3, packagesReceived: 6 } });
+    const receipts = (result.data as { receipts: { receiptId: string; costs?: unknown[] }[] }).receipts;
+    expect(receipts.filter((receipt) => receipt.costs !== undefined).map((receipt) => receipt.receiptId)).toEqual([id(601)]);
   });
 
   it("never queries for no receipts, and refuses errors and rows for other receipts", async () => {

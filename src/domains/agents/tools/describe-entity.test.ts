@@ -40,14 +40,16 @@ describe("screen_describe_entity", () => {
 
   it("describes a package from the approved catalog", async () => {
     const { data, evidence } = await describeOn({ kind: "package", id: identity(1).packageId.toUpperCase() });
-    expect(data).toMatchObject({ described: true, kind: "package", facts: expect.arrayContaining([{ label: "volume ml", value: 750 }]) });
+    expect(data).toMatchObject({ described: true, kind: "package", coverageScope: "active_places",
+      facts: expect.arrayContaining([{ label: "volume ml", value: 750 }]) });
     expect(evidence).toEqual([expect.objectContaining({ kind: "catalog_approval", id: id(801) })]);
   });
 
   it("describes a wine from current stock, with cited totals", async () => {
     const { data, evidence } = await describeOn({ kind: "wine", id: identity(1).wineId });
     expect(data).toMatchObject({ described: true, kind: "wine", title: "Producer 1 · Cuvee 1 · 2020", facts: [
-      { label: "sealed packages on hand", value: 6 }, { label: "open bottles", value: 1 }, { label: "places", value: 2 }] });
+      { label: "sealed packages at active places", value: 6 }, { label: "open bottles at active places", value: 1 },
+      { label: "active places", value: 2 }], coverageScope: "active_places" });
     expect(evidence).toHaveLength(3);
   });
 
@@ -56,6 +58,7 @@ describe("screen_describe_entity", () => {
     expect(truncated).toBe(true);
     if (!data.described) throw new Error("expected described");
     expect(data.facts.some((fact) => typeof fact.value === "number")).toBe(false);
+    expect(data.facts[0].label).toBe("on hand at active places");
   });
 
   it("counts places, not package-place groups: a 750 ml and a magnum on one rack are one place", async () => {
@@ -63,7 +66,8 @@ describe("screen_describe_entity", () => {
     const { data } = await describeOn({ kind: "wine", id: identity(1).wineId }, 50,
       { stock: { lots: [lot(1, 1, 4, identity(1)), lot(2, 1, 1, magnum)] } });
     expect(data).toMatchObject({ described: true, title: "Producer 1 · Cuvee 1 · 2020", facts: [
-      { label: "sealed packages on hand", value: 5 }, { label: "open bottles", value: 0 }, { label: "places", value: 1 }] });
+      { label: "sealed packages at active places", value: 5 }, { label: "open bottles at active places", value: 0 },
+      { label: "active places", value: 1 }] });
   });
 
   it("names a wine without a vintage when its packages do not share one", async () => {
@@ -76,15 +80,17 @@ describe("screen_describe_entity", () => {
   it("describes an approved wine with nothing on hand, citing the approval and the empty stock read", async () => {
     const { data, evidence, truncated } = await describeOn({ kind: "wine", id: identity(1).wineId }, 50, { stock: { lots: [] } });
     expect(truncated).toBe(false);
-    expect(data).toEqual({ described: true, kind: "wine", id: identity(1).wineId, title: "Producer 1 · Cuvee 1 · 2020", facts: [
-      { label: "on hand", value: "none" }, { label: "approved at this venue", value: "yes" }, { label: "approved packages", value: 1 }] });
+    expect(data).toEqual({ described: true, kind: "wine", id: identity(1).wineId, title: "Producer 1 · Cuvee 1 · 2020",
+      coverageScope: "active_places", facts: [{ label: "on hand at active places", value: "none" },
+        { label: "approved at this venue", value: "yes" }, { label: "approved packages", value: 1 }] });
     expect(evidence.map((ref) => ref.kind)).toEqual(["stock_read", "catalog_approval"]);
+    expect(evidence[0].label).toBe("no stock of Producer 1 · Cuvee 1 · 2020 at active places of this venue");
   });
 
   it("still finds an approved wine with nothing on hand at maxRows 1, without totals it cannot cite", async () => {
     const { data, evidence } = await describeOn({ kind: "wine", id: identity(1).wineId }, 1,
       { stock: { lots: [] }, catalog: [catalogEntry(1), catalogEntry(1, { approvalId: id(899), packageId: id(299) })] });
-    expect(data).toMatchObject({ described: true, facts: [{ label: "on hand", value: "none" }, { label: "approved at this venue", value: "yes" }] });
+    expect(data).toMatchObject({ described: true, facts: [{ label: "on hand at active places", value: "none" }, { label: "approved at this venue", value: "yes" }] });
     expect(evidence.map((ref) => ref.kind)).toEqual(["stock_read", "catalog_approval"]);
   });
 
@@ -151,8 +157,10 @@ describe("screen_describe_entity", () => {
 
   it("says a bottle's place is unavailable, without inventing one, when only its place row is missing", async () => {
     const record = bottleRecord({ place: null, identity: null, placeUnavailable: true });
-    const { data } = await describeOn({ kind: "bottle", id: id(501) }, 50, { bottles: [record] });
-    expect(data).toMatchObject({ described: true, facts: expect.arrayContaining([{ label: "place", value: "unavailable" }]) });
+    const { data, evidence } = await describeOn({ kind: "bottle", id: id(501) }, 50, { bottles: [record] });
+    expect(data).toMatchObject({ described: true, title: "Tracked bottle · Wine name unavailable",
+      facts: expect.arrayContaining([{ label: "place", value: "unavailable" }, { label: "wine id", value: id(101) }]) });
+    expect(JSON.stringify([data, evidence])).not.toMatch(/wine unknown/i);
     expect(JSON.stringify(data)).not.toMatch(/Rack/);
   });
 

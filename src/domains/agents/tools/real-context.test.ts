@@ -46,7 +46,7 @@ describe("the read tools over slice 1's real buildAgentContext", () => {
       expect(result.evidence.length).toBeGreaterThan(0);
       expect(isPlainJson(result)).toBe(true);
     }
-    expect(results[0].data).toMatchObject({ totals: { sealedPackages: 4, openBottles: 1 } });
+    expect(results[0].data).toMatchObject({ coverageScope: "active_places", totalsAtActivePlaces: { sealedPackages: 4, openBottles: 1 } });
     expect(results[3].data).toMatchObject({ described: true, kind: "wine", id: identity(1).wineId });
     // The built context never grants cost here, so no receipt carries a typed reference or costs.
     expect(JSON.stringify(results[2].data)).not.toMatch(/sourceRef|costs/);

@@ -44,6 +44,8 @@ describe("receiving_recent", () => {
   it("hides cost without the right: the field is absent and the cost port is never called", async () => {
     const { data, calls } = await run();
     for (const receipt of data.receipts) expect("costs" in receipt).toBe(false);
+    // No coverage hint either: whether costs exist, or could be read, is not said to a cost-hidden caller.
+    expect(data).not.toHaveProperty("costCoverage");
     expect(JSON.stringify(data)).not.toMatch(/cost|price|amount|currency/i);
     expect(calls.map((call) => call.port)).toEqual(["receiving", "receiving"]);
   });
@@ -57,6 +59,7 @@ describe("receiving_recent", () => {
     expect(byId.get(id(601))?.costs).toEqual([{ costId: id(701), component: "product", basis: "line_total", amountMinor: "12345", currency: "EUR" }]);
     expect(byId.get(id(602))?.costs).toEqual([expect.objectContaining({ amountMinor: null })]);
     expect(byId.get(id(603))?.costs).toEqual([]);
+    expect(data.costCoverage).toBe("complete");
     expect(evidence.filter((ref) => ref.kind === "receipt_cost").map((ref) => ref.id)).toEqual([id(702), id(701)]);
   });
 
@@ -109,6 +112,7 @@ describe("receiving_recent", () => {
     expect(byId.get(id(601))).not.toHaveProperty("costs");
     expect(byId.get(id(602))).not.toHaveProperty("costs");
     expect(evidence.some((ref) => ref.kind === "receipt_cost")).toBe(false);
+    expect(data.costCoverage).toBe("unavailable");
     // The line totals are complete, so they stay.
     expect(data.totals).toEqual({ receipts: 2, packagesReceived: 9, reversedReceipts: 0 });
   });
@@ -121,12 +125,28 @@ describe("receiving_recent", () => {
     const byId = new Map(data.receipts.map((row) => [row.receiptId, row]));
     expect(byId.get(id(601))?.costs).toEqual([expect.objectContaining({ costId: id(701) })]);
     expect(byId.get(id(602))).not.toHaveProperty("costs");
+    expect(data.costCoverage).toBe("partial");
+  });
+
+  it("returns the verified lines when the cost port reports a short page, with costCoverage not complete", async () => {
+    // A port that hit a server row cap: two rows read, none of the receipts proven whole.
+    const { ports } = fakePorts({ receipts });
+    ports.costs = { readCosts: async () => ({ rows: [costRow(1, 1), costRow(2, 2)], truncated: true, completeReceiptIds: [] }) };
+    const result = await createReadToolRegistry(ports).run(context({ canSeeCost: true }), "receiving_recent", {});
+    const data = result.data as ReceivingRecentOutput;
+    expect(result.truncated).toBe(true);
+    expect(data.receipts.map((row) => row.receiptId)).toEqual([id(603), id(602), id(601)]);
+    expect(data.receipts[2]).toMatchObject({ packagesReceived: 18 });
+    for (const receipt of data.receipts) expect(receipt).not.toHaveProperty("costs");
+    expect(data.costCoverage).toBe("unavailable");
+    expect(data.totals).toEqual({ receipts: 2, packagesReceived: 21, reversedReceipts: 1 });
   });
 
   it("skips the cost read when lines used the whole budget", async () => {
     const { truncated, data, calls } = await run({}, { canSeeCost: true, maxRows: 4 });
     expect(truncated).toBe(true);
     for (const receipt of data.receipts) expect(receipt).not.toHaveProperty("costs");
+    expect(data.costCoverage).toBe("unavailable");
     expect(calls.map((call) => call.port)).toEqual(["receiving", "receiving"]);
   });
 

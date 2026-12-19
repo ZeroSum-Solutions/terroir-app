@@ -30,6 +30,9 @@ const outputSchema = z.discriminatedUnion("found", [
     asOf: isoTime,
     bottle: z.strictObject({
       bottleId: toolUuid,
+      /** Always the bottle's wine, from its own record, even when its display name could not be read. */
+      wineId: toolUuid,
+      /** Null when the wine's name could not be read: the wine is known by wineId, never unknown. */
       wine: z.string().nullable(),
       status,
       remainingMl: ml,
@@ -49,7 +52,7 @@ const outputSchema = z.discriminatedUnion("found", [
 export type BottleHistoryOutput = z.infer<typeof outputSchema>;
 
 export function bottleEvidence(record: BottleRecord): EvidenceRef {
-  const wine = record.identity ? wineLabel(record.identity) : "wine unknown";
+  const wine = record.identity ? wineLabel(record.identity) : "Wine name unavailable";
   return evidenceRef("bottle", record.bottleId,
     `${record.status}, ${record.remainingMl} of ${record.capacityMl} ml · ${wine}${record.place ? ` · ${record.place.label}` : ""}`,
     record.observedAt);
@@ -72,7 +75,8 @@ export function bottleHistoryTool(ports: ToolPorts): AgentTool<BottleHistoryInpu
     name: "bottle_history",
     description: "Where one tracked bottle is, how much is left, and what happened to it (opened, poured, wasted, "
       + "moved, counted, closed), from the bottle's own ledger events at this venue. placeUnavailable means the "
-      + "bottle's place could not be read: never name a place for it. " + TRUNCATED_NOTE,
+      + "bottle's place could not be read: never name a place for it. A null wine means its name could not be read: "
+      + "the wine is still the one named by wineId. " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],
@@ -94,7 +98,7 @@ export function bottleHistoryTool(ports: ToolPorts): AgentTool<BottleHistoryInpu
         data: {
           found: true,
           asOf: record.observedAt,
-          bottle: { bottleId: record.bottleId, wine, status: record.status, remainingMl: record.remainingMl,
+          bottle: { bottleId: record.bottleId, wineId: record.wineId, wine, status: record.status, remainingMl: record.remainingMl,
             capacityMl: record.capacityMl, retired: record.retired, place: record.place?.label ?? null,
             locationId: record.place?.locationId ?? null,
             ...(record.placeUnavailable && !record.retired && record.place === null ? { placeUnavailable: true as const } : {}) },

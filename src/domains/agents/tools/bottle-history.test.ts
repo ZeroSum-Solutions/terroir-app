@@ -93,6 +93,17 @@ describe("bottle_history", () => {
     expect(isPlainJson(data)).toBe(true);
   });
 
+  it("keeps the known wine id when the wine's display name is unavailable, and says so", async () => {
+    const { data, evidence } = await run({ bottleId: id(501) }, [bottleRecord({ place: null, identity: null, placeUnavailable: true })]);
+    if (!data.found) throw new Error("expected found");
+    expect(data.bottle).toMatchObject({ wineId: id(101), wine: null });
+    expect(evidence[0].label).toMatch(/Wine name unavailable/);
+    expect(JSON.stringify([data, evidence])).not.toMatch(/wine unknown/i);
+    const placed = await run({ bottleId: id(501) });
+    if (!placed.data.found) throw new Error("expected found");
+    expect(placed.data.bottle).toMatchObject({ wineId: id(101), wine: "Producer 1 · Cuvee 1 · 2020 · 750 ml" });
+  });
+
   it("marks only that case: a placed bottle and a retired one carry no placeUnavailable", async () => {
     for (const record of [bottleRecord(), bottleRecord({ retired: true, status: "closed", remainingMl: 0, place: null, identity: null })]) {
       const { data } = await run({ bottleId: id(501) }, [record]);

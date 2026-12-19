@@ -46,11 +46,25 @@ const groupSchema = z.discriminatedUnion("coverage", [completeGroupSchema, parti
 export type StockGroup = z.infer<typeof groupSchema>;
 type CompleteGroup = z.infer<typeof completeGroupSchema>;
 
+/**
+ * What a stock read can see. The stock reader returns stock at ACTIVE places
+ * only (its views inner-join `custody_locations`, whose read policy hides an
+ * inactive place), so every figure, and every "none", is about active places.
+ * A complete count including inactive places needs a reader change.
+ */
+export const STOCK_COVERAGE_SCOPE = "active_places";
+export const ACTIVE_PLACES_NOTE = "Figures cover stock at active places only: a bottle at a place that has been "
+  + "switched off is not counted, and bottle_history may still show it. An empty answer means none at active "
+  + "places, never none at the venue.";
+
 const outputSchema = z.strictObject({
   asOf: isoTime,
+  /** Always "active_places": what the figures, and an empty answer, cover. */
+  coverageScope: z.literal(STOCK_COVERAGE_SCOPE),
   groups: z.array(groupSchema),
   /** Present only when every group is shown in full: a partial total is never returned. */
-  totals: z.strictObject({ sealedPackages: count, openBottles: count, openRemainingMl: count, groups: count }).optional(),
+  totalsAtActivePlaces: z.strictObject({ sealedPackages: count, openBottles: count, openRemainingMl: count, groups: count })
+    .optional(),
 });
 export type StockOnHandOutput = z.infer<typeof outputSchema>;
 
@@ -60,6 +74,9 @@ export type StockFilter = { packageId?: string; wineId?: string };
 type Contribution = { ref: EvidenceRef; sealed: number; open: number; ml: number };
 type Draft = { packageId: string; wineId: string; wine: string; locationId: string; place: string;
   identity: WineIdentity; parts: Contribution[] };
+
+/** Fixed text: no count beyond the cited evidence is stated. */
+const PARTIAL_REASON = "More records exist than this answer can cite.";
 
 /**
  * A group's numbers, summed from exactly the records it cites. With every
@@ -78,8 +95,7 @@ function settle(draft: Draft, cited: Contribution[]): StockGroup & { evidence: E
   return { coverage: "partial", ...place,
     ...(sealed > 0 ? { sealedPackagesAtLeast: sealed } : {}),
     ...(open > 0 ? { openBottlesAtLeast: open } : {}),
-    reason: `${parts.length} records hold this package at this place and ${cited.length} are cited. `
-      + "Any AtLeast figure is a lower bound over the cited records, not the amount on hand.",
+    reason: PARTIAL_REASON,
     ...cites };
 }
 
@@ -187,7 +203,7 @@ export function stockOnHandTool(ports: ToolPorts): AgentTool<StockOnHandInput, S
     description: "What is in stock at this venue right now, by wine and place: sealed packages and open bottles, "
       + "counted from the stock ledger. Filter by packageId or wineId, or leave both out for the whole venue. "
       + "A group with coverage partial has more records than one answer can cite: its AtLeast figures are lower "
-      + "bounds, so never state one as the amount on hand. " + TRUNCATED_NOTE,
+      + "bounds, so never state one as the amount on hand. " + ACTIVE_PLACES_NOTE + " " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],
@@ -198,7 +214,8 @@ export function stockOnHandTool(ports: ToolPorts): AgentTool<StockOnHandInput, S
       assertScoped(scope, [...snapshot.lots, ...snapshot.bottles]);
       const summary = summarizeStock(snapshot, input, rowCap(context));
       return {
-        data: { asOf: snapshot.observedAt, groups: summary.groups, ...(summary.totals ? { totals: summary.totals } : {}) },
+        data: { asOf: snapshot.observedAt, coverageScope: STOCK_COVERAGE_SCOPE, groups: summary.groups,
+          ...(summary.totals ? { totalsAtActivePlaces: summary.totals } : {}) },
         evidence: summary.evidence,
         truncated: summary.truncated,
       };

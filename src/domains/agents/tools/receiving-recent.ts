@@ -45,6 +45,12 @@ const outputSchema = z.strictObject({
   receipts: z.array(receiptSchema),
   /** Present only when every receipt line in the window is shown. Reversed receipts are not counted. */
   totals: z.strictObject({ receipts: count, packagesReceived: count, reversedReceipts: count }).optional(),
+  /**
+   * How many shown receipts carry their full cost list: complete (all), partial
+   * (some), unavailable (none). Present only for a caller who may see cost and
+   * only when a receipt is shown, so a cost-hidden caller learns nothing about costs.
+   */
+  costCoverage: z.enum(["complete", "partial", "unavailable"]).optional(),
 });
 export type ReceivingRecentOutput = z.infer<typeof outputSchema>;
 
@@ -77,7 +83,8 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
     name: "receiving_recent",
     description: "What was received at this venue recently, newest receipt first, with package counts per wine "
       + "from the receiving ledger. Reversed receipts are marked and left out of totals. A receipt without a costs "
-      + "list had its costs left unread or hidden: that never means no cost was recorded. " + TRUNCATED_NOTE,
+      + "list had its costs left unread or hidden: that never means no cost was recorded. costCoverage says whether every "
+      + "shown receipt (complete), some (partial) or none (unavailable) carries its full cost list. " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],
@@ -120,6 +127,7 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
       }
 
       let costsCut = false;
+      let costed = 0;
       if (context.limits.canSeeCost && receipts.length > 0) {
         if (budget <= 0) {
           // No rows left for cost: say so through `truncated`; no receipt claims "no cost recorded".
@@ -133,6 +141,7 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
             // A receipt read part-way, or not reached, gets no list: a short or empty one would look whole.
             if (!complete.has(receipt.receiptId)) { costsCut = true; continue; }
             const own = costs.rows.filter((row) => row.receiptId === receipt.receiptId);
+            costed += 1;
             receipt.costs = own.map((row) => ({ costId: row.costId, component: row.component, basis: row.basis,
               amountMinor: row.amountMinor, currency: row.currency }));
             evidence.push(...own.map(costEvidence));
@@ -147,8 +156,11 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
         packagesReceived: counted.reduce((sum, receipt) => sum + (receipt.packagesReceived ?? 0), 0),
         reversedReceipts: receipts.length - counted.length,
       };
-      const truncated = linesCut || costsCut;
-      return { data: { asOf: observedAt, since, receipts, ...(totals ? { totals } : {}) }, evidence, truncated };
+      const costCoverage = !context.limits.canSeeCost || receipts.length === 0 ? undefined
+        : costed === receipts.length ? "complete" as const : costed === 0 ? "unavailable" as const : "partial" as const;
+      const truncated = linesCut || costsCut || (costCoverage !== undefined && costCoverage !== "complete");
+      return { data: { asOf: observedAt, since, receipts, ...(totals ? { totals } : {}), ...(costCoverage ? { costCoverage } : {}) },
+        evidence, truncated };
     },
   };
 }

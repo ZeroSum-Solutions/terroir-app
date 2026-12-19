@@ -9,7 +9,7 @@ import { evidenceRef, receiptName, wineLabel, wineTitle } from "./labels";
 import { assertScoped, type ToolPorts } from "./ports";
 import { readReceiptsConsistently } from "./receipt-read";
 import { lineEvidence, reversalEvidence } from "./receiving-recent";
-import { summarizeStock } from "./stock-on-hand";
+import { ACTIVE_PLACES_NOTE, STOCK_COVERAGE_SCOPE, summarizeStock } from "./stock-on-hand";
 
 /** Rows and refs one description may use. */
 const budgetOf = (context: ToolContext) => Math.min(rowCap(context), TOOL_EVIDENCE_CEILING);
@@ -18,19 +18,16 @@ const inputSchema = z.strictObject({});
 export type DescribeEntityInput = z.infer<typeof inputSchema>;
 
 const factSchema = z.strictObject({ label: z.string(), value: z.union([z.string(), z.number()]) });
-const outputSchema = z.discriminatedUnion("described", [
+const describedHead = { described: z.literal(true), id: z.string(), title: z.string(), facts: z.array(factSchema).max(20) };
+const outputSchema = z.union([
   z.strictObject({
     described: z.literal(false),
     reason: z.enum(["no_entity", "not_found", "unsupported_kind"]),
     kind: z.enum(ENTITY_KINDS).optional(),
   }),
-  z.strictObject({
-    described: z.literal(true),
-    kind: z.enum(ENTITY_KINDS),
-    id: z.string(),
-    title: z.string(),
-    facts: z.array(factSchema).max(20),
-  }),
+  // A wine or package description speaks about stock, and the stock reader sees active places only.
+  z.strictObject({ ...describedHead, kind: z.enum(["wine", "package"]), coverageScope: z.literal(STOCK_COVERAGE_SCOPE) }),
+  z.strictObject({ ...describedHead, kind: z.enum(["bottle", "delivery"]) }),
 ]);
 export type DescribeEntityOutput = z.infer<typeof outputSchema>;
 type Result = ToolResult<DescribeEntityOutput>;
@@ -44,8 +41,10 @@ async function describeBottle(ports: ToolPorts, context: ToolContext, id: string
   if (record === null) return missing("bottle");
   assertScoped(scope, [record]);
   return { data: { described: true, kind: "bottle", id: record.bottleId,
-    title: record.identity ? wineLabel(record.identity) : "Tracked bottle, wine unknown",
+    // History can carry the wine id without a display identity: keep the id, never call the wine unknown.
+    title: record.identity ? wineLabel(record.identity) : "Tracked bottle · Wine name unavailable",
     facts: [
+      ...(record.identity ? [] : [{ label: "wine id", value: record.wineId }]),
       { label: "status", value: record.retired ? `${record.status}, retired` : record.status },
       { label: "remaining ml", value: record.remainingMl },
       { label: "capacity ml", value: record.capacityMl },
@@ -61,7 +60,7 @@ async function describePackage(ports: ToolPorts, context: ToolContext, id: strin
   if (!entry) return missing("package");
   const asOf = ports.now().toISOString();
   const evidence: EvidenceRef[] = [evidenceRef("catalog_approval", entry.approvalId, `approved · ${wineLabel(entry)}`, asOf)];
-  return { data: { described: true, kind: "package", id, title: wineLabel(entry), facts: [
+  return { data: { described: true, kind: "package", id, title: wineLabel(entry), coverageScope: STOCK_COVERAGE_SCOPE, facts: [
     { label: "package kind", value: entry.packageKind },
     { label: "volume ml", value: entry.volumeMl },
     { label: "country", value: entry.countryCode ?? "unknown" },
@@ -85,11 +84,11 @@ async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: 
   if (title === null) return missing("wine");
   const asOf = ports.now().toISOString();
   const evidence: EvidenceRef[] = [
-    evidenceRef("stock_read", scope.venueId, `no stock of ${title} at this venue`, stockAsOf),
+    evidenceRef("stock_read", scope.venueId, `no stock of ${title} at active places of this venue`, stockAsOf),
     ...approvals.map((row) => evidenceRef("catalog_approval", row.approvalId, `approved · ${wineLabel(row)}`, asOf)),
   ];
-  return { data: { described: true, kind: "wine", id, title, facts: [
-    { label: "on hand", value: "none" },
+  return { data: { described: true, kind: "wine", id, title, coverageScope: STOCK_COVERAGE_SCOPE, facts: [
+    { label: "on hand at active places", value: "none" },
     { label: "approved at this venue", value: "yes" },
     ...(truncated ? [] : [{ label: "approved packages", value: approvals.length }]),
   ] }, evidence, truncated };
@@ -104,11 +103,12 @@ async function describeWine(ports: ToolPorts, context: ToolContext, id: string):
   if (title === null) return describeApprovedWine(ports, context, id, snapshot.observedAt);
   // A group is a package at a place, so a 750 ml and a magnum on one rack are one place.
   const facts = summary.totals ? [
-    { label: "sealed packages on hand", value: summary.totals.sealedPackages },
-    { label: "open bottles", value: summary.totals.openBottles },
-    { label: "places", value: new Set(summary.groups.map((group) => group.locationId)).size },
-  ] : [{ label: "on hand", value: "too many records to total here; use stock_on_hand" }];
-  return { data: { described: true, kind: "wine", id, title, facts }, evidence: summary.evidence, truncated: summary.truncated };
+    { label: "sealed packages at active places", value: summary.totals.sealedPackages },
+    { label: "open bottles at active places", value: summary.totals.openBottles },
+    { label: "active places", value: new Set(summary.groups.map((group) => group.locationId)).size },
+  ] : [{ label: "on hand at active places", value: "too many records to total here; use stock_on_hand" }];
+  return { data: { described: true, kind: "wine", id, title, coverageScope: STOCK_COVERAGE_SCOPE, facts },
+    evidence: summary.evidence, truncated: summary.truncated };
 }
 
 async function describeDelivery(ports: ToolPorts, context: ToolContext, id: string): Promise<Result> {
@@ -138,7 +138,8 @@ export function describeEntityTool(ports: ToolPorts): AgentTool<DescribeEntityIn
   return {
     name: "screen_describe_entity",
     description: "Describes the bottle, wine, package or delivery open on the user's screen, from this venue's records. "
-      + "Takes no input: the entity comes from the screen, never from the conversation. " + TRUNCATED_NOTE,
+      + "Takes no input: the entity comes from the screen, never from the conversation. A wine's stock "
+      + `${ACTIVE_PLACES_NOTE.charAt(0).toLowerCase()}${ACTIVE_PLACES_NOTE.slice(1)} ` + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],

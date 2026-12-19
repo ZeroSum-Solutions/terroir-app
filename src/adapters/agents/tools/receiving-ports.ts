@@ -123,9 +123,12 @@ export class ReceiptCostUnavailable extends Error {
 /**
  * Money components of the receipts a tool already shows: ONE bounded query
  * (`limit + 1` rows and an exact count) over `stock_receipt_costs`, keyed by
- * those receipt ids and ordered by receipt. A page the server cut short is
- * refused. After a cut at `limit`, only the receipts ordered before the first
- * row left out were read in full; the rest are not named complete.
+ * those receipt ids and ordered by receipt. A page with more rows than its
+ * count or its limit is refused. A page the server cut short, or one without a
+ * usable count, is read as a cut: it is still a prefix in receipt order, so
+ * only the receipts ordered before its last row are named complete. After a
+ * cut at `limit`, only the receipts ordered before the first row left out were
+ * read in full. A receipt not named complete gets no cost list from the tool.
  * The domain calls it only when the context says cost is visible; RLS on the
  * view still decides what the caller can read. An unresolved amount is
  * reported as null, never as zero.
@@ -141,7 +144,10 @@ export function createReceiptCostPort(client: ReceivingDb): ReceiptCostPort {
       if (error) throw new ReceiptCostUnavailable("receipt_cost_unavailable");
       const parsed = z.array(costRowSchema).safeParse(data ?? []);
       if (!parsed.success) throw new ReceiptCostUnavailable("receipt_cost_unreadable");
-      if (!pageIsWhole(parsed.data, count, limit)) throw new ReceiptCostUnavailable("receipt_cost_incomplete");
+      const counted = typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
+      if (parsed.data.length > limit + 1 || (counted && parsed.data.length > Math.min(count, limit + 1))) {
+        throw new ReceiptCostUnavailable("receipt_cost_inconsistent");
+      }
       const wanted = new Set(ids);
       if (parsed.data.some((row) => !wanted.has(row.receipt_id))) throw new ReceiptCostUnavailable("receipt_cost_scope_mismatch");
       const rows = parsed.data.slice(0, limit).map((row) => ({
@@ -153,8 +159,14 @@ export function createReceiptCostPort(client: ReceivingDb): ReceiptCostPort {
       // Rows come ordered by receipt id (uuid order is lowercase hex order), so a receipt ordered
       // before the first row left out has had every row read, including a receipt with none.
       const next = parsed.data[limit];
-      return { rows, truncated: next !== undefined,
-        completeReceiptIds: next === undefined ? ids : ids.filter((receiptId) => receiptId < next.receipt_id) };
+      if (next !== undefined) {
+        return { rows, truncated: true, completeReceiptIds: ids.filter((receiptId) => receiptId < next.receipt_id) };
+      }
+      if (pageIsWhole(parsed.data, count, limit)) return { rows, truncated: false, completeReceiptIds: ids };
+      // Cut short by the server, or no count to prove otherwise: the last receipt read may have more rows.
+      const last = parsed.data.at(-1);
+      return { rows, truncated: true,
+        completeReceiptIds: last === undefined ? [] : ids.filter((receiptId) => receiptId < last.receipt_id) };
     },
   };
 }

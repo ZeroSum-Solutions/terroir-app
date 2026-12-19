@@ -44,6 +44,10 @@ describe("tool registry", () => {
       expect(tool.description).toMatch(/never .*amount on hand/i);
     }
     expect(description("stock_on_hand")).toMatch(/coverage partial/);
+    for (const name of ["stock_on_hand", "screen_describe_entity"]) {
+      expect(description(name)).toMatch(/active places only/);
+      expect(description(name)).toMatch(/switched off is not counted.*bottle_history/);
+    }
     expect(description("receiving_recent")).toMatch(/costs/);
     // A description is fixed text: the same with no records as with records full of names.
     const full = createReadToolRegistry(fakePorts({ stock }).ports).list(context());
@@ -148,7 +152,7 @@ describe("tool registry", () => {
       const registry = createReadToolRegistry(fakePorts({ stock }).ports);
       const context = built(["can_receive", "can_view_catalog"]);
       expect(registry.list(context)).toHaveLength(4);
-      await expect(registry.run(context, "stock_on_hand", {})).resolves.toMatchObject({ data: { totals: { sealedPackages: 3 } } });
+      await expect(registry.run(context, "stock_on_hand", {})).resolves.toMatchObject({ data: { totalsAtActivePlaces: { sealedPackages: 3 } } });
     });
 
     it("refuses every tool when can_view_catalog is absent, and the old word does not stand in for it", async () => {
