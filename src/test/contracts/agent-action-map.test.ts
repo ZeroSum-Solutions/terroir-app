@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
-import { actionRows, notCovered, outsideTheMap, proposalTransportUsers, type ActionRow } from "./agent-action-map.data";
+import { actionRows, notCovered, outsideTheMap, proposalTransportUsers, scope, type ActionRow } from "./agent-action-map.data";
 import {
   checkKinds, compareTransportUsers, coverageFailures, discoverTransportFiles, discoverWriteFiles, routeMethodFailures,
   TRANSPORT_MARKERS, unsupportedRouterRoots,
@@ -14,7 +14,7 @@ import { renderActionMap } from "./agent-action-map.render";
 
 const REAL = process.cwd();
 const DOC = "docs/agent/action-map.md";
-const data = { rows: actionRows, notCovered, outsideTheMap, proposalTransportUsers };
+const data = { scope, rows: actionRows, notCovered, outsideTheMap, proposalTransportUsers };
 
 describe("pilot action map (real tree)", () => {
   it("is exactly the render of the typed data (run with -u to update it)", async () => {
@@ -60,7 +60,7 @@ describe("render", () => {
     pages: "none", assistantCanPropose: false, kinds: [], note: "", ...over,
   });
   const make = (rows: ActionRow[]) => renderActionMap({
-    rows, notCovered: ["nc one"], outsideTheMap: [{ prefix: "src/zz/", reason: "out why" }], proposalTransportUsers: [{ file: "src/a.ts", reason: "why" }],
+    scope: ["scope one", "scope two"], rows, notCovered: ["nc one"], outsideTheMap: [{ prefix: "src/zz/", reason: "out why" }], proposalTransportUsers: [{ file: "src/a.ts", reason: "why" }],
   });
 
   it("computes the header, escapes pipes and holds every section", () => {
@@ -82,6 +82,10 @@ describe("render", () => {
     expect(text).toContain("- `src/a.ts`: why");
     expect(text).toContain("-u");
     expect(text.includes("\r")).toBe(false);
+  });
+
+  it("opens the coverage section with the scope paragraph", () => {
+    expect(make([row()])).toContain("## What counts as a write\n\nscope one\nscope two\n\nCoverage is decided by file");
   });
 
   it("computes the server action sentence from the rows", () => {

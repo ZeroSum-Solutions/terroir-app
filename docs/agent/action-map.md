@@ -2,28 +2,40 @@
 
 Assistant can propose: 2 of 21 write actions.
 
-Every write the pilot pages and the pilot API routes make, one row each, marked
+One row for each write method of each write route file, and one `server action` row for each server action file,
+that the checks below find under `src/` outside the folders in "Outside the map". Each row is marked
 "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
 and the contract test in `src/test/contracts/agent-action-map.test.ts` fails when it differs from the render
-or when the data and the source tree disagree. Do not edit it by hand: change the data, then run
+or when one of the checks below finds that the data and the source tree disagree. Do not edit it by hand: change the data, then run
 `bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts/agent-action-map.test.ts -u` to update it. CI runs the test on every pull request.
 
 ## What counts as a write
+
+This test is a drift guard for ordinarily written source. It reads text markers and does not parse the code, so it does
+not defend against source written to evade it; the forms that review found it misses are under "Not covered". Code review is
+the boundary for those. The assistant can only reach what its runtime transport allowlist names: `proposalOnlyFetch` in
+`src/adapters/agents/proposal-only-client.ts` refuses every request except a `POST` to the propose function's path on the
+configured Supabase origin.
 
 Coverage is decided by file, never by URL. The test walks every file under `src/`, in every folder (route groups,
 dynamic and catch-all segments, parallel-route slots and `node_modules` folders included), and skips only test files:
 `*.test.*`, `*.spec.*` and files under a `__tests__` folder. A symbolic link under `src/` fails the test.
 
 - Route files: a file under `src/app` named `route.ts`, `route.tsx`, `route.js`, `route.jsx` or `route.mjs` is a write file
-  when its text names `POST`, `PUT`, `PATCH` or `DELETE` as a word (a comment counts), holds an `export *` or an
-  `export { ... } from` re-export, an identifier escape (`\u`), or a CommonJS `module.exports`, `exports.` or `require(`.
-  A rowed route file's methods must equal the write methods the shared route inventory
-  (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for it.
+  when its text matches one of these markers: `POST`, `PUT`, `PATCH` or `DELETE` as a whole upper-case word anywhere
+  (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a
+  `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\u`); or `module.exports`, `exports`
+  followed by `.` or `[`, or `require(`.
+  A write route file that has any row, and any route file a method row names, needs one row for each write method the
+  shared route inventory (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for it,
+  and no row for another method. A write route file rowed only as a `server action` therefore fails.
   Two `POST` routes (`advice` and `recheck`) are read in effect but are listed, because method alone cannot tell.
-- Server actions: any file under `src/`, of any extension, whose text holds the `"use server"` directive in any quote style
-  (double, single or backtick).
-  Each such file in the map has one row with method `server action`.
+- Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words
+  use server, with one space between them and a quote character directly on each side: a double quote, a single quote
+  or a backtick, and the two need not match. A comment or a string counts, not only a directive.
+  Each such file in the map needs a row with method `server action`. A file that is both a write route file and a server
+  action file needs both: a row for each write method and a `server action` row.
   None exist on main today, so the table has no such row.
 
 ## The "assistant can propose" column
@@ -97,16 +109,21 @@ A folder that holds no write file fails the test, and so does a write file in ne
 - Client-only state (nothing leaves the browser).
 - Test files, by name only: `*.test.*` and `*.spec.*`, and any file under a `__tests__` folder. Every other file under `src/` is read, `node_modules` folders included, and a symbolic link fails the test. A `pages` router folder (`src/pages`, `pages`) or a root `app` folder fails the test.
 - A write outside a route file and a server action file, such as one made while a page renders or in the request proxy (`src/proxy.ts`). The rule classifies files by name and text, not by behaviour.
-- A route file that names no write method as a word and holds no re-export, identifier escape, `module.exports`, `exports.` or `require(`, yet still answers a write. A route file that names a write method only in a comment is still classified.
-- Files outside `src/`: a module in a root folder or in the root `node_modules` (a `"use server"` module or a route handler) that a file in `src/` imports is not read. A `pageExtensions` setting in `next.config` fails the test, because it would change which names are route files.
+- A route file whose text matches none of the route file markers above, yet still answers a write. A route file that names a write method only in a comment is still classified.
+- Files outside `src/`: a module in a root folder or in the root `node_modules` (a server action module or a route handler) that a file in `src/` imports is not read. A Next config file at the root (`next.config.ts`, `.mjs`, `.js`, `.cjs` or `.mts`) whose text contains the word `pageExtensions` fails the test, because that setting would change which names are route files.
+- A comment between `export` and the `*` or `{` of a re-export (for example `export /* note */ * from`). The re-export markers do not match it.
+- A server action directive spelled with an escape (`"use\x20server"`, or a `\u0073` in place of a letter) or split by a line continuation inside the string. The server action marker does not match it.
+- An escape other than `\u` in an export name, such as a `\x` escape in a quoted export name (`export { h as "P\x4fST" }`). The route file markers do not match it.
+- A computed `pageExtensions` key in the Next config, such as one built by joining two strings. The config check matches the literal word only.
 - Write files under the folders in "Outside the map" above. They are excluded by folder with a reason, and a folder that holds no write file fails the test.
 - The method column is checked by the shared route inventory, which reads only files named `route.ts` under `src/app/api`. A rowed route file of another name or place fails the test until that inventory reads it.
 - The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it on marker text only: a route file that re-exports another route's handler (for example the turn route's `POST` re-exported from a route file with a `no` row) or that builds the function name by concatenation (`'pilot_' + 'agent_propose'`) is not seen unless it names a marker. The markers include the propose-only client's path constant `PROPOSE_RPC_PATH` and its `proposalOnlyFetch`.
 
 ## Files that name a proposal transport marker
 
-Every non-test file under `src/` whose text holds a proposal transport marker must be listed here, and every listed file
-must still hold one. A new path to a proposal fails the test until a person decides its row.
+Every non-test file under `src/` whose text holds a proposal transport marker, as a literal name, must be listed here,
+and every listed file must still hold one. A new file that names a marker fails the test until a person lists it with a
+reason. A path to a proposal that names no marker is not seen (see "Not covered").
 
 - `src/adapters/agents/proposal-only-client.ts`: Builds the propose-only writer that can reach the propose function and nothing else.
 - `src/adapters/agents/proposal-rpc.ts`: Defines the writer and the rpc calls for propose, list, confirm, reject, undo and cost read.

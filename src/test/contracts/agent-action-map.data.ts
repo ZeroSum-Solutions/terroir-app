@@ -77,12 +77,25 @@ export const actionRows: readonly ActionRow[] = [
     domainFunction: "`createProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [], note: "Person action; undoes an executed receiving proposal." },
 ];
 
+/** Rendered at the top of "What counts as a write". */
+export const scope: readonly string[] = [
+  "This test is a drift guard for ordinarily written source. It reads text markers and does not parse the code, so it does",
+  "not defend against source written to evade it; the forms that review found it misses are under \"Not covered\". Code review is",
+  "the boundary for those. The assistant can only reach what its runtime transport allowlist names: `proposalOnlyFetch` in",
+  "`src/adapters/agents/proposal-only-client.ts` refuses every request except a `POST` to the propose function's path on the",
+  "configured Supabase origin.",
+];
+
 export const notCovered: readonly string[] = [
   "Client-only state (nothing leaves the browser).",
   "Test files, by name only: `*.test.*` and `*.spec.*`, and any file under a `__tests__` folder. Every other file under `src/` is read, `node_modules` folders included, and a symbolic link fails the test. A `pages` router folder (`src/pages`, `pages`) or a root `app` folder fails the test.",
   "A write outside a route file and a server action file, such as one made while a page renders or in the request proxy (`src/proxy.ts`). The rule classifies files by name and text, not by behaviour.",
-  "A route file that names no write method as a word and holds no re-export, identifier escape, `module.exports`, `exports.` or `require(`, yet still answers a write. A route file that names a write method only in a comment is still classified.",
-  "Files outside `src/`: a module in a root folder or in the root `node_modules` (a `\"use server\"` module or a route handler) that a file in `src/` imports is not read. A `pageExtensions` setting in `next.config` fails the test, because it would change which names are route files.",
+  "A route file whose text matches none of the route file markers above, yet still answers a write. A route file that names a write method only in a comment is still classified.",
+  "Files outside `src/`: a module in a root folder or in the root `node_modules` (a server action module or a route handler) that a file in `src/` imports is not read. A Next config file at the root (`next.config.ts`, `.mjs`, `.js`, `.cjs` or `.mts`) whose text contains the word `pageExtensions` fails the test, because that setting would change which names are route files.",
+  "A comment between `export` and the `*` or `{` of a re-export (for example `export /* note */ * from`). The re-export markers do not match it.",
+  "A server action directive spelled with an escape (`\"use\\x20server\"`, or a `\\u0073` in place of a letter) or split by a line continuation inside the string. The server action marker does not match it.",
+  "An escape other than `\\u` in an export name, such as a `\\x` escape in a quoted export name (`export { h as \"P\\x4fST\" }`). The route file markers do not match it.",
+  "A computed `pageExtensions` key in the Next config, such as one built by joining two strings. The config check matches the literal word only.",
   "Write files under the folders in \"Outside the map\" above. They are excluded by folder with a reason, and a folder that holds no write file fails the test.",
   "The method column is checked by the shared route inventory, which reads only files named `route.ts` under `src/app/api`. A rowed route file of another name or place fails the test until that inventory reads it.",
   "The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it on marker text only: a route file that re-exports another route's handler (for example the turn route's `POST` re-exported from a route file with a `no` row) or that builds the function name by concatenation (`'pilot_' + 'agent_propose'`) is not seen unless it names a marker. The markers include the propose-only client's path constant `PROPOSE_RPC_PATH` and its `proposalOnlyFetch`.",

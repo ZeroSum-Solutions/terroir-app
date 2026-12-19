@@ -14,7 +14,7 @@ export const SERVER_ACTION = "server action";
 export const ROUTE_FILE_NAMES = ["route.ts", "route.tsx", "route.js", "route.jsx", "route.mjs"] as const;
 /** Folders a router could read outside src/app. Each one fails the test, so no write can sit there unseen. */
 export const UNSUPPORTED_ROUTER_ROOTS = ["app", "pages", "src/pages"] as const;
-/** Next config files. A `pageExtensions` setting in one would change which names are route files, so it fails the test. */
+/** Next config files at the root. One whose text contains the word `pageExtensions` fails the test; a key built at run time is not seen. */
 export const NEXT_CONFIG_FILES = ["next.config.ts", "next.config.mjs", "next.config.js", "next.config.cjs", "next.config.mts"] as const;
 
 /** Proposal transport markers: the two writer factories, the function migration 0170 defines to create a proposal, and the propose-only client's path and fetch. */
@@ -51,8 +51,8 @@ export function srcFiles(root: string): string[] {
 }
 
 export const isRouteFile = (file: string) => file.startsWith("src/app/") && (ROUTE_FILE_NAMES as readonly string[]).includes(path.posix.basename(file));
-/** Fails closed: a write method named as a word anywhere (comments included), any re-export, an identifier escape,
- * or a CommonJS export or require (which can hand over a handler without naming it). */
+/** Text markers for ordinarily written source: a write method as an upper-case word anywhere (comments included),
+ * `export` then white space and `*` or `{ ... } from`, a `\u` escape, or a CommonJS export or require. */
 export const isWriteRouteText = (text: string) =>
   WRITE_WORD.test(text) || RE_EXPORT.test(text) || NAME_ESCAPE.test(text) || COMMON_JS.test(text);
 export const isServerActionText = (text: string) => USE_SERVER.test(text);
@@ -99,22 +99,31 @@ export function coverageFailures(files: readonly WriteFile[], rows: readonly Row
     if (under > 1) failures.push(`write file under more than one exclusion: ${f.file}`);
     if (under > 0 && rowed.has(f.file)) failures.push(`write file both rowed and excluded: ${f.file}`);
     if (under === 0 && !rowed.has(f.file)) failures.push(`unclassified write file: ${f.file}`);
+    if (under > 0 || !rowed.has(f.file)) continue;
+    // A file that is both kinds needs both kinds of row; the method rows themselves are checked by routeMethodFailures.
+    if (f.route && !rows.some((r) => r.handler === f.file && r.method !== SERVER_ACTION)) failures.push(`route write file has no method row: ${f.file}`);
+    if (f.serverAction && !rows.some((r) => r.handler === f.file && r.method === SERVER_ACTION)) failures.push(`server action file has no server action row: ${f.file}`);
   }
   return failures;
 }
 
 type RouteOp = { method: string; source: { file: string } };
 
-/** For each rowed route file, the rows' methods equal the write methods the shared route inventory reports for it. */
+/** For each route file a method row names, and each write route file any row names (a `server action` row included),
+ * the rows' methods equal the write methods the shared route inventory reports for it. An excluded or unrowed write
+ * route file is left to coverageFailures. */
 export function routeMethodFailures(root: string, rows: readonly RowKey[]): string[] {
   const routeRows = rows.filter((r) => r.method !== SERVER_ACTION);
-  if (routeRows.length === 0) return [];
+  const rowedFiles = new Set(rows.map((r) => r.handler));
+  const writeRouteFiles = discoverWriteFiles(root).filter((f) => f.route && rowedFiles.has(f.file)).map((f) => f.file);
+  const checked = [...new Set([...routeRows.map((r) => r.handler), ...writeRouteFiles])];
+  if (checked.length === 0) return [];
   const failures: string[] = [];
   const readable = (file: string) => file.startsWith("src/app/api/") && path.posix.basename(file) === "route.ts";
   const { operations } = existsSync(path.join(root, "src/app/api"))
     ? (discoverRouteOperations({ projectRoot: root, sourceRoot: "src/app/api" }) as { operations: RouteOp[] })
     : { operations: [] };
-  for (const file of [...new Set(routeRows.map((r) => r.handler))]) {
+  for (const file of checked) {
     if (!readable(file)) {
       failures.push(`route inventory does not read the rowed file: ${file}`);
       continue;
