@@ -171,6 +171,12 @@ export interface CatalogReadPort {
   readPackage(scope: ToolScope, packageId: string): Promise<CatalogEntryRow[]>;
   /** At most `limit` approvals of one wine at this venue; `truncated` when more exist. */
   readWine(scope: ToolScope, wineId: string, limit: number): Promise<{ rows: CatalogEntryRow[]; truncated: boolean }>;
+  /**
+   * Every approval at this venue, the whole list: a name search cannot be
+   * expressed as a database filter, so the tool matches over all of it and
+   * cuts what it shows. A read that cannot be completed throws.
+   */
+  listApproved(scope: ToolScope): Promise<CatalogEntryRow[]>;
 }
 
 export type ToolPorts = {

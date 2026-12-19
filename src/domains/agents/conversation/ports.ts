@@ -40,6 +40,7 @@ export type TurnRefusal =
   | "capability_missing"
   | "intent_invalid"
   | "intent_identity_supplied"
+  | "intent_ids_not_looked_up"
   | "scope_mismatch"
   | ProposalErrorCode;
 

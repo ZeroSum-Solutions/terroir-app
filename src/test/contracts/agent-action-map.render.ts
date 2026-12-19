@@ -1,6 +1,8 @@
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
+import { CLEARING_BASE, CLEARING_CONTENTS, type ClearingCase, type ClearingOutcome } from "./agent-action-map.clearing";
 import type { ActionRow, OutsideEntry, TransportUser } from "./agent-action-map.data";
+import { PROBE_DEFAULT_FILES } from "./agent-action-map.probe";
 
 export type ActionMapData = Readonly<{
   /** The coverage section's opening paragraph: what the check is for and what it is not. */
@@ -8,8 +10,13 @@ export type ActionMapData = Readonly<{
   rows: readonly ActionRow[];
   notCovered: readonly string[];
   outsideTheMap: readonly OutsideEntry[];
+  /** The executed clearing cases, printed as the "Clearing cases" table. */
+  clearingCases: readonly ClearingCase[];
   proposalTransportUsers: readonly TransportUser[];
 }>;
+
+/** The one pointer line a section may hold. It states no rule: the cases in the table are the rule. */
+export const POINTER = "The Clearing cases table says which files a row or an exclusion clears.";
 
 function serverActionSentence(rows: readonly ActionRow[]): string {
   const n = rows.filter((r) => r.method === "server action").length;
@@ -33,6 +40,39 @@ function readInEffectSentence(rows: readonly ActionRow[]): string {
 }
 
 const cell = (text: string) => (text === "" ? "" : text.split("|").join("\\|"));
+const code = (text: string) => `\`${text}\``;
+
+const outcomeCell = (o: ClearingOutcome) =>
+  o.kind === "passes" ? "passes" : o.kind === "fails" ? `fails: ${o.failures.map(code).join("; ")}` : `throws ${code(o.code)}`;
+const exclusionCell = (o: OutsideEntry) => `${code(o.prefix)} (${o.prefix.endsWith("/") ? "folder" : "file"}${o.reason.trim() === "" ? ", blank reason" : ""})`;
+
+function clearingSection(cases: readonly ClearingCase[]): string[] {
+  return [
+    "## Clearing cases",
+    "",
+    "`src/test/contracts/agent-action-map.clearing.test.ts` runs each case below",
+    "through `coverageFailures` and `routeMethodFailures` (`src/test/contracts/agent-action-map.helpers.ts`; the second reads the",
+    "shared route inventory, `scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) in a temporary tree",
+    `and asserts the outcome shown. Every case also holds ${code(CLEARING_BASE.file)} (${CLEARING_CONTENTS[CLEARING_BASE.content].summary}) with a`,
+    `\`${CLEARING_BASE.row.method}\` row, so the route inventory runs, as it does on the real tree, and the file every probe root holds:`,
+    ...Object.entries(PROBE_DEFAULT_FILES).map(([file, text]) => `${code(file)}, ${code(JSON.stringify(text))}.`),
+    "",
+    "| Case | Files | Rows | Exclusions | Outcome |",
+    "| --- | --- | --- | --- | --- |",
+    ...cases.map((c) => `| ${[
+      cell(c.label),
+      Object.entries(c.files).map(([file, name]) => `${code(file)}: ${CLEARING_CONTENTS[name].summary}`).join("; "),
+      c.rows.length === 0 ? "none" : c.rows.map((r) => `\`${r.method}\` ${code(r.handler)}`).join("; "),
+      c.outside.length === 0 ? "none" : c.outside.map(exclusionCell).join("; "),
+      cell(outcomeCell(c.expected)),
+    ].join(" | ")} |`),
+    "",
+    "The exact text of each probe file content:",
+    "",
+    ...Object.values(CLEARING_CONTENTS).map((c) => `- ${c.summary}: ${code(JSON.stringify(c.text))}`),
+    "",
+  ];
+}
 
 /** The whole of docs/agent/action-map.md, as a pure function of the data. */
 export function renderActionMap(data: ActionMapData): string {
@@ -42,9 +82,7 @@ export function renderActionMap(data: ActionMapData): string {
     "",
     `Assistant can propose: ${yes} of ${data.rows.length} write actions.`,
     "",
-    "One row for each write method of each write route file, and one `server action` row for each server action file,",
-    'that the checks below find under `src/` outside the folders in "Outside the map". Each row is marked',
-    '"assistant can propose: yes" or "no". This file is generated from',
+    'Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from',
     "`src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,",
     "and the contract test in `src/test/contracts/agent-action-map.test.ts` fails when it differs from the render",
     "or when one of the checks below finds that the data and the source tree disagree. Do not edit it by hand: change the data, then run",
@@ -56,23 +94,20 @@ export function renderActionMap(data: ActionMapData): string {
     "",
     "Coverage is decided by file, never by URL. The test walks every file under `src/`, in every folder (route groups,",
     "dynamic and catch-all segments, parallel-route slots and `node_modules` folders included), and skips only test files:",
-    "`*.test.*`, `*.spec.*` and files under a `__tests__` folder. A symbolic link under `src/` fails the test.",
+    "`*.test.*`, `*.spec.*` and files under a `__tests__` folder. A symbolic link under `src/` outside a `__tests__` folder fails the test.",
     "",
     "- Route files: a file under `src/app` named `route.ts`, `route.tsx`, `route.js`, `route.jsx` or `route.mjs` is a write file",
     "  when its text matches one of these markers: `POST`, `PUT`, `PATCH` or `DELETE` as a whole upper-case word anywhere",
     "  (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a",
     "  `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\\u`); or `module.exports`, `exports`",
-    "  followed by `.` or `[`, or `require(`.",
-    "  A write route file that has any row, and any route file a method row names, needs one row for each write method the",
-    "  shared route inventory (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for it,",
-    "  and no row for another method. A write route file rowed only as a `server action` therefore fails.",
+    "  followed by `.` or `[`, or `require(`, with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others.",
     readInEffectSentence(data.rows),
     "- Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words",
     "  use server, with one space between them and a quote character directly on each side: a double quote, a single quote",
     "  or a backtick, and the two need not match. A comment or a string counts, not only a directive.",
-    "  Each such file in the map needs a row with method `server action`. A file that is both a write route file and a server",
-    "  action file needs both: a row for each write method and a `server action` row.",
     serverActionSentence(data.rows),
+    "",
+    POINTER,
     "",
     "## The \"assistant can propose\" column",
     "",
@@ -81,6 +116,7 @@ export function renderActionMap(data: ActionMapData): string {
     `A yes row must name at least one kind, a no row none, and every kind in \`PROPOSAL_KINDS\` (${PROPOSAL_KINDS.map((k) => `\`${k}\``).join(", ")}) must be named by some yes row.`,
     "",
     `Today ${yes} routes create a proposal: \`agent/proposals\` (the direct channel) and \`agent/turn\` (a conversation turn that ends in at most one proposal).`,
+    "`agent/turn` is not in the route policy on main (`src/lib/pilot/route-policy.ts`), so it answers 404 until that policy entry lands.",
     "The receiving route is a person's direct commit, so it is `no`. `confirm`, `reject` and `undo` are person actions on a proposal and are `no`.",
     "",
     "## Write actions",
@@ -95,11 +131,11 @@ export function renderActionMap(data: ActionMapData): string {
     "",
     "## Outside the map",
     "",
-    `Every write file is a row above or sits under exactly one of these ${data.outsideTheMap.length} folders, never both.`,
-    "A folder that holds no write file fails the test, and so does a write file in neither place.",
+    POINTER,
     "",
     ...data.outsideTheMap.map((o) => `- \`${o.prefix}\`: ${o.reason}`),
     "",
+    ...clearingSection(data.clearingCases),
     "## Not covered",
     "",
     ...data.notCovered.map((n) => `- ${n}`),

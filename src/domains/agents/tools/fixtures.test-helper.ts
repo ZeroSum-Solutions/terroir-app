@@ -128,7 +128,8 @@ export function fakePorts(data: FakeData = {}) {
       record("catalogWine", scope, wineId, limit);
       const rows = (data.catalog ?? []).filter((row) => row.wineId === wineId);
       return { rows: rows.slice(0, limit), truncated: rows.length > limit };
-    } },
+    },
+    async listApproved(scope) { record("catalogList", scope); return [...(data.catalog ?? [])]; } },
     now: () => NOW,
   };
   return { ports, calls };

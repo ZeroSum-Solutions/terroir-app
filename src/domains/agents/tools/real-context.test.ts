@@ -35,12 +35,13 @@ describe("the read tools over slice 1's real buildAgentContext", () => {
     });
     const registry = createReadToolRegistry(ports());
     expect(registry.list(context).map((tool) => tool.name).sort())
-      .toEqual(["bottle_history", "receiving_recent", "screen_describe_entity", "stock_on_hand"]);
+      .toEqual(["bottle_history", "catalog_search", "receiving_recent", "screen_describe_entity", "stock_on_hand"]);
     const results = [
       await registry.run(context, "stock_on_hand", {}),
       await registry.run(context, "bottle_history", { bottleId: id(501) }),
       await registry.run(context, "receiving_recent", {}),
       await registry.run(context, "screen_describe_entity", {}),
+      await registry.run(context, "catalog_search", { query: "cuvee" }),
     ];
     for (const result of results) {
       expect(result.evidence.length).toBeGreaterThan(0);
