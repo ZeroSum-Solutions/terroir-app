@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync, existsSync, readFileSync, rmSync } from "no
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
+import { pathToFileURL } from "node:url";
 import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
 
 // CLI fixtures only: these tests never start Next, Docker or Supabase.
@@ -27,11 +28,40 @@ function fixture(statusOverrides = {}, validContainer = true, bindAddress = "127
 function launch(f, args = []) {
   return spawnSync("bash", ["scripts/local/dev-local.sh", ...args], { cwd: REPO_ROOT, env: f.env, encoding: "utf8", timeout: 5000 });
 }
+// The same clean wrapper and launcher, with only the port probe replaced, so a
+// launch that must succeed does not depend on whether another process on this
+// machine holds the real application port. The probe records what it was asked.
+function launchWithFreePort(f) {
+  const harness = join(f.dir, "harness.mjs");
+  const probes = join(f.dir, "probes.json");
+  const launcher = pathToFileURL(join(REPO_ROOT, "scripts/local/dev-local.mjs")).href;
+  writeFileSync(harness, `import { writeFileSync } from "node:fs";
+import { runDevLocal } from ${JSON.stringify(launcher)};
+const seen = [];
+await runDevLocal({ probe: async (port, host) => { seen.push([port, host]); } });
+writeFileSync(${JSON.stringify(probes)}, JSON.stringify(seen));
+`);
+  const result = spawnSync("bash", ["scripts/local/candidate-env.sh", "node", harness], { cwd: REPO_ROOT, env: f.env, encoding: "utf8", timeout: 5000 });
+  return { ...result, probes: existsSync(probes) ? JSON.parse(readFileSync(probes, "utf8")) : null };
+}
+// Holds the real application port for the callback. When another process already
+// holds it, that is the occupied state under test; only our own listener is closed.
+async function withAppPortHeld(callback) {
+  const server = createServer();
+  const own = await new Promise((resolve, reject) => {
+    server.once("error", (error) => (error.code === "EADDRINUSE" ? resolve(false) : reject(error)));
+    server.listen(3140, "127.0.0.1", () => resolve(true));
+  });
+  try { return await callback(); } finally { if (own) await new Promise(resolve => server.close(resolve)); }
+}
 test("guarded launch strips provider credentials and pins app/API origin", () => {
   const f = fixture();
   try {
-    const result = launch(f);
+    // changed: launches through the wrapper with a recording probe instead of
+    // dev-local.sh, so the result no longer depends on the machine's port 3140.
+    const result = launchWithFreePort(f);
     assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.probes, [[3140, "127.0.0.1"]]);
     const proof = JSON.parse(readFileSync(f.marker, "utf8"));
     assert.equal(proof.app, CANDIDATE.app);
     assert.equal(proof.db, CANDIDATE.api);
@@ -64,14 +94,22 @@ test("wildcard and LAN database bindings cannot admit application startup", () =
     } finally { f.cleanup(); }
   }
 });
-test("environment is scrubbed before the first Node process", () => {
+test("environment is scrubbed before the first Node process", async () => {
   const f = fixture();
   try {
     const preload = join(f.dir, "preload.cjs");
     const executed = join(f.dir, "preload-executed");
     writeFileSync(preload, `require('fs').writeFileSync(${JSON.stringify(executed)}, 'unexpected');`);
     f.env.NODE_OPTIONS = `--require=${preload}`;
-    assert.equal(launch(f).status, 0);
+    // changed: dev-local.sh is run with the port held, so every Node process it
+    // starts before the launch (guard, launcher) runs whatever the machine's port
+    // state; the wrapper launch then reaches the stand-in pnpm, itself a Node process.
+    const viaScript = await withAppPortHeld(() => launch(f));
+    assert.notEqual(viaScript.status, 0);
+    assert.match(viaScript.stderr, /EADDRINUSE/);
+    assert.equal(existsSync(executed), false);
+    assert.equal(launchWithFreePort(f).status, 0);
+    assert.equal(existsSync(f.marker), true);
     assert.equal(existsSync(executed), false);
   } finally { f.cleanup(); }
 });
@@ -88,17 +126,20 @@ test("failed or malformed status output cannot print credentials", () => {
   }
 });
 test("occupied candidate app port refuses to launch or choose another port", async () => {
-  const server = createServer();
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(3140, "127.0.0.1", resolve); });
   const f = fixture();
   try {
-    const code = await new Promise((resolve, reject) => {
-      const child = spawn("bash", ["scripts/local/dev-local.sh"], { cwd: REPO_ROOT, env: f.env, stdio: "ignore" });
-      child.once("error", reject); child.once("exit", resolve);
-    });
+    // changed: a port already held by another process counts as occupied rather
+    // than failing the test's own listen; the refusal must name the busy port.
+    const { code, stderr } = await withAppPortHeld(() => new Promise((resolve, reject) => {
+      const child = spawn("bash", ["scripts/local/dev-local.sh"], { cwd: REPO_ROOT, env: f.env, stdio: ["ignore", "ignore", "pipe"] });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => { stderr += chunk; });
+      child.once("error", reject); child.once("close", (code) => resolve({ code, stderr }));
+    }));
     assert.notEqual(code, 0);
+    assert.match(stderr, /EADDRINUSE[^\n]*3140/);
     assert.equal(existsSync(f.marker), false);
-  } finally { server.close(); f.cleanup(); }
+  } finally { f.cleanup(); }
 });
 
 test("unsafe API bindings, identity and network cannot admit application startup", () => {
