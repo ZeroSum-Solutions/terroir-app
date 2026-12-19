@@ -5,17 +5,12 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
 import { forwardMigrations } from "../db/migrations.mjs";
-import { assertHistoryMatches, assertOwnedStack, candidateStatus, psql, redact, requireNetworkId } from "../db/stack.mjs";
+import { assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedPsql, redact, requireNetworkId } from "../db/stack.mjs";
 import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
 import { replayJournal } from "./live-journal.mjs";
 import { issueVerification } from "./live-verification.mjs";
 
 const IDENTITY = "select system_identifier from pg_control_system()";
-
-/** The cluster id read inside the project's database container. */
-function containerSystemIdentifier() {
-  return psql(["-At", "-c", IDENTITY]);
-}
 
 /** The cluster id read over the database URL the suite will be handed. */
 function urlSystemIdentifier(dbUrl) {
@@ -34,18 +29,41 @@ function urlSystemIdentifier(dbUrl) {
   return result.stdout.trim();
 }
 
-/** The readers the runner uses against the real stack. Tests inject their own. */
-const STACK_READERS = Object.freeze({
-  container: containerSystemIdentifier,
-  url: urlSystemIdentifier,
-  replay: (sql) => psql(["-At", "-f", "-"], sql),
-});
+/**
+ * The readers the runner uses against the real stack, every one inside the database
+ * container the ownership check inspected (pinned by id). Tests inject their own.
+ * @param {{ containers: Record<string, { id: string }> }} owned
+ * @param {(args: string[], input: string | undefined, container: string) => string} [exec] tests inject a recorder
+ */
+export function stackReaders(owned, exec) {
+  const run = pinnedPsql(owned, exec);
+  return Object.freeze({
+    container: () => run(["-At", "-c", IDENTITY]),
+    url: urlSystemIdentifier,
+    replay: (sql) => run(["-At", "-f", "-"], sql),
+    sql: (sql) => run(["-At", "-f", "-"], sql),
+  });
+}
 
-/** Replays the undo journal for this cluster and logs what it put back. */
-export function recoverLiveJournal({ home, systemIdentifier, log = console.log, run = STACK_READERS.replay, when }) {
+/**
+ * Every stack-bound run, SQL-only included: the cluster inside the inspected container
+ * must be the one behind the canonical database URL. Returns that cluster id.
+ */
+export function confirmCluster({ log = console.log, read }) {
+  const inside = read.container();
+  const through = read.url(CANDIDATE.db);
+  if (!/^\d+$/.test(inside) || inside !== through) {
+    throw new Error("REFUSING: the database URL reaches another cluster than the project's database container.");
+  }
+  log(`verify:phase stack: cluster ${inside} behind ${new URL(CANDIDATE.db).host} is the project's database container`);
+  return inside;
+}
+
+/** Replays the undo journal for this cluster (conditional, newest first) and logs it. */
+export function recoverLiveJournal({ home, systemIdentifier, log = console.log, run, when }) {
   const result = replayJournal({ home, systemIdentifier, run });
   const kinds = Object.entries(result.kinds).map(([kind, count]) => `${count} ${kind}`).join(", ") || "nothing";
-  log(`verify:phase live: journal ${when}: restored ${result.replayed} recorded change(s) (${kinds}) on cluster ${systemIdentifier}`);
+  log(`verify:phase live: journal ${when}: replayed ${result.replayed} recorded change(s) (${kinds}; each restored or already at its prior value) on cluster ${systemIdentifier}`);
   if (result.otherCluster > 0) {
     log(`verify:phase live: journal ${when}: left ${result.otherCluster} entry(ies) recorded on another cluster untouched`);
   }
@@ -60,14 +78,9 @@ export function recoverLiveJournal({ home, systemIdentifier, log = console.log, 
  * @param {{ networkId: string, containers: Record<string, { id: string, startedAt: string }> }} owned
  */
 export function verifyLiveTarget(owned, {
-  log = console.log, home = process.env.HOME ?? "", read = STACK_READERS, issue = issueVerification,
+  log = console.log, home = process.env.HOME ?? "", read = stackReaders(owned), issue = issueVerification,
 } = {}) {
-  const inside = read.container();
-  const through = read.url(CANDIDATE.db);
-  if (!/^\d+$/.test(inside) || inside !== through) {
-    throw new Error("REFUSING: the database URL reaches another cluster than the project's database container.");
-  }
-  log(`verify:phase live: cluster ${inside} behind ${new URL(CANDIDATE.db).host} is the project's database container`);
+  const inside = confirmCluster({ log, read });
   recoverLiveJournal({ home, systemIdentifier: inside, log, run: read.replay, when: "before the run" });
   const marker = issue({
     home, apiUrl: CANDIDATE.api, dbUrl: CANDIDATE.db, systemIdentifier: inside,

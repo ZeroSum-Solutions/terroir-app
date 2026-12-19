@@ -60,7 +60,8 @@ Not proven: a whole turn or a proposal against a real database. The read ports a
 the local runtime layer only. On 2026-12-19, `pnpm verify:phase` ran the context suites
 (`agent-context-live.test.ts`, `agent-context-entities-live.test.ts`) and the tool-read suite
 (`agent-tools-live.test.ts`) on the local synthetic stack: 9 passed, none skipped. The viewer
-denial suite and the fixture suite passed 32 of 32. Nothing hosted was run.
+denial suite and the fixture suite passed 32 of 32 (a dated result from that day's branch; the
+counts change as the suites change, so rerun them rather than quote this). Nothing hosted was run.
 
 ## Follow-ups before the route opens
 

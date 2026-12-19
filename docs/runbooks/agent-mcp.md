@@ -79,18 +79,31 @@ pnpm agent:viewer cleanup
 
 `provision` takes the stack lock, makes the same checks as `pnpm verify:phase` (both containers
 with their one `127.0.0.1` binding, migration history, the cluster behind the database URL),
-creates one synthetic fixture run, writes the credentials file above (mode 0600, never
-overwritten) and a run record next to it (`agent-viewer.run.json`, ids only, no password). It
-prints the viewer email and the `businessId` and `venueId` to use, never the password. It
-refuses while either file exists: move an older credentials file away first. `--out=<absolute
-path>` writes the credentials elsewhere; the agent CLI under the wrapper reads only the default
-path.
+creates one synthetic fixture run, writes a run record (`agent-viewer.run.json`: the run id, the
+cluster id, the Auth user ids, the sign-up restaurant ids and the fixture ids, no password) and
+then the credentials file above (mode 0600, never overwritten). It prints the viewer email and
+the `businessId` and `venueId` to use, never the password. It refuses while either file exists:
+move an older credentials file away first. `--out=<absolute path>` writes the credentials
+elsewhere; the agent CLI under the wrapper reads only the default path. If writing a file fails,
+`provision` removes the run again; it deletes the run record it wrote only once that removal is
+confirmed, otherwise the record stays for `cleanup`.
 
-`cleanup` takes the lock again, removes exactly the recorded run (every owner statement and Auth
-admin call re-checks the marker, the lock and the cluster), then deletes the credentials file if
-it is still the recorded viewer's, and the run record. If any row stays, the run record stays
-too, so the command can be repeated. Never commit these files and never put a real person's
-login in them.
+Every owner statement and every write request to Auth or the API re-checks the marker, the lock,
+the containers and the cluster first. An Auth admin call also needs a witness row, written through
+owner SQL just before, to be visible through the API, which shows the API and Auth reach the
+verified database.
+
+`cleanup` takes the lock again and reads the run record strictly: exactly the expected keys, a
+viewer email that matches the run id, ids that the run id produces, and the verified cluster id.
+Before it changes anything it checks the record against the database (each Auth user's email,
+each actor row's user, each sign-up restaurant's name and members); any difference refuses the
+cleanup with nothing changed. It then deletes the sign-up restaurants by id and name (never one
+with another member) and confirms they are gone, removes the run's rows, and deletes the Auth
+users, treating a user that is already gone as done. If a receipt was committed the run's rows
+and users are kept on purpose (`retained`). Last, it deletes the credentials file if it is still
+the recorded viewer's (a file that is not, or is not JSON, is kept) and the run record. If any
+row stays, the run record stays too, so the command can be repeated. Never commit these files and
+never put a real person's login in them.
 
 ## Run
 

@@ -159,9 +159,12 @@ export function assertOwnedStack(networkId, inspect = inspectContainer) {
   return identity;
 }
 
-/** Runs SQL in the database container. Returns trimmed stdout; throws with stderr on failure. */
-export function psql(args, input) {
-  const result = spawnSync("docker", ["exec", "-i", DB_CONTAINER, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
+/**
+ * Runs SQL in the database container (by name, or by the id an ownership check
+ * returned). Returns trimmed stdout; throws with stderr on failure.
+ */
+export function psql(args, input, container = DB_CONTAINER) {
+  const result = spawnSync("docker", ["exec", "-i", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
     "-U", "postgres", "-d", "postgres", ...args],
   { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: PSQL_TIMEOUT_MS, killSignal: "SIGKILL" });
   if (result.status !== 0) {
@@ -171,6 +174,23 @@ export function psql(args, input) {
     throw error;
   }
   return result.stdout.trim();
+}
+
+const CONTAINER_ID = /^[0-9a-f]{64}$/;
+
+/**
+ * psql pinned to the database container `assertOwnedStack` inspected: `docker exec`
+ * by its full id, so a container recreated under the same name since the check is
+ * not reached.
+ * @param {{ containers: Record<string, { id: string }> }} owned
+ * @param {(args: string[], input: string | undefined, container: string) => string} [exec] tests inject a recorder
+ */
+export function pinnedPsql(owned, exec = psql) {
+  const id = owned?.containers?.[DB_CONTAINER]?.id;
+  if (typeof id !== "string" || !CONTAINER_ID.test(id)) {
+    throw new Error("REFUSING: the inspected database container has no full container id to pin psql to.");
+  }
+  return (args, input) => exec(args, input, id);
 }
 
 export function sqlValue(query) {

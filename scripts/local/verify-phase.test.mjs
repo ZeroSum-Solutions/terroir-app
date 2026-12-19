@@ -6,7 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
-  analyzePlaywright, analyzeVitest, assertPathsExist, classify, e2eEnvironment, inlineIncludes, parseTap, verdict,
+  PGTAP_PRELUDE, analyzePlaywright, analyzeVitest, assertPathsExist, classify, e2eEnvironment, inlineIncludes, parseTap,
+  sqlSuiteScript, verdict,
 } from "./verify-phase.mjs";
 
 test("paths go to their runners; --project is the only flag and needs an e2e path", () => {
@@ -80,6 +81,21 @@ test("an included SQL fixture is inlined; includes cannot leave supabase/tests",
     assert.throws(() => inlineIncludes("supabase/tests/evil.sql", root), /outside supabase\/tests/);
     writeFileSync(join(root, "supabase/tests/loop.sql"), "\\ir loop.sql");
     assert.throws(() => inlineIncludes("supabase/tests/loop.sql", root), /deep/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a SQL suite checks the verified cluster before the pgTAP prelude and the file", () => {
+  const root = mkdtempSync(join(tmpdir(), "verify-phase-"));
+  try {
+    mkdirSync(join(root, "supabase/tests"), { recursive: true });
+    writeFileSync(join(root, "supabase/tests/t.sql"), "select 'body';");
+    const script = sqlSuiteScript("supabase/tests/t.sql", "7000000000000000001", root);
+    assert.ok(script.startsWith("DO $cluster_guard$"));
+    assert.ok(script.indexOf("<> '7000000000000000001'") < script.indexOf(PGTAP_PRELUDE));
+    assert.ok(script.indexOf(PGTAP_PRELUDE) < script.indexOf("select 'body';"));
+    assert.throws(() => sqlSuiteScript("supabase/tests/t.sql", "", root), /cluster id must be a number/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

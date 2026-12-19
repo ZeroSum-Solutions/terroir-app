@@ -8,13 +8,17 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DB_CONTAINER, pinnedPsql } from "../../../scripts/db/stack.mjs";
 import { CANDIDATE } from "../../../scripts/local/candidate-target.mjs";
-import { readJournal, recordUndo } from "../../../scripts/local/live-journal.mjs";
-import { verifyLiveTarget } from "../../../scripts/local/live-stack.mjs";
+import { fixtureId, readJournal, recordUndo } from "../../../scripts/local/live-journal.mjs";
+import { confirmCluster, stackReaders, verifyLiveTarget } from "../../../scripts/local/live-stack.mjs";
+
 
 const CLUSTER = "7000000000000000001";
 const OWNED = { networkId: "net-1", containers: { db: { id: "id-db", startedAt: "t" } } };
-const GRANT = "f153a000-0000-4000-8000-000000000001";
+const RUN = "mxzz0001-0123456789ab";
+const GRANT = fixtureId(RUN, "grant-a1");
+const PLACE = "3c0ffee0-aaaa-4bbb-8ccc-dddddddddddd";
 
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), "live-stack-")); });
@@ -29,6 +33,7 @@ function harness(read: { container?: string; url?: string } = {}) {
       container: vi.fn(() => read.container ?? CLUSTER),
       url: vi.fn(() => read.url ?? CLUSTER),
       replay: vi.fn((sql: string) => { calls.replay.push(sql); return ""; }),
+      sql: vi.fn(() => { throw new Error("no suite SQL in these tests"); }),
     },
     issue: vi.fn((record: unknown) => { calls.issued.push(record); return "a".repeat(64); }),
   };
@@ -37,7 +42,7 @@ function harness(read: { container?: string; url?: string } = {}) {
 
 describe("verifyLiveTarget", () => {
   it("refuses a database URL that reaches another cluster, before any replay or marker", () => {
-    recordUndo(home, CLUSTER, { kind: "place_active", placeId: GRANT, tenantId: GRANT, prior: true });
+    recordUndo(home, CLUSTER, { kind: "place_active", runId: RUN, placeId: PLACE, tenantId: fixtureId(RUN, "business-a"), prior: true, changed: false });
     const { calls, options } = harness({ url: "7000000000000000002" });
     expect(() => verifyLiveTarget(OWNED, options)).toThrow(/^REFUSING: the database URL reaches another cluster/);
     expect(options.read.url).toHaveBeenCalledWith(CANDIDATE.db);
@@ -54,7 +59,7 @@ describe("verifyLiveTarget", () => {
   });
 
   it("issues no marker when the journal replay fails, and keeps the entry", () => {
-    recordUndo(home, CLUSTER, { kind: "grant_flags", grantId: GRANT, prior: { can_service: false } });
+    recordUndo(home, CLUSTER, { kind: "grant_flags", runId: RUN, grantId: GRANT, prior: { can_service: false }, changed: { can_service: true } });
     const { calls, options } = harness();
     options.read.replay.mockImplementation(() => { throw new Error("psql failed"); });
     expect(() => verifyLiveTarget(OWNED, options)).toThrow(/psql failed/);
@@ -63,16 +68,16 @@ describe("verifyLiveTarget", () => {
   });
 
   it("replays this cluster's journal, then issues a marker bound to the canonical URLs, cluster and containers", () => {
-    recordUndo(home, CLUSTER, { kind: "grant_flags", grantId: GRANT, prior: { can_service: false } });
+    recordUndo(home, CLUSTER, { kind: "grant_flags", runId: RUN, grantId: GRANT, prior: { can_service: false }, changed: { can_service: true } });
     const { calls, options } = harness();
     expect(verifyLiveTarget(OWNED, options)).toEqual({ marker: "a".repeat(64), systemIdentifier: CLUSTER });
     expect(calls.replay).toHaveLength(1);
-    expect(calls.replay[0]).toContain(`UPDATE public.scope_grants SET can_service = false WHERE id = '${GRANT}';`);
+    expect(calls.replay[0]).toContain(`IF current_value = 'true' THEN\n    UPDATE public.scope_grants SET can_service = false WHERE id = '${GRANT}';`);
     expect(calls.issued).toEqual([{
       home, apiUrl: CANDIDATE.api, dbUrl: CANDIDATE.db, systemIdentifier: CLUSTER, ...OWNED,
     }]);
-    expect(calls.log[0]).toBe(`verify:phase live: cluster ${CLUSTER} behind 127.0.0.1:58322 is the project's database container`);
-    expect(calls.log[1]).toBe(`verify:phase live: journal before the run: restored 1 recorded change(s) (1 grant_flags) on cluster ${CLUSTER}`);
+    expect(calls.log[0]).toBe(`verify:phase stack: cluster ${CLUSTER} behind 127.0.0.1:58322 is the project's database container`);
+    expect(calls.log[1]).toBe(`verify:phase live: journal before the run: replayed 1 recorded change(s) (1 grant_flags; each restored or already at its prior value) on cluster ${CLUSTER}`);
     expect(readJournal(home)).toEqual([]);
   });
 
@@ -80,6 +85,38 @@ describe("verifyLiveTarget", () => {
     const { calls, options } = harness();
     verifyLiveTarget(OWNED, options);
     expect(calls.replay).toEqual([]);
-    expect(calls.log[1]).toBe(`verify:phase live: journal before the run: restored 0 recorded change(s) (nothing) on cluster ${CLUSTER}`);
+    expect(calls.log[1]).toBe(`verify:phase live: journal before the run: replayed 0 recorded change(s) (nothing; each restored or already at its prior value) on cluster ${CLUSTER}`);
+  });
+});
+
+describe("the stack readers and the SQL-only cluster check", () => {
+  const CONTAINER_ID = "c".repeat(64);
+  const owned = { networkId: "net-1", containers: { [DB_CONTAINER]: { id: CONTAINER_ID, startedAt: "t" } } };
+  const containersUsed: string[] = [];
+  const exec = (_args: string[], _input: string | undefined, container: string) => { containersUsed.push(container); return CLUSTER; };
+  beforeEach(() => { containersUsed.length = 0; });
+
+  it("run psql in the inspected database container by its full id, never by name", () => {
+    const read = stackReaders(owned, exec);
+    expect(read.container()).toBe(CLUSTER);
+    read.sql("select 1;");
+    read.replay("select 2;");
+    expect(containersUsed).toEqual([CONTAINER_ID, CONTAINER_ID, CONTAINER_ID]);
+  });
+
+  it("refuse to pin psql without the inspected container's full id", () => {
+    for (const containers of [{}, { [DB_CONTAINER]: { id: DB_CONTAINER } }, { [DB_CONTAINER]: { id: "c".repeat(12) } }]) {
+      expect(() => pinnedPsql({ containers }, exec)).toThrow(/^REFUSING: the inspected database container has no full container id/);
+    }
+    expect(containersUsed).toEqual([]);
+  });
+
+  it("refuse a SQL-only run whose database URL reaches another cluster, and pass the matching one", () => {
+    const log: string[] = [];
+    const read = (url: string) => ({ container: () => CLUSTER, url: () => url });
+    expect(() => confirmCluster({ log: (line: string) => log.push(line), read: read("7000000000000000002") }))
+      .toThrow(/^REFUSING: the database URL reaches another cluster/);
+    expect(confirmCluster({ log: (line: string) => log.push(line), read: read(CLUSTER) })).toBe(CLUSTER);
+    expect(log).toEqual([`verify:phase stack: cluster ${CLUSTER} behind 127.0.0.1:58322 is the project's database container`]);
   });
 });

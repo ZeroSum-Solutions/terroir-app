@@ -13,7 +13,7 @@ import { REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from 
 import { PGTAP_PRELUDE, inlineIncludes, parseTap } from "../local/verify-phase.mjs";
 import { acquireStackLock } from "./lock.mjs";
 import { forwardMigrations } from "./migrations.mjs";
-import { assertHistoryMatches, assertOwnedStack, candidateStatus, psql, requireNetworkId } from "./stack.mjs";
+import { assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedPsql, requireNetworkId } from "./stack.mjs";
 
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */
 export const FORWARD_SQL_SUITES = [
@@ -145,7 +145,8 @@ function runForward() {
   const release = acquireStackLock({ command: "db:test:forward", worktree: REPO_ROOT });
   try {
     candidateStatus();
-    assertOwnedStack(requireNetworkId());
+    // Every statement goes to the database container just inspected, by its full id.
+    const psql = pinnedPsql({ containers: assertOwnedStack(requireNetworkId()) });
     assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
     let passed = 0, failed = 0, skipped = 0;
     for (const path of FORWARD_SQL_SUITES) {
@@ -177,7 +178,8 @@ function runRollback() {
   const release = acquireStackLock({ command: "db:test:rollback", worktree: REPO_ROOT });
   try {
     candidateStatus();
-    assertOwnedStack(requireNetworkId());
+    // Every statement goes to the database container just inspected, by its full id.
+    const psql = pinnedPsql({ containers: assertOwnedStack(requireNetworkId()) });
     assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
     for (const pair of ROLLBACK_ROUNDTRIP_MIGRATIONS) {
       const sql = [

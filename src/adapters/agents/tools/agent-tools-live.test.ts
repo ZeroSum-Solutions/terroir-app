@@ -112,7 +112,7 @@ describe.skipIf(!runLive).sequential("agent read-tool ports (live)", () => {
       expect(await ports().stock.findUnseenBottle(costScope, { wineId: randomUUID() }, [])).toBe(false);
 
       // A place switched off drops out of the stock views, and the unseen check still finds its bottle.
-      const switchBack = switchPlaceOff(place);
+      const switchBack = switchPlaceOff(seeded, place);
       const dark = await ports().stock.readStock(costScope);
       expect(dark.bottles.some((row) => row.bottleId === bottleId.toLowerCase())).toBe(false);
       expect(dark.lots.some((row) => row.locationId === place)).toBe(false);

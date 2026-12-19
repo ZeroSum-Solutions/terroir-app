@@ -13,10 +13,11 @@
 // the verified cluster id.
 //
 // UNDO JOURNAL: a change a test makes on purpose and restores itself (a raised
-// grant flag, a place switched off, an extra business-wide grant) is recorded
-// in scripts/local/live-journal.mjs BEFORE it is made and forgotten only after
-// its restore ran, so the runner can put back exactly those rows if a worker is
-// killed in between.
+// grant flag, a place switched off, an extra business-wide grant, a reassigned
+// account, a disabled actor, an archived business) is recorded in
+// scripts/local/live-journal.mjs, with the fixture run, the prior and the changed
+// value, BEFORE it is made and forgotten only after its restore ran, so the runner
+// can put back exactly those rows if a worker is killed in between.
 //
 // ADMINISTRATIVE ACCESS: the shared fixture's administrative client is used
 // only inside createPilotFreshFixture() and cleanup(), to provision and delete
@@ -25,6 +26,8 @@
 // client, exactly as a route would: no administrative client is ever passed to
 // resolveAgentContext or to an entity lookup.
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { onTestFinished } from "vitest";
@@ -36,7 +39,7 @@ import {
 } from "@/test/fixtures/pilot-fresh-env";
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
-import { forgetUndo, recordUndo, undoStatement } from "../../../../scripts/local/live-journal.mjs";
+import { forgetUndo, journalDirFor, recordUndo, undoStatement } from "../../../../scripts/local/live-journal.mjs";
 
 import { resolveAgentContext, type AgentContextResolution } from "./resolve";
 
@@ -66,20 +69,27 @@ export function ownerQuery(sql: string): string[] {
  * the SQL a replay would apply. The record, the change and the restore each
  * re-check the verified target.
  */
-function journaled(entry: Record<string, unknown>, change: string): () => void {
+function journaled(fixture: PilotFreshFixture, entry: Record<string, unknown>, change: string): () => void {
   const target = ownerTargetFor(runtime());
   const home = process.env.HOME ?? "";
-  const id = recordUndo(home, target.systemIdentifier, entry);
+  const full = { ...entry, runId: fixture.runId };
+  const id = recordUndo(home, target.systemIdentifier, full);
   let restored = false;
   const restore = () => {
     if (restored) return;
-    ownerSql(undoStatement(entry));
+    // The journal's own conditional undo: the stored entry, with its sequence and cluster.
+    ownerSql(undoStatement(storedEntry(home, id)));
     forgetUndo(home, id);
     restored = true;
   };
   onTestFinished(restore);
   ownerSql(change);
   return restore;
+}
+
+/** The entry as the journal stored it (with its version, sequence and cluster). */
+function storedEntry(home: string, id: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(join(journalDirFor(home), `${id}.json`), "utf8")) as Record<string, unknown>;
 }
 
 /** The ledger actor id (public.actors.id) currently bound to an Auth user. */
@@ -118,7 +128,8 @@ export function raiseGrantFlags(
   }
   const prior = Object.fromEntries(flags.map((flag, at) => [flag, values[at] === "true"]));
   journaled(
-    { kind: "grant_flags", grantId, prior },
+    fixture,
+    { kind: "grant_flags", grantId, prior, changed: Object.fromEntries(flags.map((flag) => [flag, true])) },
     `update public.scope_grants set ${flags.map((flag) => `${flag} = true`).join(", ")} where id = ${grant};`,
   );
 }
@@ -135,7 +146,8 @@ export function insertBusinessGrant(fixture: PilotFreshFixture, input: {
   const id = freshId(fixture.runId, `business-grant-${randomUUID()}`);
   const grantedBy = actorIdOf(fixture, input.grantedBy);
   journaled(
-    { kind: "business_grant", grantId: id, revokedBy: grantedBy },
+    fixture,
+    { kind: "business_grant", grantId: id, revokedBy: grantedBy, prior: "revoked", changed: "active" },
     `insert into public.scope_grants (
       id, actor_id, tenant_id, tenant_kind, scope_kind, venue_id, role_label,
       can_view_catalog, view_cost, can_count, granted_by_actor_id
@@ -150,7 +162,8 @@ export function insertBusinessGrant(fixture: PilotFreshFixture, input: {
 }
 
 /** Switches a place off until the returned restore runs or the test finishes, pass or fail. */
-export function switchPlaceOff(placeId: string): () => void {
+export function switchPlaceOff(fixture: PilotFreshFixture, rawPlaceId: string): () => void {
+  const placeId = rawPlaceId.toLowerCase();
   const place = sqlLiteral(placeId);
   const [row] = ownerQuery(`select active::text || ' ' || tenant_id::text from public.custody_locations where id = ${place}`);
   const [prior, tenantId] = (row ?? "").split(" ");
@@ -158,8 +171,51 @@ export function switchPlaceOff(placeId: string): () => void {
   // The database makes place ids; the journal binds the place to its fixture business.
   const scoped = `id = ${place} and tenant_id = ${sqlLiteral(tenantId)}`;
   return journaled(
-    { kind: "place_active", placeId, tenantId, prior: prior === "true" },
+    fixture,
+    { kind: "place_active", placeId, tenantId, prior: prior === "true", changed: false },
     `update public.custody_locations set active = false where ${scoped};`,
+  );
+}
+
+/**
+ * Moves `to`'s ledger actor onto `from`'s account (auth_user_id is UNIQUE, so `from`'s
+ * actor lets go of it first) until the returned restore runs or the test finishes.
+ * One journal entry covers both rows; its undo is null, set, set in one transaction.
+ */
+export function moveAccount(
+  fixture: PilotFreshFixture, input: { account: PilotFreshActorName; toActorOf: PilotFreshActorName },
+): () => void {
+  const from = actorIdOf(fixture, input.account);
+  const to = actorIdOf(fixture, input.toActorOf);
+  const prior = { from: fixture.actors[input.account].id, to: fixture.actors[input.toActorOf].id };
+  return journaled(
+    fixture,
+    { kind: "actor_swap", from, to, prior, changed: { from: null, to: prior.from } },
+    `update public.actors set auth_user_id = null where id = ${sqlLiteral(from)};
+     update public.actors set auth_user_id = ${sqlLiteral(prior.from)} where id = ${sqlLiteral(to)};`,
+  );
+}
+
+/** Disables the actor until the returned restore runs or the test finishes. */
+export function disableActor(fixture: PilotFreshFixture, name: PilotFreshActorName): () => void {
+  const actorId = actorIdOf(fixture, name);
+  const [state] = ownerQuery(`select disabled_at is null from public.actors where id = ${sqlLiteral(actorId)}`);
+  if (state !== "t") throw new Error(`${name} is already disabled`);
+  return journaled(
+    fixture,
+    { kind: "actor_disabled", actorId, prior: "enabled", changed: "disabled" },
+    `update public.actors set disabled_at = now() where id = ${sqlLiteral(actorId)};`,
+  );
+}
+
+/** Archives one of the run's businesses until the returned restore runs or the test finishes. */
+export function archiveBusiness(fixture: PilotFreshFixture, tenantId: string): () => void {
+  const [state] = ownerQuery(`select archived_at is null from public.tenants where id = ${sqlLiteral(tenantId)}`);
+  if (state !== "t") throw new Error("the business is already archived");
+  return journaled(
+    fixture,
+    { kind: "tenant_archived", tenantId, prior: "active", changed: "archived" },
+    `update public.tenants set archived_at = now() where id = ${sqlLiteral(tenantId)};`,
   );
 }
 

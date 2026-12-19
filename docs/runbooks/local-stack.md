@@ -124,20 +124,46 @@ makes the same checks before it provisions or removes the agent viewer
 that the database and API containers each publish exactly one binding,
 `127.0.0.1:58322` and `127.0.0.1:58321` (no IPv6, no wildcard, no other port), the
 migration history, and that the database URL reaches the same cluster as the
-database container. It then replays the undo journal under
-`~/.cache/terroir-rebuild/live-journal/` for that cluster and hands the suite the
-canonical IPv4 URLs with a one-run verification marker that names the cluster id,
-the network and both containers.
+database container. Every stack-bound run makes that cluster check, SQL-only runs
+included, and sends its SQL to the inspected container by its full id; each
+`supabase/tests/*.sql` file is preceded by a check of that cluster id. For live suites
+it then replays the undo journal under `~/.cache/terroir-rebuild/live-journal/` for
+that cluster and hands the suite the canonical IPv4 URLs with a one-run verification
+marker that names the cluster id, the network and both containers.
 
 The fixture refuses live variables without a marker that matches the runner's record
 ([live-verification.mjs](../../scripts/local/live-verification.mjs)). Before every
 owner SQL statement it re-checks the record, the lock holder and the URLs, and each
 owner transaction first refuses a cluster whose `system_identifier` differs from the
-marker's. Before every Auth admin batch (create and cleanup) it also re-inspects both
-containers. A suite started any other way fails before its first write. Temporary
-grant flags, place switches and business grants are journaled row by row with their
-prior values before the change; the runner restores exactly those rows before the
-run and again before it releases the lock
+marker's. Before every write request to Auth or the API it re-inspects both
+containers. Before an Auth admin call it also reads a witness row (a restaurant named
+`Pilot Fresh witness <hex>`, written by owner SQL for that batch) through the API, so the
+API and Auth must reach the verified database. A suite started any other way fails
+before its first write.
+
+Limits of these checks, stated plainly:
+
+- They run just before each request; they are not a transaction around it. A
+  container swapped between the check and the request is caught at the next request.
+- The first Auth user of a batch is created before Auth's own database is confirmed
+  for that user; the fixture then reads the user back through owner SQL and refuses
+  (and rolls back) if the verified database does not hold it.
+- Requests the app server or a browser makes during an e2e run do not pass through
+  the fixture's checks; they rely on the runner's checks and the canonical URLs.
+- A run killed mid-batch can leave one `Pilot Fresh witness` restaurant with no member.
+  It is synthetic and harmless; remove it by its id and name on the local stack.
+- The lock, the marker, the journal and the run records live under the same account's
+  home directory as every process that could forge them. They stop mistakes and stale
+  state on this machine, not a hostile process running as the same user.
+
+Temporary grant flags, place switches, business grants, account moves, disabled actors
+and archived businesses are journaled before the change, with the fixture run, a
+sequence number, the prior value and the changed value. The runner replays the
+journal before the run and again before it releases the lock, newest entry first,
+in one transaction that checks the cluster: a row still at the changed value is put
+back, a row already at its prior value is left, and anything else (another value, a
+row that is not the fixture run's, two entries on one value, an old-format entry)
+refuses the run until someone inspects the journal
 ([live-journal.mjs](../../scripts/local/live-journal.mjs)). Live files run one at a
 time. Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
 

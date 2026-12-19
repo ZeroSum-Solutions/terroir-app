@@ -27,10 +27,9 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { acquireStackLock } from "../db/lock.mjs";
-import { psql } from "../db/stack.mjs";
 import { CANDIDATE, REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "./candidate-target.mjs";
-import { checkOwnedStack, recoverLiveJournal, verifyLiveTarget } from "./live-stack.mjs";
-import { VERIFICATION_VARIABLE } from "./live-verification.mjs";
+import { checkOwnedStack, confirmCluster, recoverLiveJournal, stackReaders, verifyLiveTarget } from "./live-stack.mjs";
+import { VERIFICATION_VARIABLE, clusterGuardSql } from "./live-verification.mjs";
 
 const SQL_ROOT = "supabase/tests";
 const MAX_INCLUDE_DEPTH = 4;
@@ -211,12 +210,20 @@ export function inlineIncludes(path, root = REPO_ROOT, depth = 0) {
 // and migration history describe. The files themselves begin and roll back.
 export const PGTAP_PRELUDE = "create extension if not exists pgtap with schema extensions;\nset search_path = public, extensions;\n";
 
-function runSql(paths) {
+/**
+ * One SQL suite as the runner sends it: the check of the verified cluster first, then
+ * the pgTAP prelude, then the file. A session on any other cluster stops at the check.
+ */
+export function sqlSuiteScript(path, systemIdentifier, root = REPO_ROOT) {
+  return `${clusterGuardSql(systemIdentifier)}\n${PGTAP_PRELUDE}${inlineIncludes(path, root)}`;
+}
+
+function runSql(paths, { systemIdentifier, run }) {
   const totals = { passed: 0, failed: 0, skipped: 0, missing: [] };
   for (const path of paths) {
     let counts;
     try {
-      counts = parseTap(psql(["-At", "-f", "-"], PGTAP_PRELUDE + inlineIncludes(path)));
+      counts = parseTap(run(sqlSuiteScript(path, systemIdentifier)));
     } catch (error) {
       console.error(`${path}: ${error.message}`);
       counts = { passed: 0, failed: 1, skipped: 0 };
@@ -297,16 +304,22 @@ export function main(argv = process.argv.slice(2)) {
       console.log(`verify:phase stack: lock held by pid ${process.pid}`);
       const owned = checkOwnedStack();
       const { status } = owned;
-      const live = needsLive ? verifyLiveTarget(owned) : undefined;
+      // Every statement below goes to the container just inspected (pinned by id), and
+      // the cluster in it must be the one behind the canonical URL, SQL-only runs included.
+      const read = stackReaders(owned);
+      const live = needsLive ? verifyLiveTarget(owned, { read }) : undefined;
+      const systemIdentifier = live?.systemIdentifier ?? confirmCluster({ read });
       const marker = live?.marker;
       try {
-        if (groups.sql.length) results.push({ runner: "sql", ...runSql(groups.sql) });
+        if (groups.sql.length) results.push({ runner: "sql", ...runSql(groups.sql, { systemIdentifier, run: read.sql }) });
         if (groups.live.length) results.push({ runner: "vitest-live", ...runLiveVitest(groups.live, status, marker, out) });
         if (groups.e2e.length) results.push({ runner: "playwright", ...runPlaywright(groups.e2e, groups.projects, status, marker, out) });
       } finally {
         // A suite restores what it switched; a killed worker cannot. Put back what its
         // journal recorded on this cluster before the lock is released.
-        if (live) recoverLiveJournal({ home: process.env.HOME ?? "", systemIdentifier: live.systemIdentifier, when: "after the run" });
+        if (live) {
+          recoverLiveJournal({ home: process.env.HOME ?? "", systemIdentifier: live.systemIdentifier, run: read.replay, when: "after the run" });
+        }
       }
     }
     for (const result of results) {
