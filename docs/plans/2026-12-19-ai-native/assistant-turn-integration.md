@@ -4,6 +4,9 @@ This note covers how slices 1 to 3 were joined into one assistant turn. It lists
 wired, what each part was proven against, and what must happen before anyone can reach the route.
 The route is still closed: it answers 404 through the proxy for signed-in and signed-out callers alike.
 
+The join is proven against fakes only. Live proof on the local synthetic stack arrives with
+the separate guarded live-runner pull request.
+
 ## What is wired
 
 - **Route.** `POST /api/pilot/agent/turn` (`src/app/api/pilot/agent/turn/`) validates the
@@ -21,15 +24,20 @@ The route is still closed: it answers 404 through the proxy for signed-in and si
   - The ports read through the same per-request authenticated client as the rest of the
     request, so row-level security applies.
   - Stock is read once per turn.
-  - Every result is row-capped and carries evidence references.
+  - Every result is row-capped, and so are its evidence references. A result with nothing
+    to show can carry no evidence: an unknown bottle, an entity that cannot be described,
+    or an empty receiving window. A turn in which no call kept evidence answers with
+    `grounded: false`.
   - Stock figures are advisory: an observation as of each record's `asOf`, never a
     precondition checked at confirmation.
 - **Turn loop and proposals** (slice 3, `src/domains/agents/conversation/`, `src/adapters/agents/`).
   - The loop runs under a tool-call ceiling, a fault budget and an evidence limit.
   - The only write is a receiving proposal through the existing replay-safe proposal function.
   - A proposal id is derived from the turn (business, venue, user, conversation, turn).
-    A retried turn replays the same proposal. A changed request on the same turn is
-    refused with `STOCK_OPERATION_CONFLICT`.
+    The database compares what is stored under that id: its author, kind, operation key
+    and binding (the approval, package, count and source reference it proposes). A retry
+    with the same binding replays the first proposal. A request on the same turn whose
+    binding changed is refused with `STOCK_OPERATION_CONFLICT`.
   - Nothing changes stock until a person confirms.
 - **Model.** The only model is the scripted fake behind the model port. No network model
   call is made, and no provider is configured.
@@ -42,25 +50,15 @@ The route is still closed: it answers 404 through the proxy for signed-in and si
 | Claim | Proven with | Where |
 |---|---|---|
 | Six bottles proposed, the same summary and message on a replay | Route test with a mocked proposal function that enforces replay conflicts | `route.e2e.test.ts` |
-| A changed request on the same turn is refused and creates no second proposal | Same mock | `route.e2e.test.ts` |
-| Cost is hidden under a venue grant without `view_cost`, even under a wider business grant | Real context builder and grants, fake ports | `turn-cost.test.ts` |
+| A changed proposal binding on the same turn is refused and creates no second proposal | Same mock | `route.e2e.test.ts` |
+| Cost is hidden under a venue grant without `view_cost`, even under a wider business grant, on a successful read of the receipt | Real context builder and grants, fake ports | `turn-cost.test.ts` |
 | Uppercase scope ids are refused with exactly 403 | Route test | `route.e2e.test.ts` |
 | Ceilings, fault budget, evidence limit, refusal mapping | Scripted model, fake ports | `src/domains/agents/conversation/` |
 | The route stays unreachable | Proxy test | `proxy.test.ts` |
-| Context, entity lookup and tool reads respect row-level security on a real database | Live suites on the local synthetic stack | `agent-context-live`, `agent-context-entities-live`, `agent-tools-live` |
 
-The live suites run only through `pnpm verify:phase <suite>`. Before it hands over any
-live environment variables, the runner does four things:
-
-- takes the stack lock;
-- verifies the candidate stack, its container ownership, its loopback ports and its
-  migration history;
-- checks that the database behind the URL is the project's own container;
-- issues a one-time verification marker.
-
-A suite that receives live variables without a matching marker fails instead of skipping.
-The suites use synthetic data in a reserved id block. On each run the runner restores any
-place or grant flag that a failed earlier run left changed.
+Not proven by this pull request: any read or proposal against a real database. Slice 1's
+live context suites predate it and are unchanged here. The live suite for the tool reads,
+and the guarded runner that every live suite will need, arrive in their own pull request.
 
 ## Follow-ups before the route opens
 
@@ -72,7 +70,9 @@ place or grant flag that a failed earlier run left changed.
    same intention sent under two turn numbers gives two independent proposals.
 3. **Real model budgets.** Before a real model is connected, size the transcript and
    per-result budgets. A worst-case tool result at the row ceiling, with long labels, is
-   about 440 KB of text. That fits inside the snapshot cap but is far past a model context.
+   about 440,000 UTF-16 code units of JSON (JavaScript string length, as the test measures
+   it). The encoded byte size was not measured. It fits inside the snapshot cap but is far
+   past a model context.
 4. **Uncounted bottles detector.** The screen description now says only that uncounted
    bottles are possible, and the check stops past a fixed number of places. A server-side
    detector should replace that hint with a count.
@@ -80,8 +80,5 @@ place or grant flag that a failed earlier run left changed.
    held at inactive places so an answer can say what it left out.
 6. **Fresh balance check.** Before any recommendation that depends on a stock quantity is
    enabled, add a balance check at confirmation time.
-7. **Agent viewer provisioning.** The shared pilot fixture now refuses live variables that
-   did not come from `pnpm verify:phase`, so the read-only agent viewer can no longer be
-   provisioned by hand. Add a provisioning entry point under that runner.
-8. **Canonical scope selection.** When scope selection becomes case-insensitive, change
+7. **Canonical scope selection.** When scope selection becomes case-insensitive, change
    the uppercase-scope test from 403 to the canonical result.
