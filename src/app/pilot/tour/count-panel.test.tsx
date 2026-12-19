@@ -212,6 +212,18 @@ describe("CountPanel", () => {
     expect(view.container.textContent).not.toContain("since you typed");
   });
 
+  it("keeps a finished count finished when a counted bin's own figure is typed back in", async () => {
+    const wines = sampleCellar(YEAR);
+    const all = Object.fromEntries(
+      wines.map((wine) => [wine.id, { expected: wine.bottles, value: wine.bottles, reason: "", submitted: true }]),
+    );
+    const { container, calls } = await render(all);
+    await type(quantity(container), "");
+    await type(quantity(container), String(wines[0].bottles));
+    expect(container.textContent).toContain("Count complete");
+    expect(calls.latest.entries.A1.submitted).toBe(true);
+  });
+
   it("logs a finished count once, only when the last bin is counted", async () => {
     const wines = sampleCellar(YEAR);
     const rest = Object.fromEntries(

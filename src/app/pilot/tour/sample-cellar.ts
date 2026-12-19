@@ -77,7 +77,7 @@ const ROWS: Row[] = [
     grape: "Grenache", colour: "rose", bottles: 11, cost: 12, price: 38, glass: 10, remaining: 0,
     from: 0, until: 1, note: "Watermelon and white pepper, dry and chalky.", pairing: "Tuna salad with olives" },
   { bin: "C2", name: "Pexalune", producer: "Pelzanne", age: 3, region: "Provence", country: "France",
-    grape: "Mourvedre", colour: "red", bottles: 6, cost: 33, price: 88, glass: 0, remaining: 0,
+    grape: "Mourvèdre", colour: "red", bottles: 6, cost: 33, price: 88, glass: 0, remaining: 0,
     from: 3, until: 12, note: "Savoury and tight today. Give it a few years.", pairing: "Duck confit" },
   { bin: "C3", name: "Rendovir", producer: "Druvasco", age: 9, region: "Piedmont", country: "Italy",
     grape: "Nebbiolo", colour: "red", bottles: 4, cost: 57, price: 150, glass: 0, remaining: 0,

@@ -10,9 +10,9 @@ const KEPT = 5;
 /** One plain sentence for a confirmed change, with where the stock stands now. */
 export function loggedText(change: Change): string {
   const { wine, next } = change;
-  const stock = change.action === "pour" || change.action === "open"
-    ? `${next.remaining} ml left in the open bottle`
-    : `${next.bottles} sealed ${next.bottles === 1 ? "bottle" : "bottles"}`;
+  const sealed = `${next.bottles} sealed ${next.bottles === 1 ? "bottle" : "bottles"}`;
+  const open = `${next.remaining} ml left in the open bottle`;
+  const stock = change.action === "pour" ? open : change.action === "open" ? `${open} and ${sealed}` : sealed;
   return `${change.receipt} in bin ${wine.bin}. Now ${stock}.`;
 }
 

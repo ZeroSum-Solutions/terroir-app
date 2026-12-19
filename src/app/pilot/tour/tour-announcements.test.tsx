@@ -135,7 +135,7 @@ describe("one announcement per confirmed change", () => {
     await expectOneAnnouncement(async () => {
       await click(byText(main(), /^Open a bottle/)!);
       await confirm();
-    }, /^Bottle opened in bin/);
+    }, /^Bottle opened in bin .*750 ml left in the open bottle and \d+ sealed/);
     expect(logItems()).toHaveLength(3);
   });
 

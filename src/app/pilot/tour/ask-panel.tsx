@@ -136,6 +136,7 @@ export function AskPanel({ wines, role, currentYear, openWine, go, propose, quer
             type="text"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
+            aria-describedby={result ? `${inputId}-answer` : undefined}
             placeholder="A dish, a bin, a bottle"
             autoComplete="off"
             enterKeyHint="search"
@@ -153,7 +154,7 @@ export function AskPanel({ wines, role, currentYear, openWine, go, propose, quer
         </PressButton>
       </form>
 
-      <div data-answer>
+      <div data-answer id={`${inputId}-answer`}>
         {result ? (
           <div key={turn} className="flex flex-col gap-2xs">
             <p className="text-caption uppercase tracking-[0.13em] text-grey">{asked}</p>

@@ -108,6 +108,8 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
     setDraft({ id: wine.id, text: value });
     if (!WHOLE.test(value)) return;
     const n = Number(value);
+    // Typing a counted bin's own figure back changes nothing, so it stays counted.
+    if (done && n === entry.value) return;
     const sameSide = Math.sign(n - wine.bottles) === Math.sign(difference);
     setEntries((prev) => ({
       ...prev,

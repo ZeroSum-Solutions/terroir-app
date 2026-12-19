@@ -76,6 +76,17 @@ async function switchRole(name: string) {
   await click([...dialog()!.querySelectorAll("button")].find((item) => item.textContent?.startsWith(name))!);
 }
 
+/** A full mouse or touch press on one element: down, up, then click. */
+async function press(target: Element) {
+  await act(async () => {
+    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    target.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+}
+
 describe("sample cellar tour shell", () => {
   it("starts as the collector and switching role changes the screens", async () => {
     const root = await mount(<TourStudio currentYear={2026} />);
@@ -174,8 +185,46 @@ describe("sample cellar tour shell", () => {
     expect(dialog()!.textContent).toContain("Switch role");
     expect(dialog()!.querySelector('button[aria-label="Back"]')).toBeNull();
 
-    await act(async () => { dialog()!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+    await press(dialog()!);
     expect(dialog()).toBeNull();
+  });
+
+  it("closes a sheet when a backdrop press ends, not when it starts", async () => {
+    await mount(<TourStudio currentYear={2026} />);
+    const roles = document.querySelector<HTMLButtonElement>('button[aria-label^="Switch role"]')!;
+    roles.focus();
+    await click(roles);
+    const sheet = dialog()!;
+    // The press has begun on the backdrop: the sheet and the control under the finger are untouched.
+    await act(async () => {
+      sheet.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      sheet.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    expect(dialog()).toBe(sheet);
+    // The gesture ends: the click lands on the dialog, closes it and nothing else receives it.
+    const under = vi.fn();
+    roles.addEventListener("click", under);
+    await act(async () => {
+      sheet.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      sheet.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      sheet.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(dialog()).toBeNull();
+    expect(under).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(roles);
+  });
+
+  it("keeps a sheet open when a press starts inside it and is released on the backdrop", async () => {
+    await mount(<TourStudio currentYear={2026} />);
+    await click(document.querySelector('button[aria-label^="Switch role"]')!);
+    const sheet = dialog()!;
+    const inside = sheet.querySelector('button[aria-label="Close"]')!.parentElement!;
+    await act(async () => { inside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+    await act(async () => { sheet.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(dialog()).toBe(sheet);
+    // A bare click with no press on the backdrop (a stray synthetic click) does not close it either.
+    await act(async () => { sheet.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(dialog()).toBe(sheet);
   });
 
   it("hands focus back to the control that opened each sheet as the sheets close", async () => {

@@ -25,6 +25,8 @@ const ROUND =
 export function TourSheet({ title, close, back, children }: TourSheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  // True while a press that began on the backdrop is still going.
+  const pressedBackdrop = useRef(false);
 
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -50,7 +52,14 @@ export function TourSheet({ title, close, back, children }: TourSheetProps) {
       }}
       onPointerDown={(event) => {
         // The scrolling body fills the dialog box, so only a backdrop press lands on the dialog itself.
-        if (event.target === event.currentTarget) close();
+        pressedBackdrop.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        // Close when the gesture ends, and only if it began and ended on the backdrop. Closing on press
+        // would hand the rest of the gesture to whatever sits underneath and lose the opener's focus.
+        const whole = pressedBackdrop.current && event.target === event.currentTarget;
+        pressedBackdrop.current = false;
+        if (whole) close();
       }}
     >
       <div className="max-h-[92dvh] overflow-y-auto overscroll-contain px-md pb-[calc(var(--safe-bottom)+var(--spacing-xl))] sm:h-dvh sm:max-h-none">
