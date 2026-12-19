@@ -8,7 +8,7 @@ listed file is missing.
 
 | Command | What it runs | Database | Rows left behind |
 |---|---|---|---|
-| `pnpm db:test:forward` | The pgTAP suites in `FORWARD_SQL_SUITES`, one psql session per suite | Yes, under the host lock | None |
+| `pnpm db:test:forward` | The pgTAP suites in `FORWARD_SQL_SUITES`, one psql session per suite | Yes, under the host lock | None from a run that passes, for suites inside the [Limits](#limits). A run whose marker check fires fails, and keeps the rows written before the suite's commit (see [Scope](#scope)) |
 | `pnpm db:test:rollback` | `downs:check`, then each down -> up pair in `ROLLBACK_ROUNDTRIP_MIGRATIONS` inside one `BEGIN ... ROLLBACK` | Yes, under the host lock | None by design (unchanged by this runbook and not rerun for it) |
 | `pnpm db:test:concurrency` | The Python source contracts in `CONCURRENCY_CONTRACT_SUITES` | No | None: they only read files |
 | `node scripts/db/sql-suites.mjs inventory` | The classification check alone | No | None |
@@ -32,40 +32,74 @@ The runner owns the transaction of every forward suite. For each file it sends:
 4. the suite with its `\ir` includes inlined,
 5. a check that the marker still holds, then `ROLLBACK;`.
 
-Prevention is the preflight below: no suite file reaches the database if it has transaction
-control of its own. Detection is the marker check: if a suite still ended the runner's
-transaction (a `COMMIT` the preflight missed), the marker is gone, the check raises, and the
-run fails. Detection does not undo a commit; it makes it impossible to miss.
+### Scope
+
+The preflight is a drift guard over the forward suite files, which are committed and
+reviewed, and ordinarily written as UTF-8 text. It is not a byte-exact emulation of psql's
+scanner, and it can read a file differently from psql in corners of the SQL and psql syntax.
+The boundary that holds for every form of a file is the runner: the `BEGIN` it opens, the
+marker it sets right after it and checks before its `ROLLBACK`, and that `ROLLBACK`.
+
+If a suite still ends the runner's transaction (a `COMMIT` the preflight did not see), the
+marker is gone, the check raises `FORWARD_SUITE_LEFT_RUNNER_TRANSACTION`, and the run fails
+and names the suite. The check does not undo the commit: the rows that suite wrote before it
+stay on the local stack. The forward assertions are scoped to each suite's own fixture ids,
+so the other suites' scoped assertions still pass on the next run. The failing suite needs
+its file fixed, and if its committed rows hold its fixed keys, its fixture insert fails with
+a duplicate key until those rows are removed. It cannot pass on rows from an earlier run.
 
 If a statement fails, `ON_ERROR_STOP` ends the psql session before `ROLLBACK;`, and Postgres
 aborts the open transaction. The only lasting effect is the one-time pgTAP extension from the
 prelude. Postgres itself refuses `COMMIT` or `ROLLBACK` from a `DO` block, a function or a
 procedure while the runner's transaction block is open, so dynamic SQL cannot end it either.
 
+The runner sends the suites to psql with `PGCLIENTENCODING=UTF8` set in the database
+container, so psql reads them as UTF-8.
+
+### The preflight
+
 Before it takes the lock, the runner checks every forward suite and refuses the whole run if
-any file (includes inlined):
+the suite or any file it includes:
+
+- is not valid UTF-8,
+- contains a carriage return anywhere,
+- contains a string continuation: a quote, then only spaces, line breaks and `--` comments,
+  with at least one line break, then a quote. Write one string, or join strings with `||`.
+
+These three rules read the bytes of each file, comments and strings included. Then the runner
+refuses the suite (includes inlined) if it:
 
 - does not start with the transaction probe `FORWARD_SUITE_HEADER` (comment lines may come first),
 - contains its own transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`,
   `ROLLBACK`, `ABORT`, `SAVEPOINT`, `RELEASE`, `PREPARE TRANSACTION`),
 - contains any other psql meta-command, such as `\c`, `\gexec` or `\set AUTOCOMMIT on`,
 - uses psql variable interpolation (`:name`, `:'name'`, `:"name"`), which the check does not follow,
-- mentions `standard_conforming_strings`, `client_encoding` or `SET NAMES`, which change how
-  psql reads the rest of the file, or
-- mentions `dblink`, `postgres_fdw` or `COPY ... PROGRAM`, which write from a second session
-  that the runner's `ROLLBACK` does not reach. These words are refused anywhere in the file,
-  comments and strings included.
+- contains the text `standard_conforming_strings`, `client_encoding` or `SET NAMES`, which
+  change how psql reads the rest of the file, or
+- contains the text `dblink`, `postgres_fdw` or `COPY` followed by `PROGRAM` with no `;`
+  between them, which write from a second session that the runner's `ROLLBACK` does not reach.
+  This is a text search over the whole file, comments and strings included. It finds these
+  words only as they are written in the file.
 
-The check splits statements with token rules ported from psql 17 (`src/fe_utils/psqlscan.l`).
-Identifiers and dollar-quote tags use psql's character classes, including every non-ASCII
-character, and a tag may have any length. A `$` inside an identifier belongs to it; after a
-number or a `$1` parameter it can open a dollar quote, as in psql. `E'` opens an escape string
-only when the `E` is a token of its own. Comments, strings, quoted identifiers and
-dollar-quoted bodies are skipped, so a plpgsql `begin ... end` block or `on commit drop` is
-not transaction control. An unterminated quote, comment or dollar-quoted body is refused.
-Where the check differs from psql it splits more, never less: it ends a statement at every
-`;`, while psql keeps a `;` inside parentheses or a `BEGIN ATOMIC` body. That can refuse a
-valid file; it cannot let a statement through.
+To find transaction control, the check splits the file into statements at every `;` outside
+comments, strings, quoted identifiers and dollar-quoted bodies, so a plpgsql
+`begin ... end` block or `on commit drop` is not transaction control. Identifiers and
+dollar-quote tags may hold non-ASCII characters, and a tag may have any length. An
+unterminated quote, comment or dollar-quoted body is refused.
+
+### Limits
+
+The preflight does not try to catch:
+
+- dynamic SQL that builds a name or a statement at run time, for example
+  `execute 'create extension db' || 'link'`. Only the marker check and the `ROLLBACK` apply;
+  a second session opened this way is outside both;
+- `COPY ... TO PROGRAM` with a `;` inside a string before `PROGRAM`, such as
+  `copy (select ';') to program '...'`;
+- corners of psql's scanner beyond the plain file rules above, where psql could read a
+  statement boundary that the check does not. The marker check is the boundary for these.
+
+### The probe in each suite
 
 The probe at the top of each forward suite keeps the file safe when something other than
 this runner sends it, such as `pnpm verify:phase <suite>`:
@@ -87,6 +121,8 @@ the suite's counts.
 
 - Start the file with `FORWARD_SUITE_HEADER` (copy it from an existing suite). Never add
   `begin;`, `commit;` or `rollback;`.
+- Save the suite and its fixtures as UTF-8 with `\n` line endings, and write each string
+  literal as one string (see the plain file rules in [The preflight](#the-preflight)).
 - Assert only on rows the suite created in its own transaction. Scope every count and
   every lookup by the ids the suite or its fixture inserted (for example
   `where owner_tenant_id in (...)`), never a whole table. The stack is shared and keeps
