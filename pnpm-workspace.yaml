@@ -13,6 +13,13 @@ onlyBuiltDependencies:
 # fix exists and usage is verified:
 #   - basic-ftp (^6.2.4): get-uri@6.0.5 (under puppeteer) declares ^5.0.2; only
 #     reached on ftp: URLs, which Terroir never fetches.
+#   - chromium-bidi@14.0.0 declares zod ^3.24.1. Its standalone bidiTab parser
+#     uses Zod 3's error.errors. Terroir launches Chrome over CDP and even
+#     Puppeteer's BiDi mapper uses BidiNoOpParser, never that Zod parser.
+#   - glob (14.0.6) retains glob.sync(pattern, options) for archiver-utils@2/3
+#     (^7) and async glob(patterns, options) for @sentry/bundler-plugins (^13).
+#   - minimatch (11.0.10) retains the named minimatch(path, pattern, { dot: true })
+#     used by @typescript-eslint/typescript-estree (^10.2.2). glob@14 accepts ^11.0.5.
 #   - unzipper (^0.12.5): exceljs@4.4.0 declares ^0.10.11; only reached by
 #     exceljs's streaming reader, whereas Terroir uses workbook.xlsx.load(buffer).
 #   - sharp (0.35.6): direct dependency also pinned here so transitive consumers
@@ -32,10 +39,13 @@ overrides:
   "brace-expansion@1": "^1.1.21"
   "brace-expansion@2": "^2.1.7"
   "brace-expansion@5": "^5.0.12"
+  "chromium-bidi@14.0.0>zod": "^4.6.6"
   "cross-spawn@7": "^7.1.1"
   "fast-uri@3": "^3.1.9"
-  "glob@13": "^13.0.7"
+  "glob@7": "14.0.6"
+  "glob@13": "14.0.6"
   "ip-address": "^10.7.4"
+  "minimatch@10": "11.0.10"
   "nanoid@3": "^3.3.18"
   "postcss": "^8.5.23"
   "semver@6": "^6.3.2"

@@ -341,9 +341,14 @@ describe("checked-in API contract gate", () => {
       // service, stock, receiving cost/history/export and physical history
       // routes) added 30 operations — 120 + 30 = 150, as recorded in
       // docs/api-route-inventory.json.
-      discoveredOperationCount: 150,
+      // Agent receiving proposals added GET+POST /api/pilot/agent/proposals,
+      // POST /api/pilot/agent/proposals/confirm,
+      // GET /api/pilot/agent/proposals/cost,
+      // POST /api/pilot/agent/proposals/reject and
+      // POST /api/pilot/agent/proposals/undo — 150 + 6 = 156.
+      discoveredOperationCount: 156,
       plannedOperationCount: 15,
-      classificationCount: 150,
+      classificationCount: 156,
     });
     expect(paths.map((file) => readFileSync(resolve(file), "utf8"))).toEqual(
       before,

@@ -218,3 +218,57 @@ describe("authority pre-flight", () => {
       .rejects.toBeInstanceOf(ReceivingAdapterError);
   });
 });
+
+describe("receiving read boundaries", () => {
+  it("omits all cost fields for a catalog viewer without cost access", async () => {
+    const row = catalogRow({
+      producer_name: "Producer A", wine_name: "Item A",
+      cost_minor: "private", currency: "private", cost: { amount: "private" },
+    });
+    const { client, calls } = fakeSupabase({ relations: {
+      scope_grants: { data: [grant({ can_view_catalog: true, view_cost: false })], error: null },
+      pilot_v1_approved_catalog: { data: [row], error: null },
+    } });
+    await expect(createAuthorityAdapter(client).decide({ ...RECEIVE_REQUEST, required: ["view_cost"] }))
+      .resolves.toEqual({ allowed: false });
+    const rows = await readApprovedCatalog(client, SCOPE);
+    expect(rows).toHaveLength(1);
+    expect(Object.keys(rows[0]).sort()).toEqual([
+      "approvalId", "businessId", "venueId", "packageId", "packageKind", "volumeMl",
+      "releaseId", "vintageKind", "vintageYear", "wineId", "wineName", "producerId",
+      "producerName", "countryCode",
+    ].sort());
+    expect(calls.select.slice(1).join()).not.toMatch(/cost|currency/i);
+  });
+
+  it("reads the approved view directly without looking up catalog flags", async () => {
+    // Catalog visibility is supplied by the view and the upstream scope reader.
+    const { client, calls } = fakeSupabase({ relations: {
+      scope_grants: { data: [], error: null },
+      pilot_v1_approved_catalog: { data: [], error: null },
+    } });
+    expect(await readApprovedCatalog(client, SCOPE)).toEqual([]);
+    expect(calls.from).toEqual(["pilot_v1_approved_catalog"]);
+  });
+
+  it("uses the client's grant rows without matching the request actor or rechecking catalog visibility", async () => {
+    // The pre-flight assumes the authenticated client already confines the grant rows.
+    const { client, calls } = fakeSupabase({ relations: {
+      scope_grants: { data: [grant({ actor_id: "50000000-0000-0000-0000-000000000002", can_view_catalog: false })], error: null },
+    } });
+    await expect(createAuthorityAdapter(client).decide(RECEIVE_REQUEST)).resolves.toEqual({ allowed: true });
+    expect(calls.from).toEqual(["scope_grants"]);
+    expect(calls.eq).toEqual([["tenant_id", BUSINESS]]);
+    expect(calls.select).toEqual([
+      "tenant_id,scope_kind,venue_id,revoked_at,can_receive,can_correct,enter_cost,view_cost",
+    ]);
+  });
+
+  it("does not derive correction from an owner label or receiving permission", async () => {
+    const request: AuthorityRequest = { ...RECEIVE_REQUEST, required: ["can_correct"] };
+    const owner = grant({ role_label: "owner" });
+    await expect(createAuthorityAdapter(authorityClient([owner])).decide(request)).resolves.toEqual({ allowed: false });
+    const staff = grant({ role_label: "staff", can_receive: false, can_correct: true });
+    await expect(createAuthorityAdapter(authorityClient([staff])).decide(request)).resolves.toEqual({ allowed: true });
+  });
+});
