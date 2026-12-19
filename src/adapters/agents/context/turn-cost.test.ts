@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { runTurn, snapshotTurnContext, type TurnResult } from "@/domains/agents/conversation";
 import { scriptedModel } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { createReadToolRegistry } from "@/domains/agents/tools";
-import { costRow, fakePorts, receiptLine, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
+import { costRow, fakePorts, id, receiptLine, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
 
 import { businessGrant, grant, IDS, world, type FakeRow } from "./fake-client.test-helper";
 import { contextIn } from "./resolve.test-helper";
@@ -34,16 +34,32 @@ async function receivingReply(grants: FakeRow[]) {
   });
   expect(result.kind).toBe("answer");
   const reply = model.seen.at(-1)!.find((message) => message.role === "tool")!;
-  return { built, text: reply.text, data: (JSON.parse(reply.text) as { data: { costCoverage?: string; receipts: { costs?: unknown[] }[] } }).data };
+  const envelope = JSON.parse(reply.text) as Record<string, unknown>;
+  // A successful read, never a refusal ({ refused }) or a fault ({ error }).
+  expect(Object.keys(envelope)).toEqual(["data", "truncated"]);
+  const shown = envelope.data as ReceivingData;
+  // The one synthetic receipt with its six bottles, so a hidden-cost case cannot pass on an empty read.
+  expect(shown.receipts).toHaveLength(1);
+  expect(shown.receipts[0]).toMatchObject({ receiptId: id(601), packagesReceived: 6, lines: [{ packageCount: 6 }] });
+  return { built, text: reply.text, truncated: envelope.truncated, data: shown };
 }
 
+type ReceivingData = { costCoverage?: string; receipts: Record<string, unknown>[] };
 const COST_FIELDS = /amountMinor|costCoverage|sourceRef|INV-1/;
+
+function expectCostHidden(shown: ReceivingData, text: string) {
+  expect(Object.keys(shown)).not.toContain("costCoverage");
+  expect(Object.keys(shown.receipts[0])).not.toContain("costs");
+  expect(Object.keys(shown.receipts[0])).not.toContain("sourceRef");
+  expect(text).not.toMatch(COST_FIELDS);
+}
 
 describe("receipt costs in a turn follow the grant the context speaks for", () => {
   it("hides costs for a venue grant without view_cost", async () => {
-    const { built, text } = await receivingReply([grant({ can_receive: true })]);
+    const { built, text, truncated, data: shown } = await receivingReply([grant({ can_receive: true })]);
     expect(built.limits.canSeeCost).toBe(false);
-    expect(text).not.toMatch(COST_FIELDS);
+    expect(truncated).toBe(false);
+    expectCostHidden(shown, text);
   });
 
   it("shows costs for a venue grant with view_cost", async () => {
@@ -55,13 +71,14 @@ describe("receipt costs in a turn follow the grant the context speaks for", () =
   });
 
   it("hides costs when the venue grant withholds them, even under a business grant that allows them", async () => {
-    const { built, text } = await receivingReply([
+    const { built, text, truncated, data: shown } = await receivingReply([
       grant({ can_receive: true }),
       businessGrant({ role_label: "owner", can_receive: true, view_cost: true }),
     ]);
     expect(built.actor.capabilities).not.toContain("view_cost");
     expect(built.limits.canSeeCost).toBe(false);
-    expect(text).not.toMatch(COST_FIELDS);
+    expect(truncated).toBe(false);
+    expectCostHidden(shown, text);
   });
 
   it("shows costs through a business grant with view_cost when there is no venue grant", async () => {
