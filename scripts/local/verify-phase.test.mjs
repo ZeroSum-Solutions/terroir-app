@@ -397,7 +397,7 @@ test("a test environment comment that names anything but a built-in environment 
     "next-line": ["/* @vitest-environment\n instrumentation */\n", '""'],
     "empty": ["/** @vitest-environment */\n", '""'],
     "quoted": ['/** @vitest-environment "node" */\n', '"node"'],
-    "trailing": ["// @vitest-environment node extra\n", "node extra"],
+    "trailing": ["// @vitest-environment node extra\n", "node followed by more text on the line"],
     "suffix": ["// @vitest-environment node-x\n", "node-x"],
     "absolute": ["/** @vitest-environment /x */\n", "/x"],
     "string": ['export const tag = "@vitest-environment instrumentation";\n', 'instrumentation";'],
@@ -422,6 +422,25 @@ test("a test environment comment that names anything but a built-in environment 
   for (const env of builtIns) {
     for (const form of ["block", "line", "docblock"]) assert.equal(refusal(`src/p/zz-probe-env-${form}-${env}-live.test.ts`), "admitted", `${form} ${env}`);
   }
+});
+
+test("a refused environment comment quotes only the name, and says when more text follows it on the line", () => {
+  // The PR #63 review's N2 probe: an options comment on the same line is not part of the name.
+  const probes = {
+    "src/p/zz-probe-env-shared-live.test.ts": `/** @vitest-environment node */ /** @vitest-environment-options {} */\n${ENV_BODY}`,
+    "src/p/zz-probe-env-glued-live.test.ts": `/** @vitest-environment node*/ x\n${ENV_BODY}`,
+    "src/p/zz-probe-env-closed-live.test.ts": `/** @vitest-environment instrumentation */\n${ENV_BODY}`,
+  };
+  const refusal = refusalOverDisk(probes);
+  const shared = refusal("src/p/zz-probe-env-shared-live.test.ts");
+  assert.match(shared, envRefusal("src/p/zz-probe-env-shared-live.test.ts", "node followed by more text on the line"));
+  assert.match(shared, /zz-probe-env-shared-live\.test\.ts sets test environment options/);
+  assert.doesNotMatch(shared, /names test environment node \*\//);
+  assert.match(refusal("src/p/zz-probe-env-glued-live.test.ts"), envRefusal("src/p/zz-probe-env-glued-live.test.ts", "node followed by more text on the line"));
+  // A closing */ alone after the name is not more text.
+  const closed = refusal("src/p/zz-probe-env-closed-live.test.ts");
+  assert.match(closed, envRefusal("src/p/zz-probe-env-closed-live.test.ts", "instrumentation"));
+  assert.doesNotMatch(closed, /followed by more text/);
 });
 
 test("a test environment options comment is refused: it can make the environment run script the walk does not read", () => {

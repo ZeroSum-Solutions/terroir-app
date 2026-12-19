@@ -73,9 +73,12 @@ describe("assistant eval scoring: provenance of every cited ref", () => {
 
   it("(b) fails the same ref in a group labelled with another tool's name, with its own call id or the lookup's", async () => {
     const run = await runTurnCase(listing);
+    // The listing has no screen entity, so a describe group has no branch to check its kinds against.
+    const noBranch = "evidence kind catalog_approval cannot be checked: screen_describe_entity has no branch for the described entity kind (none) in the turn context";
     const own = citing(run, (groups) => [...groups, { ...groups[0], callId: "c1-x", tool: "screen_describe_entity", refs: [forgedFrom(groups)] }]);
     expect(scoreTurnCase(bare(listing), own)).toEqual([
       "evidence.c1-x: no screen_describe_entity call c1-x reached the registry in this turn for this group",
+      `evidence.c1-x: ${noBranch}`,
       "evidence.c1-x: the model input has 0 screen_describe_entity calls with call id c1-x, not exactly one",
       "evidence.c1-x: the model never saw a data reply from call c1-x",
     ]);
@@ -83,6 +86,7 @@ describe("assistant eval scoring: provenance of every cited ref", () => {
     expect(scoreTurnCase(bare(listing), relabelled)).toEqual([
       "evidence: 2 evidence groups share call id c1",
       "evidence.c1: no screen_describe_entity call c1 reached the registry in this turn for this group",
+      `evidence.c1: ${noBranch}`,
       "evidence.c1: the model input has 0 screen_describe_entity calls with call id c1, not exactly one",
     ]);
     const genuine = citing(run, (groups) => [...groups, { ...groups[0], callId: "c1-x", tool: "stock_on_hand", refs: [approvalOf(groups)] }]);

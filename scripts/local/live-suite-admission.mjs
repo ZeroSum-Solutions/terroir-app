@@ -111,8 +111,11 @@ export function environmentProblems(path, source) {
     }
     const tail = source.slice(match.index + match[0].length).split(/[\r\n\u2028\u2029]/, 1)[0];
     if (BUILT_IN_TAIL.test(tail)) continue;
-    const name = tail.trim().replace(/\s*\*\/$/, "") || '""';
-    reasons.push(`${path} names test environment ${name}, which loads a module the walk does not read`);
+    // Quote only the name: the first run of non-space characters, without a closing `*/`.
+    const [, word, after] = /^\s*(\S*)([\s\S]*)$/.exec(tail);
+    const name = word.replace(/\*\/$/, "") || '""';
+    const more = after.trim().replace(/^\*\/\s*/, "") ? " followed by more text on the line" : "";
+    reasons.push(`${path} names test environment ${name}${more}, which loads a module the walk does not read`);
   }
   return reasons;
 }
