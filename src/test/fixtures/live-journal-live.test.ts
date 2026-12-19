@@ -92,13 +92,20 @@ describe.skipIf(!runLive).sequential("live undo journal replay (live)", () => {
   afterAll(async () => {
     // A probe that failed half-way leaves its real change journaled: restore it now
     // through the same replay; anything still pending is left for the next verified run.
+    const failures: string[] = [];
     for (const id of pending) {
-      replay(copyToScratch(id));
-      forgetUndo(HOME, id);
+      try {
+        replay(copyToScratch(id));
+        forgetUndo(HOME, id);
+      } catch (error) {
+        failures.push(`${id}: ${(error as Error).message}`);
+      }
     }
     pending.clear();
     for (const home of scratch) rmSync(home, { recursive: true, force: true });
+    // The fixture cleanup runs even when a restore failed; the kept entry is the record.
     if (fixture) expect((await fixture.cleanup()).kind).toBe("removed");
+    expect(failures).toEqual([]);
   }, 60_000);
 
   test("restores a killed worker's change from the stored entry, then counts it as already restored", () => {

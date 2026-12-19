@@ -144,13 +144,21 @@ export function runOwnerQuery(target: OwnerTarget, sqlQuery: string): string[] {
  * added right after it, and ON_ERROR_STOP rolls everything back on any error.
  */
 export function runOwnerTransaction(target: OwnerTarget, script: string): string {
+  return runScript(target, ownerTransactionScript(target, script), "journal replay", true);
+}
+
+/** A statement that ends or starts a transaction (not a PL/pgSQL block's BEGIN). */
+const TRANSACTION_CONTROL = /^\s*(?:BEGIN|COMMIT|ROLLBACK|END|ABORT|START\s+TRANSACTION)(?:\s+(?:WORK|TRANSACTION|READ\s+\w+))*\s*;/im;
+
+/** The script runOwnerTransaction sends: the caller's statements inside ownerScript. */
+export function ownerTransactionScript(target: OwnerTarget, script: string): string {
   const head = `BEGIN;\n${clusterGuardSql(target.systemIdentifier)}\n`;
   const body = script.trim();
-  if (!body.startsWith(head) || !body.endsWith("\nCOMMIT;") || body.slice(head.length).includes("\nBEGIN")) {
+  const inner = body.startsWith(head) && body.endsWith("\nCOMMIT;") ? body.slice(head.length, -"COMMIT;".length).trim() : null;
+  if (inner === null || TRANSACTION_CONTROL.test(inner)) {
     throw new Error("REFUSING: an owner transaction must be one BEGIN ... COMMIT that starts with the verified cluster's guard.");
   }
-  const guarded = ownerScript(target, body.slice(head.length, -"COMMIT;".length).trim());
-  return runScript(target, guarded, "journal replay", true);
+  return ownerScript(target, inner);
 }
 
 /** `source_system` for every synthetic catalog row this fixture writes. */

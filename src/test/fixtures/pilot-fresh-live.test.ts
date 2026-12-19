@@ -146,9 +146,11 @@ describe.skipIf(!runPilotFreshLiveTests).sequential("the agent's legacy strip (l
     const other = randomUUID();
     const name = `Pilot Fresh strip probe ${other}`;
     const exists = () => runOwnerQuery(target, `select count(*) from public.restaurants where id = ${sqlLiteral(other)}`);
+    let created: string[] = [];
     try {
       await expect(createPilotFreshFixture({
         beforeProvisioning: (actors) => {
+          created = Object.values(actors).map((actor) => actor.id);
           // Another restaurant the agent signup belongs to besides its captured one.
           runOwnerSql(target, `insert into public.restaurants (id, name) values (${sqlLiteral(other)}, ${sqlLiteral(name)});
             insert into public.memberships (user_id, restaurant_id, role)
@@ -157,6 +159,9 @@ describe.skipIf(!runPilotFreshLiveTests).sequential("the agent's legacy strip (l
       })).rejects.toThrow(/AGENT_UNEXPECTED_MEMBERSHIP/);
       // The strip deletes by the captured id and name only; the other restaurant is untouched.
       expect(exists()).toEqual(["1"]);
+      // The failed setup rolled back: none of its Auth users is left.
+      expect(created).toHaveLength(7);
+      expect(runOwnerQuery(target, `select count(*) from auth.users where id in (${created.map(sqlLiteral).join(", ")})`)).toEqual(["0"]);
     } finally {
       runOwnerSql(target, `delete from public.restaurants where id = ${sqlLiteral(other)} and name = ${sqlLiteral(name)};`);
     }

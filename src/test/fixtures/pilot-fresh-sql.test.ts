@@ -1,11 +1,16 @@
 // Pure, ungated unit tests for src/test/fixtures/pilot-fresh-sql.ts's
 // provisioning builder. String assertions over the generated SQL only — no
 // psql, no network. Cleanup SQL is covered by ./pilot-fresh-cleanup-sql.test.ts.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { FRESH_ID_PREFIX, freshId } from "./pilot-fresh-env";
 import type { Actor, PilotFreshActorName } from "./pilot-fresh-env";
-import { buildProvisioningSql, runOwnerTransaction } from "./pilot-fresh-sql";
+import { buildProvisioningSql, ownerTransactionScript, runOwnerTransaction } from "./pilot-fresh-sql";
+import { recordUndo, readJournal, undoTransaction } from "../../../scripts/local/live-journal.mjs";
 import { clusterGuardSql } from "../../../scripts/local/live-verification.mjs";
 
 const ACTOR_NAMES: PilotFreshActorName[] = ["a1", "a1Cost", "a2", "b1", "revoked", "noGrant", "agent"];
@@ -112,8 +117,29 @@ describe("runOwnerTransaction", () => {
       `BEGIN;\n${clusterGuardSql("7400000000000000002")}\nSELECT 1;\nCOMMIT;`,
       `BEGIN;\n${guard}\nSELECT 1;`,
       `BEGIN;\n${guard}\nCOMMIT;\nBEGIN;\nSELECT 1;\nCOMMIT;`,
+      `BEGIN;\n${guard}\nSELECT 1;\n  rollback ;\nSELECT 2;\nCOMMIT;`,
+      `BEGIN;\n${guard}\nSELECT 1;\nEND;\nSELECT 2;\nCOMMIT;`,
     ]) {
       expect(() => runOwnerTransaction(target, script), script.slice(0, 40)).toThrow(/^REFUSING: an owner transaction must be one BEGIN/);
+    }
+  });
+
+  it("accepts the journal's own replay transaction, DO blocks and all, inside the owner guards", () => {
+    const home = mkdtempSync(join(tmpdir(), "owner-transaction-"));
+    try {
+      const runId = "mjabc123-0123456789ab";
+      recordUndo(home, target.systemIdentifier, {
+        kind: "grant_flags", runId, grantId: freshId(runId, "grant-a1"), prior: { can_count: false }, changed: { can_count: true },
+      });
+      const replay = undoTransaction(readJournal(home).map(({ entry }: { entry: unknown }) => entry), target.systemIdentifier);
+      const script = ownerTransactionScript(target, replay);
+      const order = ["\\set ON_ERROR_STOP on\nBEGIN;", "DO $cluster_guard$", "DO $owner_guard$", "DO $undo$", "LIVE_JOURNAL_OUTCOME", "COMMIT;"];
+      const at = order.map((part) => script.indexOf(part));
+      expect(at.every((index) => index >= 0)).toBe(true);
+      expect([...at].sort((a, b) => a - b)).toEqual(at);
+      expect(script.match(/^COMMIT;$/gm)).toHaveLength(1);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });
