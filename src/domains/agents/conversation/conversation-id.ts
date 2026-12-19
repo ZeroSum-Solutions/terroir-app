@@ -2,10 +2,12 @@ import type { AgentConversation } from "../context/contract";
 import { canonicalId } from "./ids";
 
 /**
- * Server-owned conversation ids, without a table.
+ * Conversation ids: derived, owner-bound, unordered, with no durable issuance.
  *
- * The server derives every conversation id; a caller can never choose one. An
- * id is a UUID (RFC 9562 version 8) in two halves:
+ * There is no conversation table. The server DERIVES an id from the caller's
+ * start key and the owner; it records nothing, so it never "issues" or "owns"
+ * a conversation in the sense of remembering one. An id is a UUID (RFC 9562
+ * version 8) in two halves:
  *
  * - the first 8 bytes are a nonce, hashed from the caller's `startKey` (a UUID
  *   the browser makes once per new conversation, so a retried first turn gets
@@ -14,7 +16,7 @@ import { canonicalId } from "./ids";
  *   the signed-in user, the ledger actor, the business and the venue.
  *
  * On every later turn the server recomputes the tag from the id's own nonce
- * and the CURRENT owner and refuses the id when it differs. So an id issued to
+ * and the CURRENT owner and refuses the id when it differs. So an id derived for
  * one person in one venue does not verify for another person, another ledger
  * actor behind the same account (or another account behind the same actor),
  * another business or another venue: a venue switch ends the conversation.
@@ -29,13 +31,19 @@ import { canonicalId } from "./ids";
  *   proposal ids are derived from (business, venue, user, conversation, turn)
  *   and the database's propose replay returns the first proposal for the same
  *   id, or refuses a changed one (0170 `replay_proposal`, STOCK_OPERATION_CONFLICT).
- *   Strict sequencing needs a conversation table (see the PR notes).
+ *   The same intention sent under two turn numbers gives two independent
+ *   proposals.
+ *
+ * FOLLOW-UP, and the reason the route stays closed behind the proxy: a
+ * conversation-state migration that records, atomically, the owner tuple, the
+ * start-key association, the accepted turn sequence and each turn's replay
+ * outcome, covering concurrent retries and skipped, stale and changed turns.
  */
 const LABEL = "terroir.agent.conversation.v1";
 
 export type ConversationOwner = { userId: string; actorId: string; businessId: string; venueId: string };
 
-/** What the caller claims: a new conversation (`startKey`, turn 1) or an issued id. */
+/** What the caller claims: a new conversation (`startKey`, turn 1) or an id derived for it earlier. */
 export type ConversationClaim = { startKey: string; conversationId?: undefined; turn: number }
   | { conversationId: string; startKey?: undefined; turn: number };
 
@@ -63,7 +71,7 @@ function format(bytes: Uint8Array): string {
 }
 
 /** The id for a new conversation. The same owner and start key always give the same id. */
-export async function issueConversationId(owner: ConversationOwner, startKey: string): Promise<string> {
+export async function deriveConversationId(owner: ConversationOwner, startKey: string): Promise<string> {
   const nonce = (await sha256([LABEL, "start", canonicalId(startKey)])).slice(0, 8);
   nonce[6] = (nonce[6] & 0x0f) | 0x80; // RFC 9562 version 8: custom.
   const bytes = new Uint8Array(16);
@@ -72,7 +80,7 @@ export async function issueConversationId(owner: ConversationOwner, startKey: st
   return format(bytes);
 }
 
-/** True only for an id this owner was issued. Any other string is false. */
+/** True only for an id derived for this owner. Any other string is false. */
 export async function verifyConversationId(owner: ConversationOwner, id: string): Promise<boolean> {
   const value = canonicalId(id);
   if (!UUID.test(value)) return false;
@@ -84,7 +92,7 @@ export async function verifyConversationId(owner: ConversationOwner, id: string)
 
 /**
  * The conversation a turn runs in, or null when the claim is refused: a start
- * key on any turn but the first, or an id this owner was not issued. A refused
+ * key on any turn but the first, or an id not derived for this owner. A refused
  * claim is never replaced with a fresh conversation, because the caller's turn
  * numbering would then point at a conversation it never started.
  */
@@ -92,7 +100,7 @@ export async function resolveConversationClaim(owner: ConversationOwner, claim: 
   if (!Number.isInteger(claim.turn) || claim.turn < 1) return null;
   if (claim.startKey !== undefined) {
     if (claim.conversationId !== undefined || claim.turn !== 1) return null;
-    return { id: await issueConversationId(owner, claim.startKey), turn: 1 };
+    return { id: await deriveConversationId(owner, claim.startKey), turn: 1 };
   }
   if (claim.conversationId === undefined) return null;
   return await verifyConversationId(owner, claim.conversationId) ? { id: canonicalId(claim.conversationId), turn: claim.turn } : null;

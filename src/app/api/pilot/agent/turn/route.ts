@@ -34,9 +34,12 @@ function contextMatches(context: Readonly<TurnContext>, expected: Expected): boo
  * receiving proposal; a person confirms, rejects or undoes it on the existing
  * proposal routes. Nothing here changes stock.
  *
- * The server owns the conversation: a first turn sends a `startKey` and gets
- * the issued id back in `conversation`; a later turn sends that id, and an id
- * issued to another person, ledger actor, business or venue is refused (409).
+ * Conversations are derived, owner-bound and unordered, with no durable
+ * issuance: a first turn sends a `startKey` and gets the derived id back in
+ * `conversation`; a later turn sends that id, and an id derived for another
+ * person, ledger actor, business or venue is refused (409). Turn order is not
+ * enforced. The route stays closed behind the proxy until a conversation-state
+ * migration lands (see conversation-id.ts).
  */
 export async function POST(request: Request): Promise<Response> {
   return withProposalScope(request, async ({ client, scope, actorUserId, actorId, pilot }) => {

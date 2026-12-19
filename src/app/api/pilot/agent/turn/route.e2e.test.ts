@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IDS, fakeClient, grant, world } from "@/adapters/agents/context/fake-client.test-helper";
-import { issueConversationId } from "@/domains/agents/conversation";
+import { deriveConversationId } from "@/domains/agents/conversation";
 import { scriptedModel } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import type { ProposalView } from "@/domains/agents/proposal";
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
@@ -99,11 +99,11 @@ beforeEach(() => {
 
 describe("POST /api/pilot/agent/turn over the real context resolver and read tools", () => {
   it("receives six bottles: context, a stock read, one proposal, and the same proposal on replay", async () => {
-    const issued = await issueConversationId(OWNER, START_KEY);
+    const derived = await deriveConversationId(OWNER, START_KEY);
     const response = await POST(post(first()));
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body.conversation).toEqual({ id: issued, turn: 1 });
+    expect(body.conversation).toEqual({ id: derived, turn: 1 });
     expect(body.scope).toEqual(here);
     expect(body.result).toMatchObject({ kind: "proposal", proposal: { status: "pending", summary: SIX_SUMMARY } });
     expect(body.message).toBe(SIX_MESSAGE);
@@ -130,12 +130,12 @@ describe("POST /api/pilot/agent/turn over the real context resolver and read too
   });
 
   it("accepts conversation ids in any letter case and answers in canonical lowercase", async () => {
-    const issued = await issueConversationId(OWNER, START_KEY);
+    const derived = await deriveConversationId(OWNER, START_KEY);
     const opened = await (await POST(post({ ...first(), startKey: START_KEY.toUpperCase() }))).json();
-    expect(opened.conversation.id).toBe(issued);
-    const next = await POST(post({ conversationId: issued.toUpperCase(), turn: 2, message: "And again.", history: [], screen: { route: "/pilot/stock" } }));
+    expect(opened.conversation.id).toBe(derived);
+    const next = await POST(post({ conversationId: derived.toUpperCase(), turn: 2, message: "And again.", history: [], screen: { route: "/pilot/stock" } }));
     expect(next.status).toBe(200);
-    expect((await next.json()).conversation).toEqual({ id: issued, turn: 2 });
+    expect((await next.json()).conversation).toEqual({ id: derived, turn: 2 });
     expect(proposals.size).toBe(2);
   });
 

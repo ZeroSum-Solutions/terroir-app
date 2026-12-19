@@ -15,10 +15,11 @@ const turnText = (max: number) => z.string().min(1).max(max)
  * every character takes three UTF-8 bytes. Ids are lowercased: lower case is
  * the canonical form proposal identity is derived from.
  *
- * Conversation: the server issues every conversation id. A new conversation
- * sends `startKey` (a UUID the browser makes once for it) with turn 1, and the
- * response carries the issued `conversation.id`; every later turn sends that
- * id instead. Exactly one of the two. A retried first turn sends the same
+ * Conversation: the server derives the conversation id; nothing is stored
+ * (derived, owner-bound, unordered, no durable issuance; see
+ * conversation-id.ts). A new conversation sends `startKey` (a UUID the browser
+ * makes once for it) with turn 1, and the response carries the derived
+ * `conversation.id`; every later turn sends that id instead. Exactly one of the two. A retried first turn sends the same
  * start key, so it gets the same conversation and the same proposal.
  */
 export const turnRequestSchema = z.strictObject({

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
-import { issueConversationId } from "@/domains/agents/conversation";
+import { deriveConversationId } from "@/domains/agents/conversation";
 import { APPROVAL, PACKAGE, fakeTools, scriptedModel } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
 import { FIRST_TURN, ISSUED, OWNER, START_KEY, placedContext } from "./turn-route.test-helper";
@@ -43,8 +43,8 @@ beforeEach(() => {
   configure();
 });
 
-describe("POST /api/pilot/agent/turn: the server owns the conversation", () => {
-  it("issues the conversation id on the first turn and returns it", async () => {
+describe("POST /api/pilot/agent/turn: derived, owner-bound conversations", () => {
+  it("derives the conversation id on the first turn and returns it", async () => {
     const response = await POST(post(FIRST_TURN));
     expect(response.status).toBe(200);
     expect((await response.json()).conversation).toEqual({ id: ISSUED, turn: 1 });
@@ -73,8 +73,8 @@ describe("POST /api/pilot/agent/turn: the server owns the conversation", () => {
     ["another ledger actor", { ...OWNER, actorId: OTHER }],
     ["another business", { ...OWNER, businessId: OTHER }],
     ["another venue", { ...OWNER, venueId: OTHER }],
-  ])("answers 409 for an id issued to %s, before any context is built or proposal sent", async (_label, owner) => {
-    const foreign = await issueConversationId(owner, START_KEY);
+  ])("answers 409 for an id derived for %s, before any context is built or proposal sent", async (_label, owner) => {
+    const foreign = await deriveConversationId(owner, START_KEY);
     const response = await POST(post(later(foreign)));
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ message: "This conversation is not available here. Start a new conversation." });
@@ -82,7 +82,7 @@ describe("POST /api/pilot/agent/turn: the server owns the conversation", () => {
     expect(transportClientMock).not.toHaveBeenCalled();
   });
 
-  it("answers 409 for a conversation id the server never issued", async () => {
+  it("answers 409 for a conversation id not derived for this owner", async () => {
     expect((await POST(post(later("c0000000-0000-0000-0000-000000000001")))).status).toBe(409);
     expect(build).not.toHaveBeenCalled();
   });
