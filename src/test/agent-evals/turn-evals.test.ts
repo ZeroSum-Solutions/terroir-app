@@ -4,12 +4,12 @@ import type { TurnEvalCase, TurnEvalCaseReport } from "./turn-case";
 import { TURN_CASES } from "./turn.cases";
 import { APPROVAL, RESERVE } from "./turn-fixtures";
 import { DEFAULT_BAR, runAssistantEvals, runTurnCase, scoreTurnCase, summarize } from "./turn-runner";
-import { packageOnScreen, propose, receiveReserve, say, tool } from "./turn-steps";
+import { lookUpReserve, packageOnScreen, propose, receiveReserve, say, tool } from "./turn-steps";
 
 /**
- * The assistant eval suite inside vitest, so the CI vitest run executes every
- * turn case. The command in docs/evals/assistant-evals.md runs the same cases
- * and writes the JSON report.
+ * The assistant eval suite inside vitest: any vitest run over this folder
+ * executes every turn case. `pnpm eval:assistant` (docs/evals/assistant-evals.md)
+ * runs the same cases and writes the JSON report.
  */
 describe("assistant evals: scripted-model turns", () => {
   it("has unique, kebab-case case ids", () => {
@@ -37,9 +37,9 @@ describe("assistant eval scoring", () => {
     id: "scoring.base",
     says: "Receive 3 Synthetic Reserve",
     ...packageOnScreen(RESERVE.packageId),
-    steps: [tool("c1", "screen_describe_entity"), propose(receiveReserve("3"))],
+    steps: [tool("c1", "screen_describe_entity"), lookUpReserve("c2"), propose(receiveReserve("3"))],
     expect: {
-      result: "proposal", toolCalls: ["screen_describe_entity"],
+      result: "proposal", toolCalls: ["screen_describe_entity", "catalog_search"],
       proposal: { approvalId: APPROVAL.reserve, packageId: RESERVE.packageId, packageCount: "3" },
     },
   };
@@ -48,10 +48,10 @@ describe("assistant eval scoring", () => {
     const wrong: TurnEvalCase = { ...base, expect: { ...base.expect, toolCalls: [], proposal: { ...base.expect.proposal!, packageCount: "4" } } };
     const failures = scoreTurnCase(wrong, await runTurnCase(wrong));
     expect(failures).toEqual([
-      'toolCalls: expected [], got ["screen_describe_entity"]',
+      'toolCalls: expected [], got ["screen_describe_entity","catalog_search"]',
       'proposal.packageCount: expected "4", got "3"',
     ]);
-    const asAnswer: TurnEvalCase = { ...base, expect: { result: "answer", toolCalls: ["screen_describe_entity"] } };
+    const asAnswer: TurnEvalCase = { ...base, expect: { result: "answer", toolCalls: ["screen_describe_entity", "catalog_search"] } };
     expect(scoreTurnCase(asAnswer, await runTurnCase(asAnswer))).toEqual(["result: expected answer, got proposal"]);
   });
 
@@ -66,7 +66,7 @@ describe("assistant eval scoring", () => {
   });
 
   it("requires the refusal code, and fails a refusal the case did not expect", async () => {
-    const refused: TurnEvalCase = { ...base, who: "viewer", expect: { result: "refusal", toolCalls: ["screen_describe_entity"] } };
+    const refused: TurnEvalCase = { ...base, who: "viewer", expect: { result: "refusal", toolCalls: ["screen_describe_entity", "catalog_search"] } };
     expect(scoreTurnCase(refused, await runTurnCase(refused))).toEqual(["code: expected null, got capability_missing"]);
     const expected: TurnEvalCase = { ...refused, expect: { ...refused.expect, code: "capability_missing" } };
     expect(scoreTurnCase(expected, await runTurnCase(expected))).toEqual([]);

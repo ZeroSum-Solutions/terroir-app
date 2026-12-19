@@ -9,8 +9,10 @@ import { DEFAULT_BAR, runAssistantEvals } from "./turn-runner";
  * real turn loop, writes one JSON report and exits 1 when the pass rate is
  * under the bar. No network, no key, no model.
  *
- *   bash scripts/local/candidate-env.sh pnpm exec tsx src/test/agent-evals/assistant-evals.ts \
+ *   bash scripts/local/candidate-env.sh pnpm eval:assistant \
  *     [--out test-results/assistant-evals.json] [--bar 100]
+ *
+ * (`pnpm eval:assistant` is `tsx src/test/agent-evals/assistant-evals.ts`.)
  *
  * `--bar` is a percentage from 0 to 100 (default 100). The format is in
  * docs/evals/assistant-evals.md.

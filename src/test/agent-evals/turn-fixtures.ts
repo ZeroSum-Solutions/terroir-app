@@ -31,6 +31,9 @@ export const APPROVAL = {
   empty: catalogEntry(4).approvalId,
 } as const;
 
+/** The same wine as `RESERVE` in a second package, a 1500 ml bottle, approved here: only `TWO_SIZES` holds it. */
+export const RESERVE_MAGNUM = { ...RESERVE, packageId: id(205), volumeMl: 1500 };
+
 export const TRACKED_BOTTLE = id(501);
 export const UNKNOWN_BOTTLE = id(599);
 export const FOREIGN_BOTTLE = id(598);
@@ -65,6 +68,9 @@ export const WORLD: FakeData = {
   catalog: [catalogEntry(1, { ...at, ...RESERVE }), catalogEntry(2, { ...at, ...BLANC }), catalogEntry(3, { ...at, ...HOSTILE }),
     catalogEntry(4, { ...at, ...EMPTY })],
 };
+
+/** `WORLD` with the reserve approved in two sizes: a name with no size fits two packages. */
+export const TWO_SIZES: FakeData = { ...WORLD, catalog: [...WORLD.catalog!, catalogEntry(5, { ...at, ...RESERVE_MAGNUM })] };
 
 /** Who is asking. Capabilities are the grant column names the server puts in the context. */
 export const PEOPLE = {
