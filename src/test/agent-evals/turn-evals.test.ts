@@ -29,7 +29,7 @@ describe("assistant evals: scripted-model turns", () => {
     expect(report.cases.filter((entry) => !entry.pass)).toEqual([]);
     expect(report.totals).toEqual({ cases: TURN_CASES.length, passed: TURN_CASES.length, failed: 0, passRate: 1 });
     expect(report.meetsBar).toBe(true);
-    expect(report.pending).toEqual(["describe a bottle from the screen: described-bottle evidence is pending and fails closed"]);
+    expect(report.pending).toEqual([]);
   });
 });
 
