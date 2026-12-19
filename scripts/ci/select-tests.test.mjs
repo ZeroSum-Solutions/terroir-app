@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -236,4 +236,23 @@ test("require fails when a named suite is missing", () => {
     assert.match(missing.stderr, /required path is missing: src\/test\/contracts\/renamed\.test\.ts/u);
     assert.equal(cli(["require"], dir).status, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a docs file that a selected vitest root reads never counts as a docs-only change", async () => {
+  const { load } = await import("js-yaml");
+  const workflow = load(readFileSync(join(repoRoot, ".github/workflows/rebuild-source.yml"), "utf8"));
+  const step = workflow.jobs.source.steps.find((/** @type {{ name: string }} */ item) => item.name === "Affected pilot application and domain source tests");
+  const roots = step.run.trim().split(/\s+/u).filter((/** @type {string} */ token) => token.startsWith("src/"));
+  const readDocs = new Set();
+  for (const file of fsReadingTests(repoRoot, roots)) {
+    const text = readFileSync(join(repoRoot, file), "utf8");
+    for (const match of text.matchAll(/resolve\(\s*["'`](docs\/[^"'`]+)["'`]|readJson<[^>]*>\(\s*["'`](docs\/[^"'`]+)["'`]/gu)) readDocs.add(match[1] ?? match[2]);
+  }
+  assert.ok(readDocs.has("docs/api-route-inventory.json"), "the scan finds the inventory the contract test reads");
+  for (const doc of readDocs) {
+    const plan = pr([doc]);
+    assert.notEqual(plan.vitest, "skip", `${doc} is read by a selected test but a docs-only change skips vitest`);
+    assert.equal(plan.vitest, "full", doc);
+  }
+  assert.equal(classifyFile("docs/runbooks/local-stack.md"), "docs");
 });

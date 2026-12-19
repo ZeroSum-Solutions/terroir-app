@@ -30,6 +30,7 @@ const pilotVitestPaths = [
   "src/app/pilot", "src/app/login", "src/app/api/pilot", "src/domains/personas", "src/domains/pilot",
   "src/domains/custody", "src/domains/agents", "src/adapters/pilot", "src/adapters/agents", "src/lib/pilot",
   "src/lib/auth", "src/components/terroir-ui", "src/test/next-ten",
+  "src/lib/api-route-inventory",
 ];
 const requiredContracts = [
   "src/test/contracts/rebuild-source-workflow.test.ts", "src/test/contracts/live-db-skip-banner.test.ts",
