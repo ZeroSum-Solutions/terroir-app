@@ -67,9 +67,9 @@ describe("catalog_search: grouped sizes", () => {
   it("still reads one whole size, and two numbers that cannot be one size, as before", () => {
     expect(searchCatalog(BRUTS, "Brut 1500ml")).toEqual({ match: "exact", rows: [BRUTS[1]] });
     expect(searchCatalog(BRUTS, "Brut 1 500 ml")).toMatchObject({ match: "partial" });
-    const bin = wine(14, "Bin 389", 750);
-    expect(searchCatalog([bin], "Bin 389 750ml")).toEqual({ match: "exact", rows: [bin] });
-    expect(searchCatalog([bin], "Bin 389, 750ml")).toEqual({ match: "exact", rows: [bin] });
+    const lot = wine(14, "Lot 389", 750);
+    expect(searchCatalog([lot], "Lot 389 750ml")).toEqual({ match: "exact", rows: [lot] });
+    expect(searchCatalog([lot], "Lot 389, 750ml")).toEqual({ match: "exact", rows: [lot] });
   });
 
   it("reads full-width letters and digits as their plain forms, in a query and in a name", () => {
