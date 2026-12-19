@@ -3,7 +3,7 @@ import { createReadToolRegistry } from "./index";
 import type { CatalogEntryRow } from "./ports";
 
 /**
- * Shared by the catalog_search eval and the exact-match invariant suite.
+ * Shared by the catalog_search eval and the never-exact invariant suite.
  * Every producer, wine and label name here is synthetic.
  */
 

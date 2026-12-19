@@ -109,7 +109,9 @@ describe("catalog_search: earlier probes", () => {
   });
 });
 
-// changed: each row below expected exact with one row (round-3 design); now close, with the wine among the rows (fallback round).
+// changed: each of the nine rows below expected exact, matched 1 and that one row (round-3 design). Since the
+// fallback round each expects close with the wine among the rows; matched and the row count are no longer checked,
+// because close may list other packages of the wine.
 describe("catalog_search: close, with the package, when the words and fields name one package and nothing else fits", () => {
   it.each<[string, CatalogName, LookupInput, Name]>([
     ["producer and wine words, every field", "cellar", { query: "Example Cellars Les Synthèses", vintage: 2018, volumeMl: 750, packageKind: "bottle" }, "syntheses"],

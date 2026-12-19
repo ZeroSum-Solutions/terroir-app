@@ -72,20 +72,21 @@ function otherChecks(row: CatalogEntryRow, fields: Fields): boolean[] {
   return checks;
 }
 
-type Scored = {
-  row: CatalogEntryRow; forms: Forms; wine: string; fieldsAgree: boolean; fieldsAgreeing: number;
-  /** A vintage was given, this release has none recorded, and the size and package given agree: it may be that vintage. */
-  mayBeVintage: boolean;
-};
+type Scored = { row: CatalogEntryRow; forms: Forms; wine: string; fieldsAgree: boolean; fieldsAgreeing: number };
+
+/**
+ * The given vintage against the release's recorded one. A release with no
+ * vintage recorded may be the vintage given, so it agrees: an unknown vintage
+ * never counts against a row on any path. Its row still says vintage "unknown".
+ */
+const vintageAgrees = (recorded: Vintage, given: number | "NV") => recorded === "unknown" || recorded === given;
 
 function score(row: CatalogEntryRow, fields: Fields): Scored {
   const others = otherChecks(row, fields);
-  const recorded = vintageOf(row);
-  const checks = fields.vintage === undefined ? others : [...others, recorded === fields.vintage];
+  const checks = fields.vintage === undefined ? others : [...others, vintageAgrees(vintageOf(row), fields.vintage)];
   // The wine is its id, not its words: "Synthetic" + "Estate Reserve" and "Synthetic Estate" + "Reserve" are two wines.
   return { row, forms: formsOf(row), wine: row.wineId.toLowerCase(), fieldsAgree: checks.every(Boolean),
-    fieldsAgreeing: checks.filter(Boolean).length,
-    mayBeVintage: fields.vintage !== undefined && recorded === "unknown" && others.every(Boolean) };
+    fieldsAgreeing: checks.filter(Boolean).length };
 }
 
 /** The rows in any of the groups, once each, in catalog order. */
@@ -95,20 +96,6 @@ function pick(scored: readonly Scored[], ...groups: (readonly Scored[])[]): Cata
   return scored.filter((entry) => chosen.has(entry)).map((entry) => entry.row);
 }
 const listed = (rows: CatalogEntryRow[]): Found => (rows.length > 0 ? { match: "partial", rows } : { match: "none", rows: [] });
-
-/**
- * The found rows plus every release of a wine among them whose vintage is not
- * recorded and could be the vintage given (round-3 W2). They do not change the
- * match; each says vintage "unknown", so the model can say so.
- */
-function withUnrecorded(scored: readonly Scored[], found: Found): Found {
-  const rows = new Set(found.rows);
-  const wines = new Set(scored.filter((entry) => rows.has(entry.row)).map((entry) => entry.wine));
-  const extra = scored.filter((entry) => entry.mayBeVintage && wines.has(entry.wine) && !rows.has(entry.row));
-  if (extra.length === 0) return found;
-  const chosen = new Set([...rows, ...extra.map((entry) => entry.row)]);
-  return { match: found.match, rows: scored.filter((entry) => chosen.has(entry.row)).map((entry) => entry.row) };
-}
 
 /** The rows a meaningful query word points at that agree with the most words and fields. Fields alone never point. */
 function best(scored: readonly Scored[], meaningful: readonly string[]): Scored[] {
@@ -138,8 +125,10 @@ function best(scored: readonly Scored[], meaningful: readonly string[]): Scored[
  *   rows and the rows agreeing with the most words and fields.
  * - none: no row fits at all.
  *
- * With a vintage given, a release of a listed wine whose vintage is not
- * recorded is listed too (see `withUnrecorded`).
+ * A field agrees when the row's own column says the same. A recorded vintage
+ * that is unknown agrees with any vintage given (see `vintageAgrees`), so such
+ * a release is never dropped for its vintage, on the close, best-fit or
+ * fields-only path.
  *
  * Filler ("the", "a", "of", "wine") is a word like any other in the sets, so
  * it can only make a match weaker; it never points at a row by itself.
@@ -147,7 +136,7 @@ function best(scored: readonly Scored[], meaningful: readonly string[]): Scored[
 export function searchCatalog(rows: readonly CatalogEntryRow[], input: CatalogSearchInput): Found {
   const { query, ...fields } = input;
   const scored = rows.map((row) => score(row, fields));
-  return withUnrecorded(scored, candidates(rows, scored, searchWords(query ?? ""), fields));
+  return candidates(rows, scored, searchWords(query ?? ""), fields);
 }
 
 function candidates(rows: readonly CatalogEntryRow[], scored: readonly Scored[], words: string[], fields: Fields): Found {
@@ -176,10 +165,10 @@ export function catalogSearchTool(ports: ToolPorts): AgentTool<CatalogSearchInpu
       + "volumeMl (millilitres), a vintage year or NV in vintage and a package in packageKind, and only when the person "
       + "gave one. Leave everything out to list every approved wine. match says how the input matched: all (nothing "
       + "given), close (every word is part of a name, begins a name word or is a spelling slip away, and every field "
-      + "agrees, apart from the vintage of a row whose vintage is unknown), partial (another wine also fits, a field disagrees, some word did not match, or only fields were "
-      + "given) or none. Each row's vintage is its recorded vintage; when you give a vintage, a release of a listed "
-      + "wine with vintage unknown is listed too, because it may be that vintage: tell the person its vintage is not "
-      + "recorded. Before you propose a receive, name the producer, wine, vintage and size back to the person and let "
+      + "agrees), partial (another wine also fits, a field disagrees, some word did not match, or only fields were "
+      + "given) or none. Each row's vintage is its recorded vintage. An unknown vintage never counts against a row: "
+      + "it may be the vintage you give, so such a release stays a candidate and its row says vintage unknown; tell "
+      + "the person its vintage is not recorded. Rows with the vintage you give come first. Before you propose a receive, name the producer, wine, vintage and size back to the person and let "
       + "them confirm, whatever match says. Never pick silently between wines, and never propose a wine whose vintage, "
       + "size or package kind differs from what the person said without asking them first. Wines missing from this "
       + "list may have matched less well, been spelled another way or been cut off, so a missing wine never shows it "
@@ -196,7 +185,10 @@ export function catalogSearchTool(ports: ToolPorts): AgentTool<CatalogSearchInpu
       assertScoped(scope, approved);
       const asOf = ports.now().toISOString();
       const found = searchCatalog(approved, input);
-      const ordered = [...found.rows].sort((a, b) => wineLabel(a).localeCompare(wineLabel(b)) || a.approvalId.localeCompare(b.approvalId));
+      // A release with the vintage given comes before the rest, so unknown vintages never push it past the row cap.
+      const rank = (row: CatalogEntryRow) => (input.vintage !== undefined && vintageOf(row) === input.vintage ? 0 : 1);
+      const ordered = [...found.rows].sort((a, b) => rank(a) - rank(b) || wineLabel(a).localeCompare(wineLabel(b))
+        || a.approvalId.localeCompare(b.approvalId));
       // One ref is the catalog read itself, so "nothing matched" is still an answer from the records.
       const shown = ordered.slice(0, Math.min(rowCap(context), TOOL_EVIDENCE_CEILING - 1));
       const evidence: EvidenceRef[] = [
