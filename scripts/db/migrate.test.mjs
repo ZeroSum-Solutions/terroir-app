@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 import * as migrateModule from "./migrate.mjs";
 import { MAX_PENDING, main, openJournal, parseArgs, readDownFile, revertArgs } from "./migrate.mjs";
 import { applyArgs, clientEncodingIn, forwardMigrations, transactionControlIn } from "./migrations.mjs";
-import { DB_CONTAINER, HISTORY_QUERY, expectedHistory } from "./stack.mjs";
+import { CANDIDATE } from "../local/candidate-target.mjs";
+import { stackReaders } from "../local/live-stack.mjs";
+import { DATA_DIRECTORY, DB_CONTAINER, HISTORY_QUERY, expectedHistory } from "./stack.mjs";
 
 const NAMES = ["alpha", "bravo", "charlie", "delta", "echo"];
 
@@ -522,6 +524,58 @@ test("the pinned psql refuses an unpinned container id and reports a failure wit
   const { write } = migrateModule.pinnedClients({ containers: { [DB_CONTAINER]: { id: CONTAINER_ID } } }, spawn);
   assert.throws(() => write(["-1", "-f", "-"], "select 1;\n"), /psql failed \(exit 3\): ERROR: boom/);
 });
+
+/**
+ * A fake host `psql` first on PATH: it appends its connection settings, its client
+ * encoding and its arguments to `record`, one line per run, and prints the cluster id.
+ */
+function withFakeHostPsql(body) {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-migrate-psql-"));
+  const record = join(dir, "record.txt");
+  writeFileSync(join(dir, "psql"), [
+    "#!/bin/sh",
+    `printf 'PGCLIENTENCODING=%s PGHOST=%s PGPORT=%s PGUSER=%s PGDATABASE=%s PGCONNECT_TIMEOUT=%s args=%s\\n' "\${PGCLIENTENCODING-<unset>}" "$PGHOST" "$PGPORT" "$PGUSER" "$PGDATABASE" "$PGCONNECT_TIMEOUT" "$*" >> '${record}'`,
+    "echo 7000000000000000001",
+    "",
+  ].join("\n"));
+  chmodSync(join(dir, "psql"), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${dir}:${path}`;
+  try {
+    body(() => (existsSync(record) ? readFileSync(record, "utf8").trim().split("\n") : []));
+  } finally {
+    process.env.PATH = path;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("every psql run db:migrate's stack check starts, in the container and on the host, has PGCLIENTENCODING=UTF8", () => withFakeHostPsql((hostRuns) => {
+  const owned = { containers: { [DB_CONTAINER]: { id: CONTAINER_ID } } };
+  const docker = [];
+  // docker runs are recorded and answered here; the host psql run is real, against the fake on PATH.
+  const spawn = (command, args, options) => {
+    if (command !== "docker") return spawnSync(command, args, options);
+    docker.push(args);
+    const query = args.at(-1);
+    const stdout = query.includes("pg_control_system") ? `7000000000000000001|${DATA_DIRECTORY}\n` : query === "show client_encoding" ? "UTF8\n" : "";
+    return { status: 0, stdout, stderr: "" };
+  };
+  assert.equal(typeof migrateModule.connectPinned, "function", "migrate.mjs exports the stack connection it uses (connectPinned)");
+  const log = [];
+  const { systemIdentifier } = migrateModule.connectPinned(owned, (line) => log.push(line), spawn);
+  assert.equal(systemIdentifier, "7000000000000000001");
+  assert.equal(docker.length, 2, "the container cluster read and the client encoding check");
+  for (const args of docker) assert.deepEqual(args.slice(0, 6), ["exec", "-i", "-e", "PGCLIENTENCODING=UTF8", CONTAINER_ID, "psql"]);
+  const pinned = hostRuns();
+  assert.equal(pinned.length, 1, "one identity read over the database URL with the host psql");
+  assert.match(pinned[0], /^PGCLIENTENCODING=UTF8 /);
+  // The same read as verify:phase's (live-stack.mjs), apart from the pin.
+  stackReaders(owned, () => "").url(CANDIDATE.db);
+  const runs = hostRuns();
+  assert.equal(runs.length, 2);
+  assert.equal(runs[1].replace(/^PGCLIENTENCODING=\S+ /, ""), pinned[0].replace(/^PGCLIENTENCODING=UTF8 /, ""));
+  assert.match(runs[1], /args=-X -At -c select system_identifier from pg_control_system\(\)$/);
+}));
 
 test("the stack check refuses a session whose client encoding is not UTF8", () => {
   const log = [];
