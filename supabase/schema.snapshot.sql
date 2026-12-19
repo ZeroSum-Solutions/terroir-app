@@ -19789,7 +19789,7 @@ create function agent_internal.count_state(bottles jsonb,lots jsonb) returns jso
 language sql immutable set search_path='' as $$
  select jsonb_build_object(
   'bottles',(select coalesce(jsonb_agg(x order by x->>'bottleId' collate "C"),'[]'::jsonb) from jsonb_array_elements(coalesce(bottles,'[]'::jsonb)) x),
-  'lots',(select coalesce(jsonb_agg(jsonb_build_object('lotId',x->'lotId','custodyLocationId',x->'custodyLocationId','packageCount',x->'packageCount','postingVersion',x->'postingVersion'))
+  'lots',(select coalesce(jsonb_agg(jsonb_build_object('lotId',x->'lotId','custodyLocationId',x->'custodyLocationId','packageCount',x->'packageCount','postingVersion',x->'postingVersion')
    order by x->>'lotId' collate "C",x->>'custodyLocationId' collate "C"),'[]'::jsonb) from jsonb_array_elements(coalesce(lots,'[]'::jsonb)) x)) $$;
 -- Every immutable history row that touches a counted item: physical events on its bottles or lot places, and sealed postings.
 -- History is append-only, so any later touch (a zero-variance recount included) raises this number.
