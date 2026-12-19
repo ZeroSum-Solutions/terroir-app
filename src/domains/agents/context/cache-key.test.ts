@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { privateCacheKey } from "./cache-key";
-import type { AgentContext } from "./contract";
+import { agentContextSchema, type AgentContext } from "./contract";
 
 function context(overrides: { userId?: string; memberId?: string; capabilities?: string[]; grantRevision?: string;
   venueId?: string; policyRevision?: string } = {}): AgentContext {
@@ -55,5 +55,21 @@ describe("privateCacheKey", () => {
 
   it("refuses an empty name", () => {
     expect(() => privateCacheKey(context(), "")).toThrow();
+  });
+
+  it("gives a context differing only in UUID case one key, and keeps other ids case-sensitive", () => {
+    const user = "0000000A-0000-4000-8000-00000000AAAA";
+    const business = "0000000B-0000-4000-8000-0000000000B1";
+    const upper = { ...context({ userId: user, memberId: "Member-1" }),
+      place: { businessId: business, venueId: "Venue-Front", timezone: "UTC" } };
+    const lower = { ...context({ userId: user.toLowerCase(), memberId: "Member-1" }),
+      place: { businessId: business.toLowerCase(), venueId: "Venue-Front", timezone: "UTC" } };
+    // Both contexts as typed by hand, and both after the schema parses them.
+    expect(privateCacheKey(upper, "stock")).toBe(privateCacheKey(lower, "stock"));
+    const parsed = agentContextSchema.parse(upper);
+    expect(privateCacheKey(parsed, "stock")).toBe(privateCacheKey(lower, "stock"));
+    // A non-UUID id keeps its case: "Venue-Front" and "venue-front" are different ids.
+    const otherCase = { ...lower, place: { ...lower.place, venueId: "venue-front" } };
+    expect(privateCacheKey(otherCase, "stock")).not.toBe(privateCacheKey(lower, "stock"));
   });
 });

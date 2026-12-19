@@ -1,4 +1,4 @@
-import type { AgentContext } from "./contract";
+import { canonicalId, type AgentContext } from "./contract";
 
 const PREFIX = "agent-private:v1:";
 
@@ -14,12 +14,14 @@ const PREFIX = "agent-private:v1:";
  */
 export function privateCacheKey(context: AgentContext, name: string): string {
   if (name.length === 0) throw new Error("privateCacheKey needs a name");
+  // Ids are canonicalized again here: a context typed by hand, or parsed by an
+  // older build, must not get a second key for the same UUID in another case.
   return PREFIX + JSON.stringify([
-    context.place.businessId,
-    context.place.venueId,
+    canonicalId(context.place.businessId),
+    canonicalId(context.place.venueId),
     context.policyRevision,
-    context.actor.memberId,
-    context.actor.userId,
+    canonicalId(context.actor.memberId),
+    canonicalId(context.actor.userId),
     context.actor.grantRevision,
     name,
   ]);

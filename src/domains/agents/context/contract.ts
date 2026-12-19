@@ -15,8 +15,10 @@ import { z } from "zod";
  *
  * Canonical ids: every UUID in a context (`actor.userId`, `actor.memberId`,
  * `place.businessId`, `place.venueId`, `screen.entity.id`, `conversation.id`)
- * is LOWERCASE. `buildAgentContext` lowercases them, so code that derives an
- * id, a digest or a cache key from a context can compare them byte for byte.
+ * is LOWERCASE. The schema itself canonicalizes: parsing lowercases any value
+ * shaped like a UUID and keeps every other identifier exactly as given (case
+ * matters for those). Code that derives an id, a digest or a cache key from a
+ * parsed context can compare ids byte for byte.
  */
 
 export const AGENT_CONTEXT_VERSION = 1;
@@ -56,23 +58,33 @@ export const PERSONAL_ONLY_CAPABILITIES: readonly AgentCapability[] = ["can_mana
 const text = z.string().min(1).max(256);
 const count = z.number().int().nonnegative();
 
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The canonical form of an id: a UUID lowercased, any other id unchanged. */
+export function canonicalId(value: string): string {
+  return UUID_SHAPE.test(value) ? value.toLowerCase() : value;
+}
+
+/** An identifier field: parsed as text, then canonicalized (see `canonicalId`). */
+const id = text.transform(canonicalId);
+
 export const agentEntitySchema = z.strictObject({
   kind: z.enum(AGENT_ENTITY_KINDS),
-  id: text,
+  id,
 });
 export type AgentEntity = z.infer<typeof agentEntitySchema>;
 
 export const agentActorSchema = z.strictObject({
-  userId: text,
-  memberId: text,
+  userId: id,
+  memberId: id,
   role: text,
   capabilities: z.array(text).max(64),
   grantRevision: text,
 });
 
 export const agentPlaceSchema = z.strictObject({
-  businessId: text,
-  venueId: text,
+  businessId: id,
+  venueId: id,
   timezone: text,
 });
 
@@ -82,7 +94,7 @@ export const agentScreenSchema = z.strictObject({
 });
 
 export const agentConversationSchema = z.strictObject({
-  id: text,
+  id,
   turn: count,
 });
 

@@ -1,6 +1,7 @@
 import {
   AGENT_CONTEXT_VERSION,
   agentContextSchema,
+  canonicalId,
   type AgentActor,
   type AgentContext,
   type AgentConversation,
@@ -37,10 +38,6 @@ export type BuildAgentContextInput = {
   isEntityVisible: (entity: AgentEntity) => boolean;
 };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** The contract's canonical id form: a UUID is lowercased, anything else is kept. */
-const canonicalId = (value: string) => (UUID.test(value) ? value.toLowerCase() : value);
 
 function visible(check: (entity: AgentEntity) => boolean, entity: AgentEntity): boolean {
   try {
