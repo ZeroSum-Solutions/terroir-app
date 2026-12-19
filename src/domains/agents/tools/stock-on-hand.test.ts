@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+
+import { createReadToolRegistry, ToolRefusal, type EvidenceRef } from "./index";
+import type { StockOnHandOutput } from "./stock-on-hand";
+import { bottle, context, fakePorts, identity, lot, OBSERVED, OTHER_VENUE, type FakeData } from "./fixtures.test-helper";
+
+const run = async (stock: FakeData["stock"], input: object = {}, maxRows = 50) => {
+  const result = await createReadToolRegistry(fakePorts({ stock }).ports).run(context({ maxRows }), "stock_on_hand", input);
+  return { ...result, data: result.data as StockOnHandOutput };
+};
+
+/** Every group's numbers trace to evidence the result carries, and nothing else. */
+function expectCited(data: StockOnHandOutput, evidence: EvidenceRef[]) {
+  const ids = new Set(evidence.map((ref) => `${ref.kind}:${ref.id}`));
+  for (const group of data.groups) {
+    expect(group.evidenceIds.length).toBeGreaterThan(0);
+    for (const ref of group.evidenceIds) expect(ids.has(ref)).toBe(true);
+  }
+  expect(evidence.length).toBe(data.groups.reduce((sum, group) => sum + group.evidenceIds.length, 0));
+}
+
+describe("stock_on_hand", () => {
+  it("counts sealed packages plus open bottles, never sealed bottles twice, never closed ones", async () => {
+    const wine = identity(1);
+    const { data, evidence, truncated } = await run({
+      lots: [lot(1, 1, 6, wine), lot(2, 1, 2, wine)],
+      bottles: [
+        bottle(1, 1, 1, "sealed", 750, wine), bottle(2, 1, 1, "sealed", 750, wine),
+        bottle(3, 1, 1, "open", 400, wine), bottle(4, 2, 1, "open", 100, wine), bottle(5, 1, 1, "closed", 0, wine),
+      ],
+    });
+    expect(truncated).toBe(false);
+    expect(data.groups).toHaveLength(1);
+    expect(data.groups[0]).toMatchObject({ packageId: wine.packageId, place: "Rack 1", sealedPackages: 8, openBottles: 2, openRemainingMl: 500 });
+    expect(data.totals).toEqual({ sealedPackages: 8, openBottles: 2, openRemainingMl: 500, groups: 1 });
+    expect(data.asOf).toBe(OBSERVED);
+    expectCited(data, evidence);
+    expect(evidence.map((ref) => ref.kind).sort()).toEqual(["bottle", "bottle", "stock_lot", "stock_lot"]);
+  });
+
+  it("separates places and packages, and filters by package or wine", async () => {
+    const red = identity(1), magnum = identity(1, { packageId: identity(9).packageId, volumeMl: 1500 }), white = identity(2);
+    const stock = { lots: [lot(1, 1, 3, red), lot(2, 2, 4, red), lot(3, 1, 1, magnum), lot(4, 1, 5, white)] };
+    expect((await run(stock)).data.groups).toHaveLength(4);
+    const byPackage = await run(stock, { packageId: red.packageId });
+    expect(byPackage.data.groups.map((group) => group.sealedPackages)).toEqual([3, 4]);
+    const byWine = await run(stock, { wineId: red.wineId });
+    expect(byWine.data.totals?.sealedPackages).toBe(8);
+    expectCited(byWine.data, byWine.evidence);
+  });
+
+  it("skips zero balances: they support no number", async () => {
+    const { data, evidence } = await run({ lots: [lot(1, 1, 0), lot(2, 1, 2)] });
+    expect(data.groups[0].sealedPackages).toBe(2);
+    expect(evidence).toHaveLength(1);
+  });
+
+  it("caps whole groups at maxRows, marks truncated and omits the partial total", async () => {
+    const lots = Array.from({ length: 5 }, (_, n) => lot(n + 1, n + 1, 2, identity(n + 1)));
+    const { data, evidence, truncated } = await run({ lots }, {}, 3);
+    expect(truncated).toBe(true);
+    expect(data.groups).toHaveLength(3);
+    expect(data.totals).toBeUndefined();
+    expectCited(data, evidence);
+  });
+
+  it("refuses a read that mixes two moments instead of clamping", async () => {
+    await expect(run({ lots: [lot(1, 1, 1)], bottles: [bottle(1, 9, 1, "open", 300)] }))
+      .rejects.toMatchObject({ code: "stock_changed" });
+    await expect(run({ lots: [lot(1, 1, 1)], bottles: [bottle(1, 1, 1, "sealed", 750), bottle(2, 1, 1, "sealed", 750)] }))
+      .rejects.toMatchObject({ code: "stock_changed" });
+  });
+
+  it("refuses a foreign row a port hands back", async () => {
+    const foreign = lot(1, 1, 3, identity(1), { venueId: OTHER_VENUE });
+    const error = await run({ lots: [foreign] }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ToolRefusal);
+    expect(error).toMatchObject({ code: "scope_mismatch" });
+  });
+
+  it("never names cost", async () => {
+    const { data } = await run({ lots: [lot(1, 1, 3)] });
+    expect(JSON.stringify(data)).not.toMatch(/cost|price|amount|currency/i);
+  });
+});

@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+
+import { createReadToolRegistry } from "./index";
+import type { BottleHistoryOutput } from "./bottle-history";
+import type { BottleEventRow } from "./ports";
+import { bottleRecord, context, fakePorts, id, OTHER_BUSINESS } from "./fixtures.test-helper";
+
+const event = (n: number, kind: BottleEventRow["kind"], beforeMl: number, afterMl: number, reverses: number | null = null): BottleEventRow => ({
+  eventId: id(1000 + n), kind, occurredAt: `2026-06-${String(n).padStart(2, "0")}T18:00:00.000Z`,
+  recordedAt: `2026-06-${String(n).padStart(2, "0")}T18:00:01.000Z`, locationId: id(401), beforeMl, afterMl,
+  statusAfter: afterMl === 0 ? "closed" : "open", reversesEventId: reverses === null ? null : id(1000 + reverses),
+});
+
+const history = [
+  event(1, "open", 750, 750), event(2, "pour", 750, 600), event(3, "pour", 600, 450),
+  event(4, "waste", 450, 400), event(5, "undo", 400, 450, 4),
+];
+
+async function run(input: object, records = [bottleRecord({ events: history })], maxRows = 50) {
+  const { ports, calls } = fakePorts({ bottles: records });
+  const result = await createReadToolRegistry(ports).run(context({ maxRows }), "bottle_history", input);
+  return { ...result, data: result.data as BottleHistoryOutput, calls };
+}
+
+describe("bottle_history", () => {
+  it("says where the bottle is, what is left and what happened, with evidence for each", async () => {
+    const { data, evidence, truncated } = await run({ bottleId: id(501) });
+    expect(truncated).toBe(false);
+    if (!data.found) throw new Error("expected found");
+    expect(data.bottle).toMatchObject({ place: "Rack 1", remainingMl: 450, capacityMl: 750, status: "open" });
+    expect(data.events.map((row) => row.changeMl)).toEqual([0, -150, -150, -50, 50]);
+    // The undone waste is not counted.
+    expect(data.totals).toEqual({ events: 5, pouredMl: 300, wastedMl: 0 });
+    expect(evidence[0]).toMatchObject({ kind: "bottle", id: id(501) });
+    expect(evidence.slice(1).map((ref) => ref.id)).toEqual(data.events.map((row) => row.eventId));
+  });
+
+  it("keeps the latest events when it cuts, and drops the partial totals", async () => {
+    const { data, truncated, evidence } = await run({ bottleId: id(501) }, undefined, 2);
+    expect(truncated).toBe(true);
+    if (!data.found) throw new Error("expected found");
+    expect(data.events.map((row) => row.eventId)).toEqual([id(1004), id(1005)]);
+    expect(data.totals).toBeUndefined();
+    expect(evidence).toHaveLength(3);
+  });
+
+  it("reports a missing bottle as not found, with no numbers", async () => {
+    const { data, evidence } = await run({ bottleId: id(599) });
+    expect(data).toEqual({ found: false, bottleId: id(599) });
+    expect(evidence).toEqual([]);
+  });
+
+  it("shows a retired bottle with no place", async () => {
+    const { data } = await run({ bottleId: id(501) }, [bottleRecord({ retired: true, status: "closed", remainingMl: 0, place: null, identity: null })]);
+    if (!data.found) throw new Error("expected found");
+    expect(data.bottle).toMatchObject({ retired: true, place: null, wine: null });
+  });
+
+  it("refuses a bottle from another business", async () => {
+    await expect(run({ bottleId: id(501) }, [bottleRecord({ businessId: OTHER_BUSINESS })])).rejects.toMatchObject({ code: "scope_mismatch" });
+  });
+
+  it("rejects an id that is not a record id", async () => {
+    await expect(run({ bottleId: "bottle 1" })).rejects.toMatchObject({ code: "invalid_input" });
+  });
+});
