@@ -297,7 +297,7 @@ test("the repository's live suites: the shared-fixture ones run, the legacy ones
   }
 });
 
-test("a scanned module may not import the stack or lock helpers, which run SQL as postgres outside the fixture", () => {
+test("a scanned module may not import the stack or lock helpers, which reach the stack outside the shared fixture", () => {
   // The PR #39 review's probes, read beside the real repository: the fixture, stack.mjs and lock.mjs are the files on disk.
   const probes = {
     "src/test/fixtures/zz-probe-psql-live.test.ts": `import { beforeAll, expect, test } from "vitest";

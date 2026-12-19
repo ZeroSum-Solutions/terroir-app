@@ -197,12 +197,13 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     (quoted, or a backtick literal with no substitution) written directly inside the
     brackets of a member access (`x["constructor"]`, `x?.["constructor"]`). The six
     network names (`fetch`, `undici`, `XMLHttpRequest`, `WebSocket`, `EventSource`,
-    `sendBeacon`) are also refused as a whole word in any decoded string, wherever it is
-    written: a quoted or backtick literal, each text part of a template, the specifier
-    of an import that is not type-only, and so a literal key in any position. For the
-    other listed names a literal key anywhere but directly inside member-access brackets
-    is not checked (see the limits below). Supabase and service-role names are refused in
-    decoded strings and names.
+    `sendBeacon`) are also refused as a whole word in any decoded string literal,
+    wherever it is written: a quoted or backtick literal, each text part of a template,
+    a quoted JSX attribute, the specifier of an import that is not type-only, and so a
+    literal key in any position (a regular expression and JSX text are not string
+    literals, see the limits below). For the other listed names a literal key anywhere
+    but directly inside member-access brackets is not checked (see the limits below).
+    Supabase and service-role names are refused in decoded strings and names.
   - Local means a relative or `@/` specifier, resolved the way Vite could resolve it.
     Anything Vite could read differently is refused: a query or hash, no match or more
     than one (`twin.ts` beside `twin.mjs`, a file beside a directory index), a directory
@@ -211,7 +212,8 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   - No scanned module may import `scripts/db/stack.mjs` or `scripts/db/lock.mjs`
     directly; the check is on the resolved path, whatever the specifier. A type-only
     import (`import type { ... } from` either helper) is admitted, because it is erased
-    at run time and loads nothing.
+    at run time and loads nothing; an inline type specifier
+    (`import { type psql } from` the helper) is still refused.
 
   Exempt by exact path, though their own local imports are still followed: the fixture's
   transport (`pilot-fresh.ts`, `pilot-fresh-guarded.ts`, `pilot-fresh-env.ts`), the
@@ -252,6 +254,10 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     (`const { "constructor": x } = f`), a parenthesised literal key
     (`x[("constructor")]`) or a literal with a type assertion
     (`x["constructor" as const]`).
+  - A network name in a regular expression literal (`x[/EventSource/.source]`) or in
+    JSX text (`<>sendBeacon</>`): neither is a string literal, so the parse does not
+    read it. The raw-text scan still refuses `fetch`, `undici`, `XMLHttpRequest` and
+    `WebSocket` there, but not `EventSource` or `sendBeacon`.
   - Computed member access on an ordinary object (`(() => 0)["constr" + "uctor"]`): a
     key built at run time is not seen, whatever name it builds (`x["fet" + "ch"]` too).
     The worker flag stops the code built from strings that it would lead to, but not
