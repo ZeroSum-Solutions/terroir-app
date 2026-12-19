@@ -1,16 +1,25 @@
 // The per-module scan behind live-suite admission (./live-suite-admission.mjs).
 //
-// A module is parsed with the TypeScript compiler, so names and strings are read
-// after their escapes are decoded and every import form is seen whatever its
-// spacing or comments. The rules are allowlists where they can be:
+// A module is parsed with the TypeScript compiler, so names, string literals and
+// template text are read after their JavaScript escapes are decoded (an HTML
+// character reference in JSX is not decoded), and import and re-export
+// declarations, import() and import-equals are read from the parse tree, not the
+// text. The checks cover the spellings they name; docs/runbooks/local-stack.md
+// ("Scope of admission") says what is not covered. The rules are allowlists
+// where they can be:
 //   - a package import must be on PACKAGES (node:child_process only for the
 //     fixture's psql transport), and only the listed names come from vitest;
 //   - a name that no declaration in the module binds (a global) must be on
 //     GLOBALS; `globalThis` and its aliases only as `<global>.<listed name>`;
 //     `process` only as `process.env.<NAME>` or `process.env["NAME"]`;
 //   - `import.meta` only as `import.meta.url`; an import() only of a plain string;
-//   - no name, property or literal key from FORBIDDEN_NAMES, and no Supabase client
-//     package or service-role name in any name or string, escaped or not.
+//   - no identifier or property name from FORBIDDEN_NAMES, and none as a plain
+//     string literal directly inside member-access brackets (x["constructor"]);
+//   - none of the six network words (NETWORK_WORDS) as a whole word in a string
+//     literal, a template text part, a quoted JSX attribute or a non-type import
+//     specifier, so a literal key written in those forms is refused too;
+//   - no Supabase client package or service-role name in a name or in those
+//     string forms.
 // A module that does not parse cleanly is refused.
 
 import ts from "typescript";
@@ -39,14 +48,14 @@ export const GLOBALS = Object.freeze([
 
 const GLOBAL_OBJECTS = new Set(["globalThis", "global", "window", "self"]);
 
-/** Names refused as a name, a property or a literal key, after escapes are decoded. */
+/** Names refused as an identifier, a property name or a plain literal inside member-access brackets, escapes decoded. */
 export const FORBIDDEN_NAMES = Object.freeze([
   "fetch", "undici", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "eval", "Function", "constructor",
   "__proto__", "getBuiltinModule", "binding", "_linkedBinding", "dlopen", "mainModule", "require", "createRequire",
   "importActual", "importMock", "requireActual", "requireMock",
 ]);
 
-/** Refused in any decoded name or string. */
+/** Refused in a name or a parsed string form (string literal, template text, JSX attribute, import specifier). */
 const FORBIDDEN_TEXT = [["a Supabase client package", /supabase-js|@supabase\//i], ["the service-role key", /service_?role/i]];
 const NETWORK_WORDS = /\b(fetch|undici|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/;
 

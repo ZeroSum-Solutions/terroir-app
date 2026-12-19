@@ -140,13 +140,21 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
 
 - e2e files (`e2e/**`). The app server and the browser they start send requests that do
   not pass through the fixture's per-request checks.
-- Live suites that live-suite admission refuses. What admission is: a drift guard. It
-  reads source and refuses a suite written in the ordinary way that would reach the
-  stack without the shared fixture: its own client, its own `fetch`, a package off the
-  list, a stray global, an import of the stack or lock helpers. What it is not: a defence
-  against source written to evade it. A plainly written route that review finds is
-  refused (the stack-helper import below was one); an evasive form leaves the scan as it
-  is and is listed under "Limits of admission" below.
+- Live suites that live-suite admission refuses.
+
+  Scope of admission. Admission is a drift guard over plainly written suites, not a
+  sandbox against a suite written to get past it. It reads source and refuses a suite
+  written in the ordinary way that would reach the stack without the shared fixture: its
+  own client, its own `fetch`, a package off the list, a stray global, an import of the
+  stack or lock helpers. The refusal lists below say what the scan refuses for the
+  spellings they name. Any other spelling (an escape or character reference the parse
+  does not decode, a key built at run time, an encoded or computed form) is not covered,
+  whether or not it is listed under "Limits of admission"; for such source only the
+  run-time checks below apply (the marker and record checks, the target check, the
+  code-generation flag). "Limits of admission" lists known examples, not every one. A
+  plainly written route that review finds is refused (the stack-helper import below was
+  one); an evasive spelling leaves the scan as it is.
+
   What holds at run time, whatever admission let through: the verified one-run marker
   and the cluster identity check (`issueVerification` and `assertStillVerified` in
   [live-verification.mjs](../../scripts/local/live-verification.mjs), and the
@@ -175,12 +183,17 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   helper) directly, and it and every local module it imports, followed transitively,
   pass two scans ([live-suite-admission.mjs](../../scripts/local/live-suite-admission.mjs),
   [live-suite-scan.mjs](../../scripts/local/live-suite-scan.mjs)):
-  - A raw-text scan, comments included, for a Supabase client package, the service-role
-    key (any case, `serviceRoleKey` included), `fetch`, `undici`, a Node network module,
+  - A raw-text scan of the source as written, comments included, with nothing decoded,
+    for the plain spelling of a Supabase client package, the service-role key (any case,
+    `serviceRoleKey` included), `fetch`, `undici`, a Node network module,
     `XMLHttpRequest` and `WebSocket`. Type-only Supabase imports are allowed.
-  - A parse of the module with escapes decoded. Every import, re-export, `import()` and
-    `import x = require()` is found whatever its spacing or comments; a computed
-    specifier is refused, and the name `require` is refused anywhere. Packages come from a
+  - A parse of the module, which decodes JavaScript escapes (`\u0066`) in names and in
+    string literals and template text, but not an HTML character reference in JSX. An
+    import or re-export declaration, an `import()` call and an `import x = require()` are
+    read from the parse tree, so spacing, line breaks and comments between their tokens
+    do not hide them; an `import()` of anything but one plain string literal is refused,
+    and `require` is refused as an identifier, a property name (`x.require`) or a plain
+    literal inside member-access brackets (`x["require"]`). Packages come from a
     short list (`vitest`, `zod` and a few `node:` modules; `node:child_process` only in the
     SQL runner). From `vitest` only the test functions may be imported by name, not `vi`,
     so a suite cannot import `vi.importActual`, mocks or stubs. An identifier that no
@@ -197,20 +210,26 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     (quoted, or a backtick literal with no substitution) written directly inside the
     brackets of a member access (`x["constructor"]`, `x?.["constructor"]`). The six
     network names (`fetch`, `undici`, `XMLHttpRequest`, `WebSocket`, `EventSource`,
-    `sendBeacon`) are also refused as a whole word in any decoded string literal,
-    wherever it is written: a quoted or backtick literal, each text part of a template,
-    a quoted JSX attribute, the specifier of an import that is not type-only, and so a
-    literal key in any position (a regular expression and JSX text are not string
-    literals, see the limits below). For the other listed names a literal key anywhere
-    but directly inside member-access brackets is not checked (see the limits below).
-    Supabase and service-role names are refused in decoded strings and names.
+    `sendBeacon`) are also refused as a whole word in these forms: a quoted or backtick
+    string literal, each text part of a template and the specifier of an import that is
+    not type-only, with JavaScript escapes decoded; a quoted JSX attribute written
+    plainly, without character references (JSX decodes no JavaScript escape there); and
+    so a literal key written in one of those forms
+    (`{ "fetch": x }`, `{ ["fetch"]: x }`, `x["fetch"]`). A regular expression, JSX text
+    and a character reference in JSX are not read as strings (see the limits below). For
+    the other listed names a literal key anywhere but directly inside member-access
+    brackets is not checked (see the limits below). Supabase and service-role names are
+    refused in names and in the same string forms.
   - Local means a relative or `@/` specifier, resolved the way Vite could resolve it.
     Anything Vite could read differently is refused: a query or hash, no match or more
     than one (`twin.ts` beside `twin.mjs`, a file beside a directory index), a directory
     with a `package.json`, a file reached through a symbolic link, or a file the scan
     cannot read as code.
   - No scanned module may import `scripts/db/stack.mjs` or `scripts/db/lock.mjs`
-    directly; the check is on the resolved path, whatever the specifier. A type-only
+    directly. The check is on the path a relative or `@/` specifier resolves to, so an
+    import, a re-export or an `import()` of `../../scripts/db/stack` (no extension),
+    `@/../scripts/db/stack.mjs`, a path with `./` segments or one with a JavaScript
+    escape in the string is refused alike. A type-only
     import (`import type { ... } from` either helper) is admitted, because it is erased
     at run time and loads nothing; an inline type specifier
     (`import { type psql } from` the helper) is still refused.
@@ -236,7 +255,8 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   `--disallow-code-generation-from-strings`, so `eval` and `new Function` throw.
 
   Limits of admission. Each form below passes the scan at this head; source written this
-  way is outside what admission covers, and only the run-time checks above apply to it:
+  way is outside what admission covers, and only the run-time checks above apply to it.
+  These are known examples, not every one (see "Scope of admission" above):
   - Top-level `this`, which the scan does not treat as a name.
   - A type-only import or export, or a bodiless function overload, that declares a
     global's name (`import type { globalThis } from "./x"`, `function globalThis(): void;`):
@@ -256,8 +276,14 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     (`x["constructor" as const]`).
   - A network name in a regular expression literal (`x[/EventSource/.source]`) or in
     JSX text (`<>sendBeacon</>`): neither is a string literal, so the parse does not
-    read it. The raw-text scan still refuses `fetch`, `undici`, `XMLHttpRequest` and
-    `WebSocket` there, but not `EventSource` or `sendBeacon`.
+    read it. The raw-text scan refuses `fetch`, `undici`, `XMLHttpRequest` and
+    `WebSocket` written plainly there, but not `EventSource` or `sendBeacon`, and not an
+    escaped spelling (`/\x66etch/`).
+  - An HTML character reference in a quoted JSX attribute or in JSX text
+    (`<B t="&#102;etch" />`, `<>&#102;etch</>`): the JSX transform decodes it at run time
+    and hands the suite `fetch`, but the scan reads it undecoded and the raw-text scan
+    does not match it, so it is admitted, for any of the six network names and for
+    Supabase and service-role names.
   - Computed member access on an ordinary object (`(() => 0)["constr" + "uctor"]`): a
     key built at run time is not seen, whatever name it builds (`x["fet" + "ch"]` too).
     The worker flag stops the code built from strings that it would lead to, but not

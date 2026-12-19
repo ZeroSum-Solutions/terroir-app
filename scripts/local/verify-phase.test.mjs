@@ -334,6 +334,7 @@ test("no fixture", () => { psql(["-c", "update public.restaurants set name = 're
     /REFUSING: .*zz-probe-psql-live\.test\.ts imports scripts\/db\/stack\.mjs directly/);
   assert.match(refusal("src/p/zz-probe-raw-live.test.ts"), /REFUSING: .*zz-probe-raw-live\.test\.ts imports scripts\/db\/stack\.mjs directly/);
   assert.match(refusal("src/test/fixtures/zz-probe-lock-live.test.ts"), /REFUSING: .*zz-probe-lock\.ts imports scripts\/db\/lock\.mjs directly/);
+  assert.match(refusal("src/test/fixtures/zz-probe-lock-live.test.ts"), /lock\.mjs directly, which reaches the stack outside the shared fixture/);
   // Every live suite admitted today is still admitted: none reaches either helper except through the exempt verification record.
   for (const suite of ["src/adapters/agents/context/agent-context-live.test.ts", "src/adapters/agents/context/agent-context-entities-live.test.ts",
     "src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/pilot/agent/agent-viewer-live.test.ts",
