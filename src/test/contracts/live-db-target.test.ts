@@ -14,7 +14,6 @@ describe("live-DB target guard", () => {
   test("accepts only the candidate API endpoints", () => {
     for (const url of [
       "http://127.0.0.1:58321",
-      "http://localhost:58321",
     ]) {
       expect(isLoopbackDbUrl(url), url).toBe(true);
       expect(() => assertLiveDbTargetIsLocal(url), url).not.toThrow();
@@ -22,7 +21,7 @@ describe("live-DB target guard", () => {
   });
 
   test("refuses old local ports and URL credentials, paths or query overrides", () => {
-    for (const url of ["http://127.0.0.1:57321", "http://localhost:54321", "http://[::1]:58321", "https://localhost:58321", "http://localhost:58321/rest/v1", "http://localhost:58321?host=remote", "http://user:secret@localhost:58321"]) {
+    for (const url of ["http://127.0.0.1:57321", "http://localhost:54321", "http://localhost:58321", "http://[::1]:58321", "https://localhost:58321", "http://localhost:58321/rest/v1", "http://localhost:58321?host=remote", "http://user:secret@localhost:58321"]) {
       expect(isLoopbackDbUrl(url)).toBe(false);
       expect(() => assertLiveDbTargetIsLocal(url)).toThrow(/non-candidate/i);
     }

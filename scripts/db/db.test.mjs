@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { acquireStackLock, lockDirFor } from "./lock.mjs";
 import { applyAll, applyArgs, forwardMigrations, historyInsert } from "./migrations.mjs";
 import { parseArgs, preState } from "./bootstrap.mjs";
-import { compareHistory, expectedHistory, isEmptyState, isMissingObject, parseState, redact } from "./stack.mjs";
+import { NETWORK, OWNED_ENDPOINTS, assertOwnedStack, compareHistory, expectedHistory, isEmptyState, isMissingObject, parseState, redact } from "./stack.mjs";
 import { auditSqlSuiteInventory, parseArgs as parseSuiteArgs } from "./sql-suites.mjs";
 import { generatorArgs, parseArgs as parseTypesArgs, writeAtomically, finishTypes, PGMETA_IMAGE_ID } from "./types.mjs";
 
@@ -408,4 +408,49 @@ test("sql-suites classifies every file under supabase/tests and rejects unknown 
   assert.deepEqual(audit.missing, []);
   assert.deepEqual(audit.unclassified, []);
   assert.ok(audit.totalFiles >= 50);
+});
+
+/** A container as docker inspect shows it, owning `endpoint` with the given bindings. */
+function ownedContainer(endpoint, bindings, extra = {}) {
+  return {
+    Id: `id-${endpoint.name}`,
+    Config: { Labels: { "com.supabase.cli.project": "terroir-rebuild-local" } },
+    State: { Running: true, Paused: false, StartedAt: "2026-12-19T00:00:00Z" },
+    NetworkSettings: { Networks: { [NETWORK]: { NetworkID: "net-1" } }, Ports: { [endpoint.port]: bindings, ...extra } },
+  };
+}
+
+function inspectWith(bindingsFor) {
+  return (name) => {
+    const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name);
+    return ownedContainer(endpoint, bindingsFor(endpoint));
+  };
+}
+
+test("owned stack: exactly one 127.0.0.1 binding per endpoint is accepted and returns each container identity", () => {
+  const identity = assertOwnedStack("net-1", inspectWith(({ hostPort }) => [{ HostIp: "127.0.0.1", HostPort: hostPort }]));
+  assert.deepEqual(Object.keys(identity).sort(), OWNED_ENDPOINTS.map(({ name }) => name).sort());
+  for (const { name } of OWNED_ENDPOINTS) assert.deepEqual(identity[name], { id: `id-${name}`, startedAt: "2026-12-19T00:00:00Z" });
+});
+
+test("owned stack: an IPv6-only binding is refused", () => {
+  assert.throws(() => assertOwnedStack("net-1", inspectWith(({ hostPort }) => [{ HostIp: "::1", HostPort: hostPort }])),
+    /REFUSING: .* with the one binding 127\.0\.0\.1:5832[12]/);
+});
+
+test("owned stack: dual-stack, wildcard, wrong-port and extra bindings are refused", () => {
+  const cases = [
+    ({ hostPort }) => [{ HostIp: "127.0.0.1", HostPort: hostPort }, { HostIp: "::1", HostPort: hostPort }],
+    ({ hostPort }) => [{ HostIp: "0.0.0.0", HostPort: hostPort }],
+    ({ hostPort }) => [{ HostIp: "", HostPort: hostPort }],
+    () => [{ HostIp: "127.0.0.1", HostPort: "54321" }],
+    () => [],
+  ];
+  for (const bindings of cases) assert.throws(() => assertOwnedStack("net-1", inspectWith(bindings)), /REFUSING/);
+  const extra = (name) => {
+    const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name);
+    return ownedContainer(endpoint, [{ HostIp: "127.0.0.1", HostPort: endpoint.hostPort }], { "9999/tcp": [{ HostIp: "127.0.0.1", HostPort: "9999" }] });
+  };
+  assert.throws(() => assertOwnedStack("net-1", extra), /REFUSING/);
+  assert.throws(() => assertOwnedStack("net-2", inspectWith(({ hostPort }) => [{ HostIp: "127.0.0.1", HostPort: hostPort }])), /REFUSING/);
 });

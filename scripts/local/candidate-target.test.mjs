@@ -8,11 +8,11 @@ import { CANDIDATE, REPO_ROOT, assertCandidateApiUrl, assertCandidateDbUrl, asse
 
 test("candidate config matches the reserved project and every port", () => assertCandidateConfig());
 test("accepts candidate API and SQL destinations", () => {
-  for (const url of [CANDIDATE.api, "http://localhost:58321"]) assertCandidateApiUrl(url);
-  for (const url of [CANDIDATE.db, "postgres://postgres:postgres@localhost:58322/postgres"]) assertCandidateDbUrl(url);
+  assertCandidateApiUrl(CANDIDATE.api);
+  for (const url of [CANDIDATE.db, "postgres://postgres:postgres@127.0.0.1:58322/postgres"]) assertCandidateDbUrl(url);
 });
 test("rejects wrong local, hosted and disguised API targets without echoing input", () => {
-  for (const url of ["", "http://127.0.0.1:57321", "http://localhost:54321", "http://[::1]:58321", "https://127.0.0.1:58321", `${CANDIDATE.api}/rest/v1`, `${CANDIDATE.api}?token=secret`, "http://user:secret@127.0.0.1:58321", "https://new.supabase.co"]) {
+  for (const url of ["", "http://127.0.0.1:57321", "http://localhost:54321", "http://localhost:58321", "http://[::1]:58321", "https://127.0.0.1:58321", `${CANDIDATE.api}/rest/v1`, `${CANDIDATE.api}?token=secret`, "http://user:secret@127.0.0.1:58321", "https://new.supabase.co"]) {
     assert.throws(() => assertCandidateApiUrl(url), /REFUSING/);
   }
   try { assertCandidateApiUrl("https://user:sentinel-secret@remote.invalid"); }
@@ -20,7 +20,7 @@ test("rejects wrong local, hosted and disguised API targets without echoing inpu
 });
 test("candidate API cannot bless SQL to the old database or a libpq override", () => {
   assertCandidateApiUrl(CANDIDATE.api);
-  for (const url of [CANDIDATE.db.replace("58322", "57322"), `${CANDIDATE.db}?host=remote.invalid`, `${CANDIDATE.db}?hostaddr=10.0.0.1`, `${CANDIDATE.db}#fragment`, "host=127.0.0.1 port=58322", CANDIDATE.db.replace("/postgres", "/foreign")]) {
+  for (const url of [CANDIDATE.db.replace("58322", "57322"), `${CANDIDATE.db}?host=remote.invalid`, `${CANDIDATE.db}?hostaddr=10.0.0.1`, `${CANDIDATE.db}#fragment`, "host=127.0.0.1 port=58322", CANDIDATE.db.replace("/postgres", "/foreign"), CANDIDATE.db.replace("127.0.0.1", "localhost"), CANDIDATE.db.replace("127.0.0.1", "[::1]")]) {
     assert.throws(() => assertCandidateDbUrl(url), /REFUSING/);
   }
   const probe = spawnSync(process.execPath, ["scripts/local/candidate-target.mjs", "db", CANDIDATE.db], { cwd: REPO_ROOT, env: { ...process.env, PGHOSTADDR: "10.0.0.1" }, encoding: "utf8" });

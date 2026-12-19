@@ -126,21 +126,37 @@ export function candidateStatus(workdir) {
   return status;
 }
 
-/** The running API and database containers belong to this project, network and loopback ports. */
-export function assertOwnedStack(networkId) {
-  for (const [name, port, hostPort] of [[DB_CONTAINER, "5432/tcp", "58322"], [CANDIDATE.kong, "8000/tcp", "58321"]]) {
-    const container = inspectContainer(name);
-    const bindings = container?.NetworkSettings?.Ports?.[port];
+/** The two endpoints the candidate exposes: container, container port and the one host binding it must have. */
+export const OWNED_ENDPOINTS = Object.freeze([
+  Object.freeze({ name: DB_CONTAINER, port: "5432/tcp", host: "127.0.0.1", hostPort: "58322" }),
+  Object.freeze({ name: CANDIDATE.kong, port: "8000/tcp", host: "127.0.0.1", hostPort: "58321" }),
+]);
+
+/**
+ * The running API and database containers belong to this project and network, and
+ * each publishes exactly one port binding: the canonical IPv4 loopback address and
+ * the configured port. An IPv6, wildcard or extra binding is refused, because the
+ * suites connect to 127.0.0.1 and another listener could answer elsewhere.
+ * Returns the identity (container id and start time) of each endpoint.
+ */
+export function assertOwnedStack(networkId, inspect = inspectContainer) {
+  const identity = {};
+  for (const { name, port, host, hostPort } of OWNED_ENDPOINTS) {
+    const container = inspect(name);
     const all = Object.values(container?.NetworkSettings?.Ports ?? {}).flatMap((value) => value ?? []);
+    const only = all.length === 1 ? all[0] : null;
     if (container?.Config?.Labels?.["com.supabase.cli.project"] !== CANDIDATE.project ||
         !container?.State?.Running || container?.State?.Paused ||
         container?.NetworkSettings?.Networks?.[NETWORK]?.NetworkID !== networkId ||
-        !Array.isArray(bindings) || bindings.length === 0 ||
-        !bindings.every((binding) => binding.HostPort === hostPort) ||
-        !all.every((binding) => ["127.0.0.1", "::1"].includes(binding.HostIp))) {
-      throw new Error(`REFUSING: ${name} is not this project's container on ${NETWORK} with loopback port ${hostPort}.`);
+        container?.NetworkSettings?.Ports?.[port]?.length !== 1 ||
+        only?.HostIp !== host || only?.HostPort !== hostPort ||
+        typeof container?.Id !== "string" || !container.Id ||
+        typeof container?.State?.StartedAt !== "string" || !container.State.StartedAt) {
+      throw new Error(`REFUSING: ${name} is not this project's container on ${NETWORK} with the one binding ${host}:${hostPort}.`);
     }
+    identity[name] = { id: container.Id, startedAt: container.State.StartedAt };
   }
+  return identity;
 }
 
 /** Runs SQL in the database container. Returns trimmed stdout; throws with stderr on failure. */
