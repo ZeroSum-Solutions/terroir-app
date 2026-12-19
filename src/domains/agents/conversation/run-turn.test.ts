@@ -160,7 +160,7 @@ describe("runTurn: refusals reach no writer", () => {
     const partial = turn([{ kind: "propose", intent }], { capabilities: ["can_receive"] });
     expect(await partial.run).toEqual({ kind: "refused", reason: "capability_missing" });
     expect(partial.store.calls).toEqual([]);
-    const full = turn([{ kind: "propose", intent }], { capabilities: ["can_receive", "enter_cost", "view_cost"] });
+    const full = turn([{ kind: "propose", intent }], { capabilities: ["can_receive", "enter_cost", "view_cost"] }, memoryProposals(["can_receive", "enter_cost", "view_cost"]));
     expect((await full.run).kind).toBe("proposal");
     expect(full.store.calls[0].draft).toMatchObject({ kind: "receive.commit_prepared_cost", payload: { draftId: intent.draftId, revision: 1 } });
   });
