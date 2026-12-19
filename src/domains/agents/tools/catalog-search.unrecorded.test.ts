@@ -75,7 +75,18 @@ describe("catalog_search: the vintage given is shown before unknown vintages at 
     const found = await run([...unknowns, year], { query: "Lot Rouge", vintage: 2019 }, 5);
     expect(found).toMatchObject({ matched: 7, truncated: true });
     expect(found.wines).toHaveLength(5);
-    expect(found.wines[0]).toMatchObject({ approvalId: year.approvalId, vintage: 2019 });
+    // changed: the 2019 release is another wine (another producer) than the unknown releases. At #34 the requested
+    // year came first across every listed row, which let other wines' rows push a queried wine's release past the
+    // cut (9f5f245 W1). The rule now holds within one wine; these two wines fit the words and the vintage equally,
+    // so label order decides between them and the unknown releases, whose label sorts first, are shown.
+    expect(found.wines.map((row) => row.approvalId)).toEqual(unknowns.slice(0, 5).map((row) => row.approvalId));
+  });
+
+  it("shows the release with the requested year first when it is a release of the same wine", async () => {
+    const same = catalogEntry(31, { ...unknowns[0], approvalId: id(831), packageId: id(231), volumeMl: 750, vintageKind: "year", vintageYear: 2019 });
+    const found = await run([...unknowns, same], { query: "Lot Rouge", vintage: 2019 }, 5);
+    expect(found).toMatchObject({ matched: 7, truncated: true });
+    expect(found.wines[0]).toMatchObject({ approvalId: same.approvalId, vintage: 2019 });
     // The rest keep label order.
     expect(found.wines.slice(1).map((row) => row.approvalId)).toEqual(unknowns.slice(0, 4).map((row) => row.approvalId));
   });

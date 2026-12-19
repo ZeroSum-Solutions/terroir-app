@@ -1,4 +1,5 @@
 import { FILLER, isNumber, searchWords } from "./catalog-query";
+import { wineLabel } from "./labels";
 import type { CatalogEntryRow } from "./ports";
 
 /** Edits between two words, a swap of neighbours counted once; stops caring past `limit`. */
@@ -86,4 +87,90 @@ export const rivals = (query: ReadonlySet<string>, forms: Forms) =>
   query.size > 0 && [forms.wine, forms.full].some((form) => within(query, form) || within(form, query));
 
 /** Every query word takes a name word of its own, loosely (the start of a word or a spelling slip). */
-export const covers = (query: readonly string[], forms: Forms) => query.length > 0 && paired(query, [...forms.full], loose) === query.length;
+export const covers = (query: readonly string[], forms: Forms, fits: Fits = loose) =>
+  query.length > 0 && paired(query, [...forms.full], fits) === query.length;
+
+type Fits = (queryWord: string, nameWord: string) => boolean;
+const REMEMBERED_MAX = 500_000;
+
+/**
+ * `loose`, remembered for one search: the names of a catalog share most of
+ * their words, so a long query against a large catalog compares each pair of
+ * words once. Past `REMEMBERED_MAX` pairs it stops remembering and still answers.
+ */
+export function rememberedLoose(): Fits {
+  const known = new Map<string, boolean>();
+  return (queryWord, nameWord) => {
+    const key = `${queryWord}\u0000${nameWord}`;
+    const seen = known.get(key);
+    if (seen !== undefined) return seen;
+    const fits = loose(queryWord, nameWord);
+    if (known.size < REMEMBERED_MAX) known.set(key, fits);
+    return fits;
+  };
+}
+
+/** A release's recorded vintage: a year, "NV", or "unknown" when the catalog holds none. */
+export type Vintage = number | "NV" | "unknown";
+export const vintageOf = (row: CatalogEntryRow): Vintage =>
+  row.vintageKind === "year" && row.vintageYear !== null ? row.vintageYear : row.vintageKind === "non_vintage" ? "NV" : "unknown";
+
+/** The size, vintage and package the person gave, each in its own field. */
+export type CatalogFields = { volumeMl?: number; vintage?: number | "NV"; packageKind?: string };
+
+/**
+ * The given vintage against the release's recorded one. A release with no
+ * vintage recorded may be the vintage given, so it agrees: an unknown vintage
+ * never counts against a row on any path. Its row still says vintage "unknown".
+ */
+const vintageAgrees = (recorded: Vintage, given: number | "NV") => recorded === "unknown" || recorded === given;
+
+/** Each field given, checked against the row's own column: true agrees, false disagrees. */
+export function fieldChecks(row: CatalogEntryRow, fields: CatalogFields): boolean[] {
+  const checks: boolean[] = [];
+  if (fields.volumeMl !== undefined) checks.push(row.volumeMl === fields.volumeMl);
+  if (fields.packageKind !== undefined) checks.push(row.packageKind === fields.packageKind);
+  if (fields.vintage !== undefined) checks.push(vintageAgrees(vintageOf(row), fields.vintage));
+  return checks;
+}
+
+/** Within one wine: the release with the vintage given, then those with none recorded, then other years. */
+const releaseRank = (row: CatalogEntryRow, given: number | "NV" | undefined) =>
+  given === undefined ? 0 : vintageOf(row) === given ? 0 : vintageOf(row) === "unknown" ? 1 : 2;
+
+type Keyed = { row: CatalogEntryRow; label: string; named: number; left: number; agreeing: number; wine: string; release: number };
+
+/**
+ * The listed rows, best fit first, so a row cap only ever cuts worse fits.
+ * One lexicographic order, so the sort is total:
+ * 1. name score: how many query words (filler left out) take a name word of
+ *    their own, loosely, in producer plus wine name (as `searchCatalog` ranks
+ *    its best fit), more first;
+ * 2. how many of the given fields agree, more first;
+ * 3. name words no query word took, fewer first (a name that is all the
+ *    words before a longer one holding them);
+ * 4. one wine's rows together, placed at the wine's first label;
+ * 5. within one wine, the release rank (see `releaseRank`);
+ * 6. label, then approval id.
+ * No query word and no field (the whole catalog) is label order.
+ */
+export function orderByFit(rows: readonly CatalogEntryRow[], query: string, fields: CatalogFields): CatalogEntryRow[] {
+  const words = searchWords(query).filter((word) => !FILLER.has(word));
+  const fits = rememberedLoose();
+  const keyed: Keyed[] = rows.map((row) => {
+    const full = [...formsOf(row).full];
+    const named = words.length === 0 ? 0 : paired(words, full, fits);
+    return { row, label: wineLabel(row), named, left: words.length === 0 ? 0 : full.length - named,
+      agreeing: fieldChecks(row, fields).filter(Boolean).length, wine: row.wineId.toLowerCase(), release: releaseRank(row, fields.vintage) };
+  });
+  const tier = (entry: Keyed) => `${entry.named} ${entry.agreeing} ${entry.left} ${entry.wine}`;
+  const first = new Map<string, string>();
+  for (const entry of keyed) {
+    const seen = first.get(tier(entry));
+    if (seen === undefined || entry.label.localeCompare(seen) < 0) first.set(tier(entry), entry.label);
+  }
+  const anchor = (entry: Keyed) => first.get(tier(entry)) ?? entry.label;
+  return keyed.sort((a, b) => b.named - a.named || b.agreeing - a.agreeing || a.left - b.left
+    || anchor(a).localeCompare(anchor(b)) || a.wine.localeCompare(b.wine) || a.release - b.release
+    || a.label.localeCompare(b.label) || a.row.approvalId.localeCompare(b.row.approvalId)).map((entry) => entry.row);
+}
