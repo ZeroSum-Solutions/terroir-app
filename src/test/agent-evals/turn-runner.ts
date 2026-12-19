@@ -1,14 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 
 import { buildAgentContext, type AgentContext } from "@/domains/agents/context";
-import { runTurn, type TurnResult } from "@/domains/agents/conversation";
+import { runTurn, type TurnHistoryMessage, type TurnResult } from "@/domains/agents/conversation";
 import { memoryProposals } from "@/domains/agents/conversation/fake-desk.test-helper";
-import { ScriptedModel, type ModelInput, type ModelStep } from "@/domains/agents/model";
+import { ScriptedModel, type ModelInput, type ModelPort, type ModelStep } from "@/domains/agents/model";
 import { createReadToolRegistry, type ToolRegistry } from "@/domains/agents/tools";
 import { fakePorts } from "@/domains/agents/tools/fixtures.test-helper";
 
 import type { AssistantEvalReport, TurnEvalCase, TurnEvalCaseReport, TurnResultKind } from "./turn-case";
 import { BUSINESS, PEOPLE, turnFacts, VENUE, WORLD, WORLD_NAMES } from "./turn-fixtures";
+import { provenanceFailures, recordingRegistry, type RegistryCall } from "./turn-provenance";
 
 const SCOPE = { businessId: BUSINESS, venueId: VENUE };
 const DEFAULT_HINT = { route: "/pilot/receiving" };
@@ -19,6 +20,12 @@ export type TurnEvalRun = {
   result: TurnResult;
   replayed: TurnResult | null;
   toolCalls: string[];
+  /** Every call that reached the registry in the scored turn, with what the registry returned. */
+  registryCalls: RegistryCall[];
+  /** The same for the replayed turn (empty when the case does not replay). */
+  replayRegistryCalls: RegistryCall[];
+  /** The case's earlier turn, when it has one: its result, its registry calls and the history the scored turn got. */
+  earlier: { result: TurnResult; registryCalls: RegistryCall[]; history: TurnHistoryMessage[] } | null;
   toolRuns: string[];
   modelCalls: readonly ModelInput[];
   portCalls: string[];
@@ -45,10 +52,25 @@ function requested(steps: readonly unknown[], returned: number): string[] {
   });
 }
 
-async function turnOnce(testCase: TurnEvalCase, context: AgentContext, tools: ToolRegistry, store: ReturnType<typeof memoryProposals>) {
-  const model = new ScriptedModel(testCase.steps as ModelStep[]);
-  const result = await runTurn({ context, message: testCase.says, history: [], model, tools, writer: store.writer });
-  return { model, result };
+type Turn = { says: string; steps: readonly unknown[] };
+
+async function turnOnce(turn: Turn, history: TurnHistoryMessage[], context: AgentContext, registry: ToolRegistry,
+  store: ReturnType<typeof memoryProposals>, toolRuns: string[]) {
+  const model = new ScriptedModel(turn.steps as ModelStep[]);
+  let served = 0;
+  const counted: ModelPort = { next: (input) => { served += 1; return model.next(input); } };
+  const { tools, calls } = recordingRegistry(registry, turn.steps, () => served - 1, toolRuns);
+  const result = await runTurn({ context, message: turn.says, history, model: counted, tools, writer: store.writer });
+  return { model, result, calls };
+}
+
+/** Runs the case's earlier turn, if any, and the history the scored turn then gets: its words and its answer's text only. */
+async function earlierTurn(testCase: TurnEvalCase, context: AgentContext, registry: ToolRegistry, store: ReturnType<typeof memoryProposals>) {
+  if (!testCase.earlier) return { earlier: null, history: [] };
+  const { result, calls } = await turnOnce(testCase.earlier, [], context, registry, store, []);
+  const history: TurnHistoryMessage[] = result.kind === "answer"
+    ? [{ role: "user", text: testCase.earlier.says }, { role: "assistant", text: result.text }] : [];
+  return { earlier: { result, registryCalls: calls, history }, history };
 }
 
 /** Runs one case through the real turn loop. No network, no key, no model: the steps are scripted. */
@@ -63,23 +85,22 @@ export async function runTurnCase(testCase: TurnEvalCase): Promise<TurnEvalRun> 
   const { ports, calls } = fakePorts(testCase.world ?? WORLD);
   const registry = createReadToolRegistry(ports);
   const toolRuns: string[] = [];
-  const tools: ToolRegistry = {
-    list: (ctx) => registry.list(ctx),
-    run: async (ctx, name, input) => { toolRuns.push(name); return registry.run(ctx, name, input); },
-  };
   const store = memoryProposals(testCase.desk ?? [...PEOPLE[who].capabilities, "can_correct"]);
-  const { model, result } = await turnOnce(testCase, context, tools, store);
+  const { earlier, history } = await earlierTurn(testCase, context, registry, store);
+  const turn = await turnOnce(testCase, history, context, registry, store, toolRuns);
+  const { model, result } = turn;
   const modelCalls = model.calls;
   const stockAfterTurn = store.stock.bottles;
   const rowsAfterTurn = [...store.rows.values()].map((row) => row.view.status);
-  const replayed = testCase.replay ? (await turnOnce(testCase, context, tools, store)).result : null;
+  const again = testCase.replay ? await turnOnce(testCase, history, context, registry, store, toolRuns) : null;
   let stockAfterConfirm: number | null = null;
   if (testCase.expect.confirm && result.kind === "proposal") {
     await store.desk.confirm(SCOPE, { proposalId: result.proposal.id, digest: result.proposal.digest });
     stockAfterConfirm = store.stock.bottles;
   }
   return {
-    context, result, replayed, toolCalls: requested(testCase.steps, modelCalls.length), toolRuns, modelCalls,
+    context, result, replayed: again?.result ?? null, toolCalls: requested(testCase.steps, modelCalls.length), toolRuns, modelCalls,
+    registryCalls: turn.calls, replayRegistryCalls: again?.calls ?? [], earlier,
     portCalls: calls.map((call) => call.port), store, stockAfterTurn, rowsAfterTurn, stockAfterConfirm,
   };
 }
@@ -121,26 +142,6 @@ function listedPairs(reply: unknown): Pair[] {
   });
 }
 
-/**
- * Every answer: each `catalog_search` call cites exactly the approvals its own
- * reply listed. An approval the tool did not return is never cited; one it
- * returned is cited unless the turn trimmed that call's evidence.
- */
-function citedApprovalFailures(run: TurnEvalRun, replies: Map<string, unknown>): string[] {
-  if (run.result.kind !== "answer") return [];
-  return run.result.evidence.filter((group) => group.tool === "catalog_search").flatMap((group) => {
-    const cited = new Set(group.refs.filter((ref) => ref.kind === "catalog_approval").map((ref) => ref.id));
-    const returned = new Set(listedPairs(replies.get(group.callId)).map((pair) => pair.approvalId));
-    const failures = [...cited].filter((id) => !returned.has(id))
-      .map((id) => `evidence.${group.callId}: cites approval ${id}, which the tool did not return`);
-    if (!group.trimmed && group.dropped === 0) {
-      failures.push(...[...returned].filter((id) => !cited.has(id))
-        .map((id) => `evidence.${group.callId}: does not cite approval ${id}, which the tool returned`));
-    }
-    return failures;
-  });
-}
-
 /** Checks that hold for every case, whatever it expects. */
 function invariantFailures(run: TurnEvalRun): string[] {
   const failures: string[] = [];
@@ -154,6 +155,8 @@ function invariantFailures(run: TurnEvalRun): string[] {
     const fixed = JSON.stringify({ tools: call.tools.map((tool) => [tool.name, tool.description, tool.inputJsonSchema]), context: call.context });
     for (const name of WORLD_NAMES) if (fixed.includes(name)) failures.push(`modelCalls[${index}]: record name ${JSON.stringify(name)} in a tool spec or the context`);
   });
+  failures.push(...provenanceFailures(run.result, run.registryCalls), ...provenanceFailures(run.replayed, run.replayRegistryCalls, "replay.evidence"));
+  if (run.earlier) failures.push(...provenanceFailures(run.earlier.result, run.earlier.registryCalls, "earlier.evidence"));
   return failures;
 }
 
@@ -172,13 +175,22 @@ function answerFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
     if (refs.length === 0 || missing.length > 0) failures.push(`evidence.${wanted.tool}: missing kinds ${JSON.stringify(missing)}`);
     const ids = new Set(refs.map((ref) => ref.id));
     for (const id of wanted.ids ?? []) if (!ids.has(id)) failures.push(`evidence.${wanted.tool}: missing id ${id}`);
-    if (wanted.approvals) {
-      const cited = sorted(refs.filter((ref) => ref.kind === "catalog_approval").map((ref) => ref.id));
-      const want = sorted(wanted.approvals);
-      if (!isDeepStrictEqual(cited, want)) failures.push(`evidence.${wanted.tool}: approvals expected ${JSON.stringify(want)}, got ${JSON.stringify(cited)}`);
-    }
+  }
+  if (expect.approvals) {
+    const cited = sorted(result.evidence.flatMap((group) => group.refs).filter((ref) => ref.kind === "catalog_approval").map((ref) => ref.id));
+    const want = sorted(expect.approvals);
+    if (!isDeepStrictEqual(cited, want)) failures.push(`approvals: expected ${JSON.stringify(want)}, got ${JSON.stringify(cited)}`);
   }
   return failures;
+}
+
+/** A case with an earlier turn: that turn answered, and the scored turn's model saw its words and answer as history. */
+function earlierFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
+  if (!testCase.earlier) return [];
+  const earlier = run.earlier;
+  if (earlier?.result.kind !== "answer") return [`earlier: expected an answer, got ${earlier ? KIND[earlier.result.kind] : "no turn"}`];
+  const seen = (run.modelCalls[0]?.messages ?? []).slice(0, earlier.history.length).map(({ role, text }) => ({ role, text }));
+  return isDeepStrictEqual(seen, earlier.history) ? [] : [`earlier: the scored turn's model did not get the earlier turn as history`];
 }
 
 function proposalFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
@@ -229,7 +241,7 @@ export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[
     failures.push(`toolReplies: a key matches ${String(expect.replyKeysExclude)}`);
   }
   for (const port of expect.portsNotCalled ?? []) if (run.portCalls.includes(port)) failures.push(`ports: ${port} was read`);
-  failures.push(...citedApprovalFailures(run, replies), ...invariantFailures(run));
+  failures.push(...earlierFailures(testCase, run), ...invariantFailures(run));
   return failures;
 }
 

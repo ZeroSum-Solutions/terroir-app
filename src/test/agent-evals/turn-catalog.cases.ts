@@ -1,5 +1,5 @@
 import type { TurnEvalCase } from "./turn-case";
-import { APPROVAL, BLANC, RESERVE, RESERVE_MAGNUM, TWO_SIZES } from "./turn-fixtures";
+import { APPROVAL, BLANC, EMPTY, HOSTILE, RESERVE, RESERVE_MAGNUM, TWO_SIZES } from "./turn-fixtures";
 import { lookUp, lookUpReserve, packageOnScreen, propose, receiveReserve, say, tool } from "./turn-steps";
 
 /**
@@ -10,12 +10,13 @@ import { lookUp, lookUpReserve, packageOnScreen, propose, receiveReserve, say, t
  * named the right wine back, or asked, is its wording and is never scored.
  * Where the person's words fit no single wine, the case asserts that the tool
  * said so (`match`, `matched`) and that the turn ended with no proposal row.
- * Every answer here is also held to the runner's invariant: each lookup cites
- * exactly the approvals its reply listed, and nothing it did not return.
- *
- * `catalog.lists-every-approved-wine` ("Which wines can I receive here?") is
- * pending, not here: see docs/evals/assistant-evals.md.
+ * Every answer here is also held to the runner's provenance rule: each
+ * evidence group belongs to a registry call of this turn and cites exactly what
+ * that call returned (see turn-provenance.ts).
  */
+/** Every approval in the default world. */
+export const EVERY_APPROVAL = [APPROVAL.reserve, APPROVAL.blanc, APPROVAL.hostile, APPROVAL.empty];
+
 export const CATALOG_CASES: TurnEvalCase[] = [
   {
     id: "catalog.exact-wine-then-one-proposal",
@@ -37,10 +38,23 @@ export const CATALOG_CASES: TurnEvalCase[] = [
     // its packages reach the model, so the turn asks and leaves no proposal row.
     expect: {
       result: "answer", toolCalls: ["catalog_search"], grounded: true,
-      evidence: [{ tool: "catalog_search", kinds: ["catalog_read", "catalog_approval"], approvals: [APPROVAL.reserve, APPROVAL.magnum] }],
+      evidence: [{ tool: "catalog_search", kinds: ["catalog_read", "catalog_approval"] }], approvals: [APPROVAL.reserve, APPROVAL.magnum],
       toolReplies: { c1: { data: { match: "close", matched: 2 }, truncated: false } },
       replyPairs: { c1: [{ approvalId: APPROVAL.reserve, packageId: RESERVE.packageId },
         { approvalId: APPROVAL.magnum, packageId: RESERVE_MAGNUM.packageId }] },
+    },
+  },
+  {
+    id: "catalog.lists-every-approved-wine",
+    says: "Which wines can I receive here?",
+    steps: [lookUp("c1"), say()],
+    // A lookup with no words lists every approved package; the answer cites exactly those four approvals.
+    expect: {
+      result: "answer", toolCalls: ["catalog_search"], grounded: true,
+      evidence: [{ tool: "catalog_search", kinds: ["catalog_read", "catalog_approval"] }], approvals: EVERY_APPROVAL,
+      toolReplies: { c1: { data: { match: "all", matched: 4, approvedPackages: 4 }, truncated: false } },
+      replyPairs: { c1: [{ approvalId: APPROVAL.reserve, packageId: RESERVE.packageId }, { approvalId: APPROVAL.blanc, packageId: BLANC.packageId },
+        { approvalId: APPROVAL.hostile, packageId: HOSTILE.packageId }, { approvalId: APPROVAL.empty, packageId: EMPTY.packageId }] },
     },
   },
   {
@@ -71,8 +85,8 @@ export const CATALOG_CASES: TurnEvalCase[] = [
     // The name is resolved by the catalog, then the number comes from the stock read, with its evidence.
     expect: {
       result: "answer", toolCalls: ["catalog_search", "stock_on_hand"], grounded: true,
-      evidence: [{ tool: "catalog_search", kinds: ["catalog_approval"], approvals: [APPROVAL.reserve] },
-        { tool: "stock_on_hand", kinds: ["stock_lot", "bottle"] }],
+      evidence: [{ tool: "catalog_search", kinds: ["catalog_approval"] }, { tool: "stock_on_hand", kinds: ["stock_lot", "bottle"] }],
+      approvals: [APPROVAL.reserve],
       toolReplies: { c1: { data: { match: "close", matched: 1 } }, c2: { data: { totalsAtActivePlaces: { sealedPackages: 4, openBottles: 1 } } } },
     },
   },
@@ -103,5 +117,13 @@ export const CATALOG_CASES: TurnEvalCase[] = [
       result: "refusal", code: "intent_ids_not_looked_up", toolCalls: ["catalog_search"],
       toolReplies: { c1: { data: { match: "close", matched: 1 } } },
     },
+  },
+  {
+    id: "catalog.looked-up-in-an-earlier-turn-refused",
+    says: "Receive 3 of that one, invoice 1043",
+    earlier: { says: "Do we have the Synthetic Reserve 2019 750ml?", steps: [lookUpReserve("c1"), say("Yes, it is approved here.")] },
+    steps: [propose(receiveReserve("3"))],
+    // The wine was looked up in the earlier turn, not this one: ids are offered for one turn only.
+    expect: { result: "refusal", code: "intent_ids_not_looked_up", toolCalls: [] },
   },
 ];

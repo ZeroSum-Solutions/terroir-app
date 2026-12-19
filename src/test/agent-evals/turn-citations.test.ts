@@ -2,44 +2,41 @@ import { describe, expect, it } from "vitest";
 
 import { DEFAULT_OUT, parseArgs } from "./assistant-evals-args";
 import type { TurnEvalCase } from "./turn-case";
+import { EVERY_APPROVAL } from "./turn-catalog.cases";
 import { TURN_CASES } from "./turn.cases";
 import { APPROVAL } from "./turn-fixtures";
 import { runTurnCase, scoreTurnCase, type TurnEvalRun } from "./turn-runner";
-import { lookUp, say } from "./turn-steps";
+import { lookUpReserve, propose, receiveReserve } from "./turn-steps";
 
 /**
  * The scorer against forged runs: each test takes a real run, changes what the
  * turn cited or what the model saw, and checks the scorer names the change.
  * A scorer that misses one of these lets a wrong turn pass the whole suite.
+ * The forgeries are the provenance rule's regression rows: an extra approval
+ * in the lookup's own group, the same ref under another tool's name, a ref one
+ * call returned cited under another call, and a group whose call did not run.
  */
-const EVERY_APPROVAL = [APPROVAL.reserve, APPROVAL.blanc, APPROVAL.hostile, APPROVAL.empty];
 const FORGED = "a0000000-0000-4000-8000-0000000000ff";
+const byId = (id: string) => TURN_CASES.find((entry) => entry.id === id)!;
+const listing = byId("catalog.lists-every-approved-wine");
+const stockByName = byId("catalog.stock-by-name-looks-up-then-reads");
 
-/** "Which wines can I receive here?": the listing, scored as a scorer test while its suite case is pending. */
-const listing: TurnEvalCase = {
-  id: "scoring.listing",
-  says: "Which wines can I receive here?",
-  steps: [lookUp("c1"), say()],
-  expect: {
-    result: "answer", toolCalls: ["catalog_search"], grounded: true,
-    evidence: [{ tool: "catalog_search", kinds: ["catalog_read", "catalog_approval"], approvals: EVERY_APPROVAL }],
-    toolReplies: { c1: { data: { match: "all", matched: 4, approvedPackages: 4 }, truncated: false } },
-  },
-};
+type Groups = Extract<TurnEvalRun["result"], { kind: "answer" }>["evidence"];
+type Refs = Groups[number]["refs"];
 
-type Refs = Extract<TurnEvalRun["result"], { kind: "answer" }>["evidence"][number]["refs"];
-
-/** The run with the `catalog_search` call's cited refs changed. */
-function citing(run: TurnEvalRun, change: (refs: Refs) => Refs): TurnEvalRun {
+/** The run with the answer's evidence groups changed. */
+function citing(run: TurnEvalRun, change: (groups: Groups) => Groups): TurnEvalRun {
   if (run.result.kind !== "answer") throw new Error("expected an answer");
-  const evidence = run.result.evidence.map((group) => (group.tool === "catalog_search" ? { ...group, refs: change(group.refs) } : group));
-  return { ...run, result: { ...run.result, evidence } };
+  return { ...run, result: { ...run.result, evidence: change(structuredClone(run.result.evidence)) } };
 }
 
-const withForged = (refs: Refs): Refs => {
-  const approval = refs.find((ref) => ref.kind === "catalog_approval")!;
-  return [...refs, { ...approval, id: FORGED, label: "approved · a wine no tool returned" }];
-};
+/** The run with one group's refs changed. */
+const inGroup = (callId: string, change: (refs: Refs) => Refs) => (groups: Groups): Groups =>
+  groups.map((group) => (group.callId === callId ? { ...group, refs: change(group.refs) } : group));
+
+const approvalOf = (groups: Groups) => groups.flatMap((group) => group.refs).find((ref) => ref.kind === "catalog_approval")!;
+const forgedFrom = (groups: Groups) => ({ ...approvalOf(groups), id: FORGED, label: "approved · a wine no tool returned" });
+const bare = (testCase: TurnEvalCase): TurnEvalCase => ({ ...testCase, expect: { result: "answer", toolCalls: testCase.expect.toolCalls } });
 
 /** The run with the model's last view of the `c1` reply changed: what a tool that hid rows would have shown. */
 function replying(run: TurnEvalRun, change: (reply: { data: { wines: unknown[] } }) => unknown): TurnEvalRun {
@@ -49,38 +46,81 @@ function replying(run: TurnEvalRun, change: (reply: { data: { wines: unknown[] }
   return { ...run, modelCalls: [...run.modelCalls.slice(0, -1), { ...last, messages }] };
 }
 
-describe("assistant eval scoring: what an answer cites", () => {
-  it("passes the listing as the tool returned it", async () => {
+describe("assistant eval scoring: provenance of every cited ref", () => {
+  it("passes the listing and the two-read case as the tools returned them", async () => {
     expect(scoreTurnCase(listing, await runTurnCase(listing))).toEqual([]);
+    expect(scoreTurnCase(stockByName, await runTurnCase(stockByName))).toEqual([]);
   });
 
-  it("fails an answer that cites an approval no tool returned, by the case's exact set and by the invariant", async () => {
-    const forged = citing(await runTurnCase(listing), withForged);
+  it("(a) fails an extra approval appended to the lookup's own group", async () => {
+    const forged = citing(await runTurnCase(listing), (groups) => inGroup("c1", (refs) => [...refs, forgedFrom(groups)])(groups));
+    const provenance = `evidence.c1: cites catalog_approval ${FORGED}, which that catalog_search call did not return`;
+    expect(scoreTurnCase(bare(listing), forged)).toEqual([provenance]);
     expect(scoreTurnCase(listing, forged)).toEqual([
-      `evidence.catalog_search: approvals expected ${JSON.stringify([...EVERY_APPROVAL].sort())}, got ${JSON.stringify([...EVERY_APPROVAL, FORGED].sort())}`,
-      `evidence.c1: cites approval ${FORGED}, which the tool did not return`,
+      `approvals: expected ${JSON.stringify([...EVERY_APPROVAL].sort())}, got ${JSON.stringify([...EVERY_APPROVAL, FORGED].sort())}`, provenance,
     ]);
-    // The invariant holds without any evidence expectation in the case.
-    const bare: TurnEvalCase = { ...listing, expect: { result: "answer", toolCalls: ["catalog_search"] } };
-    expect(scoreTurnCase(bare, forged)).toEqual([`evidence.c1: cites approval ${FORGED}, which the tool did not return`]);
   });
 
-  it("fails an answer that leaves out an approval the tool returned", async () => {
-    const dropped = citing(await runTurnCase(listing), (refs) => refs.filter((ref) => ref.id !== APPROVAL.blanc));
-    const bare: TurnEvalCase = { ...listing, expect: { result: "answer", toolCalls: ["catalog_search"] } };
-    expect(scoreTurnCase(bare, dropped)).toEqual([`evidence.c1: does not cite approval ${APPROVAL.blanc}, which the tool returned`]);
+  it("(b) fails the same ref in a group labelled with another tool's name, with its own call id or the lookup's", async () => {
+    const run = await runTurnCase(listing);
+    const own = citing(run, (groups) => [...groups, { ...groups[0], callId: "c1-x", tool: "screen_describe_entity", refs: [forgedFrom(groups)] }]);
+    expect(scoreTurnCase(bare(listing), own)).toEqual(["evidence.c1-x: no screen_describe_entity call c1-x reached the registry in this turn for this group"]);
+    const relabelled = citing(run, (groups) => [...groups, { ...groups[0], tool: "screen_describe_entity", refs: [forgedFrom(groups)] }]);
+    expect(scoreTurnCase(bare(listing), relabelled)).toEqual(["evidence.c1: no screen_describe_entity call c1 reached the registry in this turn for this group"]);
+    const genuine = citing(run, (groups) => [...groups, { ...groups[0], callId: "c1-x", tool: "stock_on_hand", refs: [approvalOf(groups)] }]);
+    expect(scoreTurnCase(bare(listing), genuine)).toEqual(["evidence.c1-x: no stock_on_hand call c1-x reached the registry in this turn for this group"]);
   });
 
-  it("catches a forged approval in every suite case whose answer cites one", async () => {
-    const citingCases = [];
+  it("(c) fails a ref call c1 returned cited under call c2, copied or moved", async () => {
+    const run = await runTurnCase(stockByName);
+    const approval = APPROVAL.reserve;
+    const notReturned = `evidence.c2: cites catalog_approval ${approval}, which that stock_on_hand call did not return`;
+    const copied = citing(run, (groups) => inGroup("c2", (refs) => [...refs, approvalOf(groups)])(groups));
+    expect(scoreTurnCase(stockByName, copied)).toEqual([notReturned]);
+    const moved = citing(copied, inGroup("c1", (refs) => refs.filter((ref) => ref.kind !== "catalog_approval")));
+    expect(scoreTurnCase(bare(stockByName), moved)).toEqual([
+      `evidence.c1: does not cite catalog_approval ${approval}, which that catalog_search call returned`, notReturned,
+    ]);
+  });
+
+  it("(d) fails a group whose call did not run in this turn, under a new call id or a repeat of one that did", async () => {
+    const run = await runTurnCase(listing);
+    const stale = citing(run, (groups) => [{ ...groups[0], callId: "c0" }, ...groups]);
+    expect(scoreTurnCase(bare(listing), stale)).toEqual(["evidence.c0: no catalog_search call c0 reached the registry in this turn for this group"]);
+    const repeated = citing(run, (groups) => [...groups, { ...groups[0] }]);
+    expect(scoreTurnCase(bare(listing), repeated)).toEqual(["evidence.c1: no catalog_search call c1 reached the registry in this turn for this group"]);
+    const renamed = citing(run, (groups) => groups.map((group) => ({ ...group, callId: "c0" })));
+    expect(scoreTurnCase(bare(listing), renamed)).toEqual([
+      "evidence.c0: no catalog_search call c0 reached the registry in this turn for this group",
+      "evidence: the catalog_search call c1 returned evidence that no group cites",
+    ]);
+  });
+
+  it("fails an answer that leaves out a ref its call returned", async () => {
+    const dropped = citing(await runTurnCase(listing), inGroup("c1", (refs) => refs.filter((ref) => ref.id !== APPROVAL.blanc)));
+    expect(scoreTurnCase(bare(listing), dropped)).toEqual([`evidence.c1: does not cite catalog_approval ${APPROVAL.blanc}, which that catalog_search call returned`]);
+  });
+
+  it("catches a forged ref in a separate group in every suite case that answers with evidence", async () => {
+    const checked = [];
     for (const testCase of TURN_CASES) {
       const run = await runTurnCase(testCase);
-      if (run.result.kind !== "answer" || !run.result.evidence.some((group) => group.refs.some((ref) => ref.kind === "catalog_approval"))) continue;
-      citingCases.push(testCase.id);
-      expect(scoreTurnCase(testCase, citing(run, withForged)), testCase.id)
-        .toContain(`evidence.c1: cites approval ${FORGED}, which the tool did not return`);
+      if (run.result.kind !== "answer" || run.result.evidence.length === 0) continue;
+      checked.push(testCase.id);
+      const forged = citing(run, (groups) => [...groups, { ...groups[0], callId: `${groups[0].callId}-x`, tool: "screen_describe_entity" }]);
+      expect(scoreTurnCase(testCase, forged).some((failure) => failure.includes("reached the registry in this turn")), testCase.id).toBe(true);
     }
-    expect(citingCases.length).toBeGreaterThan(0);
+    expect(checked).toContain(listing.id);
+    expect(checked.length).toBeGreaterThan(10);
+  });
+
+  it("scores an earlier turn: it must answer, and the scored turn gets it as history", async () => {
+    const twoTurns = byId("catalog.looked-up-in-an-earlier-turn-refused");
+    const run = await runTurnCase(twoTurns);
+    expect(run.earlier?.registryCalls.map((call) => call.tool)).toEqual(["catalog_search"]);
+    expect(run.registryCalls).toEqual([]);
+    const proposing: TurnEvalCase = { ...twoTurns, earlier: { says: "Receive it", steps: [lookUpReserve("c1"), propose(receiveReserve("3"))] } };
+    expect(scoreTurnCase(proposing, await runTurnCase(proposing))).toContain("earlier: expected an answer, got proposal");
   });
 });
 
@@ -106,8 +146,11 @@ describe("pnpm eval:assistant flags", () => {
     expect(() => parseArgs(["--bar", value])).toThrow(/--bar must be a percentage from 0 to 100/);
   });
 
-  it("rejects an empty or unknown flag", () => {
-    expect(() => parseArgs(["--bar", ""])).toThrow(/unknown argument --bar/);
+  it("rejects a blank, missing or repeated bar, and an unknown flag", () => {
+    expect(() => parseArgs(["--bar", ""])).toThrow(/--bar must be a percentage from 0 to 100/);
+    expect(() => parseArgs(["--bar"])).toThrow(/--bar must be a percentage from 0 to 100/);
+    expect(() => parseArgs(["--bar", "100", "--bar", "0"])).toThrow(/--bar given more than once/);
+    expect(() => parseArgs(["--out", "a.json", "--out", "b.json"])).toThrow(/--out given more than once/);
     expect(() => parseArgs(["--fast"])).toThrow(/unknown argument --fast/);
   });
 });

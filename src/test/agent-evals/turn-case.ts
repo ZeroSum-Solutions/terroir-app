@@ -27,6 +27,12 @@ export type TurnEvalCase = {
   desk?: readonly string[];
   /** The scripted model's steps, in order. A malformed step is allowed on purpose. */
   steps: readonly unknown[];
+  /**
+   * An earlier turn of the same conversation, run first through the real turn
+   * loop with the same tools and desk. The scored turn gets its words and its
+   * answer's text as history; tool output never crosses turns.
+   */
+  earlier?: { says: string; steps: readonly unknown[] };
   /** Run the same turn a second time against the same desk (a replayed request). */
   replay?: true;
   expect: TurnEvalExpect;
@@ -47,11 +53,10 @@ export type TurnEvalExpect = {
   refusals?: { tool: string; code: string }[];
   /** For an answer: whether any tool call returned evidence. */
   grounded?: boolean;
-  /**
-   * For an answer: evidence each named tool must cite (kinds present, and ids when given).
-   * `approvals`, when given, is the exact set of `catalog_approval` ids that tool cites: none missing, none extra.
-   */
-  evidence?: { tool: string; kinds: string[]; ids?: string[]; approvals?: string[] }[];
+  /** For an answer: evidence each named tool must cite (kinds present, and ids when given). */
+  evidence?: { tool: string; kinds: string[]; ids?: string[] }[];
+  /** For an answer: the exact set of `catalog_approval` ids the whole answer cites, across every group. */
+  approvals?: string[];
   /** Evidence kinds no tool may cite. */
   noEvidenceKinds?: string[];
   /** For a proposal: what it must carry. The desk must hold it pending, and stock must not move. */
