@@ -40,7 +40,7 @@ describe("a loss states which physical event it documents", () => {
   const refused: [string, Partial<ReconciliationInput>][] = [
     ["a missing event", { events: [], movements: [loss("waste", 41, 40, waste.id)] }],
     ["a movement ID", { events: [waste], movements: [receipt, loss("waste", 41, 40, receipt.id)] }],
-    ["a pour", { events: [{ ...waste, kind: "pour" }], movements: [loss("comp", 41, 40, waste.id)] }],
+    ["a pour, for waste", { events: [{ ...waste, kind: "pour" }], movements: [loss("waste", 41, 40, waste.id)] }],
     ["an undo", { events: [waste, { ...undo, quantityMl: 40, reversesEventId: waste.id }],
       movements: [loss("waste", 41, 40, undo.id)] }],
     ["a different amount", { events: [waste], movements: [loss("waste", 41, 30, waste.id)] }],
@@ -183,6 +183,13 @@ describe("withholds a timing candidate the record disproves", () => {
     const row = only(reconcile(shift(1500, { ...pool, events: [...pool.events, { ...undo, occurredAt: later }] })));
     expect(table(row)).toEqual([1350, 1500, 1500, 150, 150]);
     expect(row.candidates).toEqual([]);
+  });
+
+  it("offers no pour in an earlier window when the link is made after cutoff", () => {
+    const pool = { observations: [sale], events: [{ ...pour, occurredAt: early }], links: [{ ...link, linkedAt: after }] };
+    const row = only(reconcile(shift(1500, pool)));
+    expect(table(row)).toEqual([1350, 1500, 1500, 150, 150]);
+    expect([row.candidates, row.links]).toEqual([[], []]);
   });
 
   it("offers no pour in an earlier window once that pour is undone by cutoff", () => {

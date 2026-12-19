@@ -38,6 +38,7 @@
     "manifest:check": "node scripts/check-migration-manifest.mjs",
     "db:bootstrap": "bash scripts/local/bootstrap-candidate-db.sh",
     "db:types": "bash scripts/local/candidate-env.sh node scripts/db/types.mjs",
+    "db:migrate": "bash scripts/local/candidate-env.sh node scripts/db/migrate.mjs",
     "db:test:forward": "bash scripts/local/candidate-env.sh node scripts/db/sql-suites.mjs forward",
     "db:test:rollback": "bash scripts/local/candidate-env.sh node scripts/db/sql-suites.mjs rollback",
     "db:test:concurrency": "bash scripts/local/candidate-env.sh node scripts/db/sql-suites.mjs concurrency",

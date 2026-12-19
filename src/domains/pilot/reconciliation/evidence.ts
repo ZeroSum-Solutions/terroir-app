@@ -142,24 +142,27 @@ function checkEvents(input: ReconciliationInput, volumes: Map<string, number>) {
     }
     undos.set(target.id, event);
   }
-  // A bound loss documents one physical waste event of the same package and ml.
+  // A bound loss documents one physical event of the same package and ml: a
+  // waste event, or for a comp served as a glass, the pour that served it.
   const bound = new Set<string>();
+  const comps = new Map<string, ReconciliationInput["movements"][number]>();
   for (const row of input.movements) {
     if (row.kind !== "waste" && row.kind !== "breakage" && row.kind !== "comp") continue;
     if (row.physicalEventId === null) continue;
     const event = events.get(row.physicalEventId);
-    if (!event || event.kind !== "waste" || event.packageId !== row.packageId
-      || event.quantityMl !== row.quantityMl || bound.has(event.id)) {
+    if (!event || (event.kind !== "waste" && (event.kind !== "pour" || row.kind !== "comp"))
+      || event.packageId !== row.packageId || event.quantityMl !== row.quantityMl || bound.has(event.id)) {
       throw new ReconciliationError("invalid_loss_binding");
     }
     bound.add(event.id);
+    if (event.kind === "pour") comps.set(event.id, row);
   }
-  return { events, undos };
+  return { events, undos, comps };
 }
 
 function checkLinks(input: ReconciliationInput, evidence: ReturnType<typeof checkEvents>,
   observations: ReturnType<typeof checkDuplicates>) {
-  const { events, undos } = evidence;
+  const { events, undos, comps } = evidence;
   const bySale = new Map<string, ReconciliationInput["links"][number]>();
   const byPour = new Map<string, ReconciliationInput["links"][number]>();
   for (const link of input.links) {
@@ -174,6 +177,8 @@ function checkLinks(input: ReconciliationInput, evidence: ReturnType<typeof chec
       || (undo !== undefined && micros(undo.occurredAt) < linked)) {
       throw new ReconciliationError("invalid_link");
     }
+    // A comped glass was not sold: a sale linked to it would deduct it twice.
+    if (comps.has(pour.id)) throw new ReconciliationError("invalid_loss_binding");
     bySale.set(sale.id, link);
     byPour.set(pour.id, link);
   }
