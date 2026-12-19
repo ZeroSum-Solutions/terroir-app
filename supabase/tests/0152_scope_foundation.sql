@@ -187,15 +187,19 @@ SELECT ok(
      'tenants_subtype_integrity_ct','businesses_subtype_integrity_ct','personal_contexts_subtype_integrity_ct')),
   'subtype triggers are initially deferred'
 );
--- Scope: only the fixture's tenant ids, which this transaction inserted; no database code creates tenants.
--- Proves each fixture tenant committed its subtype row past the deferred subtype triggers.
-SELECT is((SELECT count(*)::integer FROM public.tenants t WHERE t.id IN ('14000000-0000-0000-0000-000000000001','14000000-0000-0000-0000-000000000002','14000000-0000-0000-0000-000000000003')
+-- Scope for the next three: tenants tied to the fixture (its operating group, its auth users' actors, its tenant ids), all
+-- inserted by this transaction, so other runs' committed tenants never count while one a trigger added for the fixture would.
+-- Proves the fixture holds exactly three tenants, each with its subtype row past the deferred subtype triggers.
+SELECT is((SELECT count(*)::integer FROM public.tenants t
+  WHERE (t.id IN ('14000000-0000-0000-0000-000000000001','14000000-0000-0000-0000-000000000002','14000000-0000-0000-0000-000000000003')
+    OR t.id IN (SELECT id FROM public.businesses WHERE group_id = '13000000-0000-0000-0000-000000000001')
+    OR t.id IN (SELECT id FROM public.personal_contexts WHERE owner_actor_id IN (SELECT id FROM public.actors WHERE auth_user_id IN ('11000000-0000-0000-0000-000000000001','11000000-0000-0000-0000-000000000002','11000000-0000-0000-0000-000000000003','11000000-0000-0000-0000-000000000004','11000000-0000-0000-0000-000000000005','11000000-0000-0000-0000-000000000006','11000000-0000-0000-0000-000000000007'))))
   AND (EXISTS (SELECT 1 FROM public.businesses b WHERE b.id = t.id)
     OR EXISTS (SELECT 1 FROM public.personal_contexts p WHERE p.id = t.id))), 3, 'fixture has three complete tenants');
--- Proves exactly two of the fixture's tenants are businesses.
-SELECT is((SELECT count(*)::integer FROM public.businesses WHERE id IN ('14000000-0000-0000-0000-000000000001','14000000-0000-0000-0000-000000000002','14000000-0000-0000-0000-000000000003')), 2, 'fixture has two businesses');
--- Proves exactly one of the fixture's tenants is a personal context.
-SELECT is((SELECT count(*)::integer FROM public.personal_contexts WHERE id IN ('14000000-0000-0000-0000-000000000001','14000000-0000-0000-0000-000000000002','14000000-0000-0000-0000-000000000003')), 1, 'fixture has one personal context');
+-- Proves the fixture's operating group holds exactly two businesses.
+SELECT is((SELECT count(*)::integer FROM public.businesses WHERE group_id = '13000000-0000-0000-0000-000000000001'), 2, 'fixture has two businesses');
+-- Proves the fixture's auth users own exactly one personal context.
+SELECT is((SELECT count(*)::integer FROM public.personal_contexts WHERE owner_actor_id IN (SELECT id FROM public.actors WHERE auth_user_id IN ('11000000-0000-0000-0000-000000000001','11000000-0000-0000-0000-000000000002','11000000-0000-0000-0000-000000000003','11000000-0000-0000-0000-000000000004','11000000-0000-0000-0000-000000000005','11000000-0000-0000-0000-000000000006','11000000-0000-0000-0000-000000000007'))), 1, 'fixture has one personal context');
 SELECT is(
   (SELECT count(*)::integer FROM public.scope_grants
    WHERE actor_id = '12000000-0000-0000-0000-000000000001'),

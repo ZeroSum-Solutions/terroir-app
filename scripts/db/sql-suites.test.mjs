@@ -83,6 +83,77 @@ test("plpgsql bodies, strings, identifiers and comments are not transaction cont
   });
 });
 
+// Each body is what psql 17 sends as three statements, the middle one COMMIT. The preflight
+// must read the same split, or a COMMIT would run inside the runner's BEGIN and persist rows.
+const LONG_TAG = "t".repeat(79);
+const HIDDEN_COMMIT = {
+  "non-ASCII dollar tag": "select $é$'$é$;\ncommit;\nselect $é$'$é$;",
+  "79-character ASCII dollar tag": `select $${LONG_TAG}$'$${LONG_TAG}$;\ncommit;\nselect $${LONG_TAG}$'$${LONG_TAG}$;`,
+  "300-character dollar tag": `select $${"u".repeat(300)}$'$${"u".repeat(300)}$;\ncommit;\nselect $${"u".repeat(300)}$'$${"u".repeat(300)}$;`,
+  "dollar sign inside a non-ASCII identifier": "select 1 as é$x$;\ncommit;\nselect 1 as é$x$;",
+  "string after an identifier that ends in e": "select éE'\\';\ncommit;\nselect 'x';--'",
+  "dollar tag right after a number": "select 1$a$'$a$;\ncommit;\nselect 1$a$'$a$;",
+  "dollar tag right after a parameter": "select $1$a$'$a$;\ncommit;\nselect $1$a$'$a$;",
+};
+
+for (const [name, body] of Object.entries(HIDDEN_COMMIT)) {
+  test(`the preflight splits statements as psql does (${name})`, () => {
+    assert.deepEqual(sqlStatements(body).map((s) => s.keyword), ["select", "commit", "select"]);
+  });
+  test(`a suite whose COMMIT hides behind a ${name} is refused`, () => {
+    withSuites({ "supabase/tests/f.sql": suite(body) }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: .*transaction control/, "not refused");
+    });
+  });
+}
+
+const UNREADABLE = {
+  "psql variable interpolation": "select :foo;",
+  "quoted psql variable interpolation": "select :'foo';",
+  "a change to how psql reads strings": "set standard_conforming_strings = off;",
+  "the same change through set_config": "select set_config('standard_conforming_strings', 'off', true);",
+  "a client encoding change": "set client_encoding = 'SJIS';",
+  "set names": "SET NAMES 'SJIS';",
+  "a second session through dblink": "select dblink_exec('dbname=postgres', 'insert into t values (1)');",
+  "a foreign server": "create extension postgres_fdw;",
+  "copy to a program": "copy (select 1) to program 'true';",
+};
+
+test("a forward suite the preflight cannot read as psql would, or that opens a second session, is refused", () => {
+  for (const [name, statement] of Object.entries(UNREADABLE)) {
+    withSuites({ "supabase/tests/f.sql": suite(statement) }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: supabase\/tests\/f\.sql/, `not refused: ${name}`);
+    });
+  }
+});
+
+test("psql 17 lexing that is not transaction control is accepted", () => {
+  const body = [
+    "select 1::text, a[1:2] from (select array[1,2,3] as a) q;",
+    "select x'1f', b'01', n'x', U&'d\\0061t', 'it''s; commit;', 'a'\n'b';",
+    "select 1 as é$x$, 1 as ab$c$;",
+    "select $é$ commit; $é$;",
+    "select 1.5e3, .5, 1_000;",
+  ].join("\n");
+  withSuites({ "supabase/tests/f.sql": suite(body) }, (root) => {
+    assert.doesNotThrow(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root));
+  });
+});
+
+test("the runner checks, before its ROLLBACK, that the suite left its transaction open", () => {
+  withSuites({ "supabase/tests/f.sql": suite("select ok(true, 'body');") }, (root) => {
+    const script = forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root);
+    const marker = /\nBEGIN;\nset local terroir\.forward_runner = '([0-9a-f]{32})';\n/.exec(script);
+    assert.ok(marker, "the runner marks its own transaction right after BEGIN");
+    const check = script.lastIndexOf("FORWARD_SUITE_LEFT_RUNNER_TRANSACTION");
+    assert.ok(check > script.indexOf("select * from finish();"), "the check runs after the suite");
+    assert.ok(check < script.lastIndexOf("ROLLBACK;"), "and before the ROLLBACK");
+    assert.ok(script.slice(script.indexOf("select * from finish();")).includes(`is distinct from '${marker[1]}'`));
+    const again = forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root);
+    assert.notEqual(/forward_runner = '([0-9a-f]{32})'/.exec(again)[1], marker[1], "a fresh marker per run");
+  });
+});
+
 test("a forward suite without the transaction probe is refused", () => {
   withSuites({ "supabase/tests/f.sql": "select plan(1);\nselect ok(true);\nselect * from finish();\n" }, (root) => {
     assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: .*transaction probe/);

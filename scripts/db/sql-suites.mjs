@@ -6,6 +6,7 @@
 // is left unclassified. Every forward suite runs inside a transaction this runner
 // opens and rolls back; a suite file with its own transaction control is refused.
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,8 +103,15 @@ export const FORWARD_SUITE_HEADER = [
 ].join("\n");
 
 const CONTROL_KEYWORDS = new Set(["begin", "commit", "end", "rollback", "abort", "savepoint", "release"]);
-const DOLLAR_TAG = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/;
-const identChar = (c) => c !== undefined && /[A-Za-z0-9_$]/.test(c);
+// Token classes ported from psql 17 (src/fe_utils/psqlscan.l). ident_start is [A-Za-z\200-\377_]
+// and ident_cont adds digits and `$`; a dollar tag uses the same classes without `$`, at any
+// length. Every UTF-16 unit at or above U+0080 stands for the \200-\377 bytes of its UTF-8 form.
+const IDENT = /[A-Za-z_\u0080-\uffff][A-Za-z0-9_$\u0080-\uffff]*/y;
+const DOLLAR_DELIM = /\$(?:[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/y;
+const PARAM = /\$[0-9]+/y;
+const NUMBER = /0[xXoObB][0-9A-Fa-f_]*|[0-9][0-9_]*(?:\.[0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?/y;
+// Anything that would change how psql reads the rest of the file, or write from a second session.
+const UNFOLLOWABLE = /standard_conforming_strings|client_encoding|\bset\s+(?:session\s+|local\s+)?names\b|\bdblink|\bpostgres_fdw\b|\bcopy\b[^;]*\bprogram\b/i;
 
 function closingQuote(text, from, quote, backslashEscapes) {
   for (let i = from + 1; i < text.length; i += 1) {
@@ -125,50 +133,58 @@ function closingComment(text, from) {
 }
 
 /**
- * Splits psql input into top-level statements the way psql does: comments, quoted
- * strings, quoted identifiers and dollar-quoted bodies (plpgsql `begin ... end`) are
- * opaque, and an unquoted backslash starts a meta-command that runs to the end of the line.
+ * Splits psql input into top-level statements by psql 17's token rules: an identifier or a
+ * number (with any identifier glued to it) is one token, so a `$` or `'` inside it starts
+ * nothing; comments, strings, quoted identifiers and dollar-quoted bodies (plpgsql
+ * `begin ... end`) are opaque; an unquoted backslash starts a meta-command that runs to the
+ * end of the line. psql variable interpolation (`:name`, `:'name'`) is refused, not followed.
+ * It splits at every `;`, also inside parentheses, so it sees at least every statement psql sends.
  * @returns {{ keyword: string, control: boolean, meta: boolean, text: string }[]}
  */
 export function sqlStatements(text) {
   const out = [];
-  let code = "", start = -1, i = 0;
+  let words = [], start = -1, i = 0;
+  const at = (pattern) => { pattern.lastIndex = i; return pattern.exec(text)?.[0] ?? ""; };
   const flush = (end) => {
-    const words = code.toLowerCase().match(/[a-z_][a-z0-9_]*/g) ?? [];
     if (words.length) {
       const [keyword, second] = words;
       const control = CONTROL_KEYWORDS.has(keyword) || ((keyword === "start" || keyword === "prepare") && second === "transaction");
       out.push({ keyword, control, meta: false, text: text.slice(start, end).trim() });
     }
-    code = ""; start = -1;
+    words = []; start = -1;
   };
   while (i < text.length) {
     const c = text[i];
     if (c === "-" && text[i + 1] === "-") { const eol = text.indexOf("\n", i); i = eol < 0 ? text.length : eol; continue; }
-    if (c === "/" && text[i + 1] === "*") { i = closingComment(text, i); code += " "; continue; }
+    if (c === "/" && text[i + 1] === "*") { i = closingComment(text, i); continue; }
     if (c === ";") { flush(i + 1); i += 1; continue; }
     if (c === "\\") {
       flush(i);
       const eol = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
       out.push({ keyword: "\\", control: false, meta: true, text: text.slice(i, eol).trim() });
-      i = eol;
+      i = eol; continue;
+    }
+    if (start < 0 && !/[ \t\n\r\f\v]/.test(c)) start = i; // psql's whitespace is ASCII only
+    if (c === "'" || ((c === "e" || c === "E") && text[i + 1] === "'")) {
+      i = c === "'" ? closingQuote(text, i, "'", false) : closingQuote(text, i + 1, "'", true);
       continue;
     }
-    if (start < 0 && !/\s/.test(c)) start = i;
-    if (c === "'") {
-      const escaped = /[eE]/.test(text[i - 1] ?? "") && !identChar(text[i - 2]);
-      i = closingQuote(text, i, "'", escaped); code += " ";
-      continue;
+    if (c === '"') { i = closingQuote(text, i, '"', false); continue; }
+    if (c === ":" && text[i + 1] === ":") { i += 2; continue; }
+    if (c === ":" && /[A-Za-z_'"{\u0080-\uffff]/.test(text[i + 1] ?? "")) {
+      throw new Error(`psql variable interpolation: ${text.slice(i, i + 40)}`);
     }
-    if (c === '"') { i = closingQuote(text, i, '"', false); code += " "; continue; }
-    const tag = c === "$" && !identChar(text[i - 1]) ? DOLLAR_TAG.exec(text.slice(i, i + 80)) : null;
-    if (tag) {
-      const close = text.indexOf(tag[0], i + tag[0].length);
-      if (close < 0) throw new Error(`unterminated dollar-quoted body ${tag[0]}`);
-      i = close + tag[0].length; code += " ";
-      continue;
+    const delim = c === "$" ? at(DOLLAR_DELIM) : "";
+    if (delim) {
+      const close = text.indexOf(delim, i + delim.length);
+      if (close < 0) throw new Error(`unterminated dollar-quoted body ${delim.slice(0, 40)}`);
+      i = close + delim.length; continue;
     }
-    code += c; i += 1;
+    const number = at(PARAM) || at(NUMBER);
+    if (number) { i += number.length; i += at(IDENT).length; continue; }
+    const word = at(IDENT);
+    if (word) { words.push(word.toLowerCase()); i += word.length; continue; }
+    i += 1;
   }
   flush(text.length);
   return out;
@@ -176,8 +192,8 @@ export function sqlStatements(text) {
 
 /**
  * Refuses a forward suite (with its includes inlined) that does not start with the
- * transaction probe, or that has transaction control or a psql meta-command of its own.
- * Returns the inlined text.
+ * transaction probe, that has transaction control or a psql meta-command of its own, or that
+ * the check cannot follow as psql would. Returns the inlined text.
  */
 export function preflightForwardSuite(path, root = REPO_ROOT) {
   const refuse = (why) => new Error(`REFUSING: ${path} ${why}. The runner owns the transaction of every forward suite (docs/runbooks/sql-suites.md).`);
@@ -187,21 +203,25 @@ export function preflightForwardSuite(path, root = REPO_ROOT) {
   while (first < lines.length && /^\s*(--.*)?$/.test(lines[first])) first += 1;
   const rest = lines.slice(first).join("\n");
   if (!rest.startsWith(`${FORWARD_SUITE_HEADER}\n`)) throw refuse("does not start with the transaction probe (FORWARD_SUITE_HEADER)");
+  const escape = UNFOLLOWABLE.exec(rest);
+  if (escape) throw refuse(`changes how psql reads the file or opens a second session: ${escape[0].slice(0, 40)}`);
   let statements;
-  try {
-    statements = sqlStatements(rest.slice(FORWARD_SUITE_HEADER.length));
-  } catch (error) {
-    throw refuse(`cannot be checked: ${error.message}`);
-  }
+  try { statements = sqlStatements(rest.slice(FORWARD_SUITE_HEADER.length)); }
+  catch (error) { throw refuse(`cannot be checked: ${error.message}`); }
   const bad = statements.find((s) => s.control || s.meta);
   if (bad) throw refuse(`${bad.meta ? "has a psql meta-command" : "has its own transaction control"}: ${bad.text.slice(0, 80)}`);
   return text;
 }
 
-/** One forward suite as the runner sends it: cluster check, pgTAP prelude, then the file inside BEGIN ... ROLLBACK. */
-export function forwardSuiteScript(path, systemIdentifier, root = REPO_ROOT) {
+/**
+ * One forward suite as the runner sends it: cluster check, pgTAP prelude, then the file inside
+ * BEGIN ... ROLLBACK. A marker set right after BEGIN must still hold after the file, so a suite
+ * that ended the runner's transaction anyway fails the run instead of passing.
+ */
+export function forwardSuiteScript(path, systemIdentifier, root = REPO_ROOT, marker = randomBytes(16).toString("hex")) {
   const text = preflightForwardSuite(path, root);
-  return `${clusterGuardSql(systemIdentifier)}\n${PGTAP_PRELUDE}BEGIN;\n${text}\nROLLBACK;\n`;
+  const check = `do $forward_runner$ begin if current_setting('terroir.forward_runner', true) is distinct from '${marker}' then raise exception 'FORWARD_SUITE_LEFT_RUNNER_TRANSACTION'; end if; end $forward_runner$;`;
+  return `${clusterGuardSql(systemIdentifier)}\n${PGTAP_PRELUDE}BEGIN;\nset local terroir.forward_runner = '${marker}';\n${text}\n${check}\nROLLBACK;\n`;
 }
 
 /** The `not ok` lines of a TAP stream with the diagnostics that follow each, and any bail out. */

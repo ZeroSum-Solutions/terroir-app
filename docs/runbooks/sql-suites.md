@@ -28,23 +28,44 @@ The runner owns the transaction of every forward suite. For each file it sends:
 
 1. the check that the session is on the verified cluster,
 2. the pgTAP prelude (`create extension if not exists pgtap`, the search path),
-3. `BEGIN;`, the suite with its `\ir` includes inlined, then `ROLLBACK;`.
+3. `BEGIN;` and a random marker set with `set local terroir.forward_runner`,
+4. the suite with its `\ir` includes inlined,
+5. a check that the marker still holds, then `ROLLBACK;`.
 
-Nothing a forward suite writes survives the run. If a statement fails, `ON_ERROR_STOP`
-ends the psql session before `ROLLBACK;`, and Postgres aborts the open transaction. The
-only lasting effect is the one-time pgTAP extension from the prelude.
+Prevention is the preflight below: no suite file reaches the database if it has transaction
+control of its own. Detection is the marker check: if a suite still ended the runner's
+transaction (a `COMMIT` the preflight missed), the marker is gone, the check raises, and the
+run fails. Detection does not undo a commit; it makes it impossible to miss.
+
+If a statement fails, `ON_ERROR_STOP` ends the psql session before `ROLLBACK;`, and Postgres
+aborts the open transaction. The only lasting effect is the one-time pgTAP extension from the
+prelude. Postgres itself refuses `COMMIT` or `ROLLBACK` from a `DO` block, a function or a
+procedure while the runner's transaction block is open, so dynamic SQL cannot end it either.
 
 Before it takes the lock, the runner checks every forward suite and refuses the whole run if
 any file (includes inlined):
 
 - does not start with the transaction probe `FORWARD_SUITE_HEADER` (comment lines may come first),
 - contains its own transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`,
-  `ROLLBACK`, `ABORT`, `SAVEPOINT`, `RELEASE`, `PREPARE TRANSACTION`), or
-- contains any other psql meta-command, such as `\c`, `\gexec` or `\set AUTOCOMMIT on`.
+  `ROLLBACK`, `ABORT`, `SAVEPOINT`, `RELEASE`, `PREPARE TRANSACTION`),
+- contains any other psql meta-command, such as `\c`, `\gexec` or `\set AUTOCOMMIT on`,
+- uses psql variable interpolation (`:name`, `:'name'`, `:"name"`), which the check does not follow,
+- mentions `standard_conforming_strings`, `client_encoding` or `SET NAMES`, which change how
+  psql reads the rest of the file, or
+- mentions `dblink`, `postgres_fdw` or `COPY ... PROGRAM`, which write from a second session
+  that the runner's `ROLLBACK` does not reach. These words are refused anywhere in the file,
+  comments and strings included.
 
-The check reads statements the way psql does: comments, quoted strings, quoted identifiers
-and dollar-quoted bodies are skipped, so a plpgsql `begin ... end` block or `on commit drop`
-is not transaction control. An unterminated quote or comment is refused.
+The check splits statements with token rules ported from psql 17 (`src/fe_utils/psqlscan.l`).
+Identifiers and dollar-quote tags use psql's character classes, including every non-ASCII
+character, and a tag may have any length. A `$` inside an identifier belongs to it; after a
+number or a `$1` parameter it can open a dollar quote, as in psql. `E'` opens an escape string
+only when the `E` is a token of its own. Comments, strings, quoted identifiers and
+dollar-quoted bodies are skipped, so a plpgsql `begin ... end` block or `on commit drop` is
+not transaction control. An unterminated quote, comment or dollar-quoted body is refused.
+Where the check differs from psql it splits more, never less: it ends a statement at every
+`;`, while psql keeps a `;` inside parentheses or a `BEGIN ATOMIC` body. That can refuse a
+valid file; it cannot let a statement through.
 
 The probe at the top of each forward suite keeps the file safe when something other than
 this runner sends it, such as `pnpm verify:phase <suite>`:
