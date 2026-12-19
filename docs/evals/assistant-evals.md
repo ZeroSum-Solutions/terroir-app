@@ -387,10 +387,11 @@ message with no call id, which the absence check reads too; and an earlier turn'
 the scored turn's last input (W3), cited under its own call id or inside this
 turn's own group, which the per-turn rules already fail.
 
-`turn-describe-branches.test.ts` holds the describe branch reds, each failing on
-the scorer before the branch table and passing now: every branch passing on the
-unpatched product (bottle, package, delivery with and without a reversal, an
-approved wine with no stock); the described bottle emitted as `stock_lot` and
+`turn-describe-branches.test.ts` opens with a green baseline, which passes on the
+scorer before the branch table and now: every branch passing on the unpatched
+product (bottle, package, delivery with and without a reversal, an approved wine
+with no stock). The describe branch reds follow, each failing on the scorer before
+the branch table and passing now: the described bottle emitted as `stock_lot` and
 hidden from the reply (W-a), shown as kind `stock_lot`, `hidden` or `delivery`; a
 bottle cited under a `delivery` or `count` context; a context whose entity kind
 is `invoice`, `constructor` or `__proto__`, or with no entity; and a second group
