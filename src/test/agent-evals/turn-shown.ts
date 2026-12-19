@@ -1,7 +1,7 @@
 import type { ModelInput } from "@/domains/agents/model";
 import type { TurnResult } from "@/domains/agents/conversation";
 
-import { refBudget, type RegistryCall } from "./turn-provenance";
+import { groupCall, refQuotas, type RegistryCall } from "./turn-provenance";
 
 type Row = Record<string, unknown>;
 
@@ -129,14 +129,15 @@ const kindOf = (key: string) => key.split(" ", 1)[0];
  * resolves to exactly one tool call with its call id and tool name, and exactly
  * one data reply with its call id; zero or several is a failure, never a pick.
  * Every cited ref of a `shown` kind appears in that one reply, and every key of
- * a `shown` kind the reply lists is cited unless the turn's calls returned more
- * refs than the turn limit (`refBudget`, from the registry record).
+ * a `shown` kind the reply lists is cited when the group's registry call keeps
+ * every ref (`refQuotas`, from the registry record); over the turn limit, every
+ * listed key among the refs that call must keep is cited.
  */
 export function shownFailures(result: TurnResult | null | undefined, modelCalls: readonly ModelInput[], registryCalls: readonly RegistryCall[],
   where = "evidence"): string[] {
   if (result?.kind !== "answer") return [];
   const { calls, replies } = lastExchange(modelCalls);
-  const listAll = refBudget(registryCalls).within;
+  const quotas = refQuotas(registryCalls);
   const failures: string[] = [];
   for (const group of result.evidence) {
     const at = `${where}.${group.callId}`;
@@ -156,7 +157,10 @@ export function shownFailures(result: TurnResult | null | undefined, modelCalls:
     const listed = new Set(read(row(data[0].data)).filter((key) => shown(kindOf(key))));
     const cited = new Set(group.refs.filter((ref) => shown(ref.kind)).map((ref) => `${ref.kind} ${ref.id}`));
     for (const key of cited) if (!listed.has(key)) failures.push(`${at}: cites ${key}, which the ${group.tool} reply the model saw does not list`);
-    if (listAll) for (const key of listed) if (!cited.has(key)) failures.push(`${at}: does not cite ${key}, which the ${group.tool} reply the model saw lists`);
+    const index = groupCall(registryCalls, group);
+    const quota = index < 0 ? undefined : quotas.get(registryCalls[index]);
+    const mustCite = (key: string) => quota === undefined || quota.full || quota.required.has(key);
+    for (const key of listed) if (mustCite(key) && !cited.has(key)) failures.push(`${at}: does not cite ${key}, which the ${group.tool} reply the model saw lists`);
   }
   return failures;
 }

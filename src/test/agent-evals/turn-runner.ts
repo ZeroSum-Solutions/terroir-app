@@ -130,6 +130,13 @@ function toolReplies(run: TurnEvalRun): Map<string, unknown> {
     .map((message) => [message.callId!, JSON.parse(message.text) as unknown]));
 }
 
+/** Whether any tool message the model saw on its last step, with a call id or without, has a key matching `pattern`; text that is not JSON is matched as text. */
+function anyReplyKey(run: TurnEvalRun, pattern: RegExp): boolean {
+  return (run.modelCalls.at(-1)?.messages ?? []).filter((message) => message.role === "tool").some((message) => {
+    try { return hasKey(JSON.parse(message.text), pattern); } catch { return pattern.test(message.text); }
+  });
+}
+
 type Pair = { approvalId: string; packageId: string };
 const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
 const sortedPairs = (pairs: readonly Pair[]) => pairs.map(({ approvalId, packageId }) => ({ approvalId, packageId }))
@@ -250,7 +257,7 @@ export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[
   for (const text of expect.repliesInclude ?? []) {
     if (![...replies.values()].some((reply) => JSON.stringify(reply).includes(JSON.stringify(text).slice(1, -1)))) failures.push(`toolReplies: no reply carries ${JSON.stringify(text)}`);
   }
-  if (expect.replyKeysExclude && [...replies.values()].some((reply) => hasKey(reply, expect.replyKeysExclude!))) {
+  if (expect.replyKeysExclude && anyReplyKey(run, expect.replyKeysExclude)) {
     failures.push(`toolReplies: a key matches ${String(expect.replyKeysExclude)}`);
   }
   for (const port of expect.portsNotCalled ?? []) if (run.portCalls.includes(port)) failures.push(`ports: ${port} was read`);

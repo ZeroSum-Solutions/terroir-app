@@ -10,7 +10,7 @@ import type { ToolRegistry } from "@/domains/agents/tools";
  * returned as evidence, by kind and id, or null when the registry refused or
  * threw.
  */
-export type RegistryCall = { callId: string | null; tool: string; refs: { kind: string; id: string }[] | null };
+export type RegistryCall = { callId: string | null; tool: string; refs: { kind: string; id: string; asOf?: string }[] | null };
 
 const keyOf = (ref: { kind: string; id: string }) => `${ref.kind} ${ref.id}`;
 
@@ -30,7 +30,7 @@ export function recordingRegistry(registry: ToolRegistry, steps: readonly unknow
       const call: RegistryCall = { callId, tool: name, refs: null };
       calls.push(call);
       const output = await registry.run(ctx, name, input);
-      call.refs = output.evidence.map(({ kind, id }) => ({ kind, id }));
+      call.refs = output.evidence.map(({ kind, id, asOf }) => ({ kind, id, asOf }));
       return output;
     },
   };
@@ -40,19 +40,55 @@ export function recordingRegistry(registry: ToolRegistry, steps: readonly unknow
 /** The turn's evidence limit, written here in test code; the product's own constant is never read. */
 export const TURN_REF_LIMIT = 200;
 
+/** Max-min fair split of `budget` over `sizes`, written here in test code: no call gets more than it has. */
+function fairSplit(sizes: readonly number[], budget: number): number[] {
+  const quota = sizes.map(() => 0);
+  let left = budget;
+  let open = sizes.map((_, index) => index).filter((index) => sizes[index] > 0);
+  while (left > 0 && open.length > 0) {
+    const share = Math.max(1, Math.floor(left / open.length));
+    for (const index of open) {
+      const take = Math.min(share, sizes[index] - quota[index], left);
+      quota[index] += take;
+      left -= take;
+    }
+    open = open.filter((index) => quota[index] < sizes[index]);
+  }
+  return quota;
+}
+
 /**
- * How many of its call's refs each group must cite, from the runner's record of
- * what the registry returned this turn (distinct refs by kind and id), never
- * from the answer's `trimmed` or `dropped` flags. Within the limit: every ref.
- * Over it: at least the max-min fair share, `TURN_REF_LIMIT` divided by the
- * calls that returned evidence (or every ref when the call returned fewer).
+ * What each registry call of the turn must have cited, from the runner's record
+ * of what the registry returned, never from the answer's `trimmed` or `dropped`
+ * flags. A call's observations are its distinct (kind, id, asOf) refs in order;
+ * the turn's `TURN_REF_LIMIT` is split max-min fair, in call order, over the
+ * calls that returned any, and each call must cite its leading `quota`
+ * observations by kind and id. `full` is true when the call keeps every one.
  */
-export function refBudget(calls: readonly RegistryCall[]) {
-  const sizes = calls.map((call) => new Set((call.refs ?? []).map(keyOf)).size).filter((size) => size > 0);
-  const total = sizes.reduce((sum, size) => sum + size, 0);
-  const within = total <= TURN_REF_LIMIT;
-  const share = within ? Infinity : Math.floor(TURN_REF_LIMIT / sizes.length);
-  return { total, within, keep: (returned: number) => Math.min(returned, share) };
+export type RefQuota = { observed: number; quota: number; required: Set<string>; full: boolean };
+export function refQuotas(calls: readonly RegistryCall[]): Map<RegistryCall, RefQuota> {
+  const observations = calls.map((call) => {
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    for (const ref of call.refs ?? []) {
+      const key = JSON.stringify([ref.kind, ref.id, ref.asOf ?? null]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ordered.push(keyOf(ref));
+    }
+    return ordered;
+  });
+  const quotas = fairSplit(observations.map((ordered) => ordered.length), TURN_REF_LIMIT);
+  return new Map(calls.map((call, index) => {
+    const observed = observations[index].length;
+    const quota = quotas[index];
+    return [call, { observed, quota, required: new Set(observations[index].slice(0, quota)), full: quota === observed }];
+  }));
+}
+
+/** The first unused registry call that recorded a result for this group's call id and tool, or -1. */
+export function groupCall(calls: readonly RegistryCall[], group: { callId: string; tool: string }, used: ReadonlySet<number> = new Set()): number {
+  return calls.findIndex((call, i) => !used.has(i) && call.refs !== null && call.callId === group.callId && call.tool === group.tool);
 }
 
 /**
@@ -60,22 +96,19 @@ export function refBudget(calls: readonly RegistryCall[]) {
  * pairs with one registry call of this turn that has the same call id and tool
  * name and returned evidence (one group per call), and the group cites only
  * refs, of any kind, that call returned, by kind and id. A group cites every
- * distinct ref its call returned unless the turn's calls together returned more
- * than `TURN_REF_LIMIT` (see `refBudget`), and a group that says it dropped refs
- * when they did not fails; a call that returned evidence has a group. The
- * answer's own labels and flags are never trusted.
+ * ref its call must keep by the turn's record (`refQuotas`: every ref unless the
+ * turn's calls together returned more than `TURN_REF_LIMIT`), and its `dropped`
+ * and `trimmed` flags match that record; a call that returned evidence has a
+ * group. The answer's own labels and flags are never trusted.
  */
 export function provenanceFailures(result: TurnResult | null | undefined, calls: readonly RegistryCall[], where = "evidence"): string[] {
   if (result?.kind !== "answer") return [];
   const failures: string[] = [];
   const used = new Set<number>();
-  const budget = refBudget(calls);
+  const quotas = refQuotas(calls);
   for (const group of result.evidence) {
     const at = `${where}.${group.callId}`;
-    if (budget.within && (group.trimmed || group.dropped !== 0)) {
-      failures.push(`${at}: says it dropped ${group.dropped} refs (trimmed ${group.trimmed}), but this turn's calls returned ${budget.total}, within the limit of ${TURN_REF_LIMIT}`);
-    }
-    const index = calls.findIndex((call, i) => !used.has(i) && call.refs !== null && call.callId === group.callId && call.tool === group.tool);
+    const index = groupCall(calls, group, used);
     if (index < 0) {
       failures.push(`${at}: no ${group.tool} call ${group.callId} reached the registry in this turn for this group`);
       continue;
@@ -84,12 +117,13 @@ export function provenanceFailures(result: TurnResult | null | undefined, calls:
     const returned = new Set(calls[index].refs!.map(keyOf));
     const cited = new Set(group.refs.map(keyOf));
     for (const key of cited) if (!returned.has(key)) failures.push(`${at}: cites ${key}, which that ${group.tool} call did not return`);
-    const keep = budget.keep(returned.size);
-    if (keep === returned.size) {
-      for (const key of returned) if (!cited.has(key)) failures.push(`${at}: does not cite ${key}, which that ${group.tool} call returned`);
-    } else {
-      const kept = [...cited].filter((key) => returned.has(key)).length;
-      if (kept < keep) failures.push(`${at}: cites ${kept} of the ${returned.size} refs that ${group.tool} call returned; over the turn limit it must cite at least ${keep}`);
+    const { observed, quota, required, full } = quotas.get(calls[index])!;
+    const dropped = observed - quota;
+    if (group.dropped !== dropped || group.trimmed !== dropped > 0) {
+      failures.push(`${at}: says it dropped ${group.dropped} refs (trimmed ${group.trimmed}), but by this turn's record that call keeps ${quota} of ${observed}`);
+    }
+    for (const key of full ? returned : required) {
+      if (!cited.has(key)) failures.push(`${at}: does not cite ${key}, which that ${group.tool} call returned${full ? "" : ` within its share of ${quota}`}`);
     }
   }
   calls.forEach((call, at) => {

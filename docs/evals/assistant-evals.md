@@ -143,11 +143,13 @@ On top of each case's own expectations, every case checks that:
   evidence table fails, and so does a cited kind the table does not list for its
   tool. A group cites every reference its call returned and every SHOWN key its
   reply lists, unless this turn's calls together returned more than 200
-  references (the turn limit, written in the scorer): then each group must still
-  cite its fair share, 200 divided by the calls that returned evidence. That is
-  decided from the runner's record, never from the answer's `trimmed` or
-  `dropped` flags, and a group that says it dropped references in a turn within
-  the limit fails. A call that returned evidence has a group. The rule holds for
+  references (the turn limit, written in the scorer). Over the limit the scorer
+  splits the 200 max-min fair, in call order, over the calls that returned
+  evidence, and each group must cite its call's leading references up to that
+  share, and every SHOWN key its reply lists among them. That split is computed
+  from the runner's record, never from the answer's `trimmed` or `dropped`
+  flags, and a group whose flags do not match it fails. A call that returned
+  evidence has a group. The rule holds for
   the replayed turn and for a case's earlier turn too, and a replayed turn must
   end with the same result kind as the scored one;
 - no producer or wine name from the synthetic world appears in the tool
@@ -345,11 +347,14 @@ reply key reader.
 `turn-static-kinds.test.ts` holds the evidence table's reds, each built from the
 runner's record with no product patch, each with its exact message: the described
 bottle passing in the scored, replayed and earlier turn; the describe reply shown
-as `{"data":{"described":true,"kind":"hidden"}}` (with and without the id), with a
-null id, or with `described: false`, in the scored and in an earlier turn; the
+as `{"data":{"described":true,"kind":"hidden"}}` (with the id, without it, or with
+a null id), as kind `bottle` with a null id, or with `described: false`, in the
+scored and in an earlier turn; the
 `tracked_bottle` rename; a tool with no entry (`tracked_read`, `constructor`,
 `__proto__`); a cited kind missing from a known tool's table; the described wine's
-open bottle (N1); a forged `trimmed` flag within the turn limit; the fair share
-over the limit; and an earlier turn's lookup call and reply appended to the end of
+open bottle (N1); a forged `trimmed` flag within the turn limit; the exact
+max-min share over the limit (150 and 150 references, the leading ones, and 100,
+100 and 1, where an even third is not enough), on both legs; a money key in a tool
+message with no call id, which the absence check reads too; and an earlier turn's lookup call and reply appended to the end of
 the scored turn's last input (W3), cited under its own call id or inside this
 turn's own group, which the per-turn rules already fail.

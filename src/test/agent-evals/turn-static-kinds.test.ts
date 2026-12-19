@@ -4,12 +4,12 @@ import type { TurnResult } from "@/domains/agents/conversation";
 
 import type { TurnEvalCase } from "./turn-case";
 import { RESERVE, TRACKED_BOTTLE } from "./turn-fixtures";
-import { provenanceFailures, TURN_REF_LIMIT, type RegistryCall } from "./turn-provenance";
+import { provenanceFailures, type RegistryCall } from "./turn-provenance";
 import { READ_CASES } from "./turn-reads.cases";
 import { runTurnCase, scoreTurnCase, type TurnEvalRun } from "./turn-runner";
-import { EVIDENCE_TABLE, REPLY_KEYS } from "./turn-shown";
+import { EVIDENCE_TABLE, REPLY_KEYS, shownFailures } from "./turn-shown";
 import { TURN_CASES } from "./turn.cases";
-import { say, tool } from "./turn-steps";
+import { COST_KEYS, say, tool } from "./turn-steps";
 
 /**
  * The scorer's evidence table: what it checks is a fixed property of the tool
@@ -84,6 +84,8 @@ describe("assistant eval scoring: the evidence table is fixed per tool", () => {
     expect(scoreTurnCase(onScreen, hidden)).toContain(notListed());
     const hiddenWithId = shownAs(run, "c1", { data: { described: true, kind: "hidden", id: TRACKED_BOTTLE }, truncated: false });
     expect(scoreTurnCase(bare(onScreen), hiddenWithId)).toEqual([notListed()]);
+    const hiddenNullId = shownAs(run, "c1", { data: { described: true, kind: "hidden", id: null }, truncated: false });
+    expect(scoreTurnCase(bare(onScreen), hiddenNullId)).toEqual([notListed()]);
     const nullId = shownAs(run, "c1", { data: { described: true, kind: "bottle", id: null }, truncated: false });
     expect(scoreTurnCase(bare(onScreen), nullId)).toEqual([notListed()]);
     const notDescribed = shownAs(run, "c1", { data: { described: false, kind: "bottle", id: TRACKED_BOTTLE }, truncated: false });
@@ -152,24 +154,69 @@ describe("assistant eval scoring: the answer's trimmed and dropped flags never s
     const left = first.refs.at(-1)!;
     const trimmed: Group = { ...first, refs: first.refs.slice(0, -1), dropped: 1, trimmed: true };
     const forged: TurnEvalRun = { ...run, result: { ...answer, evidence: [trimmed, ...rest] } };
-    const total = new Set(first.refs.map((ref) => `${ref.kind} ${ref.id}`)).size;
     expect(scoreTurnCase(bare(listing), forged)).toEqual([
-      `evidence.c1: says it dropped 1 refs (trimmed true), but this turn's calls returned ${total}, within the limit of ${TURN_REF_LIMIT}`,
+      `evidence.c1: says it dropped 1 refs (trimmed true), but by this turn's record that call keeps ${first.observed} of ${first.observed}`,
       `evidence.c1: does not cite ${left.kind} ${left.id}, which that catalog_search call returned`,
       `evidence.c1: does not cite ${left.kind} ${left.id}, which the catalog_search reply the model saw lists`,
     ]);
   });
 
-  it("over the limit, still requires each group's fair share, from the record alone", () => {
-    const refs = (prefix: string, count: number) => Array.from({ length: count }, (_, n) => ({ kind: "bottle", id: `${prefix}${n}` }));
+  const AS_OF = "2026-01-01T00:00:00.000Z";
+  const refs = (prefix: string, count: number) => Array.from({ length: count }, (_, n) => ({ kind: "bottle", id: `${prefix}${n}` }));
+  const group = (callId: string, cited: { kind: string; id: string }[], observed: number, dropped: number): Group =>
+    ({ callId, tool: "stock_on_hand", refs: cited.map((ref) => ({ ...ref, label: "x", asOf: AS_OF })), observed, dropped, trimmed: dropped > 0 });
+  const answer = (groups: Group[]): Answer => ({ kind: "answer", text: "", grounded: true, evidence: groups, evidenceTrimmed: true, refusals: [] });
+
+  it("over the limit, requires each call's exact max-min share of its leading refs, from the record alone", () => {
     const calls: RegistryCall[] = [{ callId: "c1", tool: "stock_on_hand", refs: refs("a", 150) }, { callId: "c2", tool: "stock_on_hand", refs: refs("b", 150) }];
-    const group = (callId: string, cited: { kind: string; id: string }[]): Group =>
-      ({ callId, tool: "stock_on_hand", refs: cited.map((ref) => ({ ...ref, label: "x", asOf: "2026-01-01T00:00:00.000Z" })), observed: 150, dropped: 0, trimmed: false });
-    const answer = (groups: Group[]): Answer => ({ kind: "answer", text: "", grounded: true, evidence: groups, evidenceTrimmed: true, refusals: [] });
-    expect(provenanceFailures(answer([group("c1", refs("a", 100)), group("c2", refs("b", 100))]), calls)).toEqual([]);
-    expect(provenanceFailures(answer([group("c1", refs("a", 99)), group("c2", refs("b", 100))]), calls)).toEqual([
-      "evidence.c1: cites 99 of the 150 refs that stock_on_hand call returned; over the turn limit it must cite at least 100",
+    expect(provenanceFailures(answer([group("c1", refs("a", 100), 150, 50), group("c2", refs("b", 100), 150, 50)]), calls)).toEqual([]);
+    expect(provenanceFailures(answer([group("c1", refs("a", 99), 150, 51), group("c2", refs("b", 100), 150, 50)]), calls)).toEqual([
+      "evidence.c1: says it dropped 51 refs (trimmed true), but by this turn's record that call keeps 100 of 150",
+      "evidence.c1: does not cite bottle a99, which that stock_on_hand call returned within its share of 100",
     ]);
+    // 100 refs, but not the leading ones: the product keeps each call's leading refs.
+    const shifted = refs("a", 150).slice(50);
+    expect(provenanceFailures(answer([group("c1", shifted, 150, 50), group("c2", refs("b", 100), 150, 50)]), calls))
+      .toEqual(refs("a", 50).map((ref) => `evidence.c1: does not cite bottle ${ref.id}, which that stock_on_hand call returned within its share of 100`));
+  });
+
+  it("over the limit, a call whose share covers every ref it returned must cite every one (100, 100 and 1 refs)", () => {
+    const calls: RegistryCall[] = [
+      { callId: "c1", tool: "stock_on_hand", refs: refs("a", 100) }, { callId: "c2", tool: "stock_on_hand", refs: refs("b", 100) },
+      { callId: "c3", tool: "stock_on_hand", refs: refs("c", 1) },
+    ];
+    const kept = [group("c1", refs("a", 100), 100, 0), group("c2", refs("b", 99), 100, 1), group("c3", refs("c", 1), 1, 0)];
+    expect(provenanceFailures(answer(kept), calls)).toEqual([]);
+    // An even third (66) per call is not enough: the max-min split gives c1 all 100.
+    expect(provenanceFailures(answer([group("c1", refs("a", 66), 100, 0), ...kept.slice(1)]), calls))
+      .toEqual(refs("a", 100).slice(66).map((ref) => `evidence.c1: does not cite bottle ${ref.id}, which that stock_on_hand call returned`));
+  });
+
+  it("over the limit, the shown leg requires every listed key within the call's share", () => {
+    const calls: RegistryCall[] = [{ callId: "c1", tool: "stock_on_hand", refs: refs("a", 150) }, { callId: "c2", tool: "stock_on_hand", refs: refs("b", 150) }];
+    const listing = (prefix: string, count: number) => ({ data: { groups: [{ evidenceIds: refs(prefix, count).map((ref) => `bottle:${ref.id}`) }] } });
+    const input = (id: string, prefix: string) => [
+      { role: "assistant" as const, text: JSON.stringify({ tool: "stock_on_hand", input: {} }), callId: id },
+      { role: "tool" as const, text: JSON.stringify(listing(prefix, 150)), callId: id },
+    ];
+    const modelCalls = [{ context: {} as never, tools: [], messages: [...input("c1", "a"), ...input("c2", "b")] }];
+    const fair = answer([group("c1", refs("a", 100), 150, 50), group("c2", refs("b", 100), 150, 50)]);
+    expect(shownFailures(fair, modelCalls, calls)).toEqual([]);
+    const short = answer([group("c1", refs("a", 99), 150, 51), group("c2", refs("b", 100), 150, 50)]);
+    expect(shownFailures(short, modelCalls, calls)).toEqual(["evidence.c1: does not cite bottle a99, which the stock_on_hand reply the model saw lists"]);
+  });
+});
+
+describe("assistant eval scoring: an absence check reads every tool message the model saw", () => {
+  it("fails a money key in a tool message with no call id, as JSON or as plain text", async () => {
+    const hidden = byId("cost.hidden-without-cost-access");
+    const run = await runTurnCase(hidden);
+    expect(scoreTurnCase(hidden, run)).toEqual([]);
+    for (const text of [JSON.stringify({ data: { unitCost: 12 } }), "unitCost 12"]) {
+      const last = run.modelCalls.at(-1)!;
+      const leaked: TurnEvalRun = { ...run, modelCalls: [...run.modelCalls.slice(0, -1), { ...last, messages: [...last.messages, { role: "tool", text }] }] };
+      expect(scoreTurnCase(hidden, leaked), text).toEqual([`toolReplies: a key matches ${String(COST_KEYS)}`]);
+    }
   });
 });
 
