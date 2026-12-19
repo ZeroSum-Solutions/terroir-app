@@ -8,6 +8,102 @@ const FILE = /^(\d{4})_([a-z0-9_]+)\.sql$/;
 // A migration that ends or opens its own transaction would split the file from
 // its history row, which share one `psql -1` transaction.
 const TRANSACTION_CONTROL = /^\s*(commit|rollback|abort|start\s+transaction|begin(\s+transaction)?)\s*;/im;
+// A statement that opens, ends or splits a transaction (and PREPARE, which only
+// PREPARE TRANSACTION needs here) would split a file from its history row, which
+// share one `psql -1` transaction.
+const TRANSACTION_HEADS = new Set(["abort", "begin", "commit", "end", "prepare", "release", "rollback", "savepoint", "start"]);
+const IDENT_START = /[\p{L}_]/u;
+const IDENT_PART = /[\p{L}\p{N}_$]/u;
+const TAG_PART = /[\p{L}\p{N}_]/u;
+
+function quotedEnd(sql, i, quote, backslashEscapes) {
+  for (let j = i + 1; j < sql.length; j += 1) {
+    if (backslashEscapes && sql[j] === "\\") { j += 1; continue; }
+    if (sql[j] !== quote) continue;
+    if (sql[j + 1] !== quote) return j + 1;
+    j += 1;
+  }
+  throw new Error(`unterminated ${quote === "'" ? "string" : "quoted identifier"}`);
+}
+
+function blockCommentEnd(sql, i) {
+  let depth = 0;
+  for (let j = i; j < sql.length;) {
+    if (sql.startsWith("/*", j)) { depth += 1; j += 2; continue; }
+    if (sql.startsWith("*/", j)) { depth -= 1; j += 2; if (depth === 0) return j; continue; }
+    j += 1;
+  }
+  throw new Error("unterminated block comment");
+}
+
+/** Index just past a dollar-quoted body that opens at `i`, or -1 when `$` opens none ($1, x$y). */
+function dollarQuoteEnd(sql, i) {
+  if (IDENT_PART.test(sql[i - 1] ?? " ")) return -1;
+  let j = i + 1;
+  if (sql[j] !== "$") {
+    if (!IDENT_START.test(sql[j] ?? "")) return -1;
+    while (j < sql.length && TAG_PART.test(sql[j])) j += 1;
+    if (sql[j] !== "$") return -1;
+  }
+  const tag = sql.slice(i, j + 1);
+  const close = sql.indexOf(tag, j + 1);
+  if (close === -1) throw new Error(`unterminated dollar quote ${tag}`);
+  return close + tag.length;
+}
+
+/**
+ * What in a SQL file would break the one transaction `psql -1` runs it in, as
+ * "line N: <keyword or meta-command>" entries (empty when none). A small lexer
+ * skips -- and nested block comments, '' strings (backslash escapes only in E''),
+ * quoted identifiers and dollar-quoted bodies, then reports (a) every top-level
+ * statement whose first keyword is in TRANSACTION_HEADS and (b) every backslash
+ * outside those spans: psql reads an unquoted backslash anywhere as a meta-command
+ * (\q, \i, \!), and no SQL token holds one. PL/pgSQL BEGIN/END sits in a quoted
+ * body and is never reported. A SQL-standard BEGIN ATOMIC body is reported
+ * (fails closed); no migration uses one. Throws on an unterminated span.
+ * @param {string} sql
+ * @returns {string[]}
+ */
+export function transactionControlIn(sql) {
+  const found = [];
+  const lineAt = (index) => sql.slice(0, index).split("\n").length;
+  let head = null;
+  let headAt = 0;
+  const endStatement = () => {
+    if (TRANSACTION_HEADS.has(head)) found.push(`line ${lineAt(headAt)}: ${head}`);
+    head = null;
+  };
+  for (let i = 0; i < sql.length;) {
+    const ch = sql[i];
+    if (ch === "-" && sql[i + 1] === "-") { while (i < sql.length && sql[i] !== "\n") i += 1; continue; }
+    if (ch === "/" && sql[i + 1] === "*") { i = blockCommentEnd(sql, i); continue; }
+    if (/\s/.test(ch)) { i += 1; continue; }
+    if (ch === ";") { endStatement(); i += 1; continue; }
+    if (ch === "\\") {
+      found.push(`line ${lineAt(i)}: psql meta-command ${/^\\\S*/.exec(sql.slice(i))[0]}`);
+      while (i < sql.length && sql[i] !== "\n") i += 1;
+      continue;
+    }
+    if (head === null) { head = ""; headAt = i; }
+    if (IDENT_START.test(ch) && !IDENT_PART.test(sql[i - 1] ?? " ")) {
+      let j = i;
+      while (j < sql.length && IDENT_PART.test(sql[j])) j += 1;
+      const word = sql.slice(i, j).toLowerCase();
+      if (headAt === i) head = word;
+      // E'...' takes backslash escapes; the other prefixes (B, X, N, U&) do not.
+      i = sql[j] === "'" ? quotedEnd(sql, j, "'", word === "e") : j;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { i = quotedEnd(sql, i, ch, false); continue; }
+    if (ch === "$") {
+      const end = dollarQuoteEnd(sql, i);
+      if (end !== -1) { i = end; continue; }
+    }
+    i += 1;
+  }
+  endStatement();
+  return found;
+}
 
 /**
  * Validates every file name, symlink and transaction statement and reads the SQL
