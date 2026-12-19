@@ -36,7 +36,7 @@ dynamic and catch-all segments, parallel-route slots and `node_modules` folders 
   or a backtick, and the two need not match. A comment or a string counts, not only a directive.
   Each such file in the map needs a row with method `server action`. A file that is both a write route file and a server
   action file needs both: a row for each write method and a `server action` row.
-  None exist on main today, so the table has no such row.
+  No row in the table has method `server action` today.
 
 ## The "assistant can propose" column
 
@@ -131,6 +131,6 @@ reason. A path to a proposal that names no marker is not seen (see "Not covered"
 - `src/app/api/pilot/agent/turn/route.ts`: Row `Run an assistant turn`: a conversation turn that ends in at most one proposal.
 - `src/domains/agents/conversation/propose-step.ts`: Comment only; names the capabilities the propose function checks. Reached from the turn route.
 - `src/domains/agents/ports.ts`: Comment only; says the transport reaches the propose function and nothing else.
-- `src/test/contracts/agent-action-map.data.ts`: Row `Run an assistant turn` names the propose-only writer by function, and a not-covered line names the client's markers.
+- `src/test/contracts/agent-action-map.data.ts`: Row `Run an assistant turn` names the propose-only writer by function, a not-covered line names the client's markers, and the scope paragraph names `proposalOnlyFetch`.
 - `src/test/contracts/agent-action-map.helpers.ts`: This check's own marker list.
 - `src/types/database.ts`: Generated database types name every function, including the propose function.

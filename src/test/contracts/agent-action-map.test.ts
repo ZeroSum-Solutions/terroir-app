@@ -89,9 +89,9 @@ describe("render", () => {
   });
 
   it("computes the server action sentence from the rows", () => {
-    expect(make([row()])).toContain("None exist on main today");
+    expect(make([row()])).toContain("No row in the table has method `server action` today.");
     const withAction = make([row(), row({ handler: "src/app/pilot/x/actions.ts", method: "server action" })]);
-    expect(withAction).not.toContain("None exist on main today");
+    expect(withAction).not.toContain("No row in the table has method `server action`");
     expect(withAction).toContain("1 such row is in the table.");
     expect(withAction).toContain("Assistant can propose: 0 of 2 write actions.");
   });

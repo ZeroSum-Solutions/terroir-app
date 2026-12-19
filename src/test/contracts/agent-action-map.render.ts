@@ -13,7 +13,7 @@ export type ActionMapData = Readonly<{
 
 function serverActionSentence(rows: readonly ActionRow[]): string {
   const n = rows.filter((r) => r.method === "server action").length;
-  return n === 0 ? "  None exist on main today, so the table has no such row." : `  ${n} such ${n === 1 ? "row is" : "rows are"} in the table.`;
+  return n === 0 ? "  No row in the table has method `server action` today." : `  ${n} such ${n === 1 ? "row is" : "rows are"} in the table.`;
 }
 
 const NUMBER_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
