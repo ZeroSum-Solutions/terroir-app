@@ -161,8 +161,9 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   `analyzeVitest`); and the worker flag `--disallow-code-generation-from-strings` (set in
   `live-selection.mjs`), which makes `eval` and `new Function` throw. Under a marker the
   fixture also refuses a caller-supplied guard, transport or owner session
-  (`assertNoLiveInjection` in `pilot-fresh-guarded.ts`), and the owner session refuses a
-  body with a line that starts with a backslash (`assertNoMetaCommandLine` in
+  (`assertNoLiveInjection` in `pilot-fresh-guarded.ts`; a suite that rewrites its own
+  environment first can turn this one off, see the limits below), and the owner session
+  refuses a body with a line that starts with a backslash (`assertNoMetaCommandLine` in
   `pilot-fresh-sql.ts`). These hold only for requests that go through the fixture.
 
   Refused today: suites that build their own Supabase client or do not use the shared
@@ -229,8 +230,10 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     key built at run time is not seen. The worker flag stops the code built from strings
     that it would lead to, but not every other computed member.
   - Changing `process.env` (an assignment, or `delete process.env.NAME`) before the
-    fixture reads it. The fixture's marker and record checks still run against the
-    runner's record under the lock.
+    fixture reads it. `assertNoLiveInjection` reads that same environment when it is
+    called, so a suite that clears the marker and the live variables first also turns
+    that refusal off, and can then hand the fixture its own guard and transport. The
+    fixture's own marker and record checks run only when it is not handed a guard.
   - What a package on the allowlist does: admission reads the suite's source, not the
     package's.
   - A psql meta-command later in a line (`select 1; \! cmd`): the owner session refuses
