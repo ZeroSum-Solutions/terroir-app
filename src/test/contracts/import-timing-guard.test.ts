@@ -5,17 +5,18 @@
 // candidate API inside a verified run. A host name that merely contains a loopback
 // address, or the candidate API with no verification marker, is refused before the
 // script reads its CSV or builds a client.
-import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
 import { REPO_ROOT } from "../../../scripts/local/candidate-target.mjs";
+import { runBounded } from "../bounded-child";
 
+// Each refusal took 0.2 s under a full local run; the bound is the 8 s floor for short
+// children (src/test/bounded-child.ts), well inside the 60 s test timeout.
 function runScript(url: string) {
-  return spawnSync(process.execPath, ["--import", "tsx", join(REPO_ROOT, "scripts/run-live-import-timing.ts"), "no-such-file.csv"], {
+  return runBounded(process.execPath, ["--import", "tsx", join(REPO_ROOT, "scripts/run-live-import-timing.ts"), "no-such-file.csv"], 8_000, {
     cwd: REPO_ROOT,
-    encoding: "utf8",
     env: {
       PATH: process.env.PATH ?? "",
       HOME: process.env.HOME ?? "",
@@ -23,7 +24,6 @@ function runScript(url: string) {
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "synthetic-publishable",
       SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-role",
     } as unknown as NodeJS.ProcessEnv,
-    timeout: 60_000,
   });
 }
 

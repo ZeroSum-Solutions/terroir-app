@@ -2,11 +2,12 @@
 // former validate-bulk-import.test.ts). Not a test file: it registers no
 // tests; each suite calls afterAll(cleanupTempDirs) itself.
 
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { runBounded } from "../bounded-child";
 
 
 // Canonical 13-column header + a minimal-but-valid data row, shared by the
@@ -47,13 +48,22 @@ export const VALIDATOR_CLI = join(process.cwd(), "scripts", "validate-bulk-impor
 export const GENERATOR_CLI = join(process.cwd(), "scripts", "fixtures", "generate-partner-cellar.mjs");
 export const RUNNER_SH = join(process.cwd(), "scripts", "run-bulk-import-test.sh");
 
+// Bounds for the synchronous CLI runs below (see src/test/bounded-child.ts). Under a
+// full local run of the src tree the slowest validator run took 1.2 s, the slowest
+// generator run 0.15 s and the runner 3.9 s. Short runs get an 8 s floor, so three
+// in one test still fit its 30 s timeout. The runner gets 20 s: about 3x its
+// estimated hosted CI time, inside the 30 s beforeAll that makes the call.
+export const VALIDATOR_BOUND_MS = 8_000;
+export const GENERATOR_BOUND_MS = 8_000;
+export const RUNNER_BOUND_MS = 20_000;
+
 export function runValidator(csvPath: string, manifestPath?: string) {
   const args = manifestPath ? [VALIDATOR_CLI, csvPath, manifestPath] : [VALIDATOR_CLI, csvPath];
-  return spawnSync(TSX, args, { encoding: "utf8" });
+  return runBounded(TSX, args, VALIDATOR_BOUND_MS);
 }
 
 export function runGenerator(args: string[]) {
-  const result = spawnSync(process.execPath, [GENERATOR_CLI, ...args], { encoding: "utf8" });
+  const result = runBounded(process.execPath, [GENERATOR_CLI, ...args], GENERATOR_BOUND_MS);
   if (result.status !== 0) {
     throw new Error(`generator CLI failed (status ${result.status}): ${result.stderr}`);
   }

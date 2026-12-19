@@ -8,9 +8,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
 
 import { afterEach, describe, expect, it } from "vitest";
+
+import { runBounded } from "@/test/bounded-child";
 
 const SCRIPT = resolve("scripts/generate-product-contract-conformance.mjs");
 const roots: string[] = [];
@@ -73,7 +74,7 @@ function fixture() {
 }
 
 function run(root: string, mode: "--write" | "--check") {
-  return spawnSync(
+  return runBounded(
     process.execPath,
     [
       SCRIPT,
@@ -83,7 +84,10 @@ function run(root: string, mode: "--write" | "--check") {
       "docs/product-contract-conformance.json",
       mode,
     ],
-    { cwd: root, encoding: "utf8" },
+    // The slowest run took 0.26 s under a full local run; short runs get an 8 s
+    // floor, so three in one test still fit its 30 s timeout (src/test/bounded-child.ts).
+    8_000,
+    { cwd: root },
   );
 }
 

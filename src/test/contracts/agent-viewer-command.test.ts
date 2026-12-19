@@ -1,7 +1,6 @@
 // `pnpm agent:viewer`, with no database: its arguments, and the files it writes and
 // removes. The live part (lock, stack checks, marker, fixture) is the same path the
 // live suites take; see live-stack.test.ts and pilot-fresh-guard.test.ts.
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +12,7 @@ import {
 } from "../../../scripts/local/agent-viewer-files.mjs";
 import { parseViewerArgs, runViewer } from "../../../scripts/local/agent-viewer.mjs";
 import { REPO_ROOT } from "../../../scripts/local/candidate-target.mjs";
+import { runBounded } from "../bounded-child";
 
 const RUN_ID = "mjabc123-0123456789ab";
 const EMAIL = `pilot-fresh-${RUN_ID}-agent@example.test`;
@@ -128,9 +128,10 @@ describe("cleanup files", () => {
 
 describe("pnpm agent:viewer refusals", () => {
   // Run with a clean environment and a temporary HOME: both refusals come before
-  // the stack lock, so no lock directory may appear.
-  const run = (...args: string[]) => spawnSync(process.execPath, ["scripts/local/agent-viewer.mjs", ...args], {
-    cwd: REPO_ROOT, env: { HOME: home, PATH: process.env.PATH } as unknown as NodeJS.ProcessEnv, encoding: "utf8", timeout: 20_000,
+  // the stack lock, so no lock directory may appear. Each run took 0.2 s under a full
+  // local run; the bound is the 8 s floor for short children (src/test/bounded-child.ts).
+  const run = (...args: string[]) => runBounded(process.execPath, ["scripts/local/agent-viewer.mjs", ...args], 8_000, {
+    cwd: REPO_ROOT, env: { HOME: home, PATH: process.env.PATH } as unknown as NodeJS.ProcessEnv,
   });
   const lock = () => existsSync(join(home, ".cache/terroir-rebuild/db.lock"));
 
