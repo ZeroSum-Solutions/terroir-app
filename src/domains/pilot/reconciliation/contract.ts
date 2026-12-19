@@ -46,7 +46,8 @@ const movementSchema = z.discriminatedUnion("kind", [
   // or, for a comp served as a glass, the pour that served it, or null for a
   // standalone loss that no physical event records. A bound loss never deducts
   // physically: its event does, exactly once. A comp bound to a pour deducts
-  // commercially, because a pour does not.
+  // commercially, because a pour does not. Each side applies in its own window,
+  // and a window holding only one side names the other as a timing difference.
   z.strictObject({
     ...row, kind: z.enum(["waste", "breakage", "comp"]), quantityMl: wholeMl.min(1),
     physicalEventId: custodyId.nullable(),
@@ -97,11 +98,12 @@ export const reconciliationInputSchema = z.strictObject({
 });
 export type ReconciliationInput = z.infer<typeof reconciliationInputSchema>;
 
-// Priority, then the originating row ID within each class. The first six name
-// timing differences across a window boundary that a recorded link, reversal or
-// arrival proves. The specification's seven kinds follow in its order.
+// Priority, then the originating row ID within each class. The first seven name
+// timing differences across a window boundary that a recorded link, comp
+// binding, reversal or arrival proves. The specification's seven kinds follow
+// in its order.
 export const priority = [
-  "sale_in_earlier_window", "pour_in_earlier_window", "pour_after_cutoff",
+  "sale_in_earlier_window", "comp_in_earlier_window", "pour_in_earlier_window", "pour_after_cutoff",
   "receipt_reversed_after_cutoff", "reversal_of_earlier_window", "transfer_booked_in_earlier_window",
   "unmatched_pour", "void_or_refund", "duplicate_import", "late_receipt",
   "transfer_not_received", "unmapped_sale", "wrong_package_or_vintage",

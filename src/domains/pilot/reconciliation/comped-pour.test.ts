@@ -38,18 +38,19 @@ describe("a comp served as a pour", () => {
     // A comp after cutoff is evidence only, so the first window still offers the pour.
     expect(table(first)).toEqual([1500, 1350, 1350, -150, 0]);
     expect(named(first)).toEqual([["unmatched_pour", -150, [pour.id]]]);
-    expect(table(second)).toEqual([1200, 1350, 1350, 150, 150]);
-    expect(second.candidates).toEqual([]);
+    expect(table(second)).toEqual([1200, 1350, 1350, 150, 0]);
+    expect(named(second)).toEqual([["pour_in_earlier_window", 150, [pour.id, comp.id]]]);
   });
 
   it("deducts each side once across two windows when the pour follows the comp", () => {
     const [firstInput, secondInput] = chain({ events: [{ ...pour, occurredAt: later }], movements: [comp] }, 1500, 1350);
     const first = only(reconcile(firstInput));
     const second = reconcile(secondInput);
-    expect(table(first)).toEqual([1350, 1500, 1500, 150, 150]);
-    expect(table(only(second))).toEqual([1500, 1350, 1350, -150, -150]);
-    expect(only(second).candidates).toEqual([]);
-    // The earlier comp withholds the unmatched pour, so the hash pins it.
+    expect(table(first)).toEqual([1350, 1500, 1500, 150, 0]);
+    expect(named(first)).toEqual([["pour_after_cutoff", 150, [pour.id, comp.id]]]);
+    expect(table(only(second))).toEqual([1500, 1350, 1350, -150, 0]);
+    expect(named(only(second))).toEqual([["comp_in_earlier_window", -150, [pour.id, comp.id]]]);
+    // The earlier comp names the timing difference, so the hash pins it.
     secondInput.movements[0].id = id(42);
     expect(reconcile(secondInput).inputSha256).not.toBe(second.inputSha256);
   });

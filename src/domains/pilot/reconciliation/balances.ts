@@ -40,6 +40,26 @@ function applyTransfer(evidence: Evidence, row: Balance, movement: Extract<Movem
   if (!booked && arrived) suggest(row, "transfer_booked_in_earlier_window", delta, movement.id);
 }
 
+function activeAtCutoff(evidence: Evidence, pourId: string) {
+  const undo = evidence.undos.get(pourId);
+  return undo === undefined || afterCutoff(evidence.window, undo.occurredAt);
+}
+
+/** A comp in the window whose bound pour falls in another window names that difference. */
+function compTiming(evidence: Evidence, row: Balance, pourId: string, quantityMl: number, compId: string,
+  cited: Cited) {
+  const { window, events, undos } = evidence;
+  const pour = events.get(pourId)!;
+  const undo = undos.get(pourId);
+  if (afterCutoff(window, pour.occurredAt)) {
+    if (undo) cited.add(undo.id);
+    else suggest(row, "pour_after_cutoff", quantityMl, compId, pourId);
+  } else if (atOrBeforeOpening(window, pour.occurredAt)) {
+    if (!activeAtCutoff(evidence, pourId)) cited.add(undo!.id);
+    else suggest(row, "pour_in_earlier_window", quantityMl, compId, pourId);
+  }
+}
+
 export function applyMovements(evidence: Evidence, rows: Rows, cited: Cited) {
   const { input, window, movements, reversals } = evidence;
   for (const movement of input.movements) {
@@ -74,6 +94,7 @@ export function applyMovements(evidence: Evidence, rows: Rows, cited: Cited) {
       // physical one, so a comp bound to it is the glass's commercial use.
       const poured = evidence.events.get(movement.physicalEventId)!.kind === "pour";
       effect(row, id, kind, poured ? -movement.quantityMl : 0, 0, { documentsId: movement.physicalEventId });
+      if (poured) compTiming(evidence, row, movement.physicalEventId, movement.quantityMl, id, cited);
       continue;
     }
     const delta = movementDelta(movement, volume);
@@ -84,10 +105,6 @@ export function applyMovements(evidence: Evidence, rows: Rows, cited: Cited) {
   }
 }
 
-function activeAtCutoff(evidence: Evidence, pourId: string) {
-  const undo = evidence.undos.get(pourId);
-  return undo === undefined || afterCutoff(evidence.window, undo.occurredAt);
-}
 
 /** A sale whose linked pour falls in another window names that difference. */
 function saleTiming(evidence: Evidence, row: Balance, sale: Observation, cited: Cited) {
@@ -185,9 +202,12 @@ export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
     if (kind !== "pour" || !activeAtCutoff(evidence, id)) continue;
     const link = matched.get(id);
     const sale = link && observations.get(link.observationId)!;
-    // A comp recorded by cutoff explains its pour. One after cutoff is evidence only.
+    // A comp recorded by cutoff explains its pour: in this window it is the
+    // pour's commercial use, in an earlier one a timing difference. A comp
+    // after cutoff is evidence only.
     const comp = comps.get(id);
-    if (comp && !afterCutoff(window, comp.occurredAt)) cited.add(comp.id);
+    if (comp && atOrBeforeOpening(window, comp.occurredAt)) suggest(row, "comp_in_earlier_window", -quantityMl, id, comp.id);
+    else if (comp && !afterCutoff(window, comp.occurredAt)) cited.add(comp.id);
     else if (!link) suggest(row, "unmatched_pour", -quantityMl, id);
     else if (sale && atOrBeforeOpening(window, sale.occurredAt)) {
       suggest(row, "sale_in_earlier_window", -quantityMl, id, sale.id, link.id);

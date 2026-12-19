@@ -115,10 +115,10 @@ it("requires unique equal and opposite evidence for a possible count swap", () =
 
 describe("a count swap next to an unavailable row of the same wine and session", () => {
   // The third row counts 2,100 against one 150 ml sale: +750 once its revision is known.
-  function trio(revisions: string[], sessionId = id(6)) {
+  function trio(revisions: string[], sessionId = id(6), wineId = id(5)) {
     const input = pair();
     const third = structuredClone(input.packages[1]);
-    third.packageId = id(51);
+    Object.assign(third, { packageId: id(51), wineId });
     third.count = { ...third.count, sessionId, eventIds: [id(52)], sealedPackageCount: 2, openMl: 600 };
     input.packages.push(third);
     input.observations = revisions.map((sourceRevision, n) => ({ ...sale, id: id(53 + n), packageId: id(51), sourceRevision }));
@@ -142,6 +142,10 @@ describe("a count swap next to an unavailable row of the same wine and session",
 
   it("still offers the swap when the unavailable row counts in another session", () => {
     expect(swaps(trio(["a", "b"], id(8)))).toEqual(["wrong_package_or_vintage", "wrong_package_or_vintage"]);
+  });
+
+  it("still offers the swap when the unavailable row is another wine in the same session", () => {
+    expect(swaps(trio(["a", "b"], id(6), id(50)))).toEqual(["wrong_package_or_vintage", "wrong_package_or_vintage"]);
   });
 });
 
