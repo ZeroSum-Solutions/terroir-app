@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import type { CatalogReadPort, ReceiptCostPort, ReceivingReadPort } from "@/domains/agents/tools";
+import type { CatalogEntryRow, CatalogReadPort, ReceiptCostPort, ReceivingReadPort } from "@/domains/agents/tools";
+import type { ApprovedCatalogRow } from "@/domains/pilot/receiving";
 import { readApprovedCatalog, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readReceiptHistory } from "@/adapters/pilot/receiving-history";
 import { pilotScope } from "./stock-ports";
@@ -61,14 +62,18 @@ export class CatalogReadUnavailable extends Error {
  * server cut short is refused, never reported as the whole list.
  */
 export function createCatalogReadPort(client: ReceivingDb): CatalogReadPort {
+  const entry = (row: ApprovedCatalogRow): CatalogEntryRow => ({
+    businessId: row.businessId, venueId: row.venueId, approvalId: row.approvalId, packageId: row.packageId,
+    packageKind: row.packageKind, countryCode: row.countryCode, wineId: row.wineId, producerName: row.producerName,
+    wineName: row.wineName, vintageKind: row.vintageKind, vintageYear: row.vintageYear, volumeMl: row.volumeMl,
+  });
   return {
     async readPackage(scope, packageId) {
-      const rows = await readApprovedCatalog(client, pilotScope(scope), packageId);
-      return rows.map((row) => ({
-        businessId: row.businessId, venueId: row.venueId, approvalId: row.approvalId, packageId: row.packageId,
-        packageKind: row.packageKind, countryCode: row.countryCode, wineId: row.wineId, producerName: row.producerName,
-        wineName: row.wineName, vintageKind: row.vintageKind, vintageYear: row.vintageYear, volumeMl: row.volumeMl,
-      }));
+      return (await readApprovedCatalog(client, pilotScope(scope), packageId)).map(entry);
+    },
+    /** The whole venue list over `readApprovedCatalog`: exact keyset pages, the read the receiving lookup makes. */
+    async listApproved(scope) {
+      return (await readApprovedCatalog(client, pilotScope(scope))).map(entry);
     },
     async readWine(scope, wineId, limit) {
       const wanted = uuid.parse(wineId);

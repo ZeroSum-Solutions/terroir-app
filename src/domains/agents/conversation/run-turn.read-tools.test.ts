@@ -166,4 +166,29 @@ describe("runTurn over the real read tools", () => {
     expect(store.rows.size).toBe(1);
     expect(store.stock.bottles).toBe(0);
   });
+
+  it("finds a wine the person misspelled and proposes with the ids the lookup showed the model", async () => {
+    const store = memoryProposals();
+    const approved = catalogEntry(1, { ...at, ...WINE });
+    const { result, model } = run([
+      call("c1", "catalog_search", { query: "synthetic resreve" }),
+      { kind: "propose", intent: { kind: "receive.commit", approvalId: approved.approvalId, packageId: approved.packageId, packageCount: "6", sourceRef: "DEL-6" } },
+    ], context(), world, store);
+    const done = await result;
+    expect(done.kind).toBe("proposal");
+    const [reply] = toolReplies(model.seen);
+    expect(reply).toMatchObject({ truncated: false, data: { match: "close", matched: 1, approvedPackages: 1,
+      wines: [{ approvalId: approved.approvalId, packageId: approved.packageId }] } });
+    expect(store.rows.size).toBe(1);
+    expect(store.stock.bottles).toBe(0);
+  });
+
+  it("answers which wines can be received here, grounded in the catalog read even when none is approved", async () => {
+    const listed = answer(await run([call("c1", "catalog_search"), say]).result);
+    expect(listed).toMatchObject({ grounded: true, refusals: [] });
+    expect(listed.evidence.map((group) => group.tool)).toEqual(["catalog_search"]);
+    const empty = answer(await run([call("c1", "catalog_search", { query: "sancerre" }), say], context(), { ...world, catalog: [] }).result);
+    expect(empty).toMatchObject({ grounded: true });
+    expect(empty.evidence.flatMap((group) => group.refs).map((ref) => ref.kind)).toEqual(["catalog_read"]);
+  });
 });

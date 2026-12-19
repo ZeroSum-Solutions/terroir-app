@@ -28,7 +28,7 @@ describe("tool registry", () => {
   it("lists only the tools the actor may use, each with a JSON schema", () => {
     const registry = createReadToolRegistry(fakePorts().ports);
     const listed = registry.list(context());
-    expect(listed.map((tool) => tool.name)).toEqual(["stock_on_hand", "bottle_history", "receiving_recent", "screen_describe_entity"]);
+    expect(listed.map((tool) => tool.name)).toEqual(["stock_on_hand", "bottle_history", "receiving_recent", "screen_describe_entity", "catalog_search"]);
     for (const tool of listed) expect(tool.inputJsonSchema).toMatchObject({ type: "object" });
     expect(registry.list(context({ capabilities: [] }))).toEqual([]);
     expect(registry.list({ ...context(), version: 2 } as never)).toEqual([]);
@@ -67,7 +67,7 @@ describe("tool registry", () => {
   it("refuses every tool when the actor lacks the capability, without reading", async () => {
     const { ports, calls } = fakePorts({ stock });
     const registry = createReadToolRegistry(ports);
-    for (const name of ["stock_on_hand", "bottle_history", "receiving_recent", "screen_describe_entity"]) {
+    for (const name of ["stock_on_hand", "bottle_history", "receiving_recent", "screen_describe_entity", "catalog_search"]) {
       expect(await refusal(registry.run(context({ capabilities: ["can_receive", "view_cost"] }), name, { bottleId: id(501) }))).toBe("forbidden");
     }
     expect(calls).toEqual([]);
@@ -156,7 +156,7 @@ describe("tool registry", () => {
     it("runs every tool for a grant with can_view_catalog", async () => {
       const registry = createReadToolRegistry(fakePorts({ stock }).ports);
       const context = built(["can_receive", "can_view_catalog"]);
-      expect(registry.list(context)).toHaveLength(4);
+      expect(registry.list(context)).toHaveLength(5);
       await expect(registry.run(context, "stock_on_hand", {})).resolves.toMatchObject({ data: { totalsAtActivePlaces: { sealedPackages: 3 } } });
     });
 
