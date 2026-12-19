@@ -12,15 +12,18 @@ files are committed, reviewed, and never edited once they are on `main`. The che
 are not a byte-exact copy of psql under every client encoding. Instead, the encoding
 is fixed:
 
-- db:migrate pins its psql session's client encoding to UTF8.
+- db:migrate sets the client encoding UTF8 on every psql it starts.
 - A file that is not valid UTF-8 is refused.
-- A file that names the client encoding outside a comment is refused.
+- A file that names the client encoding outside a comment, in the plain spellings
+  listed below, is refused.
 - A file is refused when a non-ASCII character comes directly before a backslash, or
-  before one of the brackets and symbols listed below in code. These are the
-  characters a two-byte client encoding could hide that change what the lexer reads.
+  before one of the brackets and symbols listed below in code. A two-byte client
+  encoding could hide these characters, and hiding them would change what the lexer
+  reads.
 
 The section [The client encoding](#the-client-encoding) gives the details, and
-[Limits](#limits) lists what the checks do not try to catch.
+[Limits](#limits) lists what the checks do not try to catch and one known false
+positive.
 
 ## When to use it
 
@@ -54,7 +57,8 @@ it makes the checks `pnpm verify:phase` makes: candidate status, the loopback
 network, container ownership with exactly one binding each, and the cluster behind
 the canonical database URL. Every statement goes to the database container that was
 inspected, pinned by its id. Every psql it runs in that container has
-`PGCLIENTENCODING=UTF8`, and `show client_encoding` must answer `UTF8` before
+`PGCLIENTENCODING=UTF8`, and so does the one host psql that reads the cluster id over
+the canonical URL. `show client_encoding` must answer `UTF8` before
 anything is written (a dry run makes this check too). The lock is
 released on every exit.
 
@@ -157,22 +161,26 @@ db:migrate fixes the encoding instead of reading every encoding:
 - **The pin.** db:migrate runs psql in the database container as
   `docker exec -e PGCLIENTENCODING=UTF8 ... psql`. libpq sends the encoding as a
   startup parameter, and a startup parameter outranks a role or database default. The
-  stack check reads `show client_encoding` through the same session settings and
+  one psql it runs on the host, which reads the cluster id over the canonical URL, has
+  `PGCLIENTENCODING=UTF8` in its environment too. The stack check reads
+  `show client_encoding` through the same session settings as the container runs and
   refuses anything but `UTF8`.
 - **UTF-8 only.** A forward or down file that is not valid UTF-8 is refused (a Latin-1
   or SJIS byte, a truncated sequence). A leading byte order mark is kept and skipped,
   as before.
-- **No encoding change.** A file is refused when `client_encoding`, or `SET NAMES`
-  (also `SET LOCAL NAMES` and `SET SESSION NAMES`), appears outside a comment, in any
-  letter case. This covers code, strings (`set_config('client_encoding', ...)`),
+- **No encoding change (plain spellings).** A file is refused when `client_encoding`,
+  or `SET NAMES` (also `SET LOCAL NAMES` and `SET SESSION NAMES`), appears outside a
+  comment, in any letter case. This covers code, strings (`set_config('client_encoding', ...)`),
   quoted identifiers and dollar-quoted bodies. A comment inside a dollar-quoted body is
   part of the body and counts. A mention in a top-level `--` or `/* */` comment is
   accepted. `pg_client_encoding()` contains the name and is refused too.
 - **No two-byte reading.** A file is refused when a non-ASCII character is directly
   followed by a backslash in code or in a `''` string of any kind. It is also refused
   when a non-ASCII character is directly followed by one of `@`, `[`, `]`, `^`,
-  `` ` `` (backtick), `{`, `|`, `}` or `~` in code. These are the characters a
-  two-byte encoding can hide and that change what the lexer reads. Letters, digits
+  `` ` `` (backtick), `{`, `|`, `}` or `~` in code. A two-byte encoding can hide
+  these characters, and hiding them would change what the lexer reads. Other bytes can
+  be hidden too (see [Limits](#limits)), so this rule does not stand in for the name
+  check. Letters, digits
   and `_` read the same either way. The brackets and symbols are accepted inside a
   string, where they neither end nor escape anything. A backslash and all of these
   characters are accepted inside a comment, a dollar-quoted body or a quoted
@@ -189,11 +197,23 @@ The checks do not try to catch these:
 - **A role or database default for `client_encoding`.** An earlier migration could
   set one. The pin overrides it for db:migrate's session, and the session check
   confirms `UTF8`.
-- **An encoding change the name check cannot see.** Examples are a function created
-  by an earlier migration that calls `set_config` when a later file runs it, and a
-  name built at run time (`'client_' || 'encoding'`, `chr()`, `U&` or `E''`
-  escapes). The two-byte rule above still refuses the characters that SJIS, BIG5 or
-  GBK could hide where hiding them would change what the lexer reads.
+- **An encoding change the name check cannot see.** The name check matches only the
+  plain spellings above. It does not detect:
+  - a Unicode-escaped identifier, such as `set U&"client\005fencoding" to ...`, with or
+    without `UESCAPE`;
+  - an `E''` escape in a `set_config` argument, such as `set_config(E'client\x5fencoding', ...)`;
+  - a `LIKE` pattern on `pg_settings`, such as
+    `update pg_settings set setting = ... where name like 'client%encoding'`;
+  - a name built at run time (`'client_' || 'encoding'`, `chr()`), or a function created
+    by an earlier migration that calls `set_config` when a later file runs it.
+
+  After such a change psql reads the rest of the file in the new encoding. The two-byte
+  rule does not cover this: in SJIS a non-ASCII character can hide a CR, and in BIG5 or
+  GBK any byte, so a top-level `commit` can run unseen. What does hold is that db:migrate
+  pins the client encoding to `UTF8` at the start of every session, so each file starts
+  being read as UTF-8, and a file that is not valid UTF-8 is refused. Neither stops a
+  file that changes the encoding part-way through itself; such a file is deliberately
+  disguised, and review is what catches it.
 - **Anything that needs a non-UTF-8 file.** Such a file is refused, not read.
 - **`1.e'...'`.** The lexer reads it as an `E''` string, but psql reads number junk
   and then a plain string. The server rejects the junk, and `ON_ERROR_STOP` stops the
@@ -208,6 +228,10 @@ The checks do not try to catch these:
   `ON_ERROR_STOP` set, interpolation cannot produce transaction control.
 - **A statement that is a syntax error.** The lexer and psql can read it differently.
   psql runs with `ON_ERROR_STOP=1` inside `-1`, so nothing after that statement runs.
+
+One known false positive: the `SET NAMES` match also refuses `update ... set names = ...`,
+an UPDATE of a column called `names`. No committed file has one. The quoted form
+`set "names" = ...` is not matched.
 
 ## Refusals, and checks after a write
 

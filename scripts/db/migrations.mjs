@@ -207,13 +207,18 @@ function blanked(sql, spans, kinds) {
  * plainly written UTF-8 files: it reads Unicode text, which is what psql reads only
  * while the session's client encoding is UTF8. db:migrate pins that encoding for its
  * session; this refuses what would undo the pin or depend on it:
- * (a) client_encoding or SET [LOCAL | SESSION] NAMES anywhere outside a comment: in
- * code, a string (set_config takes the name as a string), a quoted identifier or a
- * dollar-quoted body;
+ * (a) the plain spellings client_encoding and SET [LOCAL | SESSION] NAMES anywhere
+ * outside a comment: in code, a string (set_config takes the name as a string), a
+ * quoted identifier or a dollar-quoted body. SET NAMES also matches an UPDATE that
+ * sets a column called names (a known false positive). A name spelled through escapes
+ * (U&"...", an E'' string), a LIKE pattern or pieces joined at run time is not seen;
  * (b) a non-ASCII character directly followed by a backslash in code or in a ''
  * string, or by one of @ [ ] ^ ` { | } ~ in code. In SJIS, BIG5 or GBK such a byte can
- * end a two-byte character, so psql would not see it. This also covers an encoding
- * change (a) cannot see, such as a name built from pieces at run time.
+ * end a two-byte character, so psql would not see it. This rule only narrows what a
+ * missed encoding change can hide: it does not cover one, since other bytes (a CR in
+ * SJIS, any byte in BIG5 or GBK) can be hidden too. What holds is the pin (each
+ * session starts in UTF8) and the refusal of a file that is not valid UTF-8; neither
+ * stops a file that changes the encoding part-way through itself.
  * Throws on an unterminated span (transactionControlIn refuses those first).
  * @param {string} sql
  * @returns {string[]}

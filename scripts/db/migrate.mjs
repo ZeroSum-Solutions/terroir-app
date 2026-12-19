@@ -13,7 +13,9 @@
 // of this checkout, a pending migration without a paired down file, a symlinked down
 // directory or file, a file that is not valid UTF-8, transaction control or a psql
 // meta-command in a file it would run, a file that names the client encoding, and more
-// than three pending migrations. Every psql session it opens has client encoding UTF8. Each real apply or revert appends one line to
+// than three pending migrations. Every psql it starts has PGCLIENTENCODING=UTF8: in the
+// database container (docker exec -e) and the one host psql that reads the cluster id over
+// the canonical URL. Each real apply or revert appends one line to
 // ~/.cache/terroir-rebuild/migrate-journal.jsonl. See docs/runbooks/local-migrate.md.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -207,6 +209,44 @@ export function pinnedClients(owned, spawn = spawnSync) {
   return { exec, read: pinnedQuery(owned, exec), write: pinnedPsql(owned, exec) };
 }
 
+/**
+ * The cluster id read over the canonical database URL with the host psql: the same read
+ * as verify:phase's (live-stack.mjs), with PGCLIENTENCODING=UTF8 added to its environment.
+ * @param {typeof spawnSync} spawn tests inject one that runs a fake psql
+ */
+function pinnedUrlIdentity(spawn) {
+  return (dbUrl) => {
+    const url = new URL(dbUrl);
+    const result = spawn("psql", ["-X", "-At", "-c", "select system_identifier from pg_control_system()"], {
+      encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL",
+      env: {
+        PATH: process.env.PATH, PGHOST: url.hostname, PGPORT: url.port, PGUSER: decodeURIComponent(url.username),
+        PGPASSWORD: decodeURIComponent(url.password), PGDATABASE: url.pathname.replace(/^\//, ""), PGCONNECT_TIMEOUT: "10",
+        PGCLIENTENCODING: CLIENT_ENCODING,
+      },
+    });
+    if (result.status !== 0) {
+      const why = result.error ? result.error.message : (result.stderr || "").trim().slice(0, 500);
+      throw new Error(`REFUSING: the database URL could not be read to confirm its cluster: ${redact(why)}`);
+    }
+    return result.stdout.trim();
+  };
+}
+
+/**
+ * After the ownership check: the cluster check (container read and URL read), then the
+ * session encoding check. Every psql these start, and every one the returned reader and
+ * writer start, has PGCLIENTENCODING=UTF8.
+ * @param {typeof spawnSync} spawn tests inject a recorder
+ */
+export function connectPinned(owned, log, spawn = spawnSync) {
+  const { exec, read, write } = pinnedClients(owned, spawn);
+  const readers = { ...stackReaders(owned, exec), url: pinnedUrlIdentity(spawn) };
+  const systemIdentifier = confirmCluster({ log, read: readers });
+  assertClientEncoding(read, log);
+  return { systemIdentifier, read, write };
+}
+
 /** The session's client encoding, read through the pinned reader, must be UTF8. */
 export function assertClientEncoding(read, log) {
   const encoding = read("show client_encoding");
@@ -220,11 +260,7 @@ function connectStack(log) {
   log(`db:migrate stack: candidate status ${status.API_URL} and database port ${new URL(status.DB_URL).port}`);
   const networkId = requireNetworkId();
   const containers = assertOwnedStack(networkId);
-  const owned = { networkId, containers };
-  const { exec, read, write } = pinnedClients(owned);
-  const systemIdentifier = confirmCluster({ log, read: stackReaders(owned, exec) });
-  assertClientEncoding(read, log);
-  return { systemIdentifier, read, write };
+  return connectPinned({ networkId, containers }, log);
 }
 
 export const REAL = Object.freeze({
