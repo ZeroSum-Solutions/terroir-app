@@ -1,0 +1,141 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+
+import { ProposalError } from "@/domains/agents";
+import {
+  ConversationRefusal, HISTORY_TURN_LIMIT,
+  type BeginResult, type ConversationRefusalCode, type ConversationScope, type ConversationStore, type StoredConversation, type StoredTurn,
+} from "@/domains/agents/conversation";
+
+import { mapProposalError } from "./proposal-rpc";
+
+/** A transport or projection fault from the conversation store: never a refusal. */
+export class ConversationStoreFault extends Error {
+  constructor(reason: string, options?: { cause?: unknown }) {
+    super(reason, options);
+    this.name = "ConversationStoreFault";
+  }
+}
+
+type RpcError = { code?: string | null; message?: string | null };
+/** The person's own session client: every call runs as them, under row-level security. */
+export type ConversationStoreClient = Pick<SupabaseClient, "rpc" | "from">;
+
+const REFUSALS: Readonly<Record<string, ConversationRefusalCode>> = {
+  AGENT_CONVERSATION_UNAVAILABLE: "unavailable",
+  AGENT_TURN_CLOSED: "turn_closed",
+  AGENT_CONVERSATION_INVALID: "invalid",
+};
+
+/**
+ * 0171 raises `AGENT_CONVERSATION_*` and `AGENT_TURN_CLOSED` as refusals and
+ * the scope codes (`STOCK_AUTH_REQUIRED`, `STOCK_PERMISSION_DENIED`) as 0170
+ * does. Anything else, retryable SQLSTATEs included, is a fault.
+ */
+export function mapConversationError(error: RpcError): Error {
+  const message = (error.message ?? "").trim();
+  const refusal = REFUSALS[message];
+  if (refusal) return new ConversationRefusal(refusal, { cause: error });
+  const mapped = mapProposalError(error);
+  return mapped instanceof ProposalError ? mapped : new ConversationStoreFault("conversation_unavailable", { cause: error });
+}
+
+const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).transform((value) => value.toLowerCase());
+const status = z.enum(["pending", "answered", "failed"]);
+const resultKind = z.enum(["answer", "proposal", "refused", "failed"]);
+const turnNumber = z.number().int().min(1).max(10_000);
+
+const storedTurnSchema = z.object({
+  turn: turnNumber, status, personText: z.string(), replyText: z.string().nullable(),
+  resultKind: resultKind.nullable(), proposalId: uuid.nullable(),
+});
+const beginSchema = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("admitted"), readmitted: z.boolean(), lastTurn: z.number().int().min(1) }),
+  z.object({ outcome: z.literal("replay"), stored: storedTurnSchema }),
+  z.object({ outcome: z.enum(["in_progress", "changed", "skipped", "stale"]) }),
+]);
+const completeSchema = z.object({ status: z.enum(["answered", "failed"]) });
+const forgetSchema = z.object({ forgotten: z.boolean() });
+const turnRowSchema = z.object({
+  turn: turnNumber, status, person_text: z.string(), reply_text: z.string().nullable(),
+  result_kind: resultKind.nullable(), proposal_id: uuid.nullable(),
+});
+const conversationRowSchema = z.object({ id: uuid, last_turn: z.number().int().min(0) });
+const TURN_COLUMNS = "turn,status,person_text,reply_text,result_kind,proposal_id";
+
+const toTurn = (row: z.infer<typeof turnRowSchema>): StoredTurn => ({
+  turn: row.turn, status: row.status, personText: row.person_text, replyText: row.reply_text,
+  resultKind: row.result_kind, proposalId: row.proposal_id,
+});
+
+async function call<T>(client: ConversationStoreClient, fn: string, args: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
+  let answer: { data: unknown; error: RpcError | null };
+  try {
+    answer = await client.rpc(fn, args);
+  } catch (cause) {
+    throw new ConversationStoreFault("conversation_unavailable", { cause });
+  }
+  if (answer.error) throw mapConversationError(answer.error);
+  const parsed = schema.safeParse(answer.data);
+  if (!parsed.success) throw new ConversationStoreFault("conversation_unreadable", { cause: parsed.error });
+  return parsed.data;
+}
+
+/** Runs a row-level-security read; a failed or unreadable read is a fault. */
+async function read<T>(query: PromiseLike<{ data: unknown; error: RpcError | null }>, schema: z.ZodType<T>): Promise<T> {
+  let answer: { data: unknown; error: RpcError | null };
+  try {
+    answer = await query;
+  } catch (cause) {
+    throw new ConversationStoreFault("conversation_unavailable", { cause });
+  }
+  if (answer.error) throw mapConversationError(answer.error);
+  const parsed = schema.safeParse(answer.data);
+  if (!parsed.success) throw new ConversationStoreFault("conversation_unreadable", { cause: parsed.error });
+  return parsed.data;
+}
+
+const scoped = (scope: ConversationScope) => ({ p_business_id: scope.businessId, p_venue_id: scope.venueId });
+
+/**
+ * The 0171 conversation store over the person's session client. Writes go
+ * through the SECURITY DEFINER functions, which re-derive the owner from the
+ * session; reads are plain selects that row-level security limits to the
+ * owner, filtered to the scope as well.
+ */
+export function createConversationStore(client: ConversationStoreClient): ConversationStore {
+  return {
+    begin: async (scope, request): Promise<BeginResult> => {
+      const answer = await call(client, "pilot_agent_conversation_begin", {
+        ...scoped(scope), p_conversation_id: request.conversationId, p_start_key: request.startKey, p_turn: request.turn,
+        p_request_hash: request.requestHash, p_person_text: request.personText,
+      }, beginSchema);
+      if (answer.outcome === "admitted") return { outcome: "admitted", readmitted: answer.readmitted, lastTurn: answer.lastTurn };
+      if (answer.outcome === "replay") return { outcome: "replay", stored: answer.stored };
+      return { outcome: answer.outcome };
+    },
+    complete: async (scope, request) => {
+      await call(client, "pilot_agent_conversation_complete", {
+        ...scoped(scope), p_conversation_id: request.conversationId, p_turn: request.turn, p_request_hash: request.requestHash,
+        p_status: request.status, p_reply_text: request.replyText, p_result_kind: request.resultKind, p_proposal_id: request.proposalId,
+      }, completeSchema);
+    },
+    history: async (_scope, conversationId, beforeTurn) => {
+      const rows = await read(client.from("agent_conversation_turns").select(TURN_COLUMNS)
+        .eq("conversation_id", conversationId).eq("status", "answered").lt("turn", beforeTurn)
+        .order("turn", { ascending: false }).limit(HISTORY_TURN_LIMIT), z.array(turnRowSchema).max(HISTORY_TURN_LIMIT));
+      return rows.map(toTurn).reverse();
+    },
+    read: async (scope, conversationId, limit): Promise<StoredConversation | null> => {
+      const conversation = await read(client.from("agent_conversations").select("id,last_turn")
+        .eq("id", conversationId).eq("business_id", scope.businessId).eq("venue_id", scope.venueId).maybeSingle(),
+      conversationRowSchema.nullable());
+      if (!conversation) return null;
+      const rows = await read(client.from("agent_conversation_turns").select(TURN_COLUMNS)
+        .eq("conversation_id", conversation.id).order("turn", { ascending: false }).limit(limit), z.array(turnRowSchema).max(limit));
+      return { id: conversation.id, lastTurn: conversation.last_turn, turns: rows.map(toTurn).reverse() };
+    },
+    forget: async (scope, conversationId) =>
+      (await call(client, "pilot_agent_conversation_forget", { ...scoped(scope), p_conversation_id: conversationId }, forgetSchema)).forgotten,
+  };
+}

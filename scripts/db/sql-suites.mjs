@@ -31,6 +31,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0154_physical_stock.sql",
   "supabase/tests/0160_wine_fact_assertions.sql",
   "supabase/tests/0162_physical_conflict_transport.sql",
+  "supabase/tests/agent_conversation_state.test.sql",
   "supabase/tests/agent_proposals.test.sql",
   "supabase/tests/shared_runtime_behaviors.sql",
 ];
@@ -69,6 +70,11 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [
     name: "0170_agent_receiving_proposals",
     up: "supabase/migrations/0170_agent_receiving_proposals.sql",
     down: "supabase/migrations/down/0170_agent_receiving_proposals.down.sql",
+  },
+  {
+    name: "0171_agent_conversation_state",
+    up: "supabase/migrations/0171_agent_conversation_state.sql",
+    down: "supabase/migrations/down/0171_agent_conversation_state.down.sql",
   },
 ];
 

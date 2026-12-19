@@ -2,10 +2,10 @@ import type { AgentConversation } from "../context/contract";
 import { canonicalId } from "./ids";
 
 /**
- * Conversation ids: derived, owner-bound, unordered, and never stored.
+ * Conversation ids: derived and owner-bound. The id is computed here; the
+ * conversation it names is stored by migration 0171 (see conversation-state.ts).
  *
- * There is no conversation table and nothing is stored, so nothing shows that
- * the server made a given id. An id is a deterministic function of a start key
+ * The id itself shows nothing about whether the server made it. An id is a deterministic function of a start key
  * and an owner, which a caller can compute too (see below). What the server does
  * is CHECK the id against the authenticated owner on every request. An id is a
  * UUID (RFC 9562 version 8) in two halves:
@@ -30,18 +30,15 @@ import { canonicalId } from "./ids";
  *   owner, without the server. For a caller's own inputs that is the same as
  *   starting a new conversation. Verification only shows the id is bound to the
  *   owner making the current request; it is not a secret and grants nothing.
- * - It cannot enforce turn order. Without stored state the server cannot tell
- *   turn 7 from a skipped turn 6. Replay safety does not depend on order:
- *   proposal ids are derived from (business, venue, user, conversation, turn)
- *   and the database's propose replay returns the first proposal for the same
- *   id, or refuses a changed one (0170 `replay_proposal`, STOCK_OPERATION_CONFLICT).
- *   The same intention sent under two turn numbers gives two independent
- *   proposals.
+ * - It does not order turns by itself. Turn order and replay are kept by the
+ *   stored conversation (0171 `pilot_agent_conversation_begin`): the server
+ *   admits only the next turn, returns the stored outcome for the same request,
+ *   and refuses a changed, skipped or stale turn. Proposal ids are still derived
+ *   from (business, venue, user, conversation, turn), so the database's propose
+ *   replay (0170 `replay_proposal`) stays a second guard.
  *
- * FOLLOW-UP, and the reason the route stays closed behind the proxy: a
- * conversation-state migration that records, atomically, the owner tuple, the
- * start-key association, the accepted turn sequence and each turn's replay
- * outcome, covering concurrent retries and skipped, stale and changed turns.
+ * The turn and conversation routes stay closed behind the proxy until they are
+ * registered in the route policy.
  */
 const LABEL = "terroir.agent.conversation.v1";
 
