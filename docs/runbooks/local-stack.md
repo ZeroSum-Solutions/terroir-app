@@ -204,12 +204,14 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     module at `<name>` under the repository root (`instrumentation` loads
     `instrumentation.ts`), which no import names. Each walked code file (the exempt ones
     included) is refused for every occurrence of either tag, in any case, anywhere in its
-    raw text, unless the rest of that line is exactly one of `node`, `jsdom`, `happy-dom`
-    or `edge-runtime`, optionally followed by the `*/` that closes a block comment. An
-    empty, quoted or path name, another name, and a name with more on the line after it are
-    refused. Vitest 4.1 reads the first `@(?:vitest|jest)-environment\s+([\w-]+)\b` in
-    the raw text of a test file, case-sensitively; the refusal is wider. An environment
-    options comment (`@vitest-environment-options`, `@jest-environment-options`) is
+    raw text, unless the rest of that line is one of `node`, `jsdom`, `happy-dom` or
+    `edge-runtime`, optionally followed by the `*/` that closes a block comment, with at
+    least one space or tab before the name; spaces and tabs may also come between the name
+    and the `*/` and after either. An empty, quoted or path name, another name, and a name
+    with more on the line after it are refused. Vitest 4.1 reads the first
+    `@(?:vitest|jest)-environment\s+([\w-]+)\b` in the raw text of a test file,
+    case-sensitively; the refusal is wider. An environment options comment
+    (`@vitest-environment-options`, `@jest-environment-options`) is
     refused in any form: Vitest hands its JSON to jsdom or happy-dom as constructor
     options, and those options can make the environment run code no import names
     (happy-dom, which is installed, evaluates and loads scripts when its
