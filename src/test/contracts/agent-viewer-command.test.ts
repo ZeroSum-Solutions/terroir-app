@@ -1,6 +1,7 @@
 // `pnpm agent:viewer`, with no database: its arguments, and the files it writes and
 // removes. The live part (lock, stack checks, marker, fixture) is the same path the
 // live suites take; see live-stack.test.ts and pilot-fresh-guard.test.ts.
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import {
   CREDENTIALS_KIND, RUN_KIND, assertCanProvision, credentialsFor, readRunRecord, removeViewerFiles, viewerPaths, writeExclusive,
 } from "../../../scripts/local/agent-viewer-files.mjs";
 import { parseViewerArgs } from "../../../scripts/local/agent-viewer.mjs";
+import { REPO_ROOT } from "../../../scripts/local/candidate-target.mjs";
 
 const EMAIL = "pilot-fresh-run-agent@example.test";
 const RUN = { runId: "run", authUserIds: {}, ids: {} };
@@ -84,5 +86,29 @@ describe("cleanup files", () => {
     writeFileSync(credentials, JSON.stringify(credentialsFor({ email: EMAIL, password: "p" })));
     removeViewerFiles({ credentials, email: EMAIL }, run);
     expect(existsSync(credentials)).toBe(false);
+  });
+});
+
+describe("pnpm agent:viewer refusals", () => {
+  // Run with a clean environment and a temporary HOME: both refusals come before
+  // the stack lock, so no lock directory may appear.
+  const run = (...args: string[]) => spawnSync(process.execPath, ["scripts/local/agent-viewer.mjs", ...args], {
+    cwd: REPO_ROOT, env: { HOME: home, PATH: process.env.PATH } as unknown as NodeJS.ProcessEnv, encoding: "utf8", timeout: 20_000,
+  });
+  const lock = () => existsSync(join(home, ".cache/terroir-rebuild/db.lock"));
+
+  it("refuses cleanup with no recorded run before it takes the lock", () => {
+    const result = run("cleanup");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/nothing to clean up/);
+    expect(lock()).toBe(false);
+  });
+
+  it("refuses to provision over an existing credentials file before it takes the lock", () => {
+    writeFileSync(viewerPaths(home).credentials, "{}");
+    const result = run("provision");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/already exists/);
+    expect(lock()).toBe(false);
   });
 });
