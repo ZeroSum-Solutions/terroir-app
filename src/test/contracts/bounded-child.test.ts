@@ -19,6 +19,7 @@ const EXCEPTIONS: Record<string, string> = {
 
 // Built in parts so that this file never contains the import it searches for.
 const childModule = ["child", "process"].join("_");
+const builtin = ["get", "Builtin", "Module"].join("");
 const syncNames = new Set(["spawn", "exec", "execFile"].map(name => `${name}Sync`));
 const moduleFile = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u;
 const spec = `["'](?:node:)?${childModule}["']`;
@@ -81,6 +82,19 @@ describe("runBounded (src/test/bounded-child.ts)", () => {
     expect(result.stderr).toBe("err");
   }, 20_000);
 
+  it("names ENOBUFS and the maxBuffer limit when the output overflows, instead of the kill signal", async () => {
+    const { runBounded } = await import("../bounded-child");
+    const script = 'process.stdout.write("x".repeat(5000));';
+    let error: unknown;
+    try { runBounded(process.execPath, ["-e", script], 10_000, { maxBuffer: 1000 }); } catch (caught) { error = caught; }
+    expect(error).toBeInstanceOf(Error);
+    const message = (error as Error).message;
+    expect(message).toContain("ENOBUFS");
+    expect(message).toContain("maxBuffer of 1000 bytes");
+    expect(message).toContain(process.execPath);
+    expect(message).not.toMatch(/was killed by/u);
+  }, 20_000);
+
   it("refuses a bound that is not a positive whole number of milliseconds", async () => {
     const { runBounded } = await import("../bounded-child");
     for (const bound of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
@@ -114,9 +128,18 @@ describe("synchronous child processes in src", () => {
       write("src/c/async.test.ts", `import { spawn, execFile } from ${mod("node:")};\n`);
       write("src/c/mention.test.ts", 'const calls = text.match(/\\bspawnSync\\(/gu);\nimport { x } from "./x";\n');
       write("src/c/types.ts", `import type { SpawnSyncReturns } from ${mod("node:")};\n`);
+      // Forms the first version of the guard missed.
+      write("src/d/default-named.ts", `import { default as cp } from ${mod("node:")};\ncp.execSync("true");\n`);
+      write("src/d/template-require.cjs", `const cp = require(\`node:${childModule}\`);\n`);
+      write("src/d/builtin-node.ts", `const cp = process.${builtin}(${mod("node:")});\n`);
+      write("src/d/builtin-bare.ts", `const cp = process.${builtin}(${mod("")});\n`);
+      write("src/d/apostrophe.ts", `import {\n  spawn, // it's async\n  execSync,\n} from ${mod("node:")};\n`);
+      write("src/e/apostrophe-async.ts", `import {\n  spawn, // it's async\n  execFile, fork,\n} from ${mod("node:")};\n`);
       expect(syncChildImporters(dir)).toEqual([
         "src/a/aliased.test.tsx", "src/a/bare.ts", "src/a/multiline.mjs", "src/a/named.test.ts",
         "src/b/default.ts", "src/b/dynamic.ts", "src/b/namespace.ts", "src/b/reexport.ts", "src/b/required.cjs",
+        "src/d/apostrophe.ts", "src/d/builtin-bare.ts", "src/d/builtin-node.ts", "src/d/default-named.ts",
+        "src/d/template-require.cjs",
       ]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
