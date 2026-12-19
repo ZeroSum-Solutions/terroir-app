@@ -8,7 +8,7 @@ listed file is missing.
 
 | Command | What it runs | Database | Rows left behind |
 |---|---|---|---|
-| `pnpm db:test:forward` | The pgTAP suites in `FORWARD_SQL_SUITES`, one psql session per suite | Yes, under the host lock | None from a run that passes, for suites inside the [Limits](#limits). A run whose marker check fires fails, and keeps the rows written before the suite's commit (see [Scope](#scope)) |
+| `pnpm db:test:forward` | The pgTAP suites in `FORWARD_SQL_SUITES`, one psql session per suite | Yes, under the host lock | None from a run that passes, unless a suite does something on the [Limits](#limits) list. A run whose marker check fires fails, and keeps the rows written before the suite's commit (see [Scope](#scope)) |
 | `pnpm db:test:rollback` | `downs:check`, then each down -> up pair in `ROLLBACK_ROUNDTRIP_MIGRATIONS` inside one `BEGIN ... ROLLBACK` | Yes, under the host lock | None by design (unchanged by this runbook and not rerun for it) |
 | `pnpm db:test:concurrency` | The Python source contracts in `CONCURRENCY_CONTRACT_SUITES` | No | None: they only read files |
 | `node scripts/db/sql-suites.mjs inventory` | The classification check alone | No | None |
@@ -43,10 +43,10 @@ marker it sets right after it and checks before its `ROLLBACK`, and that `ROLLBA
 If a suite still ends the runner's transaction (a `COMMIT` the preflight did not see), the
 marker is gone, the check raises `FORWARD_SUITE_LEFT_RUNNER_TRANSACTION`, and the run fails
 and names the suite. The check does not undo the commit: the rows that suite wrote before it
-stay on the local stack. The forward assertions are scoped to each suite's own fixture ids,
-so the other suites' scoped assertions still pass on the next run. The failing suite needs
-its file fixed, and if its committed rows hold its fixed keys, its fixture insert fails with
-a duplicate key until those rows are removed. It cannot pass on rows from an earlier run.
+stay on the local stack. Fix the suite file before the next run. The forward assertions are
+scoped to each suite's own fixture ids, so they do not count the rows left behind. A fixture
+that inserts fixed keys without `on conflict` stops at that insert with a duplicate key while
+the rows left behind hold those keys.
 
 If a statement fails, `ON_ERROR_STOP` ends the psql session before `ROLLBACK;`, and Postgres
 aborts the open transaction. The only lasting effect is the one-time pgTAP extension from the
@@ -66,7 +66,9 @@ the suite or any file it includes:
 - contains a string continuation: a quote, then only spaces, line breaks and `--` comments,
   with at least one line break, then a quote. Write one string, or join strings with `||`.
 
-These three rules read the bytes of each file, comments and strings included. Then the runner
+These three rules read the bytes of each file, comments and strings included. The
+continuation rule also reads the suite with its includes inlined, because psql reads that
+text: a string can continue from one file into the next. Then the runner
 refuses the suite (includes inlined) if it:
 
 - does not start with the transaction probe `FORWARD_SUITE_HEADER` (comment lines may come first),
