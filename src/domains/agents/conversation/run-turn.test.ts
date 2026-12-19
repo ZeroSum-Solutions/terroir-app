@@ -65,7 +65,7 @@ describe("runTurn: ask to receive six bottles", () => {
     const result = await run;
     expect(result).toEqual({ kind: "answer", text: "There are no open deliveries for Sample Reserve.", evidence: [
       { kind: "package", id: PACKAGE, label: "Sample Reserve 2019, 750 ml", asOf: "2026-12-01T10:00:00Z" },
-    ] });
+    ], evidenceTrimmed: false });
     expect(store.calls).toEqual([]);
   });
 

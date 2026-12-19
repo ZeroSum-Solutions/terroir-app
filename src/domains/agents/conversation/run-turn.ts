@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { adapterCopy, snapshotTurnContext } from "./context";
+import { TOOL_EVIDENCE_CEILING, evidenceCollector } from "./evidence";
+import { jsonText } from "./json-value";
 import { proposeFromTurn } from "./propose-step";
 import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
 
@@ -14,7 +16,7 @@ import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, 
  *   and capabilities come from that snapshot for the whole turn; the model and
  *   the tools each get a throwaway copy, so they cannot move the turn's place.
  * - Every model step is validated. A malformed step, an unknown tool, a tool
- *   error or a value that cannot be serialized is fed back to the model once as
+ *   error or a tool input or output that is not plain JSON data is fed back to the model once as
  *   a tool message; the second fault of any kind in the same turn fails it.
  * - Every `tool` step counts toward `limits.maxToolCalls` (clamped to a hard
  *   ceiling); one more fails the turn.
@@ -35,25 +37,10 @@ const modelStepSchema = z.discriminatedUnion("kind", [
 
 const toolSpecsSchema = z.array(z.object({ name: z.string().min(1).max(128), description: z.string().max(4000), inputJsonSchema: z.unknown() })).max(64);
 
-const toolOutputSchema = z.object({ data: z.unknown(), evidence: z.array(evidenceSchema).max(200), truncated: z.boolean() });
+const toolOutputSchema = z.object({ data: z.unknown(), evidence: z.array(evidenceSchema).max(TOOL_EVIDENCE_CEILING), truncated: z.boolean() });
 
 function capOf(maxToolCalls: number): number {
   return Math.min(Math.max(0, Math.floor(maxToolCalls)), TOOL_CALL_CEILING);
-}
-
-/** JSON text for the model, or null when the value cannot be serialized (bigint, cycles, functions). */
-function serialize(value: unknown): string | null {
-  try {
-    return JSON.stringify(value) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function addEvidence(into: EvidenceRef[], refs: readonly EvidenceRef[]): void {
-  for (const ref of refs) {
-    if (!into.some((seen) => seen.kind === ref.kind && seen.id === ref.id)) into.push({ kind: ref.kind, id: ref.id, label: ref.label, asOf: ref.asOf });
-  }
 }
 
 function listTools(input: TurnInput, context: Parameters<typeof adapterCopy>[0]): ModelToolSpec[] | null {
@@ -73,7 +60,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const known = new Set(specs.map((spec) => spec.name));
   const cap = capOf(context.limits.maxToolCalls);
   const messages: ModelMessage[] = [...input.history.map(({ role, text }) => ({ role, text })), { role: "user", text: input.message }];
-  const evidence: EvidenceRef[] = [];
+  const evidence = evidenceCollector();
   let toolCalls = 0;
   let faults = 0;
 
@@ -101,12 +88,13 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       continue;
     }
     const step = parsed.data;
-    if (step.kind === "say") return { kind: "answer", text: step.text, evidence };
+    if (step.kind === "say") return { kind: "answer", text: step.text, ...evidence.result() };
     if (step.kind === "propose") return proposeFromTurn(context, step.intent, input.writer);
 
     if (toolCalls >= cap) return { kind: "failed", reason: "tool_call_limit" };
     toolCalls += 1;
-    const call = serialize({ tool: step.name, input: step.input ?? null });
+    // An omitted input is null; an input with a non-JSON value inside is a fault.
+    const call = jsonText({ tool: step.name, input: step.input === undefined ? null : step.input });
     messages.push({ role: "assistant", text: call ?? JSON.stringify({ tool: step.name }), callId: step.callId });
     if (call === null || !known.has(step.name)) {
       const stop = fault(call === null ? "invalid_step" : "unknown_tool", step.callId);
@@ -116,7 +104,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     let result: { text: string; evidence: EvidenceRef[] } | null = null;
     try {
       const output = toolOutputSchema.parse(await input.tools.run(adapterCopy(context), step.name, step.input));
-      const text = serialize({ data: output.data ?? null, truncated: output.truncated });
+      const text = jsonText({ data: output.data, truncated: output.truncated });
       if (text !== null) result = { text, evidence: output.evidence };
     } catch {
       result = null;
@@ -126,7 +114,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       if (stop) return stop;
       continue;
     }
-    addEvidence(evidence, result.evidence);
+    evidence.add(result.evidence);
     messages.push({ role: "tool", text: result.text, callId: step.callId });
   }
   return { kind: "failed", reason: "step_limit" };

@@ -72,7 +72,7 @@ export type TurnFailure =
   | "tools_unavailable";
 
 export type TurnResult =
-  | { kind: "answer"; text: string; evidence: EvidenceRef[] }
+  | { kind: "answer"; text: string; evidence: EvidenceRef[]; evidenceTrimmed: boolean }
   | { kind: "proposal"; proposal: ProposalView; text: string }
   | { kind: "refused"; reason: TurnRefusal }
   | { kind: "failed"; reason: TurnFailure };
