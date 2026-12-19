@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  chmodSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -117,19 +116,29 @@ test("reviewed fresh source binds the exact config and 125 forward migrations", 
 
 test("0152 temporary authorizer membership is exact and bounded", () => {
   const sql = readFileSync(join(REPO_ROOT, "supabase/migrations/0152_scope_foundation.sql"), "utf8");
+  // changed: 0152 now grants and revokes through format(%I, current_user) because
+  // affected Supautils builds crash on a CURRENT_USER grantee node; the membership
+  // is still granted once, without ADMIN, and revoked as the migration's last act.
   const roleAndGrant = `CREATE ROLE scope_authorizer
-  NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOLOGIN NOREPLICATION BYPASSRLS;
-GRANT scope_authorizer TO CURRENT_USER
-  WITH SET TRUE, INHERIT TRUE, ADMIN FALSE
-  GRANTED BY CURRENT_USER;
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOLOGIN NOREPLICATION BYPASSRLS;`;
+  const grant = `    'GRANT scope_authorizer TO %I WITH SET TRUE, INHERIT TRUE, ADMIN FALSE GRANTED BY %I',
+    current_user, current_user
+  );
+END
+$membership$;
 CREATE SCHEMA scope_internal AUTHORIZATION scope_authorizer;`;
-  const revoke = `REVOKE scope_authorizer FROM CURRENT_USER
-  GRANTED BY CURRENT_USER
-  RESTRICT;`;
+  const revoke = `DO $membership$
+BEGIN
+  EXECUTE pg_catalog.format(
+    'REVOKE scope_authorizer FROM %I GRANTED BY %I RESTRICT', current_user, current_user
+  );
+END
+$membership$;`;
 
-  assert.equal(sql.split("GRANT scope_authorizer TO CURRENT_USER").length - 1, 1);
+  assert.equal(sql.split("GRANT scope_authorizer TO").length - 1, 1);
   assert.equal(sql.includes(roleAndGrant), true);
-  assert.equal(sql.split("REVOKE scope_authorizer FROM CURRENT_USER").length - 1, 1);
+  assert.equal(sql.includes(grant), true);
+  assert.equal(sql.split("REVOKE scope_authorizer FROM").length - 1, 1);
   assert.equal(sql.trimEnd().endsWith(revoke), true);
 });
 

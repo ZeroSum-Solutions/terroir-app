@@ -2,15 +2,18 @@
 // injected stack, lock and journal; no Docker, no database.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { MAX_PENDING, main, openJournal, parseArgs, revertArgs } from "./migrate.mjs";
-import { applyArgs, forwardMigrations } from "./migrations.mjs";
-import { HISTORY_QUERY, expectedHistory } from "./stack.mjs";
+import * as migrateModule from "./migrate.mjs";
+import { MAX_PENDING, main, openJournal, parseArgs, readDownFile, revertArgs } from "./migrate.mjs";
+import { applyArgs, clientEncodingIn, forwardMigrations, transactionControlIn } from "./migrations.mjs";
+import { CANDIDATE } from "../local/candidate-target.mjs";
+import { stackReaders } from "../local/live-stack.mjs";
+import { DATA_DIRECTORY, DB_CONTAINER, HISTORY_QUERY, expectedHistory } from "./stack.mjs";
 
 const NAMES = ["alpha", "bravo", "charlie", "delta", "echo"];
 
@@ -274,3 +277,424 @@ test("only the four forms are accepted; anything else is refused before the lock
   assert.match(cli.stderr, /REFUSING: --unknown is not accepted/);
   assert.equal(existsSync(join(f.home, ".cache")), false);
 }));
+
+// The transaction-control lexer: what would break the one psql -1 transaction a file
+// runs in with its history row.
+const REPORTED = {
+  "commit after a semicolon on one line": ["select 1; commit;", ["line 1: commit"]],
+  "every transaction head, any case and spacing": [
+    "BEGIN;\nstart transaction;\n  Commit;\nend;\nrollback;\nabort;\nsavepoint s;\nrelease s;\nprepare transaction 'x';\ncommit prepared 'x';\nrollback prepared 'x';\n",
+    ["line 1: begin", "line 2: start", "line 3: commit", "line 4: end", "line 5: rollback", "line 6: abort", "line 7: savepoint", "line 8: release", "line 9: prepare", "line 10: commit", "line 11: rollback"],
+  ],
+  "a last statement with no semicolon": ["select 1;\ncommit", ["line 2: commit"]],
+  "a head after a block comment": ["/* setup */ commit;", ["line 1: commit"]],
+  "a head after a CR-ended line comment": ["-- note\rcommit;", ["line 1: commit"]],
+  "a head after a dollar-quoted statement": ["do $$ begin end $$; begin;", ["line 1: begin"]],
+  "a positional parameter is not a dollar quote": ["select $1; commit;", ["line 1: commit"]],
+  "a quit meta-command line": ["select 1;\n\\q\n", ["line 2: psql meta-command \\q"]],
+  "an include meta-command line": ["\\i other.sql\nselect 1;", ["line 1: psql meta-command \\i"]],
+  "a shell meta-command line after blanks": ["select 1;\n   \\! cmd\n", ["line 2: psql meta-command \\!"]],
+  "a meta-command after SQL on the same line": ["select 1 \\g\n", ["line 1: psql meta-command \\g"]],
+  "a meta-command after a closed string": ["select 'a'; \\q", ["line 1: psql meta-command \\q"]],
+  "BEGIN ATOMIC (fails closed)": ["create function f() returns int language sql begin atomic select 1; end;", ["line 1: end"]],
+  // psql counts every byte at or above 0x80 as an identifier character, so x$$ below
+  // is one identifier and no dollar quote opens.
+  "a commit after a non-ASCII symbol identifier ending in $$": ["select 1 as \u00d7$$;\ncommit;\nselect 1 as \u00d7$$;\n", ["line 2: commit"]],
+  "a commit after a decomposed accent identifier ending in $$": ["select 1 as cafe\u0301$$;\ncommit;\nselect 1 as cafe\u0301$$;\n", ["line 2: commit"]],
+  "a commit after a no-break space identifier ending in $$": ["select 1 as x\u00a0$$;\ncommit;\nselect 1 as x\u00a0$$;\n", ["line 2: commit"]],
+  // Only space, tab, LF, CR, FF and VT are blanks: a no-break space starts an identifier.
+  "a commit after a no-break space that starts an identifier ending in $$": ["select 1,\u00a0$$;\ncommit;\nselect 1,\u00a0$$;\n", ["line 2: commit"]],
+  // A digit is not an identifier start: 1$$ is a number, then a dollar quote, as in psql.
+  "a commit after a number followed by a dollar quote": ["select 1$$ $$;\ncommit;\nselect $$ 1$$, $$ $$;\n", ["line 2: commit"]],
+  "a commit after an E string with a doubled quote and an escaped quote": ["select e'a''b\\'c'; commit;", ["line 1: commit"]],
+  // A plain string whose end depends on standard_conforming_strings: both readings.
+  "a commit after standard_conforming_strings is turned off": [
+    "set standard_conforming_strings = off;\nselect '\\'';\ncommit;\n-- '\n",
+    ["line 2: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)", "line 3: commit"],
+  ],
+  "a commit after a string ending in a backslash (setting on)": ["select 'a\\';\ncommit;\n--'\n", ["line 1: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)", "line 2: commit"]],
+  "a commit after a leading byte order mark, which psql drops": ["\ufeffcommit;\n", ["line 1: commit"]],
+  "a NUL character, after which psql drops the rest of the line": ["select 1; \u0000/*\ncommit;\n*/\n", ["line 1: a NUL character (psql drops the rest of its line)"]],
+  "a NUL character in a file that does not scan": ["select '\u0000;\n", ["line 1: a NUL character (psql drops the rest of its line)"]],
+  // After a digit, e is number junk (psql 15+), so the string after it is plain.
+  "a commit after a number-junk e before a string ending in a backslash": ["select 1e'a\\';\ncommit;\n--'\n", ["line 1: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)", "line 2: commit"]],
+  "an N string ending in a backslash": ["select n'a\\';\ncommit;\n--'\n", ["line 1: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)", "line 2: commit"]],
+};
+
+for (const [name, [sql, expected]] of Object.entries(REPORTED)) {
+  test(`the lexer reports ${name}`, () => {
+    assert.deepEqual(transactionControlIn(sql), expected);
+  });
+}
+
+const ACCEPTED = {
+  "plpgsql BEGIN/END/COMMIT inside $$": "create function f() returns void language plpgsql as $$\nbegin\n  commit;\n  rollback;\nend;\n$$;\n",
+  "a DO body with a $tag$ quote holding $$": "do $body$\nbegin\n  perform '$$';\n  commit;\nend\n$body$;\n",
+  "a backslash inside a plain string": "select 'a\\b'; select 'c\\q';",
+  "an E string with an escaped quote": "select e'it\\'s; commit; \\q';",
+  "a doubled quote in a string": "select 'it''s; commit;';",
+  "a quoted identifier": "select \"a;commit\" from t; create table \"begin\" (id int);",
+  "nested block comments": "/* outer /* inner; commit; */ still comment; commit; \\q */ select 1;",
+  "a line comment": "-- commit;\n-- \\q\nselect 1; -- begin;",
+  "a backslash inside a dollar-quoted body": "do $$ begin raise notice '\\q'; end $$;",
+  "keywords that are not statement heads": "create table t (begin_at int, commit_id int);\nselect commit from x;\nalter table t rename column ended to ended_at;",
+  "an identifier holding a dollar sign": "select x$tag$ from y;",
+  "an even run of backslashes before a closing quote": "select 'c\\\\', n'\\\\'; select 1;",
+  "B, X and U& strings, which never take backslash escapes": "select b'1', x'\\', u&'\\'; select 1;",
+  "a non-ASCII identifier with a dollar quote after a blank": "do \u00d7 $$ begin commit; end $$;",
+};
+
+for (const [name, sql] of Object.entries(ACCEPTED)) {
+  test(`the lexer accepts ${name}`, () => {
+    assert.deepEqual(transactionControlIn(sql), []);
+  });
+}
+
+test("the lexer throws on an unterminated span rather than guess", () => {
+  for (const sql of ["select 'open;", "select \"open;", "/* open /* nested */ commit;", "do $$ begin; commit;", "select e'\\';"]) {
+    assert.throws(() => transactionControlIn(sql), /unterminated/, sql);
+  }
+});
+
+/** One run of main that must refuse with `pattern`, with no write, no journal and (when stated) no lock. */
+function assertRefused(f, argv, rows, pattern, { lockTaken } = {}) {
+  const { state, stack } = fakeStack(f, rows);
+  const run = deps(f, stack);
+  assert.throws(() => main(argv, run.deps), pattern);
+  assert.equal(state.writes.length, 0);
+  assert.equal(existsSync(journalFile(f)), false);
+  if (lockTaken !== undefined) assert.equal(run.lock.taken, lockTaken);
+  assert.equal(run.lock.taken, run.lock.released);
+}
+
+const BAD_DOWNS = {
+  "a commit after a semicolon": "drop table if exists public.t_echo; commit;\n",
+  "a whole-file BEGIN/COMMIT wrapper": "begin;\ndrop table if exists public.t_echo;\ncommit;\n",
+  "a psql include line": "drop table if exists public.t_echo;\n\\i other.sql\n",
+  "a psql shell line": "\\! cmd\ndrop table if exists public.t_echo;\n",
+  "a commit between non-ASCII identifiers ending in $$": "select 1 as \u00d7$$;\ncommit;\nselect 1 as \u00d7$$;\ndrop table if exists public.t_echo;\n",
+  "a commit after a string ending in a backslash": "select 'a\\';\ncommit;\n--'\ndrop table if exists public.t_echo;\n",
+  "a commit after a leading byte order mark": "\ufeffcommit;\ndrop table if exists public.t_echo;\n",
+  "a NUL character before a comment opener": "drop table if exists public.t_echo; \u0000/*\ncommit;\n*/\n",
+};
+
+for (const [name, sql] of Object.entries(BAD_DOWNS)) {
+  test(`a pending migration whose down file has ${name} is refused with nothing written`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), sql);
+    assertRefused(f, [], recorded(f, 4), /down file of 0005_echo has a top-level transaction statement or psql meta-command/);
+    assertRefused(f, ["--dry-run"], recorded(f, 4), /down file of 0005_echo/);
+  }));
+
+  test(`a revert whose down file has ${name} is refused with nothing written`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), sql);
+    assertRefused(f, ["--revert", "0005"], recorded(f, 5), /down file of 0005_echo has a top-level transaction statement or psql meta-command/);
+  }));
+}
+
+test("a down file with an unterminated span is refused as unscannable", () => withFixture((f) => {
+  writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), "drop table public.t_echo; select $$open;\n");
+  assertRefused(f, [], recorded(f, 4), /down file of 0005_echo could not be scanned: unterminated dollar quote/);
+}));
+
+const BAD_FORWARDS = {
+  "a commit after a semicolon": "create table public.t_foxtrot (id int); commit;\n",
+  "a psql quit line": "create table public.t_foxtrot (id int);\n\\q\n",
+  "a commit between non-ASCII identifiers ending in $$": "select 1 as \u00d7$$;\ncommit;\nselect 1 as \u00d7$$;\n",
+  "a commit between decomposed accent identifiers ending in $$": "select 1 as cafe\u0301$$;\ncommit;\nselect 1 as cafe\u0301$$;\n",
+  "a commit between no-break space identifiers ending in $$": "select 1 as x\u00a0$$;\ncommit;\nselect 1 as x\u00a0$$;\n",
+  "a commit after standard_conforming_strings is turned off": "set standard_conforming_strings = off;\nselect '\\'';\ncommit;\n-- '\n",
+  "a commit after a leading byte order mark": "\ufeffcommit;\ncreate table public.t_foxtrot (id int);\n",
+  "a NUL character before a comment opener": "create table public.t_foxtrot (id int); \u0000/*\ncommit;\n*/\n",
+};
+
+for (const [name, sql] of Object.entries(BAD_FORWARDS)) {
+  test(`a pending forward file with ${name} is refused before the lock with nothing written`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "0006_foxtrot.sql"), sql);
+    writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "drop table public.t_foxtrot;\n");
+    assertRefused(f, [], recorded(f, 5), /migration 0006_foxtrot\.sql has a top-level transaction statement or psql meta-command/, { lockTaken: 0 });
+  }));
+}
+
+test("a plpgsql body with BEGIN/END/COMMIT in a pending forward and down file is applied", () => withFixture((f) => {
+  const body = "create function public.f_foxtrot() returns void language plpgsql as $$\nbegin\n  commit;\nend;\n$$;\n";
+  writeFileSync(join(f.directory, "0006_foxtrot.sql"), body);
+  writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "do $$ begin drop function public.f_foxtrot(); end $$;\n");
+  const g = { ...f, migrations: forwardMigrations(f.directory) };
+  const { state, stack } = fakeStack(g, expectedHistory(g.migrations.slice(0, 5)));
+  main([], deps(g, stack).deps);
+  assert.deepEqual(state.rows, expectedHistory(g.migrations));
+}));
+
+test("a symlinked down directory is refused before the lock, with nothing written", () => withFixture((f) => {
+  const real = join(f.root, "real-down");
+  renameSync(join(f.directory, "down"), real);
+  symlinkSync(real, join(f.directory, "down"));
+  assertRefused(f, [], recorded(f, 4), /supabase\/migrations\/down is not a real directory/, { lockTaken: 0 });
+  assertRefused(f, ["--revert", "0005", "--dry-run"], recorded(f, 5), /not a real directory/, { lockTaken: 0 });
+  assert.throws(() => readDownFile(f.directory, f.migrations[4]), /not a real directory/);
+}));
+
+test("a down directory that is a file is refused before the lock", () => withFixture((f) => {
+  rmSync(join(f.directory, "down"), { recursive: true });
+  writeFileSync(join(f.directory, "down"), "");
+  assertRefused(f, [], recorded(f, 4), /not a real directory/, { lockTaken: 0 });
+}));
+
+test("a symlinked down file is refused for an apply and a revert, with nothing written", () => withFixture((f) => {
+  const down = join(f.directory, "down", "0005_echo.down.sql");
+  writeFileSync(join(f.root, "elsewhere.sql"), "drop table public.t_echo;\n");
+  rmSync(down);
+  symlinkSync(join(f.root, "elsewhere.sql"), down);
+  assertRefused(f, [], recorded(f, 4), /down file of 0005_echo is not a regular file/);
+  assertRefused(f, ["--revert", "0005"], recorded(f, 5), /down file of 0005_echo is not a regular file/);
+}));
+
+test(`exactly ${MAX_PENDING} pending migrations are applied (the limit itself is allowed)`, () => withFixture((f) => {
+  assert.equal(MAX_PENDING, 3);
+  const { state, stack } = fakeStack(f, recorded(f, 2));
+  main([], deps(f, stack).deps);
+  assert.equal(state.writes.length, 3);
+  assert.deepEqual(state.rows, recorded(f, 5));
+  assert.deepEqual(journalLines(f).map((line) => line.version), ["0003", "0004", "0005"]);
+}));
+
+test("an apply whose writer returns but records no history row fails the post-apply check", () => withFixture((f) => {
+  const { state, stack } = fakeStack(f, recorded(f, 4));
+  const run = deps(f, { ...stack, write: (args, input) => { state.writes.push({ args, input }); return ""; } });
+  assert.throws(() => main([], run.deps), /schema_migrations does not match the migration files of this checkout/);
+  assert.equal(state.writes.length, 1);
+  assert.ok(!run.log.some((line) => line.startsWith("db:migrate ok")));
+  assert.deepEqual(run.lock, { taken: 1, released: 1 });
+}));
+
+test("a down file that is a FIFO is refused at once, not waited on (checked in a child process)", () => withFixture((f) => {
+  const down = join(f.directory, "down", "0005_echo.down.sql");
+  rmSync(down);
+  assert.equal(spawnSync("mkfifo", [down]).status, 0);
+  const migrateUrl = new URL("./migrate.mjs", import.meta.url).href;
+  const script = `import(${JSON.stringify(migrateUrl)}).then(({ readDownFile }) => {
+    try { readDownFile(process.argv[1], { version: "0005", name: "echo" }); console.log("read"); } catch (error) { console.log(error.message); }
+  });`;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script, f.directory], { encoding: "utf8", timeout: 10_000, env: { PATH: process.env.PATH } });
+  assert.equal(child.signal, null, "readDownFile blocked on the FIFO");
+  assert.equal(child.status, 0, child.stderr);
+  assert.match(child.stdout, /REFUSING: the down file of 0005_echo is not a regular file \(a directory, FIFO or other special file\)/);
+}));
+
+test("a down file that cannot be opened is refused with its error code, not called a symlink", { skip: process.getuid?.() === 0 && "root ignores file modes" }, () => withFixture((f) => {
+  const down = join(f.directory, "down", "0005_echo.down.sql");
+  chmodSync(down, 0o000);
+  try {
+    assertRefused(f, [], recorded(f, 4), /down file of 0005_echo could not be opened \(EACCES\)/);
+  } finally {
+    chmodSync(down, 0o600);
+  }
+}));
+
+// Design round: the lexer is a drift guard for plainly written UTF-8 files. db:migrate
+// pins the session's client encoding to UTF8, refuses a file that is not valid UTF-8,
+// and refuses a file that names the client encoding outside a comment.
+const CONTAINER_ID = "a".repeat(64);
+
+/** A spawnSync stand-in that records each call and answers with `result`. */
+function recordingSpawn(result = { status: 0, stdout: "ok\n", stderr: "" }) {
+  const calls = [];
+  return { calls, spawn: (command, args, options) => { calls.push({ command, args, options }); return result; } };
+}
+
+test("db:migrate's writer and reader run psql in the container with PGCLIENTENCODING=UTF8", () => {
+  const { calls, spawn } = recordingSpawn();
+  const { read, write } = migrateModule.pinnedClients({ containers: { [DB_CONTAINER]: { id: CONTAINER_ID } } }, spawn);
+  assert.equal(write(["-1", "-f", "-"], "select 1;\n"), "ok");
+  assert.equal(read("select 2"), "ok");
+  assert.equal(calls.length, 2);
+  for (const { command, args } of calls) {
+    assert.equal(command, "docker");
+    // docker exec -e sets the variable for psql inside the container, not for the docker CLI.
+    assert.deepEqual(args.slice(0, 6), ["exec", "-i", "-e", "PGCLIENTENCODING=UTF8", CONTAINER_ID, "psql"]);
+  }
+  assert.deepEqual(calls[0].args.slice(-3), ["-1", "-f", "-"]);
+  assert.equal(calls[0].options.input, "select 1;\n");
+  assert.deepEqual(calls[1].args.slice(-3), ["-At", "-c", "select 2"]);
+});
+
+test("the pinned psql refuses an unpinned container id and reports a failure with its exit code", () => {
+  assert.throws(() => migrateModule.pinnedClients({ containers: { [DB_CONTAINER]: { id: "short" } } }, recordingSpawn().spawn), /no full container id/);
+  const { spawn } = recordingSpawn({ status: 3, stdout: "", stderr: "ERROR: boom\n" });
+  const { write } = migrateModule.pinnedClients({ containers: { [DB_CONTAINER]: { id: CONTAINER_ID } } }, spawn);
+  assert.throws(() => write(["-1", "-f", "-"], "select 1;\n"), /psql failed \(exit 3\): ERROR: boom/);
+});
+
+/**
+ * A fake host `psql` first on PATH: it appends its connection settings, its client
+ * encoding and its arguments to `record`, one line per run, and prints the cluster id.
+ */
+function withFakeHostPsql(body) {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-migrate-psql-"));
+  const record = join(dir, "record.txt");
+  writeFileSync(join(dir, "psql"), [
+    "#!/bin/sh",
+    `printf 'PGCLIENTENCODING=%s PGHOST=%s PGPORT=%s PGUSER=%s PGDATABASE=%s PGCONNECT_TIMEOUT=%s args=%s\\n' "\${PGCLIENTENCODING-<unset>}" "$PGHOST" "$PGPORT" "$PGUSER" "$PGDATABASE" "$PGCONNECT_TIMEOUT" "$*" >> '${record}'`,
+    "echo 7000000000000000001",
+    "",
+  ].join("\n"));
+  chmodSync(join(dir, "psql"), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${dir}:${path}`;
+  try {
+    body(() => (existsSync(record) ? readFileSync(record, "utf8").trim().split("\n") : []));
+  } finally {
+    process.env.PATH = path;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("every psql run db:migrate's stack check starts, in the container and on the host, has PGCLIENTENCODING=UTF8", () => withFakeHostPsql((hostRuns) => {
+  const owned = { containers: { [DB_CONTAINER]: { id: CONTAINER_ID } } };
+  const docker = [];
+  // docker runs are recorded and answered here; the host psql run is real, against the fake on PATH.
+  const spawn = (command, args, options) => {
+    if (command !== "docker") return spawnSync(command, args, options);
+    docker.push(args);
+    const query = args.at(-1);
+    const stdout = query.includes("pg_control_system") ? `7000000000000000001|${DATA_DIRECTORY}\n` : query === "show client_encoding" ? "UTF8\n" : "";
+    return { status: 0, stdout, stderr: "" };
+  };
+  assert.equal(typeof migrateModule.connectPinned, "function", "migrate.mjs exports the stack connection it uses (connectPinned)");
+  const log = [];
+  const { systemIdentifier } = migrateModule.connectPinned(owned, (line) => log.push(line), spawn);
+  assert.equal(systemIdentifier, "7000000000000000001");
+  assert.equal(docker.length, 2, "the container cluster read and the client encoding check");
+  for (const args of docker) assert.deepEqual(args.slice(0, 6), ["exec", "-i", "-e", "PGCLIENTENCODING=UTF8", CONTAINER_ID, "psql"]);
+  const pinned = hostRuns();
+  assert.equal(pinned.length, 1, "one identity read over the database URL with the host psql");
+  assert.match(pinned[0], /^PGCLIENTENCODING=UTF8 /);
+  // The same read as verify:phase's (live-stack.mjs), apart from the pin.
+  stackReaders(owned, () => "").url(CANDIDATE.db);
+  const runs = hostRuns();
+  assert.equal(runs.length, 2);
+  assert.equal(runs[1].replace(/^PGCLIENTENCODING=\S+ /, ""), pinned[0].replace(/^PGCLIENTENCODING=UTF8 /, ""));
+  assert.match(runs[1], /args=-X -At -c select system_identifier from pg_control_system\(\)$/);
+}));
+
+test("the stack check refuses a session whose client encoding is not UTF8", () => {
+  const log = [];
+  migrateModule.assertClientEncoding((query) => { assert.equal(query, "show client_encoding"); return "UTF8"; }, (line) => log.push(line));
+  assert.ok(log.some((line) => line.includes("client encoding UTF8")));
+  assert.throws(() => migrateModule.assertClientEncoding(() => "SJIS", () => undefined), /client encoding is SJIS, not UTF8/);
+});
+
+// Not valid UTF-8, with the bad byte in a comment so that only the decode can refuse it;
+// and the review's probe written in SJIS bytes (0x95 0x5C), which UTF-8 cannot hold.
+const NOT_UTF8 = {
+  "a Latin-1 byte in a comment": Buffer.concat([Buffer.from("create table public.t_foxtrot (id int); -- caf"), Buffer.from([0xe9]), Buffer.from("\n")]),
+  "a lead byte before a backslash (SJIS bytes)": Buffer.concat([Buffer.from("select e'"), Buffer.from([0x95, 0x5c]), Buffer.from("';\ncommit;\n-- '\n")]),
+};
+
+for (const [name, bytes] of Object.entries(NOT_UTF8)) {
+  test(`a pending forward file with ${name} is refused as not UTF-8 before the lock`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "0006_foxtrot.sql"), bytes);
+    writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "drop table public.t_foxtrot;\n");
+    assertRefused(f, [], recorded(f, 5), /migration 0006_foxtrot\.sql is not valid UTF-8/, { lockTaken: 0 });
+  }));
+
+  test(`a down file with ${name} is refused as not UTF-8 for an apply and a revert`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), Buffer.concat([Buffer.from("drop table if exists public.t_echo;\n"), bytes]));
+    assertRefused(f, [], recorded(f, 4), /down file of 0005_echo is not valid UTF-8; nothing was written/);
+    assertRefused(f, ["--revert", "0005", "--dry-run"], recorded(f, 5), /down file of 0005_echo is not valid UTF-8/);
+    assertRefused(f, ["--revert", "0005"], recorded(f, 5), /down file of 0005_echo is not valid UTF-8/);
+  }));
+}
+
+test("a forward file keeps its leading byte order mark (the text checked is the text applied)", () => withFixture((f) => {
+  writeFileSync(join(f.directory, "0006_foxtrot.sql"), "\ufeffcreate table public.t_foxtrot (id int);\n");
+  assert.equal(forwardMigrations(f.directory).at(-1).sql, "\ufeffcreate table public.t_foxtrot (id int);\n");
+}));
+
+// The client encoding named outside a comment: in code, a string, a quoted identifier
+// or a dollar-quoted body.
+const ENCODING_CHANGES = {
+  "SET client_encoding": "set client_encoding = 'SJIS';\n",
+  "SET NAMES": "SET NAMES 'SJIS';\n",
+  "SET LOCAL NAMES split by a comment and a line break": "set /* local */ local\nnames 'SJIS';\n",
+  "set_config with the name in a string": "select set_config('client_encoding', 'SJIS', false);\n",
+  "a quoted identifier": "set \"CLIENT_ENCODING\" to 'SJIS';\n",
+  "a role default": "alter role authenticated set client_encoding to 'SJIS';\n",
+  "a dollar-quoted body": "do $$ begin perform set_config('client_encoding', 'SJIS', false); end $$;\n",
+  "a mention after a string holding --": "select '--'; set client_encoding = 'SJIS';\n",
+  "the review's probe (client_encoding, then a non-ASCII character before a backslash)": "set client_encoding = 'SJIS';\nselect e'\u00d5\\';\ncommit;\n-- '\n",
+};
+
+for (const [name, sql] of Object.entries(ENCODING_CHANGES)) {
+  test(`a pending forward file with ${name} is refused before the lock with nothing written`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "0006_foxtrot.sql"), `create table public.t_foxtrot (id int);\n${sql}`);
+    writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "drop table public.t_foxtrot;\n");
+    assertRefused(f, [], recorded(f, 5), /migration 0006_foxtrot\.sql names or relies on the client encoding \(line \d+: /, { lockTaken: 0 });
+  }));
+
+  test(`a down file with ${name} is refused for an apply and a revert`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), `drop table if exists public.t_echo;\n${sql}`);
+    assertRefused(f, [], recorded(f, 4), /down file of 0005_echo names or relies on the client encoding \(line \d+: /);
+    assertRefused(f, ["--revert", "0005"], recorded(f, 5), /down file of 0005_echo names or relies on the client encoding/);
+  }));
+}
+
+test("a forward and a down file that name the client encoding only in comments are applied", () => withFixture((f) => {
+  writeFileSync(join(f.directory, "0006_foxtrot.sql"),
+    "-- client_encoding stays UTF8; SET NAMES is not used\n/* set client_encoding = 'SJIS'; /* set names 'SJIS' */ */\ncreate table public.t_foxtrot (id int);\n");
+  writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "-- set client_encoding is not used here\ndrop table public.t_foxtrot;\n");
+  const g = { ...f, migrations: forwardMigrations(f.directory) };
+  const { state, stack } = fakeStack(g, expectedHistory(g.migrations.slice(0, 5)));
+  main([], deps(g, stack).deps);
+  assert.deepEqual(state.rows, expectedHistory(g.migrations));
+}));
+
+// In SJIS, BIG5 or GBK a byte 0x40-0x7E can end a two-byte character, so psql under
+// such an encoding would not see a backslash in a string, or one of @ [ ] ^ ` { | } ~
+// in code, right after a non-ASCII character. These would hide a commit if the pin
+// were undone at run time (a name built from pieces), so they are refused as well.
+const ENCODING_REPORTED = {
+  "the review's E-string probe without a SET (U+00D5)": ["select e'\u00d5\\';\ncommit;\n-- '\n", ["line 1: a non-ASCII character before a backslash in a string"]],
+  "the review's E-string probe without a SET (U+00C1)": ["select e'\u00c1\\';\ncommit;\n-- '\n", ["line 1: a non-ASCII character before a backslash in a string"]],
+  "the review's dollar probe without a SET": ["select 1 as \u00d5[$$;\ncommit;\nselect 1 as \u00d5[$$;\n", ["line 1: a non-ASCII character before [ in code"]],
+  "a backslash after a non-ASCII character in a plain string": ["select 'a',\n '\u2019\\\\';\n", ["line 2: a non-ASCII character before a backslash in a string"]],
+  "each trail-byte punctuation after a non-ASCII character in code": [
+    [..."@[]^`{|}~"].map((ch) => `select 1 as \u00d5${ch};`).join("\n"),
+    [..."@[]^`{|}~"].map((ch, i) => `line ${i + 1}: a non-ASCII character before ${ch} in code`),
+  ],
+};
+
+for (const [name, [sql, expected]] of Object.entries(ENCODING_REPORTED)) {
+  test(`the encoding check reports ${name}`, () => {
+    assert.deepEqual(clientEncodingIn(sql), expected);
+  });
+}
+
+const ENCODING_ACCEPTED = {
+  "punctuation after a non-ASCII character inside a string (as in 0097)": "select '[\u2019]s', e'\u00d5[', '\u00d5@';",
+  "both forms in comments (as in down/0138)": "-- \u2026` and \u00d5\\\n/* \u00d5[ \u00d5\\ */ select 1;",
+  "both forms in a dollar-quoted body and a quoted identifier": "do $$ begin raise notice '\u00d5\\ \u00d5['; end $$;\nselect 1 as \"\u00d5[\\\";",
+  "a blank between the character and the punctuation": "select 1 as \u00d5 ~ 2, \u00d5 [1];",
+  "a non-ASCII character before letters, digits, quotes, $ and parentheses": "select \u00d5a1, \u00d5'x', \u00d5$1, (\u00d5), \"\u00d5\";",
+};
+
+for (const [name, sql] of Object.entries(ENCODING_ACCEPTED)) {
+  test(`the encoding check accepts ${name}`, () => {
+    assert.deepEqual(clientEncodingIn(sql), []);
+  });
+}
+
+for (const name of ["the review's E-string probe without a SET (U+00D5)", "the review's dollar probe without a SET"]) {
+  const [sql] = ENCODING_REPORTED[name];
+  test(`a pending forward file with ${name} is refused before the lock with nothing written`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "0006_foxtrot.sql"), sql);
+    writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "drop table public.t_foxtrot;\n");
+    assertRefused(f, [], recorded(f, 5), /migration 0006_foxtrot\.sql names or relies on the client encoding \(line 1: a non-ASCII character/, { lockTaken: 0 });
+  }));
+
+  test(`a down file with ${name} is refused for an apply and a revert`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), `drop table if exists public.t_echo;\n${sql}`);
+    assertRefused(f, [], recorded(f, 4), /down file of 0005_echo names or relies on the client encoding \(line 2: a non-ASCII character/);
+    assertRefused(f, ["--revert", "0005"], recorded(f, 5), /down file of 0005_echo names or relies on the client encoding/);
+  }));
+}

@@ -22,7 +22,10 @@
 -- the fuzzy check, PLUS a new canonical_wines_lwin7_requires_verified
 -- CHECK CONSTRAINT that makes "lwin7 set on an unverified row" impossible
 -- to insert from any path whatsoever.
-begin;
+-- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 
 select plan(13);
 
@@ -228,5 +231,3 @@ select throws_ok(
 );
 
 select * from finish();
-
-rollback;

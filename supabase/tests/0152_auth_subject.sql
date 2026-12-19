@@ -1,5 +1,8 @@
 -- Pins the least-privilege authorizer to the platform's actual JWT subject semantics.
-begin;
+-- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions,pg_catalog;
 select plan(7);
@@ -21,4 +24,3 @@ select is(pg_temp.subject_expression(),auth.uid(),'missing JSON subject returns 
 select set_config('request.jwt.claims','{invalid',true);
 select throws_ok('select pg_temp.subject_expression()','22P02',null,'malformed claims fail with platform SQLSTATE');
 select * from finish();
-rollback;
