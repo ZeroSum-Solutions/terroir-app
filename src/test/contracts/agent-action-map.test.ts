@@ -17,6 +17,19 @@ const REAL = process.cwd();
 const DOC = "docs/agent/action-map.md";
 const data = { scope, rows: actionRows, notCovered, outsideTheMap, clearingCases: CLEARING_CASES, proposalTransportUsers };
 
+/**
+ * Sentences that mention an exclusion, other than the pointer line. Only the table rows of "Clearing cases" and the list
+ * lines of "Not covered" are exempt: they are where the rule is stated as cases and as a list. Every other line,
+ * including the Clearing cases intro and lead-in lines, is prose.
+ */
+function exclusionProse(text: string): string[] {
+  return text.split(/^## /m).flatMap((section) => {
+    const [title = "", ...lines] = section.split("\n");
+    const prose = lines.filter((line) => !(title === "Clearing cases" && line.startsWith("|")) && !(title === "Not covered" && line.startsWith("- ")));
+    return prose.join(" ").trim().split(/(?<=\.)\s+/).filter((sentence) => /\bexclusions?\b/i.test(sentence) && sentence.trim() !== POINTER);
+  });
+}
+
 describe("pilot action map (real tree)", () => {
   it("is exactly the render of the typed data (run with -u to update it)", async () => {
     expect(existsSync(path.join(REAL, DOC))).toBe(true);
@@ -133,16 +146,18 @@ describe("render", () => {
     expect(flat).not.toContain("with optional white space before the `.`, the `[` or the `(`.");
   });
 
-  it("mentions an exclusion in prose only in the pointer lines, outside the Clearing cases table and the Not covered list", () => {
-    const prose = make([row()])
-      .split(/^## /m)
-      .filter((section) => !section.startsWith("Clearing cases") && !section.startsWith("Not covered"))
-      .flatMap((section) => section.split("\n").slice(1))
-      .filter((line) => !line.startsWith("|") && !line.startsWith("- `src/"))
-      .join(" ")
-      .split(/(?<=\.)\s+/)
-      .filter((sentence) => /\bexclusions?\b/i.test(sentence) && sentence.trim() !== POINTER);
-    expect(prose).toEqual([]);
+  it("mentions an exclusion in prose only in the pointer lines, outside the Clearing cases table rows and the Not covered list lines", () => {
+    expect(exclusionProse(make([row()]))).toEqual([]);
+  });
+
+  it("checks the Clearing cases intro and lead-in sentences, and the lists outside Not covered, as prose", () => {
+    const text = make([row()]);
+    const sentence = "An exclusion clears a file.";
+    expect(exclusionProse(text.replace("## Clearing cases\n\n", `## Clearing cases\n\n${sentence}\n`))).toEqual([sentence]);
+    expect(exclusionProse(text.replace("The exact text of each probe file content:", `${sentence} The exact text of each probe file content:`))).toEqual([sentence]);
+    expect(exclusionProse(text.replace("- `src/zz/`: out why", `- \`src/zz/\`: out why. ${sentence}`))).toEqual([sentence]);
+    expect(exclusionProse(text.replace("| Case | Files |", `| ${sentence} | Files |`))).toEqual([]);
+    expect(exclusionProse(text.replace("- nc one", `- nc one. ${sentence}`))).toEqual([]);
   });
 
   it("gives the update command through the repo wrapper", () => {
@@ -157,6 +172,11 @@ describe("render", () => {
 describe("the real data wording", () => {
   const all = renderActionMap(data);
   const flat = all.replace(/\s+/g, " ");
+  it("states no clearing rule as prose in the real rendered doc", () => {
+    expect(exclusionProse(all)).toEqual([]);
+    expect(exclusionProse(readFileSync(path.join(REAL, DOC), "utf8"))).toEqual([]);
+  });
+
   it("states the write path, the policy gap and the new not-covered forms", () => {
     expect(flat).toContain("Coverage reads text markers, so it does not defend against source written to evade it");
     expect(flat).not.toContain("It reads text markers and does not parse the code");

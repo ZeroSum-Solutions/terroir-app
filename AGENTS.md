@@ -62,6 +62,9 @@ One workflow runs: `.github/workflows/rebuild-source.yml`, one job on a GitHub-h
   Markdown file) runs the full vitest list, whether the file is added, edited, deleted or
   moved out; the prose itself is not linted, and source files in the same change are.
   A change to source modules runs the related tests and lints the changed files.
+  The vitest scope is the whole `src` tree; `src/test/contracts` runs in its own step.
+  The mandatory live-database suites listed in `scripts/ci/live-db-suites.txt` need the local
+  database and are excluded from every CI vitest run; a contract test keeps that list complete.
   A change to a shared root (`.github/`, `config/`, `src/test/`, `scripts/ci/`,
   `package.json` and similar) runs everything. A push to `main` runs everything.
 - Type check, contract suites, the gates and the production build always run.
