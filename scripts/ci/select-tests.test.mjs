@@ -306,3 +306,13 @@ test("require fails when a named suite is missing", () => {
     assert.equal(cli(["require"], dir).status, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("the whole-src scope passes its exclude flag to the related run and to the fs-reading run", () => {
+  const args = ["src", "--exclude=src/test/contracts/**", "--maxWorkers=2"];
+  const plan = pr(["src/app/layout.tsx"]);
+  const commands = commandsFor("vitest", plan, args, repoRoot);
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[0], ["pnpm", "exec", "vitest", "run", `--changed=${base}`, "--passWithNoTests", ...args]);
+  assert.ok(commands[1].includes("--exclude=src/test/contracts/**") && commands[1].includes("--maxWorkers=2"));
+  assert.deepEqual(commandsFor("vitest", pr(["package.json"]), args), [["pnpm", "exec", "vitest", "run", ...args]]);
+});

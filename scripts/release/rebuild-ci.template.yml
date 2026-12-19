@@ -38,8 +38,8 @@ jobs:
         run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs plan --event=${{ github.event_name }}
       - name: Typecheck
         run: bash scripts/local/candidate-env.sh pnpm exec tsc --noEmit
-      - name: Affected pilot application and domain source tests
-        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run vitest --event=${{ github.event_name }} src/app/pilot src/app/login src/app/api/pilot src/domains/personas src/domains/pilot src/domains/custody src/domains/agents src/adapters/pilot src/adapters/agents src/lib/pilot src/lib/auth src/components/terroir-ui src/test/next-ten src/lib/api-route-inventory --maxWorkers=2
+      - name: Affected source tests
+        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run vitest --event=${{ github.event_name }} src --exclude=src/test/contracts/** --maxWorkers=2
       - name: Required workflow contract suites exist
         run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs require src/test/contracts/rebuild-source-workflow.test.ts src/test/contracts/live-db-skip-banner.test.ts src/test/contracts/database-backup-workflow.test.ts src/test/contracts/preview-health-workflow.test.ts src/test/contracts/playwright-safety.test.ts
       - name: Workflow safety and archived contracts
@@ -55,8 +55,9 @@ jobs:
           bash scripts/local/candidate-env.sh pnpm verify:feature-ledger
       - name: Production compilation without provider credentials
         run: bash scripts/local/candidate-env.sh pnpm build
-# Path-scoped: scripts/ci/select-tests.mjs runs or skips the pilot vitest and
-# lint steps from the diff against the merge base with main, and only for the
+# Path-scoped: scripts/ci/select-tests.mjs runs or skips the source vitest (the
+# whole src tree, minus src/test/contracts, which has its own step) and the lint
+# step from the diff against the merge base with main, and only for the
 # pull_request event; every other step always runs (build and the whole
 # src/test/contracts directory included), and any other event runs every full list.
 # Source gates only. Synthetic SQL/Auth/browser/restore and hosted rehearsal
