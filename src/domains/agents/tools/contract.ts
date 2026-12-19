@@ -14,7 +14,8 @@ export const evidenceRefSchema = z.strictObject({
   kind: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
   id: z.string().min(1).max(200),
   label: z.string().max(500),
-  asOf: z.string().datetime({ offset: true }),
+  /** Any valid ISO datetime, at most 64 characters: fractional seconds have no other limit. */
+  asOf: z.string().max(64).datetime({ offset: true }),
 });
 
 export type ToolResult<O> = { data: O; evidence: EvidenceRef[]; truncated: boolean };
