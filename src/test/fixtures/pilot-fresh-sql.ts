@@ -47,10 +47,9 @@ function commandErrorDetail(error: unknown, dbUrl: string): string {
  */
 export function psqlConnectionEnv(dbUrl: string): NodeJS.ProcessEnv {
   const url = new URL(dbUrl);
-  const env: Record<string, string | undefined> = {};
-  for (const key of ["PATH", "HOME", "TMPDIR", "LANG"] as const) {
-    if (process.env[key] !== undefined) env[key] = process.env[key];
-  }
+  // Each variable by name: live-suite admission accepts only named environment reads.
+  const inherited = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG };
+  const env: Record<string, string | undefined> = Object.fromEntries(Object.entries(inherited).filter(([, value]) => value !== undefined));
   if (url.hostname) env.PGHOST = url.hostname.replace(/^\[(.*)\]$/, "$1");
   if (url.port) env.PGPORT = url.port;
   const dbName = url.pathname.replace(/^\//, "");
@@ -118,6 +117,21 @@ function runScript(target: OwnerTarget, script: string, what: string, readOutput
   }
 }
 
+/** A line whose first non-space character is a backslash: psql reads it as a meta-command. */
+const META_COMMAND_LINE = /^[^\S\n]*\\/m;
+
+/**
+ * Refuses an owner body with a line that starts with a backslash (`\!`, `\i`, `\set`):
+ * psql would run it as a meta-command, not send it to the server. Checked before the
+ * script file is written. A backslash later in a line (`like 'pilot\_%'`) is left to
+ * the body; see "Limits of admission" in docs/runbooks/local-stack.md.
+ */
+export function assertNoMetaCommandLine(body: string): void {
+  if (META_COMMAND_LINE.test(body.replace(/\r/g, "\n"))) {
+    throw new Error("REFUSING: an owner SQL body has a line that starts with a backslash (a psql meta-command); nothing was run.");
+  }
+}
+
 /**
  * Runs `sqlBody` as the owner role on the verified cluster, in one transaction
  * behind the cluster and role guards (ownerScript). This is the ONLY authorized
@@ -127,11 +141,13 @@ function runScript(target: OwnerTarget, script: string, what: string, readOutput
  * truncated, as a diagnostic aid rather than a guarantee.
  */
 export function runOwnerSql(target: OwnerTarget, sqlBody: string): void {
+  assertNoMetaCommandLine(sqlBody);
   runScript(target, ownerScript(target, sqlBody), "provisioning", false);
 }
 
 /** Runs one read-only query as the owner role on the verified cluster. */
 export function runOwnerQuery(target: OwnerTarget, sqlQuery: string): string[] {
+  assertNoMetaCommandLine(sqlQuery);
   const output = runScript(target, ownerScript(target, `${sqlQuery.trim().replace(/;$/, "")};`, "read"), "query", true);
   return output.split("\n").filter(Boolean);
 }
@@ -152,6 +168,7 @@ const TRANSACTION_CONTROL = /^\s*(?:BEGIN|COMMIT|ROLLBACK|END|ABORT|START\s+TRAN
 
 /** The script runOwnerTransaction sends: the caller's statements inside ownerScript. */
 export function ownerTransactionScript(target: OwnerTarget, script: string): string {
+  assertNoMetaCommandLine(script);
   const head = `BEGIN;\n${clusterGuardSql(target.systemIdentifier)}\n`;
   const body = script.trim();
   const inner = body.startsWith(head) && body.endsWith("\nCOMMIT;") ? body.slice(head.length, -"COMMIT;".length).trim() : null;
@@ -189,7 +206,7 @@ export function buildProvisioningSql(
     a1Cost: freshId(runId, "grant-a1cost"),
     a2: freshId(runId, "grant-a2"),
     b1: freshId(runId, "grant-b1"),
-    revoked: freshId(runId, "grant-revoked"),
+    revoked: revokedGrantId(runId),
     agent: freshId(runId, "grant-agent"),
   };
   const actorRow = (name: PilotFreshActorName): string =>
@@ -313,14 +330,33 @@ $agent_no_legacy$;
   return { ids, sql };
 }
 
+/** The one venue grant the fixture gives the "revoked" actor (see buildProvisioningSql). */
+export function revokedGrantId(runId: string): string {
+  return freshId(runId, "grant-revoked");
+}
+
+/** The owner session's read of whether that grant is still active: "t" while it is. */
+export function grantActiveSql(grantId: string, actorRowId: string): string {
+  return `SELECT revoked_at IS NULL FROM public.scope_grants
+    WHERE id = ${sqlLiteral(grantId)}::uuid AND actor_id = ${sqlLiteral(actorRowId)}::uuid`;
+}
+
 /**
- * Builds the owner-role revoke SQL for a single actor's active scope grant.
+ * Revokes exactly one active grant of the actor, by the actor, at the time the undo
+ * journal recorded (a grant_revoked entry), and raises unless exactly one row changed.
  */
-export function buildRevokeSql(actorAuthUserId: string): string {
-  return `UPDATE public.scope_grants
-         SET revoked_at = now(), revoked_by_actor_id = (
-           SELECT id FROM public.actors WHERE auth_user_id = ${sqlLiteral(actorAuthUserId)}
-         )
-         WHERE actor_id = (SELECT id FROM public.actors WHERE auth_user_id = ${sqlLiteral(actorAuthUserId)})
-           AND revoked_at IS NULL;`;
+export function buildRevokeSql(grantId: string, actorRowId: string, at: string): string {
+  return `DO $pilot_fresh_revoke$
+DECLARE
+  touched bigint;
+BEGIN
+  UPDATE public.scope_grants
+     SET revoked_at = ${sqlLiteral(at)}::timestamptz, revoked_by_actor_id = ${sqlLiteral(actorRowId)}::uuid
+   WHERE id = ${sqlLiteral(grantId)}::uuid AND actor_id = ${sqlLiteral(actorRowId)}::uuid AND revoked_at IS NULL;
+  GET DIAGNOSTICS touched = ROW_COUNT;
+  IF touched <> 1 THEN
+    RAISE EXCEPTION 'PILOT_FRESH_REVOKE: % grant(s) revoked, expected exactly 1', touched;
+  END IF;
+END
+$pilot_fresh_revoke$;`;
 }

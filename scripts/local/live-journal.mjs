@@ -12,8 +12,9 @@
 // values compared, every restoring UPDATE conditional on the changed value with its
 // row count checked. Two pending entries on the same value refuse the replay before
 // anything runs, naming both files. Entries of an older format are refused, naming
-// the file. The replay returns how many entries it restored, found already restored
-// and found absent, read inside the transaction.
+// the file. The replay returns how many entries it restored, found already restored,
+// kept (a revocation, which is never undone) and found absent, read inside the
+// transaction.
 //
 // The journal lives beside the lock directory, not in it: releasing the lock (or
 // clearing a stale one by hand) removes that directory, which is exactly when an
@@ -33,7 +34,7 @@ import { clusterGuardSql } from "./live-verification.mjs";
 export { FIXTURE_ACTORS, JOURNAL_VERSION, fixtureId, journalTimestamp, undoStatement } from "./live-journal-plan.mjs";
 
 const ENTRY_FILE = /^[0-9a-f-]{36}\.json$/;
-const OUTCOME = /^LIVE_JOURNAL_OUTCOME\|(\d+)\|(\d+)$/m;
+const OUTCOME = /^LIVE_JOURNAL_OUTCOME\|(\d+)\|(\d+)(?:\|(\d+))?$/m;
 
 /** @param {string} home */
 export function journalDirFor(home) {
@@ -60,15 +61,19 @@ function nextSeq() {
 }
 
 /**
- * Suite side: record an entry before the change it undoes. Returns its id.
+ * Suite side: record an entry before the change it undoes. Returns its id. A second
+ * entry on a value that already has one is refused, unless it is the same change
+ * again, which returns the first entry's id (see sameValueEntry).
  * @param {string} home
  * @param {string} systemIdentifier the verified cluster the change is made on
  * @param {Record<string, any>} entry the kind's fields, prior, changed and runId
  */
 export function recordUndo(home, systemIdentifier, entry) {
   const full = { ...entry, version: JOURNAL_VERSION, seq: nextSeq(), systemIdentifier, recordedAt: new Date().toISOString() };
-  plan(full);
+  const step = plan(full);
   clusterGuardSql(systemIdentifier);
+  const existing = sameValueEntry(home, full, step.values);
+  if (existing) return existing;
   const dir = journalDirFor(home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const id = randomUUID();
@@ -76,6 +81,38 @@ export function recordUndo(home, systemIdentifier, entry) {
   writeFileSync(staged, `${JSON.stringify(full)}\n`, { mode: 0o600 });
   renameSync(staged, join(dir, `${id}.json`));
   return id;
+}
+
+/** An entry's fields without its stamps, in a stable key order, for comparing two entries. */
+function canonical(entry) {
+  const { seq: _seq, recordedAt: _recordedAt, ...rest } = entry;
+  const sorted = (value) => (value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])])) : value);
+  return JSON.stringify(sorted(rest));
+}
+
+/**
+ * One entry per value on a cluster. A pending entry of this cluster that names any of
+ * `values` refuses the new one, unless the new one is the same change again (same run,
+ * row, prior value and changed value): then the existing entry's id is returned and no
+ * second file is written. Entries that do not parse are left to the replay, which
+ * refuses them by name.
+ */
+function sameValueEntry(home, full, values) {
+  for (const { name, entry } of readJournal(home)) {
+    if (entry?.systemIdentifier !== full.systemIdentifier) continue;
+    let theirs;
+    try {
+      theirs = plan(entry).values;
+    } catch {
+      continue;
+    }
+    const shared = values.find((value) => theirs.includes(value));
+    if (shared === undefined) continue;
+    if (canonical(entry) === canonical(full)) return name.replace(/\.json$/, "");
+    throw new Error(`REFUSING: live journal entry ${name} already records a change to ${shared} (run ${entry.runId}); restore it first, or see "A stuck journal entry" in docs/runbooks/local-stack.md.`);
+  }
+  return null;
 }
 
 /** Suite side: the restore committed; drop the entry. */
@@ -130,16 +167,17 @@ export function replayJournal({ home, systemIdentifier, run }) {
     .sort((a, b) => (BigInt(b.entry.seq) > BigInt(a.entry.seq) ? 1 : BigInt(b.entry.seq) < BigInt(a.entry.seq) ? -1 : 0));
   let restored = 0;
   let already = 0;
+  let kept = 0;
   if (mine.length > 0) {
     const outcome = OUTCOME.exec(String(run(undoTransaction(mine.map(({ entry }) => entry), systemIdentifier)) ?? ""));
     // The counts are read inside the transaction; no line means it did not run to the end.
     if (!outcome) throw new Error(`REFUSING: the journal replay reported no outcome, so it is not known to have committed; inspect ${dir} by hand.`);
-    [restored, already] = [Number(outcome[1]), Number(outcome[2])];
+    [restored, already, kept] = [Number(outcome[1]), Number(outcome[2]), Number(outcome[3] ?? 0)];
     for (const { name } of mine) rmSync(join(dir, name), { force: true });
   }
   const kinds = {};
   for (const { entry } of mine) kinds[entry.kind] = (kinds[entry.kind] ?? 0) + 1;
   return {
-    replayed: mine.length, restored, already, absent: mine.length - restored - already, kinds, otherCluster: all.length - mine.length,
+    replayed: mine.length, restored, already, kept, absent: mine.length - restored - already - kept, kinds, otherCluster: all.length - mine.length,
   };
 }

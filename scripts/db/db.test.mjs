@@ -423,11 +423,24 @@ function ownedContainer(endpoint, bindings, extra = {}, mounts = DATA_MOUNT) {
   };
 }
 
-function inspectWith(bindingsFor) {
-  return (name) => {
+/** The project's data volume as `docker inspect --type volume` shows it (a CLI-made local volume). */
+function projectVolume(over = {}) {
+  return {
+    Name: "supabase_db_terroir-rebuild-local", Driver: "local", Scope: "local", Options: null,
+    Labels: { "com.supabase.cli.project": "terroir-rebuild-local" }, Mountpoint: "/var/lib/docker/volumes/x/_data", ...over,
+  };
+}
+
+/** A kind-aware fake `docker inspect`: containers by name, and the data volume. */
+function answering(container, volume = projectVolume()) {
+  return (name, kind = "container") => (kind === "volume" ? (name === volume?.Name ? volume : null) : container(name));
+}
+
+function inspectWith(bindingsFor, volume) {
+  return answering((name) => {
     const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name);
     return ownedContainer(endpoint, bindingsFor(endpoint));
-  };
+  }, volume);
 }
 
 test("owned stack: exactly one 127.0.0.1 binding per endpoint is accepted and returns each container identity", () => {
@@ -440,10 +453,10 @@ test("owned stack: exactly one 127.0.0.1 binding per endpoint is accepted and re
 });
 
 test("owned stack: the database's data directory must be the project's own named volume", () => {
-  const withMounts = (mounts) => (name) => {
+  const withMounts = (mounts) => answering((name) => {
     const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name);
     return ownedContainer(endpoint, [{ HostIp: "127.0.0.1", HostPort: endpoint.hostPort }], {}, mounts);
-  };
+  });
   const cases = [
     [],
     [{ Type: "bind", Source: "/srv/other-cluster", Destination: DATA_DIRECTORY }],
@@ -453,6 +466,30 @@ test("owned stack: the database's data directory must be the project's own named
   ];
   for (const mounts of cases) {
     assert.throws(() => assertOwnedStack("net-1", withMounts(mounts)), /REFUSING: .* does not keep \/var\/lib\/postgresql\/data on the project's volume/);
+  }
+});
+
+test("owned stack: the data volume must be this project's CLI-labelled local volume with no device or bind options", () => {
+  const bound = ({ hostPort }) => [{ HostIp: "127.0.0.1", HostPort: hostPort }];
+  const asked = [];
+  const recording = inspectWith(bound);
+  assertOwnedStack("net-1", (name, kind) => { asked.push(`${kind ?? "container"}:${name}`); return recording(name, kind); });
+  assert.ok(asked.includes("volume:supabase_db_terroir-rebuild-local"), asked.join(" "));
+  assert.doesNotThrow(() => assertOwnedStack("net-1", inspectWith(bound, projectVolume({ Options: {} }))));
+  const cases = {
+    "no volume": null,
+    "no project label": projectVolume({ Labels: {} }),
+    "null labels": projectVolume({ Labels: null }),
+    "another project's label": projectVolume({ Labels: { "com.supabase.cli.project": "another-project" } }),
+    "another driver": projectVolume({ Driver: "nfs" }),
+    "a bind of a host directory": projectVolume({ Options: { type: "none", o: "bind", device: "/srv/other-cluster" } }),
+    "a device": projectVolume({ Options: { device: "/dev/sdb1", type: "ext4" } }),
+    "any other option": projectVolume({ Options: { size: "10G" } }),
+    "options that are not an object": projectVolume({ Options: "bind" }),
+  };
+  for (const [label, volume] of Object.entries(cases)) {
+    const inspect = answering(inspectWith(bound), volume ?? { Name: "none" });
+    assert.throws(() => assertOwnedStack("net-1", inspect), /REFUSING: .*volume supabase_db_terroir-rebuild-local/, label);
   }
 });
 
@@ -483,10 +520,10 @@ test("owned stack: dual-stack, wildcard, wrong-port and extra bindings are refus
     () => [],
   ];
   for (const bindings of cases) assert.throws(() => assertOwnedStack("net-1", inspectWith(bindings)), /REFUSING/);
-  const extra = (name) => {
+  const extra = answering((name) => {
     const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name);
     return ownedContainer(endpoint, [{ HostIp: "127.0.0.1", HostPort: endpoint.hostPort }], { "9999/tcp": [{ HostIp: "127.0.0.1", HostPort: "9999" }] });
-  };
+  });
   assert.throws(() => assertOwnedStack("net-1", extra), /REFUSING/);
   assert.throws(() => assertOwnedStack("net-2", inspectWith(({ hostPort }) => [{ HostIp: "127.0.0.1", HostPort: hostPort }])), /REFUSING/);
 });

@@ -92,6 +92,27 @@ describe("cleanup files", () => {
     refused({ kind: RUN_KIND, credentials: "relative.json", email: EMAIL, run: RUN });
   });
 
+  it("reads each state with its own exact keys: pending names the run, its cluster and its ids only", () => {
+    const { credentials, run } = viewerPaths(home);
+    const PENDING = { runId: RUN_ID, systemIdentifier: "7400000000000000001", ids: {} };
+    const read = (value: unknown) => {
+      writeFileSync(run, JSON.stringify(value));
+      return readRunRecord(run);
+    };
+    expect(read({ kind: RUN_KIND, state: "pending", credentials, email: EMAIL, run: PENDING })).toMatchObject({ state: "pending" });
+    expect(read({ kind: RUN_KIND, state: "complete", credentials, email: EMAIL, run: RUN })).toMatchObject({ state: "complete" });
+    expect(read({ kind: RUN_KIND, credentials, email: EMAIL, run: RUN })).toMatchObject({ state: "complete" });
+    for (const value of [
+      { kind: RUN_KIND, state: "pending", credentials, email: EMAIL, run: RUN },
+      { kind: RUN_KIND, state: "complete", credentials, email: EMAIL, run: PENDING },
+      { kind: RUN_KIND, credentials, email: EMAIL, run: PENDING },
+      { kind: RUN_KIND, state: "pending", credentials, email: EMAIL, run: { ...PENDING, authUserIds: {} } },
+      { kind: RUN_KIND, state: "pending", credentials, email: EMAIL, run: PENDING, note: "x" },
+      { kind: RUN_KIND, state: "done", credentials, email: EMAIL, run: RUN },
+      { kind: RUN_KIND, state: "pending", credentials, email: "pilot-fresh-other-agent@example.test", run: PENDING },
+    ]) expect(() => read(value), JSON.stringify(value)).toThrow(/not a viewer run record/);
+  });
+
   it("removes the credentials file only when it belongs to the recorded viewer", () => {
     const { credentials, run } = viewerPaths(home);
     writeFileSync(credentials, JSON.stringify(credentialsFor({ email: "someone-else@example.test", password: "p" })));

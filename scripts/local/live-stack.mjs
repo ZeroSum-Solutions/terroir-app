@@ -74,7 +74,7 @@ export function confirmCluster({ log = console.log, read }) {
 export function recoverLiveJournal({ home, systemIdentifier, log = console.log, run, when }) {
   const result = replayJournal({ home, systemIdentifier, run });
   const kinds = Object.entries(result.kinds).map(([kind, count]) => `${count} ${kind}`).join(", ") || "nothing";
-  log(`verify:phase live: journal ${when}: restored ${result.restored}, already at prior ${result.already}, absent ${result.absent} of ${result.replayed} recorded change(s) (${kinds}) on cluster ${systemIdentifier}`);
+  log(`verify:phase live: journal ${when}: restored ${result.restored}, already at prior ${result.already}, ${result.kept ? `kept (not restorable) ${result.kept}, ` : ""}absent ${result.absent} of ${result.replayed} recorded change(s) (${kinds}) on cluster ${systemIdentifier}`);
   if (result.otherCluster > 0) {
     log(`verify:phase live: journal ${when}: left ${result.otherCluster} entry(ies) recorded on another cluster untouched`);
   }

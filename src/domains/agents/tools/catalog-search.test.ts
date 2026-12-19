@@ -251,6 +251,11 @@ describe("catalog_search", () => {
     expect(description).toMatch(/An unknown vintage never counts against a row/);
     expect(description).toMatch(/its row says vintage unknown/);
     expect(description).not.toMatch(/apart from the vintage of a row|a release of a listed wine/);
+    // Rows are ordered by fit before any cut, and the list is never claimed complete (#34 W1, W2).
+    expect(description).toMatch(/Rows are ordered by fit/);
+    expect(description).toMatch(/within one wine the release with the vintage you give before one whose vintage is not recorded/);
+    expect(description).toMatch(/The list may be cut after that order, so it may not hold every candidate/);
+    expect(description).not.toMatch(/Rows with the vintage you give come first/);
     const properties = (listing?.inputJsonSchema as { properties: Record<string, { description?: string }> }).properties;
     for (const property of Object.values(properties)) expect(property.description).not.toMatch(/exact/i);
   });
@@ -327,8 +332,10 @@ describe("catalog_search", () => {
 
   it("takes only name words, a size, a vintage and a package kind, each checked, and never a venue", async () => {
     const registry = createReadToolRegistry(fakePorts({ catalog }).ports);
+    // changed: the query cap was 200 characters, so "x".repeat(201) was refused; it is now the longest literal
+    // producer-plus-wine form receiving accepts, 1000 + 1 + 1000 (8f97241 W3), so one character over that is refused.
     const refused = [
-      { venueId: OTHER_VENUE }, { query: "x".repeat(201) },
+      { venueId: OTHER_VENUE }, { query: "x".repeat(2002) },
       { volumeMl: 0 }, { volumeMl: -750 }, { volumeMl: 37.5 }, { volumeMl: "750" }, { volumeMl: 100_001 },
       { vintage: 1799 }, { vintage: 2201 }, { vintage: 2019.5 }, { vintage: "nv" }, { vintage: "2019" },
       { packageKind: "magnum" }, { packageKind: "Bottle" },

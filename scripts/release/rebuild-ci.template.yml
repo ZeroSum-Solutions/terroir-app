@@ -4,6 +4,9 @@ on:
     branches: [main]
   push:
     branches: [main]
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch: {}
 permissions:
   contents: read
 concurrency:
@@ -35,17 +38,17 @@ jobs:
       - name: Exact committed source preflight
         run: bash scripts/local/candidate-env.sh node scripts/release/rebuild-preflight.mjs
       - name: Select affected checks
-        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs plan --event=${{ github.event_name }}
+        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs plan --event=${{ github.event_name }} --base=${{ github.event.before }}
       - name: Typecheck
         run: bash scripts/local/candidate-env.sh pnpm exec tsc --noEmit
       - name: Affected source tests
-        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run vitest --event=${{ github.event_name }} src --exclude=src/test/contracts/** --maxWorkers=2
+        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run vitest --event=${{ github.event_name }} --base=${{ github.event.before }} src --exclude=src/test/contracts/** --maxWorkers=2
       - name: Required workflow contract suites exist
         run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs require src/test/contracts/rebuild-source-workflow.test.ts src/test/contracts/live-db-skip-banner.test.ts src/test/contracts/database-backup-workflow.test.ts src/test/contracts/preview-health-workflow.test.ts src/test/contracts/playwright-safety.test.ts
       - name: Workflow safety and archived contracts
         run: bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts --maxWorkers=2
       - name: Changed pilot and release surface lint
-        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run lint --event=${{ github.event_name }} src/app/login src/app/api/pilot src/adapters/pilot src/adapters/agents src/lib/pilot src/lib/auth src/lib/api-route-inventory src/components/terroir-ui src/test/next-ten src/test/contracts src/app/pilot src/domains/personas src/domains/pilot src/domains/custody src/domains/agents scripts/release/rebuild-preflight.mjs scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.mjs scripts/ci/select-tests.test.mjs vitest.global-setup.ts scripts/db scripts/local/verify-phase.mjs scripts/local/verify-phase.test.mjs scripts/local/dev-local.mjs scripts/local/dev-local.test.mjs scripts/ci-commit-check.test.mjs e2e/pilot-scope.test.ts e2e/pilot-receiving.test.ts e2e/pilot-proposal-receiving.test.ts e2e/sign-in.ts
+        run: bash scripts/local/candidate-env.sh node scripts/ci/select-tests.mjs run lint --event=${{ github.event_name }} --base=${{ github.event.before }} src/app/login src/app/api/pilot src/adapters/pilot src/adapters/agents src/lib/pilot src/lib/auth src/lib/api-route-inventory src/components/terroir-ui src/test/next-ten src/test/contracts src/app/pilot src/domains/personas src/domains/pilot src/domains/custody src/domains/agents scripts/release/rebuild-preflight.mjs scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.mjs scripts/ci/select-tests.test.mjs vitest.global-setup.ts scripts/db scripts/local/verify-phase.mjs scripts/local/verify-phase.test.mjs scripts/local/dev-local.mjs scripts/local/dev-local.test.mjs scripts/ci-commit-check.test.mjs e2e/pilot-scope.test.ts e2e/pilot-receiving.test.ts e2e/pilot-proposal-receiving.test.ts e2e/sign-in.ts
       - name: Design, size and source contract gates
         run: |
           bash scripts/local/candidate-env.sh pnpm check:design
@@ -57,9 +60,12 @@ jobs:
         run: bash scripts/local/candidate-env.sh pnpm build
 # Path-scoped: scripts/ci/select-tests.mjs runs or skips the source vitest (the
 # whole src tree, minus src/test/contracts, which has its own step) and the lint
-# step from the diff against the merge base with main, and only for the
-# pull_request event; every other step always runs (build and the whole
-# src/test/contracts directory included), and any other event runs every full list.
+# step. A pull request is scoped by its diff against the merge base with main; a
+# push to main by the pushed range, from github.event.before (an all-zero,
+# missing or unknown base, or one that is not an ancestor of the pushed commit,
+# runs every full list). The nightly schedule and workflow_dispatch run every
+# full list. Every other step always runs (build and the whole
+# src/test/contracts directory included).
 # The mandatory live-database suites listed in scripts/ci/live-db-suites.txt need
 # the local database and do not run in CI: select-tests.mjs excludes each of them
 # from every vitest command (full, related and fs-reading).
