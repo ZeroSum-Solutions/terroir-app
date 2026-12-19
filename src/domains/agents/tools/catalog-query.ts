@@ -6,12 +6,20 @@ import type { CatalogEntryRow } from "./ports";
  * `catalog-fit.ts`, the decision in `catalog-search.ts`.
  */
 
-/** Latin accents folded (marks of other scripts tell words apart and stay), lower case. */
-const fold = (text: string) => text.normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFC").toLowerCase();
+/**
+ * Compatibility forms folded (full-width "１，５００ｍｌ" is "1,500ml"), Latin
+ * accents folded (marks of other scripts tell words apart and stay), a mark on
+ * no letter or digit dropped, lower case.
+ */
+const fold = (text: string) => text.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1")
+  .replace(/(^|[^\p{L}\p{N}\p{M}])\p{M}+/gu, "$1").normalize("NFKC").toLowerCase();
 
-/** Letters and digits split apart ("750ml" reads as "750" and "ml"); everything else is a gap. */
+/** A gap: any run of characters that are not a letter, digit or mark. Words are split at gaps. */
+const GAP = "[^\\p{L}\\p{N}\\p{M}]+";
+
+/** Letters and digits split apart ("750ml" reads as "750" and "ml"); every gap separates words. */
 const wordsOf = (text: string) => text.replace(/(\p{N})(\p{L})/gu, "$1 $2").replace(/(\p{L})(\p{N})/gu, "$1 $2")
-  .split(/[^\p{L}\p{N}\p{M}]+/u).filter((word) => word.length > 0);
+  .split(new RegExp(GAP, "u")).filter((word) => word.length > 0);
 
 /**
  * Words of a wine's name: folded, a grouped thousand joined ("1,500" is
@@ -108,28 +116,38 @@ function readingsOf(tokens: readonly Token[], grouped: boolean, texts: number): 
   return readings;
 }
 
-/** Separators people put inside a grouped number: "1,500", "1.500", "1'500", "1 500" with a narrow or no-break space. */
-const GROUP = /(?<!\p{N})\p{N}{1,3}(?:[,.'\u2019\u00a0\u202f\u2009 ]\p{N}{3})+(?!\p{N})/gu;
+/**
+ * A grouped number: digit groups with a gap between each. Any gap, because the
+ * word split reads any gap between "1" and "500" as two numbers, so the joined
+ * reading must be tried for every gap the split honours.
+ */
+const GROUP = new RegExp(`(?<!\\p{N})\\p{N}{1,3}(?:${GAP}\\p{N}{3})+(?!\\p{N})`, "gu");
+/** A gap made of one punctuation mark or symbol ("1,500", "1.500", "1'500", "1·500") joins wherever it stands. */
+const TIGHT = /^[\p{P}\p{S}]$/u;
+/** Spaces made for digit groups; kept apart from a plain space before the compatibility fold turns them into one. */
+const GROUP_SPACES = /(?<=\p{N})[\u00a0\u2007\u2009\u202f](?=\p{N})/gu;
+/** A unit right after the number, across any gap ("500 ml", "500-ml"), as the word split reads it. */
+const UNIT_NEXT = new RegExp(`^(?:${GAP})?(?:ml|cl)(?![\\p{L}\\p{M}])`, "u");
 const LARGEST_GROUPED = 99_999;
 
 /**
  * The texts a query can stand for. A grouped number reads as one number or as
  * its parts ("1,500ml": 1500 ml, or "1" and 500 ml) unless one reading is
- * impossible ("2,000": a part "000" is no number). With a plain space it is
- * read as grouped only right before a unit and only as a size a package can
- * have, so "Bin 389 750ml" stays two numbers. `grouped` says whether there was
- * more than one text.
+ * impossible ("2,000": a part "000" is no number). With any other gap (a
+ * space, a tab, ", ") it is read as grouped only right before a unit and only
+ * as a size a package can have, so "Bin 389 750ml" stays two numbers.
+ * `grouped` says whether there was more than one text.
  */
 function textsOf(query: string): { texts: string[]; grouped: boolean } {
-  const folded = fold(query);
+  const folded = fold(query.replace(GROUP_SPACES, "'"));
   let texts = [""];
   let last = 0;
   for (const found of folded.matchAll(GROUP)) {
     const run = found[0];
-    const parts = run.split(/[^\p{N}]/u);
+    const parts = run.split(/[^\p{N}]+/u);
     const joined = parts.join("");
-    const spaced = /[ ]/.test(run);
-    const beforeUnit = /^\s*(?:ml|cl)(?!\p{L})/u.test(folded.slice(found.index + run.length));
+    const spaced = run.split(/\p{N}+/u).some((gap) => gap.length > 0 && !TIGHT.test(gap));
+    const beforeUnit = UNIT_NEXT.test(folded.slice(found.index + run.length));
     const canJoin = !spaced || (beforeUnit && Number(joined) <= LARGEST_GROUPED);
     const canSplit = parts.slice(1).every((part) => !part.startsWith("0"));
     const ways = canJoin && canSplit ? [joined, parts.join(" ")] : canJoin ? [joined] : [run];

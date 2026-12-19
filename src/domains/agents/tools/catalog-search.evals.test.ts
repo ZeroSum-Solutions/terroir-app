@@ -14,10 +14,14 @@ const wine = (n: number, producerName: string, wineName: string, vintageYear: nu
   catalogEntry(n, { approvalId: id(800 + n), packageId: id(200 + n), wineId: id(100 + n), producerName, wineName,
     vintageKind: vintageYear === null ? "non_vintage" : "year", vintageYear, volumeMl, packageKind });
 
+/** Another vintage or size of the same wine: its own approval and package, the same wineId (vintages are releases of one wine). */
+const sameWine = (row: ReturnType<typeof wine>, of: ReturnType<typeof wine>) => ({ ...row, wineId: of.wineId });
+const ROUGEARD = wine(1, "Foucault", "Clos Rougeard", 2019);
+
 const CELLAR = {
-  rougeard19: wine(1, "Foucault", "Clos Rougeard", 2019),
-  rougeard19Magnum: wine(2, "Foucault", "Clos Rougeard", 2019, 1500),
-  rougeard18: wine(3, "Foucault", "Clos Rougeard", 2018),
+  rougeard19: ROUGEARD,
+  rougeard19Magnum: sameWine(wine(2, "Foucault", "Clos Rougeard", 2019, 1500), ROUGEARD),
+  rougeard18: sameWine(wine(3, "Foucault", "Clos Rougeard", 2018), ROUGEARD),
   poyeux: wine(4, "Foucault", "Les Poyeux", 2018),
   brut: wine(5, "Château d'Épernay", "Brut Réserve", null),
   blancDeBlancs: wine(6, "Château d'Épernay", "Blanc de Blancs", 2015),
@@ -47,6 +51,11 @@ const PROBES = {
   brutCl18: wine(32, "Synthetic Estate", "Brut CL", 2018),
   brut19: wine(33, "Synthetic Estate", "Brut", 2019),
   canNamed: wine(34, "Synthetic Estate", "Can", null),
+  splitProducer: wine(35, "Synthetic", "Estate Reserve", 2020),
+  splitWine: wine(36, "Synthetic Estate", "Reserve", 2020),
+  roseAccent: wine(37, "Synthetic Estate", "Rosé", null),
+  rosePlain: wine(38, "Synthetic Estate", "Rose", null),
+  dash: wine(39, "Synthetic Estate", "-", null),
 } as const;
 const ROWS = { ...CELLAR, ...PROBES };
 type Name = keyof typeof ROWS;
@@ -57,6 +66,8 @@ const BRUTS: Name[] = ["brutOne500", "brut1500"];
 const ROSES: Name[] = ["roseCan", "roseBottle"];
 const MADEIRAS: Name[] = ["madeiraNamed", "madeiraAged"];
 const CL: Name[] = ["brutCl18", "brut19"];
+const SAME_WORDS: Name[] = ["splitProducer", "splitWine"];
+const ROSES_SAME_PRODUCER: Name[] = ["roseAccent", "rosePlain"];
 
 /** `among` is the catalog for the case; without it the case runs against the whole CELLAR. */
 const CASES: { says: string; match: string; wines: Name[]; among?: Name[] }[] = [
@@ -130,6 +141,19 @@ const CASES: { says: string; match: string; wines: Name[]; among?: Name[] }[] = 
   { says: "Madeira 1890 1900", match: "exact", wines: ["madeiraNamed"], among: MADEIRAS },
   { says: "Brut CL 2019", match: "partial", wines: CL, among: CL },
   { says: "Brut 2019", match: "exact", wines: ["brut19"], among: CL },
+  // Round 2 review: any gap between digit groups, or between a number and its unit, may be a grouping.
+  { says: "Brut 1\uff0c500ml", match: "partial", wines: BRUTS, among: BRUTS },
+  { says: "Brut 1\u3000500ml", match: "partial", wines: BRUTS, among: BRUTS },
+  { says: "Brut 1\u2018500ml", match: "partial", wines: BRUTS, among: BRUTS },
+  { says: "Brut 1\t500ml", match: "partial", wines: BRUTS, among: BRUTS },
+  { says: "Brut 1 500-ml", match: "partial", wines: BRUTS, among: BRUTS },
+  { says: "Ｂｒｕｔ １５００ｍｌ", match: "exact", wines: ["brut1500"], among: BRUTS },
+  // Round 2 review: two wines with the same words are two wines, never exact together.
+  { says: "synthetic estate reserve", match: "partial", wines: SAME_WORDS, among: SAME_WORDS },
+  { says: "rose", match: "partial", wines: ROSES_SAME_PRODUCER, among: ROSES_SAME_PRODUCER },
+  { says: "rosé", match: "partial", wines: ROSES_SAME_PRODUCER, among: ROSES_SAME_PRODUCER },
+  // Round 2 review: a wine name with no word in it is never exact from the producer alone, only close.
+  { says: "synthetic estate", match: "close", wines: ["dash"], among: ["dash"] },
 ];
 
 describe("catalog_search eval", () => {

@@ -80,7 +80,8 @@ export type Fit = { equal: boolean; exact: boolean; close: boolean; named: boole
 
 /**
  * - equal: the name words are, one for one, the wine-name words or the
- *   producer-plus-wine-name words, whatever the details.
+ *   producer-plus-wine-name words, whatever the details. A wine name with
+ *   no word in it is never equal.
  * - exact: the name words are, one for one, the wine-name words or the
  *   producer-plus-wine-name words, and every detail agrees, each field given
  *   once. Nothing typed is left over.
@@ -94,7 +95,8 @@ export type Fit = { equal: boolean; exact: boolean; close: boolean; named: boole
 export function fitRow(reading: Reading, row: CatalogEntryRow, words: RowWords): Fit {
   const { names, details } = reading;
   const detailsAgree = !reading.clash && details.every((detail) => detail.agrees(row));
-  const equal = names.length > 0 && (sameWords(names, words.wine) || sameWords(names, words.full));
+  // A wine name with no word in it ("-") is never typed in full, so the producer alone never equals the wine.
+  const equal = names.length > 0 && words.wine.length > 0 && (sameWords(names, words.wine) || sameWords(names, words.full));
   const close = detailsAgree && names.length > 0 && paired(names, words.full, loose) === names.length;
   const covers = (target: readonly string[]) => target.length > 0 && paired(target, names, (nameWord, typed) => loose(typed, nameWord)) === target.length;
   const meaningful = names.filter((word) => !FILLER.has(word));

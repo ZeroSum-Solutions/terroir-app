@@ -56,7 +56,8 @@ type Scored = {
 
 function score(row: CatalogEntryRow, readings: readonly Reading[]): Scored {
   const words: RowWords = { wine: searchWords(row.wineName), full: searchWords(`${row.producerName} ${row.wineName}`) };
-  const scored: Scored = { row, words, identity: words.full.join(" "), exact: false, rivalExact: false, close: false, rivalClose: false,
+  // The wine is its id, not its words: "Synthetic" + "Estate Reserve" and "Synthetic Estate" + "Reserve" are two wines.
+  const scored: Scored = { row, words, identity: row.wineId.toLowerCase(), exact: false, rivalExact: false, close: false, rivalClose: false,
     named: false, candidate: false, agreement: 0 };
   for (const reading of readings) {
     const fit: Fit = fitRow(reading, row, words);
@@ -122,7 +123,8 @@ function withoutNames(rows: readonly CatalogEntryRow[], readings: readonly Readi
  *   vintage, size or package word claims its own field once and agrees;
  *   nothing typed is left over; and no other wine fits any reading, even a
  *   guessed one ("Madeira 1890": the name, or the 1890 vintage). Several
- *   packages of one wine can be exact together; two wines never are.
+ *   packages of one wine (one wineId) can be exact together; two wines
+ *   never are, even when their words are the same.
  * - close: every typed word takes a name word of its own, loosely (the start
  *   of a word or a spelling slip), every detail agrees, no wine fits only
  *   under a guessed reading, and no wine named in full is left out.
