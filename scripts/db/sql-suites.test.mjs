@@ -1,6 +1,6 @@
 // node --test scripts/db/sql-suites.test.mjs — pure checks; no Docker, no database.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import test from "node:test";
 import {
   FORWARD_SQL_SUITES, FORWARD_SUITE_HEADER, auditSqlSuiteInventory, failedTapLines, forwardSuiteScript, sqlStatements,
 } from "./sql-suites.mjs";
+import * as runner from "./sql-suites.mjs";
 
 const CLUSTER = "7000000000000000001";
 
@@ -83,8 +84,8 @@ test("plpgsql bodies, strings, identifiers and comments are not transaction cont
   });
 });
 
-// Each body is what psql 17 sends as three statements, the middle one COMMIT. The preflight
-// must read the same split, or a COMMIT would run inside the runner's BEGIN and persist rows.
+// Each body holds a COMMIT that psql sends as its own statement. The preflight sees it in
+// these ordinary shapes; the runner's marker check is the boundary for any shape it misses.
 const LONG_TAG = "t".repeat(79);
 const HIDDEN_COMMIT = {
   "non-ASCII dollar tag": "select $é$'$é$;\ncommit;\nselect $é$'$é$;",
@@ -97,7 +98,7 @@ const HIDDEN_COMMIT = {
 };
 
 for (const [name, body] of Object.entries(HIDDEN_COMMIT)) {
-  test(`the preflight splits statements as psql does (${name})`, () => {
+  test(`the preflight splits out the COMMIT (${name})`, () => {
     assert.deepEqual(sqlStatements(body).map((s) => s.keyword), ["select", "commit", "select"]);
   });
   test(`a suite whose COMMIT hides behind a ${name} is refused`, () => {
@@ -119,7 +120,7 @@ const UNREADABLE = {
   "copy to a program": "copy (select 1) to program 'true';",
 };
 
-test("a forward suite the preflight cannot read as psql would, or that opens a second session, is refused", () => {
+test("a forward suite that changes how the file is read, or opens a second session, is refused", () => {
   for (const [name, statement] of Object.entries(UNREADABLE)) {
     withSuites({ "supabase/tests/f.sql": suite(statement) }, (root) => {
       assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: supabase\/tests\/f\.sql/, `not refused: ${name}`);
@@ -127,10 +128,10 @@ test("a forward suite the preflight cannot read as psql would, or that opens a s
   }
 });
 
-test("psql 17 lexing that is not transaction control is accepted", () => {
+test("ordinary SQL that is not transaction control is accepted", () => {
   const body = [
     "select 1::text, a[1:2] from (select array[1,2,3] as a) q;",
-    "select x'1f', b'01', n'x', U&'d\\0061t', 'it''s; commit;', 'a'\n'b';",
+    "select x'1f', b'01', n'x', U&'d\\0061t', 'it''s; commit;', 'a',\n  'b', 'c' -- note\n;",
     "select 1 as é$x$, 1 as ab$c$;",
     "select $é$ commit; $é$;",
     "select 1.5e3, .5, 1_000;",
@@ -198,4 +199,58 @@ test("failing TAP lines and their diagnostics are reported", () => {
   const tap = ["1..3", "ok 1 - a", "not ok 2 - b", "# Failed test 2: \"b\"", "#         have: 4", "#         want: 3", "ok 3 - c", "# Looks like you failed 1 test of 3"].join("\n");
   assert.deepEqual(failedTapLines(tap), ["not ok 2 - b", "# Failed test 2: \"b\"", "#         have: 4", "#         want: 3"]);
   assert.deepEqual(failedTapLines("1..1\nok 1 - a\n"), []);
+});
+
+// Plain file rules, checked on the bytes of each suite and of every file it includes, before
+// the lock. They close the shapes a hand-written scanner reads differently from psql (review B2).
+const PLAIN_RULES = {
+  "a carriage return that ends a -- comment before a COMMIT": ["select 1;\n-- note\rcommit;\nselect 2;", /carriage return/],
+  "a carriage return line ending": ["select 1;\r\nselect 2;", /carriage return/],
+  "an E'' string continued on the next line": ["select E'a'\n'\\'';\ncommit;\nselect 'x';\n-- '", /string continuation/],
+  "a string continued on the next line": ["select 'a'\n  'b';", /string continuation/],
+  "a string continued after a -- comment": ["select 'a' -- note\n'b';", /string continuation/],
+  "a string continued across a comment line": ["select U&'a'\n-- note\n\t'b';", /string continuation/],
+};
+
+for (const [name, [body, reason]] of Object.entries(PLAIN_RULES)) {
+  test(`a forward suite with ${name} is refused before the run`, () => {
+    withSuites({ "supabase/tests/f.sql": suite(body) }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), new RegExp(`REFUSING: supabase/tests/f\\.sql .*${reason.source}`));
+    });
+  });
+  test(`an included fixture with ${name} is refused before the run`, () => {
+    withSuites({ "supabase/tests/f.sql": suite("\\ir fixtures/fx.sql"), "supabase/tests/fixtures/fx.sql": `${body}\n` }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), new RegExp(`REFUSING: supabase/tests/f\\.sql .*fixtures/fx\\.sql.*${reason.source}`));
+    });
+  });
+}
+
+test("a forward suite or included fixture that is not valid UTF-8 is refused before the run", () => {
+  const latin1 = Buffer.concat([Buffer.from(suite("select 'caf")), Buffer.from([0xe9]), Buffer.from("';\n")]);
+  withSuites({ "supabase/tests/f.sql": latin1 }, (root) => {
+    assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: supabase\/tests\/f\.sql .*not valid UTF-8/);
+  });
+  withSuites({
+    "supabase/tests/f.sql": suite("\\ir fixtures/fx.sql"),
+    "supabase/tests/fixtures/fx.sql": Buffer.from([0x73, 0x65, 0x6c, 0x65, 0x63, 0x74, 0x20, 0xc3, 0x28, 0x3b, 0x0a]),
+  }, (root) => {
+    assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: .*fixtures\/fx\.sql.*not valid UTF-8/);
+  });
+});
+
+test("forward suites run in a psql whose client encoding is pinned to UTF8", () => {
+  const calls = [];
+  const spawn = (command, args, options) => { calls.push({ command, args, options }); return { status: 0, stdout: "ok\n", stderr: "" }; };
+  const run = runner.forwardPsql(spawn);
+  assert.equal(run(["-At", "-f", "-"], "select 1;", "a".repeat(64)), "ok");
+  const [{ command, args, options }] = calls;
+  assert.equal(command, "docker");
+  const id = args.indexOf("a".repeat(64));
+  assert.deepEqual(args.slice(0, id), ["exec", "-i", "-e", "PGCLIENTENCODING=UTF8"], "the container's psql gets PGCLIENTENCODING=UTF8");
+  assert.deepEqual(args.slice(id + 1), ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-At", "-f", "-"]);
+  assert.equal(options.input, "select 1;");
+  const failing = runner.forwardPsql(() => ({ status: 3, stdout: "not ok 1\n", stderr: "boom" }));
+  assert.throws(() => failing([], "", "a".repeat(64)), (error) => /psql failed \(exit 3\): boom/.test(error.message) && error.stdout === "not ok 1\n");
+  const source = readFileSync(new URL("./sql-suites.mjs", import.meta.url), "utf8");
+  assert.match(source, /stackReaders\(owned, forwardPsql\(\)\)/, "the forward runner sends its suites through it");
 });
