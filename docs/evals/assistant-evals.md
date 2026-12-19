@@ -267,6 +267,8 @@ another tool's name; a reference one call returned cited under another call; a
 group whose call did not run in this turn (a new call id, or a second group for a
 call that did run); a reference left out; one package hidden from the reply; a
 cited row hidden from the reply the model saw (the lookup's one wine, a stock
-group, a bottle event, a receipt), in the scored turn and in an earlier turn; a
-reply that lists an approval the answer does not cite; a group whose reply never
-reached the model; and an earlier turn's tool output in the scored turn's input.
+group, a bottle event, a receipt, a described bottle's id), in the scored turn and
+in an earlier turn; a reply that lists an approval the answer does not cite; a group
+whose reply never reached the model; and an earlier turn's tool output in the scored
+turn's input. Another test checks that every tool the suite offers has an entry in
+the reply listing table (`turn-shown.ts`).

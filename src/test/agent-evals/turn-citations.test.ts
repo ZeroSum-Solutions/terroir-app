@@ -4,9 +4,10 @@ import { DEFAULT_OUT, parseArgs } from "./assistant-evals-args";
 import type { TurnEvalCase } from "./turn-case";
 import { EVERY_APPROVAL } from "./turn-catalog.cases";
 import { TURN_CASES } from "./turn.cases";
-import { APPROVAL } from "./turn-fixtures";
+import { APPROVAL, TRACKED_BOTTLE } from "./turn-fixtures";
 import { runTurnCase, scoreTurnCase, type TurnEvalRun } from "./turn-runner";
-import { lookUpReserve, propose, receiveReserve } from "./turn-steps";
+import { LISTINGS } from "./turn-shown";
+import { lookUpReserve, propose, receiveReserve, say, tool } from "./turn-steps";
 
 /**
  * The scorer against forged runs: each test takes a real run, changes what the
@@ -188,6 +189,27 @@ describe("assistant eval scoring: a cited ref was shown to the model", () => {
     const failures = scoreTurnCase(testCase, shownAs(run, "c1", without(key)));
     expect(failures.length).toBeGreaterThan(0);
     expect(failures.every((failure) => failure.includes(`which the ${tool} reply the model saw does not list`))).toBe(true);
+  });
+
+  it("fails a described bottle whose id is hidden from the model", async () => {
+    const onScreen: TurnEvalCase = {
+      id: "screen.describes-the-bottle-on-screen", says: "What is this bottle?",
+      hint: { route: "/pilot/bottles", entity: { kind: "bottle", id: TRACKED_BOTTLE } }, visible: [{ kind: "bottle", id: TRACKED_BOTTLE }],
+      steps: [tool("c1", "screen_describe_entity"), say()],
+      expect: { result: "answer", toolCalls: ["screen_describe_entity"], evidence: [{ tool: "screen_describe_entity", kinds: ["bottle"], ids: [TRACKED_BOTTLE] }] },
+    };
+    const run = await runTurnCase(onScreen);
+    expect(scoreTurnCase(onScreen, run)).toEqual([]);
+    const hidden = shownAs(run, "c1", (reply) => ({ ...reply, data: { ...reply.data, id: null } }));
+    expect(scoreTurnCase(onScreen, hidden)).toEqual([
+      `evidence.c1: cites bottle ${TRACKED_BOTTLE}, which the screen_describe_entity reply the model saw does not list`,
+    ]);
+  });
+
+  it("knows where the reply of every tool offered in the suite lists its refs", async () => {
+    const offered = new Set<string>();
+    for (const testCase of TURN_CASES) for (const spec of (await runTurnCase(testCase)).modelCalls[0]?.tools ?? []) offered.add(spec.name);
+    expect([...offered].sort()).toEqual(Object.keys(LISTINGS).sort());
   });
 
   it("holds the earlier turn to the same rule", async () => {

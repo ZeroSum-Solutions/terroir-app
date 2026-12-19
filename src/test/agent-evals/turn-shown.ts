@@ -21,7 +21,7 @@ export function listedPairs(reply: unknown): { approvalId: string; packageId: st
  * reversed flag, not the correction event id), and `screen_describe_entity`
  * lists only a described bottle's own id.
  */
-const LISTINGS: Record<string, (data: Row) => Listing> = {
+export const LISTINGS: Record<string, (data: Row) => Listing> = {
   catalog_search: (data) => ({ kinds: ["catalog_approval"], keys: listedPairs({ data }).map((pair) => `catalog_approval ${pair.approvalId}`) }),
   stock_on_hand: (data) => ({ kinds: ["stock_lot", "bottle"], keys: rows(data.groups).flatMap((group) =>
     (Array.isArray(group.evidenceIds) ? group.evidenceIds : []).map((id) => String(id).replace(":", " "))) }),
@@ -30,7 +30,8 @@ const LISTINGS: Record<string, (data: Row) => Listing> = {
   receiving_recent: (data) => ({ kinds: ["receipt_line", "receipt_cost"], keys: rows(data.receipts).flatMap((receipt) => [
     ...rows(receipt.lines).map((line) => `receipt_line ${String(receipt.receiptId)}:${String(line.packageId)}`),
     ...rows(receipt.costs).map((cost) => `receipt_cost ${String(cost.costId)}`)]) }),
-  screen_describe_entity: (data) => (data.kind === "bottle" ? { kinds: ["bottle"], keys: [`bottle ${String(data.id)}`] } : { kinds: [], keys: [] }),
+  screen_describe_entity: (data) => (data.kind === "bottle"
+    ? { kinds: ["bottle"], keys: typeof data.id === "string" ? [`bottle ${data.id}`] : [] } : { kinds: [], keys: [] }),
 };
 
 function parsed(text: string): Row | null {
