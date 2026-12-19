@@ -7,7 +7,9 @@ async function main() {
   if (process.argv.slice(2).join(" ") !== "--live") throw new Error("Explicit --live required");
   let token: string;
   try {
-    token = execFileSync("/Users/zero/bin/zsvault", ["get", "typesafe_api_key", "--field", "value"],
+    const helper = process.env.TERROIR_SECRET_HELPER ?? ""; // credential helper executable, set by the owner
+    if (!helper.startsWith("/")) throw new Error("TERROIR_SECRET_HELPER must name the credential helper by absolute path");
+    token = execFileSync(helper, ["get", "typesafe_api_key", "--field", "value"],
       { encoding: "utf8", timeout: 20_000, maxBuffer: 16_384, stdio: ["ignore", "pipe", "pipe"] }).trim();
   } catch { throw new Error("Normal vault read unavailable; diagnostic withheld"); }
   assert(token && token.length <= 8192 && !/\s/.test(token), "No usable TypeSafe token");
