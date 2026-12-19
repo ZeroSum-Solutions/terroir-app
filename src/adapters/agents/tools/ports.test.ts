@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ToolScope } from "@/domains/agents/tools";
+import { UNSEEN_CHECK_MAX_PLACES, type ToolScope } from "@/domains/agents/tools";
 import { BottleHistoryUnavailable, readBottleHistory } from "@/adapters/pilot/bottle-history";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import { readApprovedCatalog, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
@@ -99,6 +99,16 @@ describe("agent tool ports over the pilot reads", () => {
     const failing = stubClient({ physical_bottles: { data: null, error: { message: "down" } } });
     await expect(createAgentToolPorts(failing.client, now).stock.findUnseenBottle(scope, {}, [])).rejects.toThrow("unseen_bottle_unavailable");
     await expect(createAgentToolPorts(none.client, now).stock.findUnseenBottle(scope, {}, ["not-a-uuid"])).rejects.toThrow();
+  });
+
+  it("sends the exclusion list up to the place ceiling, and above it answers possible without a query", async () => {
+    const places = (n: number) => Array.from({ length: n }, (_, i) => `00000000-0000-4000-8000-${String(10000 + i).padStart(12, "0")}`);
+    const at = stubClient({ physical_bottles: { data: [], error: null } });
+    expect(await createAgentToolPorts(at.client, now).stock.findUnseenBottle(scope, {}, places(UNSEEN_CHECK_MAX_PLACES))).toBe(false);
+    expect(at.calls.some((call) => call[1] === "not")).toBe(true);
+    const over = stubClient({ physical_bottles: { data: [], error: null } });
+    expect(await createAgentToolPorts(over.client, now).stock.findUnseenBottle(scope, {}, places(UNSEEN_CHECK_MAX_PLACES + 1))).toBe(true);
+    expect(over.calls).toEqual([]);
   });
 
   it("maps receipt history and the catalog through the pilot scope", async () => {

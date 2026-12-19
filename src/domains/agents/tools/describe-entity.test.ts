@@ -84,7 +84,7 @@ describe("screen_describe_entity", () => {
       coverageScope: "active_places", facts: [{ label: "on hand at active places", value: "none" },
         { label: "approved at this venue", value: "yes" }, { label: "approved packages", value: 1 }] });
     expect(evidence.map((ref) => ref.kind)).toEqual(["stock_read", "catalog_approval"]);
-    expect(evidence[0].label).toBe("no stock of Producer 1 · Cuvee 1 · 2020 at active places of this venue");
+    expect(evidence[0].label).toBe("No stock at active places for Producer 1 · Cuvee 1 · 2020");
   });
 
   it("still finds an approved wine with nothing on hand at maxRows 1, without totals it cannot cite", async () => {

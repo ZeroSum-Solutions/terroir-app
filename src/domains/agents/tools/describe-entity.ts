@@ -86,19 +86,19 @@ async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: 
   const { rows, truncated } = await ports.catalog.readWine(scope, id, Math.max(1, budgetOf(context) - 1));
   assertScoped(scope, rows);
   const approvals = rows.filter((row) => row.wineId === id);
-  // An approval left out of a cut read could carry another vintage, so a cut read names none.
-  const title = wineTitle(approvals, !truncated);
+  // An approval left out of a cut read, or a bottle at an unseen place, could be another vintage: then none is named.
+  const title = wineTitle(approvals, !truncated && !unseen);
   // A live bottle of this wine at a place the stock read cannot see means the wine exists here: never "not found".
   if (title === null && unseen) {
     return { data: { described: true, kind: "wine", id, title: "Wine name unavailable", coverageScope: STOCK_COVERAGE_SCOPE,
       uncountedBottlesPossible: true, facts: [{ label: "on hand at active places", value: "none" }, UNSEEN_FACT] },
-    evidence: [evidenceRef("stock_read", scope.venueId, "no stock of this wine at active places of this venue", stockAsOf)],
+    evidence: [evidenceRef("stock_read", scope.venueId, "No stock at active places for this wine", stockAsOf)],
     truncated: true };
   }
   if (title === null) return missing("wine");
   const asOf = ports.now().toISOString();
   const evidence: EvidenceRef[] = [
-    evidenceRef("stock_read", scope.venueId, `no stock of ${title} at active places of this venue`, stockAsOf),
+    evidenceRef("stock_read", scope.venueId, `No stock at active places for ${title}`, stockAsOf),
     ...approvals.map((row) => evidenceRef("catalog_approval", row.approvalId, `approved · ${wineLabel(row)}`, asOf)),
   ];
   return { data: { described: true, kind: "wine", id, title, coverageScope: STOCK_COVERAGE_SCOPE, ...unseenParts(unseen), facts: [
@@ -114,8 +114,9 @@ async function describeWine(ports: ToolPorts, context: ToolContext, id: string):
   const snapshot = await ports.stock.readStock(scope);
   assertScoped(scope, [...snapshot.lots, ...snapshot.bottles]);
   const summary = summarizeStock(snapshot, { wineId: id }, rowCap(context));
-  const title = wineTitle(summary.identities, !summary.truncated);
   const unseen = await unseenBottlePossible(ports, scope, snapshot, { wineId: id });
+  // A bottle at an unseen place could be another vintage, so the title then names none.
+  const title = wineTitle(summary.identities, !summary.truncated && !unseen);
   if (title === null) return describeApprovedWine(ports, context, id, snapshot.observedAt, unseen);
   // A group is a package at a place, so a 750 ml and a magnum on one rack are one place.
   const facts = summary.totals ? [

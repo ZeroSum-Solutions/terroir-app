@@ -2,7 +2,8 @@ import { z } from "zod";
 
 import { scopeOf, type ToolScope } from "./context";
 import {
-  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, ToolRefusal, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
+  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, ToolRefusal, toolUuid, TRUNCATED_NOTE, UNSEEN_CHECK_MAX_PLACES,
+  type AgentTool, type EvidenceRef,
 } from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type StockSnapshot, type ToolPorts, type WineIdentity } from "./ports";
@@ -55,14 +56,14 @@ type CompleteGroup = z.infer<typeof completeGroupSchema>;
 export const STOCK_COVERAGE_SCOPE = "active_places";
 export const ACTIVE_PLACES_NOTE = "Figures cover stock at active places only: a bottle at a place that has been "
   + "switched off is not counted, and bottle_history may still show it. An empty answer means none at active "
-  + "places, never none at the venue. uncountedBottlesPossible means a tracked bottle in scope was found at a place "
-  + "this read cannot see; its absence does not prove that every place was counted.";
+  + "places, never none at the venue. uncountedBottlesPossible means a tracked bottle in scope was found, or could "
+  + "not be ruled out, at a place this read cannot see; its absence does not prove that every place was counted.";
 
 const outputSchema = z.strictObject({
   asOf: isoTime,
   /** Always "active_places": what the figures, and an empty answer, cover. */
   coverageScope: z.literal(STOCK_COVERAGE_SCOPE),
-  /** Present only when a live tracked bottle in scope sits at a place the stock read did not see. */
+  /** Present only when a live tracked bottle in scope sits, or may sit, at a place the stock read did not see. */
   uncountedBottlesPossible: z.literal(true).optional(),
   groups: z.array(groupSchema),
   /** Present only when every group is shown in full: a partial total is never returned. */
@@ -205,7 +206,8 @@ export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap
  * see. A package is checked through its wine (from stock, else from the
  * catalog), so another bottle size of that wine can raise it: it says
  * "possible", never "known". One bounded read; a package with no wine found is
- * not checked.
+ * not checked. Above `UNSEEN_CHECK_MAX_PLACES` seen places the read is not sent
+ * and the answer is "possible".
  */
 export async function unseenBottlePossible(ports: ToolPorts, scope: ToolScope, snapshot: StockSnapshot,
   filter: StockFilter): Promise<boolean> {
@@ -222,6 +224,8 @@ export async function unseenBottlePossible(ports: ToolPorts, scope: ToolScope, s
   }
   const seen = [...new Set(snapshot.bottles.filter((row) => wineId === undefined || row.identity.wineId === wineId)
     .map((row) => row.locationId))].sort();
+  // Too many places for a short request: say less, never a clean absence.
+  if (seen.length > UNSEEN_CHECK_MAX_PLACES) return true;
   return ports.stock.findUnseenBottle(scope, wineId === undefined ? {} : { wineId }, seen);
 }
 

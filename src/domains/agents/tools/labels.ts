@@ -60,7 +60,16 @@ export function receiptName(receipt: { receiptId: string; sourceRef: string; rec
 
 const LABEL_MAX = 500;
 
-/** One evidence reference, its label clipped to the contract's limit so a long name never fails the output check. */
+/**
+ * One evidence reference, its label clipped to the contract's limit so a long
+ * name never fails the output check. A clip cuts the end, so every label puts
+ * its qualifier ("No stock at active places", "sealed", "open", "received")
+ * before any name; a clip never splits a surrogate pair.
+ */
 export function evidenceRef(kind: string, id: string, label: string, asOf: string) {
-  return { kind, id, label: label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX - 1)}…` : label, asOf };
+  if (label.length <= LABEL_MAX) return { kind, id, label, asOf };
+  let end = LABEL_MAX - 1;
+  const last = label.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return { kind, id, label: `${label.slice(0, end)}…`, asOf };
 }

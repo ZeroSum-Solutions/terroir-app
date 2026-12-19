@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BottleHistoryOutput } from "./bottle-history";
 import type { DescribeEntityOutput } from "./describe-entity";
-import { createReadToolRegistry } from "./index";
+import { createReadToolRegistry, UNSEEN_CHECK_MAX_PLACES } from "./index";
 import type { StockOnHandOutput } from "./stock-on-hand";
 import { bottle, bottleRecord, catalogEntry, context, fakePorts, id, identity, lot } from "./fixtures.test-helper";
 
@@ -16,7 +16,7 @@ describe("a bottle at an inactive place, across tools", () => {
   const hidden = bottleRecord({ status: "sealed", remainingMl: 750, place: null, identity: null, placeUnavailable: true });
   const { ports, calls } = fakePorts({ bottles: [hidden], catalog: [catalogEntry(1)], stock: { lots: [], bottles: [] }, unseenBottle: true });
   const registry = createReadToolRegistry(ports);
-  const bareNone = /"on hand"|none on hand|on hand: none|no stock of [^"]* at this venue"/i;
+  const bareNone = /"on hand"|none on hand|on hand: none|no stock of [^"]* at this venue"|"no stock (?!at active places)/i;
 
   it("bottle_history still shows it, with its place unavailable and its wine id kept", async () => {
     const { data } = await registry.run(context(), "bottle_history", { bottleId: id(501) });
@@ -69,7 +69,7 @@ describe("a bottle at an inactive place, across tools", () => {
     expect(data).toEqual({ described: true, kind: "wine", id: wine.wineId, title: "Wine name unavailable",
       coverageScope: "active_places", uncountedBottlesPossible: true, facts: [{ label: "on hand at active places", value: "none" },
         { label: "uncounted bottles", value: "a tracked bottle of this wine is at a place this read cannot see" }] });
-    expect(evidence).toEqual([expect.objectContaining({ kind: "stock_read", label: "no stock of this wine at active places of this venue" })]);
+    expect(evidence).toEqual([expect.objectContaining({ kind: "stock_read", label: "No stock at active places for this wine" })]);
     expect(truncated).toBe(true);
   });
 
@@ -93,5 +93,31 @@ describe("a bottle at an inactive place, across tools", () => {
     const reg = createReadToolRegistry(broken.ports);
     await expect(reg.run(context(), "stock_on_hand", {})).rejects.toThrow();
     await expect(reg.run(context({ entity: { kind: "wine", id: wine.wineId } }), "screen_describe_entity", {})).rejects.toThrow();
+  });
+
+  it("checks up to the place ceiling, and above it says uncounted bottles are possible without the check", async () => {
+    // Closed bottles hold no stock but prove their place was seen.
+    const places = (n: number) => Array.from({ length: n }, (_, i) => bottle(i + 1, i + 1, i + 1, "closed", 0, wine));
+    const at = fakePorts({ stock: { lots: [], bottles: places(UNSEEN_CHECK_MAX_PLACES) } });
+    const atCeiling = await createReadToolRegistry(at.ports).run(context(), "stock_on_hand", {});
+    expect(at.calls.some((call) => call.port === "unseen")).toBe(true);
+    expect(atCeiling.data).not.toHaveProperty("uncountedBottlesPossible");
+    const over = fakePorts({ stock: { lots: [], bottles: places(UNSEEN_CHECK_MAX_PLACES + 1) } });
+    const reg = createReadToolRegistry(over.ports);
+    const above = await reg.run(context(), "stock_on_hand", {});
+    expect(over.calls.some((call) => call.port === "unseen")).toBe(false);
+    expect(above.data).toMatchObject({ uncountedBottlesPossible: true });
+    expect(above.truncated).toBe(true);
+  });
+
+  it("names no vintage for a wine when a bottle at an unseen place could be another vintage", async () => {
+    const stocked = fakePorts({ stock: { lots: [lot(1, 1, 2, wine)], bottles: [] }, unseenBottle: true });
+    const fromStock = await createReadToolRegistry(stocked.ports)
+      .run(context({ entity: { kind: "wine", id: wine.wineId } }), "screen_describe_entity", {});
+    expect(fromStock.data).toMatchObject({ described: true, title: "Producer 1 · Cuvee 1" });
+    const approved = fakePorts({ catalog: [catalogEntry(1)], unseenBottle: true });
+    const fromApproval = await createReadToolRegistry(approved.ports)
+      .run(context({ entity: { kind: "wine", id: wine.wineId } }), "screen_describe_entity", {});
+    expect(fromApproval.data).toMatchObject({ described: true, title: "Producer 1 · Cuvee 1" });
   });
 });

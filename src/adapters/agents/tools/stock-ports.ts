@@ -3,7 +3,7 @@ import type { StockIdentity } from "@/domains/custody/stock-read";
 import type { PilotScope } from "@/domains/pilot/receiving";
 import { z } from "zod";
 
-import type { StockReadPort, ToolScope, WineIdentity } from "@/domains/agents/tools";
+import { UNSEEN_CHECK_MAX_PLACES, type StockReadPort, type ToolScope, type WineIdentity } from "@/domains/agents/tools";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 
@@ -62,6 +62,8 @@ export function createStockReadPort(client: ReceivingDb, now: () => Date): Stock
      */
     async findUnseenBottle(scope, filter, seenLocationIds) {
       const seen = [...new Set(seenLocationIds.map((id) => uuid.parse(id)))].sort();
+      // A longer exclusion list would make a long request: answer "possible" without sending it.
+      if (seen.length > UNSEEN_CHECK_MAX_PLACES) return true;
       let query = client.from("physical_bottles").select("id").eq("owner_tenant_id", scope.businessId)
         .eq("venue_id", scope.venueId).eq("retired", false).in("status", ["sealed", "open"]);
       if (filter.wineId !== undefined) query = query.eq("wine_id", uuid.parse(filter.wineId));

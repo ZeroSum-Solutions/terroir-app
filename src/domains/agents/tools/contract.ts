@@ -87,6 +87,13 @@ export const TOOL_ROW_CEILING = 200;
 export const TOOL_EVIDENCE_CEILING = 200;
 
 /**
+ * The most seen places the unseen-bottle check sends as an exclusion list. Each
+ * uuid is 37 characters, so 50 keep the request near 2 KB. Above it the check
+ * is not sent and the answer says uncounted bottles are possible.
+ */
+export const UNSEEN_CHECK_MAX_PLACES = 50;
+
+/**
  * Every tool description ends with this, so the model reads what `truncated`
  * and a partial figure mean before it answers. Descriptions are fixed text: no
  * record value (a producer, wine or place name) is ever written into one.
