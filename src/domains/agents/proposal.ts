@@ -75,16 +75,25 @@ export type ProposalView = z.infer<typeof proposalViewSchema>;
 const RECEIVING_KIND_SET = new Set<string>(PROPOSAL_KINDS);
 const kindOf = (value: unknown): unknown => (value !== null && typeof value === "object" ? (value as { kind?: unknown }).kind : undefined);
 
+const isReceivingRow = (row: unknown) => RECEIVING_KIND_SET.has(kindOf(row) as string);
+
 /**
  * The receiving list (`pilot_agent_list_proposals`). A row of a kind this
  * schema does not know (a count, or a kind a later migration adds) is skipped,
  * not a reason to refuse the whole list; a receiving row must still parse
- * strictly. `parseProposalList` reports how many were skipped.
+ * strictly. `parseReceivingList` reports how many were skipped.
  */
 export const proposalListSchema = z.preprocess(
-  (raw) => (Array.isArray(raw) ? raw.filter((row) => RECEIVING_KIND_SET.has(kindOf(row) as string)) : raw),
+  (raw) => (Array.isArray(raw) ? raw.filter(isReceivingRow) : raw),
   z.array(proposalViewSchema).max(100),
 );
+
+/** The receiving list with the number of rows it skipped. Throws on a malformed receiving row. */
+export function parseReceivingList(raw: unknown): { proposals: ProposalView[]; skipped: number } {
+  const rows = z.array(z.unknown()).max(100).parse(raw);
+  const proposals = proposalListSchema.parse(rows);
+  return { proposals, skipped: rows.length - proposals.length };
+}
 
 /** Read only through the cost-gated path: creator with a private cost grant. */
 export const proposalCostSchema = z.strictObject({
@@ -114,6 +123,7 @@ export const PROPOSAL_ERROR_CODES = [
   "AGENT_COUNT_ITEM_UNAVAILABLE",
   "AGENT_COUNT_BASIS_CHANGED",
   "AGENT_COUNT_UNDO_UNAVAILABLE",
+  "AGENT_COUNT_NOT_EXECUTED",
 ] as const;
 export type ProposalErrorCode = (typeof PROPOSAL_ERROR_CODES)[number];
 
@@ -136,7 +146,7 @@ const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   AGENT_PROPOSAL_DIGEST_MISMATCH: "This proposal changed since you reviewed it. Reload and review it again.",
   AGENT_PROPOSAL_CLOSED: "This proposal is already decided.",
   AGENT_PROPOSAL_ALREADY_UNDONE: "This proposal was already undone.",
-  AGENT_PROPOSAL_NOT_EXECUTED: "Only a confirmed proposal can be undone.",
+  AGENT_PROPOSAL_NOT_EXECUTED: "Only a received proposal can be undone.",
   STOCK_APPROVAL_UNAVAILABLE: "This product is no longer approved for this venue.",
   STOCK_OPERATION_CONFLICT: "This proposal conflicts with stock that was already recorded.",
   STOCK_ALREADY_REVERSED: "This receipt was already reversed.",
@@ -147,6 +157,7 @@ const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   AGENT_COUNT_ITEM_UNAVAILABLE: "One of these items cannot be counted here now. Read the stock again and propose a new count.",
   AGENT_COUNT_BASIS_CHANGED: "The stock changed since this count was proposed. Propose a new count.",
   AGENT_COUNT_UNDO_UNAVAILABLE: "These items were counted or moved after this count, so it cannot be undone.",
+  AGENT_COUNT_NOT_EXECUTED: "Only a confirmed count can be undone.",
 };
 
 /** Message for a code, exported so the HTTP layer shows the same sentence. */

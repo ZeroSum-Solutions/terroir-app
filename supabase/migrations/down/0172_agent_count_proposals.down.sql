@@ -210,6 +210,8 @@ do $$begin
   alter table public.agent_proposals drop constraint agent_proposals_count_shape_check;
   alter table public.agent_proposals drop constraint agent_proposals_kind_check;
   alter table public.agent_proposals add constraint agent_proposals_kind_check check(kind in ('receive.commit','receive.commit_prepared_cost'));
+ else
+  raise notice 'AGENT_COUNT_PROPOSALS_KEPT: count proposal rows exist, so the count kind and shape checks stay';
  end if;
 end $$;
 

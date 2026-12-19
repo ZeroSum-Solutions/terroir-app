@@ -23,8 +23,8 @@ export async function GET(request: Request): Promise<Response> {
     }
     if (kind !== null) {
       if (kind !== COUNT_PROPOSAL_KIND) return pilotJson("Check the proposal details.", 400);
-      const { proposals } = await createAnyProposalDesk(client).listByKind(scope, [COUNT_PROPOSAL_KIND]);
-      return proposalJson({ scope, proposals });
+      const { proposals, skipped } = await createAnyProposalDesk(client).listByKind(scope, [COUNT_PROPOSAL_KIND]);
+      return proposalJson({ scope, proposals, skipped });
     }
     return proposalJson({ scope, proposals: await createProposalDesk(client).list(scope) });
   });

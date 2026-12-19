@@ -19780,8 +19780,10 @@ do $$begin
  raise exception using errcode='55000',message='AGENT_COUNT_PROPOSALS_REQUIRE_0171';end if;
 end $$;
 
-alter table public.agent_proposals drop constraint agent_proposals_kind_check;
+-- Re-runnable: a down on a stack that holds count rows keeps both constraints, so each is dropped if it exists first.
+alter table public.agent_proposals drop constraint if exists agent_proposals_kind_check;
 alter table public.agent_proposals add constraint agent_proposals_kind_check check(kind in ('receive.commit','receive.commit_prepared_cost','count.commit'));
+alter table public.agent_proposals drop constraint if exists agent_proposals_count_shape_check;
 alter table public.agent_proposals add constraint agent_proposals_count_shape_check check(kind<>'count.commit' or (scope_kind='venue' and proposer='agent'));
 
 -- Count state as the writers report it, sorted bytewise so two reads of the same rows compare equal.
@@ -20105,7 +20107,7 @@ begin
  if p.undo_state='undone' then
   if p.undo_operation_key=p_undo_key then return agent_internal.count_view(p,true);end if;
   raise exception using errcode='23505',message='AGENT_PROPOSAL_ALREADY_UNDONE';end if;
- if p.status<>'executed' then raise exception using errcode='23505',message='AGENT_PROPOSAL_NOT_EXECUTED';end if;
+ if p.status<>'executed' then raise exception using errcode='23505',message='AGENT_COUNT_NOT_EXECUTED';end if;
  if not agent_internal.count_undo_eligible(p) then raise exception using errcode='22023',message='AGENT_COUNT_UNDO_UNAVAILABLE';end if;
  if exists(select 1 from public.stock_operations o where o.owner_tenant_id=p_business_id and o.venue_id=p_venue_id and o.operation_key=p_undo_key) then
   raise exception using errcode='23505',message='STOCK_OPERATION_CONFLICT';end if;
@@ -20125,8 +20127,9 @@ begin
    public.pilot_count_exact_lot_integrity,public.pilot_count_exact_reconciliation_integrity deferred;
  exception when others then
   get stacked diagnostics st=returned_sqlstate,msg=message_text;
-  if st='PT409' or msg in ('AGENT_COUNT_UNDO_UNAVAILABLE','PHYSICAL_COUNT_STALE_CUTOFF','PHYSICAL_IDENTITY_MISMATCH','PHYSICAL_EXACT_COUNT_BINDING')
-  or (agent_internal.is_refusal(st,msg) and msg like 'PHYSICAL\_%') then
+  -- A writer's permission refusal stays a permission refusal; only a stale or binding refusal means an item changed.
+  if st='42501' then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED';end if;
+  if st='PT409' or msg in ('AGENT_COUNT_UNDO_UNAVAILABLE','PHYSICAL_COUNT_STALE_CUTOFF','PHYSICAL_IDENTITY_MISMATCH','PHYSICAL_EXACT_COUNT_BINDING') then
    raise exception using errcode='22023',message='AGENT_COUNT_UNDO_UNAVAILABLE';end if;
   raise;
  end;

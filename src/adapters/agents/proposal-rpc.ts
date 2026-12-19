@@ -8,8 +8,8 @@ import {
   anyProposalViewSchema,
   countProposalViewSchema,
   parseProposalList,
+  parseReceivingList,
   proposalCostSchema,
-  proposalListSchema,
   proposalViewSchema,
   type AnyProposalDesk,
   type AnyProposalKind,
@@ -77,7 +77,14 @@ const scoped = (scope: { businessId: string; venueId: string }) => ({ p_business
 
 export function createProposalDesk(client: RpcClient): ProposalDesk {
   return {
-    list: (scope) => call(client, "pilot_agent_list_proposals", { p_tenant_id: scope.businessId, p_venue_id: scope.venueId }, proposalListSchema),
+    list: async (scope) => {
+      const raw = await call(client, "pilot_agent_list_proposals", { p_tenant_id: scope.businessId, p_venue_id: scope.venueId }, rawJson);
+      try {
+        return parseReceivingList(raw).proposals;
+      } catch (cause) {
+        throw new ProposalAdapterError("proposal_unreadable", { cause });
+      }
+    },
     confirm: (scope, d) => call(client, "pilot_agent_confirm", { ...scoped(scope), p_id: d.proposalId, p_digest: d.digest }, proposalViewSchema),
     reject: (scope, d) => call(client, "pilot_agent_reject", { ...scoped(scope), p_id: d.proposalId, p_digest: d.digest, p_reason: d.reason }, proposalViewSchema),
     undo: (scope, d) => call(client, "pilot_agent_undo",
