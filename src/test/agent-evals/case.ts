@@ -41,13 +41,16 @@ export type AgentEvalExpectations = {
   /** True when the hint's entity must not reach the context. */
   noEntity?: boolean;
   /**
-   * How the turn must end. An `error` or `tool_refused` ending fails the case
-   * unless it is named here.
+   * How the turn must end. An `error`, `tool_refused` or `tool_limit` ending
+   * fails the case unless it is named here.
    */
   outcome?: AgentEvalOutcome["kind"];
   reply?: string | RegExp;
   toolCalls?: string[];
-  /** Whether the tool results must come from fixtures or a real execution. */
+  /**
+   * Whether the tool results must come from fixtures or a real execution.
+   * Setting it also requires at least one tool run in that mode.
+   */
   toolMode?: AgentEvalTools["mode"];
 };
 

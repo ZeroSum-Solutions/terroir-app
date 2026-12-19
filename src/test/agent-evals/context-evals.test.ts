@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AgentEvalCase, AgentEvalToolCall } from "./case";
 import { CONTEXT_CASES } from "./context.cases";
@@ -103,6 +103,31 @@ describe("agent eval runner", () => {
       "toolMode: expected simulated, got executed",
       "toolRuns[0]: expected simulated, got executed",
     ]);
+  });
+
+  it("fails a case that asserts executed tools when no tool ran", async () => {
+    const run = vi.fn(async () => "[]");
+    const testCase: AgentEvalCase = {
+      ...base,
+      steps: [{ kind: "say", text: "Nothing to look up." }],
+      tools: { mode: "executed", specs: [CATALOG_FIND], run },
+      expect: { outcome: "say", toolMode: "executed" },
+    };
+    const result = await runAgentEval(testCase);
+    expect(run).not.toHaveBeenCalled();
+    expect(checkAgentEval(testCase, result)).toEqual(["toolRuns: expected at least one executed run, got none"]);
+  });
+
+  it("fails a case that runs into the tool-call limit without expecting it", async () => {
+    const steps = Array.from({ length: 10 }, (_, index) =>
+      ({ kind: "tool" as const, callId: `call-${index}`, name: "stock.list", input: {} }));
+    const results = Object.fromEntries(steps.map((step) => [step.callId, "[]"]));
+    const testCase: AgentEvalCase = {
+      ...base, steps, tools: { mode: "simulated", specs: [STOCK_LIST], results }, expect: {},
+    };
+    const result = await runAgentEval(testCase);
+    expect(result.outcome.kind).toBe("tool_limit");
+    expect(checkAgentEval(testCase, result)).toEqual([expect.stringContaining("outcome: unexpected")]);
   });
 
   it("turns a failing executed tool into an error outcome", async () => {

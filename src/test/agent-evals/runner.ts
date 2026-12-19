@@ -84,6 +84,9 @@ function subsetFailures(expected: unknown, actual: unknown, path: string): strin
     : [`${path}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`];
 }
 
+/** Outcomes that end a turn without an answer: each fails unless the case expects it. */
+const FAILED_TURNS: ReadonlySet<AgentEvalOutcome["kind"]> = new Set(["error", "tool_refused", "tool_limit"]);
+
 /** Every way the result misses the case's expectations; empty means it passed. */
 export function checkAgentEval(testCase: AgentEvalCase, result: AgentEvalResult): string[] {
   const expected = testCase.expect;
@@ -94,8 +97,8 @@ export function checkAgentEval(testCase: AgentEvalCase, result: AgentEvalResult)
   }
   if (expected.outcome && result.outcome.kind !== expected.outcome) {
     failures.push(`outcome: expected ${expected.outcome}, got ${JSON.stringify(result.outcome)}`);
-  } else if (!expected.outcome && (result.outcome.kind === "error" || result.outcome.kind === "tool_refused")) {
-    // A failed turn never passes by accident: the case must say it expects one.
+  } else if (!expected.outcome && FAILED_TURNS.has(result.outcome.kind)) {
+    // A failed or cut-off turn never passes by accident: the case must expect it.
     failures.push(`outcome: unexpected ${JSON.stringify(result.outcome)}`);
   }
   if (expected.reply !== undefined) {
@@ -110,6 +113,8 @@ export function checkAgentEval(testCase: AgentEvalCase, result: AgentEvalResult)
   if (expected.toolMode) {
     const configured = testCase.tools?.mode;
     if (configured !== expected.toolMode) failures.push(`toolMode: expected ${expected.toolMode}, got ${String(configured)}`);
+    // Asserting a mode asserts that tools ran in it: zero runs proves nothing.
+    if (result.toolRuns.length === 0) failures.push(`toolRuns: expected at least one ${expected.toolMode} run, got none`);
     result.toolRuns.forEach((run, index) => {
       if (run.mode !== expected.toolMode) failures.push(`toolRuns[${index}]: expected ${expected.toolMode}, got ${run.mode}`);
     });
