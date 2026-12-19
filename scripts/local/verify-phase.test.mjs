@@ -9,6 +9,7 @@ import {
   PGTAP_PRELUDE, analyzePlaywright, assertGuardedLiveSuites, analyzeVitest, assertPathsExist, classify, e2eEnvironment, inlineIncludes, parseTap,
   sqlSuiteScript, verdict,
 } from "./verify-phase.mjs";
+import { EXEMPT_MODULES } from "./live-suite-admission.mjs";
 
 test("paths go to their runners; --project needs an e2e path, and every e2e path is withheld", () => {
   const groups = classify(["supabase/tests/x.test.sql", "src/app/api/pilot/receiving"]);
@@ -43,7 +44,7 @@ test("paths must be repo-relative; SQL only from supabase/tests; e2e only *.test
   assert.deepEqual(classify(["supabase/tests/0153_stock_ledger.sql"]).sql, ["supabase/tests/0153_stock_ledger.sql"]);
 });
 
-test("a missing path fails even when other paths exist", () => {
+test("a missing path or a directory fails even when other paths exist", () => {
   const root = mkdtempSync(join(tmpdir(), "verify-phase-"));
   try {
     mkdirSync(join(root, "src"));
@@ -52,6 +53,12 @@ test("a missing path fails even when other paths exist", () => {
     assert.throws(() => assertPathsExist(["src/a.test.ts", "src/nope.test.ts"], root), /does not exist/);
     symlinkSync("/etc", join(root, "src/out"));
     assert.throws(() => assertPathsExist(["src/out"], root), /outside the repository/);
+    // A directory or a partial name would be a vitest substring filter: refused.
+    mkdirSync(join(root, "src/adapters"));
+    writeFileSync(join(root, "src/adapters/b.test.ts"), "");
+    assert.throws(() => assertPathsExist(["src/adapters"], root), /REFUSING: src\/adapters is not a file/);
+    assert.throws(() => assertPathsExist(["src/adapters/b"], root), /does not exist/);
+    assertPathsExist(["src/adapters/b.test.ts"], root);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -187,22 +194,92 @@ test("the live environment always hands over the canonical 127.0.0.1 endpoints",
   assert.equal(env.FRESH_CANDIDATE_DB_URL, "postgresql://postgres:postgres@127.0.0.1:58322/postgres");
 });
 
-test("a live suite runs only when every request goes through the shared fixture", () => {
-  const read = (sources) => (path) => sources[path];
-  const guarded = {
-    "src/a-live.test.ts": 'import type { SupabaseClient } from "@supabase/supabase-js";\nimport { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n',
-    "src/b-live.test.ts": 'import { signIn } from "./live.test-helper";\n',
-    "src/test/fixtures/c-live.test.ts": 'import { runOwnerSql } from "./pilot-fresh-sql";\nimport { createPilotFreshFixture } from "./pilot-fresh";\n',
+// A virtual repository: `read` and `exists` see only these files.
+const FIXTURE_FILES = {
+  "src/test/fixtures/pilot-fresh.ts": "// the verified transport: fetch, SERVICE_ROLE and supabase-js live here\nexport const createPilotFreshFixture = () => 0;\n",
+  "src/test/fixtures/pilot-fresh-sql.ts": "export const runOwnerSql = () => 0;\n",
+  "src/adapters/agents/context/live.test-helper.ts": 'import type { PilotFreshFixture } from "@/test/fixtures/pilot-fresh";\nexport const signIn = () => 0;\n',
+};
+const FIXTURE = 'import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n';
+function admitting(files) {
+  const all = { ...FIXTURE_FILES, ...files };
+  const read = (path) => {
+    if (!(path in all)) throw new Error(`no ${path}`);
+    return all[path];
   };
-  assert.doesNotThrow(() => assertGuardedLiveSuites(Object.keys(guarded), read(guarded)));
+  return (suite) => assertGuardedLiveSuites([suite], read, (path) => path in all);
+}
+
+test("a live suite runs only when every request goes through the shared fixture", () => {
+  const guarded = {
+    "src/a-live.test.ts": `import type { SupabaseClient } from "@supabase/supabase-js";\n${FIXTURE}`,
+    "src/adapters/agents/context/b-live.test.ts": 'import { signIn } from "./live.test-helper";\n',
+    "src/test/fixtures/c-live.test.ts": 'import { runOwnerSql } from "./pilot-fresh-sql";\nimport { createPilotFreshFixture } from "./pilot-fresh";\n',
+    "src/d-live.test.ts": `${FIXTURE}import { helper } from "@/lib/x";\nimport { other } from './y.mjs';\n`,
+    "src/lib/x/index.ts": "import type {\n  SupabaseClient,\n} from '@supabase/supabase-js';\nexport const helper = 1;\n",
+    "src/y.mjs": "export const other = 1;\n",
+  };
+  const admit = admitting(guarded);
+  for (const path of ["src/a-live.test.ts", "src/adapters/agents/context/b-live.test.ts", "src/test/fixtures/c-live.test.ts", "src/d-live.test.ts"]) {
+    assert.doesNotThrow(() => admit(path), path);
+  }
   const withheld = {
-    "src/raw-live.test.ts": 'import { createClient } from "@supabase/supabase-js";\nimport { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n',
+    "src/raw-live.test.ts": `import { createClient } from "@supabase/supabase-js";\n${FIXTURE}`,
     "src/legacy-live.test.ts": 'import { createClient, type SupabaseClient } from "@supabase/supabase-js";\nimport { assertLiveDbTargetIsLocal } from "@/test/live-db-target";\n',
     "src/env-only-live.test.ts": 'import { runOwnerSql } from "@/test/fixtures/pilot-fresh-sql";\n',
   };
   for (const path of Object.keys(withheld)) {
-    assert.throws(() => assertGuardedLiveSuites([path], read(withheld)), /REFUSING: .* is withheld from the stack/, path);
+    assert.throws(() => admitting(withheld)(path), /REFUSING: .* is withheld from the stack/, path);
   }
+});
+
+test("admission fails closed: the review's three variants and their cousins are refused", () => {
+  const variants = {
+    // The three the PR #30 review got through.
+    "src/single-quoted-live.test.ts": `${FIXTURE}import { createClient } from '@supabase/supabase-js';\n`,
+    "src/dynamic-live.test.ts": `${FIXTURE}const { createClient } = await import("@supabase/supabase-js");\n`,
+    "src/raw-fetch-live.test.ts": `${FIXTURE}await fetch(url, { headers: { apikey: process.env.FRESH_CANDIDATE_SERVICE_ROLE_KEY ?? "" } });\n`,
+    // Cousins.
+    "src/require-live.test.ts": `${FIXTURE}const { createClient } = require(\`@supabase/supabase-js\`);\n`,
+    "src/mixed-type-live.test.ts": `${FIXTURE}import { type SupabaseClient, createClient } from "@supabase/supabase-js";\n`,
+    "src/type-then-code-live.test.ts": `${FIXTURE}import type { SupabaseClient } from "@supabase/supabase-js"; const c = createClient();\n`,
+    "src/other-package-live.test.ts": `${FIXTURE}import { PostgrestClient } from "@supabase/postgrest-js";\n`,
+    "src/service-key-live.test.ts": `${FIXTURE}const key = env.FRESH_CANDIDATE_SERVICE_ROLE_KEY;\n`,
+    "src/node-http-live.test.ts": `${FIXTURE}import { request } from "node:http";\n`,
+    "src/bare-https-live.test.ts": `${FIXTURE}import { request } from 'https';\n`,
+    "src/undici-live.test.ts": `${FIXTURE}import { request } from "undici";\n`,
+    "src/xhr-live.test.ts": `${FIXTURE}new XMLHttpRequest();\n`,
+    "src/socket-live.test.ts": `${FIXTURE}new WebSocket("ws://127.0.0.1:58321");\n`,
+    "src/computed-live.test.ts": `${FIXTURE}const name = "@supabase/" + "supabase-js";\nawait import(name);\n`,
+    "src/unresolved-live.test.ts": `${FIXTURE}import { helper } from "./missing-helper";\n`,
+    "src/escape-live.test.ts": `${FIXTURE}import { helper } from "@/../../outside";\n`,
+    "src/absolute-live.test.ts": `${FIXTURE}import { helper } from "/tmp/helper.mjs";\n`,
+    "src/no-fixture-live.test.ts": 'import { expect } from "vitest";\n',
+    "src/indirect-fixture-live.test.ts": 'import { make } from "./makes-fixture";\n',
+    "src/makes-fixture.ts": FIXTURE,
+    // A forbidden marker one or two local imports away.
+    "src/transitive-live.test.ts": `${FIXTURE}import { call } from "./helpers/call";\n`,
+    "src/helpers/call.ts": 'export { raw as call } from "@/lib/raw";\n',
+    "src/lib/raw.mjs": "export const raw = (url) => globalThis.fetch(url);\n",
+    "src/through-helper-live.test.ts": 'import { signIn } from "@/adapters/agents/context/live.test-helper";\nimport { x } from "./bad-helper";\n',
+    "src/bad-helper.tsx": "import { createClient } from '@supabase/supabase-js';\nexport const x = createClient;\n",
+  };
+  const admit = admitting(variants);
+  for (const path of Object.keys(variants).filter((path) => path.endsWith("-live.test.ts"))) {
+    assert.throws(() => admit(path), /REFUSING: .* is withheld from the stack/, path);
+  }
+});
+
+test("only the verified transport modules are exempt from the marker scan, by exact path", () => {
+  assert.deepEqual([...EXEMPT_MODULES], [
+    "src/test/fixtures/pilot-fresh.ts", "src/test/fixtures/pilot-fresh-guarded.ts", "src/test/fixtures/pilot-fresh-env.ts", "scripts/db/stack.mjs",
+  ]);
+  // A look-alike path is scanned like any other module.
+  const admit = admitting({
+    "src/a-live.test.ts": `${FIXTURE}import { x } from "./test/fixtures/pilot-fresh-guarded.copy";\n`,
+    "src/test/fixtures/pilot-fresh-guarded.copy.ts": "export const x = fetch;\n",
+  });
+  assert.throws(() => admit("src/a-live.test.ts"), /pilot-fresh-guarded\.copy\.ts uses fetch/);
 });
 
 test("the repository's live suites: the shared-fixture ones run, the legacy ones are withheld", () => {

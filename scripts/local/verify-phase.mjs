@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { acquireStackLock } from "../db/lock.mjs";
 import { CANDIDATE, REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "./candidate-target.mjs";
 import { checkOwnedStack, confirmCluster, recoverLiveJournal, stackReaders, verifyLiveTarget } from "./live-stack.mjs";
+import { assertGuardedLiveSuites } from "./live-suite-admission.mjs";
 import { VERIFICATION_VARIABLE, clusterGuardSql } from "./live-verification.mjs";
 
 const SQL_ROOT = "supabase/tests";
@@ -88,7 +89,9 @@ export function classify(argv) {
   return groups;
 }
 
-/** Every requested path must exist inside the repository (symlinks resolved). */
+export { assertGuardedLiveSuites };
+
+/** Every requested path must be an existing file inside the repository (symlinks resolved). */
 export function assertPathsExist(paths, root = REPO_ROOT) {
   const realRoot = realpathSync(root);
   for (const path of paths) {
@@ -96,26 +99,9 @@ export function assertPathsExist(paths, root = REPO_ROOT) {
     if (!existsSync(full)) throw new Error(`REFUSING: ${path} does not exist.`);
     const real = realpathSync(full);
     if (real !== realRoot && !real.startsWith(realRoot + sep)) throw new Error(`REFUSING: ${path} resolves outside the repository.`);
-    statSync(real);
-  }
-}
-
-const FIXTURE_IMPORT = /^import\s[^;]*?from\s+"(?:@\/test\/fixtures\/|\.\/|(?:\.\.\/)+[\w/.-]*\/)(?:pilot-fresh|live\.test-helper)"/m;
-const RAW_CLIENT_IMPORT = /^import\s+(?!type\s)[^;]*?from\s+"@supabase\/supabase-js"/m;
-
-/**
- * A live suite gets the verification marker only when every request it makes goes
- * through the shared fixture's verified transport: it must import the shared fixture
- * (or the agent live helper built on it) and must not build its own Supabase client.
- * The older live suites that build raw clients from their own keys are withheld:
- * they are refused here, before the lock, and the wrapper never hands them keys.
- */
-export function assertGuardedLiveSuites(paths, read = (path) => readFileSync(resolve(REPO_ROOT, path), "utf8")) {
-  for (const path of paths) {
-    const source = read(path);
-    if (!FIXTURE_IMPORT.test(source) || RAW_CLIENT_IMPORT.test(source)) {
-      throw new Error(`REFUSING: ${path} is a live suite that does not send every request through the shared fixture's verified transport; it is withheld from the stack (docs/runbooks/local-stack.md).`);
-    }
+    // Vitest reads a positional argument as a substring filter: a directory or a
+    // partial name would select every file that contains it.
+    if (!statSync(real).isFile()) throw new Error(`REFUSING: ${path} is not a file. Name each test file.`);
   }
 }
 
