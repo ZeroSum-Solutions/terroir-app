@@ -61,4 +61,37 @@ describe("a bottle at an inactive place, across tools", () => {
     expect(data).toMatchObject({ groups: [], uncountedBottlesPossible: true });
     expect(truncated).toBe(true);
   });
+
+  it("describes a wine known only from a bottle at an unseen place, instead of calling it not found", async () => {
+    const only = fakePorts({ unseenBottle: true });
+    const { data, evidence, truncated } = await createReadToolRegistry(only.ports)
+      .run(context({ entity: { kind: "wine", id: wine.wineId } }), "screen_describe_entity", {});
+    expect(data).toEqual({ described: true, kind: "wine", id: wine.wineId, title: "Wine name unavailable",
+      coverageScope: "active_places", uncountedBottlesPossible: true, facts: [{ label: "on hand at active places", value: "none" },
+        { label: "uncounted bottles", value: "a tracked bottle of this wine is at a place this read cannot see" }] });
+    expect(evidence).toEqual([expect.objectContaining({ kind: "stock_read", label: "no stock of this wine at active places of this venue" })]);
+    expect(truncated).toBe(true);
+  });
+
+  it("keeps the active-place figures beside the flag when stock was found too", async () => {
+    const both = fakePorts({ stock: { lots: [lot(1, 1, 2, wine)], bottles: [] }, unseenBottle: true });
+    const reg = createReadToolRegistry(both.ports);
+    const stock = await reg.run(context(), "stock_on_hand", { wineId: wine.wineId });
+    expect(stock.data).toMatchObject({ uncountedBottlesPossible: true, totalsAtActivePlaces: { sealedPackages: 2 },
+      groups: [expect.objectContaining({ coverage: "complete", sealedPackages: 2 })] });
+    expect(stock.truncated).toBe(true);
+    const described = await reg.run(context({ entity: { kind: "wine", id: wine.wineId } }), "screen_describe_entity", {});
+    expect(described.data).toMatchObject({ uncountedBottlesPossible: true,
+      facts: expect.arrayContaining([{ label: "sealed packages at active places", value: 2 },
+        { label: "uncounted bottles", value: "a tracked bottle of this wine is at a place this read cannot see" }]) });
+    expect(described.truncated).toBe(true);
+  });
+
+  it("refuses rather than answer when the unseen-bottle check fails", async () => {
+    const broken = fakePorts({ stock: { lots: [lot(1, 1, 2, wine)], bottles: [] } });
+    broken.ports.stock.findUnseenBottle = async () => { throw new Error("synthetic check failure"); };
+    const reg = createReadToolRegistry(broken.ports);
+    await expect(reg.run(context(), "stock_on_hand", {})).rejects.toThrow();
+    await expect(reg.run(context({ entity: { kind: "wine", id: wine.wineId } }), "screen_describe_entity", {})).rejects.toThrow();
+  });
 });

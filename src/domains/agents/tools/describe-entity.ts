@@ -88,6 +88,13 @@ async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: 
   const approvals = rows.filter((row) => row.wineId === id);
   // An approval left out of a cut read could carry another vintage, so a cut read names none.
   const title = wineTitle(approvals, !truncated);
+  // A live bottle of this wine at a place the stock read cannot see means the wine exists here: never "not found".
+  if (title === null && unseen) {
+    return { data: { described: true, kind: "wine", id, title: "Wine name unavailable", coverageScope: STOCK_COVERAGE_SCOPE,
+      uncountedBottlesPossible: true, facts: [{ label: "on hand at active places", value: "none" }, UNSEEN_FACT] },
+    evidence: [evidenceRef("stock_read", scope.venueId, "no stock of this wine at active places of this venue", stockAsOf)],
+    truncated: true };
+  }
   if (title === null) return missing("wine");
   const asOf = ports.now().toISOString();
   const evidence: EvidenceRef[] = [
