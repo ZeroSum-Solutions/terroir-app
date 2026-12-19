@@ -22,7 +22,7 @@ export type ActionRow = Readonly<{
 
 export type TransportUser = Readonly<{ file: string; reason: string }>;
 
-/** A folder (path under src/ ending in "/") whose write files are outside the map on purpose, with the reason. */
+/** A folder (path under src/ ending in "/") or one file (path under src/ without it) whose write files are outside the map on purpose, with the reason. */
 export type OutsideEntry = Readonly<{ prefix: string; reason: string }>;
 
 const ASSISTANT_BOTH: readonly ProposalKind[] = ["receive.commit", "receive.commit_prepared_cost"];
@@ -79,16 +79,16 @@ export const actionRows: readonly ActionRow[] = [
 
 /** Rendered at the top of "What counts as a write". */
 export const scope: readonly string[] = [
-  "This test is a drift guard for ordinarily written source. It reads text markers and does not parse the code, so it does",
-  "not defend against source written to evade it; the forms that review found it misses are under \"Not covered\". Code review is",
-  "the boundary for those. The assistant can only reach what its runtime transport allowlist names: `proposalOnlyFetch` in",
+  "This test is a drift guard for ordinarily written source. Coverage reads text markers, so it does not defend against",
+  "source written to evade it; the forms that review found it misses are under \"Not covered\". Code review is the boundary for",
+  "those. The assistant's only write path is its runtime transport allowlist: `proposalOnlyFetch` in",
   "`src/adapters/agents/proposal-only-client.ts` refuses every request except a `POST` to the propose function's path on the",
-  "configured Supabase origin.",
+  "configured Supabase origin. Reads go over the person's ordinary client and are not part of this map.",
 ];
 
 export const notCovered: readonly string[] = [
   "Client-only state (nothing leaves the browser).",
-  "Test files, by name only: `*.test.*` and `*.spec.*`, and any file under a `__tests__` folder. Every other file under `src/` is read, `node_modules` folders included, and a symbolic link fails the test. A `pages` router folder (`src/pages`, `pages`) or a root `app` folder fails the test.",
+  "Test files, by name only: `*.test.*` and `*.spec.*`, and any file under a `__tests__` folder. Every other file under `src/` is read, `node_modules` folders included, and a symbolic link outside a `__tests__` folder fails the test. A `pages` router folder (`src/pages`, `pages`) or a root `app` folder fails the test.",
   "A write outside a route file and a server action file, such as one made while a page renders or in the request proxy (`src/proxy.ts`). The rule classifies files by name and text, not by behaviour.",
   "A route file whose text matches none of the route file markers above, yet still answers a write. A route file that names a write method only in a comment is still classified.",
   "Files outside `src/`: a module in a root folder or in the root `node_modules` (a server action module or a route handler) that a file in `src/` imports is not read. A Next config file at the root (`next.config.ts`, `.mjs`, `.js`, `.cjs` or `.mts`) whose text contains the word `pageExtensions` fails the test, because that setting would change which names are route files.",
@@ -96,8 +96,10 @@ export const notCovered: readonly string[] = [
   "A server action directive spelled with an escape (`\"use\\x20server\"`, or a `\\u0073` in place of a letter) or split by a line continuation inside the string. The server action marker does not match it.",
   "An escape other than `\\u` in an export name, such as a `\\x` escape in a quoted export name (`export { h as \"P\\x4fST\" }`). The route file markers do not match it.",
   "A computed `pageExtensions` key in the Next config, such as one built by joining two strings. The config check matches the literal word only.",
-  "Write files under the folders in \"Outside the map\" above. They are excluded by folder with a reason, and a folder that holds no write file fails the test.",
-  "The method column is checked by the shared route inventory, which reads only files named `route.ts` under `src/app/api`. A rowed route file of another name or place fails the test until that inventory reads it.",
+  "Write files under the exclusions in \"Outside the map\" above. Each is excluded with a reason, and an exclusion that covers no write file fails the test.",
+  "A `pageExtensions` set in a module that the root config imports and spreads. The config check reads the text of the config files only, so it does not see it.",
+  "A CommonJS route file that builds the method name at run time, such as `module[\"exports\"] = { [m]: h }` or `Object.defineProperty(exports, m, ...)`. The text names no method and neither written form holds a route file marker, so the file is not seen unless another marker matches it.",
+  "The method column is checked by the shared route inventory, which reads only files named `route.ts` under `src/app/api`. For a route file of another name or place, see \"Clearing cases\" above.",
   "The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it on marker text only: a route file that re-exports another route's handler (for example the turn route's `POST` re-exported from a route file with a `no` row) or that builds the function name by concatenation (`'pilot_' + 'agent_propose'`) is not seen unless it names a marker. The markers include the propose-only client's path constant `PROPOSE_RPC_PATH` and its `proposalOnlyFetch`.",
 ];
 
@@ -108,7 +110,7 @@ const legacyApi = [
   "team", "wine-list-items", "wine-list-sections", "wine-lists", "wines",
 ];
 
-/** Write files that are not pilot actions. Every write file under src/ is a row above or under exactly one of these folders. */
+/** Write files that are not pilot actions. Every write file under src/ is a row above or under exactly one of these exclusions. */
 export const outsideTheMap: readonly OutsideEntry[] = [
   ...legacyApi.map((name) => ({ prefix: `src/app/api/${name}/`, reason: LEGACY })),
   { prefix: "src/app/api/dev-login/", reason: "Development sign-in bypass: it answers 404 in production, `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it." },

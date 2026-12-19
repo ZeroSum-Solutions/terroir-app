@@ -148,6 +148,16 @@ function testFilesUnder(root, path) {
     .filter(file => TEST_PATTERN.test(file) && !file.includes("node_modules/"));
 }
 
+/** Repository-relative list of the mandatory live-database suites that CI excludes. */
+export const LIVE_DB_LIST = "scripts/ci/live-db-suites.txt";
+
+/** @param {string} root @returns {string[]} one path per line; blank lines and # comments skipped */
+export function liveDbSuites(root = ".") {
+  const file = join(root, LIVE_DB_LIST);
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8").split("\n").map(line => line.trim()).filter(line => line && !line.startsWith("#"));
+}
+
 /** Test files in the scope that read files with fs, so --changed cannot see what they depend on. */
 export function fsReadingTests(root = ".", /** @type {readonly string[]} */ scopePaths = []) {
   return [...new Set(scopePaths.flatMap(path => testFilesUnder(root, path)))].sort()
@@ -162,19 +172,24 @@ export function fsReadingTests(root = ".", /** @type {readonly string[]} */ scop
  * @returns {string[][]} argv list to spawn in order; empty to skip
  */
 export function commandsFor(gate, plan, args, root = ".") {
-  const flags = args.filter(arg => arg.startsWith("-"));
   const scope = args.filter(arg => !arg.startsWith("-"));
   if (gate === "lint") {
+    const flags = args.filter(arg => arg.startsWith("-"));
     if (plan.lint === "full") return [[...COMMANDS.lint, ...args]];
     return plan.lint === "changed" ? [[...COMMANDS.lint, ...flags, "--", ...plan.lintFiles]] : [];
   }
-  if (plan.vitest === "full") return [[...COMMANDS.vitest, ...args]];
+  // The mandatory live-database suites cannot run in CI (no database): every vitest command excludes them.
+  const live = liveDbSuites(root).map(file => `--exclude=${file}`);
+  const flags = [...args.filter(arg => arg.startsWith("-")), ...live];
+  const withLive = [...args, ...live];
+  if (plan.vitest === "full") return [[...COMMANDS.vitest, ...withLive]];
   if (plan.vitest !== "related") return [];
   // vitest's own graph: tests under the scope paths that import a changed file.
   // --passWithNoTests only covers this run, where an empty selection is normal.
-  const commands = [[...COMMANDS.vitest, `--changed=${plan.base}`, "--passWithNoTests", ...args]];
+  const commands = [[...COMMANDS.vitest, `--changed=${plan.base}`, "--passWithNoTests", ...withLive]];
   // Tests that read source files with fs always run: the graph cannot see them.
-  const fsTests = fsReadingTests(root, scope);
+  const liveFiles = new Set(liveDbSuites(root));
+  const fsTests = fsReadingTests(root, scope).filter(file => !liveFiles.has(file));
   if (fsTests.length) commands.push([...COMMANDS.vitest, ...fsTests, ...flags]);
   return commands;
 }

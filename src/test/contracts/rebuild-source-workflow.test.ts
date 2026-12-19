@@ -26,12 +26,7 @@ const allowedActions = [
   "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
 ];
 const eventArg = "--event=${{ github.event_name }}";
-const pilotVitestPaths = [
-  "src/app/pilot", "src/app/login", "src/app/api/pilot", "src/domains/personas", "src/domains/pilot",
-  "src/domains/custody", "src/domains/agents", "src/adapters/pilot", "src/adapters/agents", "src/lib/pilot",
-  "src/lib/auth", "src/components/terroir-ui", "src/test/next-ten",
-  "src/lib/api-route-inventory",
-];
+const sourceVitestArgs = "src --exclude=src/test/contracts/** --maxWorkers=2";
 const requiredContracts = [
   "src/test/contracts/rebuild-source-workflow.test.ts", "src/test/contracts/live-db-skip-banner.test.ts",
   "src/test/contracts/database-backup-workflow.test.ts", "src/test/contracts/preview-health-workflow.test.ts",
@@ -133,8 +128,8 @@ describe("candidate source CI boundary", () => {
     expect(named("Exact committed source preflight")).toEqual([`${env}node scripts/release/rebuild-preflight.mjs`]);
     expect(named("Select affected checks")).toEqual([`${env}node scripts/ci/select-tests.mjs plan ${eventArg}`]);
     expect(named("Typecheck")).toEqual([`${env}pnpm exec tsc --noEmit`]);
-    expect(named("Affected pilot application and domain source tests")).toEqual([
-      `${env}node scripts/ci/select-tests.mjs run vitest ${eventArg} ${pilotVitestPaths.join(" ")} --maxWorkers=2`]);
+    expect(named("Affected source tests")).toEqual([
+      `${env}node scripts/ci/select-tests.mjs run vitest ${eventArg} ${sourceVitestArgs}`]);
     expect(named("Required workflow contract suites exist")).toEqual([
       `${env}node scripts/ci/select-tests.mjs require ${requiredContracts.join(" ")}`]);
     expect(named("Workflow safety and archived contracts")).toEqual([

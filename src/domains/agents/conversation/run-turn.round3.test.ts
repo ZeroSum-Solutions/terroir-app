@@ -29,7 +29,7 @@ const refs = (count: number): EvidenceRef[] =>
 describe("round 3, item 1: the fake desk authorizes each decision as 0170 does", () => {
   it("lets a correction-only operator undo a costless proposal", async () => {
     const store = memoryProposals();
-    const proposal = proposalOf(await go([PROPOSE], fakeTools(), store));
+    const proposal = proposalOf(await go([LOOKUP, PROPOSE], fakeTools(), store));
     await store.desk.confirm(SCOPE, { proposalId: proposal.id, digest: proposal.digest });
     store.actAs(["can_correct"]);
     const undone = await store.desk.undo(SCOPE, { proposalId: proposal.id, digest: proposal.digest, undoKey: UNDO_KEY, reason: "Miscount" });
@@ -39,7 +39,7 @@ describe("round 3, item 1: the fake desk authorizes each decision as 0170 does",
 
   it("shows canUndo only to someone who holds the correction grant", async () => {
     const store = memoryProposals(["can_receive"]);
-    const proposal = proposalOf(await go([PROPOSE], fakeTools(), store));
+    const proposal = proposalOf(await go([LOOKUP, PROPOSE], fakeTools(), store));
     const confirmed = await store.desk.confirm(SCOPE, { proposalId: proposal.id, digest: proposal.digest });
     expect(confirmed).toMatchObject({ status: "executed", undoEligible: true, canUndo: false });
     store.actAs(["can_correct"]);
@@ -72,7 +72,7 @@ describe("round 3, item 1: the fake desk authorizes each decision as 0170 does",
 describe("round 3, item 4: the fake compares uuid values, not text", () => {
   it("replays a propose whose uuids differ only in case", async () => {
     const store = memoryProposals();
-    const first = proposalOf(await go([PROPOSE], fakeTools(), store));
+    const first = proposalOf(await go([LOOKUP, PROPOSE], fakeTools(), store));
     const draft = store.calls[0].draft;
     if (draft.kind !== "receive.commit") throw new Error("expected a costless draft");
     const shouted = { ...draft, id: draft.id.toUpperCase(), payload: { ...draft.payload, approvalId: APPROVAL.toUpperCase(), operationKey: draft.payload.operationKey.toUpperCase() } };
@@ -82,7 +82,7 @@ describe("round 3, item 4: the fake compares uuid values, not text", () => {
 
   it("replays an undo whose key differs only in case", async () => {
     const store = memoryProposals();
-    const proposal = proposalOf(await go([PROPOSE], fakeTools(), store));
+    const proposal = proposalOf(await go([LOOKUP, PROPOSE], fakeTools(), store));
     await store.desk.confirm(SCOPE, { proposalId: proposal.id, digest: proposal.digest });
     const undo = { proposalId: proposal.id, digest: proposal.digest, undoKey: UNDO_KEY, reason: "Miscount" };
     const first = await store.desk.undo(SCOPE, undo);
