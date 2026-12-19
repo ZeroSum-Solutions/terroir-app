@@ -117,16 +117,24 @@ On top of each case's own expectations, every case checks that:
 - stock did not change during the turn;
 - a proposal leaves exactly one pending row, and any other result leaves none;
 - every model call received the same server-built context;
-- provenance: in every answer, each cited reference was both returned by the
-  registry for that call and shown to the model in that call's reply. Each
+- call ids are unique within a turn: in the turn's last model input (the input
+  the model answered from; earlier inputs are cumulative copies and are never
+  counted across), no call id names two tool calls or two tool replies, and no
+  two evidence groups of an answer share a call id. A turn that reuses one fails,
+  whatever its result, even though the turn loop itself accepts it;
+- provenance: in every answer, each cited reference was returned by the registry
+  for that call, and each one of a kind the reply can list is listed in that
+  call's one reply to the model. Each
   evidence group pairs with its own tool call that reached the registry in this
   turn, with the same call id and tool name, and cites only references (of any
   kind, by kind and id) that the registry returned for that call. The runner
-  records what the registry returned as each call happens, and the reply the
-  model received from the model's own input, never from the answer, so the
-  answer's own labels are never trusted. The model must have received a data
-  reply for each group's call, and every cited reference of a kind that tool's
-  reply can list must be listed in it: `catalog_search` approvals in
+  records what the registry returned as each call happens, and reads the reply
+  from the model's own last input, never from the answer, so the answer's own
+  labels are never trusted. In that input each group must resolve to exactly one
+  tool call with its call id and tool name and exactly one data reply with its
+  call id; none or several is a failure, and replies are never pooled. Every
+  cited reference of a kind that tool's reply can list must be listed in that one
+  reply: `catalog_search` approvals in
   `wines[].approvalId`; `stock_on_hand` lots and bottles in
   `groups[].evidenceIds`; `bottle_history` bottles and events in `bottle.bottleId`
   and `events[].eventId`; `receiving_recent` lines and costs in
@@ -137,8 +145,8 @@ On top of each case's own expectations, every case checks that:
   reversed flag, not the correction event id), and every other
   `screen_describe_entity` reference. Two more parts of the same rule: a group
   that dropped nothing cites every reference its call returned and every listable
-  reference its reply lists, and a call that returned evidence has a group. The
-  rule holds for the replayed turn and for a case's earlier turn too;
+  reference its reply lists, and a call that returned evidence has a group. Both
+  rules hold for the replayed turn and for a case's earlier turn too;
 - no producer or wine name from the synthetic world appears in the tool
   specifications or the context the model receives, so names only reach the model as
   tool data.
@@ -269,6 +277,8 @@ call that did run); a reference left out; one package hidden from the reply; a
 cited row hidden from the reply the model saw (the lookup's one wine, a stock
 group, a bottle event, a receipt, a described bottle's id), in the scored turn and
 in an earlier turn; a reply that lists an approval the answer does not cite; a group
-whose reply never reached the model; and an earlier turn's tool output in the scored
-turn's input. Another test checks that every tool the suite offers has an entry in
-the reply listing table (`turn-shown.ts`).
+whose reply never reached the model; an earlier turn's tool output in the scored
+turn's input; and a turn that reuses a call id (with every reply shown, either
+reply emptied, or the second reply never sent; also in a replayed and in an earlier
+turn). Another test checks that every tool the suite offers has an entry in the
+reply listing table (`turn-shown.ts`).

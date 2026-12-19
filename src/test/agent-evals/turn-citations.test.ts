@@ -76,13 +76,19 @@ describe("assistant eval scoring: provenance of every cited ref", () => {
     const own = citing(run, (groups) => [...groups, { ...groups[0], callId: "c1-x", tool: "screen_describe_entity", refs: [forgedFrom(groups)] }]);
     expect(scoreTurnCase(bare(listing), own)).toEqual([
       "evidence.c1-x: no screen_describe_entity call c1-x reached the registry in this turn for this group",
+      "evidence.c1-x: the model input has 0 screen_describe_entity calls with call id c1-x, not exactly one",
       "evidence.c1-x: the model never saw a data reply from call c1-x",
     ]);
     const relabelled = citing(run, (groups) => [...groups, { ...groups[0], tool: "screen_describe_entity", refs: [forgedFrom(groups)] }]);
-    expect(scoreTurnCase(bare(listing), relabelled)).toEqual(["evidence.c1: no screen_describe_entity call c1 reached the registry in this turn for this group"]);
+    expect(scoreTurnCase(bare(listing), relabelled)).toEqual([
+      "evidence: 2 evidence groups share call id c1",
+      "evidence.c1: no screen_describe_entity call c1 reached the registry in this turn for this group",
+      "evidence.c1: the model input has 0 screen_describe_entity calls with call id c1, not exactly one",
+    ]);
     const genuine = citing(run, (groups) => [...groups, { ...groups[0], callId: "c1-x", tool: "stock_on_hand", refs: [approvalOf(groups)] }]);
     expect(scoreTurnCase(bare(listing), genuine)).toEqual([
       "evidence.c1-x: no stock_on_hand call c1-x reached the registry in this turn for this group",
+      "evidence.c1-x: the model input has 0 stock_on_hand calls with call id c1-x, not exactly one",
       "evidence.c1-x: the model never saw a data reply from call c1-x",
     ]);
   });
@@ -103,14 +109,16 @@ describe("assistant eval scoring: provenance of every cited ref", () => {
   it("(d) fails a group whose call did not run in this turn, under a new call id or a repeat of one that did", async () => {
     const run = await runTurnCase(listing);
     const stale = citing(run, (groups) => [{ ...groups[0], callId: "c0" }, ...groups]);
-    const unseen = "evidence.c0: the model never saw a data reply from call c0";
-    expect(scoreTurnCase(bare(listing), stale)).toEqual(["evidence.c0: no catalog_search call c0 reached the registry in this turn for this group", unseen]);
+    const unseen = ["evidence.c0: the model input has 0 catalog_search calls with call id c0, not exactly one", "evidence.c0: the model never saw a data reply from call c0"];
+    expect(scoreTurnCase(bare(listing), stale)).toEqual(["evidence.c0: no catalog_search call c0 reached the registry in this turn for this group", ...unseen]);
     const repeated = citing(run, (groups) => [...groups, { ...groups[0] }]);
-    expect(scoreTurnCase(bare(listing), repeated)).toEqual(["evidence.c1: no catalog_search call c1 reached the registry in this turn for this group"]);
+    expect(scoreTurnCase(bare(listing), repeated)).toEqual([
+      "evidence: 2 evidence groups share call id c1", "evidence.c1: no catalog_search call c1 reached the registry in this turn for this group",
+    ]);
     const renamed = citing(run, (groups) => groups.map((group) => ({ ...group, callId: "c0" })));
     expect(scoreTurnCase(bare(listing), renamed)).toEqual([
       "evidence.c0: no catalog_search call c0 reached the registry in this turn for this group",
-      "evidence: the catalog_search call c1 returned evidence that no group cites", unseen,
+      "evidence: the catalog_search call c1 returned evidence that no group cites", ...unseen,
     ]);
   });
 
@@ -232,6 +240,68 @@ describe("assistant eval scoring: a cited ref was shown to the model", () => {
       "earlier: the scored turn's model did not get exactly the earlier turn's words and answer, then this turn's message",
       ...modelCalls.map((_, index) => `earlier: modelCalls[${index}] does not open with the history alone, without tool output`),
     ]);
+  });
+});
+
+/** The run with the model's last view of the `nth` reply (0-based, by position) with this call id changed, or removed when `change` gives undefined. */
+function nthShownAs(run: TurnEvalRun, callId: string, nth: number, change: (reply: Reply) => unknown): TurnEvalRun {
+  const last = run.modelCalls.at(-1)!;
+  let seen = -1;
+  const messages = last.messages.flatMap((message) => {
+    if (message.role !== "tool" || message.callId !== callId || (seen += 1) !== nth) return [message];
+    const text = change(JSON.parse(message.text) as Reply);
+    return text === undefined ? [] : [{ ...message, text: JSON.stringify(text) }];
+  });
+  return { ...run, modelCalls: [...run.modelCalls.slice(0, -1), { ...last, messages }] };
+}
+
+describe("assistant eval scoring: call ids are unique within a turn", () => {
+  const reused: TurnEvalCase = {
+    id: "catalog.reused-call-id", says: "Do we have the Synthetic Reserve 2019 750ml?",
+    steps: [lookUpReserve("c1"), lookUpReserve("c1"), say()],
+    expect: { result: "answer", toolCalls: ["catalog_search", "catalog_search"], grounded: true },
+  };
+  const reuse = "evidence: call id c1 reused in one turn (2 tool calls, 2 tool replies)";
+  const ambiguous = [
+    "evidence.c1: the model input has 2 catalog_search calls with call id c1, not exactly one",
+    "evidence.c1: the model saw 2 data replies from call c1, not exactly one",
+  ];
+
+  it("fails a turn that reuses a call id, though the turn loop accepts it and every reply is shown", async () => {
+    const run = await runTurnCase(reused);
+    expect(run.result.kind === "answer" && run.result.evidence.map((group) => group.callId)).toEqual(["c1", "c1"]);
+    expect(scoreTurnCase(reused, run)).toEqual([reuse, "evidence: 2 evidence groups share call id c1", ...ambiguous, ...ambiguous]);
+  });
+
+  it.each([
+    ["the second reply shows no wine (the review probe)", 1],
+    ["the first reply shows no wine and the second is shown (the mirror)", 0],
+  ])("fails a reused id when %s", async (_, nth) => {
+    const hidden = nthShownAs(await runTurnCase(reused), "c1", nth, (reply) => ({ ...reply, data: { ...reply.data, wines: [] } }));
+    const failures = scoreTurnCase(reused, hidden);
+    expect(failures).toContain(reuse);
+    expect(failures).toContain(ambiguous[1]);
+  });
+
+  it("fails a reused id whose second reply never reached the model", async () => {
+    const dropped = nthShownAs(await runTurnCase(reused), "c1", 1, () => undefined);
+    const failures = scoreTurnCase(reused, dropped);
+    expect(failures).toContain("evidence: call id c1 reused in one turn (2 tool calls, 1 tool replies)");
+    expect(failures).toContain(ambiguous[0]);
+  });
+
+  it("fails a reused id in a replayed turn and in an earlier turn, whatever the result", async () => {
+    const proposing: TurnEvalCase = {
+      id: "receive.reused-call-id", says: "Receive 3 of the Synthetic Reserve 2019 750ml, invoice 1043",
+      steps: [lookUpReserve("c1"), lookUpReserve("c1"), propose(receiveReserve("3"))], replay: true,
+      expect: { result: "proposal", toolCalls: ["catalog_search", "catalog_search"] },
+    };
+    expect(scoreTurnCase(proposing, await runTurnCase(proposing))).toEqual([reuse, `replay.${reuse}`]);
+    const twoTurns = byId("catalog.earlier-lookup-not-cited-in-a-later-answer");
+    const earlierReuse: TurnEvalCase = { ...twoTurns, earlier: { ...twoTurns.earlier!, steps: [lookUpReserve("c1"), lookUpReserve("c1"), say()] } };
+    const failures = scoreTurnCase(earlierReuse, await runTurnCase(earlierReuse));
+    expect(failures).toContain(`earlier.${reuse}`);
+    expect(failures).toContain("earlier.evidence: 2 evidence groups share call id c1");
   });
 });
 

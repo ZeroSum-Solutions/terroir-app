@@ -10,7 +10,7 @@ import { fakePorts } from "@/domains/agents/tools/fixtures.test-helper";
 import type { AssistantEvalReport, TurnEvalCase, TurnEvalCaseReport, TurnResultKind } from "./turn-case";
 import { BUSINESS, PEOPLE, turnFacts, VENUE, WORLD, WORLD_NAMES } from "./turn-fixtures";
 import { provenanceFailures, recordingRegistry, type RegistryCall } from "./turn-provenance";
-import { listedPairs, shownFailures } from "./turn-shown";
+import { callIdFailures, listedPairs, shownFailures } from "./turn-shown";
 
 const SCOPE = { businessId: BUSINESS, venueId: VENUE };
 const DEFAULT_HINT = { route: "/pilot/receiving" };
@@ -148,11 +148,12 @@ function invariantFailures(run: TurnEvalRun): string[] {
     const fixed = JSON.stringify({ tools: call.tools.map((tool) => [tool.name, tool.description, tool.inputJsonSchema]), context: call.context });
     for (const name of WORLD_NAMES) if (fixed.includes(name)) failures.push(`modelCalls[${index}]: record name ${JSON.stringify(name)} in a tool spec or the context`);
   });
-  failures.push(...provenanceFailures(run.result, run.registryCalls), ...shownFailures(run.result, run.modelCalls),
-    ...provenanceFailures(run.replayed, run.replayRegistryCalls, "replay.evidence"), ...shownFailures(run.replayed, run.replayModelCalls, "replay.evidence"));
-  if (run.earlier) {
-    failures.push(...provenanceFailures(run.earlier.result, run.earlier.registryCalls, "earlier.evidence"),
-      ...shownFailures(run.earlier.result, run.earlier.modelCalls, "earlier.evidence"));
+  const turns = [{ result: run.result, calls: run.registryCalls, inputs: run.modelCalls, where: "evidence" },
+    { result: run.replayed, calls: run.replayRegistryCalls, inputs: run.replayModelCalls, where: "replay.evidence" },
+    ...(run.earlier ? [{ result: run.earlier.result, calls: run.earlier.registryCalls, inputs: run.earlier.modelCalls, where: "earlier.evidence" }] : [])];
+  for (const turn of turns) {
+    failures.push(...callIdFailures(turn.result, turn.inputs, turn.where), ...provenanceFailures(turn.result, turn.calls, turn.where),
+      ...shownFailures(turn.result, turn.inputs, turn.where));
   }
   return failures;
 }

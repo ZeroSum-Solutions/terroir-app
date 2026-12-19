@@ -38,28 +38,73 @@ function parsed(text: string): Row | null {
   try { return row(JSON.parse(text)); } catch { return null; }
 }
 
+/** The tool calls and the tool replies, with a call id, in the last model input of a turn: the input the model answered from. */
+function lastExchange(modelCalls: readonly ModelInput[]) {
+  const last = modelCalls.at(-1)?.messages ?? [];
+  const withId = (role: string) => last.filter((message) => message.role === role && message.callId !== undefined);
+  return { calls: withId("assistant"), replies: withId("tool") };
+}
+
+const counts = (ids: readonly string[]) => ids.reduce((map, id) => map.set(id, (map.get(id) ?? 0) + 1), new Map<string, number>());
+
 /**
- * The shown-reply leg of the provenance rule: each evidence group's call
- * reached the model as a data reply in that turn (read from the last model
- * input, the reply the model answered from, never from the answer), every
- * cited ref of a kind that tool's reply can list appears in that reply, and a
- * group that dropped nothing cites every ref of those kinds the reply lists.
+ * Call ids are unique within a turn, a scorer invariant whatever the result:
+ * in the turn's last model input (earlier inputs are cumulative snapshots and
+ * are never counted across), no call id names two tool calls or two tool
+ * replies, and in an answer no two evidence groups share a call id. A turn
+ * that reuses one fails closed, so each group has exactly one call and one
+ * reply to be checked against.
+ */
+export function callIdFailures(result: TurnResult | null | undefined, modelCalls: readonly ModelInput[], where = "evidence"): string[] {
+  if (!result) return [];
+  const { calls, replies } = lastExchange(modelCalls);
+  const callCount = counts(calls.map((message) => message.callId!));
+  const replyCount = counts(replies.map((message) => message.callId!));
+  const failures = [...new Set([...callCount.keys(), ...replyCount.keys()])]
+    .filter((id) => (callCount.get(id) ?? 0) > 1 || (replyCount.get(id) ?? 0) > 1)
+    .map((id) => `${where}: call id ${id} reused in one turn (${callCount.get(id) ?? 0} tool calls, ${replyCount.get(id) ?? 0} tool replies)`);
+  if (result.kind === "answer") {
+    for (const [id, groups] of counts(result.evidence.map((group) => group.callId))) {
+      if (groups > 1) failures.push(`${where}: ${groups} evidence groups share call id ${id}`);
+    }
+  }
+  return failures;
+}
+
+/** The tool name an assistant tool-call message names, or null. */
+function calledTool(text: string): string | null {
+  const name = parsed(text)?.tool;
+  return typeof name === "string" ? name : null;
+}
+
+/**
+ * The shown-reply leg of the provenance rule, read from the last model input
+ * of the turn (the input the model answered from, never the answer): each
+ * evidence group resolves to exactly one tool call with its call id and tool
+ * name, and exactly one data reply with its call id; zero or several is a
+ * failure, never a pick. Every cited ref of a kind that tool's reply can list
+ * appears in that one reply, and a group that dropped nothing cites every ref
+ * of those kinds the reply lists.
  */
 export function shownFailures(result: TurnResult | null | undefined, modelCalls: readonly ModelInput[], where = "evidence"): string[] {
   if (result?.kind !== "answer") return [];
-  const shown = (modelCalls.at(-1)?.messages ?? []).filter((message) => message.role === "tool" && message.callId !== undefined);
+  const { calls, replies } = lastExchange(modelCalls);
   const failures: string[] = [];
   for (const group of result.evidence) {
-    const replies = shown.filter((message) => message.callId === group.callId).map((message) => parsed(message.text))
+    const at = `${where}.${group.callId}`;
+    const own = calls.filter((message) => message.callId === group.callId && calledTool(message.text) === group.tool).length;
+    const data = replies.filter((message) => message.callId === group.callId).map((message) => parsed(message.text))
       .filter((reply): reply is Row => reply !== null && "data" in reply);
-    if (replies.length === 0) { failures.push(`${where}.${group.callId}: the model never saw a data reply from call ${group.callId}`); continue; }
-    const listings = replies.map((reply) => LISTINGS[group.tool]?.(row(reply.data)) ?? { kinds: [], keys: [] });
-    const listable = new Set(listings.flatMap((listing) => listing.kinds));
-    const listed = new Set(listings.flatMap((listing) => listing.keys));
-    const cited = new Set(group.refs.filter((ref) => listable.has(ref.kind)).map((ref) => `${ref.kind} ${ref.id}`));
-    for (const key of cited) if (!listed.has(key)) failures.push(`${where}.${group.callId}: cites ${key}, which the ${group.tool} reply the model saw does not list`);
+    if (own !== 1) failures.push(`${at}: the model input has ${own} ${group.tool} calls with call id ${group.callId}, not exactly one`);
+    if (data.length === 0) failures.push(`${at}: the model never saw a data reply from call ${group.callId}`);
+    else if (data.length > 1) failures.push(`${at}: the model saw ${data.length} data replies from call ${group.callId}, not exactly one`);
+    if (own !== 1 || data.length !== 1) continue;
+    const listing = LISTINGS[group.tool]?.(row(data[0].data)) ?? { kinds: [], keys: [] };
+    const listed = new Set(listing.keys);
+    const cited = new Set(group.refs.filter((ref) => listing.kinds.includes(ref.kind)).map((ref) => `${ref.kind} ${ref.id}`));
+    for (const key of cited) if (!listed.has(key)) failures.push(`${at}: cites ${key}, which the ${group.tool} reply the model saw does not list`);
     if (!group.trimmed && group.dropped === 0) {
-      for (const key of listed) if (!cited.has(key)) failures.push(`${where}.${group.callId}: does not cite ${key}, which the ${group.tool} reply the model saw lists`);
+      for (const key of listed) if (!cited.has(key)) failures.push(`${at}: does not cite ${key}, which the ${group.tool} reply the model saw lists`);
     }
   }
   return failures;
