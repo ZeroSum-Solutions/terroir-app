@@ -1,5 +1,6 @@
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
+import { CLEARING_BASE, CLEARING_CONTENTS, type ClearingCase, type ClearingOutcome } from "./agent-action-map.clearing";
 import type { ActionRow, OutsideEntry, TransportUser } from "./agent-action-map.data";
 
 export type ActionMapData = Readonly<{
@@ -8,6 +9,8 @@ export type ActionMapData = Readonly<{
   rows: readonly ActionRow[];
   notCovered: readonly string[];
   outsideTheMap: readonly OutsideEntry[];
+  /** The executed clearing cases, printed as the "Clearing cases" table. */
+  clearingCases: readonly ClearingCase[];
   proposalTransportUsers: readonly TransportUser[];
 }>;
 
@@ -33,6 +36,34 @@ function readInEffectSentence(rows: readonly ActionRow[]): string {
 }
 
 const cell = (text: string) => (text === "" ? "" : text.split("|").join("\\|"));
+const code = (text: string) => `\`${text}\``;
+
+const outcomeCell = (o: ClearingOutcome) =>
+  o.kind === "passes" ? "passes" : o.kind === "fails" ? `fails: ${o.failures.map(code).join("; ")}` : `throws ${code(o.code)}`;
+const exclusionCell = (o: OutsideEntry) => `${code(o.prefix)} (${o.prefix.endsWith("/") ? "folder" : "file"}${o.reason.trim() === "" ? ", blank reason" : ""})`;
+
+function clearingSection(cases: readonly ClearingCase[]): string[] {
+  return [
+    "## Clearing cases",
+    "",
+    "Which rows and exclusions clear a write file. `src/test/contracts/agent-action-map.clearing.test.ts` runs each case below",
+    "through `coverageFailures` and `routeMethodFailures` (`src/test/contracts/agent-action-map.helpers.ts`; the second reads the",
+    "shared route inventory, `scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) in a temporary tree",
+    `and asserts the outcome shown. Every case also holds ${code(CLEARING_BASE.file)} (${CLEARING_CONTENTS[CLEARING_BASE.content].summary}) with a`,
+    `\`${CLEARING_BASE.row.method}\` row, so the route inventory runs, as it does on the real tree.`,
+    "",
+    "| Case | Files | Rows | Exclusions | Outcome |",
+    "| --- | --- | --- | --- | --- |",
+    ...cases.map((c) => `| ${[
+      cell(c.label),
+      Object.entries(c.files).map(([file, name]) => `${code(file)}: ${CLEARING_CONTENTS[name].summary}`).join("; "),
+      c.rows.length === 0 ? "none" : c.rows.map((r) => `\`${r.method}\` ${code(r.handler)}`).join("; "),
+      c.outside.length === 0 ? "none" : c.outside.map(exclusionCell).join("; "),
+      cell(outcomeCell(c.expected)),
+    ].join(" | ")} |`),
+    "",
+  ];
+}
 
 /** The whole of docs/agent/action-map.md, as a pure function of the data. */
 export function renderActionMap(data: ActionMapData): string {
@@ -63,24 +94,12 @@ export function renderActionMap(data: ActionMapData): string {
     "  (a comment counts); `export`, optional white space and `*`; `export`, optional white space, an optional `type`, a",
     "  `{ ... }` list and `from`; a backslash and `u` followed by a hex digit or `{` (`\\u`); or `module.exports`, `exports`",
     "  followed by `.` or `[`, or `require(`, with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others.",
-    "  A write route file that has any row, and any route file a method row names, needs one row for each write method the",
-    "  shared route inventory (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for it,",
-    "  and no row for another method. A write route file rowed only as a `server action` therefore fails when the inventory",
-    "  reports a write method for it.",
-    "  A write route file whose markers match but for which the inventory reports no write method (a `GET` route that names",
-    "  `POST` in a comment or a `fetch` call) is cleared as follows. A `route.ts` under `src/app/api`, the only files the inventory",
-    "  reads, is cleared by a `server action` row when it holds a server action, or by an exclusion that names the file exactly.",
-    "  Any other write route file (another name such as `route.tsx` or `route.js`, or a `route.ts` outside `src/app/api`) is cleared",
-    "  only by an exclusion that names the file exactly, with a reason; a `server action` row alone leaves it failing.",
-    "  An exclusion that names a `route.ts` under `src/app/api` with a reported write method fails. That check runs only for those",
-    "  files: an exclusion of another route file is trusted on its reason. An exclusion that names a file never covers another route",
-    "  file, a sibling or a child.",
+    "  The rows and exclusions that clear a write route file are not stated here: they are the cases in \"Clearing cases\" below.",
     readInEffectSentence(data.rows),
     "- Server actions: a file under `src/`, of any extension, is a server action file when its text holds the words",
     "  use server, with one space between them and a quote character directly on each side: a double quote, a single quote",
     "  or a backtick, and the two need not match. A comment or a string counts, not only a directive.",
-    "  Each such file in the map needs a row with method `server action`. A file that is both a write route file and a server",
-    "  action file needs both: a row for each write method and a `server action` row.",
+    "  The rows and exclusions that clear a server action file, or a file that is both, are the cases in \"Clearing cases\" below.",
     serverActionSentence(data.rows),
     "",
     "## The \"assistant can propose\" column",
@@ -111,6 +130,7 @@ export function renderActionMap(data: ActionMapData): string {
     "",
     ...data.outsideTheMap.map((o) => `- \`${o.prefix}\`: ${o.reason}`),
     "",
+    ...clearingSection(data.clearingCases),
     "## Not covered",
     "",
     ...data.notCovered.map((n) => `- ${n}`),

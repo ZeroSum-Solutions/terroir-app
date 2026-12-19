@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
+import { CLEARING_CASES, type ClearingCase } from "./agent-action-map.clearing";
 import { actionRows, notCovered, outsideTheMap, proposalTransportUsers, scope, type ActionRow } from "./agent-action-map.data";
 import {
   checkKinds, compareTransportUsers, coverageFailures, discoverTransportFiles, discoverWriteFiles, routeMethodFailures,
@@ -14,7 +15,7 @@ import { renderActionMap } from "./agent-action-map.render";
 
 const REAL = process.cwd();
 const DOC = "docs/agent/action-map.md";
-const data = { scope, rows: actionRows, notCovered, outsideTheMap, proposalTransportUsers };
+const data = { scope, rows: actionRows, notCovered, outsideTheMap, clearingCases: CLEARING_CASES, proposalTransportUsers };
 
 describe("pilot action map (real tree)", () => {
   it("is exactly the render of the typed data (run with -u to update it)", async () => {
@@ -59,8 +60,14 @@ describe("render", () => {
     action: "A | B", handler: "src/app/api/pilot/x/route.ts", method: "POST", changes: ["stock", "money"], domainFunction: "f",
     pages: "none", assistantCanPropose: false, kinds: [], note: "", ...over,
   });
+  const clearing: ClearingCase[] = [
+    { label: "c | one", files: { "src/app/zz/route.tsx": "post" }, rows: [{ handler: "src/app/zz/route.tsx", method: "server action" }],
+      outside: [{ prefix: "src/app/zz/", reason: " " }], expected: { kind: "fails", failures: ["f one", "f two"] } },
+    { label: "c two", files: {}, rows: [], outside: [{ prefix: "src/app/zz/route.tsx", reason: "why" }], expected: { kind: "throws", code: "APIINV001" } },
+  ];
   const make = (rows: ActionRow[]) => renderActionMap({
-    scope: ["scope one", "scope two"], rows, notCovered: ["nc one"], outsideTheMap: [{ prefix: "src/zz/", reason: "out why" }], proposalTransportUsers: [{ file: "src/a.ts", reason: "why" }],
+    scope: ["scope one", "scope two"], rows, notCovered: ["nc one"], outsideTheMap: [{ prefix: "src/zz/", reason: "out why" }], clearingCases: clearing,
+    proposalTransportUsers: [{ file: "src/a.ts", reason: "why" }],
   });
 
   it("computes the header, escapes pipes and holds every section", () => {
@@ -71,6 +78,7 @@ describe("render", () => {
       "## The \"assistant can propose\" column",
       "## Write actions",
       "## Outside the map",
+      "## Clearing cases",
       "## Not covered",
       "## Files that name a proposal transport marker",
     ]);
@@ -107,15 +115,22 @@ describe("render", () => {
     expect(two).toContain("Two routes (`advice` `POST` and `recheck` `PUT`) are read in effect but are listed, because method alone cannot tell.");
   });
 
-  it("says how a marker-only route file is cleared, and keeps the revised wording", () => {
-    const text = make([row()]).replace(/\s+/g, " ");
-    expect(text).toContain("A `route.ts` under `src/app/api`, the only files the inventory reads, is cleared by a `server action` row when it holds a server action, or by an exclusion that names the file exactly.");
-    expect(text).toContain("Any other write route file (another name such as `route.tsx` or `route.js`, or a `route.ts` outside `src/app/api`) is cleared only by an exclusion that names the file exactly, with a reason; a `server action` row alone leaves it failing.");
-    expect(text).toContain("an exclusion of another route file is trusted on its reason");
-    expect(text).not.toContain("is cleared by a `server action` row, when it holds a server action");
-    expect(text).toContain("A symbolic link under `src/` outside a `__tests__` folder fails the test.");
-    expect(text).toContain("with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others");
-    expect(text).not.toContain("with optional white space before the `.`, the `[` or the `(`.");
+  it("states no clearing rule as prose: it points to the clearing cases and prints them as a table", () => {
+    const text = make([row()]);
+    const flat = text.replace(/\s+/g, " ");
+    expect(flat).toContain("The rows and exclusions that clear a write route file are not stated here: they are the cases in \"Clearing cases\" below.");
+    expect(flat).toContain("The rows and exclusions that clear a server action file, or a file that is both, are the cases in \"Clearing cases\" below.");
+    for (const gone of [
+      "is cleared by a `server action` row", "is cleared only by an exclusion that names the file exactly", "trusted on its reason",
+      "needs one row for each write method the shared route inventory", "needs both: a row for each write method", "never covers another route file",
+    ]) expect(flat).not.toContain(gone);
+    expect(text).toContain("| Case | Files | Rows | Exclusions | Outcome |");
+    expect(text).toContain("| c \\| one | `src/app/zz/route.tsx`: a `POST` export | `server action` `src/app/zz/route.tsx` | `src/app/zz/` (folder, blank reason) | fails: `f one`; `f two` |");
+    expect(text).toContain("| c two |  | none | `src/app/zz/route.tsx` (file) | throws `APIINV001` |");
+    expect(text).toContain("Every case also holds `src/app/api/pilot/zz-base/route.ts` (a `POST` export) with a\n`POST` row");
+    expect(flat).toContain("A symbolic link under `src/` outside a `__tests__` folder fails the test.");
+    expect(flat).toContain("with optional white space around the `.` of `module.exports` and before the `.`, the `[` or the `(` of the others");
+    expect(flat).not.toContain("with optional white space before the `.`, the `[` or the `(`.");
   });
 
   it("gives the update command through the repo wrapper", () => {
@@ -138,6 +153,8 @@ describe("the real data wording", () => {
     expect(all).toContain("`agent/turn` is not in the route policy on main (`src/lib/pilot/route-policy.ts`), so it answers 404 until that policy entry lands");
     expect(all).toContain("`pageExtensions` set in a module that the root config imports and spreads");
     expect(all).toContain("builds the method name at run time");
+    expect(flat).not.toContain("A rowed route file of another name or place fails the test until that inventory reads it");
+    expect(flat).toContain("The methods of a route file of another name or place are not checked; \"Clearing cases\" above shows which rows and exclusions clear such a file.");
   });
 });
 

@@ -99,7 +99,7 @@ export const notCovered: readonly string[] = [
   "Write files under the exclusions in \"Outside the map\" above. Each is excluded with a reason, and an exclusion that covers no write file fails the test.",
   "A `pageExtensions` set in a module that the root config imports and spreads. The config check reads the text of the config files only, so it does not see it.",
   "A CommonJS route file that builds the method name at run time, such as `module[\"exports\"] = { [m]: h }` or `Object.defineProperty(exports, m, ...)`. The text names no method and neither written form holds a route file marker, so the file is not seen unless another marker matches it.",
-  "The method column is checked by the shared route inventory, which reads only files named `route.ts` under `src/app/api`. A rowed route file of another name or place fails the test until that inventory reads it.",
+  "The method column is checked by the shared route inventory, which reads only files named `route.ts` under `src/app/api`. The methods of a route file of another name or place are not checked; \"Clearing cases\" above shows which rows and exclusions clear such a file.",
   "The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it on marker text only: a route file that re-exports another route's handler (for example the turn route's `POST` re-exported from a route file with a `no` row) or that builds the function name by concatenation (`'pilot_' + 'agent_propose'`) is not seen unless it names a marker. The markers include the propose-only client's path constant `PROPOSE_RPC_PATH` and its `proposalOnlyFetch`.",
 ];
 

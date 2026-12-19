@@ -228,7 +228,7 @@ describe("a file that is both a write route file and a server action file needs 
   });
 });
 
-describe("a route file whose markers fire but whose inventory reports no write method is cleared by a server action row or a file exclusion", () => {
+describe("a route.ts under src/app/api whose markers fire but for which the inventory reports no write method", () => {
   const all = (root: string, rows: readonly ActionRow[], outside: readonly OutsideEntry[] = []) => [
     ...coverageFailures(discoverWriteFiles(root), rows, outside), ...routeMethodFailures(root, rows, outside),
   ];
@@ -284,28 +284,6 @@ describe("a route file whose markers fire but whose inventory reports no write m
   });
 });
 
-describe("a route file the inventory does not read is cleared only by an exclusion that names it", () => {
-  const all = (root: string, rows: readonly ActionRow[], outside: readonly OutsideEntry[] = []) => [
-    ...coverageFailures(discoverWriteFiles(root), rows, outside), ...routeMethodFailures(root, rows, outside),
-  ];
-  const inline = `${GET}async function save() {\n  "use server";\n}\n// POST goes elsewhere\n`;
-  it.each(["src/app/zz-sa/route.tsx", "src/app/pilot/zz-sa/route.ts", "src/app/api/zz-sa/route.js"])("%s: a server action row alone fails", (file) => {
-    const root = probe({ [file]: inline });
-    expect(all(root, [rowFor(file, "server action")])).toEqual([`route inventory does not read the rowed file: ${file}`]);
-  });
-  it.each(["src/app/zz-sa/route.tsx", "src/app/pilot/zz-sa/route.ts", "src/app/api/zz-sa/route.js"])("%s: a file-exact exclusion with a reason clears it", (file) => {
-    const root = probe({ [file]: inline });
-    expect(all(root, [], [{ prefix: file, reason: "why" }])).toEqual([]);
-    expect(all(root, [], [{ prefix: file, reason: " " }])).toEqual([`exclusion has no reason: ${file}`]);
-  });
-  it("checks an exclusion for a reported write method only for route.ts under src/app/api", () => {
-    const read = "src/app/api/zz/route.ts";
-    const other = "src/app/zz/route.tsx";
-    expect(all(probe({ [read]: POST }), [], [{ prefix: read, reason: "why" }])).toEqual([`exclusion names a route file with a write method: POST ${read}`]);
-    expect(all(probe({ [other]: POST }), [], [{ prefix: other, reason: "why" }])).toEqual([]);
-  });
-});
-
 describe("two disclosed limits are pinned so they cannot go stale silently", () => {
   it("exempts a symbolic link inside a __tests__ folder, and fails a linked __tests__ folder or a link named *.test.ts", () => {
     const root = probe({ "src/lib/__tests__/real.ts": "export {};\n", "src/lib/__tests__/sub/real.ts": "export {};\n", "src/lib/real.ts": "export {};\n" });
@@ -326,8 +304,8 @@ describe("two disclosed limits are pinned so they cannot go stale silently", () 
   });
 });
 
-describe("the CommonJS marker allows white space before the dot, the bracket and the parenthesis", () => {
-  it.each(["module . exports = h;\n", "exports [m] = h;\n", "exports . x = h;\n", "const r = require ('./h');\n"])("classifies %j", (text) => {
+describe("the CommonJS marker allows white space around the dot of module.exports and before the dot, the bracket or the parenthesis of the others", () => {
+  it.each(["module . exports = h;\n", "module. exports = h;\n", "module .exports = h;\n", "exports [m] = h;\n", "exports . x = h;\n", "const r = require ('./h');\n"])("classifies %j", (text) => {
     const file = "src/app/api/zz-ws/route.js";
     expect(unclassified(probe({ [file]: text }))).toEqual([`unclassified write file: ${file}`]);
   });
