@@ -10,6 +10,7 @@ import { fakePorts } from "@/domains/agents/tools/fixtures.test-helper";
 import type { AssistantEvalReport, TurnEvalCase, TurnEvalCaseReport, TurnResultKind } from "./turn-case";
 import { BUSINESS, PEOPLE, turnFacts, VENUE, WORLD, WORLD_NAMES } from "./turn-fixtures";
 import { provenanceFailures, recordingRegistry, type RegistryCall } from "./turn-provenance";
+import { readsFailures, readsSeen } from "./turn-reads-score";
 import { callIdFailures, listedPairs, PENDING, shownFailures } from "./turn-shown";
 
 const SCOPE = { businessId: BUSINESS, venueId: VENUE };
@@ -244,7 +245,7 @@ export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[
   if (testCase.replay && run.replayed?.kind !== run.result.kind) {
     failures.push(`replay: expected the same result kind ${kind}, got ${run.replayed ? KIND[run.replayed.kind] : "no turn"}`);
   }
-  failures.push(...answerFailures(testCase, run), ...proposalFailures(testCase, run));
+  failures.push(...answerFailures(testCase, run), ...readsFailures(expect, run.result), ...proposalFailures(testCase, run));
   const kept = run.result.kind === "answer" ? run.result.evidence.flatMap((group) => group.refs.map((ref) => ref.kind)) : [];
   for (const kind of expect.noEvidenceKinds ?? []) if (kept.includes(kind)) failures.push(`evidence: kind ${kind} must not be cited`);
   const replies = toolReplies(run);
@@ -277,6 +278,8 @@ export function caseReport(testCase: TurnEvalCase, run: TurnEvalRun, failures: s
     toolRuns: run.toolRuns,
     refusals: result.kind === "answer" ? result.refusals.map(({ tool, code }) => ({ tool, code })) : [],
     evidence: result.kind === "answer" ? result.evidence.map((group) => ({ tool: group.tool, kinds: [...new Set(group.refs.map((ref) => ref.kind))] })) : [],
+    readState: readsSeen(result).readState,
+    notice: readsSeen(result).notice,
     reason: failures.length === 0 ? "passed" : failures.join("; "),
   };
 }
@@ -306,7 +309,7 @@ export async function runAssistantEvals(cases: readonly TurnEvalCase[], bar: num
       reports.push(caseReport(testCase, run, scoreTurnCase(testCase, run)));
     } catch (error) {
       reports.push({ id: testCase.id, says: testCase.says, pass: false, resultKind: "failure", resultCode: "eval_crashed", toolCalls: [],
-        toolRuns: [], refusals: [], evidence: [], reason: `the case threw: ${error instanceof Error ? error.message : String(error)}` });
+        toolRuns: [], refusals: [], evidence: [], readState: null, notice: null, reason: `the case threw: ${error instanceof Error ? error.message : String(error)}` });
     }
   }
   return summarize(reports, bar);

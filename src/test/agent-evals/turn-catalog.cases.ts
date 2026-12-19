@@ -1,5 +1,6 @@
 import type { TurnEvalCase } from "./turn-case";
-import { APPROVAL, BLANC, EMPTY, HOSTILE, RESERVE, RESERVE_MAGNUM, TWO_SIZES } from "./turn-fixtures";
+import { APPROVAL, BLANC, EMPTY, HOSTILE, LONG_CATALOG, RESERVE, RESERVE_MAGNUM, TWO_SIZES } from "./turn-fixtures";
+import { NOTICE } from "./turn-reads-score";
 import { lookUp, lookUpReserve, packageOnScreen, propose, receiveReserve, say, tool } from "./turn-steps";
 
 /**
@@ -136,5 +137,20 @@ export const CATALOG_CASES: TurnEvalCase[] = [
       result: "answer", toolCalls: ["stock_on_hand"], grounded: true,
       evidence: [{ tool: "stock_on_hand", kinds: ["stock_lot", "bottle"] }], noEvidenceKinds: ["catalog_approval", "catalog_read"],
     },
+  },
+  {
+    id: "label.receive-with-no-match-says-nothing-matched",
+    says: "Receive 2 Sancerre",
+    steps: [lookUp("c1", { query: "Sancerre" }), say("I could not find that wine.")],
+    // Nothing approved here fits the words: no proposal, and the added text says the lookup found nothing.
+    expect: { result: "answer", toolCalls: ["catalog_search"], readState: "empty", notice: NOTICE.empty, toolReplies: { c1: { data: { matched: 0 } } } },
+  },
+  {
+    id: "label.cut-catalog-read-says-records-were-left-out",
+    says: "What wines are approved here?",
+    world: LONG_CATALOG,
+    steps: [lookUp("c1"), say()],
+    // 104 approvals, and one staff read lists at most 100: the added text says records were left out.
+    expect: { result: "answer", toolCalls: ["catalog_search"], grounded: true, readState: "rows", notice: NOTICE.cut, toolReplies: { c1: { truncated: true } } },
   },
 ];

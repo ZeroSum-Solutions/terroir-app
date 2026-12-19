@@ -85,6 +85,8 @@ export type FakeData = {
   fail?: boolean;
   /** What the unseen-bottle check answers: a live tracked bottle at a place the stock read cannot see. */
   unseenBottle?: boolean;
+  /** What the unseen-bottle count answers: live tracked bottles at places the stock read cannot see (default 0). */
+  unseenCount?: number;
 };
 
 /** In-memory ports that record every call. They do NOT filter by scope: the domain must. */
