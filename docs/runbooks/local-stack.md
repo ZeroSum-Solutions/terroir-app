@@ -180,13 +180,23 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   them keys, and `src/test/live-db-target.ts` refuses them without a verified run.
 
   A live suite is admitted only when it imports the shared fixture (or the agent live
-  helper) directly, and it and every local module it imports, followed transitively,
-  pass two scans ([live-suite-admission.mjs](../../scripts/local/live-suite-admission.mjs),
-  [live-suite-scan.mjs](../../scripts/local/live-suite-scan.mjs)):
+  helper) directly, and it and the local modules it imports in the four forms the walk
+  follows (import and re-export declarations, `import()` calls and `import x = require()`),
+  followed transitively, pass two scans
+  ([live-suite-admission.mjs](../../scripts/local/live-suite-admission.mjs),
+  [live-suite-scan.mjs](../../scripts/local/live-suite-scan.mjs)). The walk follows no
+  other way of loading a module; the scans refuse the other ways they name:
   - A raw-text scan of the source as written, comments included, with nothing decoded,
     for the plain spelling of a Supabase client package, the service-role key (any case,
     `serviceRoleKey` included), `fetch`, `undici`, a Node network module,
     `XMLHttpRequest` and `WebSocket`. Type-only Supabase imports are allowed.
+  - A JSX pragma. `/** @jsxImportSource ./rt */` makes the JSX transform load
+    `./rt/jsx-dev-runtime`, which no import names, so the walk would not read it. Each
+    walked code file (the exempt ones included; a JSON data file is not read for it) is
+    refused when its raw text contains `@jsx` in any case, anywhere: that covers `@jsx`,
+    `@jsxFrag`, `@jsxImportSource` and `@jsxRuntime` in block and line comments.
+    TypeScript reads these names in block comments in any case; esbuild and Oxc read
+    them in block and line comments, case-sensitively.
   - A parse of the module, which decodes JavaScript escapes (`\u0066`) in names and in
     string literals and template text, but not an HTML character reference in JSX. An
     import or re-export declaration, an `import()` call and an `import x = require()` are
@@ -242,9 +252,9 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   process by design. `stack.mjs` is the stack tooling's own helper module: its `psql()`
   and `sqlValue()` run any SQL as `postgres` in the database container, past the marker,
   the cluster check and the undo journal. `lock.mjs` takes and releases the host-wide
-  stack lock. Each reaches the stack outside the shared fixture. A live suite, or any
-  module it imports, may not import `stack.mjs` or `lock.mjs`; only the exempt
-  verification record does.
+  stack lock. Each reaches the stack outside the shared fixture. A live suite, or a
+  module it imports in one of the four forms the walk follows, may not import
+  `stack.mjs` or `lock.mjs`; only the exempt verification record does.
 
   Vitest reads a positional path as a substring filter, so `a-live.test.ts` also selects
   `a-live.test.tsx` and `x/src/a-live.test.ts`. Before the lock the runner asks Vitest
@@ -298,6 +308,14 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     `runSql` or `runQuery`.
   - What a package on the allowlist does: admission reads the suite's source, not the
     package's.
+  - Modules loaded by configuration rather than by the suite, which the walk does not
+    follow: the JSX runtime the React plugin injects into a `.tsx` file
+    (`react/jsx-dev-runtime`, a package, unless a pragma names another, which is
+    refused), the JSX settings in `tsconfig.json` (`jsx`, `jsxImportSource`), Vite plugins,
+    and the Vitest `setupFiles` and `globalSetup`. A suite cannot set these by itself.
+    A `@vitest-environment <name>` comment selects a built-in environment or the package
+    `vitest-environment-<name>`; its name cannot be a path, so it cannot load a local
+    module, and the package is not read.
   - A psql meta-command later in a line (`select 1; \! cmd`): the owner session refuses
     only lines that start with a backslash, because a backslash inside a string
     (`like 'pilot\_%'`) is ordinary SQL and telling the two apart needs psql's own lexer.
