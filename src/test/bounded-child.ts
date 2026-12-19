@@ -14,7 +14,7 @@
 //
 // The runtime guard (src/test/child-guard.ts, installed by vitest.setup.ts)
 // refuses any synchronous child without a timeout; runBounded() always passes
-// one, so its calls go through the guard unchanged.
+// one with SIGKILL, so its calls pass the guard.
 // src/test/contracts/bounded-child.test.ts is a lint that keeps other src
 // modules from importing the synchronous child APIs in the plain forms.
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from "node:child_process";
