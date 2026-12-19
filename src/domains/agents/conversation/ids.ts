@@ -9,6 +9,10 @@ import type { TurnContext } from "./ports";
  * (0170 `agent_internal.replay_proposal`) returns the first proposal instead of
  * creating a second. Namespacing by place and person stops one caller from
  * pre-claiming another caller's ids with a guessed conversation id.
+ *
+ * Every UUID is lowercased first. `agentId` accepts either case, and lower case
+ * is the canonical form (the context builder lowercases too), so the same turn
+ * written in another case still derives the same ids and replays.
  */
 const LABEL = "terroir.agent.turn.v1";
 
@@ -21,11 +25,16 @@ async function uuidFrom(parts: readonly (string | number)[]): Promise<string> {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+/** Canonical form of a UUID-shaped id: lower case. */
+export function canonicalId(id: string): string {
+  return id.toLowerCase();
+}
+
 export type TurnIdentity = { proposalId: string; operationKey: string };
 
 export async function deriveTurnIdentity(context: TurnContext): Promise<TurnIdentity> {
-  const base = [LABEL, context.place.businessId, context.place.venueId, context.actor.userId,
-    context.conversation.id, context.conversation.turn] as const;
+  const base = [LABEL, canonicalId(context.place.businessId), canonicalId(context.place.venueId), canonicalId(context.actor.userId),
+    canonicalId(context.conversation.id), context.conversation.turn] as const;
   const [proposalId, operationKey] = await Promise.all([uuidFrom([...base, "proposal"]), uuidFrom([...base, "operation"])]);
   return { proposalId, operationKey };
 }

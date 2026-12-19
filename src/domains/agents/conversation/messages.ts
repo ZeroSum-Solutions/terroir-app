@@ -16,6 +16,8 @@ const FAILURES: Record<TurnFailure, string> = {
   tool_error: "I could not finish because a lookup failed. Nothing was changed.",
   model_unavailable: "The assistant is temporarily unavailable. Retry the same message.",
   proposal_unavailable: "Proposals are temporarily unavailable. Retry the same message.",
+  context_invalid: "The assistant is temporarily unavailable. Retry the same message.",
+  tools_unavailable: "The assistant is temporarily unavailable. Retry the same message.",
 };
 
 /** The plain sentence a person sees for a turn result. */

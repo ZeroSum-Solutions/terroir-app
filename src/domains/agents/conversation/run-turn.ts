@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { adapterCopy, snapshotTurnContext } from "./context";
 import { proposeFromTurn } from "./propose-step";
 import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
 
@@ -9,9 +10,12 @@ import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, 
  * out. The assistant never writes stock; a proposal waits for a person.
  *
  * Fail-closed rules:
- * - Every model step is validated. A malformed step, an unknown tool or a tool
- *   error is fed back to the model once as a tool message; the second fault in
- *   the same turn fails the turn.
+ * - The context is validated, canonicalised and frozen once. Scope, identity
+ *   and capabilities come from that snapshot for the whole turn; the model and
+ *   the tools each get a throwaway copy, so they cannot move the turn's place.
+ * - Every model step is validated. A malformed step, an unknown tool, a tool
+ *   error or a value that cannot be serialized is fed back to the model once as
+ *   a tool message; the second fault of any kind in the same turn fails it.
  * - Every `tool` step counts toward `limits.maxToolCalls` (clamped to a hard
  *   ceiling); one more fails the turn.
  * - A `say` step is an answer, whatever its text says. Only a `propose` step can
@@ -29,27 +33,43 @@ const modelStepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("propose"), intent: z.unknown() }),
 ]);
 
+const toolSpecsSchema = z.array(z.object({ name: z.string().min(1).max(128), description: z.string().max(4000), inputJsonSchema: z.unknown() })).max(64);
+
 const toolOutputSchema = z.object({ data: z.unknown(), evidence: z.array(evidenceSchema).max(200), truncated: z.boolean() });
 
 function capOf(maxToolCalls: number): number {
-  if (!Number.isFinite(maxToolCalls) || maxToolCalls < 0) return 0;
-  return Math.min(Math.floor(maxToolCalls), TOOL_CALL_CEILING);
+  return Math.min(Math.max(0, Math.floor(maxToolCalls)), TOOL_CALL_CEILING);
 }
 
-function toolMessage(callId: string | undefined, body: unknown): ModelMessage {
-  const text = JSON.stringify(body) ?? "null";
-  return callId === undefined ? { role: "tool", text } : { role: "tool", text, callId };
+/** JSON text for the model, or null when the value cannot be serialized (bigint, cycles, functions). */
+function serialize(value: unknown): string | null {
+  try {
+    return JSON.stringify(value) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function addEvidence(into: EvidenceRef[], refs: readonly EvidenceRef[]): void {
   for (const ref of refs) {
-    if (!into.some((seen) => seen.kind === ref.kind && seen.id === ref.id)) into.push({ ...ref });
+    if (!into.some((seen) => seen.kind === ref.kind && seen.id === ref.id)) into.push({ kind: ref.kind, id: ref.id, label: ref.label, asOf: ref.asOf });
+  }
+}
+
+function listTools(input: TurnInput, context: Parameters<typeof adapterCopy>[0]): ModelToolSpec[] | null {
+  try {
+    const parsed = toolSpecsSchema.safeParse(input.tools.list(adapterCopy(context)));
+    return parsed.success ? (structuredClone(parsed.data) as ModelToolSpec[]) : null;
+  } catch {
+    return null;
   }
 }
 
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
-  const { context, model, tools, writer } = input;
-  const specs: ModelToolSpec[] = tools.list(context);
+  const context = snapshotTurnContext(input.context);
+  if (!context) return { kind: "failed", reason: "context_invalid" };
+  const specs = listTools(input, context);
+  if (!specs) return { kind: "failed", reason: "tools_unavailable" };
   const known = new Set(specs.map((spec) => spec.name));
   const cap = capOf(context.limits.maxToolCalls);
   const messages: ModelMessage[] = [...input.history.map(({ role, text }) => ({ role, text })), { role: "user", text: input.message }];
@@ -61,7 +81,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const fault = (reason: TurnFailure, callId?: string): TurnResult | null => {
     faults += 1;
     if (faults > FAULT_BUDGET) return { kind: "failed", reason };
-    messages.push(toolMessage(callId, { error: reason }));
+    const text = JSON.stringify({ error: reason });
+    messages.push(callId === undefined ? { role: "tool", text } : { role: "tool", text, callId });
     return null;
   };
 
@@ -69,7 +90,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   for (let pass = 0; pass <= cap + FAULT_BUDGET + 1; pass += 1) {
     let raw: unknown;
     try {
-      raw = await model.next({ context, messages: messages.map((message) => ({ ...message })), tools: specs });
+      raw = await input.model.next({ context: adapterCopy(context), messages: messages.map((message) => ({ ...message })), tools: structuredClone(specs) });
     } catch {
       return { kind: "failed", reason: "model_unavailable" };
     }
@@ -81,26 +102,32 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }
     const step = parsed.data;
     if (step.kind === "say") return { kind: "answer", text: step.text, evidence };
-    if (step.kind === "propose") return proposeFromTurn(context, step.intent, writer);
+    if (step.kind === "propose") return proposeFromTurn(context, step.intent, input.writer);
 
     if (toolCalls >= cap) return { kind: "failed", reason: "tool_call_limit" };
     toolCalls += 1;
-    messages.push({ role: "assistant", text: JSON.stringify({ tool: step.name, input: step.input ?? null }), callId: step.callId });
-    if (!known.has(step.name)) {
-      const stop = fault("unknown_tool", step.callId);
+    const call = serialize({ tool: step.name, input: step.input ?? null });
+    messages.push({ role: "assistant", text: call ?? JSON.stringify({ tool: step.name }), callId: step.callId });
+    if (call === null || !known.has(step.name)) {
+      const stop = fault(call === null ? "invalid_step" : "unknown_tool", step.callId);
       if (stop) return stop;
       continue;
     }
-    let output: z.infer<typeof toolOutputSchema>;
+    let result: { text: string; evidence: EvidenceRef[] } | null = null;
     try {
-      output = toolOutputSchema.parse(await tools.run(context, step.name, step.input));
+      const output = toolOutputSchema.parse(await input.tools.run(adapterCopy(context), step.name, step.input));
+      const text = serialize({ data: output.data ?? null, truncated: output.truncated });
+      if (text !== null) result = { text, evidence: output.evidence };
     } catch {
+      result = null;
+    }
+    if (!result) {
       const stop = fault("tool_error", step.callId);
       if (stop) return stop;
       continue;
     }
-    addEvidence(evidence, output.evidence);
-    messages.push(toolMessage(step.callId, { data: output.data ?? null, truncated: output.truncated }));
+    addEvidence(evidence, result.evidence);
+    messages.push({ role: "tool", text: result.text, callId: step.callId });
   }
   return { kind: "failed", reason: "step_limit" };
 }

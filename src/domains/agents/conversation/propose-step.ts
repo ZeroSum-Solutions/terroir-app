@@ -1,16 +1,21 @@
 import type { ProposalWriter, VenueScope } from "../ports";
 import { isProposalError, type ProposalView } from "../proposal";
 import { proposeReceiving, receivingIntentSchema, type ReceivingIntent } from "../receiving-role";
-import { deriveTurnIdentity } from "./ids";
+import { canonicalId, deriveTurnIdentity } from "./ids";
 import type { TurnContext, TurnResult } from "./ports";
 
 /**
  * The capabilities `pilot_agent_propose` (0170) checks before it records a
  * proposal: `can_receive` for a costless receive, and the private cost grant
- * (`can_receive`, `enter_cost` and `view_cost` together) for a prepared-cost
- * draft. The turn checks the same set first so a refused ask never reaches the
- * writer. The strings are the grant column names; the context builder must use
- * them.
+ * for a prepared-cost draft. The turn checks the same set first so a refused
+ * ask never reaches the writer. The strings are the grant column names.
+ *
+ * DEPENDENCY: the private cost grant is `can_receive`, `enter_cost` and
+ * `view_cost` on ONE covering grant (0164 lines 84-87; 0170 line 136), not
+ * spread over several. This flat check is right only
+ * because the context builder takes `actor.capabilities` from a single grant
+ * (a venue grant wins over a business-wide one). Never build that list as a
+ * union of grants: two partial grants would pass here and be refused later.
  */
 export const RECEIVE_CAPABILITIES: Record<ReceivingIntent["kind"], readonly string[]> = {
   "receive.commit": ["can_receive"],
@@ -29,13 +34,13 @@ const refused = (reason: Extract<TurnResult, { kind: "refused" }>["reason"]): Pr
  * accepts, or refuses it. The model may not name the proposal, may not point it
  * at another place, and may not ask for anything but a receive.
  */
-async function prepareIntent(context: TurnContext, raw: unknown): Promise<Prepared> {
+async function prepareIntent(context: Readonly<TurnContext>, raw: unknown): Promise<Prepared> {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return refused("intent_invalid");
   const fields: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
   if (IDENTITY_KEYS.some((key) => key in fields)) return refused("intent_identity_supplied");
   for (const key of SCOPE_KEYS) {
     if (!(key in fields)) continue;
-    if (fields[key] !== context.place[key]) return refused("scope_mismatch");
+    if (typeof fields[key] !== "string" || canonicalId(fields[key] as string) !== canonicalId(context.place[key])) return refused("scope_mismatch");
     delete fields[key];
   }
   const identity = await deriveTurnIdentity(context);
@@ -60,16 +65,17 @@ export function proposalText(view: ProposalView): string {
   const vintage = summary.vintageKind === "year" && summary.vintageYear !== null ? ` ${summary.vintageYear}` : "";
   const wine = summary.wineName ? `${summary.wineName}${vintage}` : "the selected wine";
   const what = `${plural(summary.packageCount, summary.packageKind ?? "package")} of ${wine}`;
+  if (view.undoState === "undone") return `This turn already proposed receiving ${what}. It was confirmed and then undone, so that stock was reversed.`;
   if (view.status === "pending") return `I proposed receiving ${what}. Nothing is in stock until you confirm it.`;
   if (view.status === "executed") return `This turn already proposed receiving ${what}, and it was confirmed.`;
   return `This turn already proposed receiving ${what}. That proposal is ${view.status}.`;
 }
 
 /** One proposal, then the turn ends. Scope comes only from the context. */
-export async function proposeFromTurn(context: TurnContext, raw: unknown, writer: ProposalWriter): Promise<TurnResult> {
+export async function proposeFromTurn(context: Readonly<TurnContext>, raw: unknown, writer: ProposalWriter): Promise<TurnResult> {
   const prepared = await prepareIntent(context, raw);
   if (!prepared.ok) return prepared.result;
-  const scope: VenueScope = { businessId: context.place.businessId, venueId: context.place.venueId };
+  const scope: VenueScope = { businessId: canonicalId(context.place.businessId), venueId: canonicalId(context.place.venueId) };
   let view: ProposalView;
   try {
     view = await proposeReceiving(writer, scope, prepared.intent);
@@ -77,7 +83,8 @@ export async function proposeFromTurn(context: TurnContext, raw: unknown, writer
     if (isProposalError(error)) return { kind: "refused", reason: error.code };
     return { kind: "failed", reason: "proposal_unavailable" };
   }
-  if (view.id !== prepared.intent.proposalId || view.businessId !== scope.businessId || view.venueId !== scope.venueId) {
+  if (canonicalId(view.id) !== prepared.intent.proposalId || canonicalId(view.businessId) !== scope.businessId
+    || view.venueId === null || canonicalId(view.venueId) !== scope.venueId) {
     return { kind: "failed", reason: "proposal_unavailable" };
   }
   return { kind: "proposal", proposal: view, text: proposalText(view) };

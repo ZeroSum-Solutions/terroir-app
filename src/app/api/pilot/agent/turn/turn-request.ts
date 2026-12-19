@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { agentId } from "@/domains/agents";
+import { canonicalId } from "@/domains/agents/conversation";
 
 /** Text a person typed, or an earlier assistant reply: tabs and newlines allowed, other control characters not. */
 const turnText = (max: number) => z.string().min(1).max(max)
@@ -11,16 +12,17 @@ const turnText = (max: number) => z.string().min(1).max(max)
  * session and query exactly as every pilot route does. History carries only
  * user and assistant text; tool output is never accepted from a caller.
  * The limits keep a valid body inside the route's 128 KiB read cap even when
- * every character takes three UTF-8 bytes.
+ * every character takes three UTF-8 bytes. Ids are lowercased: lower case is
+ * the canonical form proposal identity is derived from.
  */
 export const turnRequestSchema = z.strictObject({
-  conversationId: agentId,
+  conversationId: agentId.transform(canonicalId),
   turn: z.number().int().min(1).max(10_000),
   message: turnText(4000),
   history: z.array(z.strictObject({ role: z.enum(["user", "assistant"]), text: turnText(1500) })).max(20).default([]),
   screen: z.strictObject({
     route: z.string().regex(/^\/[A-Za-z0-9/_-]{0,200}$/),
-    entity: z.strictObject({ kind: z.enum(["bottle", "wine", "package", "delivery", "count"]), id: agentId }).optional(),
+    entity: z.strictObject({ kind: z.enum(["bottle", "wine", "package", "delivery", "count"]), id: agentId.transform(canonicalId) }).optional(),
   }),
 });
 export type TurnRequest = z.infer<typeof turnRequestSchema>;

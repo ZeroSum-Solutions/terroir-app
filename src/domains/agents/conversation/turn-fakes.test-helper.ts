@@ -8,13 +8,14 @@ export const BUSINESS = "10000000-0000-0000-0000-000000000001";
 export const VENUE = "20000000-0000-0000-0000-000000000001";
 export const OTHER_VENUE = "20000000-0000-0000-0000-000000000002";
 export const USER = "50000000-0000-0000-0000-000000000009";
+export const MEMBER = "50000000-0000-0000-0000-00000000000a";
 export const CONVERSATION = "c0000000-0000-0000-0000-000000000001";
 export { APPROVAL, PACKAGE };
 
 export function turnContext(overrides: { capabilities?: string[]; turn?: number; maxToolCalls?: number; venueId?: string } = {}): TurnContext {
   return {
     version: 1,
-    actor: { userId: USER, memberId: "m-1", role: "staff", capabilities: overrides.capabilities ?? ["can_receive"], grantRevision: "g-1" },
+    actor: { userId: USER, memberId: MEMBER, role: "staff", capabilities: overrides.capabilities ?? ["can_receive"], grantRevision: "g-1" },
     place: { businessId: BUSINESS, venueId: overrides.venueId ?? VENUE, timezone: "UTC" },
     screen: { route: "/pilot/today" },
     conversation: { id: CONVERSATION, turn: overrides.turn ?? 1 },
@@ -62,14 +63,29 @@ export function fakeTools(behaviour: "ok" | "throw" | "bad-shape" = "ok"): TurnT
   };
 }
 
+/** Tools with a custom `run` (and optionally `list`), for fault and mutation cases. */
+export function toolsRunning(
+  run: (context: TurnContext, name: string, input: unknown) => unknown,
+  list: (context: TurnContext) => ModelToolSpec[] = () => [FIND_PACKAGE],
+): TurnTools {
+  return { list, run: async (context, name, input) => run(context, name, input) as Awaited<ReturnType<TurnTools["run"]>> };
+}
+
 /**
  * One in-memory proposal store that is both the writer the turn gets and the
  * desk a person uses, with a stock counter so a test can see stock move only on
- * confirm and back on undo. Propose replays like 0170: the same id with the same
- * request returns the first proposal; a different request is a conflict.
+ * confirm and back on undo. It follows 0170:
+ * - propose replays: the same id with the same request returns the first
+ *   proposal; a different request is `STOCK_OPERATION_CONFLICT`;
+ * - confirm needs `can_receive`; a repeat returns the stored outcome
+ *   (executed, stale or failed) and only a rejection closes it;
+ * - undo needs `can_correct`; the same undo key replays the stored undo, a
+ *   different key is `AGENT_PROPOSAL_ALREADY_UNDONE`.
+ * `person` is the capabilities of the person at the desk (one covering grant).
  */
-export function memoryProposals() {
-  const rows = new Map<string, { view: ProposalView; scope: VenueScope; draft: ProposalDraft }>();
+export function memoryProposals(person: readonly string[] = ["can_receive", "can_correct"]) {
+  type Row = { view: ProposalView; scope: VenueScope; draft: ProposalDraft; undoKey: string | null };
+  const rows = new Map<string, Row>();
   const calls: { scope: VenueScope; draft: ProposalDraft }[] = [];
   const stock = { bottles: 0 };
   let failNext: Error | null = null;
@@ -77,6 +93,7 @@ export function memoryProposals() {
   const find = (scope: VenueScope, id: string, digest: string) => {
     const row = rows.get(id);
     if (!row || row.scope.businessId !== scope.businessId || row.scope.venueId !== scope.venueId) throw new ProposalError("STOCK_PERMISSION_DENIED");
+    if (row.draft.kind === "receive.commit" && !person.includes("can_receive")) throw new ProposalError("STOCK_PERMISSION_DENIED");
     if (row.view.digest !== digest) throw new ProposalError("AGENT_PROPOSAL_DIGEST_MISMATCH");
     return row;
   };
@@ -102,7 +119,7 @@ export function memoryProposals() {
         summary: { ...base.summary, approvalId: payload?.approvalId ?? null, packageId: payload?.packageId ?? null,
           packageCount: payload?.packageCount ?? null, sourceRef: payload?.sourceRef ?? null, hasCost: draft.kind !== "receive.commit" },
       });
-      rows.set(draft.id, { view, scope: { ...scope }, draft: structuredClone(draft) });
+      rows.set(draft.id, { view, scope: { ...scope }, draft: structuredClone(draft), undoKey: null });
       return view;
     },
   };
@@ -113,10 +130,11 @@ export function memoryProposals() {
     },
     async confirm(scope, decision) {
       const row = find(scope, decision.proposalId, decision.digest);
+      if (["executed", "stale", "failed"].includes(row.view.status)) return row.view;
       if (row.view.status !== "pending") throw new ProposalError("AGENT_PROPOSAL_CLOSED");
       stock.bottles += count(row.draft);
-      row.view = proposalView({ ...row.view, status: "executed", undoEligible: true, canUndo: true, decidedAt: "2026-12-01T10:01:00Z", result: executedResult(),
-        events: [...row.view.events, { kind: "executed", at: "2026-12-01T10:01:00Z" }] });
+      row.view = proposalView({ ...row.view, status: "executed", undoEligible: true, canUndo: true, decidedAt: "2026-12-01T10:01:00Z",
+        result: executedResult(), events: [...row.view.events, { kind: "executed", at: "2026-12-01T10:01:00Z" }] });
       return row.view;
     },
     async reject(scope, decision) {
@@ -127,9 +145,14 @@ export function memoryProposals() {
     },
     async undo(scope, request) {
       const row = find(scope, request.proposalId, request.digest);
+      if (!person.includes("can_correct")) throw new ProposalError("STOCK_PERMISSION_DENIED");
+      if (row.view.undoState === "undone") {
+        if (row.undoKey === request.undoKey) return row.view;
+        throw new ProposalError("AGENT_PROPOSAL_ALREADY_UNDONE");
+      }
       if (row.view.status !== "executed") throw new ProposalError("AGENT_PROPOSAL_NOT_EXECUTED");
-      if (row.view.undoState === "undone") throw new ProposalError("AGENT_PROPOSAL_ALREADY_UNDONE");
       stock.bottles -= count(row.draft);
+      row.undoKey = request.undoKey;
       row.view = proposalView({ ...row.view, undoState: "undone", undoEligible: false, canUndo: false, undoResult: executedResult("reverse"),
         events: [...row.view.events, { kind: "undone", at: "2026-12-01T10:02:00Z" }] });
       return row.view;

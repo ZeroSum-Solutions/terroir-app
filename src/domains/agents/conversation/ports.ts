@@ -67,7 +67,9 @@ export type TurnFailure =
   | "unknown_tool"
   | "tool_error"
   | "model_unavailable"
-  | "proposal_unavailable";
+  | "proposal_unavailable"
+  | "context_invalid"
+  | "tools_unavailable";
 
 export type TurnResult =
   | { kind: "answer"; text: string; evidence: EvidenceRef[] }

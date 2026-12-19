@@ -1,6 +1,6 @@
 import { createProposalOnlyWriter } from "@/adapters/agents/proposal-only-client";
-import type { ProposalWriter } from "@/domains/agents";
-import { runTurn, turnResultMessage, type TurnContext } from "@/domains/agents/conversation";
+import type { ProposalWriter, VenueScope } from "@/domains/agents";
+import { canonicalId, runTurn, snapshotTurnContext, turnResultMessage, type TurnContext } from "@/domains/agents/conversation";
 import { proposalJson, withProposalScope } from "@/lib/pilot/agent-proposal-http";
 import { readPilotJson } from "@/lib/pilot/request-body";
 import { pilotJson } from "@/lib/pilot/scope-context";
@@ -13,9 +13,13 @@ const lazyProposalOnlyWriter: ProposalWriter = {
   propose: async (scope, draft) => (await createProposalOnlyWriter()).propose(scope, draft),
 };
 
-function contextMatches(context: TurnContext, scope: { businessId: string; venueId: string }, actorUserId: string, body: TurnRequest): boolean {
-  return context.version === 1 && context.place.businessId === scope.businessId && context.place.venueId === scope.venueId
-    && context.actor.userId === actorUserId && context.conversation.id === body.conversationId && context.conversation.turn === body.turn;
+type Expected = Readonly<{ scope: Readonly<VenueScope>; actorUserId: string; conversationId: string; turn: number }>;
+
+/** The built context must name exactly the resolved place and person and the requested conversation turn. */
+function contextMatches(context: Readonly<TurnContext>, expected: Expected): boolean {
+  return context.place.businessId === expected.scope.businessId && context.place.venueId === expected.scope.venueId
+    && context.actor.userId === expected.actorUserId
+    && context.conversation.id === expected.conversationId && context.conversation.turn === expected.turn;
 }
 
 /**
@@ -29,14 +33,21 @@ export async function POST(request: Request): Promise<Response> {
     if (!parsed.success) return pilotJson("Check the message details.", 400);
     const assistant = resolveTurnAssistant();
     if (!assistant) return pilotJson("The assistant is not configured.", 503);
-    const body = parsed.data;
-    const context = await assistant.buildContext({
-      client, scope, actorUserId, conversation: { id: body.conversationId, turn: body.turn }, screen: body.screen,
+    const body: TurnRequest = parsed.data;
+    // Kept apart from anything the builder receives, so the builder cannot move what it is checked against.
+    const expected: Expected = Object.freeze({
+      scope: Object.freeze({ businessId: canonicalId(scope.businessId), venueId: canonicalId(scope.venueId) }),
+      actorUserId: canonicalId(actorUserId), conversationId: body.conversationId, turn: body.turn,
     });
-    if (!contextMatches(context, scope, actorUserId, body)) return pilotJson("The assistant is temporarily unavailable.", 503);
+    const built = await assistant.buildContext({
+      client, scope: { ...expected.scope }, actorUserId: expected.actorUserId,
+      conversation: { id: expected.conversationId, turn: expected.turn }, screen: structuredClone(body.screen),
+    });
+    const context = snapshotTurnContext(built);
+    if (!context || !contextMatches(context, expected)) return pilotJson("The assistant is temporarily unavailable.", 503);
     const result = await runTurn({
       context, message: body.message, history: body.history, model: assistant.model, tools: assistant.tools, writer: lazyProposalOnlyWriter,
     });
-    return proposalJson({ scope, result, message: turnResultMessage(result) });
+    return proposalJson({ scope: expected.scope, result, message: turnResultMessage(result) });
   });
 }

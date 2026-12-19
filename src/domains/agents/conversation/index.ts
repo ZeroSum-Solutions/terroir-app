@@ -1,4 +1,5 @@
-export { deriveTurnIdentity, type TurnIdentity } from "./ids";
+export { snapshotTurnContext } from "./context";
+export { canonicalId, deriveTurnIdentity, type TurnIdentity } from "./ids";
 export { turnResultMessage } from "./messages";
 export type {
   EvidenceRef,
