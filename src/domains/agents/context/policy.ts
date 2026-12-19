@@ -4,9 +4,13 @@
  * and no answer computed under the old limits is reused.
  *
  * An unknown role gets the smallest limits, never the largest.
+ *
+ * Raise `version` whenever authorization meaning changes outside this object
+ * (see `policyRevision` in ./contract). Version 2: personal-only capabilities
+ * are withheld from venue contexts and grants are read per covering scope.
  */
 export const AGENT_POLICY = {
-  version: 1,
+  version: 2,
   timezoneFallback: "UTC",
   roles: {
     owner: { maxToolCalls: 8, maxRows: 200 },

@@ -117,6 +117,27 @@ describe("buildAgentContext", () => {
       .limits.canSeeCost).toBe(false);
   });
 
+  it("never advertises a personal-only capability in a venue context", () => {
+    const collector = facts({ actor: { ...facts().actor, capabilities: ["can_view_catalog", "can_manage_collection"] } });
+    expect(buildAgentContext({ facts: collector, hint: {}, isEntityVisible: nothingVisible }).actor.capabilities)
+      .toEqual(["can_view_catalog"]);
+  });
+
+  it("lowercases every UUID in the context", () => {
+    const upper = facts({
+      actor: { ...facts().actor, userId: facts().actor.userId.toUpperCase(), memberId: facts().actor.memberId.toUpperCase() },
+      place: { businessId: BUSINESS.toUpperCase(), venueId: VENUE.toUpperCase(), timezone: "UTC" },
+      conversation: { id: "00000000-0000-4000-8000-0000000000E1", turn: 2 },
+    });
+    const context = buildAgentContext({
+      facts: upper, hint: { route: "/pilot", entity: { kind: "wine", id: BOTTLE.toUpperCase() } }, isEntityVisible: () => true,
+    });
+    const ids = [context.actor.userId, context.actor.memberId, context.place.businessId, context.place.venueId,
+      context.conversation.id, context.screen.entity?.id];
+    expect(ids).toEqual(ids.map((id) => id?.toLowerCase()));
+    expect(context.place.venueId).toBe(VENUE);
+  });
+
   it("gives owners their limits and an unknown role the smallest", () => {
     const owner = facts({ actor: { ...facts().actor, role: "owner" } });
     expect(buildAgentContext({ facts: owner, hint: {}, isEntityVisible: nothingVisible }).limits)

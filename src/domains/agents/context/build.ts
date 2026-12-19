@@ -6,6 +6,7 @@ import {
   type AgentConversation,
   type AgentEntity,
   type AgentPlace,
+  PERSONAL_ONLY_CAPABILITIES,
 } from "./contract";
 import { parseAgentHint } from "./hint";
 import { roleLimits } from "./policy";
@@ -36,6 +37,11 @@ export type BuildAgentContextInput = {
   isEntityVisible: (entity: AgentEntity) => boolean;
 };
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The contract's canonical id form: a UUID is lowercased, anything else is kept. */
+const canonicalId = (value: string) => (UUID.test(value) ? value.toLowerCase() : value);
+
 function visible(check: (entity: AgentEntity) => boolean, entity: AgentEntity): boolean {
   try {
     return check({ kind: entity.kind, id: entity.id }) === true;
@@ -52,6 +58,8 @@ function visible(check: (entity: AgentEntity) => boolean, entity: AgentEntity): 
  * - The hint's entity is kept only when `isEntityVisible` says yes.
  * - Cost is visible only when the server decided so AND the covering grant
  *   lists `view_cost`, so the flag and the capability list never disagree.
+ * - Personal-only capabilities are never advertised in a venue context.
+ * - Every UUID comes out lowercase.
  *
  * Throws if the facts themselves do not fit the contract: that is a server
  * fault, never a reason to fall back to the hint.
@@ -59,26 +67,28 @@ function visible(check: (entity: AgentEntity) => boolean, entity: AgentEntity): 
 export function buildAgentContext(input: BuildAgentContextInput): AgentContext {
   const { facts } = input;
   const hint = parseAgentHint(input.hint);
-  const capabilities = [...new Set(facts.actor.capabilities)].sort();
+  const capabilities = [...new Set(facts.actor.capabilities)]
+    .filter((capability) => !(PERSONAL_ONLY_CAPABILITIES as readonly string[]).includes(capability))
+    .sort();
   const limits = roleLimits(facts.actor.role);
   const entity = hint.entity && visible(input.isEntityVisible, hint.entity) ? hint.entity : undefined;
 
   return agentContextSchema.parse({
     version: AGENT_CONTEXT_VERSION,
     actor: {
-      userId: facts.actor.userId,
-      memberId: facts.actor.memberId,
+      userId: canonicalId(facts.actor.userId),
+      memberId: canonicalId(facts.actor.memberId),
       role: facts.actor.role,
       capabilities,
       grantRevision: facts.actor.grantRevision,
     },
     place: {
-      businessId: facts.place.businessId,
-      venueId: facts.place.venueId,
+      businessId: canonicalId(facts.place.businessId),
+      venueId: canonicalId(facts.place.venueId),
       timezone: facts.place.timezone,
     },
     screen: { route: hint.route, ...(entity ? { entity } : {}) },
-    conversation: { id: facts.conversation.id, turn: facts.conversation.turn },
+    conversation: { id: canonicalId(facts.conversation.id), turn: facts.conversation.turn },
     limits: {
       maxToolCalls: limits.maxToolCalls,
       maxRows: limits.maxRows,

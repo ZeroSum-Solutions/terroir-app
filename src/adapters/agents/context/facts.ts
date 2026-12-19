@@ -10,7 +10,7 @@ import {
   coveringGrants,
   deriveGrantRevision,
   grantCapabilities,
-  readActorGrants,
+  readCoveringGrants,
   selectGrant,
   type AgentGrantRow,
 } from "./grants";
@@ -58,7 +58,7 @@ export async function gatherAgentFacts(
   const { businessId, venueId } = resolved.context;
   const scope = { actorId: resolved.actorId, businessId, venueId };
   const [grants, actorActive, tenantActive, venueActive] = await Promise.all([
-    readActorGrants(client, businessId),
+    readCoveringGrants(client, scope),
     isActive(client, "actors", "disabled_at", resolved.actorId),
     isActive(client, "tenants", "archived_at", businessId),
     isActive(client, "venues", "archived_at", venueId),

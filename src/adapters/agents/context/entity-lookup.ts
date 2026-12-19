@@ -22,14 +22,19 @@ const SOURCES: Record<AgentEntityKind, { table: string; id: string; business: st
   wine: { table: "pilot_v1_approved_catalog", id: "wine_id", business: "business_id", venue: "venue_id" },
 };
 
-export const lookupVisibleEntity: EntityLookup = async (client, place, entity) => {
+/** The scoped read behind `lookupVisibleEntity`, exposed for the live suite. */
+export function queryEntity(client: SupabaseClient, place: EntityPlace, entity: AgentEntity) {
   const source = SOURCES[entity.kind];
+  return client.from(source.table).select(source.id)
+    .eq(source.id, entity.id.toLowerCase())
+    .eq(source.business, place.businessId)
+    .eq(source.venue, place.venueId)
+    .limit(1);
+}
+
+export const lookupVisibleEntity: EntityLookup = async (client, place, entity) => {
   try {
-    const { data, error } = await client.from(source.table).select(source.id)
-      .eq(source.id, entity.id.toLowerCase())
-      .eq(source.business, place.businessId)
-      .eq(source.venue, place.venueId)
-      .limit(1);
+    const { data, error } = await queryEntity(client, place, entity);
     return !error && Array.isArray(data) && data.length === 1;
   } catch {
     return false;

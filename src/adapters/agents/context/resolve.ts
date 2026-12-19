@@ -16,13 +16,20 @@ export type AgentConversationScope = { actorUserId: string; actorId: string; bus
 
 /**
  * Turns the hint's CLAIMED conversation id into a conversation the server
- * vouches for. An implementation must confirm the claimed id belongs to this
- * actor and venue, and start a new conversation otherwise.
+ * vouches for.
+ *
+ * An implementation MUST reject a claimed conversation that does not belong to
+ * this signed-in user (`actorUserId`) AND this ledger actor (`actorId`) in this
+ * business and venue, and then start a new conversation instead. Both
+ * identities are required because `actors.auth_user_id` can be reassigned: a
+ * new account behind the same ledger actor must not resume the old account's
+ * conversation. Ids arrive lowercased; return a lowercase id.
  */
 export type AgentConversationResolver =
   (claimedId: string | undefined, scope: AgentConversationScope) => Promise<AgentConversation>;
 
 export type ResolveAgentContextOptions = {
+  /** Without one, every request starts a new conversation (fail closed). */
   conversation?: AgentConversationResolver;
   entityLookup?: EntityLookup;
   /** Id for a new conversation. Defaults to `crypto.randomUUID`. */
@@ -45,8 +52,8 @@ export type AgentContextResolution =
  * 3. The hint's entity is looked up in this business and venue only.
  * 4. `buildAgentContext` assembles the context.
  *
- * Without a `conversation` resolver every request starts a new conversation
- * at turn 1: a claimed id is never trusted on its own.
+ * Without a `conversation` resolver it fails closed: every request starts a
+ * new conversation at turn 1 and the claimed id is never used.
  */
 export async function resolveAgentContext(
   request: Request,

@@ -12,6 +12,11 @@ import { z } from "zod";
  * Fields stay plain strings on purpose: the read tools and the conversation
  * turn are written against this shape, and a tighter type here would break
  * their fixtures without making anything safer. Each value is still parsed.
+ *
+ * Canonical ids: every UUID in a context (`actor.userId`, `actor.memberId`,
+ * `place.businessId`, `place.venueId`, `screen.entity.id`, `conversation.id`)
+ * is LOWERCASE. `buildAgentContext` lowercases them, so code that derives an
+ * id, a digest or a cache key from a context can compare them byte for byte.
  */
 
 export const AGENT_CONTEXT_VERSION = 1;
@@ -38,6 +43,15 @@ export const AGENT_CAPABILITIES = [
   "can_place_sealed",
 ] as const;
 export type AgentCapability = (typeof AGENT_CAPABILITIES)[number];
+
+/**
+ * Capabilities that only mean something for a personal collection, never in a
+ * venue. `pilot_commit_collection` refuses any call with a venue
+ * (0157_personal_collection.sql, lines 79-80: `p_venue_id is not null` raises
+ * PHYSICAL_PERMISSION_DENIED), so a venue context must not advertise them even
+ * when a business grant carries the flag.
+ */
+export const PERSONAL_ONLY_CAPABILITIES: readonly AgentCapability[] = ["can_manage_collection"];
 
 const text = z.string().min(1).max(256);
 const count = z.number().int().nonnegative();
@@ -85,6 +99,13 @@ export const agentContextSchema = z.strictObject({
   screen: agentScreenSchema,
   conversation: agentConversationSchema,
   limits: agentLimitsSchema,
+  /**
+   * Revision of the rules the context was built under. The server derives it
+   * from the hashed policy object (`AGENT_POLICY`). It MUST be bumped by hand
+   * (raise `AGENT_POLICY.version`) whenever authorization meaning changes
+   * outside that object: a new capability, a changed grant-selection rule, a
+   * changed entity-visibility rule or cost rule. Cache keys include it.
+   */
   policyRevision: text,
 });
 

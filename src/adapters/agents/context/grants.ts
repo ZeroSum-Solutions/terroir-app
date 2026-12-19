@@ -1,11 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
-import { AGENT_CAPABILITIES, type AgentCapability } from "@/domains/agents/context";
+import { AGENT_CAPABILITIES, PERSONAL_ONLY_CAPABILITIES, type AgentCapability } from "@/domains/agents/context";
 import { hashCanonicalPayload } from "@/domains/pilot/receiving/canonical-json";
 
 /**
- * The actor's own grants for one business, read on the caller's authenticated
+ * The actor's own grants covering one venue, read on the caller's authenticated
  * client. RLS already confines `scope_grants` to the session's actor
  * (0152 `scope_grants_select_self`); the filters here only narrow.
  */
@@ -57,13 +57,28 @@ const byId = (left: AgentGrantRow, right: AgentGrantRow) => {
 const same = (left: string | null, right: string | null) =>
   left !== null && right !== null && left.toLowerCase() === right.toLowerCase();
 
-export async function readActorGrants(client: SupabaseClient, businessId: string): Promise<AgentGrantRow[]> {
-  const { data, error } = await client.from("scope_grants").select(GRANT_COLUMNS)
-    .eq("tenant_id", businessId).is("revoked_at", null);
-  if (error) throw new AgentContextSourceError("scope_grants_unavailable", { cause: error });
-  const parsed = z.array(grantRowSchema).max(1000).safeParse(data ?? []);
-  if (!parsed.success) throw new AgentContextSourceError("scope_grants_unreadable", { cause: parsed.error });
-  return parsed.data;
+/**
+ * Reads only the two grants that can cover this venue: the actor's active
+ * venue grant for it and the actor's active business-wide grant. The partial
+ * unique indexes `scope_grants_active_venue_uq` and
+ * `scope_grants_active_business_all_uq` (0152) allow at most one of each, so a
+ * response can never approach the API row cap (`max_rows`), and more than one
+ * row of a kind means the source is not what this code assumes: fail closed.
+ */
+export async function readCoveringGrants(client: SupabaseClient, scope: AgentGrantScope): Promise<AgentGrantRow[]> {
+  const read = async (kind: "venue" | "business_all") => {
+    let query = client.from("scope_grants").select(GRANT_COLUMNS)
+      .eq("actor_id", scope.actorId).eq("tenant_id", scope.businessId).eq("tenant_kind", "business")
+      .eq("scope_kind", kind).is("revoked_at", null);
+    query = kind === "venue" ? query.eq("venue_id", scope.venueId) : query.is("venue_id", null);
+    const { data, error } = await query.limit(2);
+    if (error) throw new AgentContextSourceError("scope_grants_unavailable", { cause: error });
+    const parsed = z.array(grantRowSchema).max(1).safeParse(data ?? []);
+    if (!parsed.success) throw new AgentContextSourceError("scope_grants_unreadable", { cause: parsed.error });
+    return parsed.data;
+  };
+  const [venue, business] = await Promise.all([read("venue"), read("business_all")]);
+  return [...venue, ...business];
 }
 
 /** Active business grants of this actor that cover this venue. */
@@ -89,8 +104,9 @@ export function selectGrant(covering: readonly AgentGrantRow[]): AgentGrantRow |
     ?? catalog.find((grant) => grant.scope_kind === "business_all");
 }
 
+/** The capabilities a VENUE context may advertise for this grant. */
 export function grantCapabilities(grant: AgentGrantRow): AgentCapability[] {
-  return AGENT_CAPABILITIES.filter((capability) => grant[capability]);
+  return AGENT_CAPABILITIES.filter((capability) => grant[capability] && !PERSONAL_ONLY_CAPABILITIES.includes(capability));
 }
 
 /**
@@ -107,7 +123,8 @@ export function deriveGrantRevision(covering: readonly AgentGrantRow[]): string 
       venue: grant.venue_id?.toLowerCase() ?? null,
       role: grant.role_label,
       granted: grant.granted_at,
-      capabilities: grantCapabilities(grant),
+      // Every flag, including personal-only ones, so any change is seen.
+      capabilities: AGENT_CAPABILITIES.filter((capability) => grant[capability]),
     }));
   return `grants-${hashCanonicalPayload({ version: 1, grants: rows })}`;
 }
