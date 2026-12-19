@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 139,
+    "extensionDiscoveredCount": 140,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -638,6 +638,12 @@
     },
     {
       "operationId": "api:POST:/api/pilot/agent/proposals/undo",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/agent/turn",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []
