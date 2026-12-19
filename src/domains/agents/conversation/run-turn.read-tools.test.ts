@@ -154,7 +154,7 @@ describe("runTurn over the real read tools", () => {
   it("receives six bottles: reads, proposes once, and a replay of the same turn returns the same proposal", async () => {
     const store = memoryProposals();
     const script = [
-      call("c1", "stock_on_hand", { packageId: WINE.packageId }),
+      call("c1", "catalog_search", { query: "synthetic reserve" }),
       { kind: "propose", intent: { kind: "receive.commit", approvalId: catalogEntry(1).approvalId, packageId: WINE.packageId, packageCount: "6", sourceRef: "DEL-6" } },
     ];
     const first = await run(script, context(), world, store).result;

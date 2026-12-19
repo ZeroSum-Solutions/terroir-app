@@ -27,6 +27,9 @@ const SCOPE_KEYS = ["businessId", "venueId"] as const;
 
 type Prepared = { ok: true; intent: ReceivingIntent } | { ok: false; result: TurnResult };
 
+/** An (approval, package) pair a read tool returned in this turn, canonical. Only these may be proposed. */
+export type OfferedPair = { approvalId: string; packageId: string };
+
 const refused = (reason: Extract<TurnResult, { kind: "refused" }>["reason"]): Prepared => ({ ok: false, result: { kind: "refused", reason } });
 
 /**
@@ -34,7 +37,7 @@ const refused = (reason: Extract<TurnResult, { kind: "refused" }>["reason"]): Pr
  * accepts, or refuses it. The model may not name the proposal, may not point it
  * at another place, and may not ask for anything but a receive.
  */
-async function prepareIntent(context: Readonly<TurnContext>, raw: unknown): Promise<Prepared> {
+async function prepareIntent(context: Readonly<TurnContext>, raw: unknown, offered: readonly OfferedPair[]): Promise<Prepared> {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return refused("intent_invalid");
   const fields: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
   if (IDENTITY_KEYS.some((key) => key in fields)) return refused("intent_identity_supplied");
@@ -51,6 +54,12 @@ async function prepareIntent(context: Readonly<TurnContext>, raw: unknown): Prom
   if (!parsed.success) return refused("intent_invalid");
   const held = new Set(context.actor.capabilities);
   if (!RECEIVE_CAPABILITIES[parsed.data.kind].every((capability) => held.has(capability))) return refused("capability_missing");
+  // The ids must be a pair a tool returned in this turn: a valid approved pair the model never read is still refused.
+  if (parsed.data.kind === "receive.commit") {
+    const approvalId = canonicalId(parsed.data.approvalId);
+    const packageId = canonicalId(parsed.data.packageId);
+    if (!offered.some((pair) => pair.approvalId === approvalId && pair.packageId === packageId)) return refused("intent_invalid");
+  }
   return { ok: true, intent: parsed.data };
 }
 
@@ -72,8 +81,10 @@ export function proposalText(view: ProposalView): string {
 }
 
 /** One proposal, then the turn ends. Scope comes only from the context. */
-export async function proposeFromTurn(context: Readonly<TurnContext>, raw: unknown, writer: ProposalWriter): Promise<TurnResult> {
-  const prepared = await prepareIntent(context, raw);
+export async function proposeFromTurn(
+  context: Readonly<TurnContext>, raw: unknown, writer: ProposalWriter, offered: readonly OfferedPair[] = [],
+): Promise<TurnResult> {
+  const prepared = await prepareIntent(context, raw, offered);
   if (!prepared.ok) return prepared.result;
   const scope: VenueScope = { businessId: canonicalId(context.place.businessId), venueId: canonicalId(context.place.venueId) };
   let view: ProposalView;

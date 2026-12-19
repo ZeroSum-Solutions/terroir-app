@@ -4,7 +4,8 @@ import { evidenceRefSchema, type ToolRefusalCode } from "../tools/contract";
 import { adapterCopy, snapshotTurnContext } from "./context";
 import { TOOL_EVIDENCE_CEILING, evidenceCollector } from "./evidence";
 import { jsonSnapshot } from "./json-value";
-import { proposeFromTurn } from "./propose-step";
+import { canonicalId } from "./ids";
+import { proposeFromTurn, type OfferedPair } from "./propose-step";
 import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
 import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
 
@@ -38,7 +39,8 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   (`evidenceRefSchema`, at most `TOOL_EVIDENCE_CEILING` per result), the same
  *   rule the registry enforces; a reference that breaks it is a tool fault.
  * - A `say` step is an answer, whatever its text says. Only a `propose` step can
- *   reach the writer, and it ends the turn.
+ *   reach the writer, and it ends the turn. A receive may name only an
+ *   (approvalId, packageId) pair a tool returned in this turn.
  * - Grounding: an answer is `grounded` only when at least one tool call in THIS
  *   turn returned evidence. Otherwise it carries `grounded: false`, whatever its
  *   text claims, so a caller can mark it as not checked against the records.
@@ -57,6 +59,20 @@ const modelStepSchema = z.discriminatedUnion("kind", [
 const toolSpecsSchema = z.array(z.object({ name: z.string().min(1).max(128), description: z.string().max(4000), inputJsonSchema: z.unknown() })).max(64);
 
 const toolOutputSchema = z.object({ data: z.unknown().refine((value) => value !== undefined), evidence: z.array(evidenceRefSchema).max(TOOL_EVIDENCE_CEILING), truncated: z.boolean() });
+
+/** Every (approvalId, packageId) pair held in one object of validated tool data. */
+function pairsIn(data: unknown, into: OfferedPair[]): void {
+  if (Array.isArray(data)) {
+    for (const item of data) pairsIn(item, into);
+    return;
+  }
+  if (typeof data !== "object" || data === null) return;
+  const record = data as Record<string, unknown>;
+  if (typeof record.approvalId === "string" && typeof record.packageId === "string") {
+    into.push({ approvalId: canonicalId(record.approvalId), packageId: canonicalId(record.packageId) });
+  }
+  for (const value of Object.values(record)) pairsIn(value, into);
+}
 
 function capOf(maxToolCalls: number): number {
   return Math.min(Math.max(0, Math.floor(maxToolCalls)), TOOL_CALL_CEILING);
@@ -106,6 +122,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const messages: ModelMessage[] = [...input.history.map(({ role, text }) => ({ role, text })), { role: "user", text: input.message }];
   const evidence = evidenceCollector();
   const refusals: ToolCallRefusal[] = [];
+  const offered: OfferedPair[] = [];
   let toolCalls = 0;
   let faults = 0;
 
@@ -140,7 +157,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }
     if (step.kind === "propose") {
       const intent = jsonSnapshot(step.intent);
-      return intent ? proposeFromTurn(context, intent.value, input.writer) : { kind: "refused", reason: "intent_invalid" };
+      return intent ? proposeFromTurn(context, intent.value, input.writer, offered) : { kind: "refused", reason: "intent_invalid" };
     }
 
     if (toolCalls >= cap) return { kind: "failed", reason: "tool_call_limit" };
@@ -171,7 +188,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     try {
       const raw = jsonSnapshot(returned);
       const output = raw ? toolOutputSchema.parse(raw.value) : null;
-      if (output) result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence };
+      if (output) {
+        result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence };
+        pairsIn(output.data, offered);
+      }
     } catch {
       result = null;
     }
