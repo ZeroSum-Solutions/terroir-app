@@ -4,11 +4,11 @@
 // reads the four tools make, over an ordinary signed-in client, against the
 // real views and their row-level security.
 //
-// ENVIRONMENT: runs only with RUN_PILOT_FRESH_LIVE_TESTS=1 AND the verified
-// local fixture environment (FRESH_CANDIDATE_*, see
-// src/adapters/agents/context/live.test-helper.ts). scripts/local/candidate-env.sh
-// strips those variables, so pass them explicitly. Without them the suite skips,
-// and a skip is not a pass.
+// ENVIRONMENT: runs only through `pnpm verify:phase <this file>`, which holds the
+// stack lock, verifies the local stack and hands over RUN_PILOT_FRESH_LIVE_TESTS=1,
+// FRESH_CANDIDATE_* and its verification marker (see src/adapters/agents/context/live.test-helper.ts). Live
+// variables handed over any other way fail the file at load; with none the suite
+// is skipped, and a skip is not a pass.
 //
 // ADMINISTRATIVE ACCESS: the fixture's administrative client only provisions and
 // cleans up the synthetic Auth users. Owner SQL only arranges synthetic rows
@@ -24,7 +24,7 @@ import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
-import { actorIdOf, ownerQuery, ownerSql, runLive, signIn, venueGrantIdOf, withLedgerFixture } from "../context/live.test-helper";
+import { actorIdOf, ownerQuery, ownerSql, raiseGrantFlags, runLive, signIn, withLedgerFixture } from "../context/live.test-helper";
 import { createAgentToolPorts } from "./index";
 
 /** 2^53 + 1: a JavaScript number would round it, so only a text cast keeps it exact. */
@@ -77,7 +77,7 @@ describe.skipIf(!runLive).sequential("agent read-tool ports (live)", () => {
       expect((await ports().catalog.readWine(costScope, randomUUID(), 5)).rows).toEqual([]);
 
       // Stock: materialize one bottle (needs can_service), then read the venue as the tools do.
-      ownerSql(`update public.scope_grants set can_service = true where id = ${sqlLiteral(venueGrantIdOf(seeded, "a1Cost", a1))};`);
+      raiseGrantFlags(seeded, "a1Cost", a1, ["can_service"]);
       const [lotId] = ownerQuery(`select l.id from public.stock_lots l
         join public.receipt_line_dispositions d on d.id = l.origin_disposition_id
         join public.receipt_lines rl on rl.id = d.receipt_line_id
