@@ -92,7 +92,7 @@ describe("item 3: serialization and tool-list faults are typed", () => {
 
   it("feeds a circular tool result back once and keeps none of its evidence", async () => {
     const result = await go(turnContext(), [LOOKUP, { kind: "say", text: "I could not read that." }], memoryProposals(), circular);
-    expect(result).toEqual({ kind: "answer", text: "I could not read that.", evidence: [], evidenceTrimmed: false });
+    expect(result).toEqual({ kind: "answer", text: "I could not read that.", grounded: false, evidence: [], evidenceTrimmed: false, refusals: [] });
   });
 
   it("treats an unserializable tool input from the model as an invalid step", async () => {

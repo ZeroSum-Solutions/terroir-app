@@ -3,6 +3,7 @@ import type { ModelMessage, ModelPort, ModelStep, ModelToolSpec } from "../model
 import type { ProposalErrorCode, ProposalView } from "../proposal";
 import type { ProposalWriter } from "../ports";
 import type { EvidenceRef, ToolRegistry } from "../tools/contract";
+import type { ToolCallRefusal } from "./tool-outcome";
 
 /**
  * The turn is written against the canonical agent contracts: slice 1's
@@ -55,7 +56,16 @@ export type TurnFailure =
   | "tools_unavailable";
 
 export type TurnResult =
-  | { kind: "answer"; text: string; evidence: EvidenceGroup[]; evidenceTrimmed: boolean }
+  | {
+    kind: "answer";
+    text: string;
+    /** False when no tool call in this turn returned evidence: the text was not checked against any record. */
+    grounded: boolean;
+    evidence: EvidenceGroup[];
+    evidenceTrimmed: boolean;
+    /** Tool calls refused for access in this turn, by code. Never an empty read. */
+    refusals: ToolCallRefusal[];
+  }
   | { kind: "proposal"; proposal: ProposalView; text: string }
   | { kind: "refused"; reason: TurnRefusal }
   | { kind: "failed"; reason: TurnFailure };
