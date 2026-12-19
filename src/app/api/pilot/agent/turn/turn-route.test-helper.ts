@@ -15,7 +15,7 @@ export const START_KEY = "5a000000-0000-4000-8000-000000000001";
 export const ISSUED = await deriveConversationId(OWNER, START_KEY);
 
 /** A first turn. */
-export const FIRST_TURN = { startKey: START_KEY, turn: 1, message: "Receive six bottles of Sample Reserve.", history: [], screen: { route: "/pilot/today" } };
+export const FIRST_TURN = { startKey: START_KEY, turn: 1, message: "Receive six bottles of Sample Reserve.", screen: { route: "/pilot/today" } };
 
 /** A context the real builder would produce for OWNER in the derived conversation. */
 export function placedContext(turn = 1): TurnContext {

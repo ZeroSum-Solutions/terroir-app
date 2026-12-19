@@ -18,10 +18,13 @@
 // list. --dry-run prints the commands. Flags must be written --name=value so
 // they cannot be read as paths; --event, --base and --dry-run are consumed here.
 // An unreadable base, diff or deleted-file list selects every full list.
+// Scope paths are walked as tracked files only (git ls-files): CI tests the
+// committed tree, so untracked files never enter a selection, and a scope git
+// cannot list selects the full vitest list.
 // The script writes nothing into the tree: the committed-source preflight
 // needs a clean status.
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -192,14 +195,16 @@ export function readDiff(cwd, event, git = { lines: gitLines, paths: gitPaths },
   return { event, base, changed, deleted };
 }
 
-/** @param {string} root @param {string} path test files under a scope path (a file counts itself) */
+/**
+ * Tracked test files under a scope path (a file counts itself) that exist in the worktree, or null when git
+ * cannot list them. CI tests committed files only, so an untracked file (another test's scratch file) is never
+ * selected, and a file listed by git but gone from the worktree is never read.
+ * @param {string} root @param {string} path
+ */
 function testFilesUnder(root, path) {
-  const absolute = join(root, path);
-  if (!existsSync(absolute)) return [];
-  if (!statSync(absolute).isDirectory()) return TEST_PATTERN.test(path) ? [path] : [];
-  return readdirSync(absolute, { recursive: true, encoding: "utf8" })
-    .map(entry => `${path.replace(/\/+$/u, "")}/${entry}`)
-    .filter(file => TEST_PATTERN.test(file) && !file.includes("node_modules/"));
+  const tracked = gitPaths(["--literal-pathspecs", "ls-files", "-z", "--", path], root);
+  if (tracked === null) return null;
+  return tracked.filter(file => TEST_PATTERN.test(file) && !file.includes("node_modules/") && existsSync(join(root, file)));
 }
 
 /** Repository-relative list of the mandatory live-database suites that CI excludes. */
@@ -213,8 +218,11 @@ export function liveDbSuites(root = ".") {
 }
 
 /** Test files in the scope that read files with fs, so --changed cannot see what they depend on. */
+/** @returns {string[] | null} null when git cannot list a scope path */
 export function fsReadingTests(root = ".", /** @type {readonly string[]} */ scopePaths = []) {
-  return [...new Set(scopePaths.flatMap(path => testFilesUnder(root, path)))].sort()
+  const listed = scopePaths.map(path => testFilesUnder(root, path));
+  if (listed.some(files => files === null)) return null;
+  return [...new Set(listed.flat())].sort()
     .filter(file => {
       const text = readFileSync(join(root, file), "utf8");
       return FS_READ_PATTERN.test(text) || importsPilotFixture(file, text);
@@ -246,7 +254,10 @@ export function commandsFor(gate, plan, args, root = ".") {
   const commands = [[...COMMANDS.vitest, `--changed=${plan.base}`, "--passWithNoTests", ...withLive]];
   // Tests that read source files with fs always run: the graph cannot see them.
   const liveFiles = new Set(liveDbSuites(root));
-  const fsTests = fsReadingTests(root, scope).filter(file => !liveFiles.has(file));
+  const fsListed = fsReadingTests(root, scope);
+  // An unlistable scope fails closed, as an unusable diff does: the full list.
+  if (fsListed === null) return [[...COMMANDS.vitest, ...withLive]];
+  const fsTests = fsListed.filter(file => !liveFiles.has(file));
   if (fsTests.length) commands.push([...COMMANDS.vitest, ...fsTests, ...flags]);
   return commands;
 }

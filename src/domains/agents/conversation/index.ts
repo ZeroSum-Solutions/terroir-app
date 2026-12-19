@@ -2,6 +2,13 @@ export { snapshotTurnContext } from "./context";
 export {
   deriveConversationId, resolveConversationClaim, verifyConversationId, type ConversationClaim, type ConversationOwner,
 } from "./conversation-id";
+export {
+  ADMISSION_REFUSALS, ConversationRefusal, FAILED_TURN, HISTORY_TEXT_LIMIT, HISTORY_TURN_LIMIT, RELOAD_TURN_LIMIT, REPLY_TEXT_LIMIT,
+  STALE_PENDING_MS, decideAdmission, historyFromTurns, requestHash, turnCompletion,
+  type Admission, type AdmissionInput, type AdmissionOutcome, type BeginResult, type BeginTurn, type CompleteTurn,
+  type ConversationRefusalCode, type ConversationScope, type ConversationStore, type StoredConversation, type StoredResultKind,
+  type StoredTurn, type StoredTurnState, type StoredTurnStatus, type TurnRequestShape,
+} from "./conversation-state";
 export { TOOL_EVIDENCE_CEILING, TURN_EVIDENCE_LIMIT } from "./evidence";
 export { canonicalId, deriveTurnIdentity, type TurnIdentity } from "./ids";
 export { turnResultMessage } from "./messages";
