@@ -47,10 +47,9 @@ function commandErrorDetail(error: unknown, dbUrl: string): string {
  */
 export function psqlConnectionEnv(dbUrl: string): NodeJS.ProcessEnv {
   const url = new URL(dbUrl);
-  const env: Record<string, string | undefined> = {};
-  for (const key of ["PATH", "HOME", "TMPDIR", "LANG"] as const) {
-    if (process.env[key] !== undefined) env[key] = process.env[key];
-  }
+  // Each variable by name: live-suite admission accepts only named environment reads.
+  const inherited = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG };
+  const env: Record<string, string | undefined> = Object.fromEntries(Object.entries(inherited).filter(([, value]) => value !== undefined));
   if (url.hostname) env.PGHOST = url.hostname.replace(/^\[(.*)\]$/, "$1");
   if (url.port) env.PGPORT = url.port;
   const dbName = url.pathname.replace(/^\//, "");
