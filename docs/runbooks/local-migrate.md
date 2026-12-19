@@ -86,14 +86,17 @@ small lexer that follows psql's token rules skips `--` and nested `/* */` commen
 - a backslash anywhere outside those spans, which psql reads as a meta-command
   (`\q`, `\i other.sql`, `\! cmd`);
 - a quote that follows an odd run of backslashes inside a plain `''` or `N''`
-  string, such as `'a\'`.
+  string, such as `'a\'`;
+- a NUL character: psql reads a line as a C string and drops the rest of it.
 
 The token rules are psql's. Every character outside ASCII is an identifier
 character, so `×$$`, a word that ends in a combining accent before `$$`, and a word
 followed by a no-break space and `$$` are identifiers, not dollar quotes. Only space, tab, line
 feed, carriage return, form feed and vertical tab are blanks. A digit does not start
-an identifier, so in `1$$` the `$$` opens a dollar quote. `E''` strings always take
-backslash escapes; `B''`, `X''` and `U&''` strings never do.
+an identifier, so in `1$$` the `$$` opens a dollar quote, and a word right after a
+digit is number junk, not a string prefix (`1e'x'` holds a plain string). `E''`
+strings always take backslash escapes; `B''`, `X''` and `U&''` strings never do. A
+UTF-8 byte order mark at the start of a file is skipped, as psql skips it.
 
 A plain `''` string takes backslash escapes only while `standard_conforming_strings`
 is off. That setting can be changed by the file itself, a role or a database, so the

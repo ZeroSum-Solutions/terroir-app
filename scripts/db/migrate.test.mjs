@@ -310,6 +310,11 @@ const REPORTED = {
     ["line 2: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)", "line 3: commit"],
   ],
   "a commit after a string ending in a backslash (setting on)": ["select 'a\\';\ncommit;\n--'\n", ["line 1: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)", "line 2: commit"]],
+  "a commit after a leading byte order mark, which psql drops": ["\ufeffcommit;\n", ["line 1: commit"]],
+  "a NUL character, after which psql drops the rest of the line": ["select 1; \u0000/*\ncommit;\n*/\n", ["line 1: a NUL character (psql drops the rest of its line)"]],
+  "a NUL character in a file that does not scan": ["select '\u0000;\n", ["line 1: a NUL character (psql drops the rest of its line)"]],
+  // After a digit, e is number junk (psql 15+), so the string after it is plain.
+  "a commit after a number-junk e before a string ending in a backslash": ["select 1e'a\\';\ncommit;\n--'\n", ["line 1: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)", "line 2: commit"]],
   "an N string ending in a backslash": ["select n'a\\';\ncommit;\n--'\n", ["line 1: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)", "line 2: commit"]],
 };
 
@@ -366,6 +371,8 @@ const BAD_DOWNS = {
   "a psql shell line": "\\! cmd\ndrop table if exists public.t_echo;\n",
   "a commit between non-ASCII identifiers ending in $$": "select 1 as \u00d7$$;\ncommit;\nselect 1 as \u00d7$$;\ndrop table if exists public.t_echo;\n",
   "a commit after a string ending in a backslash": "select 'a\\';\ncommit;\n--'\ndrop table if exists public.t_echo;\n",
+  "a commit after a leading byte order mark": "\ufeffcommit;\ndrop table if exists public.t_echo;\n",
+  "a NUL character before a comment opener": "drop table if exists public.t_echo; \u0000/*\ncommit;\n*/\n",
 };
 
 for (const [name, sql] of Object.entries(BAD_DOWNS)) {
@@ -393,6 +400,8 @@ const BAD_FORWARDS = {
   "a commit between decomposed accent identifiers ending in $$": "select 1 as cafe\u0301$$;\ncommit;\nselect 1 as cafe\u0301$$;\n",
   "a commit between no-break space identifiers ending in $$": "select 1 as x\u00a0$$;\ncommit;\nselect 1 as x\u00a0$$;\n",
   "a commit after standard_conforming_strings is turned off": "set standard_conforming_strings = off;\nselect '\\'';\ncommit;\n-- '\n",
+  "a commit after a leading byte order mark": "\ufeffcommit;\ncreate table public.t_foxtrot (id int);\n",
+  "a NUL character before a comment opener": "create table public.t_foxtrot (id int); \u0000/*\ncommit;\n*/\n",
 };
 
 for (const [name, sql] of Object.entries(BAD_FORWARDS)) {

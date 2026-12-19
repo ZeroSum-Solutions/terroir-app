@@ -85,7 +85,8 @@ function scan(sql, plainEscapes, diverge) {
     const escapes = prefix === "e" || (plainEscapes && plain);
     return quotedEnd(sql, at, "'", escapes, plain && diverge ? (j) => diverge(lineAt(j)) : undefined);
   };
-  for (let i = 0; i < sql.length;) {
+  // psql drops a UTF-8 byte order mark at the start of the input.
+  for (let i = sql[0] === "\ufeff" ? 1 : 0; i < sql.length;) {
     const ch = sql[i];
     // A line comment ends at LF or CR, as in the PostgreSQL and psql lexers.
     if (ch === "-" && sql[i + 1] === "-") { while (i < sql.length && sql[i] !== "\n" && sql[i] !== "\r") i += 1; continue; }
@@ -103,8 +104,10 @@ function scan(sql, plainEscapes, diverge) {
       while (j < sql.length && IDENT_PART.test(sql[j])) j += 1;
       const word = sql.slice(i, j).toLowerCase();
       if (headAt === i) head = word;
-      if (sql[j] === "'") i = string(j, ["e", "n", "b", "x"].includes(word) ? word : "");
-      else if (word === "u" && sql[j] === "&" && sql[j + 1] === "'") i = string(j + 1, "u&");
+      // After a digit the word is number junk (1e'x' is 1e, then a plain string), not a prefix.
+      const prefix = /[0-9]/.test(sql[i - 1] ?? "") ? "" : word;
+      if (sql[j] === "'") i = string(j, ["e", "n", "b", "x"].includes(prefix) ? prefix : "");
+      else if (prefix === "u" && sql[j] === "&" && sql[j + 1] === "'") i = string(j + 1, "u&");
       else i = j;
       continue;
     }
@@ -136,20 +139,28 @@ const lineNumber = (entry) => Number(/^line (\d+)/.exec(entry)[1]);
  * (backslash escapes, as in E''). The verdict must not depend on that setting, which
  * a file, a role or a database can change: (c) a quote after an odd run of
  * backslashes in a plain string, the only place the two readings part, is reported,
- * with what the escape reading finds. Throws on an unterminated span.
+ * with what the escape reading finds. (d) A NUL character is reported: psql reads a
+ * line as a C string and drops the rest of it, which the lexer would read on. Throws
+ * on an unterminated span (unless a NUL already refuses the file).
  * @param {string} sql
  * @returns {string[]}
  */
 export function transactionControlIn(sql) {
+  const nuls = [...sql.matchAll(/\0/g)].map((match) => `line ${sql.slice(0, match.index).split("\n").length}: a NUL character (psql drops the rest of its line)`);
   const diverging = [];
-  const found = scan(sql, false, (line) => diverging.push(`line ${line}: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)`));
+  let found = [];
+  try {
+    found = scan(sql, false, (line) => diverging.push(`line ${line}: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)`));
+  } catch (error) {
+    if (!nuls.length) throw error;
+  }
   // With no such quote the two readings are the same. With one, the file is refused
   // already; the escape reading adds what it would run (and may not end at all).
   let offReading = [];
   if (diverging.length) {
     try { offReading = scan(sql, true); } catch { /* refused by the diverging entry */ }
   }
-  const all = [...new Set([...found, ...diverging, ...offReading])];
+  const all = [...new Set([...nuls, ...found, ...diverging, ...offReading])];
   return all.sort((left, right) => lineNumber(left) - lineNumber(right));
 }
 
