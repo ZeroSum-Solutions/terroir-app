@@ -296,7 +296,9 @@ export function main(argv = process.argv.slice(2)) {
       console.log(`verify:phase stack: candidate status ${status.API_URL} and database port ${new URL(status.DB_URL).port}`);
       assertOwnedStack(requireNetworkId());
       console.log(`verify:phase stack: ${CANDIDATE.project} containers own loopback ports 58321 and 58322`);
-      assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
+      const migrations = forwardMigrations(resolve(REPO_ROOT, "supabase/migrations"));
+      assertHistoryMatches(migrations);
+      console.log(`verify:phase stack: schema_migrations checked against the ${migrations.length} migration files of this checkout`);
       const marker = needsLive ? verifyLiveTarget(status) : undefined;
       if (groups.sql.length) results.push({ runner: "sql", ...runSql(groups.sql) });
       if (groups.live.length) results.push({ runner: "vitest-live", ...runLiveVitest(groups.live, status, marker, out) });
