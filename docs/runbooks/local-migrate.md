@@ -15,7 +15,9 @@ is fixed:
 - db:migrate pins its psql session's client encoding to UTF8.
 - A file that is not valid UTF-8 is refused.
 - A file that names the client encoding outside a comment is refused.
-- A file whose meaning would change under a two-byte client encoding is refused.
+- A file is refused when a non-ASCII character comes directly before a backslash, or
+  before one of the brackets and symbols listed below in code. These are the
+  characters a two-byte client encoding could hide that change what the lexer reads.
 
 The section [The client encoding](#the-client-encoding) gives the details, and
 [Limits](#limits) lists what the checks do not try to catch.
@@ -117,9 +119,9 @@ small lexer that follows psql's token rules skips `--` and nested `/* */` commen
 - a NUL character: psql reads a line as a C string and drops the rest of it.
 
 The token rules are psql's, for a file read as UTF-8 with the client encoding UTF8.
-Every character outside ASCII is then an identifier character, so `×$$`, a word that ends in a combining accent before `$$`, and a word
-followed by a no-break space and `$$` are identifiers, not dollar quotes. Only space, tab, line
-feed, carriage return, form feed and vertical tab are blanks. A digit does not start
+Every character outside ASCII is then an identifier character, so `×$$`, a word
+that ends in a combining accent before `$$`, and a word followed by a no-break space
+and `$$` are identifiers, not dollar quotes. Only space, tab, line feed, carriage return, form feed and vertical tab are blanks. A digit does not start
 an identifier, so in `1$$` the `$$` opens a dollar quote, and a word right after a
 digit is number junk, not a string prefix (`1e'x'` holds a plain string). In UTF-8,
 `E''` strings always take backslash escapes, and `B''`, `X''` and `U&''` strings never
@@ -170,9 +172,11 @@ db:migrate fixes the encoding instead of reading every encoding:
   followed by a backslash in code or in a `''` string of any kind. It is also refused
   when a non-ASCII character is directly followed by one of `@`, `[`, `]`, `^`,
   `` ` `` (backtick), `{`, `|`, `}` or `~` in code. These are the characters a
-  two-byte encoding can hide and that change what the lexer reads. Letters, digits and `_` read the same either way. Inside a comment,
-  a dollar-quoted body or a quoted identifier, these characters do not change the
-  reading, so they are accepted there.
+  two-byte encoding can hide and that change what the lexer reads. Letters, digits
+  and `_` read the same either way. The brackets and symbols are accepted inside a
+  string, where they neither end nor escape anything. A backslash and all of these
+  characters are accepted inside a comment, a dollar-quoted body or a quoted
+  identifier, where they do not change the reading either.
 
 No committed forward or down file is refused by these encoding checks. Forward files
 are checked by `forwardMigrations`, so `pnpm db:bootstrap` and `pnpm verify:phase`
@@ -188,8 +192,8 @@ The checks do not try to catch these:
 - **An encoding change the name check cannot see.** Examples are a function created
   by an earlier migration that calls `set_config` when a later file runs it, and a
   name built at run time (`'client_' || 'encoding'`, `chr()`, `U&` or `E''`
-  escapes). The two-byte rule above still refuses the byte patterns that SJIS, BIG5 or
-  GBK could hide.
+  escapes). The two-byte rule above still refuses the characters that SJIS, BIG5 or
+  GBK could hide where hiding them would change what the lexer reads.
 - **Anything that needs a non-UTF-8 file.** Such a file is refused, not read.
 - **`1.e'...'`.** The lexer reads it as an `E''` string, but psql reads number junk
   and then a plain string. The server rejects the junk, and `ON_ERROR_STOP` stops the
