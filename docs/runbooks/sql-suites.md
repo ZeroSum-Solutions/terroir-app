@@ -122,7 +122,8 @@ The preflight does not catch:
   boundary or a meta-command that the check does not. The rules above close the corners the
   reviews found (a carriage return, a string continuation, a control byte, a number next to
   a dollar quote or a `--`). They are not a proof that no other corner exists. A hidden
-  `COMMIT` meets the marker check; a hidden meta-command runs in psql, and what it starts
+  `COMMIT` meets the marker check, unless the suite copied the marker to session level
+  first (see [Scope](#scope)); a hidden meta-command runs in psql, and what it starts
   outside the runner's session is outside the marker check and the `ROLLBACK`.
 
 ### The probe in each suite
