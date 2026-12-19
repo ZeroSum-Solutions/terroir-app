@@ -8,11 +8,11 @@ import { CANDIDATE, REPO_ROOT, assertCandidateApiUrl, assertCandidateDbUrl, asse
 
 test("candidate config matches the reserved project and every port", () => assertCandidateConfig());
 test("accepts candidate API and SQL destinations", () => {
-  for (const url of [CANDIDATE.api, "http://localhost:58321"]) assertCandidateApiUrl(url);
-  for (const url of [CANDIDATE.db, "postgres://postgres:postgres@localhost:58322/postgres"]) assertCandidateDbUrl(url);
+  assertCandidateApiUrl(CANDIDATE.api);
+  for (const url of [CANDIDATE.db, "postgres://postgres:postgres@127.0.0.1:58322/postgres"]) assertCandidateDbUrl(url);
 });
 test("rejects wrong local, hosted and disguised API targets without echoing input", () => {
-  for (const url of ["", "http://127.0.0.1:57321", "http://localhost:54321", "http://[::1]:58321", "https://127.0.0.1:58321", `${CANDIDATE.api}/rest/v1`, `${CANDIDATE.api}?token=secret`, "http://user:secret@127.0.0.1:58321", "https://new.supabase.co"]) {
+  for (const url of ["", "http://127.0.0.1:57321", "http://localhost:54321", "http://localhost:58321", "http://[::1]:58321", "https://127.0.0.1:58321", `${CANDIDATE.api}/rest/v1`, `${CANDIDATE.api}?token=secret`, "http://user:secret@127.0.0.1:58321", "https://new.supabase.co"]) {
     assert.throws(() => assertCandidateApiUrl(url), /REFUSING/);
   }
   try { assertCandidateApiUrl("https://user:sentinel-secret@remote.invalid"); }
@@ -20,7 +20,7 @@ test("rejects wrong local, hosted and disguised API targets without echoing inpu
 });
 test("candidate API cannot bless SQL to the old database or a libpq override", () => {
   assertCandidateApiUrl(CANDIDATE.api);
-  for (const url of [CANDIDATE.db.replace("58322", "57322"), `${CANDIDATE.db}?host=remote.invalid`, `${CANDIDATE.db}?hostaddr=10.0.0.1`, `${CANDIDATE.db}#fragment`, "host=127.0.0.1 port=58322", CANDIDATE.db.replace("/postgres", "/foreign")]) {
+  for (const url of [CANDIDATE.db.replace("58322", "57322"), `${CANDIDATE.db}?host=remote.invalid`, `${CANDIDATE.db}?hostaddr=10.0.0.1`, `${CANDIDATE.db}#fragment`, "host=127.0.0.1 port=58322", CANDIDATE.db.replace("/postgres", "/foreign"), CANDIDATE.db.replace("127.0.0.1", "localhost"), CANDIDATE.db.replace("127.0.0.1", "[::1]")]) {
     assert.throws(() => assertCandidateDbUrl(url), /REFUSING/);
   }
   const probe = spawnSync(process.execPath, ["scripts/local/candidate-target.mjs", "db", CANDIDATE.db], { cwd: REPO_ROOT, env: { ...process.env, PGHOSTADDR: "10.0.0.1" }, encoding: "utf8" });
@@ -124,4 +124,38 @@ test("assertCleanProcessEnvironment accepts CI only as presence value 1", () => 
   assert.equal(run(undefined), 0);
   assert.equal(run("1"), 0);
   assert.equal(run("true"), 1);
+});
+
+// A mise shim node must lose to the real node, but an earlier PATH entry (a test's
+// stand-in pnpm) must keep its place, and a pnpm installed apart from node must
+// still be found. In the first case the real node directory also holds a pnpm, so
+// putting that directory first (the old behaviour) runs the wrong pnpm.
+test("candidate-env puts the real node just before the shim and keeps earlier entries first", () => {
+  const root = mkdtempSync(join(tmpdir(), "candidate-env-path-"));
+  try {
+    const dir = (name) => { const path = join(root, name); mkdirSync(path); return path; };
+    const script = (path, body) => writeFileSync(path, `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    const [stand, shim, withPnpm, nodeOnly, pnpmHome] = ["stand", "shim", "with-pnpm", "node-only", "pnpm-home"].map(dir);
+    for (const real of [withPnpm, nodeOnly]) symlinkSync(process.execPath, join(real, "node"));
+    script(join(withPnpm, "pnpm"), "echo real-node-dir-pnpm");
+    script(join(shim, "node"), "echo shim-node-ran >&2; exit 97");
+    script(join(shim, "mise"), '[ "$1 $2" = "which node" ] && echo "$STUB_REAL_NODE"');
+    const report = 'echo "$0 node=$(command -v node)"';
+    script(join(stand, "pnpm"), report);
+    script(join(pnpmHome, "pnpm"), report);
+    const run = (real, path) => spawnSync("bash", ["scripts/local/candidate-env.sh", "pnpm"], {
+      cwd: REPO_ROOT, encoding: "utf8", timeout: 10_000,
+      env: { HOME: process.env.HOME, PATH: path.join(":"), STUB_REAL_NODE: join(real, "node") },
+    });
+
+    const withStandIn = run(withPnpm, [stand, shim, pnpmHome, "/usr/bin", "/bin"]);
+    assert.equal(withStandIn.status, 0, withStandIn.stderr);
+    assert.equal(withStandIn.stdout.trim(), `${join(stand, "pnpm")} node=${join(withPnpm, "node")}`);
+
+    const separate = run(nodeOnly, [shim, pnpmHome, "/usr/bin", "/bin"]);
+    assert.equal(separate.status, 0, separate.stderr);
+    assert.equal(separate.stdout.trim(), `${join(pnpmHome, "pnpm")} node=${join(nodeOnly, "node")}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

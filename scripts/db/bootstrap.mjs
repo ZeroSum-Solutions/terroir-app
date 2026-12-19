@@ -23,7 +23,7 @@ import {
 import {
   DB_CONTAINER, EXCLUDED_SERVICES, NETWORK, assertHistoryMatches, assertOwnedStack, candidateStatus, databaseState,
   ensureNetwork, formatState, inspectContainer, inspectNetwork, isEmptyState, materializeWorkdir, projectVolumes,
-  psql, redact, sqlValue,
+  pinnedQuery, psql, redact, sqlValue,
 } from "./stack.mjs";
 
 // The CLI can pull images on a cold cache; a stuck call must not hold the lock forever.
@@ -126,7 +126,7 @@ export function main(argv = process.argv.slice(2)) {
     console.log(`start: supabase start (staged workdir, empty migrations folder, network ${NETWORK})`);
     supabase(["start", "--workdir", workdir, "--network-id", NETWORK, "--exclude", EXCLUDED_SERVICES.join(",")], "supabase start", START_TIMEOUT_MS);
     candidateStatus(workdir);
-    assertOwnedStack(networkId);
+    const containers = assertOwnedStack(networkId);
     console.log(`owned: ${CANDIDATE.project} API ${CANDIDATE.api}, database 127.0.0.1:58322, network ${NETWORK}`);
 
     const fresh = databaseState();
@@ -145,7 +145,7 @@ export function main(argv = process.argv.slice(2)) {
 
     const post = databaseState();
     console.log(formatState("post-state", post));
-    assertHistoryMatches(migrations);
+    assertHistoryMatches(migrations, pinnedQuery({ containers }));
     console.log(`db:bootstrap ok: ${post.historyRows} migrations recorded in ${Math.round((Date.now() - started) / 1000)}s`);
   } finally {
     release();
