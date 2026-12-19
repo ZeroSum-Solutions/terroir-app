@@ -109,7 +109,7 @@ import {
   FRESH_CANDIDATE,
   FRESH_ID_PREFIX,
   RESERVED_ID_PREFIXES,
-  assertAdminStillVerified,
+  assertHttpStillVerified,
   freshId,
   isDisjointFromReserved,
   loadFreshRuntimeEnv,
@@ -233,7 +233,7 @@ function guardedOps(deps: PilotFreshDeps) {
     runtime,
     owner: (sql: string) => runSql(ownerTargetFor(runtime, deps.guard), sql),
     /** The admin client, handed out only after the check; call it right away. */
-    admin: (): AdminAuth => { assertAdminStillVerified(runtime, deps.guard); return admin; },
+    admin: (): AdminAuth => { assertHttpStillVerified(runtime, deps.guard); return admin; },
   };
 }
 

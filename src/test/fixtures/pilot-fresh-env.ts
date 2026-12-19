@@ -58,8 +58,15 @@ export type FreshRuntime = {
   serviceRoleKey: string;
 };
 
-/** The runner's record as this suite first read it: later checks compare against it. */
-export type Verification = { nonce: string; systemIdentifier: string };
+/**
+ * The runner's whole record as this suite first read it: every later check compares
+ * the complete issued identity (marker, runner pid and start time, URLs, cluster,
+ * network, containers, issue time) against it.
+ */
+export type Verification = {
+  nonce: string; systemIdentifier: string; pid: number; pidStartedAt: string; apiUrl: string; dbUrl: string;
+  networkId: string; containers: Record<string, { id: string; startedAt: string }>; issuedAt: string;
+};
 export type VerifiedRuntime = FreshRuntime & { verification: Verification };
 /** Where an owner statement may run: the verified URL, owner role and cluster. */
 export type OwnerTarget = { dbUrl: string; ownerRole: string; systemIdentifier: string };
@@ -67,8 +74,14 @@ export type OwnerTarget = { dbUrl: string; ownerRole: string; systemIdentifier: 
 export type GuardOptions = {
   env?: Record<string, string | undefined>;
   alive?: (pid: number) => boolean;
+  started?: (pid: number) => string | null;
   inspect?: (name: string) => unknown;
 };
+
+/** The runner-process checks of `options`, for the guard module. */
+function processChecks(options: GuardOptions) {
+  return { ...(options.alive ? { alive: options.alive } : {}), ...(options.started ? { started: options.started } : {}) };
+}
 
 export type PilotFreshActorName =
   | "a1" | "a1Cost" | "a2" | "b1" | "revoked" | "noGrant" | "agent";
@@ -151,9 +164,9 @@ export function parseFreshRuntimeEnv(
  */
 export function liveRunRequested(
   env: Record<string, string | undefined> = process.env,
-  options?: { alive?: (pid: number) => boolean },
+  options: GuardOptions = {},
 ): boolean {
-  return Boolean(assertVerifiedLiveEnvironment(env, options)) && env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
+  return Boolean(assertVerifiedLiveEnvironment(env, processChecks(options))) && env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
 }
 
 /**
@@ -163,7 +176,7 @@ export function liveRunRequested(
  */
 export function loadFreshRuntimeEnv(options: GuardOptions = {}): VerifiedRuntime {
   const env = options.env ?? process.env;
-  const record = assertVerifiedLiveEnvironment(env, options.alive ? { alive: options.alive } : undefined);
+  const record = assertVerifiedLiveEnvironment(env, processChecks(options)) as Verification | false;
   if (!record) {
     throw new Error("REFUSING: the fresh pilot fixture needs the live environment from pnpm verify:phase.");
   }
@@ -175,7 +188,7 @@ export function loadFreshRuntimeEnv(options: GuardOptions = {}): VerifiedRuntime
     FRESH_CANDIDATE_PUBLISHABLE_KEY: env.FRESH_CANDIDATE_PUBLISHABLE_KEY,
     FRESH_CANDIDATE_SERVICE_ROLE_KEY: env.FRESH_CANDIDATE_SERVICE_ROLE_KEY,
   });
-  return { ...runtime, verification: { nonce: record.nonce, systemIdentifier: record.systemIdentifier } };
+  return { ...runtime, verification: record };
 }
 
 /**
@@ -184,19 +197,19 @@ export function loadFreshRuntimeEnv(options: GuardOptions = {}): VerifiedRuntime
  * before each statement; the statement itself checks the cluster again.
  */
 export function ownerTargetFor(runtime: VerifiedRuntime, options: GuardOptions = {}): OwnerTarget {
-  assertStillVerified(options.env ?? process.env, runtime.verification, { ...(options.alive ? { alive: options.alive } : {}) });
+  assertStillVerified(options.env ?? process.env, runtime.verification, processChecks(options));
   return { dbUrl: runtime.dbUrl, ownerRole: runtime.dbOwnerRole, systemIdentifier: runtime.verification.systemIdentifier };
 }
 
 /**
- * Before each Auth administrative batch: the same record checks, plus both
- * containers must still be the ones the runner inspected. This is a check made
- * just before the HTTP calls, not a transaction around them.
+ * Before each mutating HTTP request: the same record checks, plus both containers
+ * must still be the ones the runner inspected. This is a check made just before the
+ * request, not a transaction around it.
  */
-export function assertAdminStillVerified(runtime: VerifiedRuntime, options: GuardOptions = {}): void {
+export function assertHttpStillVerified(runtime: VerifiedRuntime, options: GuardOptions = {}): void {
   assertStillVerified(options.env ?? process.env, runtime.verification, {
     containers: true,
-    ...(options.alive ? { alive: options.alive } : {}),
+    ...processChecks(options),
     ...(options.inspect ? { inspect: options.inspect } : {}),
   });
 }

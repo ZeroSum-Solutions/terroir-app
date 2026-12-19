@@ -20,6 +20,7 @@ const DB = "postgresql://postgres:postgres@127.0.0.1:58322/postgres";
 const RUNNER = 424243;
 const CLUSTER = "7400000000000000001";
 const alive = (pid: number) => pid === RUNNER;
+const started = (pid: number) => (pid === RUNNER ? "Sat Dec 19 07:00:00 2026" : null);
 const CONTAINERS = Object.fromEntries(OWNED_ENDPOINTS.map(({ name }) => [name, { id: `id-${name}`, startedAt: "t0" }]));
 
 let home: string;
@@ -42,7 +43,7 @@ function inspectAs(ids: Record<string, string> = {}) {
 }
 
 function issue(systemIdentifier = CLUSTER) {
-  return issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier, networkId: "net-1", containers: CONTAINERS });
+  return issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier, networkId: "net-1", containers: CONTAINERS, started });
 }
 
 /** The runner's lock and record, the live env, and recording fakes for psql and the Auth admin API. */
@@ -56,7 +57,7 @@ function verifiedHarness() {
   const calls = { sql: [] as OwnerTarget[], created: 0, deleted: [] as string[] };
   const inspect = { current: inspectAs() };
   const deps: PilotFreshDeps = {
-    guard: { env, alive, inspect: (name) => inspect.current(name) },
+    guard: { env, alive, started, inspect: (name) => inspect.current(name) },
     runSql: (target) => { calls.sql.push(target); },
     admin: () => ({
       createUser: async () => {
@@ -75,7 +76,7 @@ describe("the fixture's guarded operations", () => {
     const fixture = await createPilotFreshFixture(deps);
     expect(calls.created).toBe(7);
     expect(calls.sql).toEqual([{ dbUrl: DB, ownerRole: "postgres", systemIdentifier: CLUSTER }]);
-    expect(fixture.verification()).toEqual({ nonce: deps.guard!.env![VERIFICATION_VARIABLE], systemIdentifier: CLUSTER });
+    expect(fixture.verification()).toMatchObject({ nonce: deps.guard!.env![VERIFICATION_VARIABLE], systemIdentifier: CLUSTER });
     expect(await fixture.cleanup()).toEqual({ kind: "removed" });
     expect(calls.deleted).toHaveLength(7);
   });
