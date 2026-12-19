@@ -40,7 +40,8 @@ const isBranches = (entry: Entry): entry is Branches => !(entry instanceof Map);
 /**
  * The principle: WHAT the scorer checks is a fixed property of the tool name,
  * written here in test code, and for `screen_describe_entity` of the entity
- * kind the case put on the screen (test input, not product output). Content
+ * kind the case put on the screen (the context the runner built from the case's
+ * hint and visibility, never the reply). Content
  * the product returns (reply data, evidence kinds, ids, flags) may only supply
  * the keys that let a cited ref pass; it can never remove, skip or relax a check.
  *
@@ -75,7 +76,10 @@ export const EVIDENCE_TABLE = table({
   ]) },
 });
 
-/** The described entity a turn's context names, as the scorer reads it: test input, never the reply. */
+/**
+ * The described entity the turn's context names: the context the runner built from the case's hint and
+ * visibility (the one every model input is checked against), never the reply.
+ */
 export type DescribedEntity = { kind: string } | undefined;
 
 /**

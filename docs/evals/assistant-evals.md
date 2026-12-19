@@ -193,7 +193,8 @@ a draft, not a wine, and makes no lookup.
 
 The principle: what the scorer checks is a fixed property of the tool name,
 and for `screen_describe_entity` of the entity kind the case put on the screen
-(test input, never product output), written in test code (`EVIDENCE_TABLE` and `REPLY_KEYS` in
+(the context the runner built from the case's hint and visibility, never the
+reply), written in test code (`EVIDENCE_TABLE` and `REPLY_KEYS` in
 `src/test/agent-evals/turn-shown.ts`). Content the product returns (reply data,
 evidence kinds, ids, flags) may only supply the keys that let a cited reference
 pass; it can never remove, skip or relax a check.

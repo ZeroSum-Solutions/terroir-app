@@ -14,8 +14,8 @@ import { say, tool } from "./turn-steps";
 /**
  * `screen_describe_entity` takes no input: it describes the screen entity, and
  * which evidence kinds it may return depends on that entity's kind. The scorer
- * picks the branch from the entity kind in the case's turn context (test
- * input), never from the reply. Each red below is built from a real run,
+ * picks the branch from the entity kind in the case's turn context (built by
+ * the runner from the case's hint and visibility), never from the reply. Each red below is built from a real run,
  * changed the way a product change would change it; no product code is patched.
  */
 const onScreen = READ_CASES.find((entry) => entry.id === "screen.describes-the-bottle-on-screen")!;
