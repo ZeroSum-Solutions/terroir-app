@@ -4,8 +4,8 @@ This note covers how slices 1 to 3 were joined into one assistant turn. It lists
 wired, what each part was proven against, and what must happen before anyone can reach the route.
 The route is still closed: it answers 404 through the proxy for signed-in and signed-out callers alike.
 
-The join is proven against fakes only. Live proof on the local synthetic stack arrives with
-the separate guarded live-runner pull request.
+The join is proven against fakes only. The read ports it calls are also proven on the local
+synthetic stack through the guarded live runner (see the end of the proof table).
 
 ## What is wired
 
@@ -56,9 +56,11 @@ the separate guarded live-runner pull request.
 | Ceilings, fault budget, evidence limit, refusal mapping | Scripted model, fake ports | `src/domains/agents/conversation/` |
 | The route stays unreachable | Proxy test | `proxy.test.ts` |
 
-Not proven by this pull request: any read or proposal against a real database. Slice 1's
-live context suites predate it and are unchanged here. The live suite for the tool reads,
-and the guarded runner that every live suite will need, arrive in their own pull request.
+Not proven: a whole turn or a proposal against a real database. The read ports are proven at
+the local runtime layer only. On 2026-12-19, `pnpm verify:phase` ran the context suites
+(`agent-context-live.test.ts`, `agent-context-entities-live.test.ts`) and the tool-read suite
+(`agent-tools-live.test.ts`) on the local synthetic stack: 9 passed, none skipped. The viewer
+denial suite and the fixture suite passed 32 of 32. Nothing hosted was run.
 
 ## Follow-ups before the route opens
 
