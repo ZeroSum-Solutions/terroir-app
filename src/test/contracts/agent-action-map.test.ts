@@ -1,20 +1,20 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
-import { actionRows, notCovered, proposalTransportUsers, type ActionRow } from "./agent-action-map.data";
+import { actionRows, notCovered, outsideTheMap, proposalTransportUsers, type ActionRow } from "./agent-action-map.data";
 import {
-  checkKinds, compareHandlers, compareTransportUsers, discoverHandlers, discoverRouteWrites, discoverServerActionFiles,
-  discoverTransportFiles, apiSourceRoots,
+  checkKinds, compareTransportUsers, coverageFailures, discoverTransportFiles, discoverWriteFiles, routeMethodFailures,
+  TRANSPORT_MARKERS, unsupportedRouterRoots,
 } from "./agent-action-map.helpers";
+import { probeRoots } from "./agent-action-map.probe";
 import { renderActionMap } from "./agent-action-map.render";
 
 const REAL = process.cwd();
 const DOC = "docs/agent/action-map.md";
-const data = { rows: actionRows, notCovered, proposalTransportUsers };
+const data = { rows: actionRows, notCovered, outsideTheMap, proposalTransportUsers };
 
 describe("pilot action map (real tree)", () => {
   it("is exactly the render of the typed data (run with -u to update it)", async () => {
@@ -26,12 +26,18 @@ describe("pilot action map (real tree)", () => {
     expect(readFileSync(path.join(REAL, DOC), "utf8").includes("\r")).toBe(false);
   });
 
-  it("has one row per write handler and no row without a handler", () => {
+  it("covers every write file under src by a row or an outside-the-map folder, and has no stale row or folder", () => {
     expect(actionRows.length).toBeGreaterThan(0);
-    expect(compareHandlers(discoverHandlers(REAL), actionRows)).toEqual([]);
+    expect(outsideTheMap.length).toBeGreaterThan(0);
+    expect(unsupportedRouterRoots(REAL)).toEqual([]);
+    expect(coverageFailures(discoverWriteFiles(REAL), actionRows, outsideTheMap)).toEqual([]);
   });
 
-  it("keeps kinds on yes rows only and names every proposal kind", () => {
+  it("has a row for each write method of each rowed route file, by the shared route inventory", () => {
+    expect(routeMethodFailures(REAL, actionRows)).toEqual([]);
+  });
+
+  it("keeps kinds on yes rows only, names every proposal kind, and has exactly the two yes rows", () => {
     expect(checkKinds(actionRows)).toEqual([]);
     expect(actionRows.filter((r) => r.assistantCanPropose).map((r) => r.handler)).toEqual([
       "src/app/api/pilot/agent/turn/route.ts",
@@ -39,7 +45,7 @@ describe("pilot action map (real tree)", () => {
     ]);
   });
 
-  it("lists every file that reaches a proposal transport, and only those", () => {
+  it("lists every file that names a proposal transport marker, and only those", () => {
     expect(compareTransportUsers(discoverTransportFiles(REAL), proposalTransportUsers)).toEqual([]);
   });
 
@@ -53,7 +59,9 @@ describe("render", () => {
     action: "A | B", handler: "src/app/api/pilot/x/route.ts", method: "POST", changes: ["stock", "money"], domainFunction: "f",
     pages: "none", assistantCanPropose: false, kinds: [], note: "", ...over,
   });
-  const make = (rows: ActionRow[]) => renderActionMap({ rows, notCovered: ["nc one"], proposalTransportUsers: [{ file: "src/a.ts", reason: "why" }] });
+  const make = (rows: ActionRow[]) => renderActionMap({
+    rows, notCovered: ["nc one"], outsideTheMap: [{ prefix: "src/zz/", reason: "out why" }], proposalTransportUsers: [{ file: "src/a.ts", reason: "why" }],
+  });
 
   it("computes the header, escapes pipes and holds every section", () => {
     const text = make([row(), row({ method: "DELETE", assistantCanPropose: true, kinds: ["receive.commit"] })]);
@@ -61,6 +69,7 @@ describe("render", () => {
     expect(text).toContain("| A \\| B | `src/app/api/pilot/x/route.ts` | POST | stock, money | f | none | no |  |  |");
     expect(text).toContain("| yes | `receive.commit` |");
     expect(text).toContain("- nc one");
+    expect(text).toContain("- `src/zz/`: out why");
     expect(text).toContain("- `src/a.ts`: why");
     expect(text).toContain("-u");
     expect(text.includes("\r")).toBe(false);
@@ -74,11 +83,22 @@ describe("render", () => {
     expect(withAction).toContain("Assistant can propose: 0 of 2 write actions.");
   });
 
+  it("computes the read-in-effect sentence from the rows", () => {
+    expect(make([row()])).toContain("No listed route is read in effect.");
+    const one = make([row({ handler: "src/app/api/pilot/zz/advice/route.ts", readInEffect: true })]);
+    expect(one).toContain("One `POST` route (`advice`) is read in effect but is listed, because method alone cannot tell.");
+    const two = make([
+      row({ handler: "src/app/api/pilot/zz/advice/route.ts", readInEffect: true }),
+      row({ handler: "src/app/api/pilot/zz/recheck/route.ts", method: "PUT", readInEffect: true }),
+    ]);
+    expect(two).toContain("Two routes (`advice` `POST` and `recheck` `PUT`) are read in effect but are listed, because method alone cannot tell.");
+  });
+
   it("gives the update command through the repo wrapper", () => {
     expect(make([row()])).toContain("bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts/agent-action-map.test.ts -u");
   });
 
-  it("changes when a row flips, so a stale file cannot pass", () => {
+  it("renders a different text when one row flips", () => {
     expect(make([row()])).not.toBe(make([row({ assistantCanPropose: true, kinds: ["receive.commit"] })]));
   });
 });
@@ -102,120 +122,22 @@ describe("kind checks", () => {
     expect(failures.join()).toContain("no yes row has the proposal kind receive.commit");
     expect(failures.join()).not.toContain("kind receive.commit_prepared_cost");
   });
-});
 
-// Probes live in a directory with the same layout, created and removed by the suite.
-const roots: string[] = [];
-afterAll(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true });
-});
-function probeRoot(files: Record<string, string> = {}): string {
-  const root = mkdtempSync(path.join(tmpdir(), "zz-probe-"));
-  roots.push(root);
-  mkdirSync(path.join(root, "src/app/api"), { recursive: true });
-  for (const [file, text] of Object.entries({ "src/app/api/pilot/zz-probe-ok/route.ts": "export async function GET() {}\n", ...files })) {
-    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    writeFileSync(path.join(root, file), text);
-  }
-  return root;
-}
-const rowFor = (file: string, method: string) => ({ handler: file, method: method as ActionRow["method"] });
-
-describe("handler discovery fails when a rule is broken", () => {
-  const route = "src/app/api/pilot/zz-probe-del/route.ts";
-  const oneLine = 'import { a } from "x";export async function DELETE(){return a;}\n';
-  const rootRoute = "export async function POST() { return new Response(null, { status: 204 }); }\n";
-
-  it("fails for a write route with no row, even in the one-line export form", () => {
-    const root = probeRoot({ [route]: oneLine });
-    expect(compareHandlers(discoverHandlers(root), [])).toEqual([`write handler has no row: DELETE ${route}`]);
-    expect(compareHandlers(discoverHandlers(root), [rowFor(route, "DELETE")])).toEqual([]);
-  });
-
-  it("does not list a GET-only route and ignores routes outside /api/pilot", () => {
-    expect(discoverHandlers(probeRoot({ "src/app/api/other/route.ts": oneLine }))).toEqual([]);
-  });
-
-  it("fails for a row that names a handler that does not exist, or the wrong method", () => {
-    const root = probeRoot({ [route]: oneLine });
-    const rows = [rowFor(route, "DELETE"), rowFor("src/app/api/pilot/zz-probe-none/route.ts", "POST")];
-    expect(compareHandlers(discoverHandlers(root), rows).join()).toContain("does not exist");
-    expect(compareHandlers(discoverHandlers(root), [rowFor(route, "POST")]).join()).toContain("does not exist");
-  });
-
-  it("fails for a duplicate row", () => {
-    const root = probeRoot({ [route]: oneLine });
-    expect(compareHandlers(discoverHandlers(root), [rowFor(route, "DELETE"), rowFor(route, "DELETE")]).join()).toContain("duplicate row");
-  });
-
-  it("lists a write route at /api/pilot itself, in a route group and in a group above the pilot folder", () => {
-    expect(discoverRouteWrites(probeRoot({ "src/app/api/pilot/route.ts": rootRoute }))).toContainEqual({ file: "src/app/api/pilot/route.ts", method: "POST" });
-    const grouped = "src/app/api/pilot/(zz-probe-g)/route.ts";
-    expect(discoverRouteWrites(probeRoot({ [grouped]: rootRoute }))).toContainEqual({ file: grouped, method: "POST" });
-    const above = "src/app/api/(zz-probe-g)/pilot/route.ts";
-    expect(discoverRouteWrites(probeRoot({ [above]: rootRoute }))).toContainEqual({ file: above, method: "POST" });
-  });
-
-  it("lists a write route in an api folder above route groups and serving a pilot URL", () => {
-    const file = "src/app/(zz-probe-g)/api/pilot/zz/route.ts";
-    const root = probeRoot({ [file]: rootRoute });
-    expect(compareHandlers(discoverHandlers(root), [])).toEqual([`write handler has no row: POST ${file}`]);
-    expect(compareHandlers(discoverHandlers(root), [rowFor(file, "POST")])).toEqual([]);
-    const nested = "src/app/(zz-a)/(zz-b)/api/pilot/zz/route.ts";
-    expect(discoverRouteWrites(probeRoot({ [nested]: rootRoute }))).toContainEqual({ file: nested, method: "POST" });
-  });
-
-  it("finds api folders through route groups only and ignores others", () => {
-    const root = probeRoot({
-      "src/app/(zz-g)/api/pilot/zz/route.ts": rootRoute,
-      "src/app/zz-plain/api/pilot/zz/route.ts": rootRoute,
-    });
-    expect(apiSourceRoots(root)).toEqual(["src/app/api", "src/app/(zz-g)/api"]);
-  });
-
-  it("lists a write route under a dynamic segment right after /api, which can serve a pilot URL", () => {
-    const file = "src/app/api/[zzArea]/zz/route.ts";
-    expect(compareHandlers(discoverHandlers(probeRoot({ [file]: rootRoute })), [])).toEqual([`write handler has no row: POST ${file}`]);
-  });
-
-  const forms: [string, string][] = [
-    ["a.ts", '"use server";\nexport async function save() {}\n'],
-    ["b.js", "'use server'\nexport default async function () {}\n"],
-    ["c.mjs", '"use server";\nexport const { go } = { go: async () => {} };\n'],
-    ["d.tsx", 'export default function P() {\n  const o = { async save() {\n    "use server";\n  } };\n  return null;\n}\n'],
-    ["e.jsx", "export const x = `use server`;\n"],
-    ["f.ts", '"use server"\r\nexport async function save() {}\r\n'],
-  ];
-  it.each(forms)("fails for a server-action file with no row (%s)", (name, text) => {
-    const file = `src/app/pilot/zz-probe-x/${name}`;
-    const root = probeRoot({ [file]: text });
-    expect(discoverServerActionFiles(root)).toEqual([{ file, method: "server action" }]);
-    expect(compareHandlers(discoverHandlers(root), []).join()).toContain(`server action ${file}`);
-    expect(compareHandlers(discoverHandlers(root), [rowFor(file, "server action")])).toEqual([]);
-  });
-
-  it("skips test files, __tests__ directories and files without the text", () => {
-    const root = probeRoot({
-      "src/app/pilot/zz-probe-x/a.test.ts": '"use server"',
-      "src/app/pilot/zz-probe-x/b.spec.tsx": '"use server"',
-      "src/app/pilot/zz-probe-x/__tests__/c.ts": '"use server"',
-      "src/app/pilot/zz-probe-x/plain.ts": "export async function save() {}\n",
-    });
-    expect(discoverServerActionFiles(root)).toEqual([]);
-  });
-
-  it("fails when a symbolic link sits under src/app/pilot", () => {
-    const root = probeRoot({ "src/app/pilot/zz-probe-x/real.ts": "export {};\n" });
-    symlinkSync(path.join(root, "src/app/pilot/zz-probe-x/real.ts"), path.join(root, "src/app/pilot/zz-probe-x/link.ts"));
-    expect(() => discoverServerActionFiles(root)).toThrow(/symbolic link/);
+  it("fails a row that names one kind twice", () => {
+    expect(checkKinds([all(["receive.commit", "receive.commit_prepared_cost", "receive.commit"])])).toEqual(["kind named twice on one row: receive.commit: POST h"]);
   });
 });
+
+// Probes live in a temporary directory with the same layout, created and removed by the suite.
+const probes = probeRoots();
+afterAll(probes.cleanup);
+const probeRoot = probes.make;
 
 describe("proposal transport allowlist fails closed", () => {
   const user = "src/app/api/pilot/agent/zz-probe-p/route.ts";
   const found = (files: Record<string, string>) => discoverTransportFiles(probeRoot(files));
 
-  it("finds each marker in any non-test file under src and skips test files", () => {
+  it("finds each marker in a non-test file under src and skips a test file", () => {
     const root = probeRoot({
       [user]: "createProposalOnlyWriter();\n",
       "src/lib/a.ts": "createProposalWriter(x)\n",
@@ -226,7 +148,7 @@ describe("proposal transport allowlist fails closed", () => {
     expect(discoverTransportFiles(root)).toEqual([user, "src/lib/a.ts", "src/lib/b.js"].sort());
   });
 
-  it("fails for a new path to a proposal that is not listed, in an export or a comment", () => {
+  it("fails for an unlisted file that names a marker in an export or a comment", () => {
     for (const text of ["export { createProposalOnlyWriter } from './x';\n", "const n = 'pilot_' + 'agent'; // pilot_agent_propose\n"]) {
       expect(compareTransportUsers(found({ [user]: text }), []).join()).toContain(`not listed: ${user}`);
     }
@@ -246,15 +168,17 @@ describe("proposal transport allowlist fails closed", () => {
     expect(compareTransportUsers([user], [{ file: user }])).toEqual([]);
   });
 
-  it("fails when a symbolic link sits under src", () => {
+  it("throws when a symbolic link sits under src", () => {
     const root = probeRoot({ "src/lib/real.ts": "export {};\n" });
     symlinkSync(path.join(root, "src/lib/real.ts"), path.join(root, "src/lib/link.ts"));
     expect(() => discoverTransportFiles(root)).toThrow(/symbolic link/);
   });
 
-  it("lists the function migration 0170 defines to create a proposal", () => {
-    const sql = readFileSync(path.join(REAL, "supabase/migrations/0170_agent_receiving_proposals.sql"), "utf8");
-    expect(existsSync(path.join(REAL, "supabase/migrations/0170_agent_receiving_proposals.sql"))).toBe(true);
+  it("uses as a marker the function migration 0170 defines to create a proposal", () => {
+    const migration = path.join(REAL, "supabase/migrations/0170_agent_receiving_proposals.sql");
+    expect(existsSync(migration)).toBe(true);
+    const sql = readFileSync(migration, "utf8");
     expect(sql).toContain("create function public.pilot_agent_propose(");
+    expect(TRANSPORT_MARKERS).toContain("pilot_agent_propose");
   });
 });
