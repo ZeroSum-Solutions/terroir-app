@@ -75,7 +75,8 @@ export type GuardOptions = {
   env?: Record<string, string | undefined>;
   alive?: (pid: number) => boolean;
   started?: (pid: number) => string | null;
-  inspect?: (name: string) => unknown;
+  /** docker inspect: a container by name, or the data volume with kind "volume". */
+  inspect?: (name: string, kind?: string) => unknown;
 };
 
 /** The runner-process checks of `options`, for the guard module. */

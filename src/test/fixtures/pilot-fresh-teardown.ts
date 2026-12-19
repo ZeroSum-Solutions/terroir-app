@@ -7,7 +7,11 @@
 // any ownership-bearing step stops the cleanup. Nothing after it runs: a scope
 // cleanup never follows a failed signup cleanup, and no Auth user is deleted while
 // any of the run's rows remain.
-import { NAMES, fixtureEmail, type Actor, type PilotFreshActorName } from "./pilot-fresh-env";
+import { isDeepStrictEqual } from "node:util";
+
+import {
+  NAMES, fixtureEmail, freshId, provisioningIds, type Actor, type PilotFreshActorName, type ProvisioningIds,
+} from "./pilot-fresh-env";
 import {
   buildCleanupSql,
   buildSignupCleanupSql,
@@ -16,8 +20,9 @@ import {
   type FixtureSignup,
   type PilotFreshCleanupOutcome,
 } from "./pilot-fresh-cleanup-sql";
-import { guardedOps, type GuardedOps, type PilotFreshDeps } from "./pilot-fresh-guarded";
+import { guardedOps, signupRestaurantSql, type GuardedOps, type PilotFreshDeps } from "./pilot-fresh-guarded";
 import { RECORD_MISMATCH_MARKER, buildRecordCheckSql, parseRunRecord, type PilotFreshRunRecord } from "./pilot-fresh-record";
+import { sqlLiteral } from "./pilot-fresh-sql";
 
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -149,4 +154,81 @@ export async function rollbackSetup(ops: GuardedOps, runId: string, created: [Pi
   }
   const left = await deleteRunUsers(ops, runId, created.map(([name, actor]) => [name, actor.id]));
   return left.length === 0 ? [] : [`Auth user(s) ${left.join(", ")} were not deleted`];
+}
+
+/** What a pending run record names: the run, its cluster and the ids it was going to provision. */
+export type PendingRun = { runId: string; systemIdentifier: string; ids: ProvisioningIds };
+
+const RUN_ID = /^[0-9a-z]{1,12}-[0-9a-f]{12}$/;
+
+function refusePending(reason: string): never {
+  throw new Error(`REFUSING: the pending fresh pilot run record ${reason}; nothing was changed.`);
+}
+
+/**
+ * Finds what a pending run made, read-only in the owner session, by the run's
+ * deterministic identities only: each Auth user by its email, each user's signup
+ * restaurant by its name. Refuses another cluster, ids that are not this run's and
+ * any identity that matches twice. With fewer than seven users the run's operating
+ * group must be absent (the provisioning never committed). With all seven users the provisioning may have
+ * committed, so it returns a whole run record; a signup restaurant that is gone (the
+ * agent's, which provisioning strips) is named by an id of the run's block no row holds.
+ */
+function resolvePending(raw: PendingRun, ops: GuardedOps) {
+  const runId = raw?.runId;
+  if (typeof runId !== "string" || !RUN_ID.test(runId)) refusePending("has no run id");
+  if (raw.systemIdentifier !== ops.runtime.verification.systemIdentifier) {
+    refusePending(`was written against cluster ${String(raw.systemIdentifier)}, not the verified ${ops.runtime.verification.systemIdentifier}`);
+  }
+  if (!isDeepStrictEqual(raw.ids, provisioningIds(runId))) refusePending("names ids that are not this run's");
+  const created: [PilotFreshActorName, Actor][] = [];
+  const restaurants: Partial<Record<PilotFreshActorName, string>> = {};
+  for (const name of NAMES) {
+    const email = fixtureEmail(runId, name);
+    const users = ops.ownerQuery(`SELECT u.id FROM auth.users u WHERE u.email = ${sqlLiteral(email)}`);
+    if (users.length > 1) refusePending(`matches ${users.length} Auth users with the email of "${name}"`);
+    if (users.length === 0) continue;
+    created.push([name, { id: users[0], email, password: "" }]);
+    const found = ops.ownerQuery(signupRestaurantSql(users[0], signupRestaurantName(runId, name)));
+    if (found.length > 1) refusePending(`matches ${found.length} signup restaurants of "${name}"`);
+    if (found.length === 1) restaurants[name] = found[0];
+  }
+  if (created.length < NAMES.length) {
+    // Fewer users reads as a part-way setup only if the provisioning never committed:
+    // its one transaction made the run's operating group, so that row must be absent.
+    if (ops.ownerQuery(`SELECT 1 FROM public.operating_groups WHERE id = ${sqlLiteral(raw.ids.groupId)}::uuid`).length > 0) {
+      refusePending(`has ${created.length} of ${NAMES.length} Auth users, but its provisioning committed (its operating group exists)`);
+    }
+    return { created, restaurants, record: null };
+  }
+  const record: PilotFreshRunRecord = {
+    runId,
+    systemIdentifier: raw.systemIdentifier,
+    authUserIds: Object.fromEntries(created.map(([name, actor]) => [name, actor.id])) as Record<PilotFreshActorName, string>,
+    signupRestaurantIds: Object.fromEntries(NAMES.map((name) => [name, restaurants[name] ?? freshId(runId, `gone-signup-${name}`)])) as Record<PilotFreshActorName, string>,
+    ids: provisioningIds(runId),
+  };
+  return { created, restaurants, record };
+}
+
+/** Checks a pending run record without changing anything (`pnpm agent:viewer cleanup` runs it first). */
+export async function checkPendingPilotFreshRun(raw: PendingRun, deps: PilotFreshDeps = {}): Promise<void> {
+  const ops = guardedOps(deps);
+  const { record } = resolvePending(raw, ops);
+  if (record) checkRecord(record, ops);
+}
+
+/**
+ * Removes exactly what a pending run record names, under the same ownership checks
+ * as a complete one: with all seven users, as a whole run (./pilot-fresh-record
+ * check first); with fewer, and the run's operating group absent, the provisioning
+ * transaction never committed, so as a part-way setup (rollbackSetup).
+ */
+export async function cleanupPendingPilotFreshRun(raw: PendingRun, deps: PilotFreshDeps = {}): Promise<PilotFreshCleanupOutcome> {
+  const ops = guardedOps(deps);
+  const { created, restaurants, record } = resolvePending(raw, ops);
+  if (record) return cleanupRun(record, ops);
+  const problems = await rollbackSetup(ops, raw.runId, created, restaurants);
+  if (problems.length > 0) throw new Error(`Fresh pilot fixture cleanup of pending run ${raw.runId} failed: ${problems.join("; ")}.`);
+  return { kind: "removed" };
 }

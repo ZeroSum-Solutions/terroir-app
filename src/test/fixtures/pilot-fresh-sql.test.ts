@@ -9,7 +9,8 @@ import { describe, expect, it } from "vitest";
 
 import { FRESH_ID_PREFIX, freshId } from "./pilot-fresh-env";
 import type { Actor, PilotFreshActorName } from "./pilot-fresh-env";
-import { buildProvisioningSql, ownerTransactionScript, runOwnerTransaction } from "./pilot-fresh-sql";
+import * as ownerSqlModule from "./pilot-fresh-sql";
+import { buildProvisioningSql, ownerTransactionScript, runOwnerQuery, runOwnerSql, runOwnerTransaction } from "./pilot-fresh-sql";
 import { recordUndo, readJournal, undoTransaction } from "../../../scripts/local/live-journal.mjs";
 import { clusterGuardSql } from "../../../scripts/local/live-verification.mjs";
 
@@ -144,3 +145,25 @@ describe("runOwnerTransaction", () => {
   });
 });
 
+
+describe("psql meta-commands in an owner body", () => {
+  // Port 1 on loopback: a body that got past the check would fail to connect instead.
+  const target = { dbUrl: "postgresql://owner@127.0.0.1:1/none", ownerRole: "postgres", systemIdentifier: "7400000000000000001" };
+  const guard = clusterGuardSql(target.systemIdentifier);
+  const META = /^REFUSING: an owner SQL body has a line that starts with a backslash \(a psql meta-command\); nothing was run\.$/;
+
+  it("refuses a body with a line that starts with a backslash, before the script file is written", () => {
+    for (const body of ["\\! echo probe", "SELECT 1;\n  \\i other.sql", "SELECT 1;\n\t\\set ON_ERROR_STOP off\nSELECT 2;"]) {
+      expect(() => runOwnerSql(target, body), body).toThrow(META);
+      expect(() => runOwnerQuery(target, body), body).toThrow(META);
+    }
+    expect(() => runOwnerTransaction(target, `BEGIN;\n${guard}\n\\! echo probe\nCOMMIT;`)).toThrow(META);
+  });
+
+  it("leaves a backslash that is not the first character of a line to the body", () => {
+    const check = (ownerSqlModule as Record<string, unknown>).assertNoMetaCommandLine as ((body: string) => void) | undefined;
+    expect(check).toBeTypeOf("function");
+    expect(() => check!("select 1 where 'a' like 'pilot\\_%';")).not.toThrow();
+    expect(() => check!("select 1;\n  \\! echo probe")).toThrow(META);
+  });
+});

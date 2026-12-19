@@ -44,7 +44,7 @@ function readJson(command, args) {
 
 /** Docker's "does not exist" answer: older daemons say "No such …", Docker 29 says "network <name> not found". */
 export function isMissingObject(stderr) {
-  return /no such (object|container|network)|^Error response from daemon: (network|container|object) \S+ not found\s*$/im.test(stderr);
+  return /no such (object|container|network|volume)|^Error response from daemon: (network|container|object) \S+ not found\s*$/im.test(stderr);
 }
 
 /** Runs `docker inspect`: null only when Docker says the object does not exist; any other failure throws. */
@@ -66,6 +66,23 @@ export function redact(text) {
 /** @returns {null | Record<string, any>} */
 export function inspectContainer(name) {
   return dockerInspect("container", name);
+}
+
+/**
+ * The ownership checks' read of Docker: a container by default, or with kind
+ * "volume" the generic read-only `docker inspect --type volume` (never a volume
+ * subcommand). Null only when Docker says the object does not exist.
+ * @returns {null | Record<string, any>}
+ */
+export function inspectStackObject(name, kind = "container") {
+  if (kind !== "volume") return inspectContainer(name);
+  try {
+    return JSON.parse(execFileSync("docker", ["inspect", "--type", "volume", name],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }))?.[0] ?? null;
+  } catch (error) {
+    if (isMissingObject(String(error.stderr ?? ""))) return null;
+    throw new Error(`REFUSING: docker inspect --type volume ${name} failed, so its state is unknown: ${redact(String(error.stderr ?? error.message)).trim().slice(0, 300)}`);
+  }
 }
 
 /** The candidate network, validated, or null when it does not exist. Never creates it. */
@@ -143,15 +160,26 @@ export const OWNED_ENDPOINTS = Object.freeze([
 
 /**
  * The storage behind the data directory: exactly one mount there, a named Docker volume
- * (not a bind of some host directory) with the project's database volume name. Read from
- * the container inspect only; no volume command runs.
+ * (not a bind of some host directory) with the project's database volume name. That
+ * volume must itself be the one the Supabase CLI made for this project: its project
+ * label, the local driver, and no driver options at all (a local volume with
+ * `device`, `o=bind` or `type` options mounts some other directory or device). Read
+ * with the read-only inspect only; option values are never printed.
  */
-function dataVolumeOf(container, expected) {
+function dataVolumeOf(container, expected, inspect) {
   const mounts = Array.isArray(container?.Mounts) ? container.Mounts : [];
   const data = mounts.filter((mount) => mount?.Destination === DATA_DIRECTORY);
   if (data.length !== 1 || data[0].Type !== "volume" || data[0].Name !== expected) {
     throw new Error(`REFUSING: ${DB_CONTAINER} does not keep ${DATA_DIRECTORY} on the project's volume ${expected} (found ${
       data.map((mount) => `${mount?.Type}:${mount?.Name ?? mount?.Source}`).join(", ") || "no mount"}).`);
+  }
+  const volume = inspect(expected, "volume");
+  const options = volume?.Options ?? null;
+  const optionKeys = options === null ? [] : typeof options === "object" && !Array.isArray(options) ? Object.keys(options) : ["(not an object)"];
+  const label = volume?.Labels?.["com.supabase.cli.project"];
+  if (volume?.Name !== expected || label !== CANDIDATE.project || volume?.Driver !== "local" || optionKeys.length !== 0) {
+    throw new Error(`REFUSING: volume ${expected} is not the local volume the Supabase CLI made for ${CANDIDATE.project} (${
+      volume ? `label ${label ?? "none"}, driver ${volume.Driver ?? "none"}, options [${optionKeys.join(", ")}]` : "no such volume"}).`);
   }
   return data[0].Name;
 }
@@ -162,9 +190,10 @@ function dataVolumeOf(container, expected) {
  * the configured port. An IPv6, wildcard or extra binding is refused, because the
  * suites connect to 127.0.0.1 and another listener could answer elsewhere. The
  * database container must keep its data directory on the project's own volume.
+ * `inspect(name, kind)` reads a container, or the data volume with kind "volume".
  * Returns the identity (container id, start time, and the database volume) of each endpoint.
  */
-export function assertOwnedStack(networkId, inspect = inspectContainer) {
+export function assertOwnedStack(networkId, inspect = inspectStackObject) {
   const identity = {};
   for (const { name, port, host, hostPort, volume } of OWNED_ENDPOINTS) {
     const container = inspect(name);
@@ -179,7 +208,7 @@ export function assertOwnedStack(networkId, inspect = inspectContainer) {
         typeof container?.State?.StartedAt !== "string" || !container.State.StartedAt) {
       throw new Error(`REFUSING: ${name} is not this project's container on ${NETWORK} with the one binding ${host}:${hostPort}.`);
     }
-    identity[name] = { id: container.Id, startedAt: container.State.StartedAt, ...(volume ? { volume: dataVolumeOf(container, volume) } : {}) };
+    identity[name] = { id: container.Id, startedAt: container.State.StartedAt, ...(volume ? { volume: dataVolumeOf(container, volume, inspect) } : {}) };
   }
   return identity;
 }

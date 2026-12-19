@@ -1,0 +1,169 @@
+// Live-suite admission for `pnpm verify:phase` (docs/runbooks/local-stack.md).
+//
+// A live suite reaches the stack only through the shared fixture's verified
+// transport. Admission fails closed: the suite must import a guarded fixture
+// entry, and the suite and every local module it imports, followed transitively,
+// must pass the scan in ./live-suite-scan.mjs (parsed, JavaScript escapes
+// decoded, packages and globals on allowlists). Local means a relative or `@/`
+// specifier. It is resolved the way Vite could resolve it, and these cases,
+// where Vite could read it differently, are refused: a specifier with a query
+// or hash, one that leaves the repository, one that matches no file or more
+// than one (twin.ts beside twin.mjs, a file beside a directory index), a
+// directory with a package.json, a file reached through a symbolic link, and a
+// file the scan cannot read as code. A raw-text marker scan runs
+// first, over comments included. The guarded transport, the stack and lock
+// helpers, the target check and the verification record are exempt by exact
+// path; their local imports are still followed. A scanned module may not import
+// the stack or lock helpers, which reach the stack outside the shared fixture:
+// stack.mjs runs any SQL as postgres, and lock.mjs takes and releases the
+// host-wide stack lock. A type-only import of either is admitted, because it is
+// erased at run time and loads nothing.
+
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { posix, resolve, sep } from "node:path";
+
+import { REPO_ROOT } from "./candidate-target.mjs";
+import { SCANNED_EXTENSIONS, scanModule } from "./live-suite-scan.mjs";
+
+/** The modules a live suite must import directly: the shared fixture and the agent live helper. */
+export const FIXTURE_ENTRIES = Object.freeze([
+  "src/test/fixtures/pilot-fresh.ts",
+  "src/adapters/agents/context/live.test-helper.ts",
+]);
+
+/**
+ * Not scanned: the verified transport (the fixture entry, its guarded clients and its
+ * environment reader), the stack and lock helpers, the target check and the
+ * verification record, which read the environment and the process by design.
+ */
+export const EXEMPT_MODULES = Object.freeze([
+  "src/test/fixtures/pilot-fresh.ts",
+  "src/test/fixtures/pilot-fresh-guarded.ts",
+  "src/test/fixtures/pilot-fresh-env.ts",
+  "scripts/db/stack.mjs",
+  "scripts/db/lock.mjs",
+  "scripts/local/candidate-target.mjs",
+  "scripts/local/live-verification.mjs",
+]);
+
+/**
+ * The stack and lock helpers, which reach the stack outside the shared fixture: in
+ * stack.mjs, `psql()` and `sqlValue()` run any SQL as postgres in the database container,
+ * past the marker, the cluster check and the undo journal; lock.mjs takes and releases the
+ * host-wide stack lock. Only an exempt module may import them; a scanned one is refused by
+ * the resolved path. A type-only import is admitted: it is erased at run time.
+ */
+export const STACK_HELPERS = Object.freeze(["scripts/db/stack.mjs", "scripts/db/lock.mjs"]);
+
+const NET_MODULES = "(?:https?|http2|net|tls|dgram|undici)";
+export const FORBIDDEN_MARKERS = Object.freeze([
+  ["a Supabase client package", /supabase-js|@supabase\//],
+  ["the service-role key", /SERVICE_ROLE|service_?role/i],
+  ["fetch", /\bfetch\b/],
+  ["undici", /\bundici\b/],
+  ["a network module", new RegExp(`\\bnode:${NET_MODULES}\\b|(["'\`])${NET_MODULES}\\1`)],
+  ["XMLHttpRequest", /XMLHttpRequest/],
+  ["WebSocket", /WebSocket/],
+]);
+
+const TYPE_ONLY_SUPABASE =
+  /^[ \t]*(?:import|export)[ \t]+type[ \t]+(?:\{[^}]*\}|\*[ \t]+as[ \t]+\w+|\w+)[ \t]+from[ \t]+(["'])@supabase\/[\w./-]+\1[ \t]*;?[ \t]*$/gm;
+
+/** Every extension Vite tries, in any order: a second match is an ambiguity, not a preference. */
+export const VITE_EXTENSIONS = Object.freeze([".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json", ".cjs", ".cts"]);
+
+/** The repository on disk, seen through repository-relative paths. */
+export function diskRepository(root = REPO_ROOT) {
+  const full = (path) => resolve(root, path);
+  return {
+    read: (path) => readFileSync(full(path), "utf8"),
+    exists: (path) => existsSync(full(path)) && statSync(full(path)).isFile(),
+    // Vite reads a module from its real path; a link would make imports resolve elsewhere.
+    linked: (path) => realpathSync(full(path)) !== resolve(realpathSync(root), path),
+  };
+}
+
+/**
+ * Resolve a local specifier to the one repository file Vite could load for it.
+ * Returns `{ path }` or `{ problem }`.
+ */
+export function resolveLocal(from, specifier, exists) {
+  if (/[?#]/.test(specifier)) return { problem: "carries a query or a hash" };
+  const target = specifier.startsWith("@/")
+    ? posix.normalize(`src/${specifier.slice(2)}`)
+    : posix.normalize(posix.join(posix.dirname(from), specifier));
+  if (target === ".." || target.startsWith("../") || posix.isAbsolute(target)) return { problem: "leaves the repository" };
+  if (exists(target)) return { path: target };
+  if (exists(`${target}/package.json`)) return { problem: "is a directory with a package.json" };
+  const found = [...VITE_EXTENSIONS.map((ext) => target + ext), ...VITE_EXTENSIONS.map((ext) => `${target}/index${ext}`)].filter(exists);
+  if (found.length === 0) return { problem: "does not resolve to a repository file" };
+  if (found.length > 1) return { problem: `resolves to more than one file (${found.join(", ")})` };
+  return { path: found[0] };
+}
+
+function rawMarkers(path, source) {
+  const runtime = source.replace(TYPE_ONLY_SUPABASE, "");
+  return FORBIDDEN_MARKERS.filter(([, pattern]) => pattern.test(runtime)).map(([name]) => `${path} uses ${name}`);
+}
+
+/** Walk one suite's local import graph. Returns the reasons it is refused (empty when admitted). */
+export function admissionProblems(suite, { read, exists, linked = () => false }) {
+  const reasons = [];
+  const seen = new Set();
+  const queue = [suite];
+  let entry = false;
+  while (queue.length > 0) {
+    const path = queue.shift();
+    if (seen.has(path)) continue;
+    seen.add(path);
+    let source;
+    try {
+      if (linked(path)) {
+        reasons.push(`${path} is reached through a symbolic link`);
+        continue;
+      }
+      source = read(path);
+    } catch {
+      reasons.push(`${path} cannot be read`);
+      continue;
+    }
+    if (path.endsWith(".json")) continue; // data, no code
+    if (!SCANNED_EXTENSIONS.some((ext) => path.endsWith(ext))) {
+      reasons.push(`${path} is not a module the scan can read`);
+      continue;
+    }
+    const scanned = scanModule(path, source);
+    if (!EXEMPT_MODULES.includes(path)) reasons.push(...rawMarkers(path, source), ...scanned.reasons.map((reason) => `${path} ${reason}`));
+    for (const specifier of scanned.specifiers) {
+      const resolved = resolveLocal(path, specifier, exists);
+      if (resolved.problem) {
+        reasons.push(`${path} imports ${specifier}, which ${resolved.problem}`);
+        continue;
+      }
+      if (STACK_HELPERS.includes(resolved.path) && !EXEMPT_MODULES.includes(path)) {
+        reasons.push(`${path} imports ${resolved.path} directly, which reaches the stack outside the shared fixture`);
+      }
+      if (path === suite && FIXTURE_ENTRIES.includes(resolved.path)) entry = true;
+      queue.push(resolved.path);
+    }
+  }
+  if (!entry) reasons.unshift(`${suite} does not import the shared fixture (${FIXTURE_ENTRIES.join(" or ")})`);
+  return reasons;
+}
+
+/**
+ * Refuse, before the lock, every live suite that could reach the stack other than
+ * through the shared fixture's verified transport. `read`, `exists` and `linked`
+ * take repository-relative paths.
+ */
+export function assertGuardedLiveSuites(paths, read, exists, linked) {
+  const repo = read ? { read, exists, linked } : diskRepository();
+  for (const path of paths) {
+    const reasons = [...new Set(admissionProblems(path.split(sep).join("/"), repo))];
+    if (reasons.length > 0) {
+      throw new Error(
+        `REFUSING: ${path} is a live suite that does not send every request through the shared fixture's verified transport; it is withheld from the stack (docs/runbooks/local-stack.md). ${reasons.join("; ")}.`,
+      );
+    }
+  }
+}

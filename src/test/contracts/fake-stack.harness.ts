@@ -20,6 +20,10 @@ export function fakeStack(home: string) {
   const db = {
     users: new Map<string, string>(),
     restaurants: new Map<string, Restaurant>(),
+    /** Grants the exact revoke statement revoked. */
+    revokedGrants: new Set<string>(),
+    /** Operating groups the provisioning statement made and the cleanup has not removed. */
+    groups: new Set<string>(),
   };
   const log = { sent: [] as Sent[], sql: [] as string[], queries: [] as string[] };
   const hooks = {
@@ -76,6 +80,15 @@ export function fakeStack(home: string) {
         if (db.restaurants.get(id)?.name === name) db.restaurants.delete(id);
       }
     }
+    const group = sql.match(/INSERT INTO public\.operating_groups \(id, name\) VALUES\n  \('([^']+)'/);
+    if (group) db.groups.add(group[1]);
+    const ungroup = sql.match(/DELETE FROM public\.operating_groups WHERE id = '([^']+)'/);
+    if (ungroup) db.groups.delete(ungroup[1]);
+    const revoke = sql.match(/^DO \$pilot_fresh_revoke\$[\s\S]*WHERE id = '([^']+)'::uuid AND actor_id/);
+    if (revoke) {
+      if (db.revokedGrants.has(revoke[1])) throw new Error("PILOT_FRESH_REVOKE: 0 grant(s) revoked, expected exactly 1");
+      db.revokedGrants.add(revoke[1]);
+    }
     const agent = sql.match(/DELETE FROM public\.restaurants WHERE id = '([^']+)'::uuid AND name = '([^']+)';\n  GET DIAGNOSTICS removed/);
     if (agent) {
       const row = db.restaurants.get(agent[1]);
@@ -94,6 +107,18 @@ export function fakeStack(home: string) {
     if (state) {
       const email = db.users.get(state[2]);
       return email === undefined ? [] : [email === state[1] ? "t" : "f"];
+    }
+    const grant = sql.match(/^SELECT revoked_at IS NULL FROM public\.scope_grants\s+WHERE id = '([^']+)'::uuid AND actor_id = '[^']+'::uuid$/);
+    if (grant) return [db.revokedGrants.has(grant[1]) ? "f" : "t"];
+    const byEmail = sql.match(/^SELECT u\.id FROM auth\.users u WHERE u\.email = '([^']+)'$/);
+    if (byEmail) return [...db.users].filter(([, email]) => email === byEmail[1]).map(([id]) => id);
+    const groupRow = sql.match(/^SELECT 1 FROM public\.operating_groups WHERE id = '([^']+)'::uuid$/);
+    if (groupRow) return db.groups.has(groupRow[1]) ? ["1"] : [];
+    // A witness's restaurants by name, each with its count of other members.
+    const named = sql.match(/FILTER \(WHERE m\.user_id <> '([^']+)'::uuid\) FROM public\.restaurants r LEFT JOIN public\.memberships m ON m\.restaurant_id = r\.id WHERE r\.name = '([^']+)' GROUP BY r\.id$/);
+    if (named) {
+      return [...db.restaurants].filter(([, row]) => row.name === named[2])
+        .map(([id, row]) => `${id} ${row.member !== null && row.member !== named[1] ? 1 : 0}`);
     }
     const signup = sql.match(/m\.user_id = '([^']+)'::uuid AND m\.role = 'owner' AND r\.name = '([^']+)'/);
     if (signup) {
@@ -133,6 +158,21 @@ export function fakeStack(home: string) {
       hooks.created(created);
       return json({ id, email: body.email, aud: "authenticated", app_metadata: {}, user_metadata: body.user_metadata });
     }
+    // Password sign-in, the session's user read and signup, as Auth answers them.
+    if (method === "POST" && url.pathname === "/auth/v1/token") {
+      const body = JSON.parse(String(init?.body)) as { email: string };
+      const id = [...db.users].find(([, email]) => email === body.email)?.[0];
+      if (id === undefined || hooks.authElsewhere) return json({ error: "invalid_grant" }, 400);
+      const user = { id, email: body.email, aud: "authenticated", app_metadata: {}, user_metadata: {} };
+      return json({ access_token: `fake-token-${id}`, token_type: "bearer", expires_in: 3600, refresh_token: "fake-refresh", user });
+    }
+    if (method === "GET" && url.pathname === "/auth/v1/user") {
+      const bearer = new Headers(init?.headers).get("Authorization")?.replace(/^Bearer fake-token-/, "") ?? "";
+      const email = db.users.get(bearer);
+      if (email === undefined) return json({ msg: "invalid token" }, 401);
+      return json({ id: bearer, email, aud: "authenticated", app_metadata: {}, user_metadata: {} });
+    }
+    if (method === "POST" && url.pathname === "/auth/v1/signup") return json({ msg: "signups are not modelled" }, 422);
     const deletion = url.pathname.match(/^\/auth\/v1\/admin\/users\/([^/]+)$/);
     if (method === "DELETE" && deletion) {
       const status = hooks.deleteStatus(deletion[1]);
