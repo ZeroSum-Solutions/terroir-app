@@ -115,6 +115,12 @@ export function environmentProblems(path, source) {
     const [, word, after] = /^\s*(\S*)([\s\S]*)$/.exec(tail);
     const name = word.replace(/\*\/$/, "") || '""';
     const more = after.trim().replace(/^\*\/\s*/, "") ? " followed by more text on the line" : "";
+    // A built-in name refused only for the characters around it, such as a no-break space, a form
+    // feed or no space at all, would pass with plain spaces: say that, not that it loads a module.
+    if (BUILT_IN_TAIL.test(` ${tail.replace(/\s+/g, " ")}`)) {
+      reasons.push(`${path} names test environment ${name}, but only spaces and tabs may surround a built-in name, with at least one before it`);
+      continue;
+    }
     reasons.push(`${path} names test environment ${name}${more}, which loads a module the walk does not read`);
   }
   return reasons;

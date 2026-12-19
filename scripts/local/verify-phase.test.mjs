@@ -443,6 +443,26 @@ test("a refused environment comment quotes only the name, and says when more tex
   assert.doesNotMatch(closed, /followed by more text/);
 });
 
+test("a built-in name refused only for the characters around it says that only spaces and tabs may surround it", () => {
+  // The PR #68 review's N1 probe: node is allowed, so "loads a module the walk does not read" would mislead.
+  const spaced = {
+    "nbsp": ["// @vitest-environment\u00a0node\n", "node"],
+    "form-feed": ["/** @vitest-environment\fjsdom */\n", "jsdom"],
+    "vertical-tab": ["// @vitest-environment \vhappy-dom\n", "happy-dom"],
+    "ideographic": ["/** @vitest-environment edge-runtime\u3000*/\n", "edge-runtime"],
+    "no-space": ["/** @vitest-environmentnode */\n", "node"],
+  };
+  const probes = {};
+  for (const [name, [comment]] of Object.entries(spaced)) probes[`src/p/zz-probe-env-ws-${name}-live.test.ts`] = comment + ENV_BODY;
+  const refusal = refusalOverDisk(probes);
+  for (const [name, [, env]] of Object.entries(spaced)) {
+    const path = `src/p/zz-probe-env-ws-${name}-live.test.ts`;
+    const message = refusal(path);
+    assert.match(message, new RegExp(`REFUSING: .*src/p/zz-probe-env-ws-${name}-live\\.test\\.ts names test environment ${env}, but only spaces and tabs may surround a built-in name, with at least one before it`), name);
+    assert.doesNotMatch(message, /which loads a module the walk does not read/, name);
+  }
+});
+
 test("a test environment options comment is refused: it can make the environment run script the walk does not read", () => {
   // Vitest hands the JSON to happy-dom or jsdom as constructor options, which can turn on script evaluation and loading.
   const options = '{ "settings": { "enableJavaScriptEvaluation": true } }';
