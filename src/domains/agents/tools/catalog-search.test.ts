@@ -5,7 +5,8 @@ import { createReadToolRegistry, TOOL_EVIDENCE_CEILING, ToolRefusal } from "./in
 import { catalogEntry, context, fakePorts, id, isPlainJson, NOW, OTHER_VENUE, VENUE } from "./fixtures.test-helper";
 
 const rougeard = catalogEntry(1, { producerName: "Foucault", wineName: "Clos Rougeard", vintageYear: 2019 });
-const rougeardMagnum = catalogEntry(2, { ...rougeard, approvalId: id(802), packageId: id(202), volumeMl: 1500, packageKind: "magnum" });
+// The schema knows no "magnum" package kind: a magnum is a 1500 ml bottle.
+const rougeardMagnum = catalogEntry(2, { ...rougeard, approvalId: id(802), packageId: id(202), volumeMl: 1500 });
 const poyeux = catalogEntry(3, { producerName: "Foucault", wineName: "Les Poyeux", vintageYear: 2018 });
 const champagne = catalogEntry(4, { producerName: "Château d'Épernay", wineName: "Brut Réserve", vintageKind: "non_vintage", vintageYear: null });
 const catalog = [rougeard, rougeardMagnum, poyeux, champagne];
@@ -36,46 +37,93 @@ describe("catalog_search", () => {
   it("finds a wine by the words a person uses, whatever the case, accents or word order", () => {
     expect(searchCatalog(catalog, "clos rougeard")).toMatchObject({ match: "exact" });
     expect(names(searchCatalog(catalog, "ROUGEARD clos").rows)).toEqual(names([rougeard, rougeardMagnum]));
-    expect(searchCatalog(catalog, "the Clos Rougeard 2019 750ml").rows).toEqual([rougeard]);
-    expect(searchCatalog(catalog, "rougeard magnum").rows).toEqual([rougeardMagnum]);
-    expect(searchCatalog(catalog, "epernay reserve").rows).toEqual([champagne]);
-    expect(searchCatalog(catalog, "brut NV").rows).toEqual([champagne]);
+    expect(searchCatalog(catalog, "the Clos Rougeard 2019 750ml")).toEqual({ match: "exact", rows: [rougeard] });
+    expect(searchCatalog(catalog, "rougeard magnum")).toEqual({ match: "exact", rows: [rougeardMagnum] });
+    expect(searchCatalog(catalog, "rougeard 75cl")).toEqual({ match: "exact", rows: [rougeard] });
+    expect(searchCatalog(catalog, "epernay reserve")).toEqual({ match: "exact", rows: [champagne] });
+    expect(searchCatalog(catalog, "brut NV")).toEqual({ match: "exact", rows: [champagne] });
+    expect(searchCatalog(catalog, "brut non-vintage")).toEqual({ match: "exact", rows: [champagne] });
     expect(searchCatalog(catalog, "foucault").rows).toHaveLength(3);
+  });
+
+  it("calls a word that only begins a name word close, never exact", () => {
+    expect(searchCatalog(catalog, "roug")).toMatchObject({ match: "close" });
     expect(searchCatalog(catalog, "roug").rows).toHaveLength(2);
+    const rosemary = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Rosemary Hill" });
+    expect(searchCatalog([rosemary], "Rosé")).toEqual({ match: "close", rows: [rosemary] });
+    const rose = catalogEntry(6, { producerName: "Synthetic Estate", wineName: "Rosé" });
+    expect(searchCatalog([rosemary, rose], "Rosé")).toEqual({ match: "exact", rows: [rose] });
+  });
+
+  it("gives each query word a name word of its own", () => {
+    const noirs = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Blancs de Noirs" });
+    expect(searchCatalog([noirs], "Blanc de Blancs")).toEqual({ match: "partial", rows: [noirs] });
+    const blancs = catalogEntry(6, { producerName: "Synthetic Estate", wineName: "Blanc de Blancs" });
+    expect(searchCatalog([noirs, blancs], "Blanc de Blancs")).toEqual({ match: "exact", rows: [blancs] });
+    // A slip in each of two words is still one wine, and still only close.
+    expect(searchCatalog([noirs, blancs], "blnac de blacns")).toEqual({ match: "close", rows: [blancs] });
   });
 
   it("allows a spelling slip in a long enough word and says the match was only close", () => {
     expect(searchCatalog(catalog, "clos rugeard")).toMatchObject({ match: "close" });
     expect(names(searchCatalog(catalog, "clos rugeard").rows)).toEqual(names([rougeard, rougeardMagnum]));
-    expect(searchCatalog(catalog, "ruogeard 2019 750").rows).toEqual([rougeard]);
-    expect(searchCatalog(catalog, "poyuex")).toMatchObject({ match: "close", rows: [poyeux] });
+    expect(searchCatalog(catalog, "ruogeard 2019 750")).toEqual({ match: "close", rows: [rougeard] });
+    expect(searchCatalog(catalog, "poyuex")).toEqual({ match: "close", rows: [poyeux] });
     // An exact match is never widened by a slip elsewhere in the catalog.
     expect(searchCatalog([rougeard, catalogEntry(5, { wineName: "Clos Rougeart" })], "rougeard")).toEqual({ match: "exact", rows: [rougeard] });
-  });
-
-  it("never lets a number slip: another vintage or size is not a close match", () => {
-    expect(searchCatalog(catalog, "rougeard 2018")).toMatchObject({ match: "partial" });
-    expect(searchCatalog([poyeux], "2019")).toEqual({ match: "none", rows: [] });
-    expect(searchCatalog(catalog, "rougeard 375")).toMatchObject({ match: "partial" });
-    // A short word never slips either: "clo" is a prefix, "cls" is nothing.
+    // A short word never slips: "clo" begins a word, "cls" is nothing.
     expect(searchCatalog(catalog, "cls")).toEqual({ match: "none", rows: [] });
   });
 
-  it("falls back to the wines sharing the most naming words, marked partial, when the whole query matches nothing", () => {
-    const sentence = searchCatalog(catalog, "six bottles of clos rougeard from the delivery");
-    // "bottles" is one slip from the package kind, so the bottle outranks the magnum.
-    expect(sentence).toEqual({ match: "partial", rows: [rougeard] });
-    // Numbers, sizes and filler alone never make a partial match.
+  it("checks a vintage, a size and a package against their own field, and never lets them slip", () => {
+    expect(searchCatalog(catalog, "rougeard 2018")).toMatchObject({ match: "partial" });
+    expect(searchCatalog(catalog, "rougeard 375")).toMatchObject({ match: "partial" });
+    expect(searchCatalog(catalog, "rougeard keg")).toMatchObject({ match: "partial" });
+    // A 2000 ml package is not the 2000 vintage.
+    const riesling = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Riesling", vintageYear: 2019, volumeMl: 2000 });
+    expect(searchCatalog([riesling], "Riesling 2000")).toEqual({ match: "partial", rows: [riesling] });
+    expect(searchCatalog([riesling], "Riesling 2000ml 2019")).toEqual({ match: "exact", rows: [riesling] });
+    // A number in the name is not the size.
+    const numbered = catalogEntry(6, { producerName: "Synthetic Estate", wineName: "Chardonnay No. 750", volumeMl: 1500 });
+    expect(searchCatalog([numbered], "Chardonnay 750ml")).toEqual({ match: "partial", rows: [numbered] });
+    expect(searchCatalog([numbered], "Chardonnay 750")).toEqual({ match: "exact", rows: [numbered] });
+  });
+
+  it("lists by details alone only the wines that agree with all of them", () => {
+    expect(searchCatalog(catalog, "2019").rows).toHaveLength(2);
+    expect(searchCatalog(catalog, "2019 magnum")).toEqual({ match: "exact", rows: [rougeardMagnum] });
+    expect(searchCatalog([poyeux], "2019")).toEqual({ match: "none", rows: [] });
     expect(searchCatalog(catalog, "1999 the wine")).toEqual({ match: "none", rows: [] });
+  });
+
+  it("falls back to the wines agreeing with the most words, marked partial, and only when a name word points at them", () => {
+    const sentence = searchCatalog(catalog, "six bottles of clos rougeard from the delivery");
+    expect(sentence.match).toBe("partial");
+    expect(names(sentence.rows)).toEqual(names([rougeard, rougeardMagnum]));
+    // A package word, a vintage or a size never picks a wine nobody named.
+    expect(searchCatalog(catalog, "Sancerre bottles 2018")).toEqual({ match: "none", rows: [] });
     expect(searchCatalog(catalog, "sancerre")).toEqual({ match: "none", rows: [] });
+    expect(searchCatalog(catalog, "m")).toEqual({ match: "none", rows: [] });
   });
 
-  it("treats an empty or filler-only query as no query", () => {
+  it("lists everything for an empty query or one that asks for the wines, and nothing for a stray filler word", () => {
     for (const query of ["", "   ", "the wines", "!!"]) expect(searchCatalog(catalog, query)).toMatchObject({ match: "all" });
+    expect(searchCatalog(catalog, "a")).toEqual({ match: "none", rows: [] });
+    const a = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "A" });
+    expect(searchCatalog([...catalog, a], "a")).toEqual({ match: "exact", rows: [a] });
   });
 
-  it("splits digits from letters and folds accents", () => {
+  it("splits digits from letters, folds Latin accents and keeps the marks other scripts depend on", () => {
     expect(searchWords("Château d'Épernay 750ml NV2020")).toEqual(["chateau", "d", "epernay", "750", "ml", "nv", "2020"]);
+    expect(searchWords("コート")).not.toEqual(searchWords("ゴート"));
+    const koshu = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "甲州", vintageYear: 2019 });
+    expect(searchCatalog([koshu], "甲州 2019")).toEqual({ match: "exact", rows: [koshu] });
+    expect(searchCatalog([koshu], "甲州 2018")).toEqual({ match: "partial", rows: [koshu] });
+  });
+
+  it("stays within the stack on a very large partial result", () => {
+    const many = Array.from({ length: 150_000 }, (_, index) => catalogEntry(index + 1, { wineName: "Cuvee" }));
+    expect(searchCatalog(many, "cuvee sancerre").rows).toHaveLength(150_000);
   });
 
   it("answers from the records when nothing matches or nothing is approved", async () => {
@@ -85,6 +133,12 @@ describe("catalog_search", () => {
     const empty = await run(undefined, []);
     expect(empty.data).toMatchObject({ match: "all", wines: [], matched: 0, approvedPackages: 0 });
     expect(empty.evidence).toEqual([expect.objectContaining({ kind: "catalog_read", label: "approved catalog read · 0 approved" })]);
+  });
+
+  it("never tells the model that a filtered list shows what is approved", () => {
+    const listing = createReadToolRegistry(fakePorts({ catalog }).ports).list(context()).find((tool) => tool.name === "catalog_search");
+    expect(listing?.description).toMatch(/never shows it is not approved/);
+    expect(listing?.description).not.toMatch(/not listed is not approved/);
   });
 
   it("cuts at the row cap and the evidence ceiling and says so", async () => {

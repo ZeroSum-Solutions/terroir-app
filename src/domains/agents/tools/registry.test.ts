@@ -153,7 +153,7 @@ describe("tool registry", () => {
       policyRevision: `policy-${"b".repeat(64)}`,
     });
 
-    it("runs every tool for a grant with can_view_catalog", async () => {
+    it("lists every tool, and runs one, for a grant with can_view_catalog", async () => {
       const registry = createReadToolRegistry(fakePorts({ stock }).ports);
       const context = built(["can_receive", "can_view_catalog"]);
       expect(registry.list(context)).toHaveLength(5);

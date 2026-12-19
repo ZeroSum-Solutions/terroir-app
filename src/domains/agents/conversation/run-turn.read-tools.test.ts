@@ -5,7 +5,7 @@ import { createReadToolRegistry, type ToolPorts } from "../tools";
 import {
   bottle, bottleRecord, catalogEntry, costRow, fakePorts, identity, lot, receiptLine, type FakeData,
 } from "../tools/fixtures.test-helper";
-import type { TurnContext, TurnResult } from "./ports";
+import type { ModelStep, TurnContext, TurnModel, TurnResult } from "./ports";
 import { TURN_EVIDENCE_LIMIT } from "./evidence";
 import { MAX_SIZE } from "./json-value";
 import { runTurn } from "./run-turn";
@@ -63,7 +63,7 @@ const toolReplies = (seen: { role: string; text: string }[][]) =>
   seen.at(-1)!.filter((message) => message.role === "tool").map((message) => JSON.parse(message.text) as Record<string, unknown>);
 
 describe("runTurn over the real read tools", () => {
-  it("runs all four tools in one turn and answers grounded in their evidence", async () => {
+  it("runs the stock, bottle, receiving and screen tools in one turn and answers grounded in their evidence", async () => {
     const { result, model } = run([
       call("c1", "stock_on_hand"), call("c2", "bottle_history", { bottleId: bottleRecord().bottleId }),
       call("c3", "receiving_recent"), call("c4", "screen_describe_entity"), say,
@@ -167,19 +167,28 @@ describe("runTurn over the real read tools", () => {
     expect(store.stock.bottles).toBe(0);
   });
 
-  it("finds a wine the person misspelled and proposes with the ids the lookup showed the model", async () => {
+  it("receives a wine never stocked here: the model proposes with the ids it read from the lookup", async () => {
     const store = memoryProposals();
     const approved = catalogEntry(1, { ...at, ...WINE });
-    const { result, model } = run([
-      call("c1", "catalog_search", { query: "synthetic resreve" }),
-      { kind: "propose", intent: { kind: "receive.commit", approvalId: approved.approvalId, packageId: approved.packageId, packageCount: "6", sourceRef: "DEL-6" } },
-    ], context(), world, store);
-    const done = await result;
+    // Nothing but the approval exists: no stock, no bottle, no earlier receipt to borrow ids from.
+    const tools = createReadToolRegistry(fakePorts({ catalog: [approved] }).ports);
+    const replies: { match: string; wines: { approvalId: string; packageId: string }[] }[] = [];
+    const model: TurnModel = {
+      async next({ messages }) {
+        const reply = messages.filter((message) => message.role === "tool").at(-1);
+        if (!reply) return call("c1", "catalog_search", { query: "synthetic resreve" }) as ModelStep;
+        const { data } = JSON.parse(reply.text) as { data: (typeof replies)[number] };
+        replies.push(data);
+        const [wine] = data.wines;
+        return { kind: "propose", intent: { kind: "receive.commit", approvalId: wine.approvalId, packageId: wine.packageId, packageCount: "6", sourceRef: "DEL-6" } } as ModelStep;
+      },
+    };
+    const done = await runTurn({ context: context(), message: "Receive six Synthetic Resreve, delivery DEL-6", history: [], model, tools, writer: store.writer });
     expect(done.kind).toBe("proposal");
-    const [reply] = toolReplies(model.seen);
-    expect(reply).toMatchObject({ truncated: false, data: { match: "close", matched: 1, approvedPackages: 1,
-      wines: [{ approvalId: approved.approvalId, packageId: approved.packageId }] } });
+    expect(replies).toEqual([expect.objectContaining({ match: "close", matched: 1, approvedPackages: 1 })]);
+    expect(replies[0].wines).toEqual([expect.objectContaining({ approvalId: approved.approvalId, packageId: approved.packageId })]);
     expect(store.rows.size).toBe(1);
+    expect(JSON.stringify([...store.rows.values()])).toContain(approved.approvalId);
     expect(store.stock.bottles).toBe(0);
   });
 
