@@ -50,6 +50,15 @@ describe("resolveAgentContext", () => {
     expect(built.limits.canSeeCost).toBe(false);
   });
 
+  it("chooses the same grant whatever order the rows come back in", async () => {
+    const low = grant({ id: IDS.grantVenue, can_count: true });
+    const high = grant({ id: IDS.grantOtherVenue, can_receive: true });
+    const forward = await context(world([low, high]));
+    const backward = await context(world([high, low]));
+    expect(forward.actor.capabilities).toEqual(["can_count", "can_view_catalog"]);
+    expect(backward.actor).toEqual(forward.actor);
+  });
+
   it("takes cost visibility from the server's grant, never from the hint", async () => {
     const withCost = await context(world([grant({ view_cost: true })]));
     expect(withCost.limits.canSeeCost).toBe(true);

@@ -49,6 +49,11 @@ export type AgentGrantRow = z.infer<typeof grantRowSchema>;
 
 export type AgentGrantScope = { actorId: string; businessId: string; venueId: string };
 
+const byId = (left: AgentGrantRow, right: AgentGrantRow) => {
+  const a = left.id.toLowerCase(), b = right.id.toLowerCase();
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
 const same = (left: string | null, right: string | null) =>
   left !== null && right !== null && left.toLowerCase() === right.toLowerCase();
 
@@ -78,7 +83,8 @@ export function coveringGrants(grants: readonly AgentGrantRow[], scope: AgentGra
  * ledger requires one grant to carry every capability an action needs.
  */
 export function selectGrant(covering: readonly AgentGrantRow[]): AgentGrantRow | undefined {
-  const catalog = covering.filter((grant) => grant.can_view_catalog);
+  // Ordered by id so the choice never depends on the order rows come back in.
+  const catalog = covering.filter((grant) => grant.can_view_catalog).sort(byId);
   return catalog.find((grant) => grant.scope_kind === "venue")
     ?? catalog.find((grant) => grant.scope_kind === "business_all");
 }
@@ -94,7 +100,7 @@ export function grantCapabilities(grant: AgentGrantRow): AgentCapability[] {
  */
 export function deriveGrantRevision(covering: readonly AgentGrantRow[]): string {
   const rows = [...covering]
-    .sort((left, right) => left.id.toLowerCase().localeCompare(right.id.toLowerCase()))
+    .sort(byId)
     .map((grant) => ({
       id: grant.id.toLowerCase(),
       scope: grant.scope_kind,
