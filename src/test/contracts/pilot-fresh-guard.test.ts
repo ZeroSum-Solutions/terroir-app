@@ -125,6 +125,19 @@ describe("the fixture's guarded operations", () => {
     expect(stack.db.users.size).toBe(7);
   });
 
+  it("treats every Auth request but GET as a write, HEAD and OPTIONS included", async () => {
+    const stack = fakeStack(home);
+    const fixture = await createPilotFreshFixture(stack.deps);
+    stack.hooks.authElsewhere = true;
+    const auth = fixture.createAnonymousClient().auth as unknown as { fetch: typeof fetch; url: string };
+    const sent = stack.log.sent.length;
+    for (const method of ["HEAD", "OPTIONS"]) {
+      await expect(auth.fetch(`${auth.url}/logout`, { method })).rejects.toThrow(/does not hold the witness user .* No Auth write was sent/);
+    }
+    expect(stack.log.sent.slice(sent).filter((one) => one.method !== "GET")).toEqual([]);
+    expect(stack.db.users.size).toBe(7);
+  });
+
   it("refuses once the runner's record changed after the fixture was created (identity changed after issuance)", async () => {
     const stack = fakeStack(home);
     const fixture = await createPilotFreshFixture(stack.deps);

@@ -9,8 +9,8 @@
 //               anonymous client and the JWT clients) sends through guardedFetch.
 //               For EACH mutating request (any method but GET, HEAD and OPTIONS) it
 //               re-checks the record and that both containers are still the ones the
-//               runner inspected. Before ANY Auth write (every mutating request to
-//               /auth/v1/: admin calls, password sign-in, signup, logout) it first
+//               runner inspected. Before ANY Auth write (every request to /auth/v1/
+//               but a GET: admin calls, password sign-in, signup, logout) it first
 //               reads a WITNESS (below): the batch's own one inside withWitness, or a
 //               one-shot witness armed for that single request outside a batch. Then
 //               it re-checks the record and the containers once more, immediately
@@ -147,10 +147,12 @@ export function guardedOps(deps: PilotFreshDeps) {
 
   const guardedFetch: typeof fetch = async (input, init) => {
     const { url, method } = requestOf(input, init);
-    if (!SAFE_METHODS.has(method)) {
+    // Every Auth request but GET counts as an Auth write, HEAD and OPTIONS included.
+    const authWrite = method !== "GET" && new URL(url).pathname.startsWith("/auth/v1/");
+    if (authWrite || !SAFE_METHODS.has(method)) {
       try {
         assertHttpStillVerified(runtime, deps.guard);
-        if (new URL(url).pathname.startsWith("/auth/v1/")) {
+        if (authWrite) {
           // Inside a batch its witness; outside one, a witness for this request alone.
           if (witness !== null) await checkWitness(witness);
           else await underWitness(async () => undefined);

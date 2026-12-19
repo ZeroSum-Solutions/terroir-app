@@ -159,7 +159,7 @@ owner SQL statement it re-checks the record, the lock holder and the URLs, and e
 owner transaction first refuses a cluster whose `system_identifier` differs from the
 marker's. Before every write request to Auth or the API it re-inspects both containers
 (ids, start times and the data volume). Before every Auth write (any request to
-`/auth/v1/` but GET, HEAD and OPTIONS: admin calls, password sign-in, signup) it proves
+`/auth/v1/` but a GET, HEAD and OPTIONS included: admin calls, password sign-in, signup) it proves
 which database Auth uses: owner SQL inserts a witness Auth user (`pilot-fresh-witness-<hex>@example.test`)
 into the verified database, the fixture reads that user back by id through the Auth
 admin API and its signup restaurant through the API, re-checks the lock and the
@@ -218,7 +218,9 @@ scope rows stay. Leftovers accumulate, so on the local stack only, under the loc
    if it does not match. A `pending` record is cleaned up from what it names: the run's
    users are found by their exact emails and their signup restaurants by their exact
    names, more than one match refuses, and the same ownership checks run as for a
-   complete record.
+   complete record. With fewer than all seven users it is treated as a part-way setup
+   only while the run's operating group is absent; a group that exists means the
+   provisioning committed, and the record is refused.
 4. Retained runs are not removed piecemeal: their ledger rows are immutable. When they
    get in the way, rebuild the local stack with `pnpm db:bootstrap --recreate` (this
    project's stack only), then rerun the live suites.
