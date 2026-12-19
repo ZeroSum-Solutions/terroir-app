@@ -126,7 +126,7 @@ export const proposalTransportUsers: readonly TransportUser[] = [
   { file: "src/app/api/pilot/agent/turn/route.ts", reason: "Row `Run an assistant turn`: a conversation turn that ends in at most one proposal." },
   { file: "src/domains/agents/conversation/propose-step.ts", reason: "Comment only; names the capabilities the propose function checks. Reached from the turn route." },
   { file: "src/domains/agents/ports.ts", reason: "Comment only; says the transport reaches the propose function and nothing else." },
-  { file: "src/test/contracts/agent-action-map.data.ts", reason: "Row `Run an assistant turn` names the propose-only writer by function, a not-covered line names the client's markers, and the scope paragraph names `proposalOnlyFetch`." },
+  { file: "src/test/contracts/agent-action-map.data.ts", reason: "Row `Run an assistant turn` names the propose-only writer by function, a line in the list of limits names the client's markers, and the scope paragraph names `proposalOnlyFetch`." },
   { file: "src/test/contracts/agent-action-map.helpers.ts", reason: "This check's own marker list." },
   { file: "src/types/database.ts", reason: "Generated database types name every function, including the propose function." },
 ];
