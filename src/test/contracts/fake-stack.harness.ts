@@ -20,6 +20,8 @@ export function fakeStack(home: string) {
   const db = {
     users: new Map<string, string>(),
     restaurants: new Map<string, Restaurant>(),
+    /** Grants the exact revoke statement revoked. */
+    revokedGrants: new Set<string>(),
   };
   const log = { sent: [] as Sent[], sql: [] as string[], queries: [] as string[] };
   const hooks = {
@@ -76,6 +78,11 @@ export function fakeStack(home: string) {
         if (db.restaurants.get(id)?.name === name) db.restaurants.delete(id);
       }
     }
+    const revoke = sql.match(/^DO \$pilot_fresh_revoke\$[\s\S]*WHERE id = '([^']+)'::uuid AND actor_id/);
+    if (revoke) {
+      if (db.revokedGrants.has(revoke[1])) throw new Error("PILOT_FRESH_REVOKE: 0 grant(s) revoked, expected exactly 1");
+      db.revokedGrants.add(revoke[1]);
+    }
     const agent = sql.match(/DELETE FROM public\.restaurants WHERE id = '([^']+)'::uuid AND name = '([^']+)';\n  GET DIAGNOSTICS removed/);
     if (agent) {
       const row = db.restaurants.get(agent[1]);
@@ -95,6 +102,8 @@ export function fakeStack(home: string) {
       const email = db.users.get(state[2]);
       return email === undefined ? [] : [email === state[1] ? "t" : "f"];
     }
+    const grant = sql.match(/^SELECT revoked_at IS NULL FROM public\.scope_grants\s+WHERE id = '([^']+)'::uuid AND actor_id = '[^']+'::uuid$/);
+    if (grant) return [db.revokedGrants.has(grant[1]) ? "f" : "t"];
     const signup = sql.match(/m\.user_id = '([^']+)'::uuid AND m\.role = 'owner' AND r\.name = '([^']+)'/);
     if (signup) {
       return [...db.restaurants].filter(([, row]) => row.member === signup[1] && row.name === signup[2]).map(([id]) => id);

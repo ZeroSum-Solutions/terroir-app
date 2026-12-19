@@ -189,7 +189,7 @@ export function buildProvisioningSql(
     a1Cost: freshId(runId, "grant-a1cost"),
     a2: freshId(runId, "grant-a2"),
     b1: freshId(runId, "grant-b1"),
-    revoked: freshId(runId, "grant-revoked"),
+    revoked: revokedGrantId(runId),
     agent: freshId(runId, "grant-agent"),
   };
   const actorRow = (name: PilotFreshActorName): string =>
@@ -313,14 +313,33 @@ $agent_no_legacy$;
   return { ids, sql };
 }
 
+/** The one venue grant the fixture gives the "revoked" actor (see buildProvisioningSql). */
+export function revokedGrantId(runId: string): string {
+  return freshId(runId, "grant-revoked");
+}
+
+/** The owner session's read of whether that grant is still active: "t" while it is. */
+export function grantActiveSql(grantId: string, actorRowId: string): string {
+  return `SELECT revoked_at IS NULL FROM public.scope_grants
+    WHERE id = ${sqlLiteral(grantId)}::uuid AND actor_id = ${sqlLiteral(actorRowId)}::uuid`;
+}
+
 /**
- * Builds the owner-role revoke SQL for a single actor's active scope grant.
+ * Revokes exactly one active grant of the actor, by the actor, at the time the undo
+ * journal recorded (a grant_revoked entry), and raises unless exactly one row changed.
  */
-export function buildRevokeSql(actorAuthUserId: string): string {
-  return `UPDATE public.scope_grants
-         SET revoked_at = now(), revoked_by_actor_id = (
-           SELECT id FROM public.actors WHERE auth_user_id = ${sqlLiteral(actorAuthUserId)}
-         )
-         WHERE actor_id = (SELECT id FROM public.actors WHERE auth_user_id = ${sqlLiteral(actorAuthUserId)})
-           AND revoked_at IS NULL;`;
+export function buildRevokeSql(grantId: string, actorRowId: string, at: string): string {
+  return `DO $pilot_fresh_revoke$
+DECLARE
+  touched bigint;
+BEGIN
+  UPDATE public.scope_grants
+     SET revoked_at = ${sqlLiteral(at)}::timestamptz, revoked_by_actor_id = ${sqlLiteral(actorRowId)}::uuid
+   WHERE id = ${sqlLiteral(grantId)}::uuid AND actor_id = ${sqlLiteral(actorRowId)}::uuid AND revoked_at IS NULL;
+  GET DIAGNOSTICS touched = ROW_COUNT;
+  IF touched <> 1 THEN
+    RAISE EXCEPTION 'PILOT_FRESH_REVOKE: % grant(s) revoked, expected exactly 1', touched;
+  END IF;
+END
+$pilot_fresh_revoke$;`;
 }

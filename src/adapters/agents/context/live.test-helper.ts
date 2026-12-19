@@ -226,9 +226,23 @@ export function archiveBusiness(fixture: PilotFreshFixture, tenantId: string): (
   );
 }
 
+/**
+ * Revokes one of the run's active grants, journaled like every other change. 0152 makes
+ * a revocation permanent, so the step at the end of the test only confirms the grant
+ * still holds this exact revocation (a replay counts it as kept) and drops the entry.
+ */
 export function revokeGrant(fixture: PilotFreshFixture, grantId: string, by: PilotFreshActorName): void {
-  ownerSql(`update public.scope_grants set revoked_at = now(), revoked_by_actor_id = ${sqlLiteral(actorIdOf(fixture, by))}
-    where id = ${sqlLiteral(grantId)} and revoked_at is null;`);
+  const revokedBy = actorIdOf(fixture, by);
+  const grant = sqlLiteral(grantId);
+  const [state] = ownerQuery(`select revoked_at is null from public.scope_grants where id = ${grant}`);
+  if (state !== "t") throw new Error("the grant is not active");
+  const at = journalTimestamp();
+  journaled(
+    fixture,
+    { kind: "grant_revoked", grantId, revokedBy, prior: null, changed: at },
+    `update public.scope_grants set revoked_at = ${sqlLiteral(at)}::timestamptz, revoked_by_actor_id = ${sqlLiteral(revokedBy)}
+     where id = ${grant} and revoked_at is null;`,
+  );
 }
 
 /**

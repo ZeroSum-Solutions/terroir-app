@@ -327,3 +327,21 @@ describe("replayJournal", () => {
     expect(ran).toEqual([]);
   });
 });
+
+describe("the agent live helper's writes", () => {
+  const helper = readFileSync(join(process.cwd(), "src/adapters/agents/context/live.test-helper.ts"), "utf8");
+
+  it("sends every owner write through journaled(), the revocation included", () => {
+    const body = (name: string) => {
+      const start = helper.indexOf(`function ${name}(`);
+      expect(start, name).toBeGreaterThan(-1);
+      const end = helper.indexOf("\n}\n", start);
+      return helper.slice(start, end);
+    };
+    // ownerSql is called only by journaled(): its restore and its change, nowhere else.
+    const outside = helper.replace(body("journaled"), "").replace(/export function ownerSql\(/, "");
+    expect(outside.match(/ownerSql\(/g) ?? []).toEqual([]);
+    expect(body("revokeGrant")).toMatch(/journaled\(\s*fixture,\s*\{ kind: "grant_revoked", grantId, revokedBy, prior: null, changed: at \}/);
+    expect(body("revokeGrant")).not.toMatch(/now\(\)/);
+  });
+});

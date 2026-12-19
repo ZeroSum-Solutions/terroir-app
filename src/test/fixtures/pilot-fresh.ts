@@ -109,6 +109,8 @@ import { randomBytes } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { forgetUndo, journalTimestamp, recordUndo } from "../../../scripts/local/live-journal.mjs";
+
 import {
   FRESH_CANDIDATE,
   FRESH_ID_PREFIX,
@@ -127,7 +129,7 @@ import {
 import { signupRestaurantName, type PilotFreshCleanupOutcome } from "./pilot-fresh-cleanup-sql";
 import { guardedOps, type PilotFreshDeps } from "./pilot-fresh-guarded";
 import type { PilotFreshRunRecord } from "./pilot-fresh-record";
-import { buildProvisioningSql, buildRevokeSql, type ProvisioningIds } from "./pilot-fresh-sql";
+import { buildProvisioningSql, buildRevokeSql, grantActiveSql, revokedGrantId, type ProvisioningIds } from "./pilot-fresh-sql";
 import { cleanupRun, message, rollbackSetup, throwIfRefused } from "./pilot-fresh-teardown";
 
 export { checkPilotFreshRun, cleanupPilotFreshRun } from "./pilot-fresh-teardown";
@@ -164,6 +166,11 @@ export type PilotFreshFixture = {
   /** Clients whose every mutating request passes the guard (./pilot-fresh-guarded). */
   createAnonymousClient(): FreshDb;
   createJwtClient(actor: PilotFreshActorName): Promise<{ client: FreshDb; accessToken: string }>;
+  /**
+   * Revokes the actor's one venue grant. The revocation is journaled first (a
+   * grant_revoked entry: 0152 makes it permanent, so a replay counts it as kept,
+   * never restores it) and the entry is dropped once cleanup() succeeded.
+   */
   revoke(actor: "revoked"): Promise<void>;
   /**
    * Deletes every row and Auth user this fixture created: the signups' restaurants
@@ -232,6 +239,8 @@ export async function createPilotFreshFixture(deps: PilotFreshDeps = {}): Promis
     ids,
   };
   const { businesses, venues, catalog } = ids;
+  const journalHome = (deps.guard?.env ?? process.env).HOME ?? "";
+  const revocations: string[] = [];
 
   return {
     runId,
@@ -256,8 +265,22 @@ export async function createPilotFreshFixture(deps: PilotFreshDeps = {}): Promis
       return { accessToken, client: ops.jwt(accessToken) };
     },
     async revoke(actorName) {
-      ops.owner(buildRevokeSql(actors[actorName].id));
+      const grantId = revokedGrantId(runId);
+      const actorRowId = ids.actorRowIds[actorName];
+      // A guarded read first: a lost lock or a changed record refuses before the journal is written.
+      const [active] = ops.ownerQuery(grantActiveSql(grantId, actorRowId));
+      if (active !== "t") throw new Error(`Fresh pilot fixture grant of "${actorName}" is not active, so it cannot be revoked.`);
+      const at = journalTimestamp();
+      revocations.push(recordUndo(journalHome, runtime.verification.systemIdentifier, {
+        kind: "grant_revoked", runId, grantId, revokedBy: actorRowId, prior: null, changed: at,
+      }));
+      ops.owner(buildRevokeSql(grantId, actorRowId, at));
     },
-    cleanup: () => cleanupRun(record, ops),
+    async cleanup() {
+      const outcome = await cleanupRun(record, ops);
+      // The revoked grant is gone, or kept with the run's history: its entry is done.
+      for (const id of revocations.splice(0)) forgetUndo(journalHome, id);
+      return outcome;
+    },
   };
 }

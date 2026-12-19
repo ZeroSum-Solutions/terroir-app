@@ -4,7 +4,7 @@
 // admin write also needs the batch's witness served back through the API. psql
 // and the HTTP transport are recording fakes (./fake-stack.harness), so a
 // refusal is proven by what was NOT sent.
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,8 +12,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { lockDirFor } from "../../../scripts/db/lock.mjs";
 import { OWNED_ENDPOINTS } from "../../../scripts/db/stack.mjs";
+import { journalDirFor } from "../../../scripts/local/live-journal.mjs";
 import { VERIFICATION_VARIABLE } from "../../../scripts/local/live-verification.mjs";
-import { cleanupPilotFreshRun, createPilotFreshFixture } from "../fixtures/pilot-fresh";
+import { cleanupPilotFreshRun, createPilotFreshFixture, freshId } from "../fixtures/pilot-fresh";
 import { ownerScript } from "../fixtures/pilot-fresh-sql";
 import { fakeStack } from "./fake-stack.harness";
 import { CLUSTER, DB, inspectAs, issueAs } from "./verified-run.harness";
@@ -24,6 +25,12 @@ afterEach(() => { rmSync(home, { recursive: true, force: true }); });
 
 const WITNESS_INSERT = /^INSERT INTO auth\.users [\s\S]*'f153a000-[^']+'::uuid, 'authenticated', 'authenticated',\s+'pilot-fresh-witness-[0-9a-f]{24}@example\.test'[\s\S]*'Pilot Fresh witness [0-9a-f]{24}'\)/;
 const WITNESS_DELETE = /^DELETE FROM public\.restaurants r WHERE r\.name = 'Pilot Fresh witness [0-9a-f]{24}'[\s\S]*DELETE FROM auth\.users WHERE id = /;
+/** The undo journal entries on disk under the test HOME. */
+const journal = (): Record<string, unknown>[] => {
+  const dir = journalDirFor(home);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as Record<string, unknown>);
+};
 const authReads = (sent: { method: string; path: string }[]) =>
   sent.filter((one) => one.method === "GET" && one.path.startsWith("/auth/v1/admin/users/")).length;
 
@@ -57,7 +64,35 @@ describe("the fixture's guarded operations", () => {
     await expect(fixture.cleanup()).rejects.toThrow(/REFUSING: no verification record under a held stack lock/);
     await expect(fixture.revoke("revoked")).rejects.toThrow(/REFUSING/);
     expect(stack.log.sql).toHaveLength(statements);
+    expect(journal()).toEqual([]);
     expect(stack.deletes()).toEqual([]);
+  });
+
+  it("journals the revocation before it is sent, revokes exactly that grant at that time, and drops the entry after cleanup", async () => {
+    const stack = fakeStack(home);
+    const fixture = await createPilotFreshFixture(stack.deps);
+    let seen: Record<string, unknown>[] | null = null;
+    stack.hooks.sql = (sql) => { if (sql.includes("revoked_at")) seen = journal(); };
+    await fixture.revoke("revoked");
+    const grantId = freshId(fixture.runId, "grant-revoked");
+    const revokedBy = freshId(fixture.runId, "actor-revoked");
+    // The entry was on disk when the change went out, naming the exact time the change used.
+    expect(seen).toEqual([expect.objectContaining({
+      kind: "grant_revoked", runId: fixture.runId, systemIdentifier: CLUSTER, grantId, revokedBy, prior: null,
+    })]);
+    const at = String(seen![0].changed);
+    const sent = stack.log.sql.at(-1)!;
+    expect(sent).toContain(`SET revoked_at = '${at}'::timestamptz, revoked_by_actor_id = '${revokedBy}'::uuid`);
+    expect(sent).toContain(`WHERE id = '${grantId}'::uuid AND actor_id = '${revokedBy}'::uuid AND revoked_at IS NULL;`);
+    expect(sent).toMatch(/IF touched <> 1 THEN\s+RAISE EXCEPTION 'PILOT_FRESH_REVOKE/);
+    expect(journal()).toHaveLength(1);
+    // A second revoke finds the grant revoked and writes nothing.
+    const statements = stack.log.sql.length;
+    await expect(fixture.revoke("revoked")).rejects.toThrow(/is not active, so it cannot be revoked/);
+    expect(stack.log.sql).toHaveLength(statements);
+    expect(journal()).toHaveLength(1);
+    expect(await fixture.cleanup()).toEqual({ kind: "removed" });
+    expect(journal()).toEqual([]);
   });
 
   it("refuses once the runner's record changed after the fixture was created (identity changed after issuance)", async () => {
@@ -68,6 +103,7 @@ describe("the fixture's guarded operations", () => {
     await expect(fixture.revoke("revoked")).rejects.toThrow(/record changed after this suite started/);
     await expect(fixture.cleanup()).rejects.toThrow(/record changed after this suite started/);
     expect(stack.log.sql).toHaveLength(statements);
+    expect(journal()).toEqual([]);
     expect(stack.deletes()).toEqual([]);
   });
 
