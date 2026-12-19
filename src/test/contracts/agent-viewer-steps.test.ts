@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { viewerPaths } from "../../../scripts/local/agent-viewer-files.mjs";
-import { cleanupViewer, provisionViewer } from "../../../scripts/local/agent-viewer-steps";
+import { checkViewer, cleanupViewer, provisionViewer } from "../../../scripts/local/agent-viewer-steps";
 import { fakeStack } from "./fake-stack.harness";
 
 let home: string;
@@ -68,5 +68,21 @@ describe("agent:viewer steps", () => {
     expect(readFileSync(paths.run, "utf8")).toBe("an earlier record");
     expect(existsSync(paths.credentials)).toBe(false);
     expect(stack.db.users.size).toBe(0);
+  });
+
+  it("checks a rejected record read-only and changes nothing, so the command never replays or cleans up after it", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    await provisionViewer(paths.credentials, paths.run, stack.deps);
+    await expect(checkViewer(paths.run, stack.deps)).resolves.toBeUndefined();
+    const record = JSON.parse(readFileSync(paths.run, "utf8"));
+    stack.db.users.set(record.run.authUserIds.a1, "someone-else@example.test");
+    stack.log.sql.length = 0;
+    stack.log.sent.length = 0;
+    await expect(checkViewer(paths.run, stack.deps)).rejects.toThrow(/^REFUSING: the run record does not match the verified database; nothing was changed/);
+    expect(stack.log.sql).toEqual([]);
+    expect(stack.log.sent.filter((sent) => sent.method !== "GET")).toEqual([]);
+    expect(stack.db.users.size).toBe(7);
+    expect(existsSync(paths.run)).toBe(true);
   });
 });

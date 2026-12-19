@@ -4,7 +4,7 @@
 import { rmSync } from "node:fs";
 
 import {
-  cleanupPilotFreshRun, createPilotFreshFixture, type PilotFreshDeps,
+  checkPilotFreshRun, cleanupPilotFreshRun, createPilotFreshFixture, type PilotFreshDeps,
 } from "../../src/test/fixtures/pilot-fresh";
 
 import {
@@ -41,6 +41,17 @@ export async function provisionViewer(credentialsPath: string, runPath: string, 
   }
   console.log(`agent:viewer provisioned ${viewer.email} (run ${fixture.runId}); credentials at ${credentialsPath} (mode 0600)`);
   console.log(`agent:viewer workspace: businessId ${fixture.ids.businesses.a} venueId ${fixture.ids.venues.a1}`);
+}
+
+/**
+ * Checks the whole recorded run against the verified database without changing it:
+ * the outer shape, the ids recomputed from the run id, the cluster, and (in one
+ * read-only transaction) that every recorded row is still this run's.
+ */
+export async function checkViewer(runPath: string, deps: PilotFreshDeps = {}): Promise<void> {
+  const record = readRunRecord(runPath);
+  await checkPilotFreshRun(record.run, deps);
+  console.log(`agent:viewer checked the recorded run ${record.run.runId}; nothing was changed`);
 }
 
 /** Removes the recorded run, then its files; a kept or failed cleanup keeps the record. */

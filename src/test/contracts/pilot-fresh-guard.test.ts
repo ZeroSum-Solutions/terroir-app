@@ -22,7 +22,10 @@ let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), "pilot-fresh-guard-")); });
 afterEach(() => { rmSync(home, { recursive: true, force: true }); });
 
-const WITNESS_INSERT = /^INSERT INTO public\.restaurants \(id, name\) VALUES \('f153a000-[^']+', 'Pilot Fresh witness [0-9a-f]{24}'\);$/;
+const WITNESS_INSERT = /^INSERT INTO auth\.users [\s\S]*'f153a000-[^']+'::uuid, 'authenticated', 'authenticated',\s+'pilot-fresh-witness-[0-9a-f]{24}@example\.test'[\s\S]*'Pilot Fresh witness [0-9a-f]{24}'\)/;
+const WITNESS_DELETE = /^DELETE FROM public\.restaurants r WHERE r\.name = 'Pilot Fresh witness [0-9a-f]{24}'[\s\S]*DELETE FROM auth\.users WHERE id = /;
+const authReads = (sent: { method: string; path: string }[]) =>
+  sent.filter((one) => one.method === "GET" && one.path.startsWith("/auth/v1/admin/users/")).length;
 
 describe("the fixture's guarded operations", () => {
   it("provisions under a witness, binds the record to the verified cluster and removes everything on cleanup", async () => {
@@ -30,10 +33,12 @@ describe("the fixture's guarded operations", () => {
     const fixture = await createPilotFreshFixture(stack.deps);
     expect(stack.posts()).toBe(7);
     expect(stack.log.sql[0]).toMatch(WITNESS_INSERT);
-    expect(stack.log.sql[1]).toMatch(/^DELETE FROM public\.restaurants WHERE id = /);
+    expect(stack.log.sql[1]).toMatch(WITNESS_DELETE);
     expect(stack.log.sql[2]).toContain("INSERT INTO public.operating_groups");
-    // The witness was read back before the batch and before each of the seven creates.
-    expect(stack.log.sent.filter((sent) => sent.method === "GET")).toHaveLength(8);
+    // The witness was read through Auth and through the API before the batch and
+    // before each of the seven creates.
+    expect(authReads(stack.log.sent)).toBe(8);
+    expect(stack.log.sent.filter((sent) => sent.method === "GET")).toHaveLength(16);
     const record = fixture.record();
     expect(record.systemIdentifier).toBe(CLUSTER);
     expect(Object.values(record.signupRestaurantIds)).toHaveLength(7);
@@ -80,7 +85,8 @@ describe("the fixture's guarded operations", () => {
     stack.inspect.current = inspectAs({ [OWNED_ENDPOINTS[0].name]: "id-replaced" });
     await expect(createPilotFreshFixture(stack.deps)).rejects.toThrow(/is not the container the runner verified/);
     expect(stack.posts()).toBe(0);
-    expect(stack.log.sent.filter((sent) => sent.path.startsWith("/auth/"))).toEqual([]);
+    // Only the witness reads went to Auth; no Auth write was dispatched.
+    expect(stack.log.sent.filter((sent) => sent.path.startsWith("/auth/") && sent.method !== "GET")).toEqual([]);
   });
 
   it("stops a batch whose lock is lost after the first create before the next request goes out", async () => {
@@ -113,17 +119,30 @@ describe("the fixture's guarded operations", () => {
     expect(stack.posts()).toBe(0);
     expect(stack.log.sql).toHaveLength(2);
     expect(stack.log.sql[0]).toMatch(WITNESS_INSERT);
+    expect(stack.log.sql[1]).toMatch(WITNESS_DELETE);
     expect(stack.db.restaurants.size).toBe(0);
+    expect(stack.db.users.size).toBe(0);
   });
 
-  it("stops after one create when Auth writes to a database the owner session cannot see, and never deletes there", async () => {
+  it("sends no Auth write at all when Auth uses a database other than the verified one", async () => {
     const stack = fakeStack(home);
     stack.hooks.authElsewhere = true;
-    const failure = createPilotFreshFixture(stack.deps);
-    await expect(failure).rejects.toThrow(/Auth reported user "a1" created, but the verified database does not hold it/);
-    await expect(failure).rejects.toThrow(/"a1" \(00000000-0000-4000-8000-000000000001\) are not in the verified database and were not deleted/);
-    expect(stack.posts()).toBe(1);
+    await expect(createPilotFreshFixture(stack.deps)).rejects.toThrow(/Auth at .* does not hold the witness user .* No Auth write was sent/);
+    expect(stack.posts()).toBe(0);
     expect(stack.deletes()).toEqual([]);
+    expect(stack.log.sent.filter((sent) => sent.method !== "GET")).toEqual([]);
+    expect(stack.log.sql).toHaveLength(2);
+    expect(stack.db.users.size).toBe(0);
+  });
+
+  it("re-checks the lock after the witness read and dispatches nothing when it was lost during that read", async () => {
+    const stack = fakeStack(home);
+    // Read 1 is the batch's own check; read 2 is the check in front of the first create.
+    stack.hooks.authRead = (n) => { if (n === 2) rmSync(lockDirFor(home), { recursive: true, force: true }); };
+    await expect(createPilotFreshFixture(stack.deps)).rejects.toThrow(/REFUSING: no verification record under a held stack lock/);
+    expect(authReads(stack.log.sent)).toBe(2);
+    expect(stack.posts()).toBe(0);
+    expect(stack.log.sent.filter((sent) => sent.method !== "GET")).toEqual([]);
   });
 
   it("cleans up a persisted run record under the same guards", async () => {

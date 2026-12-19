@@ -5,7 +5,8 @@
 // It takes the stack lock and makes the same checks as `pnpm verify:phase` for a live
 // suite: candidate status, both containers with their one 127.0.0.1 binding, the
 // migration history and the cluster behind the database URL, then issues the marker.
-// Only then does it run scripts/local/agent-viewer-fixture.ts with the live variables;
+// For cleanup it then checks the whole run record read-only, before the undo journal
+// replay and before any cleanup write. Only then does it run scripts/local/agent-viewer-fixture.ts with the live variables;
 // that step uses the shared fixture, whose every owner statement and Auth admin batch
 // re-checks the marker, the lock and the cluster. The lock is released on exit, so the
 // viewer outlives the command; `cleanup` takes the lock again and removes exactly the
@@ -38,6 +39,26 @@ export function parseViewerArgs(argv) {
   return { action, out };
 }
 
+/** Runs one fixture step (`check`, `provision` or `cleanup`) in the verified live environment. */
+function runStep(step, args, owned, marker) {
+  const argv = ["exec", "tsx", "scripts/local/agent-viewer-fixture.ts", step, ...args];
+  const result = spawnSync("pnpm", argv, { cwd: REPO_ROOT, env: e2eEnvironment(owned.status, process.env, marker), stdio: "inherit" });
+  if (result.signal) throw new Error(`interrupted: the viewer step was stopped by ${result.signal}`);
+  if (result.status !== 0) throw new Error(`agent:viewer ${step} failed (exit ${result.status})`);
+}
+
+/**
+ * Verifies the target and runs the action. For `cleanup`, the whole run record is
+ * checked against the verified database (read-only) after the marker is issued and
+ * before the undo journal is replayed: a rejected record changes nothing, not even
+ * through the replay. `verify` and `step` are injectable for the contracts.
+ */
+export function runViewer({ action, out, owned, verify = verifyLiveTarget, step = runStep }) {
+  const beforeReplay = action === "cleanup" ? (marker) => step("check", [], owned, marker) : undefined;
+  const { marker } = verify(owned, beforeReplay ? { beforeReplay } : {});
+  step(action, out ? [out] : [], owned, marker);
+}
+
 export function main(argv = process.argv.slice(2)) {
   assertCleanProcessEnvironment();
   assertCandidateConfig();
@@ -49,12 +70,7 @@ export function main(argv = process.argv.slice(2)) {
   const release = acquireStackLock({ command: `agent:viewer ${action}`, worktree: REPO_ROOT });
   try {
     console.log(`verify:phase stack: lock held by pid ${process.pid}`);
-    const owned = checkOwnedStack();
-    const { marker } = verifyLiveTarget(owned);
-    const args = ["exec", "tsx", "scripts/local/agent-viewer-fixture.ts", action, ...(out ? [out] : [])];
-    const result = spawnSync("pnpm", args, { cwd: REPO_ROOT, env: e2eEnvironment(owned.status, process.env, marker), stdio: "inherit" });
-    if (result.signal) throw new Error(`interrupted: the viewer step was stopped by ${result.signal}`);
-    if (result.status !== 0) throw new Error(`agent:viewer ${action} failed (exit ${result.status})`);
+    runViewer({ action, out, owned: checkOwnedStack() });
   } finally {
     release();
   }

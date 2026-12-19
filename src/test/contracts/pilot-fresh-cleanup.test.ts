@@ -71,12 +71,39 @@ describe("fixture cleanup", () => {
     expect(stack.db.users.size).toBe(0);
   });
 
-  it("keeps the users when their signup rows could not be removed, and says so", async () => {
+  it("stops at a failed signup cleanup: no scope cleanup runs after it and the users stay", async () => {
     const { stack, fixture } = await provisioned();
     stack.hooks.sql = (sql) => { if (isSignupCleanup(sql)) throw new Error("FRESH_SIGNUP_CLEANUP_INCOMPLETE: 1 signup row(s)"); };
-    await expect(fixture.cleanup()).rejects.toThrow(/could not remove this run's signup rows/);
+    await expect(fixture.cleanup()).rejects.toThrow(/^Fresh pilot fixture cleanup stopped: this run's signup rows were not removed, so nothing else was changed/);
+    expect(stack.log.sql.filter(isScopeCleanup)).toEqual([]);
     expect(stack.deletes()).toEqual([]);
     expect(stack.db.users.size).toBe(7);
+  });
+
+  it("checks the whole record read-only first and changes nothing when it does not match", async () => {
+    const { stack, fixture } = await provisioned();
+    const record = fixture.record();
+    stack.db.users.set(record.authUserIds.a1, "someone-else@example.test");
+    await expect(fixture.cleanup()).rejects.toThrow(/^REFUSING: the run record does not match the verified database; nothing was changed\. FRESH_RECORD_MISMATCH: a1: Auth user has another email/);
+    expect(stack.log.queries.filter((sql) => sql.startsWith("DO $record_check$"))).toHaveLength(1);
+    expect(stack.log.sql).toEqual([]);
+    expect(stack.log.sent.filter((sent) => sent.method !== "GET")).toEqual([]);
+  });
+});
+
+describe("the agent's legacy strip", () => {
+  it("removes only the captured signup restaurant and refuses the whole provisioning when it is not there by its name", async () => {
+    const stack = fakeStack(home);
+    const other = "00000000-0000-4000-9999-000000000001";
+    await expect(createPilotFreshFixture({
+      ...stack.deps,
+      beforeProvisioning: (actors) => {
+        // Another restaurant the agent belongs to, and its captured restaurant renamed.
+        stack.db.restaurants.set(other, { name: "Someone else's restaurant", member: actors.agent.id });
+        stack.db.restaurants.get(restaurantId(7))!.name = "Renamed";
+      },
+    })).rejects.toThrow(/^AGENT_SIGNUP_MISSING/);
+    expect(stack.db.restaurants.get(other)).toEqual(expect.objectContaining({ name: "Someone else's restaurant" }));
   });
 });
 
@@ -160,7 +187,8 @@ describe("a persisted run record", () => {
     stack.db.users.set(userId(3), "someone@example.test");
     await expect(cleanupPilotFreshRun(record, stack.deps))
       .rejects.toThrow(/REFUSING: the run record does not match the verified database; nothing was changed\. FRESH_RECORD_MISMATCH: a2: Auth user has another email/);
-    expect(stack.log.sql).toHaveLength(1);
+    // The check ran read-only; no write transaction was even started.
+    expect(stack.log.sql).toHaveLength(0);
     expectNothingChanged(stack);
   });
 

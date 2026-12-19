@@ -15,7 +15,7 @@ import { clusterGuardSql } from "../local/live-verification.mjs";
 import { parseTap, sqlSuiteScript } from "../local/verify-phase.mjs";
 import { acquireStackLock } from "./lock.mjs";
 import { forwardMigrations } from "./migrations.mjs";
-import { assertHistoryMatches, assertOwnedStack, candidateStatus, requireNetworkId } from "./stack.mjs";
+import { assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedQuery, requireNetworkId } from "./stack.mjs";
 
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */
 export const FORWARD_SQL_SUITES = [
@@ -149,9 +149,10 @@ function runForward() {
     candidateStatus();
     // Every statement goes to the database container just inspected, by its full id,
     // and that container's cluster must be the one behind the canonical database URL.
-    const read = stackReaders({ containers: assertOwnedStack(requireNetworkId()) });
+    const owned = { containers: assertOwnedStack(requireNetworkId()) };
+    const read = stackReaders(owned);
     const systemIdentifier = confirmCluster({ read });
-    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
+    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned));
     let passed = 0, failed = 0, skipped = 0;
     for (const path of FORWARD_SQL_SUITES) {
       let counts;
@@ -184,9 +185,10 @@ function runRollback() {
     candidateStatus();
     // Every statement goes to the database container just inspected, by its full id,
     // and that container's cluster must be the one behind the canonical database URL.
-    const read = stackReaders({ containers: assertOwnedStack(requireNetworkId()) });
+    const owned = { containers: assertOwnedStack(requireNetworkId()) };
+    const read = stackReaders(owned);
     const systemIdentifier = confirmCluster({ read });
-    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
+    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned));
     for (const pair of ROLLBACK_ROUNDTRIP_MIGRATIONS) {
       const sql = [
         "BEGIN;",

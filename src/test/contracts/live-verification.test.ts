@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { acquireStackLock, lockDirFor } from "../../../scripts/db/lock.mjs";
-import { OWNED_ENDPOINTS } from "../../../scripts/db/stack.mjs";
+import { DATA_DIRECTORY, OWNED_ENDPOINTS } from "../../../scripts/db/stack.mjs";
 import {
   FIXTURE_ID_BLOCK,
   RECORD_NAME,
@@ -31,15 +31,18 @@ const NETWORK_ID = "net-1";
 const alive = (pid: number) => pid === RUNNER;
 const started = (pid: number) => (pid === RUNNER ? "Sat Dec 19 07:00:00 2026" : null);
 const live = { alive, started };
-const CONTAINERS = Object.fromEntries(OWNED_ENDPOINTS.map(({ name }) => [name, { id: `id-${name}`, startedAt: "2026-12-19T00:00:00Z" }]));
+const CONTAINERS = Object.fromEntries(OWNED_ENDPOINTS.map(({ name, volume }) => [
+  name, { id: `id-${name}`, startedAt: "2026-12-19T00:00:00Z", ...(volume ? { volume } : {}) },
+]));
 const OWNED = { networkId: NETWORK_ID, containers: CONTAINERS, started };
 
-/** docker inspect as the runner saw it, optionally with one container replaced. */
-function inspectAs(replaced?: string) {
+/** docker inspect as the runner saw it, optionally with one container replaced or another data volume. */
+function inspectAs(replaced?: string, volume?: string) {
   return (name: string) => {
     const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name)!;
     return {
       Id: name === replaced ? "id-new" : `id-${name}`,
+      Mounts: endpoint.volume ? [{ Type: "volume", Name: volume ?? endpoint.volume, Destination: DATA_DIRECTORY }] : [],
       Config: { Labels: { "com.supabase.cli.project": "terroir-rebuild-local" } },
       State: { Running: true, Paused: false, StartedAt: "2026-12-19T00:00:00Z" },
       NetworkSettings: {
@@ -253,6 +256,10 @@ describe("assertStillVerified", () => {
       expect(() => assertStillVerified(env, captured(env), { ...live, containers: true, inspect: inspectAs(replaced) }))
         .toThrow(/is not the container the runner verified/);
     }
+    // The same container ids on another data volume: the storage changed, so it refuses.
+    const elsewhere = inspectAs(undefined, "supabase_db_another-project");
+    expect(() => assertStillVerified(env, captured(env), { ...live, containers: true, inspect: elsewhere }))
+      .toThrow(/does not keep \/var\/lib\/postgresql\/data on the project's volume/);
     const ipv6 = (name: string) => {
       const container = inspectAs()(name);
       const [port] = Object.keys(container.NetworkSettings.Ports);

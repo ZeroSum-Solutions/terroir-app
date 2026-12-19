@@ -40,6 +40,7 @@ import {
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
 import { forgetUndo, journalDirFor, recordUndo, undoStatement } from "../../../../scripts/local/live-journal.mjs";
+import { journalTimestamp } from "../../../../scripts/local/live-journal-plan.mjs";
 
 import { resolveAgentContext, type AgentContextResolution } from "./resolve";
 
@@ -145,17 +146,19 @@ export function insertBusinessGrant(fixture: PilotFreshFixture, input: {
 }): string {
   const id = freshId(fixture.runId, `business-grant-${randomUUID()}`);
   const grantedBy = actorIdOf(fixture, input.grantedBy);
+  // The exact time the grant is granted at; the undo revokes it at that same time.
+  const at = journalTimestamp();
   journaled(
     fixture,
-    { kind: "business_grant", grantId: id, revokedBy: grantedBy, prior: "revoked", changed: "active" },
+    { kind: "business_grant", grantId: id, revokedBy: grantedBy, prior: at, changed: null },
     `insert into public.scope_grants (
       id, actor_id, tenant_id, tenant_kind, scope_kind, venue_id, role_label,
-      can_view_catalog, view_cost, can_count, granted_by_actor_id
+      can_view_catalog, view_cost, can_count, granted_by_actor_id, granted_at
     ) values (
       ${sqlLiteral(id)}, ${sqlLiteral(actorIdOf(fixture, input.actor))}, ${sqlLiteral(input.businessId)},
       'business', 'business_all', null, ${sqlLiteral(input.role)},
       true, ${input.viewCost ? "true" : "false"}, ${input.canCount ? "true" : "false"},
-      ${sqlLiteral(grantedBy)}
+      ${sqlLiteral(grantedBy)}, ${sqlLiteral(at)}::timestamptz
     );`,
   );
   return id;
@@ -201,10 +204,12 @@ export function disableActor(fixture: PilotFreshFixture, name: PilotFreshActorNa
   const actorId = actorIdOf(fixture, name);
   const [state] = ownerQuery(`select disabled_at is null from public.actors where id = ${sqlLiteral(actorId)}`);
   if (state !== "t") throw new Error(`${name} is already disabled`);
+  const at = journalTimestamp();
   return journaled(
     fixture,
-    { kind: "actor_disabled", actorId, prior: "enabled", changed: "disabled" },
-    `update public.actors set disabled_at = now() where id = ${sqlLiteral(actorId)};`,
+    { kind: "actor_disabled", actorId, prior: null, changed: at },
+    `update public.actors set disabled_at = ${sqlLiteral(at)}::timestamptz
+     where id = ${sqlLiteral(actorId)} and disabled_at is null;`,
   );
 }
 
@@ -212,10 +217,12 @@ export function disableActor(fixture: PilotFreshFixture, name: PilotFreshActorNa
 export function archiveBusiness(fixture: PilotFreshFixture, tenantId: string): () => void {
   const [state] = ownerQuery(`select archived_at is null from public.tenants where id = ${sqlLiteral(tenantId)}`);
   if (state !== "t") throw new Error("the business is already archived");
+  const at = journalTimestamp();
   return journaled(
     fixture,
-    { kind: "tenant_archived", tenantId, prior: "active", changed: "archived" },
-    `update public.tenants set archived_at = now() where id = ${sqlLiteral(tenantId)};`,
+    { kind: "tenant_archived", tenantId, prior: null, changed: at },
+    `update public.tenants set archived_at = ${sqlLiteral(at)}::timestamptz
+     where id = ${sqlLiteral(tenantId)} and archived_at is null;`,
   );
 }
 

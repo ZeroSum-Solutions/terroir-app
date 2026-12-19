@@ -12,6 +12,8 @@
 // identity, and afterAll below deletes every row and Auth user the run
 // created — the suite is idempotent and self-cleaning rather than
 // accumulating fresh-profile state across runs.
+import { randomUUID } from "node:crypto";
+
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
@@ -137,3 +139,28 @@ describe.skipIf(!runPilotFreshLiveTests).sequential(
     });
   },
 );
+
+describe.skipIf(!runPilotFreshLiveTests).sequential("the agent's legacy strip (live)", () => {
+  test("refuses provisioning when the agent belongs to another restaurant, and that restaurant survives", async () => {
+    const target = ownerTargetFor(loadFreshRuntimeEnv());
+    const other = randomUUID();
+    const name = `Pilot Fresh strip probe ${other}`;
+    const exists = () => runOwnerQuery(target, `select count(*) from public.restaurants where id = ${sqlLiteral(other)}`);
+    try {
+      await expect(createPilotFreshFixture({
+        beforeProvisioning: (actors) => {
+          // Another restaurant the agent signup belongs to besides its captured one.
+          runOwnerSql(target, `insert into public.restaurants (id, name) values (${sqlLiteral(other)}, ${sqlLiteral(name)});
+            insert into public.memberships (user_id, restaurant_id, role)
+            values (${sqlLiteral(actors.agent.id)}, ${sqlLiteral(other)}, 'owner');`);
+        },
+      })).rejects.toThrow(/AGENT_UNEXPECTED_MEMBERSHIP/);
+      // The strip deletes by the captured id and name only; the other restaurant is untouched.
+      expect(exists()).toEqual(["1"]);
+    } finally {
+      runOwnerSql(target, `delete from public.restaurants where id = ${sqlLiteral(other)} and name = ${sqlLiteral(name)};`);
+    }
+    expect(exists()).toEqual(["0"]);
+  }, 60_000);
+});
+

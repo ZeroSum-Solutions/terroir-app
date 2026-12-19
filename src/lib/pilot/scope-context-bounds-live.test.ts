@@ -12,7 +12,7 @@
 // like pilot-fresh-live.test.ts; see src/test/fixtures/pilot-fresh.ts. afterAll removes every row
 // this file inserts, runs the fixture's own cleanup, and then counts what is
 // left of this run, signup restaurants and reason codes included: nothing may be.
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { z } from "zod";
 
@@ -106,16 +106,6 @@ function request(businessId: string, venueId: string) {
   return new Request(`http://localhost/api/pilot/catalog?businessId=${businessId}&venueId=${venueId}`);
 }
 
-async function signIn(actor: { email: string; password: string }): Promise<SupabaseClient> {
-  const runtime = loadFreshRuntimeEnv();
-  const client = createClient(runtime.apiUrl, runtime.publishableKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const { error } = await client.auth.signInWithPassword({ email: actor.email, password: actor.password });
-  if (error) throw new Error("Live sign-in failed; details redacted.");
-  return client;
-}
-
 describe.skipIf(!runLive)("scope resolution past the Data API row cap (live)", () => {
   beforeAll(async () => {
     fixture = await createPilotFreshFixture();
@@ -127,7 +117,8 @@ describe.skipIf(!runLive)("scope resolution past the Data API row cap (live)", (
     const ids = bulkIds(fixture.runId);
     runOwnerSql(ownerTargetFor(runtime), insertSql(fixture.runId, ids));
     bulk = ids;
-    member = await signIn(fixture.actors.a1);
+    // The fixture's own client: every request goes through the verified transport.
+    member = (await fixture.createJwtClient("a1")).client;
   }, 120_000);
 
   afterAll(async () => {
@@ -199,7 +190,7 @@ describe.skipIf(!runLive)("scope resolution past the Data API row cap (live)", (
   });
 
   test("a member with no grant gets 403, not 503: an exact count over no rows is not an error", async () => {
-    const nobody = await signIn(fixture!.actors.noGrant);
+    const nobody = (await fixture!.createJwtClient("noGrant")).client;
     const result = await resolvePilotScope(new Request("http://localhost/api/pilot/catalog"), nobody);
     expect(result.kind === "response" ? result.response.status : 200).toBe(403);
   });

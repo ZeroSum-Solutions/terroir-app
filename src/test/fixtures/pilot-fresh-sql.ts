@@ -136,6 +136,23 @@ export function runOwnerQuery(target: OwnerTarget, sqlQuery: string): string[] {
   return output.split("\n").filter(Boolean);
 }
 
+/**
+ * Runs a whole transaction script the caller built (the live journal's replay,
+ * scripts/local/live-journal.mjs undoTransaction) as the owner role and returns its
+ * output. Refused unless the script is exactly one transaction whose first statement
+ * after BEGIN is the cluster guard for the verified cluster; the owner-role guard is
+ * added right after it, and ON_ERROR_STOP rolls everything back on any error.
+ */
+export function runOwnerTransaction(target: OwnerTarget, script: string): string {
+  const head = `BEGIN;\n${clusterGuardSql(target.systemIdentifier)}\n`;
+  const body = script.trim();
+  if (!body.startsWith(head) || !body.endsWith("\nCOMMIT;") || body.slice(head.length).includes("\nBEGIN")) {
+    throw new Error("REFUSING: an owner transaction must be one BEGIN ... COMMIT that starts with the verified cluster's guard.");
+  }
+  const guarded = ownerScript(target, body.slice(head.length, -"COMMIT;".length).trim());
+  return runScript(target, guarded, "journal replay", true);
+}
+
 /** `source_system` for every synthetic catalog row this fixture writes. */
 const SOURCE_SYSTEM = "'pilot_fresh_fixture'";
 
@@ -148,10 +165,14 @@ const values = (rows: string[][]): string =>
  * runOwnerSql wraps this body in its own single transaction alongside the
  * owner-role guard.
  */
+/** The signup restaurant handle_new_user() gave one user, as the owner session captured it. */
+export type CapturedSignup = { restaurantId: string; restaurantName: string };
+
 export function buildProvisioningSql(
   runId: string,
   names: PilotFreshActorName[],
   actors: Record<PilotFreshActorName, Actor>,
+  agentSignup: CapturedSignup,
 ): { ids: ProvisioningIds; sql: string } {
   const ids = provisioningIds(runId);
   const { groupId, businesses, venues, actorRowIds, catalog } = ids;
@@ -246,14 +267,28 @@ INSERT INTO public.pilot_catalog_approvals (id, package_id, business_id, venue_i
 INSERT INTO public.pilot_approval_costs (approval_id, cost_minor, currency, recorded_by) VALUES
   (${sqlLiteral(catalog.approvalId)}, 4250, 'EUR', ${sqlLiteral(actors.a1Cost.id)});
 
--- Strip the legacy restaurant and owner membership handle_new_user() creates on
--- Auth signup so the synthetic agent viewer holds zero legacy authority and
--- leaves no orphan legacy restaurant behind.
-DELETE FROM public.restaurants
-WHERE id IN (
-  SELECT restaurant_id FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)}
-);
-DELETE FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)};
+-- Strip the legacy restaurant and owner membership handle_new_user() created on the
+-- agent's signup, so the synthetic agent viewer holds zero legacy authority. Only the
+-- captured signup restaurant (its id AND its name) is removed, and only while the
+-- agent is its one member and that is the agent's one membership; anything else is
+-- refused and the whole provisioning transaction rolls back.
+DO $agent_strip$
+DECLARE
+  removed bigint;
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.memberships WHERE user_id = ${sqlLiteral(actors.agent.id)}::uuid AND restaurant_id <> ${sqlLiteral(agentSignup.restaurantId)}::uuid) THEN
+    RAISE EXCEPTION 'AGENT_UNEXPECTED_MEMBERSHIP: the agent signup belongs to a restaurant other than its captured signup restaurant';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.memberships WHERE restaurant_id = ${sqlLiteral(agentSignup.restaurantId)}::uuid AND user_id <> ${sqlLiteral(actors.agent.id)}::uuid) THEN
+    RAISE EXCEPTION 'AGENT_SIGNUP_SHARED: the captured signup restaurant has another member';
+  END IF;
+  DELETE FROM public.restaurants WHERE id = ${sqlLiteral(agentSignup.restaurantId)}::uuid AND name = ${sqlLiteral(agentSignup.restaurantName)};
+  GET DIAGNOSTICS removed = ROW_COUNT;
+  IF removed <> 1 THEN
+    RAISE EXCEPTION 'AGENT_SIGNUP_MISSING: the captured signup restaurant is not in the verified database with its name';
+  END IF;
+END
+$agent_strip$;
 
 DO $agent_no_legacy$
 DECLARE

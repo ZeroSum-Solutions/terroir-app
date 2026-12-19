@@ -1,7 +1,7 @@
 // A recording fake of the verified stack for the fixture contracts: the owner psql
 // session (runSql/runQuery) and the HTTP transport under the fixture's guarded
 // fetch. It keeps a tiny model of what the fixture touches (Auth users, signup
-// restaurants with their one member, the witness row) so a test can prove a refusal
+// restaurants with their one member, the witness user and its restaurant) so a test can prove a refusal
 // by what was NOT sent or changed. The real supabase-js clients run on top of it.
 // The record check is modelled only for the three mismatches it names; the SQL
 // itself is pinned by string tests and run for real only by the guarded live suites.
@@ -34,39 +34,62 @@ export function fakeStack(home: string) {
     /** Auth answers from another database: created users are invisible to the owner session. */
     authElsewhere: false,
     createStatus: (_n: number): number => 200,
+    /** Runs before each Auth admin read of a user, with its 1-based number. */
+    authRead: (_n: number): void => undefined,
   };
+  let authReads = 0;
   let created = 0;
+  let witnesses = 0;
+
+  /** The record check's three modelled mismatches; raises like the real DO block. */
+  function recordCheck(sql: string): void {
+    const check = sql.match(/DO \$record_check\$[\s\S]*?\$record_check\$;/);
+    if (!check) return;
+    for (const [, name, userId, email, , restaurantId, restaurantName] of check[0].matchAll(
+      /\('([^']+)', '([^']+)'::uuid, '([^']+)', '([^']+)'::uuid, '([^']+)'::uuid, '([^']+)'\)/g)) {
+      const found = db.users.get(userId);
+      if (found !== undefined && found !== email) throw new Error(`FRESH_RECORD_MISMATCH: ${name}: Auth user has another email`);
+      const restaurant = db.restaurants.get(restaurantId);
+      if (restaurant && restaurant.name !== restaurantName) throw new Error(`FRESH_RECORD_MISMATCH: ${name}: signup restaurant has another name`);
+      if (restaurant?.member && restaurant.member !== userId) throw new Error(`FRESH_RECORD_MISMATCH: ${name}: signup restaurant has another member`);
+    }
+  }
 
   function runSql(_target: unknown, sql: string): void {
     log.sql.push(sql);
     hooks.sql(sql);
-    const check = sql.match(/DO \$record_check\$[\s\S]*?\$record_check\$;/);
-    if (check) {
-      for (const [, name, userId, email, , restaurantId, restaurantName] of check[0].matchAll(
-        /\('([^']+)', '([^']+)'::uuid, '([^']+)', '([^']+)'::uuid, '([^']+)'::uuid, '([^']+)'\)/g)) {
-        const found = db.users.get(userId);
-        if (found !== undefined && found !== email) throw new Error(`FRESH_RECORD_MISMATCH: ${name}: Auth user has another email`);
-        const restaurant = db.restaurants.get(restaurantId);
-        if (restaurant && restaurant.name !== restaurantName) throw new Error(`FRESH_RECORD_MISMATCH: ${name}: signup restaurant has another name`);
-        if (restaurant?.member && restaurant.member !== userId) throw new Error(`FRESH_RECORD_MISMATCH: ${name}: signup restaurant has another member`);
-      }
+    recordCheck(sql);
+    const witness = sql.match(/^INSERT INTO auth\.users [\s\S]*?VALUES \('[^']+', '([^']+)'::uuid, 'authenticated', 'authenticated',\s+'([^']+)'[\s\S]*?'restaurant_name', '([^']+)'\)/);
+    if (witness) {
+      db.users.set(witness[1], witness[2]);
+      witnesses += 1;
+      db.restaurants.set(uuid("7000", witnesses), { name: witness[3], member: witness[1] });
     }
-    const witness = sql.match(/^INSERT INTO public\.restaurants \(id, name\) VALUES \('([^']+)', '([^']+)'\);$/);
-    if (witness) db.restaurants.set(witness[1], { name: witness[2], member: null });
-    const unwitness = sql.match(/^DELETE FROM public\.restaurants WHERE id = '([^']+)' AND name = '([^']+)';$/);
-    if (unwitness && db.restaurants.get(unwitness[1])?.name === unwitness[2]) db.restaurants.delete(unwitness[1]);
+    const unwitness = sql.match(/^DELETE FROM public\.restaurants r WHERE r\.name = '([^']+)'[\s\S]*?DELETE FROM auth\.users WHERE id = '([^']+)'::uuid AND email = '([^']+)';$/);
+    if (unwitness) {
+      for (const [id, row] of db.restaurants) if (row.name === unwitness[1] && row.member === unwitness[2]) db.restaurants.delete(id);
+      if (db.users.get(unwitness[2]) === unwitness[3]) db.users.delete(unwitness[2]);
+    }
     if (sql.includes("DELETE FROM public.restaurants r\nWHERE (r.id, r.name) IN (")) {
       const list = sql.slice(sql.indexOf("WHERE (r.id, r.name) IN ("), sql.indexOf("AND NOT EXISTS"));
       for (const [, id, name] of list.matchAll(/\('([^']+)'::uuid, '([^']+)'\)/g)) {
         if (db.restaurants.get(id)?.name === name) db.restaurants.delete(id);
       }
     }
-    const agent = sql.match(/SELECT restaurant_id FROM public\.memberships WHERE user_id = '([^']+)'\n\);/);
-    if (agent) for (const [id, row] of db.restaurants) if (row.member === agent[1]) db.restaurants.delete(id);
+    const agent = sql.match(/DELETE FROM public\.restaurants WHERE id = '([^']+)'::uuid AND name = '([^']+)';\n  GET DIAGNOSTICS removed/);
+    if (agent) {
+      const row = db.restaurants.get(agent[1]);
+      if (row?.name !== agent[2]) throw new Error("AGENT_SIGNUP_MISSING: the captured signup restaurant is not in the verified database with its name");
+      db.restaurants.delete(agent[1]);
+    }
   }
 
   function runQuery(_target: unknown, sql: string): string[] {
     log.queries.push(sql);
+    if (sql.startsWith("DO $record_check$")) {
+      recordCheck(sql);
+      return [];
+    }
     const state = sql.match(/u\.email = '([^']+)' FROM auth\.users u WHERE u\.id = '([^']+)'::uuid/);
     if (state) {
       const email = db.users.get(state[2]);
@@ -88,6 +111,14 @@ export function fakeStack(home: string) {
       const row = db.restaurants.get(id);
       if (!row || hooks.witnessTampered) return json([]);
       return json([{ id, name: row.name }]);
+    }
+    const read = url.pathname.match(/^\/auth\/v1\/admin\/users\/([^/]+)$/);
+    if (method === "GET" && read) {
+      authReads += 1;
+      hooks.authRead(authReads);
+      const email = hooks.authElsewhere ? undefined : db.users.get(read[1]);
+      if (email === undefined) return json({ msg: "User not found" }, 404);
+      return json({ id: read[1], email, aud: "authenticated" });
     }
     if (method === "POST" && url.pathname === "/auth/v1/admin/users") {
       created += 1;

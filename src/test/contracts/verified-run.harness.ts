@@ -2,7 +2,7 @@
 // marker under a temporary HOME, the live environment a suite is handed, and a fake
 // `docker inspect` that answers with the runner's containers until a test swaps one.
 import { acquireStackLock } from "../../../scripts/db/lock.mjs";
-import { OWNED_ENDPOINTS } from "../../../scripts/db/stack.mjs";
+import { DATA_DIRECTORY, OWNED_ENDPOINTS } from "../../../scripts/db/stack.mjs";
 import { VERIFICATION_VARIABLE, issueVerification } from "../../../scripts/local/live-verification.mjs";
 
 export const API = "http://127.0.0.1:58321";
@@ -12,13 +12,24 @@ export const CLUSTER = "7400000000000000001";
 export const RUNNER_STARTED = "Sat Dec 19 07:00:00 2026";
 export const alive = (pid: number) => pid === RUNNER;
 export const started = (pid: number) => (pid === RUNNER ? RUNNER_STARTED : null);
-export const CONTAINERS = Object.fromEntries(OWNED_ENDPOINTS.map(({ name }) => [name, { id: `id-${name}`, startedAt: "t0" }]));
+export const CONTAINERS = Object.fromEntries(OWNED_ENDPOINTS.map(({ name, volume }) => [
+  name, { id: `id-${name}`, startedAt: "t0", ...(volume ? { volume } : {}) },
+]));
 
-export function inspectAs(ids: Record<string, string> = {}) {
+type Mount = { Type: string; Name?: string; Source?: string; Destination: string };
+
+/** The database container's data mount: the project's volume unless a test passes another. */
+export function dataMount(over: Partial<Mount> = {}): Mount[] {
+  const volume = OWNED_ENDPOINTS.find((endpoint) => endpoint.volume)!.volume!;
+  return [{ Type: "volume", Name: volume, Destination: DATA_DIRECTORY, ...over }];
+}
+
+export function inspectAs(ids: Record<string, string> = {}, mounts: Mount[] = dataMount()) {
   return (name: string) => {
     const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name)!;
     return {
       Id: ids[name] ?? `id-${name}`,
+      Mounts: endpoint.volume ? mounts : [],
       Config: { Labels: { "com.supabase.cli.project": "terroir-rebuild-local" } },
       State: { Running: true, Paused: false, StartedAt: "t0" },
       NetworkSettings: {

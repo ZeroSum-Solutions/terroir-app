@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CREDENTIALS_KIND, RUN_KIND, assertCanProvision, credentialsFor, readRunRecord, removeViewerFiles, viewerPaths, writeExclusive,
 } from "../../../scripts/local/agent-viewer-files.mjs";
-import { parseViewerArgs } from "../../../scripts/local/agent-viewer.mjs";
+import { parseViewerArgs, runViewer } from "../../../scripts/local/agent-viewer.mjs";
 import { REPO_ROOT } from "../../../scripts/local/candidate-target.mjs";
 
 const RUN_ID = "mjabc123-0123456789ab";
@@ -126,5 +126,40 @@ describe("pnpm agent:viewer refusals", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/already exists/);
     expect(lock()).toBe(false);
+  });
+});
+
+describe("runViewer", () => {
+  // The order the command takes: verify (marker, then the hook, then the journal
+  // replay), then the action. `verify` here stands in for verifyLiveTarget's order.
+  const run = (action: "provision" | "cleanup", failCheck: boolean) => {
+    const calls: string[] = [];
+    const verify = (_owned: unknown, options?: { beforeReplay?: (marker: string) => void }) => {
+      calls.push("marker");
+      options?.beforeReplay?.("/marker");
+      calls.push("replay");
+      return { marker: "/marker" };
+    };
+    const step = (name: string, _args: string[], _owned: unknown, marker: string) => {
+      calls.push(`${name}@${marker}`);
+      if (name === "check" && failCheck) throw new Error("agent:viewer check failed (exit 1)");
+    };
+    let error: unknown;
+    try { runViewer({ action, out: undefined, owned: {} as never, verify: verify as never, step }); } catch (caught) { error = caught; }
+    return { calls, error };
+  };
+
+  it("checks the recorded run with the marker before the journal replay and the cleanup", () => {
+    expect(run("cleanup", false)).toEqual({ calls: ["marker", "check@/marker", "replay", "cleanup@/marker"], error: undefined });
+  });
+
+  it("stops before the replay and the cleanup when the record is rejected", () => {
+    const { calls, error } = run("cleanup", true);
+    expect(calls).toEqual(["marker", "check@/marker"]);
+    expect(String(error)).toMatch(/check failed/);
+  });
+
+  it("provisions with no record check", () => {
+    expect(run("provision", false).calls).toEqual(["marker", "replay", "provision@/marker"]);
   });
 });

@@ -7,22 +7,25 @@
 //
 //   HTTP        every client this fixture hands out (the Auth admin client, the
 //               anonymous client and the JWT clients) sends through guardedFetch.
-//               Immediately before EACH mutating request (any method but GET, HEAD
-//               and OPTIONS), it re-checks the record and that both containers are
-//               still the ones the runner inspected. Before each Auth admin write it
-//               also reads the batch's WITNESS through the API: a row the guarded
-//               owner transaction wrote with a random token. Seeing it proves the
-//               API serves the very database the owner session verified.
+//               For EACH mutating request (any method but GET, HEAD and OPTIONS) it
+//               re-checks the record and that both containers are still the ones the
+//               runner inspected. Before an Auth admin write it first reads the
+//               batch's WITNESS (below), then re-checks the record and the containers
+//               once more, immediately before the request is dispatched.
 //
-// Auth's own database is proven per user: after each create, before the next
-// create or any delete, the owner session must hold that user with the run's
-// email (confirmUser). A user Auth reports that the verified database does not
-// hold is never deleted through the API; it is reported as stranded.
+// The witness proves AUTH's database before Auth's first write, not just the API's.
+// The owner session (verified cluster, in-transaction check) inserts an Auth user
+// with a random email straight into auth.users; handle_new_user() gives it a
+// restaurant named after the same token. Before any Auth write of the batch:
+//   - Auth's admin API must return that user, with that email, by its id (a read),
+//     which only an Auth server reading the verified database can do; and
+//   - the REST API must return the witness restaurant with its name.
+// A batch whose witness Auth cannot see sends no write at all. The witness user and
+// its restaurant are removed by owner SQL when the batch ends.
 //
-// Limits, stated in docs/runbooks/local-stack.md: these are checks made just
-// before a request, not a transaction around it; the first create of a batch is
-// sent before Auth's database is confirmed for that user; and requests made by
-// anything but these clients (an app server, a browser) do not pass through here.
+// Limits, stated in docs/runbooks/local-stack.md: these are checks made just before a
+// request, not a transaction around it; and requests made by anything but these
+// clients (an app server, a browser) do not pass through here.
 
 import { randomBytes } from "node:crypto";
 
@@ -33,8 +36,10 @@ import {
   freshId,
   loadFreshRuntimeEnv,
   ownerTargetFor,
+  type Actor,
   type GuardOptions,
   type OwnerTarget,
+  type PilotFreshActorName,
 } from "./pilot-fresh-env";
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "./pilot-fresh-sql";
 
@@ -45,12 +50,50 @@ export type PilotFreshDeps = {
   fetch?: typeof fetch;
   runSql?: (target: OwnerTarget, sql: string) => void;
   runQuery?: (target: OwnerTarget, sql: string) => string[];
+  /** Live tests only: runs after the signups and before the provisioning transaction. */
+  beforeProvisioning?: (actors: Record<PilotFreshActorName, Actor>) => void | Promise<void>;
 };
 
 /** The Auth admin calls this fixture makes. */
 export type AdminAuth = Pick<SupabaseClient["auth"]["admin"], "createUser" | "deleteUser">;
 
+type Witness = { userId: string; email: string; name: string; restaurantId: string };
+
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+const signupRestaurantSql = (userId: string, restaurantName: string) =>
+  `SELECT m.restaurant_id FROM public.memberships m JOIN public.restaurants r ON r.id = m.restaurant_id
+        WHERE m.user_id = ${sqlLiteral(userId)}::uuid AND m.role = 'owner' AND r.name = ${sqlLiteral(restaurantName)}`;
+
+/** The witness of one batch: an Auth user and a restaurant name, both from one random token. */
+export function witnessFor(token: string): Omit<Witness, "restaurantId"> {
+  return {
+    userId: freshId(`witness-${token}`, "witness"),
+    email: `pilot-fresh-witness-${token}@example.test`,
+    name: `Pilot Fresh witness ${token}`,
+  };
+}
+
+/**
+ * The owner session's witness: an Auth user inserted straight into auth.users (the
+ * token columns Auth reads are empty strings, not null), whose signup trigger makes
+ * the witness restaurant.
+ */
+export function witnessInsertSql(armed: Omit<Witness, "restaurantId">): string {
+  return `INSERT INTO auth.users (instance_id, id, aud, role, email, encrypted_password, raw_app_meta_data, raw_user_meta_data,
+  created_at, updated_at, confirmation_token, recovery_token, email_change_token_new, email_change)
+VALUES ('00000000-0000-0000-0000-000000000000', ${sqlLiteral(armed.userId)}::uuid, 'authenticated', 'authenticated',
+  ${sqlLiteral(armed.email)}, '', '{}'::jsonb, jsonb_build_object('restaurant_name', ${sqlLiteral(armed.name)}),
+  now(), now(), '', '', '', '');`;
+}
+
+/** Removes the witness restaurant (only while the witness is its one member) and the witness user. */
+export function witnessDeleteSql(armed: Omit<Witness, "restaurantId">): string {
+  return `DELETE FROM public.restaurants r WHERE r.name = ${sqlLiteral(armed.name)}
+  AND EXISTS (SELECT 1 FROM public.memberships m WHERE m.restaurant_id = r.id AND m.user_id = ${sqlLiteral(armed.userId)}::uuid)
+  AND NOT EXISTS (SELECT 1 FROM public.memberships m WHERE m.restaurant_id = r.id AND m.user_id <> ${sqlLiteral(armed.userId)}::uuid);
+DELETE FROM auth.users WHERE id = ${sqlLiteral(armed.userId)}::uuid AND email = ${sqlLiteral(armed.email)};`;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function requestOf(input: Parameters<typeof fetch>[0], init?: RequestInit): { url: string; method: string } {
@@ -68,20 +111,27 @@ export function guardedOps(deps: PilotFreshDeps) {
   const transport = deps.fetch ?? fetch;
   const owner = (sql: string) => runSql(ownerTargetFor(runtime, deps.guard), sql);
   const ownerQuery = (sql: string) => runQuery(ownerTargetFor(runtime, deps.guard), sql);
-  let witness: { id: string; name: string } | null = null;
+  let witness: Witness | null = null;
   // supabase-js turns a thrown fetch into a returned error; the refusal is kept
   // here so the fixture throws it instead of reading it as a failed call.
   let refusal: Error | null = null;
 
-  /** Reads the armed witness through the API, with the service key, and compares it. */
+  /** Reads the armed witness through Auth and through the API, with the service key, and compares both. */
   async function checkWitness(): Promise<void> {
     if (witness === null) throw new Error("REFUSING: no witness is armed for this Auth batch.");
-    const url = `${runtime.apiUrl}/rest/v1/restaurants?select=id,name&id=eq.${witness.id}`;
     const key = runtime.serviceRoleKey;
-    const response = await transport(url, { headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: "application/json" } });
+    const headers = { apikey: key, Authorization: `Bearer ${key}`, Accept: "application/json" };
+    const auth = await transport(`${runtime.apiUrl}/auth/v1/admin/users/${witness.userId}`, { method: "GET", headers });
+    const user: unknown = auth.ok ? await auth.json() : null;
+    const seen = user !== null && typeof user === "object" ? user as Record<string, unknown> : null;
+    if (seen?.id !== witness.userId || seen?.email !== witness.email) {
+      throw new Error(`REFUSING: Auth at ${runtime.apiUrl} does not hold the witness user the verified owner session wrote, so it does not use the verified database. No Auth write was sent.`);
+    }
+    const url = `${runtime.apiUrl}/rest/v1/restaurants?select=id,name&id=eq.${witness.restaurantId}`;
+    const response = await transport(url, { method: "GET", headers });
     const rows: unknown = response.ok ? await response.json() : null;
     const row = Array.isArray(rows) && rows.length === 1 ? rows[0] as Record<string, unknown> : null;
-    if (row?.id !== witness.id || row?.name !== witness.name) {
+    if (row?.id !== witness.restaurantId || row?.name !== witness.name) {
       throw new Error(`REFUSING: the API at ${runtime.apiUrl} does not serve the witness the verified owner session wrote, so it is not the verified database. No Auth write was sent.`);
     }
   }
@@ -91,7 +141,12 @@ export function guardedOps(deps: PilotFreshDeps) {
     if (!SAFE_METHODS.has(method)) {
       try {
         assertHttpStillVerified(runtime, deps.guard);
-        if (new URL(url).pathname.startsWith("/auth/v1/admin/")) await checkWitness();
+        if (new URL(url).pathname.startsWith("/auth/v1/admin/")) {
+          await checkWitness();
+          // The witness reads took time: the lock, the record and the containers are
+          // checked again, immediately before this request is dispatched.
+          assertHttpStillVerified(runtime, deps.guard);
+        }
       } catch (error) {
         refusal ??= error instanceof Error ? error : new Error(String(error));
         throw error;
@@ -121,17 +176,19 @@ export function guardedOps(deps: PilotFreshDeps) {
     jwt: (accessToken: string) => client(runtime.publishableKey, { Authorization: `Bearer ${accessToken}` }),
 
     /**
-     * Runs one Auth batch under a fresh witness: the owner session writes it, the
-     * API must serve it before the batch starts, and it is removed afterwards. The
-     * witness is a restaurant row with no member, named after a random token.
+     * Runs one Auth batch under a fresh witness (see the header): the owner session
+     * writes it, Auth and the API must both serve it before the batch starts, and it
+     * is removed afterwards.
      */
     async withWitness<T>(batch: () => Promise<T>): Promise<T> {
       const token = randomBytes(12).toString("hex");
-      const armed = { id: freshId(`witness-${token}`, "witness"), name: `Pilot Fresh witness ${token}` };
-      owner(`INSERT INTO public.restaurants (id, name) VALUES (${sqlLiteral(armed.id)}, ${sqlLiteral(armed.name)});`);
-      witness = armed;
+      const armed = witnessFor(token);
+      owner(witnessInsertSql(armed));
       let failure: unknown = null;
       try {
+        const lines = ownerQuery(signupRestaurantSql(armed.userId, armed.name));
+        if (lines.length !== 1 || !UUID.test(lines[0])) throw new Error("REFUSING: the witness user got no witness restaurant in the verified database.");
+        witness = { ...armed, restaurantId: lines[0] };
         await checkWitness();
         return await batch();
       } catch (error) {
@@ -140,7 +197,7 @@ export function guardedOps(deps: PilotFreshDeps) {
       } finally {
         witness = null;
         try {
-          owner(`DELETE FROM public.restaurants WHERE id = ${sqlLiteral(armed.id)} AND name = ${sqlLiteral(armed.name)};`);
+          owner(witnessDeleteSql(armed));
         } catch (error) {
           // Never hides the batch's own failure; reported alone when there is none.
           if (failure === null) throw error;
@@ -161,8 +218,7 @@ export function guardedOps(deps: PilotFreshDeps) {
 
     /** The one restaurant handle_new_user() gave a signup, read in the owner session. */
     signupRestaurant(userId: string, restaurantName: string): string | null {
-      const lines = ownerQuery(`SELECT m.restaurant_id FROM public.memberships m JOIN public.restaurants r ON r.id = m.restaurant_id
-        WHERE m.user_id = ${sqlLiteral(userId)}::uuid AND m.role = 'owner' AND r.name = ${sqlLiteral(restaurantName)}`);
+      const lines = ownerQuery(signupRestaurantSql(userId, restaurantName));
       return lines.length === 1 && UUID.test(lines[0]) ? lines[0] : null;
     },
   };

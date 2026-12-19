@@ -23,7 +23,7 @@ function ids() {
       email: `${name}@example.test`,
       password: "unused",
     }]),
-  ) as Record<PilotFreshActorName, Actor>).ids;
+  ) as Record<PilotFreshActorName, Actor>, { restaurantId: "00000000-0000-4000-9000-000000000006", restaurantName: "Pilot Fresh run-cleanup-1 agent" }).ids;
 }
 
 /** Every 0153 table a committed receive or correction writes rows into, and 0170's events. */

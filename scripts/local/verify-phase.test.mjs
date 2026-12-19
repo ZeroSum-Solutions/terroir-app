@@ -6,18 +6,21 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
-  PGTAP_PRELUDE, analyzePlaywright, analyzeVitest, assertPathsExist, classify, e2eEnvironment, inlineIncludes, parseTap,
+  PGTAP_PRELUDE, analyzePlaywright, assertGuardedLiveSuites, analyzeVitest, assertPathsExist, classify, e2eEnvironment, inlineIncludes, parseTap,
   sqlSuiteScript, verdict,
 } from "./verify-phase.mjs";
 
-test("paths go to their runners; --project is the only flag and needs an e2e path", () => {
-  const groups = classify(["e2e/pilot-receiving.test.ts", "supabase/tests/x.test.sql", "src/app/api/pilot/receiving", "--project=iphone"]);
+test("paths go to their runners; --project needs an e2e path, and every e2e path is withheld", () => {
+  const groups = classify(["supabase/tests/x.test.sql", "src/app/api/pilot/receiving"]);
   assert.deepEqual(groups, {
-    e2e: ["e2e/pilot-receiving.test.ts"], sql: ["supabase/tests/x.test.sql"], live: [],
-    unit: ["src/app/api/pilot/receiving"], projects: ["iphone"],
+    e2e: [], sql: ["supabase/tests/x.test.sql"], live: [], unit: ["src/app/api/pilot/receiving"], projects: [],
   });
   assert.throws(() => classify([]), /usage/);
   assert.throws(() => classify(["src/x", "--project=iphone"]), /no e2e path/);
+  // The app server and browser of an e2e run bypass the per-request checks: refused before any lock.
+  for (const e2e of [["e2e/pilot-receiving.test.ts"], ["e2e/pilot-receiving.test.ts", "--project=iphone"], ["src/x", "e2e/pilot-scope.test.ts"]]) {
+    assert.throws(() => classify(e2e), /REFUSING: e2e\/.* is an e2e file\. E2e runs are withheld/, e2e.join(" "));
+  }
 });
 
 test("a src/**/*-live.test.ts file is a live Vitest suite; a directory stays a unit path", () => {
@@ -29,7 +32,7 @@ test("a src/**/*-live.test.ts file is a live Vitest suite; a directory stays a u
 
 test("every other flag is refused, so none can pick another config, add retries or filter tests out", () => {
   for (const flag of ["--config=x.ts", "--retries=3", "-g", "--grep=foo", "--update-snapshots", "--project=a b", "--project=", "--reporter=dot", "-c"]) {
-    assert.throws(() => classify(["e2e/pilot-receiving.test.ts", flag]), /not accepted/, flag);
+    assert.throws(() => classify(["src/x", flag]), /not accepted/, flag);
   }
 });
 
@@ -183,3 +186,32 @@ test("the live environment always hands over the canonical 127.0.0.1 endpoints",
   assert.equal(env.FRESH_CANDIDATE_API_URL, "http://127.0.0.1:58321");
   assert.equal(env.FRESH_CANDIDATE_DB_URL, "postgresql://postgres:postgres@127.0.0.1:58322/postgres");
 });
+
+test("a live suite runs only when every request goes through the shared fixture", () => {
+  const read = (sources) => (path) => sources[path];
+  const guarded = {
+    "src/a-live.test.ts": 'import type { SupabaseClient } from "@supabase/supabase-js";\nimport { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n',
+    "src/b-live.test.ts": 'import { signIn } from "./live.test-helper";\n',
+    "src/test/fixtures/c-live.test.ts": 'import { runOwnerSql } from "./pilot-fresh-sql";\nimport { createPilotFreshFixture } from "./pilot-fresh";\n',
+  };
+  assert.doesNotThrow(() => assertGuardedLiveSuites(Object.keys(guarded), read(guarded)));
+  const withheld = {
+    "src/raw-live.test.ts": 'import { createClient } from "@supabase/supabase-js";\nimport { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n',
+    "src/legacy-live.test.ts": 'import { createClient, type SupabaseClient } from "@supabase/supabase-js";\nimport { assertLiveDbTargetIsLocal } from "@/test/live-db-target";\n',
+    "src/env-only-live.test.ts": 'import { runOwnerSql } from "@/test/fixtures/pilot-fresh-sql";\n',
+  };
+  for (const path of Object.keys(withheld)) {
+    assert.throws(() => assertGuardedLiveSuites([path], read(withheld)), /REFUSING: .* is withheld from the stack/, path);
+  }
+});
+
+test("the repository's live suites: the shared-fixture ones run, the legacy ones are withheld", () => {
+  const runs = ["src/adapters/agents/context/agent-context-live.test.ts", "src/adapters/agents/context/agent-context-entities-live.test.ts",
+    "src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/pilot/agent/agent-viewer-live.test.ts",
+    "src/lib/pilot/scope-context-bounds-live.test.ts", "src/test/fixtures/pilot-fresh-live.test.ts", "src/test/fixtures/live-journal-live.test.ts"];
+  assert.doesNotThrow(() => assertGuardedLiveSuites(runs));
+  for (const legacy of ["src/app/api/search/unified-search-live.test.ts", "src/domains/import/p3-live.test.ts", "src/test/fixtures/pilot-live.test.ts"]) {
+    assert.throws(() => assertGuardedLiveSuites([legacy]), /withheld/, legacy);
+  }
+});
+

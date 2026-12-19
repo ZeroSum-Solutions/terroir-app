@@ -1,8 +1,8 @@
 // `pnpm verify:phase <paths...> [--project=<name>]`: the phase proof runner (PLAN.md Phase 0).
 //
 // Each path goes to its runner:
-//   e2e/**/*.test.ts            -> Playwright against the bootstrapped stack, live flag on,
-//                                  FRESH_CANDIDATE_* from `supabase status`, no skips;
+//   e2e/**/*.test.ts            -> refused: e2e runs are withheld from the stack, because the
+//                                  app server and browser bypass the per-request checks;
 //   supabase/tests/**/*.sql     -> TAP through the database container's psql (rollback-only
 //                                  test files; `\ir` includes are inlined);
 //   src/**/*-live.test.ts       -> vitest against the bootstrapped stack, one file at a time,
@@ -59,7 +59,11 @@ export function classify(argv) {
     let bucket;
     if (path.startsWith("e2e/")) {
       if (!/^e2e\/.+\.test\.ts$/.test(path)) throw new Error(`REFUSING: ${path} is not an e2e/**/*.test.ts file.`);
-      bucket = groups.e2e;
+      // Withheld: the app server and the browser an e2e run starts send their requests
+      // straight to the stack, past the fixture's per-request checks, and the dev server
+      // drops the verification variables. Until they share the verified transport, no
+      // e2e run is bound to the stack.
+      throw new Error(`REFUSING: ${path} is an e2e file. E2e runs are withheld from the stack: the app server and the browser do not pass through the per-request verification (docs/runbooks/local-stack.md).`);
     } else if (path.endsWith(".sql")) {
       if (!path.startsWith(`${SQL_ROOT}/`)) throw new Error(`REFUSING: SQL test files must be under ${SQL_ROOT}/; ${path} is not.`);
       // Down assertions expect a database AFTER a down migration; fixtures are includes, not tests;
@@ -93,6 +97,25 @@ export function assertPathsExist(paths, root = REPO_ROOT) {
     const real = realpathSync(full);
     if (real !== realRoot && !real.startsWith(realRoot + sep)) throw new Error(`REFUSING: ${path} resolves outside the repository.`);
     statSync(real);
+  }
+}
+
+const FIXTURE_IMPORT = /^import\s[^;]*?from\s+"(?:@\/test\/fixtures\/|\.\/|(?:\.\.\/)+[\w/.-]*\/)(?:pilot-fresh|live\.test-helper)"/m;
+const RAW_CLIENT_IMPORT = /^import\s+(?!type\s)[^;]*?from\s+"@supabase\/supabase-js"/m;
+
+/**
+ * A live suite gets the verification marker only when every request it makes goes
+ * through the shared fixture's verified transport: it must import the shared fixture
+ * (or the agent live helper built on it) and must not build its own Supabase client.
+ * The older live suites that build raw clients from their own keys are withheld:
+ * they are refused here, before the lock, and the wrapper never hands them keys.
+ */
+export function assertGuardedLiveSuites(paths, read = (path) => readFileSync(resolve(REPO_ROOT, path), "utf8")) {
+  for (const path of paths) {
+    const source = read(path);
+    if (!FIXTURE_IMPORT.test(source) || RAW_CLIENT_IMPORT.test(source)) {
+      throw new Error(`REFUSING: ${path} is a live suite that does not send every request through the shared fixture's verified transport; it is withheld from the stack (docs/runbooks/local-stack.md).`);
+    }
   }
 }
 
@@ -292,6 +315,7 @@ export function main(argv = process.argv.slice(2)) {
   assertCandidateConfig();
   const groups = classify(argv);
   assertPathsExist([...groups.e2e, ...groups.sql, ...groups.live, ...groups.unit]);
+  assertGuardedLiveSuites(groups.live);
   const needsLive = groups.e2e.length > 0 || groups.live.length > 0;
   const needsStack = groups.sql.length > 0 || needsLive;
   const release = needsStack ? acquireStackLock({ command: `verify:phase ${argv.join(" ")}`, worktree: REPO_ROOT }) : () => {};

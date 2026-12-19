@@ -13,7 +13,7 @@
 // held by the live runner that wrote it (same pid AND same process start time, so a
 // reused pid does not pass), the URLs are the verified ones and the whole record is
 // unchanged since the suite first read it. Before an HTTP mutation it also inspects
-// the two containers again and requires the same ids and start times. Every owner
+// the two containers again and requires the same ids, start times and database volume. Every owner
 // statement additionally runs `clusterGuardSql` inside its own transaction, so a
 // statement that reaches any other cluster raises before it changes anything. The
 // record is removed with the lock when the runner exits.
@@ -89,7 +89,7 @@ $cluster_guard$;`;
 /**
  * Runner side: write the record into the lock this pid holds and return the marker.
  * @param {{ home: string, pid?: number, apiUrl: string, dbUrl: string, systemIdentifier: string,
- *   networkId: string, containers: Record<string, { id: string, startedAt: string }>,
+ *   networkId: string, containers: Record<string, { id: string, startedAt: string, volume?: string }>,
  *   started?: (pid: number) => string | null }} input
  */
 export function issueVerification({
@@ -152,7 +152,7 @@ const IDENTITY_KEYS = ["nonce", "pid", "pidStartedAt", "apiUrl", "dbUrl", "syste
 /** The complete issued identity, in a fixed key order, for an exact comparison. */
 export function issuedIdentity(record) {
   return JSON.stringify(IDENTITY_KEYS.map((key) => [key, key === "containers"
-    ? Object.entries(record?.containers ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [name, value?.id, value?.startedAt])
+    ? Object.entries(record?.containers ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [name, value?.id, value?.startedAt, value?.volume ?? null])
     : record?.[key]]));
 }
 
@@ -161,7 +161,7 @@ export function issuedIdentity(record) {
  * the suite read first; any later change to any part of the issued identity (marker,
  * runner pid and start time, URLs, cluster, network, containers, issue time) refuses.
  * With `containers`, the two containers must still be the ones the runner inspected
- * (same ids and start times, one 127.0.0.1 binding each).
+ * (same ids, start times and database volume, one 127.0.0.1 binding each).
  * @param {Record<string, string | undefined>} env
  * @param {Record<string, any>} captured
  * @param {{ alive?: (pid: number) => boolean, started?: (pid: number) => string | null,
@@ -183,7 +183,8 @@ export function assertStillVerified(env, captured, {
       throw refuse(`the project's containers no longer pass the ownership check (${error.message})`);
     }
     for (const [name, expected] of Object.entries(record.containers ?? {})) {
-      if (seen[name]?.id !== expected?.id || seen[name]?.startedAt !== expected?.startedAt) {
+      if (seen[name]?.id !== expected?.id || seen[name]?.startedAt !== expected?.startedAt
+        || (seen[name]?.volume ?? null) !== (expected?.volume ?? null)) {
         throw refuse(`${name} is not the container the runner verified.`);
       }
     }
