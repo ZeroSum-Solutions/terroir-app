@@ -207,8 +207,10 @@ describe("sample cellar tour shell", () => {
     await act(async () => {
       sheet.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
       sheet.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-      sheet.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
+    // Releasing the press closes nothing: the click that follows decides.
+    expect(dialog()).toBe(sheet);
+    await act(async () => { sheet.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(dialog()).toBeNull();
     expect(under).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(roles);
