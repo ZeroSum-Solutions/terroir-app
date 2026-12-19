@@ -42,9 +42,10 @@ Apply:
 
 - The recorded history must be an exact prefix of this checkout's migrations:
   version, name and recorded statements, row by row. Pending means the rest.
+- At most three may be pending. A stack further behind is told to rebuild
+  (`pnpm db:bootstrap`) before any down file is checked.
 - Each pending migration needs a paired down file in `supabase/migrations/down/`
   that is a regular file with at least one statement.
-- At most three may be pending.
 - Each file runs in one `psql -1` transaction with its history row. Afterwards the
   history must match the whole checkout.
 - With nothing pending it prints `nothing to apply` and exits 0.

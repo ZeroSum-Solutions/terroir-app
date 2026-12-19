@@ -164,6 +164,16 @@ test(`more than ${MAX_PENDING} pending migrations are refused (rebuild instead)`
   assert.equal(existsSync(journalFile(f)), false);
 }));
 
+test(`a stack more than ${MAX_PENDING} behind is told to rebuild before any down file is read`, () => withFixture((f) => {
+  const { state, stack } = fakeStack(f, recorded(f, 1));
+  let message = "";
+  assert.throws(() => main([], deps(f, stack).deps), (error) => { message = error.message; return true; });
+  assert.match(message, /4 migrations are pending.*rebuild instead/);
+  assert.doesNotMatch(message, /down file/);
+  assert.equal(state.writes.length, 0);
+  assert.equal(existsSync(journalFile(f)), false);
+}, { downs: [0, 1, 2, 3] }));
+
 test("nothing pending returns without a write and says so", () => withFixture((f) => {
   const { state, stack } = fakeStack(f, recorded(f, 5));
   const run = deps(f, stack);

@@ -84,8 +84,9 @@ export function readDownFile(directory, migration) {
 
 /**
  * The apply plan. The recorded rows must equal the first rows of the checkout exactly
- * (version, name and the recorded text; a legacy history is refused), every pending
- * migration needs a down file, and at most MAX_PENDING may be pending.
+ * (version, name and the recorded text; a legacy history is refused), at most
+ * MAX_PENDING may be pending (checked before any down file), and every pending
+ * migration needs a down file.
  */
 export function planApply(migrations, historyJson, readDown) {
   const count = recordedRows(historyJson).length;
@@ -93,10 +94,11 @@ export function planApply(migrations, historyJson, readDown) {
     throw new Error("REFUSING: schema_migrations is not an exact prefix of this checkout's migrations (versions, names and recorded statements). Nothing was applied.");
   }
   const pending = migrations.slice(count);
-  for (const migration of pending) readDown(migration);
+  // Counted first: a stack this far behind is rebuilt, whatever its down files say.
   if (pending.length > MAX_PENDING) {
     throw new Error(`REFUSING: ${pending.length} migrations are pending (more than ${MAX_PENDING}); rebuild instead with pnpm db:bootstrap (docs/runbooks/local-stack.md).`);
   }
+  for (const migration of pending) readDown(migration);
   return pending;
 }
 
