@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 130,
-  "discoveredOperationCount": 156,
+  "routeFileCount": 131,
+  "discoveredOperationCount": 157,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -583,6 +583,17 @@
       "path": "/api/pilot/agent/proposals/undo",
       "source": {
         "file": "src/app/api/pilot/agent/proposals/undo/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/agent/turn",
+      "method": "POST",
+      "path": "/api/pilot/agent/turn",
+      "source": {
+        "file": "src/app/api/pilot/agent/turn/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
         "moduleSpecifier": null

@@ -1,5 +1,6 @@
 export {
   resolveAgentContext,
+  resolveAgentContextForScope,
   type AgentContextResolution,
   type AgentConversationResolver,
   type AgentConversationScope,

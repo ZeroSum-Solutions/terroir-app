@@ -1,0 +1,192 @@
+import type { ToolScope } from "./context";
+import { ToolRefusal } from "./contract";
+
+/**
+ * The data the read tools need, in the domain's own words. Adapters fill these
+ * from the pilot ledger reads; the domain never sees a database client. Every
+ * row carries its business and venue so the domain can re-check scope itself.
+ */
+
+export type VintageKind = "unknown" | "non_vintage" | "year";
+
+export type WineIdentity = {
+  wineId: string;
+  packageId: string;
+  producerName: string;
+  wineName: string;
+  vintageKind: VintageKind;
+  vintageYear: number | null;
+  volumeMl: number;
+};
+
+type Scoped = { businessId: string; venueId: string };
+
+/** One sealed-stock balance: a lot at a place. Its count already includes sealed tracked bottles. */
+export type StockLotRow = Scoped & {
+  lotId: string;
+  locationId: string;
+  locationLabel: string;
+  packageCount: number;
+  identity: WineIdentity;
+};
+
+export type BottleStatus = "sealed" | "open" | "closed";
+
+/** One tracked bottle. Closed bottles may appear and are not stock. */
+export type StockBottleRow = Scoped & {
+  bottleId: string;
+  lotId: string;
+  locationId: string;
+  locationLabel: string;
+  status: BottleStatus;
+  remainingMl: number;
+  capacityMl: number;
+  identity: WineIdentity;
+};
+
+/**
+ * One read of the venue's stock, taken once per turn. ADVISORY: it is never a
+ * precondition for a quantity, because confirming a receiving proposal
+ * rechecks the catalog and the proposal's basis, not these balances (see
+ * STOCK_ADVISORY_NOTE in ./contract.ts).
+ */
+export type StockSnapshot = { lots: StockLotRow[]; bottles: StockBottleRow[]; observedAt: string };
+
+export interface StockReadPort {
+  readStock(scope: ToolScope): Promise<StockSnapshot>;
+  /**
+   * Whether a live tracked bottle (sealed or open, not retired) of this venue,
+   * and of this wine when given, sits at a place outside `seenLocationIds`:
+   * one the stock read did not see, such as a place that was switched off.
+   * Reads at most one row. True says such a bottle may exist: it was found, or
+   * more than `UNSEEN_CHECK_MAX_PLACES` places were seen and no request was
+   * sent. False proves nothing about sealed packages without tracked bottles.
+   */
+  findUnseenBottle(scope: ToolScope, filter: { wineId?: string }, seenLocationIds: string[]): Promise<boolean>;
+}
+
+export type BottleEventKind = "open" | "pour" | "waste" | "close" | "undo" | "count" | "move";
+
+export type BottleEventRow = {
+  eventId: string;
+  kind: BottleEventKind;
+  occurredAt: string;
+  recordedAt: string;
+  locationId: string;
+  beforeMl: number;
+  afterMl: number;
+  statusAfter: BottleStatus;
+  reversesEventId: string | null;
+};
+
+/**
+ * A bottle and its history, oldest event first. `place` is null when the bottle
+ * is retired, and also when it is not retired but its place could not be read
+ * (the place view leaves out a bottle whose location it cannot show, such as an
+ * inactive one): then `placeUnavailable` is true and `identity` is null.
+ */
+export type BottleRecord = Scoped & {
+  bottleId: string;
+  lotId: string;
+  wineId: string;
+  status: BottleStatus;
+  remainingMl: number;
+  capacityMl: number;
+  retired: boolean;
+  place: { locationId: string; label: string } | null;
+  /** Set only for a bottle that is not retired and has no readable place. */
+  placeUnavailable?: true;
+  identity: WineIdentity | null;
+  events: BottleEventRow[];
+  observedAt: string;
+};
+
+export interface BottleReadPort {
+  /** Null when no such bottle exists in this scope. */
+  readBottle(scope: ToolScope, bottleId: string): Promise<BottleRecord | null>;
+}
+
+/**
+ * One received package line of one receipt. `sourceRef` is free text a person
+ * typed (often an invoice reference, which can carry a price), so tools show it
+ * only to an actor who may see cost.
+ */
+export type ReceiptLineRow = Scoped & {
+  receiptId: string;
+  packageId: string;
+  sourceRef: string;
+  receivedAt: string;
+  correctsReceiptId: string | null;
+  packageCount: number;
+  volumeMl: number;
+  producerName: string;
+  wineName: string;
+  vintageKind: VintageKind;
+  vintageYear: number | null;
+  reversed: boolean;
+  reversedAt: string | null;
+  /** The ledger event that reversed this receipt; set exactly when `reversed`. */
+  correctionEventId: string | null;
+};
+
+export interface ReceivingReadPort {
+  /** The whole venue's receipt lines, one read. Tools read twice and compare before they count. */
+  readReceiptLines(scope: ToolScope): Promise<{ rows: ReceiptLineRow[]; observedAt: string }>;
+}
+
+export type CostComponentKind = "product" | "tax" | "freight" | "discount" | "deposit" | "duty" | "other";
+
+/** One recorded money component of a receipt. `amountMinor` is null when it was not normalized. */
+export type ReceiptCostRow = Scoped & {
+  costId: string;
+  receiptId: string;
+  receiptLineId: string | null;
+  component: CostComponentKind;
+  basis: "per_package" | "line_total" | "document_total";
+  amountMinor: string | null;
+  currency: string;
+  recordedAt: string;
+};
+
+export interface ReceiptCostPort {
+  /**
+   * At most `limit` rows for these receipts; `truncated` when more exist. A cut
+   * can stop part-way through a receipt, so `completeReceiptIds` names the
+   * receipts whose every row was read (none of them, or all of them, may have
+   * rows). Only those may be reported as a receipt's whole cost, or as "no cost
+   * recorded". Only called when cost is visible.
+   */
+  readCosts(scope: ToolScope, receiptIds: string[], limit: number):
+    Promise<{ rows: ReceiptCostRow[]; truncated: boolean; completeReceiptIds: string[] }>;
+}
+
+export type CatalogEntryRow = Scoped & WineIdentity & {
+  approvalId: string;
+  packageKind: string;
+  countryCode: string | null;
+};
+
+export interface CatalogReadPort {
+  /** Approvals for one package at this venue. */
+  readPackage(scope: ToolScope, packageId: string): Promise<CatalogEntryRow[]>;
+  /** At most `limit` approvals of one wine at this venue; `truncated` when more exist. */
+  readWine(scope: ToolScope, wineId: string, limit: number): Promise<{ rows: CatalogEntryRow[]; truncated: boolean }>;
+}
+
+export type ToolPorts = {
+  stock: StockReadPort;
+  bottles: BottleReadPort;
+  receiving: ReceivingReadPort;
+  costs: ReceiptCostPort;
+  catalog: CatalogReadPort;
+  now: () => Date;
+};
+
+/** The domain's own scope check. A port that hands back a foreign row stops the tool. */
+export function assertScoped(scope: ToolScope, rows: readonly Scoped[]): void {
+  for (const row of rows) {
+    if (row.businessId.toLowerCase() !== scope.businessId || row.venueId.toLowerCase() !== scope.venueId) {
+      throw new ToolRefusal("scope_mismatch", "A record from another venue was returned and refused.");
+    }
+  }
+}

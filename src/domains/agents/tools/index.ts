@@ -1,0 +1,21 @@
+import { bottleHistoryTool } from "./bottle-history";
+import { describeEntityTool } from "./describe-entity";
+import type { ToolPorts } from "./ports";
+import { createToolRegistry, type AnyAgentTool } from "./registry";
+import { receivingRecentTool } from "./receiving-recent";
+import { stockOnHandTool } from "./stock-on-hand";
+
+export * from "./contract";
+export { scopeOf, toolContextSchema, ENTITY_KINDS, type EntityKind, type ToolContext, type ToolScope } from "./context";
+export type * from "./ports";
+export { createToolRegistry, type AnyAgentTool } from "./registry";
+export { bottleHistoryTool, describeEntityTool, receivingRecentTool, stockOnHandTool };
+
+/** The read tools, over the given ports. */
+export function createReadTools(ports: ToolPorts): AnyAgentTool[] {
+  return [stockOnHandTool(ports), bottleHistoryTool(ports), receivingRecentTool(ports), describeEntityTool(ports)];
+}
+
+export function createReadToolRegistry(ports: ToolPorts) {
+  return createToolRegistry(createReadTools(ports));
+}
