@@ -139,18 +139,15 @@ describe("POST /api/pilot/agent/turn over the real context resolver and read too
     expect(proposals.size).toBe(2);
   });
 
-  it("never answers for a scope selected with uppercase ids under another spelling", async () => {
-    // Today the pilot scope selection compares ids as sent and refuses (403): it fails closed. If that selection
-    // starts accepting any letter case, the turn must speak for the canonical lowercase scope.
+  it("refuses a scope selected with uppercase ids (403) before any model runs: it fails closed", async () => {
+    // Today's behaviour, exactly: the pilot scope selection (src/lib/pilot/scope-context.ts, owned by PR #28)
+    // compares the query ids as sent, so an uppercase spelling of a granted venue is refused.
+    // FOLLOW-UP: once PR #28 canonicalizes scope selection, flip this to a 200 that answers for the canonical
+    // lowercase scope (body.scope equal to `here`, the same derived conversation id).
     const response = await POST(post(first(), `businessId=${IDS.business.toUpperCase()}&venueId=${IDS.venue.toUpperCase()}`));
-    if (response.status === 403) {
-      expect(turn.models).toHaveLength(0);
-      return;
-    }
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.scope).toEqual(here);
-    expect(body.conversation.id).toBe(await issueConversationId(OWNER, START_KEY));
+    expect(response.status).toBe(403);
+    expect(turn.models).toHaveLength(0);
+    expect(proposals.size).toBe(0);
   });
 
   it("refuses a person without can_view_catalog before any model runs: pilot access needs it", async () => {
