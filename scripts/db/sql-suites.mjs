@@ -116,8 +116,7 @@ function closingComment(text, from) {
  * @returns {{ keyword: string, control: boolean, meta: boolean, text: string }[]}
  */
 export function sqlStatements(text) {
-  const out = [];
-  let words = [], start = -1, i = 0;
+  const out = []; let words = [], start = -1, i = 0;
   const at = (pattern) => { pattern.lastIndex = i; return pattern.exec(text)?.[0] ?? ""; };
   const flush = (end) => {
     if (words.length) {
@@ -164,19 +163,22 @@ export function sqlStatements(text) {
   return out;
 }
 
+/** A quote, then spaces and `--` comments holding a line break, then a quote: psql continues the string. */
+function continuesString(text) {
+  const gap = /(?:[ \t\n\f\v]|--[^\n]*)*/y;
+  for (let i = text.indexOf("'"); i >= 0; i = text.indexOf("'", i + 1)) {
+    gap.lastIndex = i + 1; const between = gap.exec(text)[0];
+    if (between.includes("\n") && text[i + 1 + between.length] === "'") return true;
+  }
+  return false;
+}
+
 /** Why a suite or included file breaks a plain file rule, or null. Checked on its bytes. */
 export function plainFileProblem(bytes) {
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return "is not valid UTF-8"; }
   if (text.includes("\r")) return "contains a carriage return";
-  // A quote, then spaces and `--` comments holding a line break, then a quote: psql continues the string.
-  const gap = /(?:[ \t\n\f\v]|--[^\n]*)*/y;
-  for (let i = text.indexOf("'"); i >= 0; i = text.indexOf("'", i + 1)) {
-    gap.lastIndex = i + 1;
-    const between = gap.exec(text)[0];
-    if (between.includes("\n") && text[i + 1 + between.length] === "'") return "contains a string continuation";
-  }
-  return null;
+  return continuesString(text) ? "contains a string continuation" : null;
 }
 
 /** Applies the plain file rules to a suite and every file it includes, as inlineIncludes follows them. */
@@ -196,6 +198,7 @@ export function preflightForwardSuite(path, root = REPO_ROOT) {
   const refuse = (why) => new Error(`REFUSING: ${path} ${why}. The runner owns the transaction of every forward suite (docs/runbooks/sql-suites.md).`);
   const text = inlineIncludes(path, root); // containment and include depth first
   checkPlainFiles(path, root, refuse);
+  if (continuesString(text)) throw refuse("contains a string continuation across an included file");
   const lines = text.split("\n"); let first = 0;
   while (first < lines.length && /^\s*(--.*)?$/.test(lines[first])) first += 1;
   const rest = lines.slice(first).join("\n");
