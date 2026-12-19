@@ -35,8 +35,8 @@ create function pg_temp.propose(i integer) returns jsonb language sql as $$
 create function pg_temp.turns(c integer) returns bigint language sql security definer as $$ select count(*) from public.agent_conversation_turns where conversation_id=pg_temp.cid(c) $$;
 create function pg_temp.row_of(c integer,t integer) returns text language sql security definer as $$
  select status||'/'||coalesce(result_kind,'-')||'/'||coalesce(proposal_id::text,'-') from public.agent_conversation_turns where conversation_id=pg_temp.cid(c) and turn=t $$;
-create function pg_temp.proposals() returns bigint language sql security definer as $$ select count(*) from public.agent_proposals $$;
-create function pg_temp.operations() returns bigint language sql security definer as $$ select count(*) from public.stock_operations $$;
+create function pg_temp.proposals() returns bigint language sql security definer as $$ select count(*) from public.agent_proposals where owner_tenant_id in ('f1534000-0000-4000-8000-000000000001','f1534000-0000-4000-8000-000000000002') $$;
+create function pg_temp.operations() returns bigint language sql security definer as $$ select count(*) from public.stock_operations where owner_tenant_id in ('f1534000-0000-4000-8000-000000000001','f1534000-0000-4000-8000-000000000002') $$;
 
 -- Grants: the owner reads through RLS; no API role writes a table; only authenticated runs the functions.
 select ok(has_table_privilege('authenticated','public.agent_conversations','SELECT') and has_table_privilege('authenticated','public.agent_conversation_turns','SELECT'),'grants: authenticated may SELECT, under RLS');

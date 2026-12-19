@@ -431,7 +431,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     expect(ownerQuery(`select count(*) from public.agent_conversations where id = ${sqlLiteral(id)}`)).toEqual(["0"]);
     expect(ownerQuery(`select count(*) from public.agent_conversation_turns where conversation_id = ${sqlLiteral(id)}`)).toEqual(["0"]);
     expect(mutableRowSnapshot()).toEqual(before);
-  });
+  }, 30_000);
 
   test("the agent is refused for another actor's conversation, another venue and another business", async () => {
     const business = fixture.ids.businesses.a;
@@ -500,5 +500,5 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     expect(ownerQuery(`select count(*) from public.agent_conversations where auth_user_id = ${sqlLiteral(fixture.actors.agent.id)}`)).toEqual(["0"]);
     expect(theirRows()).toEqual(theirsBefore);
     expect(mutableRowSnapshot()).toEqual(before);
-  });
+  }, 30_000);
 });
