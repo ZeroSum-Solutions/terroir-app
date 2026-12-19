@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+
+import { evidenceRefSchema } from "../tools/contract";
+import { createReadToolRegistry, type ToolPorts } from "../tools";
+import {
+  bottle, bottleRecord, catalogEntry, costRow, fakePorts, identity, lot, receiptLine, type FakeData,
+} from "../tools/fixtures.test-helper";
+import type { TurnContext, TurnResult } from "./ports";
+import { TURN_EVIDENCE_LIMIT } from "./evidence";
+import { runTurn } from "./run-turn";
+import { BUSINESS, CONVERSATION, MEMBER, memoryProposals, OTHER_VENUE, scriptedModel, USER, VENUE } from "./turn-fakes.test-helper";
+
+/**
+ * The real read tools (slice 2) through the real turn loop (slice 3), over
+ * in-memory ports: the registry, its refusals, its evidence and its cost rule
+ * are the ones the route composes, only the rows are synthetic.
+ */
+const at = { businessId: BUSINESS, venueId: VENUE };
+const WINE = identity(1, { wineName: "Synthetic Reserve" });
+const NV = identity(2, { vintageKind: "non_vintage", vintageYear: null });
+const UNKNOWN = identity(3, { vintageKind: "unknown", vintageYear: null });
+
+function context(overrides: { capabilities?: string[]; canSeeCost?: boolean; maxToolCalls?: number; maxRows?: number; entity?: TurnContext["screen"]["entity"] } = {}): TurnContext {
+  return {
+    version: 1,
+    actor: { userId: USER, memberId: MEMBER, role: "staff", capabilities: overrides.capabilities ?? ["can_receive", "can_view_catalog"], grantRevision: "g-1" },
+    place: { businessId: BUSINESS, venueId: VENUE, timezone: "UTC" },
+    screen: { route: "/pilot/stock", ...(overrides.entity ? { entity: overrides.entity } : {}) },
+    conversation: { id: CONVERSATION, turn: 1 },
+    limits: { maxToolCalls: overrides.maxToolCalls ?? 8, maxRows: overrides.maxRows ?? 50, canSeeCost: overrides.canSeeCost ?? false },
+    policyRevision: "p-1",
+  };
+}
+
+const world: FakeData = {
+  stock: {
+    lots: [lot(1, 1, 4, WINE, at), lot(2, 2, 2, NV, at), lot(3, 1, 1, UNKNOWN, at)],
+    bottles: [bottle(1, 1, 1, "open", 450, WINE, at)],
+  },
+  bottles: [bottleRecord({ ...at, identity: WINE, wineId: WINE.wineId })],
+  receipts: [receiptLine(1, 1, 6, "2026-06-14T09:00:00.000Z", { ...at, packageId: WINE.packageId, wineName: WINE.wineName })],
+  costs: [costRow(1, 1, at)],
+  catalog: [catalogEntry(1, { ...at, ...WINE })],
+};
+
+const call = (callId: string, name: string, input: unknown = {}) => ({ kind: "tool", callId, name, input });
+const say = { kind: "say", text: "Here is what the records show." };
+
+function run(script: unknown[], ctx = context(), data = world, store = memoryProposals()) {
+  const ports: ToolPorts = fakePorts(data).ports;
+  const model = scriptedModel(script);
+  const result = runTurn({ context: ctx, message: "What do we have?", history: [], model, tools: createReadToolRegistry(ports), writer: store.writer });
+  return { result, model, store };
+}
+
+function answer(result: TurnResult) {
+  if (result.kind !== "answer") throw new Error(`expected an answer, got ${JSON.stringify(result)}`);
+  return result;
+}
+
+const toolReplies = (seen: { role: string; text: string }[][]) =>
+  seen.at(-1)!.filter((message) => message.role === "tool").map((message) => JSON.parse(message.text) as Record<string, unknown>);
+
+describe("runTurn over the real read tools", () => {
+  it("runs all four tools in one turn and answers grounded in their evidence", async () => {
+    const { result, model } = run([
+      call("c1", "stock_on_hand"), call("c2", "bottle_history", { bottleId: bottleRecord().bottleId }),
+      call("c3", "receiving_recent"), call("c4", "screen_describe_entity"), say,
+    ], context({ entity: { kind: "wine", id: WINE.wineId } }));
+    const done = answer(await result);
+    expect(done).toMatchObject({ grounded: true, refusals: [], evidenceTrimmed: false });
+    expect(done.evidence.map((group) => group.tool)).toEqual(["stock_on_hand", "bottle_history", "receiving_recent", "screen_describe_entity"]);
+    const refs = done.evidence.flatMap((group) => group.refs);
+    const kinds = new Set(refs.map((ref) => ref.kind));
+    expect(kinds).toEqual(new Set(["stock_lot", "bottle", "receipt_line"]));
+    for (const ref of refs) expect(evidenceRefSchema.safeParse(ref).success).toBe(true);
+    const replies = toolReplies(model.seen);
+    expect(replies).toHaveLength(4);
+    for (const reply of replies) expect(reply).not.toHaveProperty("error");
+    expect(JSON.stringify(replies)).toContain("Synthetic Reserve");
+  });
+
+  it("offers no tool to a caller without can_view_catalog, and a call by name is a fault, not a read", async () => {
+    const { result, model } = run([call("c1", "stock_on_hand"), say], context({ capabilities: ["can_receive"] }));
+    const done = answer(await result);
+    expect(done).toMatchObject({ grounded: false, evidence: [] });
+    expect(toolReplies(model.seen)).toEqual([{ error: "unknown_tool" }]);
+  });
+
+  it("refuses a record from another venue, then recovers with a read that is allowed", async () => {
+    const foreign = { ...world, bottles: [bottleRecord({ venueId: OTHER_VENUE, businessId: BUSINESS, identity: WINE })] };
+    const { result, model } = run([
+      call("c1", "bottle_history", { bottleId: bottleRecord().bottleId }), call("c2", "stock_on_hand"), say,
+    ], context(), foreign);
+    const done = answer(await result);
+    expect(done.refusals).toEqual([{ callId: "c1", tool: "bottle_history", code: "scope_mismatch" }]);
+    expect(done).toMatchObject({ grounded: true });
+    expect(done.evidence.map((group) => group.tool)).toEqual(["stock_on_hand"]);
+    const [refused, read] = toolReplies(model.seen);
+    expect(refused).toMatchObject({ refused: "scope_mismatch" });
+    expect(read).toHaveProperty("data");
+  });
+
+  it("shows receipt costs only when the selected grant allows cost", async () => {
+    const hidden = run([call("c1", "receiving_recent"), say]);
+    answer(await hidden.result);
+    const [withoutCost] = toolReplies(hidden.model.seen) as { data: Record<string, unknown> }[];
+    expect(JSON.stringify(withoutCost.data)).not.toMatch(/amountMinor|costCoverage|sourceRef|INV-1/);
+
+    const shown = run([call("c1", "receiving_recent"), say], context({ canSeeCost: true }));
+    answer(await shown.result);
+    const [withCost] = toolReplies(shown.model.seen) as { data: { costCoverage: string; receipts: { costs: unknown[] }[] } }[];
+    expect(withCost.data.costCoverage).toBe("complete");
+    expect(withCost.data.receipts[0].costs).toEqual([expect.objectContaining({ amountMinor: "12345", currency: "EUR" })]);
+  });
+
+  it("keeps several evidence-heavy reads with long Unicode labels and mixed vintages inside every bound", async () => {
+    const long = "🍷".repeat(300);
+    const wines = Array.from({ length: 120 }, (_, n) => identity(n + 10, {
+      producerName: `${long} ${n}`, wineName: `Cuvée ${long}`,
+      ...(n % 3 === 0 ? { vintageKind: "non_vintage" as const, vintageYear: null }
+        : n % 3 === 1 ? { vintageKind: "unknown" as const, vintageYear: null } : { vintageYear: 1990 + (n % 30) }),
+    }));
+    const heavy: FakeData = { ...world, stock: {
+      lots: wines.map((wine, n) => lot(n + 10, (n % 40) + 1, 1 + (n % 5), wine, { ...at, locationLabel: `Étagère ${long}` })),
+      bottles: [],
+    } };
+    const { result, model } = run([call("c1", "stock_on_hand"), call("c2", "stock_on_hand"), call("c3", "stock_on_hand"), say],
+      context({ maxToolCalls: 8, maxRows: 200 }), heavy);
+    const done = answer(await result);
+    const refs = done.evidence.flatMap((group) => group.refs);
+    expect(refs.length).toBeLessThanOrEqual(TURN_EVIDENCE_LIMIT);
+    expect(done.evidenceTrimmed).toBe(true);
+    // 120 refs per read, three reads, one shared budget of 200: a fair share each, the rest counted as dropped.
+    expect(done.evidence.map((group) => [group.refs.length, group.observed, group.dropped, group.trimmed]))
+      .toEqual([[67, 120, 53, true], [67, 120, 53, true], [66, 120, 54, true]]);
+    for (const ref of refs) {
+      expect(evidenceRefSchema.safeParse(ref).success).toBe(true);
+      expect(ref.label.length).toBeLessThanOrEqual(500);
+      expect(ref.label).not.toMatch(/[\uD800-\uDBFF]$/);
+    }
+    const replies = toolReplies(model.seen);
+    expect(replies).toHaveLength(3);
+    // The model sees each whole result (data, not the evidence refs), mixed vintages named apart.
+    for (const reply of replies) expect(Object.keys(reply)).toEqual(["data", "truncated"]);
+    const shown = JSON.stringify(replies[0]);
+    expect(shown).toContain(" · NV · ");
+    expect(shown).toContain("vintage unknown");
+    expect(shown).toMatch(/ · 20[01][0-9] · /);
+  });
+
+  it("receives six bottles: reads, proposes once, and a replay of the same turn returns the same proposal", async () => {
+    const store = memoryProposals();
+    const script = [
+      call("c1", "stock_on_hand", { packageId: WINE.packageId }),
+      { kind: "propose", intent: { kind: "receive.commit", approvalId: catalogEntry(1).approvalId, packageId: WINE.packageId, packageCount: "6", sourceRef: "DEL-6" } },
+    ];
+    const first = await run(script, context(), world, store).result;
+    const again = await run(script, context(), world, store).result;
+    expect(first.kind).toBe("proposal");
+    expect(again.kind).toBe("proposal");
+    if (first.kind !== "proposal" || again.kind !== "proposal") return;
+    expect(again.proposal.id).toBe(first.proposal.id);
+    expect(store.rows.size).toBe(1);
+    expect(store.stock.bottles).toBe(0);
+  });
+});

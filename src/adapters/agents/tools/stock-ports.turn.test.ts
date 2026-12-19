@@ -20,8 +20,8 @@ describe("stock reads within one turn", () => {
   it("reads the venue once however many stock calls the turn makes, and hands every call the same snapshot", async () => {
     vi.mocked(readPhysicalStock).mockResolvedValue(empty);
     const ports = createAgentToolPorts(client, now);
-    const reads = await Promise.all([ports.stock.readStock(scope), ports.stock.readStock(scope)]);
-    reads.push(await ports.stock.readStock({ ...scope }));
+    const [a, b] = await Promise.all([ports.stock.readStock(scope), ports.stock.readStock(scope)]);
+    const reads = [a, b, await ports.stock.readStock({ ...scope })];
     expect(vi.mocked(readPhysicalStock)).toHaveBeenCalledTimes(1);
     expect(reads[1]).toBe(reads[0]);
     expect(reads[2]).toBe(reads[0]);
