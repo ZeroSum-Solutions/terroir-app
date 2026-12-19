@@ -117,8 +117,8 @@ no `auth.users` rows, no `storage.objects`); `--recreate` first stops this
 project's stack and removes its volumes. After a `pilot_commit_receipt` run the
 ledger keeps immutable rows, so run `supabase/tests/*.sql` right after a bootstrap.
 
-Live Vitest suites (`src/**/*-live.test.ts` that send every request through the shared
-pilot fixture) run only through `pnpm verify:phase <file>`; `pnpm agent:viewer`
+Live Vitest suites (`src/**/*-live.test.ts` that import the shared pilot fixture and pass
+the admission scan below) run only through `pnpm verify:phase <file>`; `pnpm agent:viewer`
 makes the same checks before it provisions or removes the agent viewer
 ([agent-mcp.md](agent-mcp.md)). Under the lock the runner checks the candidate status,
 that the database and API containers each publish exactly one binding,
@@ -140,26 +140,58 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
 
 - e2e files (`e2e/**`). The app server and the browser they start send requests that do
   not pass through the fixture's per-request checks.
-- Live suites that build their own Supabase client or do not use the shared fixture
-  (the older search, import and `pilot-live` suites). The wrapper never hands them keys,
-  and `src/test/live-db-target.ts` refuses them without a verified run. A live suite is
-  admitted only when it imports the shared fixture (or the agent live helper) directly,
-  and it and every local module it imports, followed transitively, pass two scans
-  ([live-suite-admission.mjs](../../scripts/local/live-suite-admission.mjs),
+- Live suites that live-suite admission refuses. What admission is: a drift guard. It
+  reads source and refuses a suite written in the ordinary way that would reach the
+  stack without the shared fixture: its own client, its own `fetch`, a package off the
+  list, a stray global. What it is not: a defence
+  against source written to evade it. Two review rounds found only evasive forms, so the
+  scan stays as it is and those forms are listed under "Limits of admission" below.
+  What holds at run time, whatever admission let through: the verified one-run marker
+  and the cluster identity check (`issueVerification` and `assertStillVerified` in
+  [live-verification.mjs](../../scripts/local/live-verification.mjs), and the
+  in-transaction `clusterGuardSql` that `ownerScript` in
+  [pilot-fresh-sql.ts](../../src/test/fixtures/pilot-fresh-sql.ts) puts in front of every
+  owner statement); the fixture's per-request container and lock rechecks
+  (`ownerTargetFor` and `assertHttpStillVerified` in
+  [pilot-fresh-env.ts](../../src/test/fixtures/pilot-fresh-env.ts), called by the owner
+  door and `guardedFetch` in [pilot-fresh-guarded.ts](../../src/test/fixtures/pilot-fresh-guarded.ts));
+  the Auth witness before every Auth write (`underWitness` and `checkWitness` in the same
+  file); exact Vitest selection (`assertExactLiveSelection` in
+  [live-selection.mjs](../../scripts/local/live-selection.mjs), with the report check in
+  `analyzeVitest`); and the worker flag `--disallow-code-generation-from-strings` (set in
+  `live-selection.mjs`), which makes `eval` and `new Function` throw. Under a marker the
+  fixture also refuses a caller-supplied guard, transport or owner session
+  (`assertNoLiveInjection` in `pilot-fresh-guarded.ts`), and the owner session refuses a
+  body with a line that starts with a backslash (`assertNoMetaCommandLine` in
+  `pilot-fresh-sql.ts`). These hold only for requests that go through the fixture.
+
+  Refused today: suites that build their own Supabase client or do not use the shared
+  fixture (the older search, import and `pilot-live` suites). The wrapper never hands
+  them keys, and `src/test/live-db-target.ts` refuses them without a verified run.
+
+  A live suite is admitted only when it imports the shared fixture (or the agent live
+  helper) directly, and it and every local module it imports, followed transitively,
+  pass two scans ([live-suite-admission.mjs](../../scripts/local/live-suite-admission.mjs),
   [live-suite-scan.mjs](../../scripts/local/live-suite-scan.mjs)):
   - A raw-text scan, comments included, for a Supabase client package, the service-role
     key (any case, `serviceRoleKey` included), `fetch`, `undici`, a Node network module,
     `XMLHttpRequest` and `WebSocket`. Type-only Supabase imports are allowed.
   - A parse of the module with escapes decoded. Every import, re-export, `import()` and
-    `require` is found whatever its spacing or comments; a computed specifier is refused.
-    Packages come from a short list (`vitest`, `zod` and a few `node:` modules;
-    `node:child_process` only in the SQL runner). From `vitest` only the test functions
-    are allowed, not `vi`, so `vi.importActual`, mocks and stubs are refused. A free name
-    must be a declared local or on a list of plain globals; `globalThis` is allowed only
-    as `globalThis.<listed global>`, `process` only as `process.env.NAME`, and
-    `import.meta` only as `import.meta.url` (so `import.meta.glob` is refused).
+    `import x = require()` is found whatever its spacing or comments; a computed
+    specifier is refused, and the name `require` is refused anywhere. Packages come from a
+    short list (`vitest`, `zod` and a few `node:` modules; `node:child_process` only in the
+    SQL runner). From `vitest` only the test functions may be imported by name, not `vi`,
+    so a suite cannot import `vi.importActual`, mocks or stubs. An identifier that no
+    declaration in the same module binds (as the compiler's binder sees it, with no type
+    library; a `declare` does not count) must be on a list of plain globals. Such an
+    unbound `globalThis` (or `global`, `window`, `self`) is refused unless it is written
+    `globalThis.<listed global>`, an unbound `process` unless it is written
+    `process.env.NAME` or `process.env["NAME"]` (a read or an assignment), and
+    `import.meta` unless it is written `import.meta.url` (so `import.meta.glob` is
+    refused). Identifiers in type positions are not checked against the list.
     `fetch`, `eval`, `Function`, `constructor`, `createRequire`, `sendBeacon` and the like
-    are refused by name, and Supabase and service-role names in decoded strings and names.
+    are refused when they appear as a name or as a literal key in brackets, and Supabase
+    and service-role names in decoded strings and names.
   - Local means a relative or `@/` specifier, resolved the way Vite could resolve it.
     Anything Vite could read differently is refused: a query or hash, no match or more
     than one (`twin.ts` beside `twin.mjs`, a file beside a directory index), a directory
@@ -180,10 +212,30 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   any report entry that was not admitted. The live workers run with
   `--disallow-code-generation-from-strings`, so `eval` and `new Function` throw.
 
-  Limits of admission: computed member access on an ordinary object
-  (`(() => 0)["constr" + "uctor"]`) is not closed by the static scan; the worker flag
-  stops the code built from strings that it would lead to. Admission reads source; it
-  does not prove what a package on the allowlist does.
+  Limits of admission. Each form below passes the scan at this head; source written this
+  way is outside what admission covers, and only the run-time checks above apply to it:
+  - Top-level `this`, which the scan does not treat as a name.
+  - A type-only import or export, or a bodiless function overload, that declares a
+    global's name (`import type { globalThis } from "./x"`, `function globalThis(): void;`):
+    the binder counts the name as bound, so later uses of it are not checked, though
+    nothing binds it at run time.
+  - An instantiation expression (`globalThis<never>`): its identifier sits in a type
+    node, which the scan skips.
+  - An import-equals alias of the global object or one of its members
+    (`import g = globalThis.process`), whose entity name the scan does not check.
+  - A suite that rewrites a scanned module on disk (for example with `node:fs`) before
+    it imports it: the scan read the file before the run.
+  - Computed member access on an ordinary object (`(() => 0)["constr" + "uctor"]`): a
+    key built at run time is not seen. The worker flag stops the code built from strings
+    that it would lead to, but not every other computed member.
+  - Changing `process.env` (an assignment, or `delete process.env.NAME`) before the
+    fixture reads it. The fixture's marker and record checks still run against the
+    runner's record under the lock.
+  - What a package on the allowlist does: admission reads the suite's source, not the
+    package's.
+  - A psql meta-command later in a line (`select 1; \! cmd`): the owner session refuses
+    only lines that start with a backslash, because a backslash inside a string
+    (`like 'pilot\_%'`) is ordinary SQL and telling the two apart needs psql's own lexer.
 - `scripts/run-live-import-timing.ts`, which takes the same exact target check and has no
   runner that issues it a marker.
 
@@ -199,7 +251,8 @@ into the verified database, the fixture reads that user back by id through the A
 admin API and its signup restaurant through the API, re-checks the lock and the
 containers, and only then sends the write. An admin batch shares one witness; a sign-in
 outside a batch gets a witness of its own. The witness and its restaurant are removed
-by id and name afterwards. A suite started any other way fails before its first write.
+by id and name afterwards. A suite that uses the fixture and is started any other way
+fails before the fixture's first write.
 
 Limits of these checks, stated plainly:
 
@@ -211,7 +264,11 @@ Limits of these checks, stated plainly:
   fixture run killed during provisioning can leave Auth users with no run record. Both
   are synthetic; see "Maintenance of retained and leftover runs" below. `pnpm agent:viewer`
   writes its run record before the first Auth write, in a `pending` state that names the
-  run id, the cluster and the ids it will provision, and completes it afterwards.
+  run id, the cluster and the ids it will provision, and completes it afterwards. It
+  also adds each witness token to that record before the witness is written, so
+  `pnpm agent:viewer cleanup` removes a witness its own killed run left. A live suite
+  worker keeps no record, so a witness left by a killed live suite (a batch or a
+  one-shot sign-in witness) is still cleared by hand.
 - The lock, the marker, the journal and the run records live under the same account's
   home directory as every process that could forge them. They stop mistakes and stale
   state on this machine, not a hostile process running as the same user.
@@ -258,14 +315,20 @@ scope rows stay. Leftovers accumulate, so on the local stack only, under the loc
 4. Retained runs are not removed piecemeal: their ledger rows are immutable. When they
    get in the way, rebuild the local stack with `pnpm db:bootstrap --recreate` (this
    project's stack only), then rerun the live suites.
-5. A witness user and its `Pilot Fresh witness <hex>` restaurant can be deleted by that
-   id and name once no other member is on the restaurant.
+5. A witness whose token the agent viewer run record lists is removed by
+   `pnpm agent:viewer cleanup`: it checks that the user still holds the witness email
+   (or is gone) and that no one but the witness user is a member of a restaurant with
+   the witness name, changes nothing if either check fails, and confirms both are gone.
+   Any other witness user and its `Pilot Fresh witness <hex>` restaurant can be deleted
+   by that id and name once no other member is on the restaurant.
 
 ### A stuck journal entry
 
 When a replay refuses, or a new entry is refused because another one already names
 the same value, the entry stays in `~/.cache/terroir-rebuild/live-journal/` and every
-live run stops at it. To clear it, on the local stack only and while holding the lock:
+live run stops at it. A repeat entry counts as the same change again only when it
+matches the whole recorded entry, `changed` included (and `prior`); one that differs in
+any field is refused. To clear it, on the local stack only and while holding the lock:
 
 1. Read the entry file named in the error. It is JSON: `kind`, `runId`, the row ids,
    `prior` and `changed`.
