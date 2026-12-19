@@ -1,0 +1,270 @@
+// node --test scripts/db/sql-suites.test.mjs — pure checks; no Docker, no database.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+
+import {
+  FORWARD_SQL_SUITES, FORWARD_SUITE_HEADER, auditSqlSuiteInventory, failedTapLines, forwardSuiteScript, sqlStatements,
+} from "./sql-suites.mjs";
+import * as runner from "./sql-suites.mjs";
+
+const CLUSTER = "7000000000000000001";
+
+/** Runs `check` against a throwaway repository root holding the given supabase/tests files. */
+function withSuites(files, check) {
+  const root = mkdtempSync(join(tmpdir(), "sql-suites-"));
+  try {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    return check(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const suite = (body) => `-- synthetic suite\n${FORWARD_SUITE_HEADER}\nselect plan(1);\n${body}\nselect * from finish();\n`;
+
+test("the runner's script for a forward suite opens one transaction and ends in ROLLBACK", () => {
+  withSuites({ "supabase/tests/f.sql": suite("select ok(true, 'body');") }, (root) => {
+    const script = forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root);
+    assert.ok(script.startsWith("DO $cluster_guard$"), "the cluster check comes first");
+    assert.match(script.trimEnd(), /\nROLLBACK;$/, "the script ends in ROLLBACK");
+    const control = sqlStatements(script).filter((s) => s.control).map((s) => s.keyword);
+    assert.deepEqual(control, ["begin", "rollback"], "exactly one BEGIN and one ROLLBACK, both from the runner");
+    const begin = script.indexOf("\nBEGIN;\n");
+    assert.ok(begin > script.indexOf("<> '7000000000000000001'"));
+    assert.ok(begin < script.indexOf("select ok(true, 'body');"));
+    assert.ok(script.indexOf("select * from finish();") < script.lastIndexOf("ROLLBACK;"));
+  });
+});
+
+const REFUSED = [
+  "begin;", "BEGIN WORK;", "start transaction;", "commit;", "Commit ;", "end;", "end transaction;", "rollback;",
+  "abort;", "savepoint s1;", "release savepoint s1;", "release s1;", "rollback to savepoint s1;",
+  "prepare transaction 'x';", "commit prepared 'x';", "/* lead */ commit;", "select 1;\n  -- note\n  COMMIT\n;",
+  "\\c postgres", "\\set AUTOCOMMIT on", "\\gexec", "\\! true",
+];
+
+test("a forward suite with its own transaction control or psql meta-command is refused before the run", () => {
+  for (const statement of REFUSED) {
+    withSuites({ "supabase/tests/f.sql": suite(statement) }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root),
+        /REFUSING: supabase\/tests\/f\.sql/, `not refused: ${JSON.stringify(statement)}`);
+    });
+  }
+});
+
+test("transaction control inside an included fixture is refused too", () => {
+  withSuites({
+    "supabase/tests/f.sql": suite("\\ir fixtures/fx.sql"),
+    "supabase/tests/fixtures/fx.sql": "insert into t values (1);\ncommit;\n",
+  }, (root) => {
+    assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: .*commit/);
+  });
+});
+
+test("plpgsql bodies, strings, identifiers and comments are not transaction control", () => {
+  const body = [
+    "do $do$ begin perform 1; end $do$;",
+    "create function pg_temp.f() returns trigger language plpgsql as $$\nbegin\n if true then null; end if;\n return new;\nend $$;",
+    "create function pg_temp.g() returns int language plpgsql as $outer$ begin return (select $inner$ commit; $inner$::text <> ''); end $outer$;",
+    "select throws_ok($$DO $x$ BEGIN DELETE FROM t; END $x$;$$, '23503', NULL, 'nested dollar quote');",
+    "select 'begin; commit; rollback;' as s, E'it\\'s; end;' as e, \"end\" from (select 1 as \"end\") q;",
+    "-- rollback;",
+    "/* commit; /* nested */ end; */ select 1;",
+    "create temporary table t9 (x int) on commit drop;",
+    "select $1::text from (select 1) q where false;",
+  ].join("\n");
+  withSuites({ "supabase/tests/f.sql": suite(body) }, (root) => {
+    assert.doesNotThrow(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root));
+  });
+});
+
+// Each body holds a COMMIT that psql sends as its own statement. The preflight sees it in
+// these ordinary shapes; the runner's marker check is the boundary for any shape it misses.
+const LONG_TAG = "t".repeat(79);
+const HIDDEN_COMMIT = {
+  "non-ASCII dollar tag": "select $é$'$é$;\ncommit;\nselect $é$'$é$;",
+  "79-character ASCII dollar tag": `select $${LONG_TAG}$'$${LONG_TAG}$;\ncommit;\nselect $${LONG_TAG}$'$${LONG_TAG}$;`,
+  "300-character dollar tag": `select $${"u".repeat(300)}$'$${"u".repeat(300)}$;\ncommit;\nselect $${"u".repeat(300)}$'$${"u".repeat(300)}$;`,
+  "dollar sign inside a non-ASCII identifier": "select 1 as é$x$;\ncommit;\nselect 1 as é$x$;",
+  "string after an identifier that ends in e": "select éE'\\';\ncommit;\nselect 'x';--'",
+  "dollar tag right after a number": "select 1$a$'$a$;\ncommit;\nselect 1$a$'$a$;",
+  "dollar tag right after a parameter": "select $1$a$'$a$;\ncommit;\nselect $1$a$'$a$;",
+};
+
+for (const [name, body] of Object.entries(HIDDEN_COMMIT)) {
+  test(`the preflight splits out the COMMIT (${name})`, () => {
+    assert.deepEqual(sqlStatements(body).map((s) => s.keyword), ["select", "commit", "select"]);
+  });
+  test(`a suite whose COMMIT hides behind a ${name} is refused`, () => {
+    withSuites({ "supabase/tests/f.sql": suite(body) }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: .*transaction control/, "not refused");
+    });
+  });
+}
+
+const UNREADABLE = {
+  "psql variable interpolation": "select :foo;",
+  "quoted psql variable interpolation": "select :'foo';",
+  "a change to how psql reads strings": "set standard_conforming_strings = off;",
+  "the same change through set_config": "select set_config('standard_conforming_strings', 'off', true);",
+  "a client encoding change": "set client_encoding = 'SJIS';",
+  "set names": "SET NAMES 'SJIS';",
+  "a second session through dblink": "select dblink_exec('dbname=postgres', 'insert into t values (1)');",
+  "a foreign server": "create extension postgres_fdw;",
+  "copy to a program": "copy (select 1) to program 'true';",
+};
+
+test("a forward suite that changes how the file is read, or opens a second session, is refused", () => {
+  for (const [name, statement] of Object.entries(UNREADABLE)) {
+    withSuites({ "supabase/tests/f.sql": suite(statement) }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: supabase\/tests\/f\.sql/, `not refused: ${name}`);
+    });
+  }
+});
+
+test("ordinary SQL that is not transaction control is accepted", () => {
+  const body = [
+    "select 1::text, a[1:2] from (select array[1,2,3] as a) q;",
+    "select x'1f', b'01', n'x', U&'d\\0061t', 'it''s; commit;', 'a',\n  'b', 'c' -- note\n;",
+    "select 1 as é$x$, 1 as ab$c$;",
+    "select $é$ commit; $é$;",
+    "select 1.5e3, .5, 1_000;",
+  ].join("\n");
+  withSuites({ "supabase/tests/f.sql": suite(body) }, (root) => {
+    assert.doesNotThrow(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root));
+  });
+});
+
+test("the runner checks, before its ROLLBACK, that the suite left its transaction open", () => {
+  withSuites({ "supabase/tests/f.sql": suite("select ok(true, 'body');") }, (root) => {
+    const script = forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root);
+    const marker = /\nBEGIN;\nset local terroir\.forward_runner = '([0-9a-f]{32})';\n/.exec(script);
+    assert.ok(marker, "the runner marks its own transaction right after BEGIN");
+    const check = script.lastIndexOf("FORWARD_SUITE_LEFT_RUNNER_TRANSACTION");
+    assert.ok(check > script.indexOf("select * from finish();"), "the check runs after the suite");
+    assert.ok(check < script.lastIndexOf("ROLLBACK;"), "and before the ROLLBACK");
+    assert.ok(script.slice(script.indexOf("select * from finish();")).includes(`is distinct from '${marker[1]}'`));
+    const again = forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root);
+    assert.notEqual(/forward_runner = '([0-9a-f]{32})'/.exec(again)[1], marker[1], "a fresh marker per run");
+  });
+});
+
+test("a forward suite without the transaction probe is refused", () => {
+  withSuites({ "supabase/tests/f.sql": "select plan(1);\nselect ok(true);\nselect * from finish();\n" }, (root) => {
+    assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: .*transaction probe/);
+  });
+});
+
+test("an unterminated quote or comment is refused rather than guessed", () => {
+  for (const tail of ["select 'open;", "select $q$ open;", "/* open"]) {
+    withSuites({ "supabase/tests/f.sql": suite(tail) }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: .*unterminated/);
+    });
+  }
+});
+
+test("every listed forward suite passes the preflight and is wrapped by the runner", () => {
+  for (const path of FORWARD_SQL_SUITES) {
+    const script = forwardSuiteScript(path, CLUSTER);
+    assert.match(script.trimEnd(), /\nROLLBACK;$/, path);
+  }
+});
+
+test("the transaction probe stops an unwrapped run and keeps psql from committing", () => {
+  const lines = FORWARD_SUITE_HEADER.split("\n");
+  assert.equal(lines[0], "\\set AUTOCOMMIT off");
+  assert.match(lines[1], /^set local terroir\.forward_suite = 'on';$/);
+  assert.match(lines[2], /current_setting\('terroir\.forward_suite', true\) is distinct from 'on'/);
+  assert.match(lines[2], /raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'/);
+});
+
+test("FORWARD_SQL_SUITES still classifies every file under supabase/tests (fail closed)", () => {
+  const audit = auditSqlSuiteInventory();
+  assert.deepEqual(audit.missing, []);
+  assert.deepEqual(audit.unclassified, []);
+  withSuites({ "supabase/tests/new_suite.sql": suite("select ok(true);") }, (root) => {
+    const stray = auditSqlSuiteInventory(root);
+    assert.deepEqual(stray.unclassified, ["supabase/tests/new_suite.sql"]);
+    assert.ok(stray.missing.includes(FORWARD_SQL_SUITES[0]));
+  });
+});
+
+test("failing TAP lines and their diagnostics are reported", () => {
+  const tap = ["1..3", "ok 1 - a", "not ok 2 - b", "# Failed test 2: \"b\"", "#         have: 4", "#         want: 3", "ok 3 - c", "# Looks like you failed 1 test of 3"].join("\n");
+  assert.deepEqual(failedTapLines(tap), ["not ok 2 - b", "# Failed test 2: \"b\"", "#         have: 4", "#         want: 3"]);
+  assert.deepEqual(failedTapLines("1..1\nok 1 - a\n"), []);
+});
+
+// Plain file rules, checked on the bytes of each suite and of every file it includes, before
+// the lock. They close the shapes a hand-written scanner reads differently from psql (review B2).
+const PLAIN_RULES = {
+  "a carriage return that ends a -- comment before a COMMIT": ["select 1;\n-- note\rcommit;\nselect 2;", /carriage return/],
+  "a carriage return line ending": ["select 1;\r\nselect 2;", /carriage return/],
+  "an E'' string continued on the next line": ["select E'a'\n'\\'';\ncommit;\nselect 'x';\n-- '", /string continuation/],
+  "a string continued on the next line": ["select 'a'\n  'b';", /string continuation/],
+  "a string continued after a -- comment": ["select 'a' -- note\n'b';", /string continuation/],
+  "a string continued across a comment line": ["select U&'a'\n-- note\n\t'b';", /string continuation/],
+};
+
+for (const [name, [body, reason]] of Object.entries(PLAIN_RULES)) {
+  test(`a forward suite with ${name} is refused before the run`, () => {
+    withSuites({ "supabase/tests/f.sql": suite(body) }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), new RegExp(`REFUSING: supabase/tests/f\\.sql .*${reason.source}`));
+    });
+  });
+  test(`an included fixture with ${name} is refused before the run`, () => {
+    withSuites({ "supabase/tests/f.sql": suite("\\ir fixtures/fx.sql"), "supabase/tests/fixtures/fx.sql": `${body}\n` }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), new RegExp(`REFUSING: supabase/tests/f\\.sql .*fixtures/fx\\.sql.*${reason.source}`));
+    });
+  });
+}
+
+test("a forward suite or included fixture that is not valid UTF-8 is refused before the run", () => {
+  const latin1 = Buffer.concat([Buffer.from(suite("select 'caf")), Buffer.from([0xe9]), Buffer.from("';\n")]);
+  withSuites({ "supabase/tests/f.sql": latin1 }, (root) => {
+    assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: supabase\/tests\/f\.sql .*not valid UTF-8/);
+  });
+  withSuites({
+    "supabase/tests/f.sql": suite("\\ir fixtures/fx.sql"),
+    "supabase/tests/fixtures/fx.sql": Buffer.from([0x73, 0x65, 0x6c, 0x65, 0x63, 0x74, 0x20, 0xc3, 0x28, 0x3b, 0x0a]),
+  }, (root) => {
+    assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: .*fixtures\/fx\.sql.*not valid UTF-8/);
+  });
+});
+
+test("forward suites run in a psql whose client encoding is pinned to UTF8", () => {
+  const calls = [];
+  const spawn = (command, args, options) => { calls.push({ command, args, options }); return { status: 0, stdout: "ok\n", stderr: "" }; };
+  const run = runner.forwardPsql(spawn);
+  assert.equal(run(["-At", "-f", "-"], "select 1;", "a".repeat(64)), "ok");
+  const [{ command, args, options }] = calls;
+  assert.equal(command, "docker");
+  const id = args.indexOf("a".repeat(64));
+  assert.deepEqual(args.slice(0, id), ["exec", "-i", "-e", "PGCLIENTENCODING=UTF8"], "the container's psql gets PGCLIENTENCODING=UTF8");
+  assert.deepEqual(args.slice(id + 1), ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-At", "-f", "-"]);
+  assert.equal(options.input, "select 1;");
+  const failing = runner.forwardPsql(() => ({ status: 3, stdout: "not ok 1\n", stderr: "boom" }));
+  assert.throws(() => failing([], "", "a".repeat(64)), (error) => /psql failed \(exit 3\): boom/.test(error.message) && error.stdout === "not ok 1\n");
+  const source = readFileSync(new URL("./sql-suites.mjs", import.meta.url), "utf8");
+  assert.match(source, /stackReaders\(owned, forwardPsql\(\)\)/, "the forward runner sends its suites through it");
+});
+
+// psql reads the inlined script, so a string continued across an `\ir` boundary is a continuation too.
+const ACROSS_INCLUDE = {
+  "an E'' string continued into an included fixture": ["select E'a'\n\\ir fixtures/fx.sql", "'\\'';\ncommit;\nselect 'x';\n-- '\n"],
+  "a string continued into an included fixture": ["select 'a'\n\\ir fixtures/fx.sql", "  'b';\n"],
+};
+
+for (const [name, [body, fixture]] of Object.entries(ACROSS_INCLUDE)) {
+  test(`a forward suite with ${name} is refused before the run`, () => {
+    withSuites({ "supabase/tests/f.sql": suite(body), "supabase/tests/fixtures/fx.sql": fixture }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: supabase\/tests\/f\.sql .*string continuation/);
+    });
+  });
+}

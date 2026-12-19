@@ -1,0 +1,139 @@
+# SQL regression suites
+
+`scripts/db/sql-suites.mjs` runs the SQL suites under `supabase/tests/` against the local
+stack `terroir-rebuild-local` ([local-stack.md](local-stack.md) has the stack, the lock and
+the guards). It has four modes. Each one checks first that every `.sql` and `.py` file under
+`supabase/tests/` belongs to exactly one category, and stops if a file is unclassified or a
+listed file is missing.
+
+| Command | What it runs | Database | Rows left behind |
+|---|---|---|---|
+| `pnpm db:test:forward` | The pgTAP suites in `FORWARD_SQL_SUITES`, one psql session per suite | Yes, under the host lock | None from a run that passes, unless a suite does something on the [Limits](#limits) list. A run whose marker check fires fails, and keeps the rows written before the suite's commit (see [Scope](#scope)) |
+| `pnpm db:test:rollback` | `downs:check`, then each down -> up pair in `ROLLBACK_ROUNDTRIP_MIGRATIONS` inside one `BEGIN ... ROLLBACK` | Yes, under the host lock | None by design (unchanged by this runbook and not rerun for it) |
+| `pnpm db:test:concurrency` | The Python source contracts in `CONCURRENCY_CONTRACT_SUITES` | No | None: they only read files |
+| `node scripts/db/sql-suites.mjs inventory` | The classification check alone | No | None |
+
+Sequence values are never rolled back, in any mode. A suite that advances a sequence leaves
+it advanced. That is not a row.
+
+The rows that do accumulate on the shared stack come from the live Vitest suites run through
+`pnpm verify:phase` (retained pilot runs keep immutable ledger rows on purpose; see
+"Maintenance of retained and leftover runs" in [local-stack.md](local-stack.md)), not from
+these modes. The multi-session concurrency drills under `scripts/local/` are separate
+scripts and are not part of `db:test:concurrency`.
+
+## Forward: safe to repeat on the shared stack
+
+The runner owns the transaction of every forward suite. For each file it sends:
+
+1. the check that the session is on the verified cluster,
+2. the pgTAP prelude (`create extension if not exists pgtap`, the search path),
+3. `BEGIN;` and a random marker set with `set local terroir.forward_runner`,
+4. the suite with its `\ir` includes inlined,
+5. a check that the marker still holds, then `ROLLBACK;`.
+
+### Scope
+
+The preflight is a drift guard over the forward suite files, which are committed and
+reviewed, and ordinarily written as UTF-8 text. It is not a byte-exact emulation of psql's
+scanner, and it can read a file differently from psql in corners of the SQL and psql syntax.
+The boundary that holds for every form of a file is the runner: the `BEGIN` it opens, the
+marker it sets right after it and checks before its `ROLLBACK`, and that `ROLLBACK`.
+
+If a suite still ends the runner's transaction (a `COMMIT` the preflight did not see), the
+marker is gone, the check raises `FORWARD_SUITE_LEFT_RUNNER_TRANSACTION`, and the run fails
+and names the suite. The check does not undo the commit: the rows that suite wrote before it
+stay on the local stack. Fix the suite file before the next run. The forward assertions are
+scoped to each suite's own fixture ids, so they do not count the rows left behind. A fixture
+that inserts fixed keys without `on conflict` stops at that insert with a duplicate key while
+the rows left behind hold those keys.
+
+If a statement fails, `ON_ERROR_STOP` ends the psql session before `ROLLBACK;`, and Postgres
+aborts the open transaction. The only lasting effect is the one-time pgTAP extension from the
+prelude. Postgres itself refuses `COMMIT` or `ROLLBACK` from a `DO` block, a function or a
+procedure while the runner's transaction block is open, so dynamic SQL cannot end it either.
+
+The runner sends the suites to psql with `PGCLIENTENCODING=UTF8` set in the database
+container, so psql reads them as UTF-8.
+
+### The preflight
+
+Before it takes the lock, the runner checks every forward suite and refuses the whole run if
+the suite or any file it includes:
+
+- is not valid UTF-8,
+- contains a carriage return anywhere,
+- contains a string continuation: a quote, then only spaces, line breaks and `--` comments,
+  with at least one line break, then a quote. Write one string, or join strings with `||`.
+
+These three rules read the bytes of each file, comments and strings included. The
+continuation rule also reads the suite with its includes inlined, because psql reads that
+text: a string can continue from one file into the next. Then the runner
+refuses the suite (includes inlined) if it:
+
+- does not start with the transaction probe `FORWARD_SUITE_HEADER` (comment lines may come first),
+- contains its own transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`,
+  `ROLLBACK`, `ABORT`, `SAVEPOINT`, `RELEASE`, `PREPARE TRANSACTION`),
+- contains any other psql meta-command, such as `\c`, `\gexec` or `\set AUTOCOMMIT on`,
+- uses psql variable interpolation (`:name`, `:'name'`, `:"name"`), which the check does not follow,
+- contains the text `standard_conforming_strings`, `client_encoding` or `SET NAMES`, which
+  change how psql reads the rest of the file, or
+- contains the text `dblink`, `postgres_fdw` or `COPY` followed by `PROGRAM` with no `;`
+  between them, which write from a second session that the runner's `ROLLBACK` does not reach.
+  This is a text search over the whole file, comments and strings included. It finds these
+  words only as they are written in the file.
+
+To find transaction control, the check splits the file into statements at every `;` outside
+comments, strings, quoted identifiers and dollar-quoted bodies, so a plpgsql
+`begin ... end` block or `on commit drop` is not transaction control. Identifiers and
+dollar-quote tags may hold non-ASCII characters, and a tag may have any length. An
+unterminated quote, comment or dollar-quoted body is refused.
+
+### Limits
+
+The preflight does not try to catch:
+
+- dynamic SQL that builds a name or a statement at run time, for example
+  `execute 'create extension db' || 'link'`. Only the marker check and the `ROLLBACK` apply;
+  a second session opened this way is outside both;
+- `COPY ... TO PROGRAM` with a `;` inside a string before `PROGRAM`, such as
+  `copy (select ';') to program '...'`;
+- corners of psql's scanner beyond the plain file rules above, where psql could read a
+  statement boundary that the check does not. The marker check is the boundary for these.
+
+### The probe in each suite
+
+The probe at the top of each forward suite keeps the file safe when something other than
+this runner sends it, such as `pnpm verify:phase <suite>`:
+
+```sql
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ ... raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION' ... $forward_suite$;
+```
+
+With `AUTOCOMMIT` off, psql opens a transaction before the first statement and never
+commits it, so the session ends with a rollback. A session still outside a transaction
+block (where `SET LOCAL` has no effect) stops at the `do` block before its first write.
+
+When a suite fails, the runner prints each `not ok` line with its pgTAP diagnostics under
+the suite's counts.
+
+## Writing a forward suite
+
+- Start the file with `FORWARD_SUITE_HEADER` (copy it from an existing suite). Never add
+  `begin;`, `commit;` or `rollback;`.
+- Save the suite and its fixtures as UTF-8 with `\n` line endings, and write each string
+  literal as one string (see the plain file rules in [The preflight](#the-preflight)).
+- Assert only on rows the suite created in its own transaction. Scope every count and
+  every lookup by the ids the suite or its fixture inserted (for example
+  `where owner_tenant_id in (...)`), never a whole table. The stack is shared and keeps
+  rows from live runs, so a global `count(*)` or an unscoped `order by id limit 1` breaks
+  as soon as another run commits a row.
+- A fixture's fixed ids are a valid scope. The fixture's insert of a fixed primary key only
+  succeeds when no committed row holds it. Any row that references that key through a
+  foreign key was therefore written in the same transaction.
+- Counts under `set local role authenticated` with a fixture actor are already scoped by
+  row-level security. Counts as the database owner bypass it and need an explicit scope.
+- Add the file to `FORWARD_SQL_SUITES`. `node --test scripts/db/sql-suites.test.mjs`
+  checks every listed suite against the preflight.

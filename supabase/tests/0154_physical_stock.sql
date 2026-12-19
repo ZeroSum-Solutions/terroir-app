@@ -1,5 +1,8 @@
 -- Actual transaction/executor proof. All fixtures roll back. No external Auth claim.
-begin;
+-- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions,pg_catalog;
 select no_plan();
@@ -156,8 +159,10 @@ insert into physical_test_results values('stale-command',(select jsonb_build_obj
 insert into physical_test_results values('post-cutoff-pour',pg_temp.physical_call(42,pg_temp.physical_command(42,(select (result->'bottleIds'->>0)::uuid from physical_test_results where key='materialize'),'pour','{"amountMl":1}')));
 select throws_ok($$select public.pilot_commit_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.physical_key(41),(select result from physical_test_results where key='stale-command'))$$,'PT409','PHYSICAL_COUNT_STALE_CUTOFF','post-cutoff service blocks stale count with final HTTP conflict');
 select throws_ok($$select pg_temp.collection_call(43,jsonb_build_object('version',1,'kind','move','bottleId',(select result->'bottleIds'->0 from physical_test_results where key='add'),'locationId',(select result->'locationId' from physical_test_results where key='location'),'expectedVersion',0))$$,'PT409','PHYSICAL_STALE_STATE','personal move stale prestate returns final HTTP conflict');
-select ok(not exists(select 1 from public.stock_postings group by movement_id,lot_id,unit_kind having sum(quantity_delta::numeric)<>0),'all exact package and ml movements conserve');
-select ok(not exists(select 1 from public.stock_balances b where b.quantity<>(select sum(p.quantity_delta::numeric) from public.stock_postings p where p.lot_id=b.lot_id and p.account_id=b.account_id)),'all projections equal immutable postings');
+-- Scope for the next two: the fixture's business and personal tenants, inserted by this transaction, so other runs' committed ledger rows never count.
+-- Proves every exact package and ml movement this suite made conserves each lot.
+select ok(not exists(select 1 from public.stock_postings where owner_tenant_id in ('f1534000-0000-4000-8000-000000000001','f1534000-0000-4000-8000-000000000002','f1544000-0000-4000-8000-000000000001') group by movement_id,lot_id,unit_kind having sum(quantity_delta::numeric)<>0),'all exact package and ml movements conserve');
+-- Proves every balance this suite produced equals the sum of its immutable postings.
+select ok(not exists(select 1 from public.stock_balances b where b.owner_tenant_id in ('f1534000-0000-4000-8000-000000000001','f1534000-0000-4000-8000-000000000002','f1544000-0000-4000-8000-000000000001') and b.quantity<>(select sum(p.quantity_delta::numeric) from public.stock_postings p where p.lot_id=b.lot_id and p.account_id=b.account_id)),'all projections equal immutable postings');
 select lives_ok('set constraints all immediate','complete actual executors pass deferred integrity');
 select * from finish();
-rollback;

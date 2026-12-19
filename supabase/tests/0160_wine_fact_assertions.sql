@@ -1,4 +1,7 @@
-begin;
+-- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions,pg_catalog;
 select no_plan();
@@ -29,8 +32,8 @@ select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-00000000
 select is((select count(*) from public.pilot_wine_fact_assertions where venue_id is null),0::bigint,'another actor cannot read private assertions');
 select throws_ok($$select public.pilot_assert_wine_facts('f1544000-0000-4000-8000-000000000001',null,'f1608000-0000-4000-8000-000000000002',(select result from fact_test_result where key='command'))$$,'42501','PHYSICAL_PERMISSION_DENIED','replay rechecks current owner authority');
 reset role;
-select is((select count(*) from public.stock_movements),0::bigint,'assertions do not create stock movements');
+-- Proves the assertions above created no stock movement in any fixture tenant this transaction inserted (other runs' movements never count).
+select is((select count(*) from public.stock_movements where owner_tenant_id in ('f1534000-0000-4000-8000-000000000001','f1534000-0000-4000-8000-000000000002','f1544000-0000-4000-8000-000000000001')),0::bigint,'assertions do not create stock movements');
 select throws_ok($$update public.pilot_wine_fact_assertions set source_ref='tamper'$$,'23514','STOCK_HISTORY_IMMUTABLE','assertion history remains immutable for database owner');
 set constraints all immediate;
 select * from finish();
-rollback;

@@ -67,12 +67,15 @@ One workflow runs: `.github/workflows/rebuild-source.yml`, one job on a GitHub-h
     `scripts/release/rebuild-ci.template.yml`, `scripts/ci/`, `scripts/local/candidate-env.sh`,
     `scripts/local/candidate-target.mjs`, and the root files `package.json`, `pnpm-lock.yaml`,
     `pnpm-workspace.yaml`, `tsconfig.json`, `vitest.config.ts`, `vitest.setup.ts`,
-    `vitest.global-setup.ts`, `eslint.config.mjs`, `next.config.ts`, `postcss.config.mjs`, `.node-version`.
-  - Source module (a `src/` or root module, `src/test/` helpers included): the tests that import it
+    `vitest.global-setup.ts`, `eslint.config.mjs`, `next.config.ts`, `postcss.config.mjs`, `.node-version`,
+    and every other root file that is not root Markdown or a known plain root file (any dotfile,
+    `*.config.*` or rc file, root module or new name).
+  - Source module (a `src/` module, `src/test/` helpers included): the tests that import it
     (`vitest --changed`) plus every test that reads files with fs; the changed file is linted when it
     is in the lint scope.
-  - Prose (a file under `docs/`, or Markdown outside `public/`) and any other root file: the same
-    related run plus every test that reads files with fs, never a full list. Prose is not linted.
+  - Prose (a file under `docs/`, or Markdown outside `public/`) and the known plain root files
+    (`PLAIN_ROOT_FILES` in the selector): the same related run plus every test that reads files with fs,
+    never a full list. Prose is not linted.
   - Anything else a test may read with fs (SQL, CSS, JSON, `public/`, `scripts/`, fixture data under
     `src/`), or a deleted file that is not prose or a root file: the full vitest list.
 - The vitest scope is the whole `src` tree; `src/test/contracts` runs in its own step every time.

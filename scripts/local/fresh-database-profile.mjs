@@ -335,8 +335,9 @@ export function materializeFreshDatabase({
   supabaseVersion = FRESH_DATABASE.supabaseCliVersion,
   env = process.env,
 } = {}) {
-  const validated = validateFreshDatabaseSource({ profile, supabaseVersion, env });
+  // Refuse a wrong workdir before reading sources, so the refusal names the workdir.
   assertDestination(profile, workdir);
+  const validated = validateFreshDatabaseSource({ profile, supabaseVersion, env });
   materializeValidatedSource(validated, MIGRATIONS_ROOT, workdir);
   return Object.freeze({
     profile: FRESH_DATABASE.profile,

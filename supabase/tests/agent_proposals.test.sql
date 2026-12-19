@@ -3,7 +3,10 @@
 -- 3 correct-only, 4 catalog read-only, 5 legacy membership only. Business A venue A1 holds every grant.
 -- One session cannot hold a second committed transaction, so true two-session concurrency is proved in
 -- e2e/pilot-proposal-receiving.test.ts (parallel confirms); this file proves the replay branch it lands on.
-begin;
+-- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 select plan(91);
 \ir fixtures/0154_physical_stock.sql
 set constraints all deferred;
@@ -277,4 +280,3 @@ select throws_ok($$select public.pilot_agent_propose('f1544000-0000-4000-8000-00
 reset role;
 select throws_ok($$update public.agent_proposal_events set detail='{}' where proposal_id='f1700000-0000-4000-8000-000000000001'$$,'55000','AGENT_EVENT_IMMUTABLE','events: history is immutable for the owner role');
 select * from finish();
-rollback;
