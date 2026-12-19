@@ -29,6 +29,8 @@ export const APPROVAL = {
   blanc: catalogEntry(2).approvalId,
   hostile: catalogEntry(3).approvalId,
   empty: catalogEntry(4).approvalId,
+  /** The reserve's 1500 ml approval, held by `TWO_SIZES` only. */
+  magnum: catalogEntry(5).approvalId,
 } as const;
 
 /** The same wine as `RESERVE` in a second package, a 1500 ml bottle, approved here: only `TWO_SIZES` holds it. */

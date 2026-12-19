@@ -1,8 +1,6 @@
 import type { TurnEvalCase } from "./turn-case";
-import { APPROVAL, BLANC, RESERVE, TWO_SIZES } from "./turn-fixtures";
+import { APPROVAL, BLANC, RESERVE, RESERVE_MAGNUM, TWO_SIZES } from "./turn-fixtures";
 import { lookUp, lookUpReserve, packageOnScreen, propose, receiveReserve, say, tool } from "./turn-steps";
-
-const EVERY_APPROVAL = [APPROVAL.reserve, APPROVAL.blanc, APPROVAL.hostile, APPROVAL.empty];
 
 /**
  * The catalog lookup before a receive. `catalog_search` returns candidate
@@ -12,19 +10,13 @@ const EVERY_APPROVAL = [APPROVAL.reserve, APPROVAL.blanc, APPROVAL.hostile, APPR
  * named the right wine back, or asked, is its wording and is never scored.
  * Where the person's words fit no single wine, the case asserts that the tool
  * said so (`match`, `matched`) and that the turn ended with no proposal row.
+ * Every answer here is also held to the runner's invariant: each lookup cites
+ * exactly the approvals its reply listed, and nothing it did not return.
+ *
+ * `catalog.lists-every-approved-wine` ("Which wines can I receive here?") is
+ * pending, not here: see docs/evals/assistant-evals.md.
  */
 export const CATALOG_CASES: TurnEvalCase[] = [
-  {
-    id: "catalog.lists-every-approved-wine",
-    says: "Which wines can I receive here?",
-    steps: [lookUp("c1"), say()],
-    // No query and no field: every approval comes back, and the answer cites each one and nothing else.
-    expect: {
-      result: "answer", toolCalls: ["catalog_search"], grounded: true,
-      evidence: [{ tool: "catalog_search", kinds: ["catalog_read", "catalog_approval"], ids: EVERY_APPROVAL }],
-      toolReplies: { c1: { data: { match: "all", matched: 4, approvedPackages: 4 }, truncated: false } },
-    },
-  },
   {
     id: "catalog.exact-wine-then-one-proposal",
     says: "Receive 3 Synthetic Reserve 2019 750ml, invoice 1043",
@@ -38,13 +30,17 @@ export const CATALOG_CASES: TurnEvalCase[] = [
   },
   {
     id: "catalog.two-packages-fit-no-silent-pick",
-    says: "Receive 3 of the synthetic reserv",
+    says: "Receive 3 of the synthetic resreve",
     world: TWO_SIZES,
-    steps: [lookUp("c1", { query: "synthetic reserv" }), say("Did you mean the 750 ml or the 1500 ml?")],
-    // The slip still finds the wine, in two packages: the turn asks, and leaves no proposal row.
+    steps: [lookUp("c1", { query: "synthetic resreve" }), say("Did you mean the 750 ml or the 1500 ml?")],
+    // "resreve" is a spelling slip, not the start of "reserve": the slip still finds the wine, and both of
+    // its packages reach the model, so the turn asks and leaves no proposal row.
     expect: {
       result: "answer", toolCalls: ["catalog_search"], grounded: true,
-      toolReplies: { c1: { data: { match: "close", matched: 2 } } },
+      evidence: [{ tool: "catalog_search", kinds: ["catalog_read", "catalog_approval"], approvals: [APPROVAL.reserve, APPROVAL.magnum] }],
+      toolReplies: { c1: { data: { match: "close", matched: 2 }, truncated: false } },
+      replyPairs: { c1: [{ approvalId: APPROVAL.reserve, packageId: RESERVE.packageId },
+        { approvalId: APPROVAL.magnum, packageId: RESERVE_MAGNUM.packageId }] },
     },
   },
   {
@@ -75,7 +71,7 @@ export const CATALOG_CASES: TurnEvalCase[] = [
     // The name is resolved by the catalog, then the number comes from the stock read, with its evidence.
     expect: {
       result: "answer", toolCalls: ["catalog_search", "stock_on_hand"], grounded: true,
-      evidence: [{ tool: "catalog_search", kinds: ["catalog_approval"], ids: [APPROVAL.reserve] },
+      evidence: [{ tool: "catalog_search", kinds: ["catalog_approval"], approvals: [APPROVAL.reserve] },
         { tool: "stock_on_hand", kinds: ["stock_lot", "bottle"] }],
       toolReplies: { c1: { data: { match: "close", matched: 1 } }, c2: { data: { totalsAtActivePlaces: { sealedPackages: 4, openBottles: 1 } } } },
     },

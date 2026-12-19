@@ -47,8 +47,11 @@ export type TurnEvalExpect = {
   refusals?: { tool: string; code: string }[];
   /** For an answer: whether any tool call returned evidence. */
   grounded?: boolean;
-  /** For an answer: evidence each named tool must cite (kinds present, and ids when given). */
-  evidence?: { tool: string; kinds: string[]; ids?: string[] }[];
+  /**
+   * For an answer: evidence each named tool must cite (kinds present, and ids when given).
+   * `approvals`, when given, is the exact set of `catalog_approval` ids that tool cites: none missing, none extra.
+   */
+  evidence?: { tool: string; kinds: string[]; ids?: string[]; approvals?: string[] }[];
   /** Evidence kinds no tool may cite. */
   noEvidenceKinds?: string[];
   /** For a proposal: what it must carry. The desk must hold it pending, and stock must not move. */
@@ -57,6 +60,8 @@ export type TurnEvalExpect = {
   confirm?: true;
   /** A subset each named tool reply (by call id) must match, as the model saw it. */
   toolReplies?: Record<string, unknown>;
+  /** The exact set of (approvalId, packageId) pairs each named `catalog_search` reply (by call id) lists in `wines`. */
+  replyPairs?: Record<string, { approvalId: string; packageId: string }[]>;
   /** Text every tool reply must contain somewhere in its data (a name returned as data). */
   repliesInclude?: string[];
   /** Read ports that must not be called (for example `costs`). */

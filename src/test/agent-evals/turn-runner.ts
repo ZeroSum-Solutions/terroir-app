@@ -106,6 +106,41 @@ function toolReplies(run: TurnEvalRun): Map<string, unknown> {
     .map((message) => [message.callId!, JSON.parse(message.text) as unknown]));
 }
 
+type Pair = { approvalId: string; packageId: string };
+const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
+const sortedPairs = (pairs: readonly Pair[]) => pairs.map(({ approvalId, packageId }) => ({ approvalId, packageId }))
+  .sort((a, b) => a.approvalId.localeCompare(b.approvalId) || a.packageId.localeCompare(b.packageId));
+
+/** The (approvalId, packageId) pairs a `catalog_search` reply lists in `wines`; none when the reply has no list. */
+function listedPairs(reply: unknown): Pair[] {
+  const wines = (reply as { data?: { wines?: unknown } } | undefined)?.data?.wines;
+  if (!Array.isArray(wines)) return [];
+  return wines.map((wine) => {
+    const row = (wine ?? {}) as Record<string, unknown>;
+    return { approvalId: String(row.approvalId), packageId: String(row.packageId) };
+  });
+}
+
+/**
+ * Every answer: each `catalog_search` call cites exactly the approvals its own
+ * reply listed. An approval the tool did not return is never cited; one it
+ * returned is cited unless the turn trimmed that call's evidence.
+ */
+function citedApprovalFailures(run: TurnEvalRun, replies: Map<string, unknown>): string[] {
+  if (run.result.kind !== "answer") return [];
+  return run.result.evidence.filter((group) => group.tool === "catalog_search").flatMap((group) => {
+    const cited = new Set(group.refs.filter((ref) => ref.kind === "catalog_approval").map((ref) => ref.id));
+    const returned = new Set(listedPairs(replies.get(group.callId)).map((pair) => pair.approvalId));
+    const failures = [...cited].filter((id) => !returned.has(id))
+      .map((id) => `evidence.${group.callId}: cites approval ${id}, which the tool did not return`);
+    if (!group.trimmed && group.dropped === 0) {
+      failures.push(...[...returned].filter((id) => !cited.has(id))
+        .map((id) => `evidence.${group.callId}: does not cite approval ${id}, which the tool returned`));
+    }
+    return failures;
+  });
+}
+
 /** Checks that hold for every case, whatever it expects. */
 function invariantFailures(run: TurnEvalRun): string[] {
   const failures: string[] = [];
@@ -137,6 +172,11 @@ function answerFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
     if (refs.length === 0 || missing.length > 0) failures.push(`evidence.${wanted.tool}: missing kinds ${JSON.stringify(missing)}`);
     const ids = new Set(refs.map((ref) => ref.id));
     for (const id of wanted.ids ?? []) if (!ids.has(id)) failures.push(`evidence.${wanted.tool}: missing id ${id}`);
+    if (wanted.approvals) {
+      const cited = sorted(refs.filter((ref) => ref.kind === "catalog_approval").map((ref) => ref.id));
+      const want = sorted(wanted.approvals);
+      if (!isDeepStrictEqual(cited, want)) failures.push(`evidence.${wanted.tool}: approvals expected ${JSON.stringify(want)}, got ${JSON.stringify(cited)}`);
+    }
   }
   return failures;
 }
@@ -177,6 +217,11 @@ export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[
   for (const kind of expect.noEvidenceKinds ?? []) if (kept.includes(kind)) failures.push(`evidence: kind ${kind} must not be cited`);
   const replies = toolReplies(run);
   for (const [callId, wanted] of Object.entries(expect.toolReplies ?? {})) failures.push(...subsetFailures(wanted, replies.get(callId), `toolReplies.${callId}`));
+  for (const [callId, pairs] of Object.entries(expect.replyPairs ?? {})) {
+    const got = sortedPairs(listedPairs(replies.get(callId)));
+    const want = sortedPairs(pairs);
+    if (!isDeepStrictEqual(got, want)) failures.push(`replyPairs.${callId}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+  }
   for (const text of expect.repliesInclude ?? []) {
     if (![...replies.values()].some((reply) => JSON.stringify(reply).includes(JSON.stringify(text).slice(1, -1)))) failures.push(`toolReplies: no reply carries ${JSON.stringify(text)}`);
   }
@@ -184,7 +229,7 @@ export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[
     failures.push(`toolReplies: a key matches ${String(expect.replyKeysExclude)}`);
   }
   for (const port of expect.portsNotCalled ?? []) if (run.portCalls.includes(port)) failures.push(`ports: ${port} was read`);
-  failures.push(...invariantFailures(run));
+  failures.push(...citedApprovalFailures(run, replies), ...invariantFailures(run));
   return failures;
 }
 
