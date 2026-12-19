@@ -2,6 +2,7 @@ import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
 import { CLEARING_BASE, CLEARING_CONTENTS, type ClearingCase, type ClearingOutcome } from "./agent-action-map.clearing";
 import type { ActionRow, OutsideEntry, TransportUser } from "./agent-action-map.data";
+import { PROBE_DEFAULT_FILES } from "./agent-action-map.probe";
 
 export type ActionMapData = Readonly<{
   /** The coverage section's opening paragraph: what the check is for and what it is not. */
@@ -50,7 +51,8 @@ function clearingSection(cases: readonly ClearingCase[]): string[] {
     "through `coverageFailures` and `routeMethodFailures` (`src/test/contracts/agent-action-map.helpers.ts`; the second reads the",
     "shared route inventory, `scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) in a temporary tree",
     `and asserts the outcome shown. Every case also holds ${code(CLEARING_BASE.file)} (${CLEARING_CONTENTS[CLEARING_BASE.content].summary}) with a`,
-    `\`${CLEARING_BASE.row.method}\` row, so the route inventory runs, as it does on the real tree.`,
+    `\`${CLEARING_BASE.row.method}\` row, so the route inventory runs, as it does on the real tree, and the file every probe root holds:`,
+    ...Object.entries(PROBE_DEFAULT_FILES).map(([file, text]) => `${code(file)}, ${code(JSON.stringify(text))}.`),
     "",
     "| Case | Files | Rows | Exclusions | Outcome |",
     "| --- | --- | --- | --- | --- |",
@@ -61,6 +63,10 @@ function clearingSection(cases: readonly ClearingCase[]): string[] {
       c.outside.length === 0 ? "none" : c.outside.map(exclusionCell).join("; "),
       cell(outcomeCell(c.expected)),
     ].join(" | ")} |`),
+    "",
+    "The exact text of each probe file content:",
+    "",
+    ...Object.values(CLEARING_CONTENTS).map((c) => `- ${c.summary}: ${code(JSON.stringify(c.text))}`),
     "",
   ];
 }

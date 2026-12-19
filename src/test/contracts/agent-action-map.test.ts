@@ -154,7 +154,7 @@ describe("the real data wording", () => {
     expect(all).toContain("`pageExtensions` set in a module that the root config imports and spreads");
     expect(all).toContain("builds the method name at run time");
     expect(flat).not.toContain("A rowed route file of another name or place fails the test until that inventory reads it");
-    expect(flat).toContain("The methods of a route file of another name or place are not checked; \"Clearing cases\" above shows which rows and exclusions clear such a file.");
+    expect(flat).toContain("reads only files named `route.ts` under `src/app/api`. For a route file of another name or place, see \"Clearing cases\" above.");
   });
 });
 

@@ -38,7 +38,8 @@ export type ClearingCase = Readonly<{
   expected: ClearingOutcome;
 }>;
 
-/** Every case also holds this rowed `POST` route, so the route inventory runs, as it does on the real tree. */
+/** Every case also holds this rowed `POST` route, so the route inventory runs, as it does on the real tree, and the file
+ * that every probe root holds (PROBE_DEFAULT_FILES in agent-action-map.probe.ts). */
 export const CLEARING_BASE = { file: "src/app/api/pilot/zz-base/route.ts", content: "post", row: { handler: "src/app/api/pilot/zz-base/route.ts", method: "POST" } } as const;
 
 const API = "src/app/api/pilot/zz/route.ts";
@@ -63,6 +64,9 @@ const unread = (name: string, file: string): ClearingCase[] => [
     expected: fails(`route inventory does not read the rowed file: ${file}`) },
   { label: `${name}, marker only: a file-exact exclusion`, files: one(file, "getActionComment"), rows: [], outside: [exact(file)], expected: passes },
   { label: `${name}, marker only: a folder exclusion`, files: one(file, "getActionComment"), rows: [], outside: [folder(file)], expected: passes },
+  { label: `${name}, marker only: a file-exact exclusion with a blank reason`, files: one(file, "getActionComment"), rows: [], outside: [exact(file, " ")],
+    expected: fails(`exclusion has no reason: ${file}`) },
+  { label: `${name}, no write word: a server action row alone`, files: one(file, "getAction"), rows: [row(file, "server action")], outside: [], expected: passes },
 ];
 
 export const CLEARING_CASES: readonly ClearingCase[] = [
@@ -86,6 +90,8 @@ export const CLEARING_CASES: readonly ClearingCase[] = [
   ...unread("route.tsx", TSX),
   ...unread("route.js under src/app/api", JS),
   ...unread("route.ts outside src/app/api", PAGE),
+  { label: "route.tsx, POST export: a POST row", files: one(TSX, "post"), rows: [row(TSX, "POST")], outside: [],
+    expected: fails(`route inventory does not read the rowed file: ${TSX}`) },
   { label: "route.tsx, POST export: a file-exact exclusion", files: one(TSX, "post"), rows: [], outside: [exact(TSX)], expected: passes },
   { label: "route.ts outside src/app/api, POST export: a folder exclusion", files: one(PAGE, "post"), rows: [], outside: [folder(PAGE)], expected: passes },
   { label: "a server action file: a server action row", files: one(ACTION, "directive"), rows: [row(ACTION, "server action")], outside: [], expected: passes },
@@ -112,8 +118,6 @@ export const CLEARING_CASES: readonly ClearingCase[] = [
     rows: [], outside: [exact(API)], expected: fails("unclassified write file: src/app/api/pilot/zz/actions.ts") },
   { label: "a file-exact exclusion does not cover a child route file", files: { [API]: "getComment", "src/app/api/pilot/zz/facts/route.ts": "post" },
     rows: [], outside: [exact(API)], expected: fails("unclassified write file: src/app/api/pilot/zz/facts/route.ts") },
-  { label: "route.tsx, no write word: a server action row alone", files: one(TSX, "getAction"), rows: [row(TSX, "server action")], outside: [], expected: passes },
-  { label: "route.ts outside src/app/api, no write word: a server action row alone", files: one(PAGE, "getAction"), rows: [row(PAGE, "server action")], outside: [], expected: passes },
   { label: "a parallel-route slot under src/app/api: a server action row", files: one(SLOT, "getActionComment"), rows: [row(SLOT, "server action")], outside: [], expected: throws("APIINV001") },
   { label: "a parallel-route slot under src/app/api: a file-exact exclusion", files: one(SLOT, "getActionComment"), rows: [], outside: [exact(SLOT)], expected: throws("APIINV001") },
   { label: "a parallel-route slot under src/app/api: a folder exclusion", files: one(SLOT, "getActionComment"), rows: [], outside: [folder(SLOT)], expected: throws("APIINV001") },
