@@ -95,6 +95,36 @@ describe("the fixture's guarded operations", () => {
     expect(journal()).toEqual([]);
   });
 
+  it("arms a one-shot witness for an Auth write outside a batch: the password sign-in goes out only after it was served", async () => {
+    const stack = fakeStack(home);
+    const fixture = await createPilotFreshFixture(stack.deps);
+    const [statements, sent] = [stack.log.sql.length, stack.log.sent.length];
+    const { accessToken } = await fixture.createJwtClient("a1");
+    expect(accessToken).toBe(`fake-token-${fixture.actors.a1.id}`);
+    // The owner session wrote the witness and removed it again around the one sign-in.
+    const owner = stack.log.sql.slice(statements);
+    expect(owner).toHaveLength(2);
+    expect(owner[0]).toMatch(WITNESS_INSERT);
+    expect(owner[1]).toMatch(WITNESS_DELETE);
+    const after = stack.log.sent.slice(sent).map((one) => `${one.method} ${one.path.replace(/[0-9a-f-]{36}$/, ":id")}`);
+    expect(after).toEqual(["GET /auth/v1/admin/users/:id", "GET /rest/v1/restaurants", "POST /auth/v1/token", "GET /auth/v1/user"]);
+  });
+
+  it("sends no sign-in and no signup once Auth uses another database than the verified one (the review's probe)", async () => {
+    const stack = fakeStack(home);
+    const fixture = await createPilotFreshFixture(stack.deps);
+    stack.hooks.authElsewhere = true;
+    const sent = stack.log.sent.length;
+    const signIn = await fixture.createJwtClient("a1").then(() => null, (failure: unknown) => failure);
+    const { error } = await fixture.createAnonymousClient().auth.signUp({ email: "probe@example.test", password: "Probe-password-1!" });
+    const writes = stack.log.sent.slice(sent).filter((one) => one.method !== "GET");
+    expect(writes).toEqual([]);
+    expect(String(signIn)).toMatch(/Auth at .* does not hold the witness user .* No Auth write was sent/);
+    expect(error).not.toBeNull();
+    // Each refused request's witness was removed again.
+    expect(stack.db.users.size).toBe(7);
+  });
+
   it("refuses once the runner's record changed after the fixture was created (identity changed after issuance)", async () => {
     const stack = fakeStack(home);
     const fixture = await createPilotFreshFixture(stack.deps);

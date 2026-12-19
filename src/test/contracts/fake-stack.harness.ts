@@ -142,6 +142,21 @@ export function fakeStack(home: string) {
       hooks.created(created);
       return json({ id, email: body.email, aud: "authenticated", app_metadata: {}, user_metadata: body.user_metadata });
     }
+    // Password sign-in, the session's user read and signup, as Auth answers them.
+    if (method === "POST" && url.pathname === "/auth/v1/token") {
+      const body = JSON.parse(String(init?.body)) as { email: string };
+      const id = [...db.users].find(([, email]) => email === body.email)?.[0];
+      if (id === undefined || hooks.authElsewhere) return json({ error: "invalid_grant" }, 400);
+      const user = { id, email: body.email, aud: "authenticated", app_metadata: {}, user_metadata: {} };
+      return json({ access_token: `fake-token-${id}`, token_type: "bearer", expires_in: 3600, refresh_token: "fake-refresh", user });
+    }
+    if (method === "GET" && url.pathname === "/auth/v1/user") {
+      const bearer = new Headers(init?.headers).get("Authorization")?.replace(/^Bearer fake-token-/, "") ?? "";
+      const email = db.users.get(bearer);
+      if (email === undefined) return json({ msg: "invalid token" }, 401);
+      return json({ id: bearer, email, aud: "authenticated", app_metadata: {}, user_metadata: {} });
+    }
+    if (method === "POST" && url.pathname === "/auth/v1/signup") return json({ msg: "signups are not modelled" }, 422);
     const deletion = url.pathname.match(/^\/auth\/v1\/admin\/users\/([^/]+)$/);
     if (method === "DELETE" && deletion) {
       const status = hooks.deleteStatus(deletion[1]);

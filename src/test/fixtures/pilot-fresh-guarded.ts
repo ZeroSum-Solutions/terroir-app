@@ -9,9 +9,12 @@
 //               anonymous client and the JWT clients) sends through guardedFetch.
 //               For EACH mutating request (any method but GET, HEAD and OPTIONS) it
 //               re-checks the record and that both containers are still the ones the
-//               runner inspected. Before an Auth admin write it first reads the
-//               batch's WITNESS (below), then re-checks the record and the containers
-//               once more, immediately before the request is dispatched.
+//               runner inspected. Before ANY Auth write (every mutating request to
+//               /auth/v1/: admin calls, password sign-in, signup, logout) it first
+//               reads a WITNESS (below): the batch's own one inside withWitness, or a
+//               one-shot witness armed for that single request outside a batch. Then
+//               it re-checks the record and the containers once more, immediately
+//               before the request is dispatched.
 //
 // The witness proves AUTH's database before Auth's first write, not just the API's.
 // The owner session (verified cluster, in-transaction check) inserts an Auth user
@@ -21,7 +24,8 @@
 //     which only an Auth server reading the verified database can do; and
 //   - the REST API must return the witness restaurant with its name.
 // A batch whose witness Auth cannot see sends no write at all. The witness user and
-// its restaurant are removed by owner SQL when the batch ends.
+// its restaurant are removed by owner SQL when the batch ends (a one-shot witness:
+// once it was checked, before its request is dispatched).
 //
 // Limits, stated in docs/runbooks/local-stack.md: these are checks made just before a
 // request, not a transaction around it; and requests made by anything but these
@@ -116,22 +120,21 @@ export function guardedOps(deps: PilotFreshDeps) {
   // here so the fixture throws it instead of reading it as a failed call.
   let refusal: Error | null = null;
 
-  /** Reads the armed witness through Auth and through the API, with the service key, and compares both. */
-  async function checkWitness(): Promise<void> {
-    if (witness === null) throw new Error("REFUSING: no witness is armed for this Auth batch.");
+  /** Reads a witness through Auth and through the API, with the service key, and compares both. */
+  async function checkWitness(armed: Witness): Promise<void> {
     const key = runtime.serviceRoleKey;
     const headers = { apikey: key, Authorization: `Bearer ${key}`, Accept: "application/json" };
-    const auth = await transport(`${runtime.apiUrl}/auth/v1/admin/users/${witness.userId}`, { method: "GET", headers });
+    const auth = await transport(`${runtime.apiUrl}/auth/v1/admin/users/${armed.userId}`, { method: "GET", headers });
     const user: unknown = auth.ok ? await auth.json() : null;
     const seen = user !== null && typeof user === "object" ? user as Record<string, unknown> : null;
-    if (seen?.id !== witness.userId || seen?.email !== witness.email) {
+    if (seen?.id !== armed.userId || seen?.email !== armed.email) {
       throw new Error(`REFUSING: Auth at ${runtime.apiUrl} does not hold the witness user the verified owner session wrote, so it does not use the verified database. No Auth write was sent.`);
     }
-    const url = `${runtime.apiUrl}/rest/v1/restaurants?select=id,name&id=eq.${witness.restaurantId}`;
+    const url = `${runtime.apiUrl}/rest/v1/restaurants?select=id,name&id=eq.${armed.restaurantId}`;
     const response = await transport(url, { method: "GET", headers });
     const rows: unknown = response.ok ? await response.json() : null;
     const row = Array.isArray(rows) && rows.length === 1 ? rows[0] as Record<string, unknown> : null;
-    if (row?.id !== witness.restaurantId || row?.name !== witness.name) {
+    if (row?.id !== armed.restaurantId || row?.name !== armed.name) {
       throw new Error(`REFUSING: the API at ${runtime.apiUrl} does not serve the witness the verified owner session wrote, so it is not the verified database. No Auth write was sent.`);
     }
   }
@@ -141,8 +144,10 @@ export function guardedOps(deps: PilotFreshDeps) {
     if (!SAFE_METHODS.has(method)) {
       try {
         assertHttpStillVerified(runtime, deps.guard);
-        if (new URL(url).pathname.startsWith("/auth/v1/admin/")) {
-          await checkWitness();
+        if (new URL(url).pathname.startsWith("/auth/v1/")) {
+          // Inside a batch its witness; outside one, a witness for this request alone.
+          if (witness !== null) await checkWitness(witness);
+          else await underWitness(async () => undefined);
           // The witness reads took time: the lock, the record and the containers are
           // checked again, immediately before this request is dispatched.
           assertHttpStillVerified(runtime, deps.guard);
@@ -154,6 +159,33 @@ export function guardedOps(deps: PilotFreshDeps) {
     }
     return transport(input, init);
   };
+
+  /**
+   * Writes a fresh witness in the owner session, checks that Auth and the API both
+   * serve it, runs `body` with it, and removes it again whatever happens.
+   */
+  async function underWitness<T>(body: (armed: Witness) => Promise<T>): Promise<T> {
+    const armed = witnessFor(randomBytes(12).toString("hex"));
+    owner(witnessInsertSql(armed));
+    let failure: unknown = null;
+    try {
+      const lines = ownerQuery(signupRestaurantSql(armed.userId, armed.name));
+      if (lines.length !== 1 || !UUID.test(lines[0])) throw new Error("REFUSING: the witness user got no witness restaurant in the verified database.");
+      const checked = { ...armed, restaurantId: lines[0] };
+      await checkWitness(checked);
+      return await body(checked);
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      try {
+        owner(witnessDeleteSql(armed));
+      } catch (error) {
+        // Never hides the body's own failure; reported alone when there is none.
+        if (failure === null) throw error;
+      }
+    }
+  }
 
   const client = (key: string, headers?: Record<string, string>): SupabaseClient => createClient(runtime.apiUrl, key, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -181,28 +213,14 @@ export function guardedOps(deps: PilotFreshDeps) {
      * is removed afterwards.
      */
     async withWitness<T>(batch: () => Promise<T>): Promise<T> {
-      const token = randomBytes(12).toString("hex");
-      const armed = witnessFor(token);
-      owner(witnessInsertSql(armed));
-      let failure: unknown = null;
-      try {
-        const lines = ownerQuery(signupRestaurantSql(armed.userId, armed.name));
-        if (lines.length !== 1 || !UUID.test(lines[0])) throw new Error("REFUSING: the witness user got no witness restaurant in the verified database.");
-        witness = { ...armed, restaurantId: lines[0] };
-        await checkWitness();
-        return await batch();
-      } catch (error) {
-        failure = error;
-        throw error;
-      } finally {
-        witness = null;
+      return underWitness(async (armed) => {
+        witness = armed;
         try {
-          owner(witnessDeleteSql(armed));
-        } catch (error) {
-          // Never hides the batch's own failure; reported alone when there is none.
-          if (failure === null) throw error;
+          return await batch();
+        } finally {
+          witness = null;
         }
-      }
+      });
     },
 
     /**
