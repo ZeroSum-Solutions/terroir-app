@@ -257,6 +257,40 @@ describe("one announcement per confirmed change", () => {
     }, /^Count complete: 15 bins counted\.$/);
   });
 
+  it("keeps a finished count finished when a bottle is opened in a counted bin, until reset", async () => {
+    await mount(<TourStudio currentYear={2026} />);
+    await pickRole("Owner");
+    await visit("Count");
+    for (let bin = 0; bin < 14; bin += 1) await click(byText(main(), /^Count and next/)!);
+    await click(byText(main(), /^Finish count/)!);
+    expect(logItems()).toEqual(["Count complete: 15 bins counted."]);
+    expect(main().querySelectorAll("[data-stale-line]")).toHaveLength(0);
+
+    await visit("Service");
+    await expectOneAnnouncement(async () => {
+      await click(byText(main(), /^Open a bottle/)!);
+      await confirm();
+    }, /^Bottle opened in bin/);
+    await visit("Count");
+    expect(main().textContent).toContain("Count complete");
+    expect(main().textContent).not.toContain("14 of 15");
+    expect(main().querySelectorAll("input")).toHaveLength(0);
+    expect(logItems()).toHaveLength(2);
+    expect(logItems().filter((text) => text?.includes("Count complete"))).toHaveLength(1);
+    const stale = main().querySelectorAll("[data-stale-line]");
+    expect(stale).toHaveLength(1);
+    expect(stale[0].textContent).toMatch(/^Stock changed to \d+ since counted\.$/);
+    expect(stale[0].closest(LIVE)).toBeNull();
+
+    await click(document.querySelector('button[aria-label^="Switch role"]')!);
+    await click(byText(top(), /^Reset demo$/)!);
+    await click(byText(top(), /^Reset demo$/)!);
+    await pickRole("Owner");
+    await visit("Count");
+    expect(main().querySelectorAll("[data-stale-line]")).toHaveLength(0);
+    expect(main().textContent).toContain("0 of 15 bins counted");
+  });
+
   it("says nothing for selection, navigation, drill-down or sheets", async () => {
     await mount(<TourStudio currentYear={2026} />);
     await expectSilence(async () => {

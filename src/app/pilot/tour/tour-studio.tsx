@@ -10,7 +10,7 @@ import { AskPanel } from "./ask-panel";
 import { AtlasPanel } from "./atlas-panel";
 import { CellarPanel } from "./cellar-panel";
 import { appendLogged, ChangeLog, completeText, loggedText, type LoggedChange } from "./change-log";
-import { entryAfterSave, withEntry } from "./count-entries";
+import { entryAfterSave, isFinished, withEntry } from "./count-entries";
 import { CountPanel, isCounted } from "./count-panel";
 import { InsightsPanel } from "./insights-panel";
 import { OverviewPanel } from "./overview-panel";
@@ -62,6 +62,8 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
   const openers = useRef<(HTMLElement | null)[]>([]);
   const pending = useRef<HTMLElement | null>(null);
   const refocus = useRef(false);
+  // Set when the confirmed change finishes the count: focus then goes to the finished heading.
+  const finishing = useRef(false);
 
   const view = ROLES[role];
   /** Closes every sheet without moving focus: the caller decides where focus goes next. */
@@ -97,7 +99,13 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
     if (target?.isConnected) target.focus();
     if (!refocus.current) return;
     refocus.current = false;
-    focusBack();
+    const finish = finishing.current;
+    finishing.current = false;
+    const heading = finish
+      ? document.getElementById(TOUR_WORKSPACE_ID)?.querySelector<HTMLElement>("h1[tabindex='-1']")
+      : null;
+    if (heading) heading.focus({ preventScroll: true });
+    else focusBack();
   });
 
   function visit(next: TourScreen, as: TourRole = role) {
@@ -132,7 +140,7 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
   function save(change: Change) {
     const id = change.wine.id;
     const prior = entries[id];
-    const after = entryAfterSave(change, prior);
+    const after = entryAfterSave(change, prior, isFinished(wines, entries));
     setWines((items) => items.map((item) => (item.id === id ? change.next : item)));
     if (after !== prior) setEntries((current) => withEntry(current, id, after));
     // One confirmed change is one log item, and a count that this change finishes says so in that item.
@@ -142,6 +150,7 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
       !wines.every((item) => isCounted(item, entries)) && changed.every((item) => isCounted(item, entriesNow));
     record(finishes ? `${loggedText(change)} ${completeText(wines.length)}` : loggedText(change));
     refocus.current = true;
+    finishing.current = finishes;
     close();
   }
 
