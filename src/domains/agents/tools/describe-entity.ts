@@ -74,7 +74,8 @@ async function describePackage(ports: ToolPorts, context: ToolContext, id: strin
  */
 async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: string, stockAsOf: string): Promise<Result> {
   const scope = scopeOf(context);
-  const { rows, truncated } = await ports.catalog.readWine(scope, id, budgetOf(context) - 1);
+  // One ref is the empty stock read; at least one approval is always read, so a small budget still finds the wine.
+  const { rows, truncated } = await ports.catalog.readWine(scope, id, Math.max(1, budgetOf(context) - 1));
   assertScoped(scope, rows);
   const approvals = rows.filter((row) => row.wineId === id);
   const title = wineTitle(approvals);

@@ -58,7 +58,7 @@ function groupReceipts(rows: ReceiptLineRow[]): Map<string, ReceiptLineRow[]> {
 
 export function lineEvidence(row: ReceiptLineRow): EvidenceRef {
   return evidenceRef("receipt_line", `${row.receiptId}:${row.packageId}`,
-    `${row.packageCount} received · ${wineLabel(row)}${row.reversed ? " · reversed" : ""}`, row.receivedAt);
+    `${row.packageCount} received · ${wineLabel(row)}`, row.receivedAt);
 }
 
 /** The reversal is cited at the time it happened, by its own ledger event. */

@@ -80,6 +80,13 @@ describe("screen_describe_entity", () => {
     expect(evidence.map((ref) => ref.kind)).toEqual(["stock_read", "catalog_approval"]);
   });
 
+  it("still finds an approved wine with nothing on hand at maxRows 1, without totals it cannot cite", async () => {
+    const { data, evidence } = await describeOn({ kind: "wine", id: identity(1).wineId }, 1,
+      { stock: { lots: [] }, catalog: [catalogEntry(1), catalogEntry(1, { approvalId: id(899), packageId: id(299) })] });
+    expect(data).toMatchObject({ described: true, facts: [{ label: "on hand", value: "none" }, { label: "approved at this venue", value: "yes" }] });
+    expect(evidence.map((ref) => ref.kind)).toEqual(["stock_read", "catalog_approval"]);
+  });
+
   it("describes a delivery from its receipt lines", async () => {
     const { data, evidence } = await describeOn({ kind: "delivery", id: id(601) }, 50, {}, true);
     expect(data).toMatchObject({ described: true, kind: "delivery", title: "Receipt INV-1",
