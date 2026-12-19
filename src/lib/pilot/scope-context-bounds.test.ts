@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
@@ -10,9 +13,11 @@ import { SCOPE_MAX_PAGES, SCOPE_PAGE_SIZE } from "./scope-context-read";
  *
  * The double below models the parts of PostgREST this resolver depends on: row
  * level security confines `scope_grants` to the signed-in actor; `.eq` and `.is`
- * filter rows; `.order` sorts; `.range` is inclusive at both ends; and no request
+ * filter rows; `.order` sorts; `.range` is inclusive at both ends; no request
  * ever returns more than `max_rows` (1,000, `supabase/config.toml`) rows, so an
- * unpaged read silently drops the rest in insertion order. All data is synthetic.
+ * unpaged read silently drops the rest in insertion order; and `select(columns,
+ * { count: "exact" })` also answers the number of rows that match before the range
+ * and the cap. Options make it misbehave on purpose. All data is synthetic.
  */
 
 const MAX_ROWS = 1000;
@@ -22,7 +27,20 @@ const OTHER_ACTOR = "50000000-0000-4000-8000-00000000000b";
 
 type Row = Record<string, unknown>;
 type Filter = [op: "eq" | "is", column: string, value: unknown];
-type Sent = { table: string; select?: string; filters: Filter[]; order?: string; range?: [number, number] };
+type Sent = {
+  table: string; select?: string; count?: boolean; filters: Filter[]; order?: string; range?: [number, number];
+};
+type Misbehave = {
+  failAt?: { table: string; request: number };
+  /** A server row cap other than `max_rows`. */
+  cap?: number;
+  /** A relation whose `.range` the server ignores. */
+  ignoreRange?: string;
+  /** Answer `{ count: "exact" }` with no count, as the older doubles do. */
+  noCount?: boolean;
+  /** Added to the count the server reports for one relation. */
+  countDelta?: { table: string; by: number };
+};
 type Tables = { grants: Row[]; tenants: Row[]; venues: Row[] };
 
 const pad = (n: number) => String(n).padStart(4, "0");
@@ -58,7 +76,8 @@ function grant(ownerN: number, venueN: number | null, overrides: Row = {}): Row 
 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
-function dataApi(tables: Tables, failAt?: { table: string; request: number }) {
+function dataApi(tables: Tables, misbehave: Misbehave = {}) {
+  const { failAt, cap = MAX_ROWS } = misbehave;
   const sent: Sent[] = [];
   const requests: Record<string, number> = {};
   // Row level security: another actor's grants are held but never returned.
@@ -80,10 +99,16 @@ function dataApi(tables: Tables, failAt?: { table: string; request: number }) {
       const column = request.order;
       rows = [...rows].sort((l, r) => (String(l[column]) < String(r[column]) ? -1 : String(l[column]) > String(r[column]) ? 1 : 0));
     }
-    if (request.range) rows = rows.slice(request.range[0], request.range[1] + 1);
-    rows = rows.slice(0, MAX_ROWS);
+    const matching = rows.length;
+    if (request.range && misbehave.ignoreRange !== request.table) {
+      rows = rows.slice(request.range[0], request.range[1] + 1);
+    }
+    rows = rows.slice(0, cap);
     const columns = (request.select ?? "").split(",");
-    return { data: rows.map((row) => Object.fromEntries(columns.map((c) => [c, row[c]]))), error: null };
+    const data = rows.map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])));
+    if (!request.count) return { data, error: null };
+    return { data, error: null, count: misbehave.noCount ? null
+      : matching + (misbehave.countDelta?.table === request.table ? misbehave.countDelta.by : 0) };
   }
 
   const client = {
@@ -92,7 +117,11 @@ function dataApi(tables: Tables, failAt?: { table: string; request: number }) {
       const request: Sent = { table, filters: [] };
       sent.push(request);
       const query = {
-        select(columns: string) { request.select = columns; return query; },
+        select(columns: string, options?: { count?: string }) {
+          request.select = columns;
+          request.count = options?.count === "exact";
+          return query;
+        },
         eq(column: string, value: unknown) { request.filters.push(["eq", column, value]); return query; },
         is(column: string, value: unknown) { request.filters.push(["is", column, value]); return query; },
         order(column: string) { request.order = column; return query; },
@@ -252,7 +281,7 @@ describe("fail closed", () => {
       grants: range(1, n).map((i) => grant(i, i)),
       tenants: range(1, n).map((i) => business(i)),
       venues: range(1, n).map((i) => venue(i, i)),
-    }, { table, request: 2 });
+    }, { failAt: { table, request: 2 } });
     const result = await resolve(api);
     expect(statusOf(result)).toBe(503);
     expect(result).not.toHaveProperty("contexts");
@@ -354,5 +383,78 @@ describe("scoped reads", () => {
     expect(columns).not.toContain("tenant_id");
     expect(columns).not.toContain("id");
     expect(columns).not.toContain("business_id");
+  });
+});
+
+describe("over-long and short pages", () => {
+  const venues = (count: number) => range(1, count).map((n) => venue(n, 1));
+  const tables = (count: number): Tables => ({ grants: [grant(1, null)], tenants: [business(1)], venues: venues(count) });
+  const failedWith = (reason: string) => ["[pilot/scope] context resolution failed", {
+    grants: "ok", businesses: "ok", venues: reason,
+  }];
+
+  it("returns 503, reason shape, when a server ignores the range and sends 501 valid rows", async () => {
+    const result = await resolve(dataApi(tables(SCOPE_PAGE_SIZE + 1), { ignoreRange: "venues" }));
+    expect(statusOf(result)).toBe(503);
+    expect(result).not.toHaveProperty("contexts");
+    expect(errors).toHaveBeenCalledWith(...failedWith("shape"));
+  });
+
+  it("returns 503, reason count, when a server cap of 250 cuts the first page of 600 matching rows", async () => {
+    const api = dataApi(tables(600), { cap: 250 });
+    const result = await resolve(api);
+    expect(statusOf(result)).toBe(503);
+    expect(result).not.toHaveProperty("contexts");
+    expect(sentFor(api, "venues")).toHaveLength(1);
+    expect(errors).toHaveBeenCalledWith(...failedWith("count"));
+  });
+
+  it("decides when the count equals the rows read", async () => {
+    const result = await resolve(dataApi(tables(300)));
+    expect(statusOf(result)).toBe(409);
+    expect(result.kind === "response" ? result.contexts?.length : 0).toBe(300);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("decides as before when the server returns no count", async () => {
+    const result = await resolve(dataApi(tables(300), { noCount: true }));
+    expect(statusOf(result)).toBe(409);
+    expect(result.kind === "response" ? result.contexts?.length : 0).toBe(300);
+  });
+
+  it("decides when more rows arrive than were counted", async () => {
+    const result = await resolve(dataApi(tables(300), { countDelta: { table: "venues", by: -5 } }));
+    expect(statusOf(result)).toBe(409);
+    expect(result.kind === "response" ? result.contexts?.length : 0).toBe(300);
+  });
+
+  it("returns 503, reason shape, for a count that is not a whole number of rows", async () => {
+    const result = await resolve(dataApi(tables(3), { countDelta: { table: "venues", by: -10 } }));
+    expect(statusOf(result)).toBe(503);
+    expect(errors).toHaveBeenCalledWith(...failedWith("shape"));
+  });
+
+  it("asks for the count on the first page of each read only, and a matching multi-page count passes", async () => {
+    const count = 2 * SCOPE_PAGE_SIZE + 100;
+    const api = dataApi(tables(count));
+    const result = await resolve(api);
+    expect(statusOf(result)).toBe(409);
+    expect(result.kind === "response" ? result.contexts?.length : 0).toBe(count);
+    expect(sentFor(api, "venues").map((sent) => sent.count)).toEqual([true, false, false]);
+    expect(sentFor(api, "scope_grants").map((sent) => sent.count)).toEqual([true]);
+    expect(sentFor(api, "tenants").map((sent) => sent.count)).toEqual([true]);
+  });
+
+  it("returns 503 when rows counted on the first page are gone by the last", async () => {
+    // 1,100 counted, but the server serves 1,000 of them: the third page comes back empty.
+    const api = dataApi(tables(2 * SCOPE_PAGE_SIZE), { countDelta: { table: "venues", by: 100 } });
+    expect(statusOf(await resolve(api))).toBe(503);
+    expect(errors).toHaveBeenCalledWith(...failedWith("count"));
+  });
+
+  it("relies on a configured max_rows of at least one page", () => {
+    const config = readFileSync(resolvePath(process.cwd(), "supabase/config.toml"), "utf8");
+    const maxRows = Number(config.match(/^max_rows\s*=\s*(\d+)\s*$/m)?.[1]);
+    expect(maxRows).toBeGreaterThanOrEqual(SCOPE_PAGE_SIZE);
   });
 });

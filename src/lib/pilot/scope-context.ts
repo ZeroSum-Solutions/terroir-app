@@ -7,15 +7,10 @@ import { readAllPages } from "./scope-context-read";
 /**
  * Business/venue context resolution for the pilot routes.
  *
- * This is the same resolution `src/app/api/pilot/catalog/route.ts` performs,
- * in the same order and with the same envelopes, so every pilot surface denies
- * and asks identically. Query parameters never grant authority by themselves:
- * each relation is read as the authenticated user and canonical RLS decides
- * what a grant, a business or a venue is.
- *
- * The client is untyped (`ReceivingDb`) because `scope_grants`, `tenants` and
- * `venues` arrived in 0152 and are absent from the checked-in
- * `src/types/database.ts`, which must not be hand-edited.
+ * Query parameters never grant authority by themselves: each relation is read
+ * as the authenticated user and canonical RLS decides what a grant, a business
+ * or a venue is. Every read is paged (`./scope-context-read`) and, with a
+ * selection, scoped to the selected business and venue.
  */
 
 export const NO_STORE = {
@@ -183,24 +178,29 @@ export async function resolvePilotScope(
   // does not depend on how many other places the member can see. Without one,
   // every page is read before choosing between 403, one context and 409.
   const selected = selection.kind === "selected" ? selection : null;
+  // The first page of each read also asks for the exact count (see readAllPages).
+  const select = (table: string, columns: string, countRows: boolean) =>
+    countRows
+      ? client.from(table).select(columns, { count: "exact" })
+      : client.from(table).select(columns);
   const [grants, businesses, venues] = await Promise.all([
-    readAllPages((from, to) => {
-      let query = client.from("scope_grants")
-        .select(
-          "actor_id,tenant_id,tenant_kind,scope_kind,venue_id,role_label,can_view_catalog,revoked_at",
-        )
-        .eq("tenant_kind", "business").eq("can_view_catalog", true).is("revoked_at", null);
+    readAllPages((from, to, countRows) => {
+      let query = select(
+        "scope_grants",
+        "actor_id,tenant_id,tenant_kind,scope_kind,venue_id,role_label,can_view_catalog,revoked_at",
+        countRows,
+      ).eq("tenant_kind", "business").eq("can_view_catalog", true).is("revoked_at", null);
       // Both covering kinds (the exact venue and business_all) live under the business.
       if (selected) query = query.eq("tenant_id", selected.businessId);
       return query.order("id").range(from, to);
     }, grantRowSchema),
-    readAllPages((from, to) => {
-      let query = client.from("tenants").select("id,name").eq("kind", "business");
+    readAllPages((from, to, countRows) => {
+      let query = select("tenants", "id,name", countRows).eq("kind", "business");
       if (selected) query = query.eq("id", selected.businessId);
       return query.order("id").range(from, to);
     }, businessRowSchema),
-    readAllPages((from, to) => {
-      let query = client.from("venues").select("id,name,business_id");
+    readAllPages((from, to, countRows) => {
+      let query = select("venues", "id,name,business_id", countRows);
       if (selected) query = query.eq("id", selected.venueId).eq("business_id", selected.businessId);
       return query.order("id").range(from, to);
     }, venueRowSchema),
