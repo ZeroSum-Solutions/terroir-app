@@ -15,14 +15,18 @@ import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, 
  * - The context is validated, canonicalised and frozen once. Scope, identity
  *   and capabilities come from that snapshot for the whole turn; the model and
  *   the tools each get a throwaway copy, so they cannot move the turn's place.
- * - Every model step is validated. A malformed step, an unknown tool, a tool
+ * - Every model step is read once, shallowly, from its own data properties
+ *   inside a guard (a throwing getter or proxy is a malformed step, never an
+ *   escape), then validated. A malformed step, an unknown tool, a tool
  *   error or a tool input or output that is not plain JSON data is fed back to
  *   the model once as a tool message; the second fault of any kind in the same
  *   turn fails it.
  * - Tool input, tool output and a proposal intent are each copied once into a
  *   plain JSON snapshot (`jsonSnapshot`). Validation, the transcript, the tool
  *   call and the writer all use that one snapshot, never the original value.
- *   An omitted tool input is null for both the transcript and the tool.
+ *   A missing, undefined or null tool input is `{}` for both the transcript
+ *   and the tool, so the tool's own schema decides whether it needs fields.
+ *   A snapshot over its node, size or array-length budget is a fault.
  * - Every `tool` step counts toward `limits.maxToolCalls` (clamped to a hard
  *   ceiling); one more fails the turn.
  * - A `say` step is an answer, whatever its text says. Only a `propose` step can
@@ -32,11 +36,16 @@ export const TOOL_CALL_CEILING = 16;
 export const FAULT_BUDGET = 1;
 const MAX_TEXT = 8000;
 
-const evidenceSchema = z.object({ kind: z.string().min(1), id: z.string().min(1), label: z.string(), asOf: z.string() });
+/** Bounds on each evidence reference; a result with a longer field is a tool fault. */
+export const EVIDENCE_FIELD_LIMITS = { kind: 64, id: 256, label: 512, asOf: 64 } as const;
+const evidenceSchema = z.object({
+  kind: z.string().min(1).max(EVIDENCE_FIELD_LIMITS.kind), id: z.string().min(1).max(EVIDENCE_FIELD_LIMITS.id),
+  label: z.string().max(EVIDENCE_FIELD_LIMITS.label), asOf: z.string().max(EVIDENCE_FIELD_LIMITS.asOf),
+});
 
 const modelStepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("say"), text: z.string().trim().min(1).max(MAX_TEXT) }),
-  z.strictObject({ kind: z.literal("tool"), callId: z.string().min(1).max(128), name: z.string().min(1).max(128), input: z.unknown() }),
+  z.strictObject({ kind: z.literal("tool"), callId: z.string().min(1).max(128), name: z.string().min(1).max(128), input: z.unknown().optional() }),
   z.strictObject({ kind: z.literal("propose"), intent: z.unknown() }),
 ]);
 
@@ -46,6 +55,31 @@ const toolOutputSchema = z.object({ data: z.unknown().refine((value) => value !=
 
 function capOf(maxToolCalls: number): number {
   return Math.min(Math.max(0, Math.floor(maxToolCalls)), TOOL_CALL_CEILING);
+}
+
+/**
+ * The model step's own enumerable data properties, read once inside a guard,
+ * or null. An undefined property counts as absent. Accessors, symbol keys, a
+ * `__proto__` key and objects that are not plain are refused.
+ */
+function readStep(raw: unknown): Record<string, unknown> | null {
+  try {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    const prototype: unknown = Object.getPrototypeOf(raw);
+    if (prototype !== Object.prototype && prototype !== null) return null;
+    const keys = Reflect.ownKeys(raw);
+    if (keys.length > 8) return null;
+    const step: Record<string, unknown> = {};
+    for (const key of keys) {
+      if (typeof key !== "string" || key === "__proto__") return null;
+      const descriptor = Reflect.getOwnPropertyDescriptor(raw, key);
+      if (!descriptor || !("value" in descriptor)) return null;
+      if (descriptor.enumerable && descriptor.value !== undefined) step[key] = descriptor.value;
+    }
+    return step;
+  } catch {
+    return null;
+  }
 }
 
 function listTools(input: TurnInput, context: Parameters<typeof adapterCopy>[0]): ModelToolSpec[] | null {
@@ -86,8 +120,9 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     } catch {
       return { kind: "failed", reason: "model_unavailable" };
     }
-    const parsed = modelStepSchema.safeParse(raw);
-    if (!parsed.success) {
+    const read = readStep(raw);
+    const parsed = read ? modelStepSchema.safeParse(read) : null;
+    if (!parsed?.success) {
       const stop = fault("invalid_step");
       if (stop) return stop;
       continue;
@@ -101,8 +136,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
 
     if (toolCalls >= cap) return { kind: "failed", reason: "tool_call_limit" };
     toolCalls += 1;
-    // An omitted input is null; an input that is not plain JSON data is a fault.
-    const toolInput = jsonSnapshot(step.input === undefined ? null : step.input);
+    // A missing or null input is {}; an input that is not plain JSON data, or is over budget, is a fault.
+    const toolInput = jsonSnapshot(step.input ?? {});
     messages.push({ role: "assistant", text: JSON.stringify({ tool: step.name, input: toolInput ? toolInput.value : null }), callId: step.callId });
     if (toolInput === null || !known.has(step.name)) {
       const stop = fault(toolInput === null ? "invalid_step" : "unknown_tool", step.callId);

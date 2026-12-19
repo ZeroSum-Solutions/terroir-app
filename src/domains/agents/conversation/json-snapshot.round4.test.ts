@@ -86,10 +86,10 @@ describe("round 4, item 2: the turn validates, records and uses one snapshot", (
     expect(transcript[1]).toEqual({ data: { ...data, bare: { name: "Sample" } }, truncated: false });
   });
 
-  it("hands the tool null for an omitted input, as the transcript shows", async () => {
+  it("hands the tool what the transcript shows for an omitted input ({} since round 5, item 3)", async () => {
     const { received, transcript } = await lookup(undefined);
-    expect(received).toEqual([null]);
-    expect(transcript[0].input).toBeNull();
+    expect(received).toEqual([{}]);
+    expect(transcript[0].input).toEqual({});
   });
 
   it("refuses a proposal intent with a getter and writes nothing", async () => {
