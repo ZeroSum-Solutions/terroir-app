@@ -11,7 +11,8 @@ export function suggest(row: Balance, kind: Candidate["kind"], amount: number, .
 // visible at zero, never cross zero or consume an opposite-signed gap.
 function allocate(row: Balance) {
   row.candidates.sort((a, b) => priority.indexOf(a.kind) - priority.indexOf(b.kind)
-    || compare(a.evidenceIds[0], b.evidenceIds[0]));
+    || compare(a.evidenceIds[0], b.evidenceIds[0])
+    || compare(a.evidenceIds.join(), b.evidenceIds.join()) || a.attributedMl - b.attributedMl);
   row.unexplainedMl = row.varianceMl;
   for (const candidate of row.candidates) {
     candidate.evidenceIds.sort();
@@ -26,6 +27,8 @@ function allocate(row: Balance) {
 export function explain(rows: Balance[]) {
   // Count confusion requires a unique, reciprocal match of the original
   // variances in the same wine and session. Never reuse a count across pairs.
+  // A row with any attributed amount is not a swap: its gap is already partly
+  // explained, and a second explanation would overclaim the variance.
   const buckets = new Map<string, Balance[]>();
   function key(row: Balance, variance: number) {
     return JSON.stringify([row.wineId, row.count.sessionId, variance]);

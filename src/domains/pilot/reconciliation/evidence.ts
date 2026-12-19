@@ -11,6 +11,19 @@ function byId<T extends { id: string }>(rows: T[]) {
   return new Map(rows.map(row => [row.id, row]));
 }
 
+export type Window = { opening: bigint; cutoff: bigint };
+/** Exclusive start, inclusive end. */
+export function inWindow(window: Window, value: string) {
+  const at = micros(value);
+  return at > window.opening && at <= window.cutoff;
+}
+export function atOrBeforeOpening(window: Window, value: string) {
+  return micros(value) <= window.opening;
+}
+export function afterCutoff(window: Window, value: string) {
+  return micros(value) > window.cutoff;
+}
+
 // Strict parsing fixes field order. Coalesce identical rows from overlapping
 // pages, but refuse to choose between different payloads for the same ID.
 function unique<T>(rows: T[], key: (row: T) => string): T[] {
@@ -50,18 +63,35 @@ function canonicalInput(raw: unknown) {
   return input;
 }
 
-function checkSales(input: ReconciliationInput, cutoff: bigint) {
-  const observations = byId(input.observations);
-  const revisions = new Map<string, string>();
+type Line = ReconciliationInput["observations"][number] | ReconciliationInput["unmapped"][number];
+export type AmbiguousGroup = { reason: "ambiguous_revision"; evidenceIds: string[]; packageIds: string[] };
+
+/**
+ * Revisions are opaque. Neither occurrence nor import order selects a winner.
+ * A source line with several revisions, any of them inside the window, makes
+ * the packages its revisions map to unavailable. A line that maps to no
+ * package is reported at venue level and blocks nothing.
+ */
+function checkRevisions(input: ReconciliationInput, window: Window) {
+  const groups = new Map<string, Line[]>();
   for (const row of [...input.observations, ...input.unmapped]) {
-    if (micros(row.occurredAt) > cutoff) continue;
     const source = JSON.stringify([posSourceFamily(row.sourceSystem), row.sourceEventId]);
-    const previous = revisions.get(source);
-    // Revisions are opaque. Neither occurrence nor import order selects a winner.
-    if (previous === row.sourceRevision) throw new ReconciliationError("duplicate_revision");
-    if (previous !== undefined) throw new ReconciliationError("ambiguous_revision");
-    revisions.set(source, row.sourceRevision);
+    groups.set(source, [...groups.get(source) ?? [], row]);
   }
+  const ambiguous: AmbiguousGroup[] = [];
+  for (const rows of groups.values()) {
+    if (!rows.some(row => inWindow(window, row.occurredAt))) continue;
+    const revisions = new Set(rows.map(row => row.sourceRevision));
+    if (revisions.size !== rows.length) throw new ReconciliationError("duplicate_revision");
+    if (revisions.size === 1) continue;
+    const packageIds = new Set(rows.flatMap(row => "packageId" in row ? [row.packageId] : []));
+    ambiguous.push({ reason: "ambiguous_revision", evidenceIds: rows.map(row => row.id).sort(), packageIds: [...packageIds].sort() });
+  }
+  return ambiguous.sort((a, b) => compare(a.evidenceIds[0], b.evidenceIds[0]));
+}
+
+function checkDuplicates(input: ReconciliationInput) {
+  const observations = byId(input.observations);
   for (const row of input.observations) {
     if (!row.possibleDuplicateOf) continue;
     const other = observations.get(row.possibleDuplicateOf);
@@ -74,21 +104,9 @@ function checkSales(input: ReconciliationInput, cutoff: bigint) {
   return observations;
 }
 
-export function prepareEvidence(raw: unknown) {
-  const input = canonicalInput(raw);
-  const cutoff = micros(input.cutoff);
-  const packages = new Map(input.packages.map(item => [item.packageId, item]));
-  for (const item of input.packages) {
-    // Count events are effective at session cutoff, even if committed later.
-    if (micros(item.count.countedAt) !== cutoff) throw new ReconciliationError("count_cutoff_mismatch");
-  }
-  for (const row of [...input.movements, ...input.events, ...input.observations,
-    ...input.unmapped.flatMap(line => line.hint ? [line.hint] : [])]) {
-    if (!packages.has(row.packageId)) throw new ReconciliationError("unknown_package");
-  }
-
+function checkMovements(input: ReconciliationInput) {
   const movements = byId(input.movements);
-  const reversed = new Set<string>();
+  const reversals = new Map<string, ReconciliationInput["movements"][number]>();
   for (const row of input.movements) {
     if (row.kind === "transfer_in" && row.receivedAt && micros(row.receivedAt) < micros(row.occurredAt)) {
       throw new ReconciliationError("invalid_transfer");
@@ -96,20 +114,22 @@ export function prepareEvidence(raw: unknown) {
     if (row.kind !== "reverse") continue;
     const target = movements.get(row.reversesMovementId);
     if (!target || (target.kind !== "receive" && target.kind !== "correction")
-      || target.packageId !== row.packageId || reversed.has(target.id)
+      || target.packageId !== row.packageId || reversals.has(target.id)
       || micros(row.occurredAt) < micros(target.occurredAt)) {
       throw new ReconciliationError("invalid_reversal");
     }
-    reversed.add(target.id);
+    reversals.set(target.id, row);
   }
+  return { movements, reversals };
+}
 
+function checkEvents(input: ReconciliationInput, volumes: Map<string, number>) {
   const events = byId(input.events);
   const bottles = new Map<string, string>();
-  const undos = new Map<string, bigint>();
+  const undos = new Map<string, ReconciliationInput["events"][number]>();
   for (const event of input.events) {
     const previous = bottles.get(event.bottleId);
-    if ((previous && previous !== event.packageId)
-      || event.quantityMl > packages.get(event.packageId)!.packageVolumeMl) {
+    if ((previous && previous !== event.packageId) || event.quantityMl > volumes.get(event.packageId)!) {
       throw new ReconciliationError("invalid_bottle");
     }
     bottles.set(event.bottleId, event.packageId);
@@ -120,12 +140,28 @@ export function prepareEvidence(raw: unknown) {
       || micros(event.occurredAt) < micros(target.occurredAt)) {
       throw new ReconciliationError("invalid_reversal");
     }
-    undos.set(target.id, micros(event.occurredAt));
+    undos.set(target.id, event);
   }
+  // A bound loss documents one physical waste event of the same package and ml.
+  const bound = new Set<string>();
+  for (const row of input.movements) {
+    if (row.kind !== "waste" && row.kind !== "breakage" && row.kind !== "comp") continue;
+    if (row.physicalEventId === null) continue;
+    const event = events.get(row.physicalEventId);
+    if (!event || event.kind !== "waste" || event.packageId !== row.packageId
+      || event.quantityMl !== row.quantityMl || bound.has(event.id)) {
+      throw new ReconciliationError("invalid_loss_binding");
+    }
+    bound.add(event.id);
+  }
+  return { events, undos };
+}
 
-  const observations = checkSales(input, cutoff);
-  const sales = new Set<string>();
-  const pours = new Set<string>();
+function checkLinks(input: ReconciliationInput, evidence: ReturnType<typeof checkEvents>,
+  observations: ReturnType<typeof checkDuplicates>) {
+  const { events, undos } = evidence;
+  const bySale = new Map<string, ReconciliationInput["links"][number]>();
+  const byPour = new Map<string, ReconciliationInput["links"][number]>();
   for (const link of input.links) {
     const sale = observations.get(link.observationId);
     const pour = events.get(link.physicalEventId);
@@ -133,13 +169,36 @@ export function prepareEvidence(raw: unknown) {
     const undo = undos.get(link.physicalEventId);
     if (!sale || sale.financialStatus !== "sale" || !pour || pour.kind !== "pour"
       || sale.packageId !== pour.packageId || sale.quantityMl !== pour.quantityMl
-      || sales.has(sale.id) || pours.has(pour.id) || linked < micros(pour.occurredAt)
+      || bySale.has(sale.id) || byPour.has(pour.id) || linked < micros(pour.occurredAt)
       || linked < micros(sale.recordedAt) || linked < micros(sale.occurredAt)
-      || (undo !== undefined && undo < linked)) {
+      || (undo !== undefined && micros(undo.occurredAt) < linked)) {
       throw new ReconciliationError("invalid_link");
     }
-    sales.add(sale.id);
-    pours.add(pour.id);
+    bySale.set(sale.id, link);
+    byPour.set(pour.id, link);
   }
-  return { input, cutoff, movements, events, undos };
+  return { bySale, byPour };
 }
+
+export function prepareEvidence(raw: unknown) {
+  const input = canonicalInput(raw);
+  const window = { opening: micros(input.openingAt), cutoff: micros(input.cutoff) };
+  if (window.opening >= window.cutoff) throw new ReconciliationError("invalid_window");
+  const volumes = new Map(input.packages.map(item => [item.packageId, item.packageVolumeMl]));
+  for (const item of input.packages) {
+    // Count events are effective at session cutoff, even if committed later.
+    if (micros(item.count.countedAt) !== window.cutoff) throw new ReconciliationError("count_cutoff_mismatch");
+  }
+  for (const row of [...input.movements, ...input.events, ...input.observations,
+    ...input.unmapped.flatMap(line => line.hint ? [line.hint] : [])]) {
+    if (!volumes.has(row.packageId)) throw new ReconciliationError("unknown_package");
+  }
+  const physical = checkEvents(input, volumes);
+  const observations = checkDuplicates(input);
+  return {
+    input, window, observations, ...physical, ...checkMovements(input),
+    ...checkLinks(input, physical, observations),
+    ambiguous: checkRevisions(input, window),
+  };
+}
+export type Evidence = ReturnType<typeof prepareEvidence>;

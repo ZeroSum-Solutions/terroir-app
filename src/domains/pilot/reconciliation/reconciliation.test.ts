@@ -3,56 +3,15 @@ import { reconcile } from "./index";
 import {
   ReconciliationError, reconciliationInputSchema, reconciliationResultSchema, type ReconciliationInput,
 } from "./contract";
-
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const before = "2026-01-01T18:00:00.000001Z";
-const cutoff = "2026-01-01T18:00:00.000002Z";
-const after = "2026-01-01T18:00:00.000003Z";
-const packageId = id(1);
-const base = { packageId, occurredAt: before };
-const receipt = { ...base, kind: "receive" as const, id: id(10), packageCount: 1 };
-const transfer = { ...base, kind: "transfer_in" as const, id: id(11), packageCount: 1, receivedAt: cutoff };
-const sale = {
-  ...base, id: id(12), quantityMl: 150, recordedAt: before, financialStatus: "sale" as const,
-  sourceSystem: "synthetic_csv_v2" as const, sourceEventId: "line-1", sourceRevision: "a",
-  sourceRef: "Synthetic shift", provenance: "synthetic" as const, mappingVersionId: id(13),
-  possibleDuplicateOf: null,
-};
-const pour = { ...base, id: id(14), bottleId: id(15), kind: "pour" as const, quantityMl: 150 };
-const link = { id: id(16), observationId: sale.id, physicalEventId: pour.id, linkedAt: before };
-const undo = { ...pour, id: id(17), kind: "undo" as const, occurredAt: cutoff, reversesEventId: pour.id };
-const correction = { ...base, id: id(18), kind: "correction" as const, deltaMl: -90, occurredAt: cutoff };
-const reverse = { ...base, id: id(19), kind: "reverse" as const, reversesMovementId: receipt.id, occurredAt: cutoff };
-const linked = { observations: [sale], events: [pour], links: [link] };
-const voided = { ...sale, id: id(20), sourceEventId: "line-2", financialStatus: "void" as const };
-const refund = { ...sale, id: id(21), sourceEventId: "line-3", financialStatus: "refund" as const, quantityMl: 50 };
-const duplicate = { ...sale, id: id(22), sourceEventId: "line-4", possibleDuplicateOf: sale.id };
-const abstention = {
-  id: id(23), sourceSystem: sale.sourceSystem, sourceEventId: "line-5", sourceRevision: "a",
-  occurredAt: before, financialStatus: sale.financialStatus, reason: "No reviewed recipe",
-  hint: { id: id(24), packageId, quantityMl: 75 },
-};
-
-function shift(countedMl: number, changes: Partial<ReconciliationInput> = {}): ReconciliationInput {
-  const openMl = countedMl % 750;
-  return {
-    scope: { tenantId: id(2), venueId: id(3), actorId: id(4) }, cutoff,
-    packages: [{
-      packageId, wineId: id(5), vintageYear: 2021, packageVolumeMl: 750,
-      opening: { sealedPackageCount: 2, openMl: 0 },
-      count: { sessionId: id(6), eventIds: [id(7)], countedAt: cutoff,
-        sealedPackageCount: (countedMl - openMl) / 750, openMl },
-    }],
-    movements: [], observations: [], unmapped: [], links: [], events: [], ...structuredClone(changes),
-  };
-}
+import {
+  abstention, after, base, before, correction, cutoff, duplicate, id, link, linked, loss, only,
+  pour, receipt, refund, reverse, rows, sale, shift, transfer, undo, voided,
+} from "./fixtures.test-helper";
 
 const golden: [string, ReconciliationInput, number[], [string, number, string[]][]][] = [
   ["clean close", shift(2110, {
     movements: [receipt, transfer, { ...base, kind: "transfer_out", id: id(30), packageCount: 1 },
-      { ...base, kind: "breakage", id: id(31), quantityMl: 50 },
-      { ...base, kind: "comp", id: id(32), quantityMl: 20 },
-      { ...base, kind: "waste", id: id(33), quantityMl: 30 }],
+      loss("breakage", 31, 50), loss("comp", 32, 20), loss("waste", 33, 30)],
     events: [{ ...pour, kind: "waste", quantityMl: 40 }],
   }), [2110, 2110, 2110, 0, 0], []],
   ["voids and refunds", shift(1275, { observations: [voided, refund] }),
@@ -87,7 +46,7 @@ describe("closing shifts in whole ml", () => {
     const result = reconcile(input);
     expect(result.cutoff).toBe(cutoff);
     expect(result.rows).toHaveLength(1);
-    const [row] = result.rows;
+    const row = only(result);
     expect([row.expectedMl, row.physicalMl, row.countedMl, row.varianceMl, row.unexplainedMl]).toEqual(table);
     expect(row.commercialMl).toBe(row.expectedMl);
     expect(row.candidates.map(c => [c.kind, c.attributedMl, c.evidenceIds])).toEqual(candidates);
@@ -96,11 +55,11 @@ describe("closing shifts in whole ml", () => {
 
 it("preserves links and undo history at the cutoff", () => {
   const input = shift(1350, { ...linked, events: [pour, undo] });
-  expect(reconcile(input).rows[0].links).toEqual([{ ...link, reversed: true }]);
+  expect(only(reconcile(input)).links).toEqual([{ ...link, reversed: true }]);
   input.events[1].occurredAt = after;
-  expect(reconcile(input).rows[0]).toEqual(reconcile(shift(1350, linked)).rows[0]);
+  expect(only(reconcile(input))).toEqual(only(reconcile(shift(1350, linked))));
   input.links[0].linkedAt = after;
-  expect(reconcile(input).rows[0]).toMatchObject({
+  expect(only(reconcile(input))).toMatchObject({
     links: [], candidates: [{ kind: "unmatched_pour", attributedMl: 0 }],
   });
 });
@@ -114,8 +73,10 @@ it("includes exact cutoff across offsets, excludes the next microsecond", () => 
     links: [{ ...link, linkedAt: after }], events: [{ ...pour, occurredAt: after }],
     unmapped: [{ ...abstention, occurredAt: after }],
   });
+  // The receipt at cutoff was reversed after it, so the reversal names a timing difference.
   expect(reconcile(input)).toMatchObject({ unmapped: [], rows: [{
-    expectedMl: 2250, physicalMl: 2250, effects: [{ id: receipt.id }], candidates: [], links: [],
+    expectedMl: 2250, physicalMl: 2250, effects: [{ id: receipt.id }], links: [],
+    candidates: [{ kind: "receipt_reversed_after_cutoff", attributedMl: -750, evidenceIds: [receipt.id, reverse.id] }],
   }] });
 });
 
@@ -138,18 +99,18 @@ function pair() {
 
 it("requires unique equal and opposite evidence for a possible count swap", () => {
   const input = pair();
-  const rows = reconcile(input).rows;
-  expect(rows.map(row => row.candidates)).toEqual([-750, 750].map(attributedMl => [{
+  const result = rows(reconcile(input));
+  expect(result.map(row => row.candidates)).toEqual([-750, 750].map(attributedMl => [{
     kind: "wrong_package_or_vintage", attributedMl, evidenceIds: [id(7), id(41), id(42)],
   }]));
   input.packages[1].wineId = id(50);
-  expect(reconcile(input).rows.map(row => row.unexplainedMl)).toEqual([-750, 750]);
+  expect(rows(reconcile(input)).map(row => row.unexplainedMl)).toEqual([-750, 750]);
   const ambiguous = pair();
   const third = structuredClone(ambiguous.packages[1]);
   third.packageId = id(51);
   third.count.eventIds = [id(52)];
   ambiguous.packages.push(third);
-  expect(reconcile(ambiguous).rows.every(row => !row.candidates.length)).toBe(true);
+  expect(rows(reconcile(ambiguous)).every(row => !row.candidates.length)).toBe(true);
 });
 
 function competing() {
@@ -161,10 +122,11 @@ function competing() {
 }
 
 it("allocates evidence in priority order, never changes the balances or overclaims", () => {
-  const row = reconcile(competing()).rows[0];
+  const row = only(reconcile(competing()));
   expect(row.varianceMl).toBe(-450);
+  // The void may also give back the unlinked suspected duplicate sale: opposite sign, so zero.
   expect(row.candidates.map(c => [c.kind, c.attributedMl])).toEqual([
-    ["unmatched_pour", -150], ["void_or_refund", -150], ["void_or_refund", -50],
+    ["unmatched_pour", -150], ["void_or_refund", -150], ["void_or_refund", 0], ["void_or_refund", -50],
     ["duplicate_import", 0], ["late_receipt", 0], ["transfer_not_received", -100], ["unmapped_sale", 0],
   ]);
 });
@@ -173,7 +135,7 @@ it("conserves every signed gap, including partial and opposing candidates", () =
   for (let counted = 0; counted <= 3600; counted += 37) {
     const input = competing();
     input.packages = shift(counted).packages;
-    const [row] = reconcile(input).rows;
+    const row = only(reconcile(input));
     expect(row.expectedMl).toBe(1950);
     expect(row.varianceMl).toBe(counted - 1950);
     let total = row.unexplainedMl;
@@ -215,17 +177,17 @@ it("pins cutoff and row contents including changes that leave totals untouched",
 
 it("traces exact compensations without replaying the original receipt or correction", () => {
   const reversal = { ...reverse, reversesMovementId: correction.id };
-  const row = reconcile(shift(1500, { movements: [reversal, correction] })).rows[0];
+  const row = only(reconcile(shift(1500, { movements: [reversal, correction] })));
   expect(row.effects).toEqual([
-    { id: correction.id, kind: "correction", commercialDeltaMl: -90, physicalDeltaMl: -90, reversesId: null },
-    { id: reverse.id, kind: "reverse", commercialDeltaMl: 90, physicalDeltaMl: 90, reversesId: correction.id },
+    { id: correction.id, kind: "correction", commercialDeltaMl: -90, physicalDeltaMl: -90, reversesId: null, documentsId: null },
+    { id: reverse.id, kind: "reverse", commercialDeltaMl: 90, physicalDeltaMl: 90, reversesId: correction.id, documentsId: null },
   ]);
   expect(row.expectedMl).toBe(1500);
 });
 
 it("uses economic time for backfilled observations without inferring a refund reversal", () => {
   const input = shift(1350, { observations: [{ ...sale, recordedAt: after }, refund] });
-  expect(reconcile(input).rows[0]).toMatchObject({ expectedMl: 1350, physicalMl: 1500, varianceMl: 0 });
+  expect(only(reconcile(input))).toMatchObject({ expectedMl: 1350, physicalMl: 1500, varianceMl: 0 });
 });
 
 it("coalesces immutable replays across pages", () => {
@@ -261,7 +223,11 @@ const invalid: [ReconciliationError["code"], unknown][] = [
   ["invalid_bottle", shift(1500, { events: [{ ...pour, quantityMl: 751 }] })],
   ["invalid_duplicate", shift(1500, { observations: [duplicate] })],
   ["duplicate_revision", shift(1500, { observations: [sale, { ...sale, id: id(99), sourceSystem: "synthetic_csv_v1" }] })],
-  ["ambiguous_revision", shift(1500, { observations: [sale, { ...sale, id: id(99), sourceRevision: "b" }] })],
+  ["invalid_window", shift(1500, { openingAt: cutoff })],
+  ["invalid_window", shift(1500, { openingAt: after })],
+  ["invalid_input", shift(1500, { openingAt: "2026-01-01T12:00:00.0000001Z" })],
+  ["invalid_input", shift(1500, { observations: [{ ...sale, mappingVersionId: id(13) } as typeof sale] })],
+  ["invalid_input", shift(1500, { movements: [{ ...base, kind: "waste", id: id(33), quantityMl: 30 } as ReturnType<typeof loss>] })],
   ["unsafe_total", shift(1500, { movements: [{ ...correction, deltaMl: Number.MAX_SAFE_INTEGER }] })],
 ];
 it.each(invalid)("rejects %s", (code, input) => {
