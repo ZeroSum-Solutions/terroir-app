@@ -10,9 +10,10 @@
 // clearing a stale one by hand) removes that directory, which is exactly when an
 // interrupted run's entries are needed.
 //
-// Entries are data, never SQL. Every kind is closed, every id must be a uuid inside
-// the fixture's id block and every prior value a boolean, and the statements are
-// built here from those fields.
+// Entries are data, never SQL. Every kind is closed, every id the fixture makes must
+// be a uuid inside the fixture's id block (a place id, which the database makes, is
+// bound to its fixture business instead), every prior value is a boolean, and the
+// statements are built here from those fields.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -29,6 +30,13 @@ export function journalDirFor(home) {
   return resolve(home, ".cache/terroir-rebuild", "live-journal");
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function uuid(value, what) {
+  if (typeof value !== "string" || !UUID.test(value)) throw new Error(`REFUSING: ${what} must be a lowercase uuid.`);
+  return value;
+}
+
 function inBlock(value, what) {
   if (typeof value !== "string" || !IN_BLOCK.test(value)) {
     throw new Error(`REFUSING: ${what} must be a uuid in the ${FIXTURE_ID_BLOCK} fixture block.`);
@@ -40,7 +48,8 @@ function inBlock(value, what) {
  * Validates one entry and returns the statement that undoes it.
  * Kinds:
  *  - grant_flags: { grantId, prior: { can_service?: boolean, can_count?: boolean } }
- *  - place_active: { placeId, prior: boolean }
+ *  - place_active: { placeId, tenantId, prior: boolean } (the database makes place ids,
+ *    so the place is bound to its fixture business: the undo matches both)
  *  - business_grant: { grantId, revokedBy } (an inserted grant; undo revokes it)
  * @param {Record<string, any>} entry
  */
@@ -55,9 +64,10 @@ export function undoStatement(entry) {
       return `UPDATE public.scope_grants SET ${pairs.map(([flag, value]) => `${flag} = ${value}`).join(", ")} WHERE id = '${grant}';`;
     }
     case "place_active": {
-      const place = inBlock(entry.placeId, "placeId");
+      const place = uuid(entry.placeId, "placeId");
+      const tenant = inBlock(entry.tenantId, "tenantId");
       if (typeof entry.prior !== "boolean") throw new Error("REFUSING: place_active needs a boolean prior value.");
-      return `UPDATE public.custody_locations SET active = ${entry.prior} WHERE id = '${place}';`;
+      return `UPDATE public.custody_locations SET active = ${entry.prior} WHERE id = '${place}' AND tenant_id = '${tenant}';`;
     }
     case "business_grant": {
       const grant = inBlock(entry.grantId, "grantId");

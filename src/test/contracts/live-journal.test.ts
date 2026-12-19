@@ -14,7 +14,9 @@ import {
 const CLUSTER = "7400000000000000001";
 const OTHER = "7400000000000000002";
 const GRANT = "f153a000-1111-4222-8333-444444444444";
-const PLACE = "f153a000-aaaa-4bbb-8ccc-dddddddddddd";
+// The database makes place ids, so a place is outside the block; its business is inside.
+const PLACE = "3c0ffee0-aaaa-4bbb-8ccc-dddddddddddd";
+const BUSINESS = "f153a000-aaaa-4bbb-8ccc-000000000001";
 const ACTOR = "f153a000-0000-4000-8000-000000000009";
 
 let home: string;
@@ -27,9 +29,9 @@ describe("undoStatement", () => {
       .toBe(`UPDATE public.scope_grants SET can_service = false, can_count = true WHERE id = '${GRANT}';`);
   });
 
-  it("puts a place back to its recorded state", () => {
-    expect(undoStatement({ kind: "place_active", placeId: PLACE, prior: true }))
-      .toBe(`UPDATE public.custody_locations SET active = true WHERE id = '${PLACE}';`);
+  it("puts a place back to its recorded state, only within its fixture business", () => {
+    expect(undoStatement({ kind: "place_active", placeId: PLACE, tenantId: BUSINESS, prior: true }))
+      .toBe(`UPDATE public.custody_locations SET active = true WHERE id = '${PLACE}' AND tenant_id = '${BUSINESS}';`);
   });
 
   it("revokes an inserted business-wide grant explicitly, and only while it is still active", () => {
@@ -45,7 +47,11 @@ describe("undoStatement", () => {
       { kind: "grant_flags", grantId: GRANT, prior: { can_receive: false } },
       { kind: "grant_flags", grantId: GRANT, prior: { can_service: "false" } },
       { kind: "grant_flags", grantId: GRANT, prior: {} },
-      { kind: "place_active", placeId: PLACE, prior: "true" },
+      { kind: "place_active", placeId: PLACE, tenantId: BUSINESS, prior: "true" },
+      { kind: "place_active", placeId: PLACE, prior: true },
+      { kind: "place_active", placeId: PLACE, tenantId: "00000000-aaaa-4bbb-8ccc-000000000001", prior: true },
+      { kind: "place_active", placeId: `${PLACE}' or true --`, tenantId: BUSINESS, prior: true },
+      { kind: "place_active", placeId: PLACE.toUpperCase(), tenantId: BUSINESS, prior: true },
       { kind: "business_grant", grantId: GRANT, revokedBy: "someone" },
       { kind: "delete_everything" },
       null,
@@ -54,7 +60,7 @@ describe("undoStatement", () => {
   });
 
   it("wraps every undo in one transaction that checks the cluster first", () => {
-    const sql = undoTransaction([{ kind: "place_active", placeId: PLACE, prior: true }], CLUSTER);
+    const sql = undoTransaction([{ kind: "place_active", placeId: PLACE, tenantId: BUSINESS, prior: true }], CLUSTER);
     const lines = sql.split("\n");
     expect(lines[0]).toBe("BEGIN;");
     expect(sql.indexOf("CLUSTER_MISMATCH")).toBeLessThan(sql.indexOf("UPDATE public.custody_locations"));
@@ -65,7 +71,7 @@ describe("undoStatement", () => {
 describe("the journal files", () => {
   it("lives beside the lock directory, so releasing or clearing the lock keeps it", () => {
     expect(journalDirFor(home).startsWith(lockDirFor(home))).toBe(false);
-    recordUndo(home, CLUSTER, { kind: "place_active", placeId: PLACE, prior: true });
+    recordUndo(home, CLUSTER, { kind: "place_active", placeId: PLACE, tenantId: BUSINESS, prior: true });
     mkdirSync(lockDirFor(home), { recursive: true });
     rmSync(lockDirFor(home), { recursive: true, force: true });
     expect(readJournal(home)).toHaveLength(1);
@@ -81,8 +87,8 @@ describe("the journal files", () => {
   });
 
   it("refuses to record an entry it could not undo, or without a numeric cluster id", () => {
-    expect(() => recordUndo(home, CLUSTER, { kind: "place_active", placeId: "x", prior: true })).toThrow(/REFUSING/);
-    expect(() => recordUndo(home, "", { kind: "place_active", placeId: PLACE, prior: true })).toThrow(/REFUSING/);
+    expect(() => recordUndo(home, CLUSTER, { kind: "place_active", placeId: "x", tenantId: BUSINESS, prior: true })).toThrow(/REFUSING/);
+    expect(() => recordUndo(home, "", { kind: "place_active", placeId: PLACE, tenantId: BUSINESS, prior: true })).toThrow(/REFUSING/);
     expect(existsSync(journalDirFor(home))).toBe(false);
   });
 
@@ -97,7 +103,7 @@ describe("replayJournal", () => {
   it("replays only this cluster's entries in one guarded transaction, then removes them", () => {
     recordUndo(home, CLUSTER, { kind: "grant_flags", grantId: GRANT, prior: { can_service: false } });
     recordUndo(home, CLUSTER, { kind: "business_grant", grantId: GRANT, revokedBy: ACTOR });
-    recordUndo(home, OTHER, { kind: "place_active", placeId: PLACE, prior: true });
+    recordUndo(home, OTHER, { kind: "place_active", placeId: PLACE, tenantId: BUSINESS, prior: true });
     const ran: string[] = [];
     const result = replayJournal({ home, systemIdentifier: CLUSTER, run: (sql: string) => { ran.push(sql); return ""; } });
     expect(result).toEqual({ replayed: 2, kinds: { grant_flags: 1, business_grant: 1 }, otherCluster: 1 });
@@ -108,7 +114,7 @@ describe("replayJournal", () => {
   });
 
   it("keeps every entry when the replay fails", () => {
-    recordUndo(home, CLUSTER, { kind: "place_active", placeId: PLACE, prior: true });
+    recordUndo(home, CLUSTER, { kind: "place_active", placeId: PLACE, tenantId: BUSINESS, prior: true });
     expect(() => replayJournal({ home, systemIdentifier: CLUSTER, run: () => { throw new Error("CLUSTER_MISMATCH"); } }))
       .toThrow(/CLUSTER_MISMATCH/);
     expect(readJournal(home)).toHaveLength(1);

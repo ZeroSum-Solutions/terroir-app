@@ -153,12 +153,15 @@ export function insertBusinessGrant(fixture: PilotFreshFixture, input: {
 /** Switches a place off until the returned restore runs or the test finishes, pass or fail. */
 export function switchPlaceOff(placeId: string): () => void {
   const place = sqlLiteral(placeId);
-  const [prior] = ownerQuery(`select active::text from public.custody_locations where id = ${place}`);
+  const [row] = ownerQuery(`select active::text || ' ' || tenant_id::text from public.custody_locations where id = ${place}`);
+  const [prior, tenantId] = (row ?? "").split(" ");
   if (prior !== "true" && prior !== "false") throw new Error("could not read whether the place is active");
+  // The database makes place ids; the journal binds the place to its fixture business.
+  const scoped = `id = ${place} and tenant_id = ${sqlLiteral(tenantId)}`;
   return journaled(
-    { kind: "place_active", placeId, prior: prior === "true" },
-    `update public.custody_locations set active = false where id = ${place};`,
-    `update public.custody_locations set active = ${prior} where id = ${place};`,
+    { kind: "place_active", placeId, tenantId, prior: prior === "true" },
+    `update public.custody_locations set active = false where ${scoped};`,
+    `update public.custody_locations set active = ${prior} where ${scoped};`,
   );
 }
 

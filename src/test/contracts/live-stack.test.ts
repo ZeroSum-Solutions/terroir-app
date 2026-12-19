@@ -37,7 +37,7 @@ function harness(read: { container?: string; url?: string } = {}) {
 
 describe("verifyLiveTarget", () => {
   it("refuses a database URL that reaches another cluster, before any replay or marker", () => {
-    recordUndo(home, CLUSTER, { kind: "place_active", placeId: GRANT, prior: true });
+    recordUndo(home, CLUSTER, { kind: "place_active", placeId: GRANT, tenantId: GRANT, prior: true });
     const { calls, options } = harness({ url: "7000000000000000002" });
     expect(() => verifyLiveTarget(OWNED, options)).toThrow(/^REFUSING: the database URL reaches another cluster/);
     expect(options.read.url).toHaveBeenCalledWith(CANDIDATE.db);
