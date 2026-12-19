@@ -6,11 +6,15 @@
  * An unknown role gets the smallest limits, never the largest.
  *
  * Raise `version` whenever authorization meaning changes outside this object
- * (see `policyRevision` in ./contract). Version 2: personal-only capabilities
- * are withheld from venue contexts and grants are read per covering scope.
+ * (see `policyRevision` in ./contract), and pin the new revision in
+ * src/adapters/agents/context/policy-revision.test.ts.
+ *
+ * - Version 2: personal-only capabilities are withheld from venue contexts.
+ * - Version 3: both covering grants are read in one snapshot, and cost is
+ *   judged on the selected grant alone.
  */
 export const AGENT_POLICY = {
-  version: 2,
+  version: 3,
   timezoneFallback: "UTC",
   roles: {
     owner: { maxToolCalls: 8, maxRows: 200 },
