@@ -5,7 +5,7 @@ import {
 import { reconcile } from "./index";
 import {
   abstention, after, before, chain, cutoff, duplicate, early, id, link, loss, named, only, opening,
-  packageId, pour, receipt, refund, rows, sale, shift, table, undo, voided,
+  packageId, pour, receipt, refund, reverse, rows, sale, shift, table, undo, voided,
 } from "./fixtures.test-helper";
 
 const later = "2026-01-02T09:00:00.000000Z";
@@ -164,6 +164,34 @@ it("offers no swap to a row whose gap is already partly explained", () => {
   const [partial, open] = rows(reconcile(input));
   expect(named(partial)).toEqual([["unmatched_pour", -150, [pour.id]]]);
   expect([partial.unexplainedMl, open.unexplainedMl, open.candidates.length]).toEqual([-600, 750, 0]);
+});
+
+describe("withholds a timing candidate the record disproves", () => {
+  it("offers no late receipt that a later reversal cancels", () => {
+    const late = { ...receipt, occurredAt: after };
+    const offered = reconcile(shift(2250, { movements: [late] }));
+    expect(named(only(offered))).toEqual([["late_receipt", 750, [receipt.id]]]);
+    const withdrawn = reconcile(shift(2250, { movements: [late, { ...reverse, occurredAt: later }] }));
+    expect(table(only(withdrawn))).toEqual([1500, 1500, 2250, 750, 750]);
+    expect(only(withdrawn).candidates).toEqual([]);
+    expect(withdrawn.inputSha256).not.toBe(offered.inputSha256);
+  });
+
+  it("offers no pour after cutoff once that pour is undone", () => {
+    const pool = { observations: [sale], events: [{ ...pour, occurredAt: after }], links: [{ ...link, linkedAt: later }] };
+    expect(named(only(reconcile(shift(1500, pool))))).toEqual([["pour_after_cutoff", 150, ids(sale.id, pour.id, link.id)]]);
+    const row = only(reconcile(shift(1500, { ...pool, events: [...pool.events, { ...undo, occurredAt: later }] })));
+    expect(table(row)).toEqual([1350, 1500, 1500, 150, 150]);
+    expect(row.candidates).toEqual([]);
+  });
+
+  it("offers no pour in an earlier window once that pour is undone by cutoff", () => {
+    const pool = { observations: [sale], events: [{ ...pour, occurredAt: early }], links: [link] };
+    expect(named(only(reconcile(shift(1500, pool))))).toEqual([["pour_in_earlier_window", 150, ids(sale.id, pour.id, link.id)]]);
+    const row = only(reconcile(shift(1500, { ...pool, events: [...pool.events, undo] })));
+    expect(table(row)).toEqual([1350, 1650, 1500, 150, 150]);
+    expect(row.candidates).toEqual([]);
+  });
 });
 
 describe("the input hash pins exactly what feeds the result", () => {
