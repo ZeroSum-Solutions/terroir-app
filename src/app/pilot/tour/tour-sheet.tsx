@@ -25,8 +25,10 @@ const ROUND =
 export function TourSheet({ title, close, back, children }: TourSheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  // True while a press that began on the backdrop is still going.
-  const pressedBackdrop = useRef(false);
+  const closeRef = useRef(close);
+  useLayoutEffect(() => {
+    closeRef.current = close;
+  }, [close]);
 
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -35,7 +37,21 @@ export function TourSheet({ title, close, back, children }: TourSheetProps) {
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
     }
+    // The scrolling body fills the dialog box, so only a backdrop press lands on the dialog itself.
+    // Close when the gesture ends, and only if it began and ended on the backdrop. Closing on press
+    // would hand the rest of the gesture to whatever sits underneath and lose the opener's focus.
+    let pressedBackdrop = false;
+    const press = (event: PointerEvent) => { pressedBackdrop = event.target === dialog; };
+    const release = (event: MouseEvent) => {
+      const whole = pressedBackdrop && event.target === dialog;
+      pressedBackdrop = false;
+      if (whole) closeRef.current();
+    };
+    dialog.addEventListener("pointerdown", press);
+    dialog.addEventListener("click", release);
     return () => {
+      dialog.removeEventListener("pointerdown", press);
+      dialog.removeEventListener("click", release);
       if (typeof dialog.close === "function") dialog.close();
       else dialog.removeAttribute("open");
     };
@@ -49,17 +65,6 @@ export function TourSheet({ title, close, back, children }: TourSheetProps) {
       onCancel={(event) => {
         event.preventDefault();
         (back ?? close)();
-      }}
-      onPointerDown={(event) => {
-        // The scrolling body fills the dialog box, so only a backdrop press lands on the dialog itself.
-        pressedBackdrop.current = event.target === event.currentTarget;
-      }}
-      onClick={(event) => {
-        // Close when the gesture ends, and only if it began and ended on the backdrop. Closing on press
-        // would hand the rest of the gesture to whatever sits underneath and lose the opener's focus.
-        const whole = pressedBackdrop.current && event.target === event.currentTarget;
-        pressedBackdrop.current = false;
-        if (whole) close();
       }}
     >
       <div className="max-h-[92dvh] overflow-y-auto overscroll-contain px-md pb-[calc(var(--safe-bottom)+var(--spacing-xl))] sm:h-dvh sm:max-h-none">
