@@ -90,6 +90,26 @@ describe("undoStatement", () => {
     expect(sql).toContain(`ELSIF current_value = '${AT}|${ACTOR}' THEN`);
   });
 
+  it("journals a revocation exactly; it is never undone (0152 makes revocation immutable) and counts as kept, not restored", () => {
+    const entry = stored({ kind: "grant_revoked", runId: RUN, grantId: GRANT, revokedBy: ACTOR, prior: null, changed: AT });
+    const sql = undoStatement(entry);
+    expect(sql).not.toMatch(/UPDATE public\.scope_grants/);
+    expect(sql).toContain(`IF current_value = '${AT}|${ACTOR}' THEN`);
+    expect(sql).toContain("terroir.journal_kept");
+    expect(sql).not.toContain("terroir.journal_restored");
+    expect(sql).toContain("ELSIF current_value = 'null|null' THEN");
+    expect(sql).toContain(`WHERE id = '${GRANT}' AND actor_id IN (`);
+    for (const bad of [
+      { ...entry, prior: AT },
+      { ...entry, changed: null },
+      { ...entry, changed: "2026-12-19T07:00:00.123Z" },
+      { ...entry, revokedBy: fixtureId("other0001-0123456789ab", "actor-a2") },
+      { ...entry, grantId: "00000000-1111-4222-8333-444444444444" },
+    ]) {
+      expect(() => undoStatement(bad), JSON.stringify(bad)).toThrow(/REFUSING/);
+    }
+  });
+
   it("undoes an account swap with two conditional updates and refuses a pair with one account gone", () => {
     const sql = undoStatement(stored(swap()));
     expect(sql).toContain(`UPDATE public.actors SET auth_user_id = '${USER_A2}' WHERE id = '${ACTOR}' AND auth_user_id = '${USER_NO_GRANT}';`);
@@ -193,6 +213,40 @@ describe("the journal files", () => {
   });
 });
 
+describe("one entry per value", () => {
+  const files = () => readdirSync(journalDirFor(home)).filter((name) => name.endsWith(".json"));
+
+  it("refuses a second entry on the same row and column in one run, keeping only the first", () => {
+    recordUndo(home, CLUSTER, flags({ can_count: false }));
+    expect(() => recordUndo(home, CLUSTER, flags({ can_count: true }, { can_count: false })))
+      .toThrow(/REFUSING: live journal entry [0-9a-f-]{36}\.json already records a change to scope_grants\.can_count:/);
+    // Overlapping on one of two flags is the same value.
+    expect(() => recordUndo(home, CLUSTER, flags({ can_service: false, can_count: true }, { can_service: true, can_count: false })))
+      .toThrow(/already records a change to scope_grants\.can_count:/);
+    expect(() => recordUndo(home, CLUSTER, place({ prior: false, changed: true }))).not.toThrow();
+    expect(() => recordUndo(home, CLUSTER, place())).toThrow(/already records a change to custody_locations\.active:/);
+    expect(files()).toHaveLength(2);
+  });
+
+  it("accepts the same change again (same prior value) as the existing entry, without a second file", () => {
+    const first = recordUndo(home, CLUSTER, flags({ can_count: false }));
+    expect(recordUndo(home, CLUSTER, flags({ can_count: false }))).toBe(first);
+    expect(files()).toEqual([`${first}.json`]);
+    // The same prior but another changed value cannot share one entry: refused.
+    expect(() => recordUndo(home, CLUSTER, flags({ can_count: false }, { can_count: false })))
+      .toThrow(/already records a change to scope_grants\.can_count:/);
+  });
+
+  it("refuses an entry of another run on the same value, and leaves other clusters alone", () => {
+    recordUndo(home, CLUSTER, flags({ can_count: false }));
+    const other = "mxzz0002-0123456789ab";
+    const foreign = { ...flags({ can_count: false }), runId: other, grantId: GRANT };
+    expect(() => recordUndo(home, CLUSTER, foreign)).toThrow(/already records a change/);
+    expect(() => recordUndo(home, OTHER, flags({ can_count: false }))).not.toThrow();
+    expect(files()).toHaveLength(2);
+  });
+});
+
 describe("replayJournal", () => {
   const OUTCOME = (restored: number, already: number) => `LIVE_JOURNAL_OUTCOME|${restored}|${already}\n`;
   const replay = (answer = OUTCOME(0, 0)) => {
@@ -206,12 +260,20 @@ describe("replayJournal", () => {
     recordUndo(home, CLUSTER, swap());
     recordUndo(home, OTHER, place());
     const { ran, result } = replay(OUTCOME(1, 1));
-    expect(result).toEqual({ replayed: 2, restored: 1, already: 1, absent: 0, kinds: { actor_swap: 1, grant_flags: 1 }, otherCluster: 1 });
+    expect(result).toEqual({ replayed: 2, restored: 1, already: 1, kept: 0, absent: 0, kinds: { actor_swap: 1, grant_flags: 1 }, otherCluster: 1 });
     expect(ran).toHaveLength(1);
     expect(ran[0]).toContain(`<> '${CLUSTER}' THEN`);
     expect(ran[0].indexOf("public.actors")).toBeLessThan(ran[0].indexOf("public.scope_grants"));
     expect(ran[0]).not.toContain(PLACE);
     expect(readJournal(home).map(({ entry }) => entry.systemIdentifier)).toEqual([OTHER]);
+  });
+
+  it("reports a revocation a killed worker left as kept, separately from restored and absent", () => {
+    recordUndo(home, CLUSTER, { kind: "grant_revoked", runId: RUN, grantId: GRANT, revokedBy: ACTOR, prior: null, changed: AT });
+    recordUndo(home, CLUSTER, place());
+    const { result } = replay("LIVE_JOURNAL_OUTCOME|1|0|1\n");
+    expect(result).toMatchObject({ replayed: 2, restored: 1, already: 0, kept: 1, absent: 0, kinds: { grant_revoked: 1, place_active: 1 } });
+    expect(readJournal(home)).toEqual([]);
   });
 
   it("restores what a killed worker left: its entry outlives the worker and the next replay undoes it", () => {
@@ -261,7 +323,25 @@ describe("replayJournal", () => {
 
   it("runs nothing for an empty journal", () => {
     const { ran, result } = replay();
-    expect(result).toEqual({ replayed: 0, restored: 0, already: 0, absent: 0, kinds: {}, otherCluster: 0 });
+    expect(result).toEqual({ replayed: 0, restored: 0, already: 0, kept: 0, absent: 0, kinds: {}, otherCluster: 0 });
     expect(ran).toEqual([]);
+  });
+});
+
+describe("the agent live helper's writes", () => {
+  const helper = readFileSync(join(process.cwd(), "src/adapters/agents/context/live.test-helper.ts"), "utf8");
+
+  it("sends every owner write through journaled(), the revocation included", () => {
+    const body = (name: string) => {
+      const start = helper.indexOf(`function ${name}(`);
+      expect(start, name).toBeGreaterThan(-1);
+      const end = helper.indexOf("\n}\n", start);
+      return helper.slice(start, end);
+    };
+    // ownerSql is called only by journaled(): its restore and its change, nowhere else.
+    const outside = helper.replace(body("journaled"), "").replace(/export function ownerSql\(/, "");
+    expect(outside.match(/ownerSql\(/g) ?? []).toEqual([]);
+    expect(body("revokeGrant")).toMatch(/journaled\(\s*fixture,\s*\{ kind: "grant_revoked", grantId, revokedBy, prior: null, changed: at \}/);
+    expect(body("revokeGrant")).not.toMatch(/now\(\)/);
   });
 });

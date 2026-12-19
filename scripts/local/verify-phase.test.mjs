@@ -2,13 +2,18 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
 import {
   PGTAP_PRELUDE, analyzePlaywright, assertGuardedLiveSuites, analyzeVitest, assertPathsExist, classify, e2eEnvironment, inlineIncludes, parseTap,
   sqlSuiteScript, verdict,
 } from "./verify-phase.mjs";
+import * as phase from "./verify-phase.mjs";
+import * as admission from "./live-suite-admission.mjs";
+import { REPO_ROOT } from "./candidate-target.mjs";
+
+const { EXEMPT_MODULES } = admission;
 
 test("paths go to their runners; --project needs an e2e path, and every e2e path is withheld", () => {
   const groups = classify(["supabase/tests/x.test.sql", "src/app/api/pilot/receiving"]);
@@ -43,7 +48,7 @@ test("paths must be repo-relative; SQL only from supabase/tests; e2e only *.test
   assert.deepEqual(classify(["supabase/tests/0153_stock_ledger.sql"]).sql, ["supabase/tests/0153_stock_ledger.sql"]);
 });
 
-test("a missing path fails even when other paths exist", () => {
+test("a missing path or a directory fails even when other paths exist", () => {
   const root = mkdtempSync(join(tmpdir(), "verify-phase-"));
   try {
     mkdirSync(join(root, "src"));
@@ -52,6 +57,12 @@ test("a missing path fails even when other paths exist", () => {
     assert.throws(() => assertPathsExist(["src/a.test.ts", "src/nope.test.ts"], root), /does not exist/);
     symlinkSync("/etc", join(root, "src/out"));
     assert.throws(() => assertPathsExist(["src/out"], root), /outside the repository/);
+    // A directory or a partial name would be a vitest substring filter: refused.
+    mkdirSync(join(root, "src/adapters"));
+    writeFileSync(join(root, "src/adapters/b.test.ts"), "");
+    assert.throws(() => assertPathsExist(["src/adapters"], root), /REFUSING: src\/adapters is not a file/);
+    assert.throws(() => assertPathsExist(["src/adapters/b"], root), /does not exist/);
+    assertPathsExist(["src/adapters/b.test.ts"], root);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -187,22 +198,93 @@ test("the live environment always hands over the canonical 127.0.0.1 endpoints",
   assert.equal(env.FRESH_CANDIDATE_DB_URL, "postgresql://postgres:postgres@127.0.0.1:58322/postgres");
 });
 
-test("a live suite runs only when every request goes through the shared fixture", () => {
-  const read = (sources) => (path) => sources[path];
-  const guarded = {
-    "src/a-live.test.ts": 'import type { SupabaseClient } from "@supabase/supabase-js";\nimport { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n',
-    "src/b-live.test.ts": 'import { signIn } from "./live.test-helper";\n',
-    "src/test/fixtures/c-live.test.ts": 'import { runOwnerSql } from "./pilot-fresh-sql";\nimport { createPilotFreshFixture } from "./pilot-fresh";\n',
+// A virtual repository: `read` and `exists` see only these files.
+const FIXTURE_FILES = {
+  "src/test/fixtures/pilot-fresh.ts": "// the verified transport: fetch, SERVICE_ROLE and supabase-js live here\nexport const createPilotFreshFixture = () => 0;\n",
+  "src/test/fixtures/pilot-fresh-sql.ts": "export const runOwnerSql = () => 0;\n",
+  "src/adapters/agents/context/live.test-helper.ts": 'import type { PilotFreshFixture } from "@/test/fixtures/pilot-fresh";\nexport const signIn = () => 0;\n',
+};
+const FIXTURE = 'import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n';
+function admitting(files) {
+  const all = { ...FIXTURE_FILES, ...files };
+  const read = (path) => {
+    if (!(path in all)) throw new Error(`no ${path}`);
+    return all[path];
   };
-  assert.doesNotThrow(() => assertGuardedLiveSuites(Object.keys(guarded), read(guarded)));
+  return (suite) => assertGuardedLiveSuites([suite], read, (path) => path in all);
+}
+
+test("a live suite runs only when every request goes through the shared fixture", () => {
+  const guarded = {
+    "src/a-live.test.ts": `import type { SupabaseClient } from "@supabase/supabase-js";\n${FIXTURE}`,
+    "src/adapters/agents/context/b-live.test.ts": 'import { signIn } from "./live.test-helper";\n',
+    "src/test/fixtures/c-live.test.ts": 'import { runOwnerSql } from "./pilot-fresh-sql";\nimport { createPilotFreshFixture } from "./pilot-fresh";\n',
+    "src/d-live.test.ts": `${FIXTURE}import { helper } from "@/lib/x";\nimport { other } from './y.mjs';\n`,
+    "src/lib/x/index.ts": "import type {\n  SupabaseClient,\n} from '@supabase/supabase-js';\nexport const helper = 1;\n",
+    "src/y.mjs": "export const other = 1;\n",
+  };
+  const admit = admitting(guarded);
+  for (const path of ["src/a-live.test.ts", "src/adapters/agents/context/b-live.test.ts", "src/test/fixtures/c-live.test.ts", "src/d-live.test.ts"]) {
+    assert.doesNotThrow(() => admit(path), path);
+  }
   const withheld = {
-    "src/raw-live.test.ts": 'import { createClient } from "@supabase/supabase-js";\nimport { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n',
+    "src/raw-live.test.ts": `import { createClient } from "@supabase/supabase-js";\n${FIXTURE}`,
     "src/legacy-live.test.ts": 'import { createClient, type SupabaseClient } from "@supabase/supabase-js";\nimport { assertLiveDbTargetIsLocal } from "@/test/live-db-target";\n',
     "src/env-only-live.test.ts": 'import { runOwnerSql } from "@/test/fixtures/pilot-fresh-sql";\n',
   };
   for (const path of Object.keys(withheld)) {
-    assert.throws(() => assertGuardedLiveSuites([path], read(withheld)), /REFUSING: .* is withheld from the stack/, path);
+    assert.throws(() => admitting(withheld)(path), /REFUSING: .* is withheld from the stack/, path);
   }
+});
+
+test("admission fails closed: the review's three variants and their cousins are refused", () => {
+  const variants = {
+    // The three the PR #30 review got through.
+    "src/single-quoted-live.test.ts": `${FIXTURE}import { createClient } from '@supabase/supabase-js';\n`,
+    "src/dynamic-live.test.ts": `${FIXTURE}const { createClient } = await import("@supabase/supabase-js");\n`,
+    "src/raw-fetch-live.test.ts": `${FIXTURE}await fetch(url, { headers: { apikey: process.env.FRESH_CANDIDATE_SERVICE_ROLE_KEY ?? "" } });\n`,
+    // Cousins.
+    "src/require-live.test.ts": `${FIXTURE}const { createClient } = require(\`@supabase/supabase-js\`);\n`,
+    "src/mixed-type-live.test.ts": `${FIXTURE}import { type SupabaseClient, createClient } from "@supabase/supabase-js";\n`,
+    "src/type-then-code-live.test.ts": `${FIXTURE}import type { SupabaseClient } from "@supabase/supabase-js"; const c = createClient();\n`,
+    "src/other-package-live.test.ts": `${FIXTURE}import { PostgrestClient } from "@supabase/postgrest-js";\n`,
+    "src/service-key-live.test.ts": `${FIXTURE}const key = env.FRESH_CANDIDATE_SERVICE_ROLE_KEY;\n`,
+    "src/node-http-live.test.ts": `${FIXTURE}import { request } from "node:http";\n`,
+    "src/bare-https-live.test.ts": `${FIXTURE}import { request } from 'https';\n`,
+    "src/undici-live.test.ts": `${FIXTURE}import { request } from "undici";\n`,
+    "src/xhr-live.test.ts": `${FIXTURE}new XMLHttpRequest();\n`,
+    "src/socket-live.test.ts": `${FIXTURE}new WebSocket("ws://127.0.0.1:58321");\n`,
+    "src/computed-live.test.ts": `${FIXTURE}const name = "@supabase/" + "supabase-js";\nawait import(name);\n`,
+    "src/unresolved-live.test.ts": `${FIXTURE}import { helper } from "./missing-helper";\n`,
+    "src/escape-live.test.ts": `${FIXTURE}import { helper } from "@/../../outside";\n`,
+    "src/absolute-live.test.ts": `${FIXTURE}import { helper } from "/tmp/helper.mjs";\n`,
+    "src/no-fixture-live.test.ts": 'import { expect } from "vitest";\n',
+    "src/indirect-fixture-live.test.ts": 'import { make } from "./makes-fixture";\n',
+    "src/makes-fixture.ts": FIXTURE,
+    // A forbidden marker one or two local imports away.
+    "src/transitive-live.test.ts": `${FIXTURE}import { call } from "./helpers/call";\n`,
+    "src/helpers/call.ts": 'export { raw as call } from "@/lib/raw";\n',
+    "src/lib/raw.mjs": "export const raw = (url) => globalThis.fetch(url);\n",
+    "src/through-helper-live.test.ts": 'import { signIn } from "@/adapters/agents/context/live.test-helper";\nimport { x } from "./bad-helper";\n',
+    "src/bad-helper.tsx": "import { createClient } from '@supabase/supabase-js';\nexport const x = createClient;\n",
+  };
+  const admit = admitting(variants);
+  for (const path of Object.keys(variants).filter((path) => path.endsWith("-live.test.ts"))) {
+    assert.throws(() => admit(path), /REFUSING: .* is withheld from the stack/, path);
+  }
+});
+
+test("only the verified transport modules are exempt from the marker scan, by exact path", () => {
+  assert.deepEqual([...EXEMPT_MODULES], [
+    "src/test/fixtures/pilot-fresh.ts", "src/test/fixtures/pilot-fresh-guarded.ts", "src/test/fixtures/pilot-fresh-env.ts", "scripts/db/stack.mjs",
+    "scripts/db/lock.mjs", "scripts/local/candidate-target.mjs", "scripts/local/live-verification.mjs",
+  ]);
+  // A look-alike path is scanned like any other module.
+  const admit = admitting({
+    "src/a-live.test.ts": `${FIXTURE}import { x } from "./test/fixtures/pilot-fresh-guarded.copy";\n`,
+    "src/test/fixtures/pilot-fresh-guarded.copy.ts": "export const x = fetch;\n",
+  });
+  assert.throws(() => admit("src/a-live.test.ts"), /pilot-fresh-guarded\.copy\.ts uses fetch/);
 });
 
 test("the repository's live suites: the shared-fixture ones run, the legacy ones are withheld", () => {
@@ -215,3 +297,201 @@ test("the repository's live suites: the shared-fixture ones run, the legacy ones
   }
 });
 
+test("a scanned module may not import the stack or lock helpers, which reach the stack outside the shared fixture", () => {
+  // The PR #39 review's probes, read beside the real repository: the fixture, stack.mjs and lock.mjs are the files on disk.
+  const probes = {
+    "src/test/fixtures/zz-probe-psql-live.test.ts": `import { beforeAll, expect, test } from "vitest";
+import { createPilotFreshFixture } from "./pilot-fresh";
+import { psql, sqlValue } from "../../../scripts/db/stack.mjs";
+beforeAll(async () => { await createPilotFreshFixture(); });
+test("writes outside the fixture", () => {
+  psql(["-c", "update public.venues set name = 'Renamed' where id = '00000000-0000-0000-0000-000000000000'"]);
+  expect(sqlValue("select count(*) from public.restaurants")).toBe("1");
+});
+`,
+    "src/p/zz-probe-raw-live.test.ts": `import { test } from "vitest";
+import { psql } from "../../scripts/db/stack.mjs";
+test("no fixture", () => { psql(["-c", "update public.restaurants set name = 'reset'"]); });
+`,
+    "src/test/fixtures/zz-probe-lock-live.test.ts": `import { createPilotFreshFixture } from "./pilot-fresh";\nimport { take } from "./zz-probe-lock";\n`,
+    "src/test/fixtures/zz-probe-lock.ts": `import { acquireStackLock } from "../../../scripts/db/lock.mjs";\nexport const take = acquireStackLock;\n`,
+  };
+  const disk = admission.diskRepository();
+  const repo = {
+    read: (path) => (path in probes ? probes[path] : disk.read(path)),
+    exists: (path) => path in probes || disk.exists(path),
+    linked: (path) => !(path in probes) && disk.linked(path),
+  };
+  const refusal = (suite) => {
+    try {
+      assertGuardedLiveSuites([suite], repo.read, repo.exists, repo.linked);
+    } catch (error) {
+      return error.message;
+    }
+    return "admitted";
+  };
+  assert.match(refusal("src/test/fixtures/zz-probe-psql-live.test.ts"),
+    /REFUSING: .*zz-probe-psql-live\.test\.ts imports scripts\/db\/stack\.mjs directly/);
+  assert.match(refusal("src/p/zz-probe-raw-live.test.ts"), /REFUSING: .*zz-probe-raw-live\.test\.ts imports scripts\/db\/stack\.mjs directly/);
+  assert.match(refusal("src/test/fixtures/zz-probe-lock-live.test.ts"), /REFUSING: .*zz-probe-lock\.ts imports scripts\/db\/lock\.mjs directly/);
+  assert.match(refusal("src/test/fixtures/zz-probe-lock-live.test.ts"), /lock\.mjs directly, which reaches the stack outside the shared fixture/);
+  // Every live suite admitted today is still admitted: none reaches either helper except through the exempt verification record.
+  for (const suite of ["src/adapters/agents/context/agent-context-live.test.ts", "src/adapters/agents/context/agent-context-entities-live.test.ts",
+    "src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/pilot/agent/agent-viewer-live.test.ts",
+    "src/lib/pilot/scope-context-bounds-live.test.ts", "src/test/fixtures/pilot-fresh-live.test.ts", "src/test/fixtures/live-journal-live.test.ts"]) {
+    assert.equal(refusal(suite), "admitted", suite);
+  }
+});
+
+
+// The PR #30 follow-up review's probes, kept as regressions (docs/runbooks/local-stack.md).
+const HIDDEN = { "src/p/hidden-net.ts": "export const send = (url: string) => globalThis.fetch(url);\n" };
+const refusedFor = (files, suite, reason) => assert.throws(() => admitting({ ...HIDDEN, ...files })(suite), reason, suite);
+
+test("admission follows every import form to the module it loads", () => {
+  const forms = {
+    "src/p/nospace-live.test.ts": `${FIXTURE}import"./hidden-net";\n`,
+    "src/p/midline-live.test.ts": `${FIXTURE}import { expect } from "vitest"; import "./hidden-net";\n`,
+    "src/p/comment-live.test.ts": `${FIXTURE}import { send } from /* helper */ "./hidden-net";\n`,
+    "src/p/reexport-live.test.ts": `${FIXTURE}export*from"./hidden-net";\n`,
+    "src/p/split-live.test.ts": `${FIXTURE}import {\n  send,\n} from\n  "./hidden-net";\n`,
+  };
+  for (const suite of Object.keys(forms)) refusedFor(forms, suite, /hidden-net\.ts uses fetch/);
+  // Following an import is not refusing it: a clean module behind the same forms is admitted.
+  const clean = { "src/p/clean.ts": "export const x = 1;\n", "src/p/ok-live.test.ts": `${FIXTURE}import"./clean";\nimport { expect } from "vitest"; import "./clean";\n` };
+  assert.doesNotThrow(() => admitting(clean)("src/p/ok-live.test.ts"));
+});
+
+test("admission refuses a specifier Vite could resolve to a different file", () => {
+  const files = {
+    "src/p/twin.ts": "export const which = 1;\n",
+    "src/p/twin.mjs": "export const which = globalThis.fetch;\n",
+    "src/p/order-live.test.ts": `${FIXTURE}import { which } from "./twin";\n`,
+    "src/p/pkgdir/package.json": '{ "main": "./entry.mjs" }\n',
+    "src/p/pkgdir/index.ts": "export const which = 1;\n",
+    "src/p/pkgdir/entry.mjs": "export const which = globalThis.fetch;\n",
+    "src/p/pkgdir-live.test.ts": `${FIXTURE}import { which } from "./pkgdir";\n`,
+    "src/p/beside.ts": "export const which = 1;\n",
+    "src/p/beside/index.mjs": "export const which = globalThis.fetch;\n",
+    "src/p/beside-live.test.ts": `${FIXTURE}import { which } from "./beside";\n`,
+    "src/p/query-live.test.ts": `${FIXTURE}import text from "./twin.ts?raw";\n`,
+  };
+  refusedFor(files, "src/p/order-live.test.ts", /\.\/twin, which resolves to more than one file \(src\/p\/twin\.mjs, src\/p\/twin\.ts\)/);
+  refusedFor(files, "src/p/pkgdir-live.test.ts", /\.\/pkgdir, which is a directory with a package\.json/);
+  refusedFor(files, "src/p/beside-live.test.ts", /\.\/beside, which resolves to more than one file/);
+  refusedFor(files, "src/p/query-live.test.ts", /carries a query or a hash/);
+});
+
+test("admission refuses the loaders the scan cannot follow", () => {
+  const loaders = {
+    "src/p/actual-live.test.ts": `${FIXTURE}import { vi } from "vitest";\nawait vi.importActual("./hidden-net");\n`,
+    "src/p/vi-namespace-live.test.ts": `${FIXTURE}import * as v from "vitest";\nawait v.vi.importActual("./hidden-net");\n`,
+    "src/p/mock-live.test.ts": `${FIXTURE}import { vi } from "vitest";\nvi.stubGlobal("x", 1);\n`,
+    "src/p/glob-live.test.ts": `${FIXTURE}const mods = import.meta.glob("./hidden-*.ts", { eager: true });\n`,
+    "src/p/require-live.test.ts": `${FIXTURE}import { createRequire } from "node:module";\nconst load = createRequire(import.meta.url);\nload(["ht", "tp"].join(""));\n`,
+    "src/p/builtin-live.test.ts": `${FIXTURE}const m = process.getBuiltinModule("module");\n`,
+    "src/p/data-live.test.ts": `${FIXTURE}import { request } from "data:text/javascript;base64,ZXhwb3J0IHsgcmVxdWVzdCB9IGZyb20gIm5vZGU6aHR0cCI7";\n`,
+    "src/p/dynamic-live.test.ts": `${FIXTURE}const name = "./hidden" + "-net";\nawait import(name);\n`,
+  };
+  refusedFor(loaders, "src/p/actual-live.test.ts", /imports vi from vitest.*uses importActual/);
+  refusedFor(loaders, "src/p/vi-namespace-live.test.ts", /vitest/);
+  refusedFor(loaders, "src/p/mock-live.test.ts", /imports vi from vitest/);
+  refusedFor(loaders, "src/p/glob-live.test.ts", /uses import\.meta other than import\.meta\.url/);
+  refusedFor(loaders, "src/p/require-live.test.ts", /"node:module", which is not on the live-suite package list.*createRequire/);
+  refusedFor(loaders, "src/p/builtin-live.test.ts", /uses process other than to read one named environment variable/);
+  refusedFor(loaders, "src/p/data-live.test.ts", /"data:text\/javascript;base64,[^"]*", which is not on the live-suite package list/);
+  refusedFor(loaders, "src/p/dynamic-live.test.ts", /import\(\)/);
+});
+
+test("admission decodes escapes and refuses computed names", () => {
+  const hidden = {
+    "src/p/escaped-pkg-live.test.ts": `${FIXTURE}import { createClient } from "\\u0040supabase/supabase\\u002djs";\n`,
+    "src/p/escaped-node-live.test.ts": `${FIXTURE}import { request } from "node\\u003ahttp";\n`,
+    "src/p/escaped-fetch-live.test.ts": `${FIXTURE}const send = globalThis.f\\u0065tch;\n`,
+    "src/p/escaped-key-live.test.ts": `${FIXTURE}const key = process.env.FRESH_CANDIDATE_SERVICE_ROL\\u0045_KEY;\n`,
+    "src/p/computed-global-live.test.ts": `${FIXTURE}const g = globalThis as unknown as Record<string, unknown>;\nconst send = g["fe" + "tch"];\n`,
+    "src/p/computed-env-live.test.ts": `${FIXTURE}const key = process.env["FRESH_CANDIDATE_SERVICE_" + "ROLE_KEY"];\n`,
+    "src/p/role-name-live.test.ts": `${FIXTURE}const serviceRoleKey = "x";\n`,
+    "src/p/spawn-live.test.ts": `${FIXTURE}import { execFileSync } from "node:child_process";\n`,
+    "src/p/beacon-live.test.ts": `${FIXTURE}navigator.sendBeacon("http://127.0.0.1:58321/x");\n`,
+  };
+  refusedFor(hidden, "src/p/escaped-pkg-live.test.ts", /"@supabase\/supabase-js", which is not on the live-suite package list/);
+  refusedFor(hidden, "src/p/escaped-node-live.test.ts", /"node:http", which is not on the live-suite package list/);
+  refusedFor(hidden, "src/p/escaped-fetch-live.test.ts", /uses fetch/);
+  refusedFor(hidden, "src/p/escaped-key-live.test.ts", /FRESH_CANDIDATE_SERVICE_ROLE_KEY that names the service-role key/);
+  refusedFor(hidden, "src/p/computed-global-live.test.ts", /uses globalThis other than as globalThis\.<a listed global>/);
+  refusedFor(hidden, "src/p/computed-env-live.test.ts", /uses process other than to read one named environment variable/);
+  refusedFor(hidden, "src/p/role-name-live.test.ts", /service-role key/);
+  refusedFor(hidden, "src/p/spawn-live.test.ts", /"node:child_process", which is not on the live-suite package list/);
+  refusedFor(hidden, "src/p/beacon-live.test.ts", /navigator/);
+  // The SQL runner is the one module that may start psql.
+  assert.doesNotThrow(() => admitting({
+    "src/test/fixtures/pilot-fresh-sql.ts": 'import { execFileSync } from "node:child_process";\nexport const runOwnerSql = () => execFileSync;\n',
+    "src/test/fixtures/sql-live.test.ts": `import { runOwnerSql } from "./pilot-fresh-sql";\nimport { createPilotFreshFixture } from "./pilot-fresh";\nconst url = process.env.FRESH_CANDIDATE_DB_URL;\n`,
+  })("src/test/fixtures/sql-live.test.ts"));
+});
+
+test("admission on disk: it reads what Vite reads, and refuses a symbolic link", () => {
+  const root = mkdtempSync(join(tmpdir(), "live-admission-"));
+  try {
+    const put = (path, text) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    };
+    put("src/test/fixtures/pilot-fresh.ts", "export const createPilotFreshFixture = () => 0;\n");
+    put("src/p/clean.ts", "export const x = 1;\n");
+    put("src/p/twin.ts", "export const which = 1;\n");
+    put("src/p/twin.mjs", "export const which = globalThis.fetch;\n");
+    put("src/p/pkgdir/package.json", '{ "main": "./entry.mjs" }\n');
+    put("src/p/pkgdir/index.ts", "export const which = 1;\n");
+    put("src/p/pkgdir/entry.mjs", "export const which = globalThis.fetch;\n");
+    put("outside/real.ts", "export const which = 1;\n");
+    symlinkSync(join(root, "outside/real.ts"), join(root, "src/p/linked.ts"));
+    for (const [name, specifier] of [["ok", "./clean"], ["order", "./twin"], ["pkgdir", "./pkgdir"], ["link", "./linked"]]) {
+      put(`src/p/${name}-live.test.ts`, `${FIXTURE}import"${specifier}";\n`);
+    }
+    const repo = admission.diskRepository(root);
+    const problems = (name) => admission.admissionProblems(`src/p/${name}-live.test.ts`, repo).join("; ");
+    assert.equal(problems("ok"), "");
+    assert.match(problems("order"), /resolves to more than one file \(src\/p\/twin\.mjs, src\/p\/twin\.ts\)/);
+    assert.match(problems("pkgdir"), /is a directory with a package\.json/);
+    assert.match(problems("link"), /src\/p\/linked\.ts is reached through a symbolic link/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a live run counts only the admitted files and its workers cannot build code from strings", () => {
+  const root = "/repo";
+  const report = vitestReport([["/repo/src/a-live.test.ts", ["passed"]], ["/repo/src/a-live.test.tsx", ["passed"]],
+    ["/repo/src/x/src/a-live.test.ts", ["passed"]]]);
+  assert.equal(analyzeVitest(report, ["src/a-live.test.ts"], root).failed, 0); // an ordinary run is not exact
+  const live = analyzeVitest(report, ["src/a-live.test.ts"], root, 0, { exact: true });
+  assert.equal(live.failed, 2);
+  assert.match(live.note ?? "", /not admitted: src\/a-live\.test\.tsx, src\/x\/src\/a-live\.test\.ts/);
+  assert.equal(verdict([live]).ok, false);
+  assert.ok(phase.liveVitestArgs(["src/a-live.test.ts"], "/out.json").includes("--execArgv=--disallow-code-generation-from-strings"));
+});
+
+test("the live paths must select exactly the admitted suites", async () => {
+  const { assertExactLiveSelection } = await import("./live-selection.mjs");
+  assert.doesNotThrow(() => assertExactLiveSelection(["src/a-live.test.ts"], () => ["src/a-live.test.ts"]));
+  assert.throws(() => assertExactLiveSelection(["src/a-live.test.ts"], () => ["src/a-live.test.ts", "src/a-live.test.tsx"]),
+    /REFUSING: .*Vitest would also run: src\/a-live\.test\.tsx/);
+  // Against Vitest itself: a positional path is a substring filter. The files sit under src because the
+  // repository's own config includes only src/**; a root outside the repository would need a pnpm project of its own.
+  const dir = mkdtempSync(join(REPO_ROOT, "src", "zz-live-selection-"));
+  const rel = `src/${dir.split(/[\\/]/).pop()}`;
+  try {
+    const body = 'import { expect, test } from "vitest";\ntest("x", () => expect(1).toBe(1));\n';
+    for (const path of ["a-live.test.ts", "a-live.test.tsx", `${rel}/a-live.test.ts`, "b-live.test.ts"]) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), body);
+    }
+    assert.throws(() => assertExactLiveSelection([`${rel}/a-live.test.ts`]),
+      new RegExp(`Vitest would also run: ${rel}/a-live\\.test\\.tsx, ${rel}/${rel}/a-live\\.test\\.ts`));
+    assert.doesNotThrow(() => assertExactLiveSelection([`${rel}/b-live.test.ts`]));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
