@@ -62,6 +62,9 @@ export function ownerQuery(sql: string): string[] {
   return runOwnerQuery(ownerTargetFor(runtime()), sql);
 }
 
+/** The restore registered for each journal entry this worker has not undone yet. */
+const pendingRestores = new Map<string, () => void>();
+
 /**
  * Records `entry` in the undo journal, makes the change, and registers the
  * restore to run when the test finishes (or earlier, through the returned
@@ -74,15 +77,22 @@ function journaled(fixture: PilotFreshFixture, entry: Record<string, unknown>, c
   const target = ownerTargetFor(runtime());
   const home = process.env.HOME ?? "";
   const full = { ...entry, runId: fixture.runId };
+  // The same change again returns the first entry's id (live-journal.mjs); it keeps the
+  // first restore, so the entry is undone and forgotten once, not read after it is gone.
   const id = recordUndo(home, target.systemIdentifier, full);
-  let restored = false;
+  const pending = pendingRestores.get(id);
+  if (pending) {
+    ownerSql(change);
+    return pending;
+  }
   const restore = () => {
-    if (restored) return;
+    if (pendingRestores.get(id) !== restore) return;
     // The journal's own conditional undo: the stored entry, with its sequence and cluster.
     ownerSql(undoStatement(storedEntry(home, id)));
     forgetUndo(home, id);
-    restored = true;
+    pendingRestores.delete(id);
   };
+  pendingRestores.set(id, restore);
   onTestFinished(restore);
   ownerSql(change);
   return restore;
