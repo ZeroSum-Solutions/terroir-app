@@ -24,18 +24,24 @@ function allocate(row: Balance) {
   }
 }
 
-export function explain(rows: Balance[]) {
+/** The wine and count session a package row belongs to. */
+export const countGroup = (row: { wineId: string; count: { sessionId: string } }) =>
+  JSON.stringify([row.wineId, row.count.sessionId]);
+
+export function explain(rows: Balance[], unavailable: Set<string>) {
   // Count confusion requires a unique, reciprocal match of the original
   // variances in the same wine and session. Never reuse a count across pairs.
   // A row with any attributed amount is not a swap: its gap is already partly
-  // explained, and a second explanation would overclaim the variance.
+  // explained, and a second explanation would overclaim the variance. An
+  // unavailable row in the same wine and session could be the real
+  // counterpart, so its group offers no swap.
   const buckets = new Map<string, Balance[]>();
   function key(row: Balance, variance: number) {
     return JSON.stringify([row.wineId, row.count.sessionId, variance]);
   }
   for (const row of rows) {
     allocate(row);
-    if (!row.varianceMl || row.unexplainedMl !== row.varianceMl) continue;
+    if (!row.varianceMl || row.unexplainedMl !== row.varianceMl || unavailable.has(countGroup(row))) continue;
     const id = key(row, row.varianceMl);
     const bucket = buckets.get(id) ?? [];
     bucket.push(row);
