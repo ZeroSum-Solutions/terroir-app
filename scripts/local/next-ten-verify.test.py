@@ -495,7 +495,7 @@ class ContractTests(unittest.TestCase):
         launch_path = self.goal / 'reviews/C1.security.launch.json'; write(launch_path, launch)
         with patch.object(v.launch, 'config_constraints', return_value=[]):
             self.assertEqual(len(c.reviews('C1', SOURCE)), 4)
-            launch['argv'][0] = '/tmp/terroir-fixture/bin/codex'; write(launch_path, launch)
+            launch['argv'][0] = '/tmp/terroir-fixture/bin/foreign-reviewer'; write(launch_path, launch)
             with self.assertRaises(c.Refusal): c.reviews('C1', SOURCE)
 
     def test_gpt_in_claude_envelope_and_stale_max_auth_are_rejected(self):
