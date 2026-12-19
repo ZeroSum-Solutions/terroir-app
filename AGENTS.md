@@ -58,9 +58,10 @@ These run in CI. Run the ones your change can affect before you push.
 One workflow runs: `.github/workflows/rebuild-source.yml`, one job on a GitHub-hosted runner.
 
 - `scripts/ci/select-tests.mjs` chooses the checks for a pull request from the changed paths.
-  A docs-only change skips vitest and lint. A change to source modules runs the related tests
-  and lints the changed files. A change to a shared root (`.github/`, `config/`, `src/test/`,
-  `scripts/ci/`, `package.json` and similar) runs everything. A push to `main` runs everything.
+  A docs-only change runs vitest only over `DOCS_READING_ROOTS` and skips lint.
+  A change to source modules runs the related tests and lints the changed files.
+  A change to a shared root (`.github/`, `config/`, `src/test/`, `scripts/ci/`,
+  `package.json` and similar) runs everything. A push to `main` runs everything.
 - Type check, contract suites, the gates and the production build always run.
 - Do not add a second workflow, a paid runner label or a repository secret.
   Pin each action to a commit SHA.

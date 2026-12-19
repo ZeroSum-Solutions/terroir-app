@@ -36,12 +36,12 @@ export const SHARED_FILES = Object.freeze([
  */
 export const SHARED_PREFIXES = Object.freeze([".github/", "config/", "src/test/", "scripts/ci/"]);
 /**
- * Prose under docs/ that a selected test reads with fs. A change to one of these
- * is not docs-only: it selects the full vitest list. Every docs/ JSON file is
- * treated the same way. select-tests.test.mjs proves the list is complete for
- * the vitest roots the workflow names.
+ * Vitest roots whose tests may read files under docs/ (ledgers, schemas, plans).
+ * A change to docs/ runs vitest over these roots only. select-tests.test.mjs has a
+ * drift guard: when a test in any other selected root mentions "docs/", add that
+ * root here.
  */
-export const DOCS_READ_BY_TESTS = Object.freeze(["docs/plans/2026-07-20-terroir-completion-spec.md"]);
+export const DOCS_READING_ROOTS = Object.freeze(["src/lib/api-route-inventory"]);
 const MODULE_PATTERN = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/u;
 const TEST_PATTERN = /\.test\.(?:ts|tsx)$/u;
 /** A test that reads files with fs is invisible to vitest's import graph. */
@@ -56,17 +56,16 @@ export const COMMANDS = Object.freeze({
 /**
  * @param {string} path repository-relative path
  * @returns {"shared" | "docs" | "module" | "other"}
- *   shared: config, test roots and CI; docs: prose no selected test reads;
+ *   shared: config, test roots and CI; docs: anything under docs/ and prose;
  *   module: a src/ module that vitest's import graph can trace;
- *   other: anything a test may read with fs (SQL, CSS, JSON, public/, scripts/,
- *   docs/ JSON and the docs/ prose a selected test reads).
+ *   other: anything a test may read with fs (SQL, CSS, JSON, public/, scripts/).
  */
 export function classifyFile(path) {
   const isMarkdown = path.endsWith(".md");
   if (!path.includes("/")) return isMarkdown ? "docs" : "shared";
   if (SHARED_FILES.includes(path) || SHARED_PREFIXES.some(prefix => path.startsWith(prefix))) return "shared";
   if (path.startsWith("src/")) return MODULE_PATTERN.test(path) ? "module" : "other";
-  if (path.startsWith("docs/")) return path.endsWith(".json") || DOCS_READ_BY_TESTS.includes(path) ? "other" : "docs";
+  if (path.startsWith("docs/")) return "docs";
   if (isMarkdown && !path.startsWith("public/")) return "docs";
   return "other";
 }
@@ -86,7 +85,7 @@ export function inScope(file, scope) {
  */
 export function selectChecks(diff, lintScope = null) {
   const full = (/** @type {string} */ reason) => ({
-    base: diff.base, reason, vitest: "full", lint: "full", lintFiles: /** @type {string[]} */ ([]), categories: {},
+    base: diff.base, reason, vitest: "full", lint: "full", lintFiles: /** @type {string[]} */ ([]), docsRoots: false, categories: {},
   });
   if (diff.event !== "pull_request") return full(`event ${diff.event ?? "(none)"} is not pull_request: run every full list`);
   if (!diff.base || diff.changed === null || diff.deleted === null) return full("base, diff or deleted-file list unavailable: run every full list");
@@ -99,13 +98,18 @@ export function selectChecks(diff, lintScope = null) {
 
   const deletedCode = diff.deleted.filter(file => classifyFile(file) !== "docs");
   const deletedSet = new Set(diff.deleted);
-  const vitest = categories.other.length || deletedCode.length ? "full" : categories.module.length ? "related" : "skip";
+  const docsTouched = diff.changed.some(file => file.startsWith("docs/"));
+  const vitest = categories.other.length || deletedCode.length ? "full"
+    : categories.module.length ? "related" : docsTouched ? "docs" : "skip";
   const lintFiles = diff.changed.filter(file =>
     MODULE_PATTERN.test(file) && !deletedSet.has(file) && (lintScope === null || inScope(file, lintScope)));
   return {
     base: diff.base,
-    reason: vitest === "skip" ? "docs-only change" : "scoped to the changed files",
-    vitest, lint: lintFiles.length ? "changed" : "skip", lintFiles, categories,
+    reason: vitest === "skip" ? "docs-only change"
+      : vitest === "docs" ? "docs change: run the docs-reading roots only" : "scoped to the changed files",
+    vitest, lint: lintFiles.length ? "changed" : "skip", lintFiles,
+    // A docs file changed next to modules: the related run must still cover the docs-reading roots.
+    docsRoots: vitest === "related" && docsTouched, categories,
   };
 }
 
@@ -171,6 +175,7 @@ export function commandsFor(gate, plan, args, root = ".") {
     return plan.lint === "changed" ? [[...COMMANDS.lint, ...flags, "--", ...plan.lintFiles]] : [];
   }
   if (plan.vitest === "full") return [[...COMMANDS.vitest, ...args]];
+  if (plan.vitest === "docs") return [[...COMMANDS.vitest, ...DOCS_READING_ROOTS, ...flags]];
   if (plan.vitest !== "related") return [];
   // vitest's own graph: tests under the scope paths that import a changed file.
   // --passWithNoTests only covers this run, where an empty selection is normal.
@@ -178,6 +183,7 @@ export function commandsFor(gate, plan, args, root = ".") {
   // Tests that read source files with fs always run: the graph cannot see them.
   const fsTests = fsReadingTests(root, scope);
   if (fsTests.length) commands.push([...COMMANDS.vitest, ...fsTests, ...flags]);
+  if (plan.docsRoots) commands.push([...COMMANDS.vitest, ...DOCS_READING_ROOTS, ...flags]);
   return commands;
 }
 

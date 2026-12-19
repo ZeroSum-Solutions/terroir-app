@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyFile, commandsFor, fsReadingTests, readDiff, selectChecks } from "./select-tests.mjs";
+import { DOCS_READING_ROOTS, classifyFile, commandsFor, fsReadingTests, readDiff, selectChecks } from "./select-tests.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..");
@@ -42,13 +42,45 @@ function makeRepo(/** @type {Record<string, string>} */ onMain, /** @type {Recor
 const cli = (/** @type {string[]} */ args, /** @type {string} */ cwd, entry = script) =>
   spawnSync("node", [entry, ...args], { cwd, encoding: "utf8" });
 
-test("docs-only change skips vitest and lint, and there is no build gate to skip", () => {
-  const plan = pr(["docs/runbooks/local-stack.md", "README.md", "docs/plans/INDEX.md"]);
+test("a change under no docs/ path skips vitest and lint, and there is no build gate to skip", () => {
+  const plan = pr(["README.md", "CONTRIBUTING.md"]);
   assert.equal(plan.vitest, "skip");
   assert.equal(plan.lint, "skip");
   assert.equal(plan.reason, "docs-only change");
   assert.deepEqual(commandsFor("vitest", plan, pilotArgs), []);
   assert.deepEqual(commandsFor("lint", plan, lintScope), []);
+});
+
+test("a change to any docs/ file runs vitest over exactly the docs-reading roots and skips lint", () => {
+  assert.deepEqual([...DOCS_READING_ROOTS], ["src/lib/api-route-inventory"]);
+  for (const file of ["docs/runbooks/local-stack.md", "docs/api-route-inventory.json",
+    "docs/plans/2026-07-20-terroir-completion-spec.md", "docs/DESIGN-notes.md", "docs/new/file.txt"]) {
+    for (const changed of [[file], [file, "README.md"]]) {
+      const plan = pr(changed);
+      assert.equal(classifyFile(file), "docs", file);
+      assert.equal(plan.vitest, "docs", file);
+      assert.equal(plan.lint, "skip", file);
+      assert.deepEqual(commandsFor("vitest", plan, pilotArgs),
+        [["pnpm", "exec", "vitest", "run", ...DOCS_READING_ROOTS, "--maxWorkers=2"]], file);
+      assert.deepEqual(commandsFor("lint", plan, lintScope), [], file);
+    }
+  }
+  // A deleted docs file is still a docs change, not a deleted module.
+  assert.equal(selectChecks({ event: "pull_request", base, changed: ["docs/a.json"], deleted: ["docs/a.json"] }, lintScope).vitest, "docs");
+});
+
+test("a docs change next to source modules keeps the related run and adds the docs-reading roots", () => {
+  const plan = pr(["docs/api-route-inventory.json", "src/components/terroir-ui/stepper.tsx"]);
+  assert.equal(plan.vitest, "related");
+  assert.deepEqual(plan.lintFiles, ["src/components/terroir-ui/stepper.tsx"]);
+  const commands = commandsFor("vitest", plan, pilotArgs, repoRoot);
+  assert.deepEqual(commands[0], ["pnpm", "exec", "vitest", "run", `--changed=${base}`, "--passWithNoTests", ...pilotArgs]);
+  assert.deepEqual(commands.at(-1), ["pnpm", "exec", "vitest", "run", ...DOCS_READING_ROOTS, "--maxWorkers=2"]);
+  const noDocs = pr(["src/components/terroir-ui/stepper.tsx"]);
+  assert.equal(noDocs.docsRoots, false);
+  assert.ok(!commandsFor("vitest", noDocs, pilotArgs, repoRoot).some(command => command.includes(DOCS_READING_ROOTS[0])));
+  // Anything a test may read with fs next to docs still selects the full list.
+  assert.equal(pr(["docs/a.md", "supabase/migrations/0170_x.sql"]).vitest, "full");
 });
 
 test("one pilot component runs its related tests and lints that file with the same flags after --", () => {
@@ -238,21 +270,75 @@ test("require fails when a named suite is missing", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a docs file that a selected vitest root reads never counts as a docs-only change", async () => {
+/** Files that mention "docs/" without reading it (an error message naming a runbook). */
+const NOT_READS = new Set(["src/adapters/pilot/agent/credentials-file.ts"]);
+const TEST_FILE = /\.test\.(?:ts|tsx|mjs)$/u;
+const stripComments = (/** @type {string} */ text) =>
+  text.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/(^|[^:"'`\\])\/\/.*$/gmu, "$1");
+
+/**
+ * Drift guard. Test files under the given roots, and the relative modules they import,
+ * that contain "docs/" outside a comment. Cannot see a path built from pieces.
+ */
+function docsMentions(/** @type {string} */ root, /** @type {readonly string[]} */ roots) {
+  /** @type {string[][]} */
+  const queue = [];
+  for (const entry of roots) {
+    const absolute = join(root, entry);
+    if (!existsSync(absolute)) continue;
+    const listing = fsReadingTestsFiles(root, entry);
+    queue.push(...listing.map(file => [file]));
+  }
+  const seen = new Set();
+  const hits = [];
+  while (queue.length) {
+    const [file] = /** @type {string[]} */ (queue.pop());
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const text = stripComments(readFileSync(join(root, file), "utf8"));
+    if (text.includes("docs/")) hits.push(file);
+    for (const match of text.matchAll(/(?:from|import\(|require\(|mock\()\s*["'](\.{1,2}\/[^"']+)["']/gu)) {
+      const target = normalize(join(dirname(file), match[1]));
+      const found = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx"].map(ext => target + ext)
+        .find(candidate => existsSync(join(root, candidate)) && /\.[a-z]+$/u.test(candidate));
+      if (found) queue.push([found]);
+    }
+  }
+  return hits.sort();
+}
+function fsReadingTestsFiles(/** @type {string} */ root, /** @type {string} */ entry) {
+  const absolute = join(root, entry);
+  const names = readdirRecursive(absolute).map(name => `${entry.replace(/\/+$/u, "")}/${name}`);
+  return names.filter(file => TEST_FILE.test(file) && !file.includes("node_modules/"));
+}
+function readdirRecursive(/** @type {string} */ dir) {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" });
+}
+
+test("drift guard: no test outside DOCS_READING_ROOTS mentions docs/; add its root to the list if one does", async () => {
   const { load } = await import("js-yaml");
   const workflow = load(readFileSync(join(repoRoot, ".github/workflows/rebuild-source.yml"), "utf8"));
   const step = workflow.jobs.source.steps.find((/** @type {{ name: string }} */ item) => item.name === "Affected pilot application and domain source tests");
   const roots = step.run.trim().split(/\s+/u).filter((/** @type {string} */ token) => token.startsWith("src/"));
-  const readDocs = new Set();
-  for (const file of fsReadingTests(repoRoot, roots)) {
-    const text = readFileSync(join(repoRoot, file), "utf8");
-    for (const match of text.matchAll(/resolve\(\s*["'`](docs\/[^"'`]+)["'`]|readJson<[^>]*>\(\s*["'`](docs\/[^"'`]+)["'`]/gu)) readDocs.add(match[1] ?? match[2]);
-  }
-  assert.ok(readDocs.has("docs/api-route-inventory.json"), "the scan finds the inventory the contract test reads");
-  for (const doc of readDocs) {
-    const plan = pr([doc]);
-    assert.notEqual(plan.vitest, "skip", `${doc} is read by a selected test but a docs-only change skips vitest`);
-    assert.equal(plan.vitest, "full", doc);
-  }
-  assert.equal(classifyFile("docs/runbooks/local-stack.md"), "docs");
+  for (const docsRoot of DOCS_READING_ROOTS) assert.ok(roots.includes(docsRoot), `${docsRoot} is a selected vitest root`);
+  assert.ok(docsMentions(repoRoot, DOCS_READING_ROOTS).length > 0, "the guard sees the inventory tests read docs/");
+  const others = roots.filter((/** @type {string} */ root) => !DOCS_READING_ROOTS.includes(root));
+  const drifted = docsMentions(repoRoot, others).filter(file => !NOT_READS.has(file));
+  assert.deepEqual(drifted, [], `these files mention docs/ outside DOCS_READING_ROOTS; add their root to the list: ${drifted.join(", ")}`);
+});
+
+test("drift guard fixtures: a join() read and an imported module both fail and name the file", () => {
+  const dir = makeRepo({
+    "src/clean/ok.test.ts": '// reads docs/x.md in prose only\nimport { value } from "./helper";\n/* docs/y.md */\n',
+    "src/clean/helper.ts": 'export const value = 1; // see docs/z.md\n',
+    "src/direct/reads.test.ts": 'import { join } from "node:path";\nexport const p = join(process.cwd(), "docs/x.md");\n',
+    "src/indirect/reads.test.ts": 'import { doc } from "./load";\n',
+    "src/indirect/load.ts": 'export const doc = "docs/x.md";\n',
+  }, {});
+  try {
+    assert.deepEqual(docsMentions(dir, ["src/clean"]), []);
+    assert.deepEqual(docsMentions(dir, ["src/direct"]), ["src/direct/reads.test.ts"]);
+    assert.deepEqual(docsMentions(dir, ["src/indirect"]), ["src/indirect/load.ts"]);
+    assert.deepEqual(docsMentions(dir, ["src/clean", "src/direct", "src/indirect"]), ["src/direct/reads.test.ts", "src/indirect/load.ts"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
