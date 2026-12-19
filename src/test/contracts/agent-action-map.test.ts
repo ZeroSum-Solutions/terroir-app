@@ -34,7 +34,7 @@ describe("pilot action map (real tree)", () => {
   });
 
   it("has a row for each write method of each rowed route file, by the shared route inventory", () => {
-    expect(routeMethodFailures(REAL, actionRows)).toEqual([]);
+    expect(routeMethodFailures(REAL, actionRows, outsideTheMap)).toEqual([]);
   });
 
   it("keeps kinds on yes rows only, names every proposal kind, and has exactly the two yes rows", () => {
@@ -107,12 +107,33 @@ describe("render", () => {
     expect(two).toContain("Two routes (`advice` `POST` and `recheck` `PUT`) are read in effect but are listed, because method alone cannot tell.");
   });
 
+  it("says how a marker-only route file is cleared, and keeps the revised wording", () => {
+    const text = make([row()]).replace(/\s+/g, " ");
+    expect(text).toContain("is cleared by a `server action` row, when it holds a server action, or by an exclusion that names the file exactly");
+    expect(text).toContain("A symbolic link under `src/` outside a `__tests__` folder fails the test.");
+    expect(text).toContain("with optional white space before the `.`, the `[` or the `(`");
+  });
+
   it("gives the update command through the repo wrapper", () => {
     expect(make([row()])).toContain("bash scripts/local/candidate-env.sh pnpm exec vitest run src/test/contracts/agent-action-map.test.ts -u");
   });
 
   it("renders a different text when one row flips", () => {
     expect(make([row()])).not.toBe(make([row({ assistantCanPropose: true, kinds: ["receive.commit"] })]));
+  });
+});
+
+describe("the real data wording", () => {
+  const all = renderActionMap(data);
+  const flat = all.replace(/\s+/g, " ");
+  it("states the write path, the policy gap and the new not-covered forms", () => {
+    expect(flat).toContain("Coverage reads text markers, so it does not defend against source written to evade it");
+    expect(flat).not.toContain("It reads text markers and does not parse the code");
+    expect(flat).toContain("The assistant's only write path is its runtime transport allowlist");
+    expect(flat).not.toContain("can only reach what its runtime transport allowlist names");
+    expect(all).toContain("`agent/turn` is not in the route policy on main (`src/lib/pilot/route-policy.ts`), so it answers 404 until that policy entry lands");
+    expect(all).toContain("`pageExtensions` set in a module that the root config imports and spreads");
+    expect(all).toContain("builds the method name at run time");
   });
 });
 
@@ -176,9 +197,14 @@ describe("proposal transport allowlist fails closed", () => {
   });
 
   it("fails for a listed file that holds no marker, and for a file listed twice", () => {
-    expect(compareTransportUsers(found({ [user]: "export {};\n" }), [{ file: user }]).join()).toContain("holds no proposal transport marker");
-    expect(compareTransportUsers([user], [{ file: user }, { file: user }]).join()).toContain("listed twice");
-    expect(compareTransportUsers([user], [{ file: user }])).toEqual([]);
+    expect(compareTransportUsers(found({ [user]: "export {};\n" }), [{ file: user, reason: "why" }]).join()).toContain("holds no proposal transport marker");
+    expect(compareTransportUsers([user], [{ file: user, reason: "why" }, { file: user, reason: "why" }]).join()).toContain("listed twice");
+    expect(compareTransportUsers([user], [{ file: user, reason: "why" }])).toEqual([]);
+  });
+
+  it("fails for a listed file whose reason is empty", () => {
+    expect(compareTransportUsers([user], [{ file: user, reason: "" }])).toEqual([`transport user has no reason: ${user}`]);
+    expect(compareTransportUsers([user], [{ file: user, reason: "  " }])).toEqual([`transport user has no reason: ${user}`]);
   });
 
   it("throws when a symbolic link sits under src", () => {

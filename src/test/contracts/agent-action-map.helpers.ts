@@ -22,6 +22,9 @@ export const TRANSPORT_MARKERS = [
   "createProposalOnlyWriter", "createProposalWriter", "pilot_agent_propose", "PROPOSE_RPC_PATH", "proposalOnlyFetch",
 ] as const;
 
+/** An exclusion ending in "/" is a folder and covers every file under it; any other exclusion names one file and covers only that file. */
+const covers = (prefix: string, file: string) => (prefix.endsWith("/") ? file.startsWith(prefix) : file === prefix);
+
 export type WriteFile = Readonly<{ file: string; route: boolean; serverAction: boolean }>;
 type RowKey = Pick<ActionRow, "handler" | "method">;
 
@@ -32,7 +35,7 @@ const USE_SERVER = /["'`]use server["'`]/;
 const WRITE_WORD = new RegExp(`\\b(${WRITE_METHODS.join("|")})\\b`);
 const RE_EXPORT = /\bexport\s*\*|\bexport\s*(type\s*)?\{[^}]*\}\s*from\b/;
 const NAME_ESCAPE = /\\u[0-9a-fA-F{]/;
-const COMMON_JS = /\bmodule\.exports\b|\bexports\s*[.[]|\brequire\s*\(/;
+const COMMON_JS = /\bmodule\s*\.\s*exports\b|\bexports\s*[.[]|\brequire\s*\(/;
 
 /** Every file under src/, relative and sorted. Nothing is skipped by folder, node_modules included, except a
  * __tests__ folder; test files are skipped by name. A symbolic link throws. */
@@ -73,7 +76,8 @@ export const unsupportedRouterRoots = (root: string): string[] => [
     .map((file) => `unsupported pageExtensions setting: ${file}`),
 ];
 
-/** Each write file is a row or under one exclusion, never both; each row and each exclusion matches a write file. */
+/** Each write file is a row or under one exclusion, never both; each row and each exclusion matches a write file.
+ * Whether a route file's method rows are the right ones is routeMethodFailures' question, which reads the inventory. */
 export function coverageFailures(files: readonly WriteFile[], rows: readonly RowKey[], outside: readonly OutsideEntry[]): string[] {
   const failures: string[] = [];
   const byFile = new Map(files.map((f) => [f.file, f]));
@@ -88,20 +92,19 @@ export function coverageFailures(files: readonly WriteFile[], rows: readonly Row
   }
   const prefixes = new Set<string>();
   for (const o of outside) {
-    if (!o.prefix.startsWith("src/") || !o.prefix.endsWith("/")) failures.push(`exclusion prefix must be a folder under src/ ending in /: ${o.prefix}`);
+    if (!o.prefix.startsWith("src/")) failures.push(`exclusion must name a file or a folder under src/: ${o.prefix}`);
     if (prefixes.has(o.prefix)) failures.push(`exclusion listed twice: ${o.prefix}`);
     prefixes.add(o.prefix);
     if (o.reason.trim() === "") failures.push(`exclusion has no reason: ${o.prefix}`);
-    if (!files.some((f) => f.file.startsWith(o.prefix))) failures.push(`stale exclusion: ${o.prefix}`);
+    if (!files.some((f) => covers(o.prefix, f.file))) failures.push(`stale exclusion: ${o.prefix}`);
   }
   for (const f of files) {
-    const under = [...prefixes].filter((p) => f.file.startsWith(p)).length;
+    const under = [...prefixes].filter((p) => covers(p, f.file)).length;
     if (under > 1) failures.push(`write file under more than one exclusion: ${f.file}`);
     if (under > 0 && rowed.has(f.file)) failures.push(`write file both rowed and excluded: ${f.file}`);
     if (under === 0 && !rowed.has(f.file)) failures.push(`unclassified write file: ${f.file}`);
     if (under > 0 || !rowed.has(f.file)) continue;
-    // A file that is both kinds needs both kinds of row; the method rows themselves are checked by routeMethodFailures.
-    if (f.route && !rows.some((r) => r.handler === f.file && r.method !== SERVER_ACTION)) failures.push(`route write file has no method row: ${f.file}`);
+    // The write methods a route file needs rows for are the inventory's, so routeMethodFailures checks them.
     if (f.serverAction && !rows.some((r) => r.handler === f.file && r.method === SERVER_ACTION)) failures.push(`server action file has no server action row: ${f.file}`);
   }
   return failures;
@@ -110,25 +113,31 @@ export function coverageFailures(files: readonly WriteFile[], rows: readonly Row
 type RouteOp = { method: string; source: { file: string } };
 
 /** For each route file a method row names, and each write route file any row names (a `server action` row included),
- * the rows' methods equal the write methods the shared route inventory reports for it. An excluded or unrowed write
- * route file is left to coverageFailures. */
-export function routeMethodFailures(root: string, rows: readonly RowKey[]): string[] {
+ * the rows' methods equal the write methods the shared route inventory reports for it; a route file for which the
+ * inventory reports none needs no method row. A file-exact exclusion may not name a route file the inventory reports a
+ * write method for. An unrowed, unexcluded write route file is left to coverageFailures. */
+export function routeMethodFailures(root: string, rows: readonly RowKey[], outside: readonly Pick<OutsideEntry, "prefix">[] = []): string[] {
   const routeRows = rows.filter((r) => r.method !== SERVER_ACTION);
   const rowedFiles = new Set(rows.map((r) => r.handler));
   const writeRouteFiles = discoverWriteFiles(root).filter((f) => f.route && rowedFiles.has(f.file)).map((f) => f.file);
   const checked = [...new Set([...routeRows.map((r) => r.handler), ...writeRouteFiles])];
-  if (checked.length === 0) return [];
+  const named = outside.map((o) => o.prefix).filter((p) => !p.endsWith("/") && discoverWriteFiles(root).some((f) => f.route && f.file === p));
+  if (checked.length === 0 && named.length === 0) return [];
   const failures: string[] = [];
   const readable = (file: string) => file.startsWith("src/app/api/") && path.posix.basename(file) === "route.ts";
   const { operations } = existsSync(path.join(root, "src/app/api"))
     ? (discoverRouteOperations({ projectRoot: root, sourceRoot: "src/app/api" }) as { operations: RouteOp[] })
     : { operations: [] };
+  const reported = (file: string) => new Set(operations.filter((op) => op.source.file === file && (WRITE_METHODS as readonly string[]).includes(op.method)).map((op) => op.method));
+  for (const file of named) {
+    if (readable(file) && reported(file).size > 0) failures.push(`exclusion names a route file with a write method: ${[...reported(file)].join(", ")} ${file}`);
+  }
   for (const file of checked) {
     if (!readable(file)) {
       failures.push(`route inventory does not read the rowed file: ${file}`);
       continue;
     }
-    const exported = new Set(operations.filter((op) => op.source.file === file && (WRITE_METHODS as readonly string[]).includes(op.method)).map((op) => op.method));
+    const exported = reported(file);
     const rowed = new Set(routeRows.filter((r) => r.handler === file).map((r) => r.method as string));
     for (const m of exported) if (!rowed.has(m)) failures.push(`write method has no row: ${m} ${file}`);
     for (const m of rowed) if (!exported.has(m)) failures.push(`row method is not exported: ${m} ${file}`);
@@ -161,12 +170,13 @@ export function checkKinds(rows: readonly ActionRow[], allKinds: readonly string
 }
 
 /** The allowlist against the tree, both directions, each file once. */
-export function compareTransportUsers(found: readonly string[], listed: readonly Pick<TransportUser, "file">[]): string[] {
+export function compareTransportUsers(found: readonly string[], listed: readonly Pick<TransportUser, "file" | "reason">[]): string[] {
   const failures: string[] = [];
   const seen = new Set<string>();
   for (const u of listed) {
     if (seen.has(u.file)) failures.push(`transport user listed twice: ${u.file}`);
     seen.add(u.file);
+    if (u.reason.trim() === "") failures.push(`transport user has no reason: ${u.file}`);
     if (!found.includes(u.file)) failures.push(`listed file holds no proposal transport marker: ${u.file}`);
   }
   for (const f of found) if (!seen.has(f)) failures.push(`file names a proposal transport and is not listed: ${f}`);
