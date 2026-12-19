@@ -7,8 +7,10 @@ The route is still closed: it answers 404 through the proxy for signed-in and si
 ## What is wired
 
 - **Route.** `POST /api/pilot/agent/turn` (`src/app/api/pilot/agent/turn/`) validates the
-  request at the boundary, and the server builds the turn context from the session.
-  The request supplies only a selection hint.
+  request at the boundary. The body carries the message, a short text history, the
+  conversation reference, the turn number and the screen (route and an optional selected
+  entity). Scope is not in the body: the server resolves it from the session and query, as
+  every pilot route does, and builds the turn context itself.
 - **Context** (slice 1, `src/domains/agents/context/`, `src/adapters/agents/context/`).
   The server resolves the actor, business, venue, role and capabilities from the grants.
   A venue grant wins over a business grant. Cost is shown only when the selected grant
@@ -78,5 +80,8 @@ place or grant flag that a failed earlier run left changed.
    held at inactive places so an answer can say what it left out.
 6. **Fresh balance check.** Before any recommendation that depends on a stock quantity is
    enabled, add a balance check at confirmation time.
-7. **Canonical scope selection.** When scope selection becomes case-insensitive, change
+7. **Agent viewer provisioning.** The shared pilot fixture now refuses live variables that
+   did not come from `pnpm verify:phase`, so the read-only agent viewer can no longer be
+   provisioned by hand. Add a provisioning entry point under that runner.
+8. **Canonical scope selection.** When scope selection becomes case-insensitive, change
    the uppercase-scope test from 403 to the canonical result.
