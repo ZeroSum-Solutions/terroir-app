@@ -36,3 +36,42 @@ export function executedResult(kind: "receive" | "reverse" = "receive") {
     event_ids: ["e1000000-0000-0000-0000-000000000001"], committed_at: "2026-12-01T10:01:00Z",
   };
 }
+
+export const BOTTLE = "50000000-0000-0000-0000-000000000001";
+export const LOT = "51000000-0000-0000-0000-000000000001";
+export const PLACE = "52000000-0000-0000-0000-000000000001";
+
+/** A synthetic count proposal summary as `agent_internal.count_view(p, false)` builds it. */
+export function countProposalSummary(overrides: Record<string, unknown> = {}) {
+  return {
+    version: 1, id: PROPOSAL, kind: "count.commit", scopeKind: "venue", businessId: BUSINESS, venueId: VENUE,
+    proposer: "agent", agentRole: "count_agent", operationKey: OPERATION, digest: DIGEST, status: "pending",
+    undoState: "not_undone", undoEligible: false, canUndo: false,
+    failureCode: null, result: null, undoResult: null, createdAt: "2026-12-01T10:00:00Z",
+    decidedAt: null, createdByMe: true,
+    summary: { itemCount: 2, bottleCount: 1, sealedCount: 1, venueName: "Synthetic Venue A1", undoRestoresWithNewBottles: true },
+    events: [{ kind: "proposed", at: "2026-12-01T10:00:00Z" }],
+    ...overrides,
+  };
+}
+
+/** The full count view (`pilot_agent_view_proposal`): the summary plus the frozen basis items. */
+export function countProposalView(overrides: Record<string, unknown> = {}) {
+  return {
+    ...countProposalSummary(),
+    items: [
+      { kind: "bottle", bottleId: BOTTLE, lotId: LOT, wineName: "Sample Reserve", locationLabel: "Synthetic shelf",
+        capturedCapacityMl: 750, expectedRemainingMl: 500, countedRemainingMl: 400, stateVersion: 3 },
+      { kind: "sealed", lotId: LOT, custodyLocationId: PLACE, wineName: "Sample Reserve", locationLabel: "Synthetic shelf",
+        expectedPackages: 4, countedPackages: 3, postingVersion: 2 },
+    ],
+    ...overrides,
+  };
+}
+
+export function countResult() {
+  return {
+    sessionId: "53000000-0000-0000-0000-000000000001", cutoff: "2026-12-01T10:01:00Z",
+    beginOperationKey: "54000000-0000-0000-0000-000000000001", commitOperationKey: OPERATION,
+  };
+}
