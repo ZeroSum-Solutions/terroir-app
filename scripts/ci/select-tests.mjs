@@ -37,9 +37,12 @@ export const SHARED_FILES = Object.freeze([
 export const SHARED_PREFIXES = Object.freeze([".github/", "config/", "src/test/", "scripts/ci/"]);
 /**
  * Vitest roots whose tests may read files under docs/ (ledgers, schemas, plans).
- * A change to docs/ runs vitest over these roots only. select-tests.test.mjs has a
- * drift guard: when a test in any other selected root mentions "docs/", add that
- * root here.
+ * A change to docs/ runs vitest over these roots only (next to source modules: the
+ * related tests plus these roots). select-tests.test.mjs has a drift guard over raw
+ * text; comments count: any "docs/" in a test file of another selected root, or in a
+ * module it imports, fails it. Exemptions are exact substrings in its NOT_READS map.
+ * When a file really reads docs/, add its root here. The guard cannot see a path
+ * built from pieces (for example "do" + "cs/").
  */
 export const DOCS_READING_ROOTS = Object.freeze(["src/lib/api-route-inventory"]);
 const MODULE_PATTERN = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/u;
@@ -224,7 +227,10 @@ export function main(argv, cwd = process.cwd()) {
   }
   const plan = selectChecks(readDiff(cwd, event), gate === "lint" ? scope : null);
   const commands = commandsFor(gate, plan, args, cwd);
-  console.log(`select-tests: ${gate}: ${commands.length ? "run" : "skip"} (${plan.reason})`);
+  // plan.reason describes the vitest choice; the lint line states its own reason.
+  const reason = gate === "vitest" || plan.lint === "full" ? plan.reason
+    : plan.lint === "changed" ? "lint the changed modules in the lint scope" : "no changed module in the lint scope";
+  console.log(`select-tests: ${gate}: ${commands.length ? "run" : "skip"} (${reason})`);
   for (const command of commands) {
     console.log(`select-tests: ${command.join(" ")}`);
     if (dryRun) continue;

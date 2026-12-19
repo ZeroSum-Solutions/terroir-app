@@ -58,7 +58,7 @@ These run in CI. Run the ones your change can affect before you push.
 One workflow runs: `.github/workflows/rebuild-source.yml`, one job on a GitHub-hosted runner.
 
 - `scripts/ci/select-tests.mjs` chooses the checks for a pull request from the changed paths.
-  A change that touches `docs/` and no source runs vitest only over `DOCS_READING_ROOTS` and skips lint; a root Markdown file alone skips both.
+  A change under `docs/` adds vitest over `DOCS_READING_ROOTS`; a `docs/`-only change skips lint.
   A change to source modules runs the related tests and lints the changed files.
   A change to a shared root (`.github/`, `config/`, `src/test/`, `scripts/ci/`,
   `package.json` and similar) runs everything. A push to `main` runs everything.
