@@ -89,6 +89,33 @@ def journal_document(phase: str, next_step: int) -> dict:
     }
 
 
+def lock_observer_row() -> dict:
+    return {
+        "blocking_pids": [11],
+        "checks": {
+            "distinct_backends": True, "holder_transaction_open": True, "one_exact_holder": True,
+            "one_exact_waiter": True, "only_expected_blocker": True, "target_xmax_matches_holder": True,
+            "waiter_on_lock": True, "waiter_transactionid_matches_holder": True,
+        },
+        "holder": {"application_name": "c6-s2-holder", "pid": 11},
+        "scenario": "S2",
+        "target": {"kind": "tenant"},
+        "ungranted_locks": [{"locktype": "transactionid"}],
+        "waiter": {"application_name": "c6-s2-waiter", "pid": 12},
+    }
+
+
+def empty_admission() -> dict:
+    return {
+        key: None
+        for key in (
+            "action", "attempt", "bootstrap", "c7", "c8", "capacity", "contracts", "database", "deadline_epoch",
+            "lease", "limits", "native_tap", "network_state", "paths", "protected_resources", "receipts",
+            "recovery", "restore_resources", "schema", "source_sha256", "source_volumes", "tools", "verdict",
+        )
+    }
+
+
 class TapAndDownRefusalTests(unittest.TestCase):
     def test_tap_output_requires_one_plan_and_exactly_ordered_ok_rows(self):
         value = c5c6.validate_tap(tap_lines(11), 11, "C5_PACK_INVALID")
@@ -234,38 +261,14 @@ class ObservationTests(unittest.TestCase):
             c5c6.validate_cleanup(raw)
 
     def test_lock_observer_requires_one_row_with_every_check_true(self):
-        row = {
-            "blocking_pids": [11],
-            "checks": {
-                "distinct_backends": True, "holder_transaction_open": True, "one_exact_holder": True,
-                "one_exact_waiter": True, "only_expected_blocker": True, "target_xmax_matches_holder": True,
-                "waiter_on_lock": True, "waiter_transactionid_matches_holder": True,
-            },
-            "holder": {"application_name": "c6-s2-holder", "pid": 11},
-            "scenario": "S2",
-            "target": {"kind": "tenant"},
-            "ungranted_locks": [{"locktype": "transactionid"}],
-            "waiter": {"application_name": "c6-s2-waiter", "pid": 12},
-        }
+        row = lock_observer_row()
         self.assertEqual(c5c6.validate_lock_observer(json.dumps(row).encode(), "S2", 11)["scenario"], "S2")
         row["checks"]["waiter_on_lock"] = False
         with self.assertRaisesRegex(ERR, "C6_LOCK_OBSERVER_INVALID"):
             c5c6.validate_lock_observer(json.dumps(row).encode(), "S2", 11)
 
     def test_lock_observer_rejects_a_second_row_or_a_foreign_holder_pid(self):
-        row = {
-            "blocking_pids": [11],
-            "checks": {
-                "distinct_backends": True, "holder_transaction_open": True, "one_exact_holder": True,
-                "one_exact_waiter": True, "only_expected_blocker": True, "target_xmax_matches_holder": True,
-                "waiter_on_lock": True, "waiter_transactionid_matches_holder": True,
-            },
-            "holder": {"application_name": "c6-s2-holder", "pid": 11},
-            "scenario": "S2",
-            "target": {"kind": "tenant"},
-            "ungranted_locks": [{"locktype": "transactionid"}],
-            "waiter": {"application_name": "c6-s2-waiter", "pid": 12},
-        }
+        row = lock_observer_row()
         encoded = json.dumps(row).encode()
         with self.assertRaisesRegex(ERR, "C6_LOCK_OBSERVER_INVALID"):
             c5c6.validate_lock_observer(encoded + b"\n" + encoded, "S2", 11)
@@ -539,14 +542,7 @@ class AdmissionTests(unittest.TestCase):
             c5c6.validate_admission("not-a-mapping", Path("/x/admission.json"), "a" * 64)
 
     def test_admission_identity_is_refused_before_any_live_binding_is_read(self):
-        value = {
-            key: None
-            for key in (
-                "action", "attempt", "bootstrap", "c7", "c8", "capacity", "contracts", "database", "deadline_epoch",
-                "lease", "limits", "native_tap", "network_state", "paths", "protected_resources", "receipts",
-                "recovery", "restore_resources", "schema", "source_sha256", "source_volumes", "tools", "verdict",
-            )
-        }
+        value = empty_admission()
         value.update({"schema": c5c6.ADMISSION_SCHEMA, "verdict": "PASS", "action": "pre-c7-c5", "attempt": "bad"})
         with self.assertRaisesRegex(ERR, "ADMISSION_IDENTITY_INVALID"):
             c5c6.validate_admission(value, Path("/x/admission.json"), "a" * 64)
@@ -556,14 +552,7 @@ class AdmissionTests(unittest.TestCase):
             c5c6.validate_admission(value, Path("/x/admission.json"), "a" * 64)
 
     def test_admission_action_must_equal_the_requested_command_line_action(self):
-        value = {
-            key: None
-            for key in (
-                "action", "attempt", "bootstrap", "c7", "c8", "capacity", "contracts", "database", "deadline_epoch",
-                "lease", "limits", "native_tap", "network_state", "paths", "protected_resources", "receipts",
-                "recovery", "restore_resources", "schema", "source_sha256", "source_volumes", "tools", "verdict",
-            )
-        }
+        value = empty_admission()
         value.update({
             "schema": c5c6.ADMISSION_SCHEMA, "verdict": "PASS", "action": "pre-c7-c5",
             "attempt": "fresh-db-20260908-pre-c7-c5-1", "deadline_epoch": int(time.time()) + 100000,
