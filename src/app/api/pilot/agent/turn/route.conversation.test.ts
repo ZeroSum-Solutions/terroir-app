@@ -29,7 +29,10 @@ let proposals: Map<string, unknown>;
 let build: ReturnType<typeof vi.fn>;
 let store: MemoryConversationStore;
 
-function configure(script: unknown[] = [{ kind: "propose", intent: SIX }]) {
+/** Each turn looks the wine up before it proposes: a proposal may name only a pair a tool returned in the same turn. */
+const LOOKUP = { kind: "tool", callId: "c1", name: "catalog.find", input: { query: "Sample Reserve" } };
+
+function configure(script: unknown[] = [LOOKUP, { kind: "propose", intent: SIX }]) {
   build = vi.fn(async (request: { conversation: { turn: number } }) => placedContext(request.conversation.turn));
   resolveAssistantMock.mockImplementation(() => ({ model: scriptedModel(script), tools: fakeTools(), buildContext: build }));
 }

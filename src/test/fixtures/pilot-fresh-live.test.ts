@@ -12,7 +12,7 @@
 // identity, and afterAll below deletes every row and Auth user the run
 // created — the suite is idempotent and self-cleaning rather than
 // accumulating fresh-profile state across runs.
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -23,7 +23,9 @@ import {
   type PilotFreshFixture,
 } from "./pilot-fresh";
 import { liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor } from "./pilot-fresh-env";
+import { witnessDeleteSql, witnessFor, witnessInsertSql } from "./pilot-fresh-guarded";
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "./pilot-fresh-sql";
+import { checkPilotFreshWitnesses, removePilotFreshWitnesses } from "./pilot-fresh-witnesses";
 
 let fixture: PilotFreshFixture;
 const runPilotFreshLiveTests = liveRunRequested();
@@ -169,3 +171,27 @@ describe.skipIf(!runPilotFreshLiveTests).sequential("the agent's legacy strip (l
   }, 60_000);
 });
 
+describe.skipIf(!runPilotFreshLiveTests).sequential("a recorded witness left by a killed batch (live)", () => {
+  test("is found by its token, removed with its restaurant, and confirmed gone", async () => {
+    const target = ownerTargetFor(loadFreshRuntimeEnv());
+    const token = randomBytes(12).toString("hex");
+    const armed = witnessFor(token);
+    const left = () => [
+      ...runOwnerQuery(target, `select count(*) from auth.users where id = ${sqlLiteral(armed.userId)}::uuid`),
+      ...runOwnerQuery(target, `select count(*) from public.restaurants where name = ${sqlLiteral(armed.name)}`),
+    ];
+    // What a batch killed after its witness was written leaves behind.
+    runOwnerSql(target, witnessInsertSql(armed));
+    try {
+      expect(left()).toEqual(["1", "1"]);
+      expect(await checkPilotFreshWitnesses([token])).toBe(1);
+      expect(await removePilotFreshWitnesses([token])).toBe(1);
+      expect(left()).toEqual(["0", "0"]);
+      expect(await checkPilotFreshWitnesses([token])).toBe(0);
+      expect(await removePilotFreshWitnesses([token])).toBe(0);
+    } finally {
+      runOwnerSql(target, witnessDeleteSql(armed));
+    }
+    expect(left()).toEqual(["0", "0"]);
+  }, 60_000);
+});

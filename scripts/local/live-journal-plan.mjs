@@ -12,9 +12,12 @@
 //   partial   some of its rows are gone: LIVE_JOURNAL_PARTIAL, nothing restored;
 //   foreign   a row is not the fixture run's: LIVE_JOURNAL_FOREIGN;
 //   restored  the rows held the changed value and now hold the prior one;
+//   kept      a grant_revoked entry whose grant holds the recorded revocation: 0152
+//             makes a revocation immutable for every role, so it is never undone,
+//             only accounted for (never counted as restored);
 //   already   the rows already hold the prior value;
 //   conflict  any other value: LIVE_JOURNAL_CONFLICT.
-// "restored" and "already" are counted in two transaction-local settings, which the
+// "restored", "kept" and "already" are counted in transaction-local settings, which the
 // replay reads back before it commits (OUTCOME_SQL).
 import { createHash } from "node:crypto";
 
@@ -87,6 +90,8 @@ const lockCount = (table, ids) => `(SELECT count(*) FROM (SELECT 1 FROM public.$
  *    place ids, so the place is bound to its fixture business)
  *  - business_grant: { grantId, revokedBy, prior: timestamp, changed: null }: the grant was
  *    inserted active with granted_at = prior; undo revokes it at exactly that time
+ *  - grant_revoked: { grantId, revokedBy, prior: null, changed: timestamp }: a grant of the
+ *    run revoked at exactly `changed` by a run actor; not restorable (kept, see the header)
  *  - actor_swap: { from, to, prior: { from: uuid, to: uuid }, changed: { from: null, to: prior.from } }
  *  - actor_disabled: { actorId, prior: null, changed: timestamp }
  *  - tenant_archived: { tenantId, prior: null, changed: timestamp }
@@ -161,6 +166,24 @@ export function plan(entry) {
       WHERE id = '${grant}' AND revoked_at IS NULL AND revoked_by_actor_id IS NULL;`],
       };
     }
+    case "grant_revoked": {
+      exactKeys(entry, ["grantId", "revokedBy", "prior", "changed"]);
+      const grant = inBlock(entry.grantId, "grantId");
+      const by = ofRun(entry.revokedBy, "revokedBy");
+      if (entry.prior !== null) refuse("grant_revoked revokes an active grant (prior null)");
+      const at = timestamp(entry.changed, "changed (the revocation time)");
+      return {
+        values: [`scope_grants.revoked_at:${grant}`],
+        what: `revoked grant ${grant}`,
+        present: lockCount("scope_grants", [grant]), rows: 1,
+        bound: `EXISTS (SELECT 1 FROM public.scope_grants WHERE id = '${grant}' AND actor_id IN (${list(actors)}))`,
+        current: `(SELECT ${exactTs("revoked_at")} || '|' || coalesce(revoked_by_actor_id::text, 'null') FROM public.scope_grants WHERE id = '${grant}')`,
+        changed: `${at}|${by}`,
+        prior: "null|null",
+        restore: [],
+        kept: true,
+      };
+    }
     case "actor_swap": {
       exactKeys(entry, ["from", "to", "prior", "changed"]);
       const from = ofRun(entry.from, "from");
@@ -217,9 +240,10 @@ export function plan(entry) {
 /** Adds one to a transaction-local counter. */
 const bump = (name) => `PERFORM set_config('terroir.journal_${name}', (coalesce(nullif(current_setting('terroir.journal_${name}', true), ''), '0')::int + 1)::text, true);`;
 
-/** Reads the two counters back inside the replay transaction: `LIVE_JOURNAL_OUTCOME|<restored>|<already>`. */
-export const OUTCOME_SQL = `SELECT 'LIVE_JOURNAL_OUTCOME|' || coalesce(nullif(current_setting('terroir.journal_restored', true), ''), '0')
-  || '|' || coalesce(nullif(current_setting('terroir.journal_already', true), ''), '0');`;
+const counter = (name) => `coalesce(nullif(current_setting('terroir.journal_${name}', true), ''), '0')`;
+/** Reads the counters back inside the replay transaction: `LIVE_JOURNAL_OUTCOME|<restored>|<already>|<kept>`. */
+export const OUTCOME_SQL = `SELECT 'LIVE_JOURNAL_OUTCOME|' || ${counter("restored")}
+  || '|' || ${counter("already")} || '|' || ${counter("kept")};`;
 
 /**
  * The conditional statement that undoes one entry (see the header).
@@ -250,8 +274,9 @@ BEGIN
   END IF;
   current_value := ${step.current};
   IF current_value = '${step.changed}' THEN
-    ${guarded}
-    ${bump("restored")}
+    ${step.kept ? `-- Not restorable: the change stays and is counted as kept.
+    ${bump("kept")}` : `${guarded}
+    ${bump("restored")}`}
   ELSIF current_value = '${step.prior}' THEN
     ${bump("already")}
   ELSE

@@ -30,7 +30,7 @@ const placed = (): TurnContext => placedContext();
 let agent: { rpc: ReturnType<typeof vi.fn> };
 let store: MemoryConversationStore;
 
-function configure(buildContext: (request: { pilot: { context: { businessId: string; venueId: string } } }) => Promise<unknown>, script: unknown[] = [PROPOSE], tools: TurnTools = fakeTools()) {
+function configure(buildContext: (request: { pilot: { context: { businessId: string; venueId: string } } }) => Promise<unknown>, script: unknown[] = [LOOKUP, PROPOSE], tools: TurnTools = fakeTools()) {
   const build = vi.fn(buildContext);
   resolveAssistantMock.mockReturnValue({ model: scriptedModel(script), tools, buildContext: build });
   return build;
@@ -62,7 +62,7 @@ describe("item 2: the builder cannot move what it is checked against", () => {
     configure(async () => built, [LOOKUP, PROPOSE], toolsRunning(() => {
       built.place.venueId = FAKE_VENUE_B1;
       built.actor.capabilities.length = 0;
-      return { data: {}, evidence: [], truncated: false };
+      return { data: { approvalId: APPROVAL, packageId: PACKAGE }, evidence: [], truncated: false };
     }));
     const response = await POST(post(ASK));
     expect((await response.json()).result.kind).toBe("proposal");

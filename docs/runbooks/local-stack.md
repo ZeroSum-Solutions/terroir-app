@@ -117,14 +117,16 @@ no `auth.users` rows, no `storage.objects`); `--recreate` first stops this
 project's stack and removes its volumes. After a `pilot_commit_receipt` run the
 ledger keeps immutable rows, so run `supabase/tests/*.sql` right after a bootstrap.
 
-Live Vitest suites (`src/**/*-live.test.ts` that send every request through the shared
-pilot fixture) run only through `pnpm verify:phase <file>`; `pnpm agent:viewer`
+Live Vitest suites (`src/**/*-live.test.ts` that import the shared pilot fixture and pass
+the admission scan below) run only through `pnpm verify:phase <file>`; `pnpm agent:viewer`
 makes the same checks before it provisions or removes the agent viewer
 ([agent-mcp.md](agent-mcp.md)). Under the lock the runner checks the candidate status,
 that the database and API containers each publish exactly one binding,
 `127.0.0.1:58322` and `127.0.0.1:58321` (no IPv6, no wildcard, no other port), that the
 database container keeps `/var/lib/postgresql/data` on the project's own volume
-`supabase_db_terroir-rebuild-local` (one mount, of type volume), the migration history
+`supabase_db_terroir-rebuild-local` (one mount, of type volume; the volume carries this
+project's Supabase CLI label, uses the `local` driver and has no device or bind
+options), the migration history
 (read inside that container, by its full id), and that the database URL reaches the
 same cluster as the database container, a cluster that runs from that data directory.
 Every stack-bound run makes that cluster check, SQL-only runs included, and sends its
@@ -138,9 +140,167 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
 
 - e2e files (`e2e/**`). The app server and the browser they start send requests that do
   not pass through the fixture's per-request checks.
-- Live suites that build their own Supabase client or do not use the shared fixture
-  (the older search, import and `pilot-live` suites). The wrapper never hands them keys,
-  and `src/test/live-db-target.ts` refuses them without a verified run.
+- Live suites that live-suite admission refuses.
+
+  Scope of admission. Admission is a drift guard over plainly written suites, not a
+  sandbox against a suite written to get past it. It reads source and refuses a suite
+  written in the ordinary way that would reach the stack without the shared fixture: its
+  own client, its own `fetch`, a package off the list, a stray global, an import of the
+  stack or lock helpers. The refusal lists below say what the scan refuses for the
+  spellings they name. Any other spelling (an escape or character reference the parse
+  does not decode, a key built at run time, an encoded or computed form) is not covered,
+  whether or not it is listed under "Limits of admission"; for such source only the
+  run-time checks below apply (the marker and record checks, the target check, the
+  code-generation flag). "Limits of admission" lists known examples, not every one. A
+  plainly written route that review finds is refused (the stack-helper import below was
+  one); an evasive spelling leaves the scan as it is.
+
+  What holds at run time, whatever admission let through: the verified one-run marker
+  and the cluster identity check (`issueVerification` and `assertStillVerified` in
+  [live-verification.mjs](../../scripts/local/live-verification.mjs), and the
+  in-transaction `clusterGuardSql` that `ownerScript` in
+  [pilot-fresh-sql.ts](../../src/test/fixtures/pilot-fresh-sql.ts) puts in front of every
+  owner statement); the fixture's per-request container and lock rechecks
+  (`ownerTargetFor` and `assertHttpStillVerified` in
+  [pilot-fresh-env.ts](../../src/test/fixtures/pilot-fresh-env.ts), called by the owner
+  door and `guardedFetch` in [pilot-fresh-guarded.ts](../../src/test/fixtures/pilot-fresh-guarded.ts));
+  the Auth witness before every Auth write (`underWitness` and `checkWitness` in the same
+  file); exact Vitest selection (`assertExactLiveSelection` in
+  [live-selection.mjs](../../scripts/local/live-selection.mjs), with the report check in
+  `analyzeVitest`); and the worker flag `--disallow-code-generation-from-strings` (set in
+  `live-selection.mjs`), which makes `eval` and `new Function` throw. Under a marker the
+  fixture also refuses a caller-supplied guard, transport or owner session
+  (`assertNoLiveInjection` in `pilot-fresh-guarded.ts`; a suite that rewrites its own
+  environment first can turn this one off, see the limits below), and the owner session
+  refuses a body with a line that starts with a backslash (`assertNoMetaCommandLine` in
+  `pilot-fresh-sql.ts`). These hold only for requests that go through the fixture.
+
+  Refused today: suites that build their own Supabase client or do not use the shared
+  fixture (the older search, import and `pilot-live` suites). The wrapper never hands
+  them keys, and `src/test/live-db-target.ts` refuses them without a verified run.
+
+  A live suite is admitted only when it imports the shared fixture (or the agent live
+  helper) directly, and it and every local module it imports, followed transitively,
+  pass two scans ([live-suite-admission.mjs](../../scripts/local/live-suite-admission.mjs),
+  [live-suite-scan.mjs](../../scripts/local/live-suite-scan.mjs)):
+  - A raw-text scan of the source as written, comments included, with nothing decoded,
+    for the plain spelling of a Supabase client package, the service-role key (any case,
+    `serviceRoleKey` included), `fetch`, `undici`, a Node network module,
+    `XMLHttpRequest` and `WebSocket`. Type-only Supabase imports are allowed.
+  - A parse of the module, which decodes JavaScript escapes (`\u0066`) in names and in
+    string literals and template text, but not an HTML character reference in JSX. An
+    import or re-export declaration, an `import()` call and an `import x = require()` are
+    read from the parse tree, so spacing, line breaks and comments between their tokens
+    do not hide them; an `import()` of anything but one plain string literal is refused,
+    and `require` is refused as an identifier, a property name (`x.require`) or a plain
+    literal inside member-access brackets (`x["require"]`). Packages come from a
+    short list (`vitest`, `zod` and a few `node:` modules; `node:child_process` only in the
+    SQL runner). From `vitest` only the test functions may be imported by name, not `vi`,
+    so a suite cannot import `vi.importActual`, mocks or stubs. An identifier that no
+    declaration in the same module binds (as the compiler's binder sees it, with no type
+    library; a `declare` does not count) must be on a list of plain globals. Such an
+    unbound `globalThis` (or `global`, `window`, `self`) is refused unless it is written
+    `globalThis.<listed global>`, an unbound `process` unless it is written
+    `process.env.NAME` or `process.env["NAME"]` (a read, an assignment or a `delete`,
+    such as `delete process.env.NAME`), and
+    `import.meta` unless it is written `import.meta.url` (so `import.meta.glob` is
+    refused). Identifiers in type positions are not checked against the list.
+    A listed name (`fetch`, `eval`, `Function`, `constructor`, `createRequire`,
+    `sendBeacon` and the like) is refused as an identifier, or as a plain string literal
+    (quoted, or a backtick literal with no substitution) written directly inside the
+    brackets of a member access (`x["constructor"]`, `x?.["constructor"]`). The six
+    network names (`fetch`, `undici`, `XMLHttpRequest`, `WebSocket`, `EventSource`,
+    `sendBeacon`) are also refused as a whole word in these forms: a quoted or backtick
+    string literal, each text part of a template and the specifier of an import that is
+    not type-only, with JavaScript escapes decoded; a quoted JSX attribute written
+    plainly, without character references (JSX decodes no JavaScript escape there); and
+    so a literal key written in one of those forms
+    (`{ "fetch": x }`, `{ ["fetch"]: x }`, `x["fetch"]`). A regular expression, JSX text
+    and a character reference in JSX are not read as strings (see the limits below). For
+    the other listed names a literal key anywhere but directly inside member-access
+    brackets is not checked (see the limits below). A Supabase client package name and
+    the service-role name are refused in names and in the same string forms.
+  - Local means a relative or `@/` specifier, resolved the way Vite could resolve it.
+    These cases, where Vite could read it differently, are refused: a query or hash, a
+    path that leaves the repository, no match or more than one (`twin.ts` beside
+    `twin.mjs`, a file beside a directory index), a directory with a `package.json`, a
+    file reached through a symbolic link, or a file the scan cannot read as code.
+  - No scanned module may import `scripts/db/stack.mjs` or `scripts/db/lock.mjs`
+    directly. The check is on the path a relative or `@/` specifier resolves to, so an
+    import, a re-export or an `import()` of `../../scripts/db/stack` (no extension),
+    `@/../scripts/db/stack.mjs`, a path with `./` segments or one with a JavaScript
+    escape in the string is refused alike. A type-only
+    import (`import type { ... } from` either helper) is admitted, because it is erased
+    at run time and loads nothing; an inline type specifier
+    (`import { type psql } from` the helper) is still refused.
+
+  Exempt by exact path, though their own local imports are still followed: the fixture's
+  transport (`pilot-fresh.ts`, `pilot-fresh-guarded.ts`, `pilot-fresh-env.ts`), the
+  target check (`scripts/local/candidate-target.mjs`), the verification record
+  (`scripts/local/live-verification.mjs`), and the stack and lock helpers
+  (`scripts/db/stack.mjs`, `scripts/db/lock.mjs`), which read the environment and the
+  process by design. `stack.mjs` is the stack tooling's own helper module: its `psql()`
+  and `sqlValue()` run any SQL as `postgres` in the database container, past the marker,
+  the cluster check and the undo journal. `lock.mjs` takes and releases the host-wide
+  stack lock. Each reaches the stack outside the shared fixture. A live suite, or any
+  module it imports, may not import `stack.mjs` or `lock.mjs`; only the exempt
+  verification record does.
+
+  Vitest reads a positional path as a substring filter, so `a-live.test.ts` also selects
+  `a-live.test.tsx` and `x/src/a-live.test.ts`. Before the lock the runner asks Vitest
+  which files the live paths select (`vitest list --filesOnly`, which imports no test
+  file) and refuses unless that is exactly the admitted set
+  ([live-selection.mjs](../../scripts/local/live-selection.mjs)); after the run it fails
+  any report entry that was not admitted. The live workers run with
+  `--disallow-code-generation-from-strings`, so `eval` and `new Function` throw.
+
+  Limits of admission. Each form below passes the scan at this head; source written this
+  way is outside what admission covers, and only the run-time checks above apply to it.
+  These are known examples, not every one (see "Scope of admission" above):
+  - Top-level `this`, which the scan does not treat as a name.
+  - A type-only import or export, or a bodiless function overload, that declares a
+    global's name (`import type { globalThis } from "./x"`, `function globalThis(): void;`):
+    the binder counts the name as bound, so later uses of it are not checked, though
+    nothing binds it at run time.
+  - An instantiation expression (`globalThis<never>`): its identifier sits in a type
+    node, which the scan skips.
+  - An import-equals alias of the global object or one of its members
+    (`import g = globalThis.process`), whose entity name the scan does not check.
+  - A suite that rewrites a scanned module on disk (for example with `node:fs`) before
+    it imports it: the scan read the file before the run.
+  - A listed name other than the six network names as a literal key that is not a
+    plain literal directly inside member-access brackets, for example a destructured
+    computed key (`const { ["constructor"]: x } = f`), a destructured quoted key
+    (`const { "constructor": x } = f`), a parenthesised literal key
+    (`x[("constructor")]`) or a literal with a type assertion
+    (`x["constructor" as const]`).
+  - A network name in a regular expression literal (`x[/EventSource/.source]`) or in
+    JSX text (`<>sendBeacon</>`): neither is a string literal, so the parse does not
+    read it. The raw-text scan refuses `fetch`, `undici`, `XMLHttpRequest` and
+    `WebSocket` written plainly there, but not `EventSource` or `sendBeacon`.
+  - An HTML character reference in a quoted JSX attribute or in JSX text
+    (`<B t="&#102;etch" />`, `<>&#102;etch</>`): the JSX transform decodes it at run time
+    and hands the suite `fetch`, but the scan reads it undecoded and the raw-text scan
+    does not match it, so it is admitted, for any of the six network names, a Supabase
+    client package name and the service-role name.
+  - Computed member access on an ordinary object (`(() => 0)["constr" + "uctor"]`): a
+    key built at run time is not seen, whatever name it builds (`x["fet" + "ch"]` too).
+    The worker flag stops the code built from strings that it would lead to, but not
+    every other computed member.
+  - Changing `process.env` (an assignment, or `delete process.env.NAME`) before the
+    fixture reads it. `assertNoLiveInjection` reads that same environment when it is
+    called, so a suite that clears the marker and the live variables first also turns
+    that refusal off, and can then hand the fixture its own guard and transport. The
+    fixture's own marker and record checks run only when it is not handed a guard.
+  - A dependencies object whose getters return different values on each read:
+    `assertNoLiveInjection` reads each key once and the fixture reads it again, so such
+    an object can pass the injection check and still hand the fixture its own `guard`,
+    `runSql` or `runQuery`.
+  - What a package on the allowlist does: admission reads the suite's source, not the
+    package's.
+  - A psql meta-command later in a line (`select 1; \! cmd`): the owner session refuses
+    only lines that start with a backslash, because a backslash inside a string
+    (`like 'pilot\_%'`) is ordinary SQL and telling the two apart needs psql's own lexer.
 - `scripts/run-live-import-timing.ts`, which takes the same exact target check and has no
   runner that issues it a marker.
 
@@ -149,12 +309,15 @@ The fixture refuses live variables without a marker that matches the runner's re
 owner SQL statement it re-checks the record, the lock holder and the URLs, and each
 owner transaction first refuses a cluster whose `system_identifier` differs from the
 marker's. Before every write request to Auth or the API it re-inspects both containers
-(ids, start times and the data volume). Before an Auth admin write it proves which
-database Auth uses: owner SQL inserts a witness Auth user (`pilot-fresh-witness-<hex>@example.test`)
+(ids, start times and the data volume). Before every Auth write (any request to
+`/auth/v1/` but a GET, HEAD and OPTIONS included: admin calls, password sign-in, signup) it proves
+which database Auth uses: owner SQL inserts a witness Auth user (`pilot-fresh-witness-<hex>@example.test`)
 into the verified database, the fixture reads that user back by id through the Auth
 admin API and its signup restaurant through the API, re-checks the lock and the
-containers, and only then sends the write. The witness and its restaurant are removed
-by id and name afterwards. A suite started any other way fails before its first write.
+containers, and only then sends the write. An admin batch shares one witness; a sign-in
+outside a batch gets a witness of its own. The witness and its restaurant are removed
+by id and name afterwards. A suite that uses the fixture and is started any other way
+fails before the fixture's first write.
 
 Limits of these checks, stated plainly:
 
@@ -162,15 +325,21 @@ Limits of these checks, stated plainly:
   container swapped between the last check and the request is caught at the next request.
 - The witness shows that Auth answered from the verified database for that batch, not
   that it cannot be pointed elsewhere between the read and the write.
-- A run killed mid-batch can leave a witness Auth user and its restaurant, and a run
-  killed during provisioning can leave Auth users with no run record. Both are synthetic;
-  see "Maintenance of retained and leftover runs" below.
+- A run killed mid-batch can leave a witness Auth user and its restaurant, and a test
+  fixture run killed during provisioning can leave Auth users with no run record. Both
+  are synthetic; see "Maintenance of retained and leftover runs" below. `pnpm agent:viewer`
+  writes its run record before the first Auth write, in a `pending` state that names the
+  run id, the cluster and the ids it will provision, and completes it afterwards. It
+  also adds each witness token to that record before the witness is written, so
+  `pnpm agent:viewer cleanup` removes a witness its own killed run left. A live suite
+  worker keeps no record, so a witness left by a killed live suite (a batch or a
+  one-shot sign-in witness) is still cleared by hand.
 - The lock, the marker, the journal and the run records live under the same account's
   home directory as every process that could forge them. They stop mistakes and stale
   state on this machine, not a hostile process running as the same user.
 
-Temporary grant flags, place switches, business grants, account moves, disabled actors
-and archived businesses are journaled before the change, with the fixture run, a
+Temporary grant flags, place switches, business grants, account moves, disabled actors,
+archived businesses and grant revocations are journaled before the change, with the fixture run, a
 sequence number, the prior value and the changed value. The runner replays the
 journal before the run and again before it releases the lock, newest entry first,
 in one transaction that checks the cluster and locks each journaled row. Timestamps
@@ -180,8 +349,12 @@ value is counted and left; a row that is gone is skipped. Anything else refuses 
 whole replay with nothing restored and the journal kept: another value
 (`LIVE_JOURNAL_CONFLICT`), a row that is not the fixture run's (`LIVE_JOURNAL_FOREIGN`),
 a swap pair with one side gone (`LIVE_JOURNAL_PARTIAL`), two entries on one value, an
-old-format entry, or a replay that reports no outcome. The runner logs
-`journal <when>: restored R, already at prior A, absent X of N recorded change(s)`
+old-format entry, or a replay that reports no outcome. A revocation cannot be undone
+(migration 0152 makes it permanent), so a grant still at the journaled revocation is
+counted as kept, never restored. A second entry for a value that already has one is
+refused when it is recorded, unless it is the same change again. The runner logs
+`journal <when>: restored R, already at prior A, absent X of N recorded change(s)`,
+with `kept (not restorable) K` added when K is above 0
 ([live-journal.mjs](../../scripts/local/live-journal.mjs)). Live files run one at a
 time.
 
@@ -198,14 +371,48 @@ scope rows stay. Leftovers accumulate, so on the local stack only, under the loc
    A `pilot-fresh-witness-<hex>@example.test` user is a witness left by a killed batch.
 3. For a run with a record (`~/.cache/terroir-rebuild/agent-viewer.run.json`), use
    `pnpm agent:viewer cleanup`; it checks the record read-only first and changes nothing
-   if it does not match.
+   if it does not match. A `pending` record is cleaned up from what it names: the run's
+   users are found by their exact emails and their signup restaurants by their exact
+   names, more than one match refuses, and the same ownership checks run as for a
+   complete record. With fewer than all seven users it is treated as a part-way setup
+   only while the run's operating group is absent; a group that exists means the
+   provisioning committed, and the record is refused.
 4. Retained runs are not removed piecemeal: their ledger rows are immutable. When they
    get in the way, rebuild the local stack with `pnpm db:bootstrap --recreate` (this
    project's stack only), then rerun the live suites.
-5. A witness user and its `Pilot Fresh witness <hex>` restaurant can be deleted by that
-   id and name once no other member is on the restaurant.
+5. A witness whose token the agent viewer run record lists is removed by
+   `pnpm agent:viewer cleanup`: it checks that the user still holds the witness email
+   (or is gone) and that no one but the witness user is a member of a restaurant with
+   the witness name, changes nothing if either check fails, and confirms both are gone.
+   Any other witness user and its `Pilot Fresh witness <hex>` restaurant can be deleted
+   by that id and name once no other member is on the restaurant.
+   A recorded witness restaurant whose witness user was already removed by hand makes
+   `pnpm agent:viewer cleanup` fail with "was not removed" on every run until that
+   restaurant is removed by hand; nothing foreign is deleted.
 
- Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
+### A stuck journal entry
+
+When a replay refuses, or a new entry is refused because another one already names
+the same value, the entry stays in `~/.cache/terroir-rebuild/live-journal/` and every
+live run stops at it. A repeat entry counts as the same change again only when it
+matches the whole recorded entry, `changed` included (and `prior`); one that differs in
+any field is refused. To clear it, on the local stack only and while holding the lock:
+
+1. Read the entry file named in the error. It is JSON: `kind`, `runId`, the row ids,
+   `prior` and `changed`.
+2. Read that row read-only through the database container and compare it with `prior`
+   and `changed`.
+3. If the row holds `changed`, run `pnpm verify:phase` with any live file: the replay
+   restores it (or counts a revocation as kept) and removes the entry. If the row holds
+   `prior`, the replay counts it and removes the entry as well.
+4. Decide by hand only when the row holds a third value, is not the fixture run's, or
+   two entries name it. Keep at most the one entry whose `changed` value the row holds,
+   put the row back yourself if it is the run's and no entry will, and move every other
+   entry file out of the journal directory (keep it for the record). Never edit an
+   entry in place.
+5. Run `pnpm verify:phase` again and confirm the journal line reads `restored 0`.
+
+Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
 
 All catalog, prodshape and demo seeders remain unadmitted. Repairs to the direct
 SQL guards in [seed-lwin-catalog.sh](../../scripts/local/seed-lwin-catalog.sh),

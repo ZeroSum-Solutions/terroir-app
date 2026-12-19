@@ -24,8 +24,15 @@ export function dataMount(over: Partial<Mount> = {}): Mount[] {
   return [{ Type: "volume", Name: volume, Destination: DATA_DIRECTORY, ...over }];
 }
 
-export function inspectAs(ids: Record<string, string> = {}, mounts: Mount[] = dataMount()) {
-  return (name: string) => {
+/** The project's data volume as `docker inspect --type volume` shows it; a test may pass another. */
+export function projectVolume(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const name = OWNED_ENDPOINTS.find((endpoint) => endpoint.volume)!.volume!;
+  return { Name: name, Driver: "local", Scope: "local", Options: null, Labels: { "com.supabase.cli.project": "terroir-rebuild-local" }, ...over };
+}
+
+export function inspectAs(ids: Record<string, string> = {}, mounts: Mount[] = dataMount(), volume = projectVolume()) {
+  return (name: string, kind = "container") => {
+    if (kind === "volume") return name === volume.Name ? volume : null;
     const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name)!;
     return {
       Id: ids[name] ?? `id-${name}`,
@@ -57,5 +64,5 @@ export function verifiedRun(home: string) {
     FRESH_CANDIDATE_DB_NAME: "postgres", FRESH_CANDIDATE_PUBLISHABLE_KEY: "pk", FRESH_CANDIDATE_SERVICE_ROLE_KEY: "sk",
   };
   const inspect = { current: inspectAs() };
-  return { env, inspect, guard: { env, alive, started, inspect: (name: string) => inspect.current(name) } };
+  return { env, inspect, guard: { env, alive, started, inspect: (name: string, kind?: string) => inspect.current(name, kind) } };
 }
