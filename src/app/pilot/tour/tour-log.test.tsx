@@ -128,9 +128,10 @@ describe("one announcement per confirmed change", () => {
     const start = Number(quantity().value);
     await type(quantity(), String(start + 1));
     await choose(reason()!, "New delivery");
-    const before = panel.textContent;
+    expect(panel.textContent).toBe("Bin A1: 1 extra. 0 of 15 bins counted.");
     await click(buttonByText(main, /^Review count/)!);
     await click(buttonByText(dialog()!, /^Confirm$/)!);
-    expect(panel.textContent).toBe(before);
+    // Emptied, not repeated and not left holding a figure the screen no longer shows.
+    expect(panel.textContent).toBe("");
   });
 });
