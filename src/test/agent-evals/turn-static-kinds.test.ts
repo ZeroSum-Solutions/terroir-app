@@ -102,11 +102,11 @@ describe("assistant eval scoring: the evidence table is fixed per tool", () => {
   it("W1: fails a product that renames the described bottle's evidence kind to tracked_bottle", async () => {
     const renamed = kindRenamed(await runTurnCase(onScreen), "bottle", "tracked_bottle");
     expect(scoreTurnCase(bare(onScreen), renamed)).toEqual([
-      "evidence.c1: evidence kind tracked_bottle is not one screen_describe_entity returns",
+      "evidence.c1: evidence kind tracked_bottle is not one screen_describe_entity returns for a described bottle",
       `evidence.c1: does not cite bottle ${TRACKED_BOTTLE}, which the screen_describe_entity reply the model saw lists`,
     ]);
     const everywhere = shownAs(renamed, "c1", { data: { described: true, kind: "tracked_bottle", id: TRACKED_BOTTLE, title: "t", facts: [] }, truncated: false });
-    expect(scoreTurnCase(bare(onScreen), everywhere)).toEqual(["evidence.c1: evidence kind tracked_bottle is not one screen_describe_entity returns"]);
+    expect(scoreTurnCase(bare(onScreen), everywhere)).toEqual(["evidence.c1: evidence kind tracked_bottle is not one screen_describe_entity returns for a described bottle"]);
   });
 
   it("fails a group whose tool has no entry in the table, a plain name or an object property name", async () => {
@@ -201,9 +201,9 @@ describe("assistant eval scoring: the answer's trimmed and dropped flags never s
     ];
     const modelCalls = [{ context: {} as never, tools: [], messages: [...input("c1", "a"), ...input("c2", "b")] }];
     const fair = answer([group("c1", refs("a", 100), 150, 50), group("c2", refs("b", 100), 150, 50)]);
-    expect(shownFailures(fair, modelCalls, calls)).toEqual([]);
+    expect(shownFailures(fair, modelCalls, calls, undefined)).toEqual([]);
     const short = answer([group("c1", refs("a", 99), 150, 51), group("c2", refs("b", 100), 150, 50)]);
-    expect(shownFailures(short, modelCalls, calls)).toEqual(["evidence.c1: does not cite bottle a99, which the stock_on_hand reply the model saw lists"]);
+    expect(shownFailures(short, modelCalls, calls, undefined)).toEqual(["evidence.c1: does not cite bottle a99, which the stock_on_hand reply the model saw lists"]);
   });
 });
 

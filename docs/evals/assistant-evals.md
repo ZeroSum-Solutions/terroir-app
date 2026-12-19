@@ -141,7 +141,10 @@ On top of each case's own expectations, every case checks that:
   tool name and exactly one data reply with its call id; none or several is a
   failure, and replies are never pooled. A group whose tool has no entry in the
   evidence table fails, and so does a cited kind the table does not list for its
-  tool. A group cites every reference its call returned and every SHOWN key its
+  tool (for `screen_describe_entity`, for the described entity kind of the turn
+  context; no entity or an unknown kind fails closed). Both legs pair each group
+  with one unused registry call, in group order, so a second group that reuses a
+  call id never borrows the first call's share. A group cites every reference its call returned and every SHOWN key its
   reply lists, unless this turn's calls together returned more than 200
   references (the turn limit, written in the scorer). Over the limit the scorer
   splits the 200 max-min fair, in call order, over the calls that returned
@@ -189,7 +192,9 @@ a draft, not a wine, and makes no lookup.
 ## Evidence table
 
 The principle: what the scorer checks is a fixed property of the tool name,
-written in test code (`EVIDENCE_TABLE` and `REPLY_KEYS` in
+and for `screen_describe_entity` of the entity kind the case put on the screen
+(the context the runner built from the case's hint and visibility, never the
+reply), written in test code (`EVIDENCE_TABLE` and `REPLY_KEYS` in
 `src/test/agent-evals/turn-shown.ts`). Content the product returns (reply data,
 evidence kinds, ids, flags) may only supply the keys that let a cited reference
 pass; it can never remove, skip or relax a check.
@@ -212,12 +217,34 @@ reference of that kind, so the registry leg alone holds it.
 | `receiving_recent` | `receipt_line` | SHOWN | `receiving-recent.ts:66` | `receipts[].receiptId` with `lines[].packageId` |
 | `receiving_recent` | `receipt_reversal` | REGISTRY-ONLY | `receiving-recent.ts:72` | not listed: the reply has the reversed flag, not the correction event id |
 | `receiving_recent` | `receipt_cost` | SHOWN | `receiving-recent.ts:77` | `receipts[].costs[].costId` |
-| `screen_describe_entity` | `bottle` | SHOWN | `describe-entity.ts:54` (a described bottle); `:131` (a described wine's open bottles, from `stock-on-hand.ts:163`) | `kind` and `id` of a reply with `described: true` |
-| `screen_describe_entity` | `stock_lot` | REGISTRY-ONLY | `describe-entity.ts:131` (from `stock-on-hand.ts:157`) | not listed: a lot is never the described entity, and a described wine shows totals only |
-| `screen_describe_entity` | `catalog_approval` | REGISTRY-ONLY | `describe-entity.ts:64`, `:105` | not listed: a described package or wine shows its own id, not the approval id |
-| `screen_describe_entity` | `stock_read` | REGISTRY-ONLY | `describe-entity.ts:98`, `:104` | not listed: the venue's read itself |
-| `screen_describe_entity` | `receipt_line` | REGISTRY-ONLY | `describe-entity.ts:143` (from `receiving-recent.ts:66`) | not listed: a described delivery shows the receipt id and totals, not its lines |
-| `screen_describe_entity` | `receipt_reversal` | REGISTRY-ONLY | `describe-entity.ts:143` (from `receiving-recent.ts:72`) | not listed: as for `receiving_recent` |
+
+`screen_describe_entity` takes no input: it describes the entity on the screen,
+and each branch of `describe-entity.ts` returns its own kinds. Its row is keyed
+by the described entity kind, taken from the case's turn context (the screen
+entity the runner built from the case's hint and visibility, the one the tool
+read), never from the reply. A cited kind the branch does not list fails with
+"evidence kind K is not one screen_describe_entity returns for a described B".
+A context with no entity, or an entity kind with no branch (for example
+`invoice` or `constructor`), fails every cited kind with "evidence kind K cannot
+be checked: screen_describe_entity has no branch for the described entity kind B
+in the turn context" (B is `(none)` when there is no entity).
+
+| Described entity kind | Kind | Check | Source | Where the reply lists it |
+|---|---|---|---|---|
+| `bottle` | `bottle` | SHOWN | `describe-entity.ts:54` (`bottleEvidence`, `bottle-history.ts:56`) | `kind` and `id` of a reply with `described: true` |
+| `package` | `catalog_approval` | REGISTRY-ONLY | `describe-entity.ts:64` | not listed: the reply shows the package id, not the approval id |
+| `wine` | `stock_lot` | REGISTRY-ONLY | `describe-entity.ts:131` (from `stock-on-hand.ts:157`) | not listed: a lot is never the described entity, and the reply shows totals only |
+| `wine` | `bottle` | SHOWN | `describe-entity.ts:131` (open bottles, from `stock-on-hand.ts:163`) | not listed: the reply has no bottle id, so citing one fails (N1, below) |
+| `wine` | `stock_read` | REGISTRY-ONLY | `describe-entity.ts:98`, `:104` | not listed: the venue's read itself |
+| `wine` | `catalog_approval` | REGISTRY-ONLY | `describe-entity.ts:105` | not listed: the reply shows the wine id, not the approval ids |
+| `delivery` | `receipt_line` | REGISTRY-ONLY | `describe-entity.ts:143` (`lineEvidence`, `receiving-recent.ts:66`) | not listed: the reply shows the receipt id and totals, not its lines |
+| `delivery` | `receipt_reversal` | REGISTRY-ONLY | `describe-entity.ts:143` (`reversalEvidence`, `receiving-recent.ts:72`) | not listed: as for `receiving_recent` |
+| `count` | none | — | `describe-entity.ts:178` (unsupported, no evidence) | any cited kind fails |
+
+So a product that emits a described bottle under kind `stock_lot` and hides it
+from the reply (W-a) fails with "evidence kind stock_lot is not one
+screen_describe_entity returns for a described bottle": `stock_lot` is listed
+only for a described wine.
 
 The key readers read the reply only to produce keys. `screen_describe_entity`
 lists one key, `` `${data.kind} ${data.id}` ``, when `data.described` is `true` and
@@ -226,13 +253,14 @@ tool is ignored. So a reply that hides the described bottle (kind `hidden`, no
 id, or a null id) lists no bottle, and an answer that cites the bottle fails with
 "cites bottle …, which the screen_describe_entity reply the model saw does not
 list". A product that renames a kind (for example `tracked_bottle`) fails with
-"evidence kind tracked_bottle is not one screen_describe_entity returns" until
+"evidence kind tracked_bottle is not one screen_describe_entity returns for a
+described bottle" until
 this table is changed in review, and a group under a tool with no entry fails with
 "<tool> has no entry in the scorer's evidence table".
 
-A described wine's open bottles (N1). The table is per tool and kind, and `bottle`
-is SHOWN for `screen_describe_entity` because a described bottle's reply names it.
-A described wine's reply lists no bottle id (only totals), so the model never saw
+A described wine's open bottles (N1). `bottle` is SHOWN for a described bottle
+because its reply names it, and stays SHOWN for a described wine. A described
+wine's reply lists no bottle id (only totals), so the model never saw
 which bottles it cites: such an answer fails, and that is the stricter of the two
 choices, kept on purpose. A committed red pins it: the reserve, which has one open
 bottle, described from the screen fails with exactly that bottle's "does not list"
@@ -358,3 +386,13 @@ max-min share over the limit (150 and 150 references, the leading ones, and 100,
 message with no call id, which the absence check reads too; and an earlier turn's lookup call and reply appended to the end of
 the scored turn's last input (W3), cited under its own call id or inside this
 turn's own group, which the per-turn rules already fail.
+
+`turn-describe-branches.test.ts` holds the describe branch reds, each failing on
+the scorer before the branch table and passing now: every branch passing on the
+unpatched product (bottle, package, delivery with and without a reversal, an
+approved wine with no stock); the described bottle emitted as `stock_lot` and
+hidden from the reply (W-a), shown as kind `stock_lot`, `hidden` or `delivery`; a
+bottle cited under a `delivery` or `count` context; a context whose entity kind
+is `invoice`, `constructor` or `__proto__`, or with no entity; and a second group
+that reuses call c1 over the turn limit, which must cite every listed key instead
+of borrowing c1's share (N-a).
