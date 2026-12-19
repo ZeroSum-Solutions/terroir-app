@@ -247,7 +247,7 @@ select is(pg_temp.confirm(5)->>'status','stale','stale: a changed bottle makes t
 select is(pg_temp.ops(pg_temp.key(5)),0::bigint,'stale: no count operation');
 select is(pg_temp.sessions(),(pg_temp.got('sessions-before-5')->>'n')::bigint,'stale: the begin is rolled back');
 select is(pg_temp.confirm(5)->>'status','stale','stale: a repeated confirm returns the stale outcome');
-select throws_ok($$select pg_temp.undo(5,16)$$,'23505','AGENT_PROPOSAL_NOT_EXECUTED','stale: a stale proposal cannot be undone');
+select throws_ok($$select pg_temp.undo(5,16)$$,'23505','AGENT_COUNT_NOT_EXECUTED','stale: a stale count cannot be undone, with the count refusal');
 
 -- Failed: the commit key was used directly with other details; the writer's refusal is stored.
 insert into count_results values('p6',pg_temp.propose(6,6,jsonb_build_array(pg_temp.bottle(pg_temp.bottle1(),200))));
@@ -267,7 +267,7 @@ select throws_ok($$select pg_temp.reject(7,' padded ')$$,'22023','STOCK_COMMAND_
 select is(pg_temp.reject(7,'Wrong shelf')->>'status','rejected','reject: the proposal is rejected');
 select is(pg_temp.reject(7,'Wrong shelf')->>'status','rejected','reject: a repeat returns the same outcome');
 select throws_ok($$select pg_temp.confirm(7)$$,'23505','AGENT_PROPOSAL_CLOSED','reject: a rejected proposal cannot be confirmed');
-select throws_ok($$select pg_temp.undo(7,17)$$,'23505','AGENT_PROPOSAL_NOT_EXECUTED','reject: a rejected proposal cannot be undone');
+select throws_ok($$select pg_temp.undo(7,17)$$,'23505','AGENT_COUNT_NOT_EXECUTED','reject: a rejected count cannot be undone, with the count refusal');
 
 -- Receiving undo after an agent count-up on the same lot is refused until the count is undone.
 reset role;
@@ -276,6 +276,7 @@ set local role authenticated;
 insert into count_results values('r1',public.pilot_agent_propose('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.pid(20),'receive.commit',
  jsonb_build_object('approvalId','f1537400-0000-4000-8000-000000000002','packageId','f1537300-0000-4000-8000-000000000002','packageCount','2','sourceRef','Synthetic count delivery','operationKey',pg_temp.key(20)),
  'agent','receiving_agent'));
+select throws_ok($$select pg_temp.undo(20,24)$$,'23505','AGENT_PROPOSAL_NOT_EXECUTED','receiving: a pending receiving undo keeps the 0170 refusal code');
 insert into count_results values('rc1',pg_temp.confirm(20));
 update count_results set value=value||jsonb_build_object('lot',pg_temp.lot_of((value->'result'->>'receipt_id')::uuid)) where key='rc1';
 select public.pilot_materialize_bottles('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.skey(40),
@@ -302,4 +303,30 @@ reset role;
 select is((select array_agg(event_kind order by occurred_at,id) from public.agent_proposal_events where proposal_id=pg_temp.pid(1)),array['proposed','executed','undone'],'history: propose, execute and undo are recorded');
 select is((select detail->>'reason' from public.agent_proposal_events where proposal_id=pg_temp.pid(1) and event_kind='undone'),'Synthetic count undo','history: the undo reason is kept');
 select is((select count(*)::integer from public.agent_proposal_events where proposal_id=pg_temp.pid(5) and event_kind='stale'),1,'history: one stale event');
+-- Count undo refusals from the 0168 writers: a permission refusal stays a permission refusal; only a stale or
+-- binding refusal means the counted items changed. The writer's command builder is stubbed; the suite rolls back.
+set local role authenticated;
+select pg_temp.as_actor(1);
+insert into count_results values('p9',pg_temp.propose(9,9,jsonb_build_array(pg_temp.sealed(pg_temp.lot1(),(pg_temp.balance(pg_temp.lot1())+1)::integer))));
+insert into count_results values('c9',pg_temp.confirm(9));
+set constraints all immediate;
+set constraints all deferred;
+select is(pg_temp.status(9),'executed/not_undone','writer refusals: the count ran');
+reset role;
+create or replace function agent_internal.count_command(t uuid,v uuid,a uuid,k uuid,b jsonb,bt jsonb,st jsonb,note text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$begin raise exception using errcode='42501',message='PHYSICAL_PERMISSION_DENIED';end $$;
+set local role authenticated;
+select throws_ok($$select pg_temp.undo(9,25)$$,'42501','STOCK_PERMISSION_DENIED','writer refusals: a writer permission refusal is the permission refusal');
+reset role;
+create or replace function agent_internal.count_command(t uuid,v uuid,a uuid,k uuid,b jsonb,bt jsonb,st jsonb,note text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$begin raise exception using errcode='23514',message='PHYSICAL_EXACT_COUNT_BINDING';end $$;
+set local role authenticated;
+select throws_ok($$select pg_temp.undo(9,26)$$,'22023','AGENT_COUNT_UNDO_UNAVAILABLE','writer refusals: a binding refusal means the items changed');
+reset role;
+create or replace function agent_internal.count_command(t uuid,v uuid,a uuid,k uuid,b jsonb,bt jsonb,st jsonb,note text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$begin raise exception using errcode='22023',message='PHYSICAL_COMMAND_INVALID';end $$;
+set local role authenticated;
+select throws_ok($$select pg_temp.undo(9,27)$$,'22023','PHYSICAL_COMMAND_INVALID','writer refusals: any other writer refusal is not reported as a changed item');
+reset role;
+select is(pg_temp.status(9),'executed/not_undone','writer refusals: a refused undo leaves the count in place');
 select * from finish();

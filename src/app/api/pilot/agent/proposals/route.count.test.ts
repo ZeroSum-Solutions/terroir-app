@@ -81,4 +81,25 @@ describe("count proposals over HTTP", () => {
     expect(response.status).toBe(409);
     expect((await response.json()).message).toMatch(/counted or moved/);
   });
+
+  it("answers an undo of a count that never ran with the count's own refusal", async () => {
+    answer(null, { code: "23505", message: "AGENT_COUNT_NOT_EXECUTED" });
+    const response = await UNDO(post("/undo", { proposalId: PROPOSAL, digest: DIGEST, undoKey: OPERATION, reason: "Miscount" }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ code: "AGENT_COUNT_NOT_EXECUTED", message: "Only a confirmed count can be undone." });
+  });
+
+  it("answers a writer's permission refusal during a count undo as the permission refusal", async () => {
+    answer(null, { code: "42501", message: "STOCK_PERMISSION_DENIED" });
+    const response = await UNDO(post("/undo", { proposalId: PROPOSAL, digest: DIGEST, undoKey: OPERATION, reason: "Miscount" }));
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("STOCK_PERMISSION_DENIED");
+  });
+
+  it("returns how many rows of another kind the count list skipped", async () => {
+    answer([scoped(countProposalSummary()), { kind: "stock.future" }]);
+    const body = await (await GET(new Request(`${BASE}?kind=count.commit`))).json();
+    expect(body.proposals).toHaveLength(1);
+    expect(body.skipped).toBe(1);
+  });
 });

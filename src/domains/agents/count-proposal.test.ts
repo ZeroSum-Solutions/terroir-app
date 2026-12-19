@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,6 +9,7 @@ import {
   countProposalSummarySchema,
   countProposalViewSchema,
   parseProposalList,
+  parseReceivingList,
   proposalFailureMessage,
   proposalListSchema,
 } from "./proposal";
@@ -26,6 +29,13 @@ describe("proposal list", () => {
     const counts = parseProposalList([proposalView(), countProposalSummary(), { kind: "stock.future" }], [COUNT_PROPOSAL_KIND]);
     expect(counts.proposals).toEqual([countProposalSummary()]);
     expect(counts.skipped).toBe(2);
+  });
+
+  it("counts the rows the receiving list skips", () => {
+    const parsed = parseReceivingList([proposalView(), countProposalSummary(), { kind: "stock.future", id: PROPOSAL }, null]);
+    expect(parsed.proposals).toEqual([proposalView()]);
+    expect(parsed.skipped).toBe(3);
+    expect(() => parseReceivingList([{ ...proposalView(), cost: "1" }])).toThrow();
   });
 });
 
@@ -77,5 +87,28 @@ describe("count intent", () => {
   it("names the count refusals in plain words", () => {
     expect(proposalFailureMessage("AGENT_COUNT_UNDO_UNAVAILABLE")).toMatch(/counted or moved/);
     expect(proposalFailureMessage("AGENT_COUNT_ITEM_UNAVAILABLE")).toMatch(/cannot be counted/);
+    expect(proposalFailureMessage("AGENT_COUNT_NOT_EXECUTED")).toBe("Only a confirmed count can be undone.");
+    expect(proposalFailureMessage("AGENT_PROPOSAL_NOT_EXECUTED")).toBe("Only a received proposal can be undone.");
+  });
+});
+
+describe("migration 0172 on a used stack", () => {
+  const up = readFileSync("supabase/migrations/0172_agent_count_proposals.sql", "utf8");
+  const down = readFileSync("supabase/migrations/down/0172_agent_count_proposals.down.sql", "utf8");
+
+  it("drops each table constraint it adds first, so it applies again after a down that kept them", () => {
+    const added = [...up.matchAll(/add constraint (\w+)/g)].map((m) => ({ name: m[1], at: m.index }));
+    expect(added.map((a) => a.name)).toEqual(["agent_proposals_kind_check", "agent_proposals_count_shape_check"]);
+    for (const { name, at } of added) {
+      const dropped = up.indexOf(`drop constraint if exists ${name};`);
+      expect(dropped, name).toBeGreaterThanOrEqual(0);
+      expect(dropped, name).toBeLessThan(at);
+    }
+  });
+
+  it("keeps the count constraints when count rows exist, and says so in a notice", () => {
+    const guard = down.slice(down.indexOf("if not exists(select 1 from public.agent_proposals where kind='count.commit')"));
+    expect(guard.length).toBeLessThan(down.length);
+    expect(guard).toMatch(/^if not exists[\s\S]*?drop constraint agent_proposals_count_shape_check;[\s\S]*?\n else\n  raise notice '[^']*count[^']*';\n end if;/);
   });
 });

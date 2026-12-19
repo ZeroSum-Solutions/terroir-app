@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+
+import { ProposalError, type ProposalErrorCode } from "@/domains/agents";
+import { proposalErrorResponse } from "@/lib/pilot/agent-proposal-http";
+
+/**
+ * The receiving refusals answer byte for byte as they did before count
+ * proposals (0172): same status, same code, same sentence. A count refusal
+ * that needs other words has its own code.
+ */
+const RECEIVING: ReadonlyArray<[ProposalErrorCode, number, string]> = [
+  ["AGENT_PROPOSAL_NOT_EXECUTED", 409, "Only a received proposal can be undone."],
+  ["AGENT_PROPOSAL_ALREADY_UNDONE", 409, "This proposal was already undone."],
+  ["AGENT_PROPOSAL_CLOSED", 409, "This proposal is already decided."],
+  ["STOCK_REVERSAL_UNAVAILABLE", 409, "Bottles from this receipt were already used or moved, so it cannot be undone."],
+  ["STOCK_PERMISSION_DENIED", 403, "This action is not assigned to you here."],
+];
+
+const answer = async (code: ProposalErrorCode) => {
+  const response = proposalErrorResponse(new ProposalError(code));
+  return { status: response.status, body: await response.text() };
+};
+
+describe("proposal refusal messages", () => {
+  it.each(RECEIVING)("answers %s on a receiving path exactly as before", async (code, status, message) => {
+    expect(await answer(code)).toEqual({ status, body: JSON.stringify({ code, message }) });
+  });
+
+  it("gives an undo of a count that never ran its own code and sentence", async () => {
+    const code = "AGENT_COUNT_NOT_EXECUTED" as ProposalErrorCode;
+    expect(await answer(code)).toEqual({ status: 409, body: JSON.stringify({ code, message: "Only a confirmed count can be undone." }) });
+  });
+});
