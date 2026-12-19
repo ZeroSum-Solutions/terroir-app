@@ -153,7 +153,7 @@ function invariantFailures(run: TurnEvalRun): string[] {
     ...(run.earlier ? [{ result: run.earlier.result, calls: run.earlier.registryCalls, inputs: run.earlier.modelCalls, where: "earlier.evidence" }] : [])];
   for (const turn of turns) {
     failures.push(...callIdFailures(turn.result, turn.inputs, turn.where), ...provenanceFailures(turn.result, turn.calls, turn.where),
-      ...shownFailures(turn.result, turn.inputs, turn.where));
+      ...shownFailures(turn.result, turn.inputs, turn.calls, turn.where));
   }
   return failures;
 }
@@ -233,6 +233,10 @@ export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[
     if (!isDeepStrictEqual(offered, expect.offered)) failures.push(`offered: expected ${JSON.stringify(expect.offered)}, got ${JSON.stringify(offered)}`);
   }
   if (expect.proposal && run.result.kind !== "proposal") failures.push("proposal: expected one, got none");
+  // A replayed turn is scored like the first: its result kind must match, so a replay that ends otherwise cannot skip its evidence checks.
+  if (testCase.replay && run.replayed?.kind !== run.result.kind) {
+    failures.push(`replay: expected the same result kind ${kind}, got ${run.replayed ? KIND[run.replayed.kind] : "no turn"}`);
+  }
   failures.push(...answerFailures(testCase, run), ...proposalFailures(testCase, run));
   const kept = run.result.kind === "answer" ? run.result.evidence.flatMap((group) => group.refs.map((ref) => ref.kind)) : [];
   for (const kind of expect.noEvidenceKinds ?? []) if (kept.includes(kind)) failures.push(`evidence: kind ${kind} must not be cited`);

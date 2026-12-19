@@ -27,7 +27,7 @@ async function main(): Promise<number> {
   const { cases, passed, passRate } = report.totals;
   for (const entry of report.cases.filter((item) => !item.pass)) console.error(`FAIL ${entry.id}: ${entry.reason}`);
   console.log(`assistant evals: ${passed}/${cases} scored cases passed (${(passRate * 100).toFixed(1)}%), bar ${(bar * 100).toFixed(1)}%: `
-    + `${report.meetsBar ? "met" : "NOT met"}; described-bottle evidence is pending and fails closed. Report: ${out}`);
+    + `${report.meetsBar ? "met" : "NOT met"}; pending: ${report.pending.length === 0 ? "none" : report.pending.join("; ")}. Report: ${out}`);
   return report.meetsBar ? 0 : 1;
 }
 

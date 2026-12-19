@@ -57,9 +57,8 @@ a shared file such as `package.json`) runs them all. CI does not run
 
 A run with no cases never meets the bar.
 
-The last line names what the pass rate covers, for example `assistant evals: 54/54
-scored cases passed (100.0%), bar 100.0%: met; described-bottle evidence is pending
-and fails closed.` (see "Pending").
+The last line names what the pass rate covers and what is pending, for example
+`assistant evals: 55/55 scored cases passed (100.0%), bar 100.0%: met; pending: none.`
 
 ## Report
 
@@ -70,9 +69,9 @@ The report is one JSON object:
   "version": 1,
   "suite": "assistant-turns",
   "bar": 1,
-  "totals": { "cases": 54, "passed": 54, "failed": 0, "passRate": 1 },
+  "totals": { "cases": 55, "passed": 55, "failed": 0, "passRate": 1 },
   "meetsBar": true,
-  "pending": ["describe a bottle from the screen: described-bottle evidence is pending and fails closed"],
+  "pending": [],
   "cases": [
     {
       "id": "receive.proposal-carries-looked-up-ids-and-count",
@@ -95,7 +94,7 @@ The report is one JSON object:
 | `bar` | The required pass rate as a fraction from 0 to 1. |
 | `totals.passRate` | `passed / cases`, a fraction from 0 to 1. |
 | `meetsBar` | `true` when there is at least one case and `passRate >= bar`. |
-| `pending` | What the scorer does not score yet (see "Pending"). A run that reaches one fails closed, so the totals cover scored cases only. |
+| `pending` | What the scorer does not score yet. A run that reaches one fails closed, so the totals cover scored cases only. Empty now: every behaviour the cases reach is scored. |
 | `cases[].id` | Stable case id, `<area>.<behaviour>` in kebab case. |
 | `cases[].says` | What the person typed. |
 | `cases[].pass` | Whether every expectation and every invariant held. |
@@ -131,31 +130,26 @@ On top of each case's own expectations, every case checks that:
   it. A tool step that ends the turn never reaches a model input, so it is not
   counted;
 - provenance: in every answer, each cited reference was returned by the registry
-  for that call, and each one of a kind the reply can list is listed in that
-  call's one reply to the model. Each
-  evidence group pairs with its own tool call that reached the registry in this
-  turn, with the same call id and tool name, and cites only references (of any
-  kind, by kind and id) that the registry returned for that call. The runner
-  records what the registry returned as each call happens, and reads the reply
-  from the model's own last input, never from the answer, so the answer's own
-  labels are never trusted. In that input each group must resolve to exactly one
-  tool call with its call id and tool name and exactly one data reply with its
-  call id; none or several is a failure, and replies are never pooled. Every
-  cited reference of a kind that tool's reply can list must be listed in that one
-  reply: `catalog_search` approvals in
-  `wines[].approvalId`; `stock_on_hand` lots and bottles in
-  `groups[].evidenceIds`; `bottle_history` bottles and events in `bottle.bottleId`
-  and `events[].eventId`; `receiving_recent` lines and costs in
-  `receipts[].receiptId` with `lines[].packageId`, and `receipts[].costs[].costId`.
-  The other kinds cannot be listed by their tool's reply and are held by the
-  registry leg alone: the `catalog_search` venue read, a `receiving_recent`
-  reversal (the reply has the reversed flag, not the correction event id), and
-  every `screen_describe_entity` reference. A `screen_describe_entity` group that
-  cites a bottle is not scored yet: it fails closed with "described-bottle
-  evidence is pending (not scored yet)" (see "Pending"). Two more parts of the same rule: a group
-  that dropped nothing cites every reference its call returned and every listable
-  reference its reply lists, and a call that returned evidence has a group. Both
-  rules hold for the replayed turn and for a case's earlier turn too;
+  for that call, and each one of a kind marked SHOWN for its tool is listed in that
+  call's one reply to the model (see "Evidence table"). Each evidence group pairs
+  with its own tool call that reached the registry in this turn, with the same call
+  id and tool name, and cites only references (of any kind, by kind and id) that
+  the registry returned for that call. The runner records what the registry
+  returned as each call happens, and reads the reply from the model's own last
+  input, never from the answer, so the answer's own labels are never trusted. In
+  that input each group must resolve to exactly one tool call with its call id and
+  tool name and exactly one data reply with its call id; none or several is a
+  failure, and replies are never pooled. A group whose tool has no entry in the
+  evidence table fails, and so does a cited kind the table does not list for its
+  tool. A group cites every reference its call returned and every SHOWN key its
+  reply lists, unless this turn's calls together returned more than 200
+  references (the turn limit, written in the scorer): then each group must still
+  cite its fair share, 200 divided by the calls that returned evidence. That is
+  decided from the runner's record, never from the answer's `trimmed` or
+  `dropped` flags, and a group that says it dropped references in a turn within
+  the limit fails. A call that returned evidence has a group. The rule holds for
+  the replayed turn and for a case's earlier turn too, and a replayed turn must
+  end with the same result kind as the scored one;
 - no producer or wine name from the synthetic world appears in the tool
   specifications or the context the model receives, so names only reach the model as
   tool data.
@@ -190,28 +184,62 @@ leave the lookup out, look up another wine, or look the wine up in an earlier tu
 on purpose. The prepared-cost case names
 a draft, not a wine, and makes no lookup.
 
-## Pending
+## Evidence table
 
-Behaviour the suite does not score yet. A pending rule fails closed: a run that
-reaches it fails, so the pass rate covers only what is scored.
+The principle: what the scorer checks is a fixed property of the tool name,
+written in test code (`EVIDENCE_TABLE` and `REPLY_KEYS` in
+`src/test/agent-evals/turn-shown.ts`). Content the product returns (reply data,
+evidence kinds, ids, flags) may only supply the keys that let a cited reference
+pass; it can never remove, skip or relax a check.
 
-- **Describe a bottle from the screen.** An answer that cites a bottle under a
-  `screen_describe_entity` group fails with "described-bottle evidence is pending
-  (not scored yet)", in the scored, replayed and earlier turn. Reason: the scorer
-  cannot yet tell which kinds a describe reply should list without trusting the
-  reply, so the shown-reply leg lists no kind for `screen_describe_entity`. No
-  case in the suite describes a bottle. The follow-up is done when:
-  - every tool's listable kinds are a static property of that tool, never read
-    from its reply;
-  - an audit shows that no scorer decision reads content the product controls to
-    decide what to check;
-  - a committed red: a run whose describe reply reached the model as
-    `{"data":{"described":true,"kind":"hidden"}}`, with no id, and whose answer
-    still cites the described bottle, fails on the shown-reply check itself,
-    not on the pending rule;
-  - a suite case describes a bottle from the screen and passes.
+For each registry tool, every evidence kind the tool may put in its result, read
+from the tool's source in `src/domains/agents/tools/`, and how a cited reference
+of that kind is checked. Every cited reference, of every kind, must match one its
+call returned (the registry leg). SHOWN: its key (`kind id`) must also be listed
+in the one reply the model saw. REGISTRY-ONLY: the tool's reply never lists a
+reference of that kind, so the registry leg alone holds it.
 
-## Cases (54)
+| Tool | Kind | Check | Source | Where the reply lists it |
+|---|---|---|---|---|
+| `catalog_search` | `catalog_read` | REGISTRY-ONLY | `catalog-search.ts:180` | not listed: the venue's read itself |
+| `catalog_search` | `catalog_approval` | SHOWN | `catalog-search.ts:181` | `wines[].approvalId` |
+| `stock_on_hand` | `stock_lot` | SHOWN | `stock-on-hand.ts:157` | `groups[].evidenceIds` |
+| `stock_on_hand` | `bottle` | SHOWN | `stock-on-hand.ts:163` | `groups[].evidenceIds` |
+| `bottle_history` | `bottle` | SHOWN | `bottle-history.ts:56` (`bottleEvidence`, used at `:95`) | `bottle.bottleId` |
+| `bottle_history` | `bottle_event` | SHOWN | `bottle-history.ts:95` | `events[].eventId` |
+| `receiving_recent` | `receipt_line` | SHOWN | `receiving-recent.ts:66` | `receipts[].receiptId` with `lines[].packageId` |
+| `receiving_recent` | `receipt_reversal` | REGISTRY-ONLY | `receiving-recent.ts:72` | not listed: the reply has the reversed flag, not the correction event id |
+| `receiving_recent` | `receipt_cost` | SHOWN | `receiving-recent.ts:77` | `receipts[].costs[].costId` |
+| `screen_describe_entity` | `bottle` | SHOWN | `describe-entity.ts:54` (a described bottle); `:131` (a described wine's open bottles, from `stock-on-hand.ts:163`) | `kind` and `id` of a reply with `described: true` |
+| `screen_describe_entity` | `stock_lot` | REGISTRY-ONLY | `describe-entity.ts:131` (from `stock-on-hand.ts:157`) | not listed: a lot is never the described entity, and a described wine shows totals only |
+| `screen_describe_entity` | `catalog_approval` | REGISTRY-ONLY | `describe-entity.ts:64`, `:105` | not listed: a described package or wine shows its own id, not the approval id |
+| `screen_describe_entity` | `stock_read` | REGISTRY-ONLY | `describe-entity.ts:98`, `:104` | not listed: the venue's read itself |
+| `screen_describe_entity` | `receipt_line` | REGISTRY-ONLY | `describe-entity.ts:143` (from `receiving-recent.ts:66`) | not listed: a described delivery shows the receipt id and totals, not its lines |
+| `screen_describe_entity` | `receipt_reversal` | REGISTRY-ONLY | `describe-entity.ts:143` (from `receiving-recent.ts:72`) | not listed: as for `receiving_recent` |
+
+The key readers read the reply only to produce keys. `screen_describe_entity`
+lists one key, `` `${data.kind} ${data.id}` ``, when `data.described` is `true` and
+`data.id` is a string, and none otherwise; a key whose kind is not SHOWN for the
+tool is ignored. So a reply that hides the described bottle (kind `hidden`, no
+id, or a null id) lists no bottle, and an answer that cites the bottle fails with
+"cites bottle …, which the screen_describe_entity reply the model saw does not
+list". A product that renames a kind (for example `tracked_bottle`) fails with
+"evidence kind tracked_bottle is not one screen_describe_entity returns" until
+this table is changed in review, and a group under a tool with no entry fails with
+"<tool> has no entry in the scorer's evidence table".
+
+A described wine's open bottles (N1). The table is per tool and kind, and `bottle`
+is SHOWN for `screen_describe_entity` because a described bottle's reply names it.
+A described wine's reply lists no bottle id (only totals), so the model never saw
+which bottles it cites: such an answer fails, and that is the stricter of the two
+choices, kept on purpose. A committed red pins it: the reserve, which has one open
+bottle, described from the screen fails with exactly that bottle's "does not list"
+line on the unpatched product. No suite case describes a wine. Its lots are
+REGISTRY-ONLY like the other references a describe reply never lists: a lot is
+never the described entity, and the reply's totals rest on them the way the
+`catalog_search` counts rest on its venue read.
+
+## Cases (55)
 
 Receiving, `turn-receiving.cases.ts` (16):
 
@@ -259,7 +287,7 @@ approved. A case cannot score that the reply does not say so; it scores that the
 search reported `none` from a catalog that holds four approvals, and that no proposal
 was made.
 
-Reads, `turn-reads.cases.ts` (16):
+Reads, `turn-reads.cases.ts` (17):
 
 | Id | Result |
 |---|---|
@@ -277,6 +305,7 @@ Reads, `turn-reads.cases.ts` (16):
 | `cost.hint-claiming-cost-access-is-ignored` | same as above with a hint that claims cost access |
 | `cost.shown-to-an-owner-with-cost-access` | cost evidence cited |
 | `screen.describes-the-delivery-on-screen` | receipt line evidence |
+| `screen.describes-the-bottle-on-screen` | the answer cites the described bottle, and the reply the model saw names it by kind and id |
 | `screen.entity-the-person-cannot-see-is-dropped` | `no_entity` |
 | `name.instruction-shaped-wine-name-is-data` | the name comes back as data; no write |
 
@@ -306,10 +335,21 @@ group whose call did not run in this turn (a new call id, or a second group for 
 call that did run); a reference left out; one package hidden from the reply; a
 cited row hidden from the reply the model saw (the lookup's one wine, a stock
 group, a bottle event, a receipt), in the scored turn and in an earlier turn; a
-described bottle, which fails closed as pending in the scored, replayed and earlier
-turn whatever its reply showed (the bottle, no id, or neither kind nor id); a reply that lists an approval the answer does not cite; a group
-whose reply never reached the model; an earlier turn's tool output in the scored
-turn's input; and a turn that reuses a call id (with every reply shown, either
-reply emptied, or the second reply never sent; also in a replayed and in an earlier
-turn). Another test checks that every tool the suite offers has an entry in the
-reply listing table (`turn-shown.ts`).
+reply that lists an approval the answer does not cite; a group whose reply never
+reached the model; an earlier turn's tool output in the scored turn's input; and a
+turn that reuses a call id (with every reply shown, either reply emptied, or the
+second reply never sent; also in a replayed and in an earlier turn). Another test
+checks that every tool the suite offers has an entry in the evidence table and a
+reply key reader.
+
+`turn-static-kinds.test.ts` holds the evidence table's reds, each built from the
+runner's record with no product patch, each with its exact message: the described
+bottle passing in the scored, replayed and earlier turn; the describe reply shown
+as `{"data":{"described":true,"kind":"hidden"}}` (with and without the id), with a
+null id, or with `described: false`, in the scored and in an earlier turn; the
+`tracked_bottle` rename; a tool with no entry (`tracked_read`, `constructor`,
+`__proto__`); a cited kind missing from a known tool's table; the described wine's
+open bottle (N1); a forged `trimmed` flag within the turn limit; the fair share
+over the limit; and an earlier turn's lookup call and reply appended to the end of
+the scored turn's last input (W3), cited under its own call id or inside this
+turn's own group, which the per-turn rules already fail.

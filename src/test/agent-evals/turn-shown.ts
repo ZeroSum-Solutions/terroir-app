@@ -1,9 +1,9 @@
 import type { ModelInput } from "@/domains/agents/model";
 import type { TurnResult } from "@/domains/agents/conversation";
 
+import { refBudget, type RegistryCall } from "./turn-provenance";
+
 type Row = Record<string, unknown>;
-/** What one shown reply lists: the ref kinds it can list, and the refs (`kind id`) it does list. */
-type Listing = { kinds: readonly string[]; keys: string[] };
 
 const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.map((item) => (item ?? {}) as Row) : []);
 const row = (value: unknown): Row => (value !== null && typeof value === "object" && !Array.isArray(value) ? value as Row : {});
@@ -14,38 +14,66 @@ export function listedPairs(reply: unknown): { approvalId: string; packageId: st
 }
 
 /**
- * Where each tool's reply lists the ids of the refs it returns as evidence.
- * A kind not named for a tool cannot be listed by that tool's reply:
- * `catalog_search` never lists its `catalog_read` (the venue's read itself),
- * `receiving_recent` never lists a `receipt_reversal` (the reply has the
- * reversed flag, not the correction event id). `screen_describe_entity` lists
- * no kind here: which kinds a describe reply lists depends on what it
- * describes, and reading that from the reply would let the reply decide what
- * is checked. A described bottle is not scored yet; it fails closed under
- * `DESCRIBED_BOTTLE_PENDING` in `shownFailures`.
+ * How a cited ref of one kind is checked. Every cited ref, of every kind, must
+ * match a ref its call returned (the registry leg, `provenanceFailures`).
+ * `shown`: its key (`kind id`) must also be listed in the one reply the model
+ * saw. `registry-only`: the tool's reply never lists a ref of that kind, so the
+ * registry leg alone holds it.
  */
-export const LISTINGS: Record<string, (data: Row) => Listing> = {
-  catalog_search: (data) => ({ kinds: ["catalog_approval"], keys: listedPairs({ data }).map((pair) => `catalog_approval ${pair.approvalId}`) }),
-  stock_on_hand: (data) => ({ kinds: ["stock_lot", "bottle"], keys: rows(data.groups).flatMap((group) =>
-    (Array.isArray(group.evidenceIds) ? group.evidenceIds : []).map((id) => String(id).replace(":", " "))) }),
-  bottle_history: (data) => ({ kinds: ["bottle", "bottle_event"],
-    keys: [...(data.bottle ? [`bottle ${String(row(data.bottle).bottleId)}`] : []), ...rows(data.events).map((event) => `bottle_event ${String(event.eventId)}`)] }),
-  receiving_recent: (data) => ({ kinds: ["receipt_line", "receipt_cost"], keys: rows(data.receipts).flatMap((receipt) => [
-    ...rows(receipt.lines).map((line) => `receipt_line ${String(receipt.receiptId)}:${String(line.packageId)}`),
-    ...rows(receipt.costs).map((cost) => `receipt_cost ${String(cost.costId)}`)]) }),
-  // Static: see DESCRIBED_BOTTLE_PENDING. Never read the reply to choose these kinds.
-  screen_describe_entity: () => ({ kinds: [], keys: [] }),
-};
+export type Check = "shown" | "registry-only";
+
+const table = (entries: Record<string, Record<string, Check>>): ReadonlyMap<string, ReadonlyMap<string, Check>> =>
+  new Map(Object.entries(entries).map(([tool, kinds]) => [tool, new Map(Object.entries(kinds))]));
 
 /**
- * Pending: a bottle cited under a `screen_describe_entity` group is not scored
- * yet, so it fails closed. The rule reads only the group's tool name and its
- * refs, never a reply.
+ * The principle: WHAT the scorer checks is a fixed property of the tool name,
+ * written here in test code. Content the product returns (reply data, evidence
+ * kinds, ids, flags) may only supply the keys that let a cited ref pass; it can
+ * never remove, skip or relax a check.
+ *
+ * Every evidence kind each registry tool may put in its result, read from the
+ * tool's source (docs/evals/assistant-evals.md, "Evidence table", gives the
+ * line for each entry), and how a cited ref of that kind is checked. A cited
+ * kind that is not listed for its tool fails, and so does a group whose tool
+ * has no entry: a product that renames a kind fails until this table is
+ * changed in review. Lookups go through a `Map`, so a tool named like an
+ * object property (`constructor`) has no entry either.
  */
-export const DESCRIBED_BOTTLE_PENDING = "described-bottle evidence is pending (not scored yet)";
+export const EVIDENCE_TABLE = table({
+  catalog_search: { catalog_read: "registry-only", catalog_approval: "shown" },
+  stock_on_hand: { stock_lot: "shown", bottle: "shown" },
+  bottle_history: { bottle: "shown", bottle_event: "shown" },
+  receiving_recent: { receipt_line: "shown", receipt_cost: "shown", receipt_reversal: "registry-only" },
+  // A described bottle is shown (`kind` and `id` of the reply). A described wine's
+  // bottles are the same kind and are held to the same rule: its reply lists no
+  // bottle id, so a described wine with an open bottle fails (see the doc, N1).
+  screen_describe_entity: {
+    bottle: "shown", stock_lot: "registry-only", catalog_approval: "registry-only", stock_read: "registry-only",
+    receipt_line: "registry-only", receipt_reversal: "registry-only",
+  },
+});
 
-/** What the scorer does not score yet, named in every report; each one fails closed. */
-export const PENDING = ["describe a bottle from the screen: described-bottle evidence is pending and fails closed"] as const;
+/**
+ * Where each tool's reply lists the refs it shows, as `kind id` keys. A reader
+ * reads the reply only to produce keys; which kinds are checked comes from
+ * `EVIDENCE_TABLE` alone, and a key whose kind is not `shown` there is ignored.
+ * A reply that hides a row (no id, or another kind) just lists fewer keys, so a
+ * cited ref of a shown kind fails.
+ */
+export const REPLY_KEYS: ReadonlyMap<string, (data: Row) => string[]> = new Map<string, (data: Row) => string[]>([
+  ["catalog_search", (data) => listedPairs({ data }).map((pair) => `catalog_approval ${pair.approvalId}`)],
+  ["stock_on_hand", (data) => rows(data.groups).flatMap((group) =>
+    (Array.isArray(group.evidenceIds) ? group.evidenceIds : []).map((id) => String(id).replace(":", " ")))],
+  ["bottle_history", (data) => [...(data.bottle ? [`bottle ${String(row(data.bottle).bottleId)}`] : []),
+    ...rows(data.events).map((event) => `bottle_event ${String(event.eventId)}`)]],
+  ["receiving_recent", (data) => rows(data.receipts).flatMap((receipt) => [
+    ...rows(receipt.lines).map((line) => `receipt_line ${String(receipt.receiptId)}:${String(line.packageId)}`),
+    ...rows(receipt.costs).map((cost) => `receipt_cost ${String(cost.costId)}`)])],
+  ["screen_describe_entity", (data) => (data.described === true && typeof data.id === "string" ? [`${String(data.kind)} ${data.id}`] : [])],
+]);
+
+/** What the scorer does not score yet, named in every report; each one fails closed. Nothing is pending now. */
+export const PENDING: readonly string[] = [];
 
 function parsed(text: string): Row | null {
   try { return row(JSON.parse(text)); } catch { return null; }
@@ -91,37 +119,44 @@ function calledTool(text: string): string | null {
   return typeof name === "string" ? name : null;
 }
 
+const kindOf = (key: string) => key.split(" ", 1)[0];
+
 /**
  * The shown-reply leg of the provenance rule, read from the last model input
- * of the turn (the input the model answered from, never the answer): each
- * evidence group resolves to exactly one tool call with its call id and tool
- * name, and exactly one data reply with its call id; zero or several is a
- * failure, never a pick. Every cited ref of a kind that tool's reply can list
- * appears in that one reply, and a group that dropped nothing cites every ref
- * of those kinds the reply lists. Before any of that, a group of
- * `screen_describe_entity` that cites a bottle fails closed as pending.
+ * of the turn (the input the model answered from, never the answer). First,
+ * from the tool name alone: the group's tool has an entry in `EVIDENCE_TABLE`
+ * and every kind it cites is one that tool returns. Then each evidence group
+ * resolves to exactly one tool call with its call id and tool name, and exactly
+ * one data reply with its call id; zero or several is a failure, never a pick.
+ * Every cited ref of a `shown` kind appears in that one reply, and every key of
+ * a `shown` kind the reply lists is cited unless the turn's calls returned more
+ * refs than the turn limit (`refBudget`, from the registry record).
  */
-export function shownFailures(result: TurnResult | null | undefined, modelCalls: readonly ModelInput[], where = "evidence"): string[] {
+export function shownFailures(result: TurnResult | null | undefined, modelCalls: readonly ModelInput[], registryCalls: readonly RegistryCall[],
+  where = "evidence"): string[] {
   if (result?.kind !== "answer") return [];
   const { calls, replies } = lastExchange(modelCalls);
+  const listAll = refBudget(registryCalls).within;
   const failures: string[] = [];
   for (const group of result.evidence) {
     const at = `${where}.${group.callId}`;
-    if (group.tool === "screen_describe_entity" && group.refs.some((ref) => ref.kind === "bottle")) failures.push(`${at}: ${DESCRIBED_BOTTLE_PENDING}`);
+    const kinds = EVIDENCE_TABLE.get(group.tool);
+    if (!kinds) failures.push(`${at}: ${group.tool} has no entry in the scorer's evidence table`);
+    else for (const kind of new Set(group.refs.map((ref) => ref.kind))) if (!kinds.has(kind)) failures.push(`${at}: evidence kind ${kind} is not one ${group.tool} returns`);
     const own = calls.filter((message) => message.callId === group.callId && calledTool(message.text) === group.tool).length;
     const data = replies.filter((message) => message.callId === group.callId).map((message) => parsed(message.text))
       .filter((reply): reply is Row => reply !== null && "data" in reply);
     if (own !== 1) failures.push(`${at}: the model input has ${own} ${group.tool} calls with call id ${group.callId}, not exactly one`);
     if (data.length === 0) failures.push(`${at}: the model never saw a data reply from call ${group.callId}`);
     else if (data.length > 1) failures.push(`${at}: the model saw ${data.length} data replies from call ${group.callId}, not exactly one`);
-    if (own !== 1 || data.length !== 1) continue;
-    const listing = LISTINGS[group.tool]?.(row(data[0].data)) ?? { kinds: [], keys: [] };
-    const listed = new Set(listing.keys);
-    const cited = new Set(group.refs.filter((ref) => listing.kinds.includes(ref.kind)).map((ref) => `${ref.kind} ${ref.id}`));
+    const read = REPLY_KEYS.get(group.tool);
+    if (kinds && !read) failures.push(`${at}: ${group.tool} has no reply key reader in the scorer`);
+    if (!kinds || !read || own !== 1 || data.length !== 1) continue;
+    const shown = (kind: string) => kinds.get(kind) === "shown";
+    const listed = new Set(read(row(data[0].data)).filter((key) => shown(kindOf(key))));
+    const cited = new Set(group.refs.filter((ref) => shown(ref.kind)).map((ref) => `${ref.kind} ${ref.id}`));
     for (const key of cited) if (!listed.has(key)) failures.push(`${at}: cites ${key}, which the ${group.tool} reply the model saw does not list`);
-    if (!group.trimmed && group.dropped === 0) {
-      for (const key of listed) if (!cited.has(key)) failures.push(`${at}: does not cite ${key}, which the ${group.tool} reply the model saw lists`);
-    }
+    if (listAll) for (const key of listed) if (!cited.has(key)) failures.push(`${at}: does not cite ${key}, which the ${group.tool} reply the model saw lists`);
   }
   return failures;
 }
