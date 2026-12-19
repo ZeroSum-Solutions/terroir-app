@@ -23,8 +23,9 @@
  * Negative zero becomes 0, so the tool gets exactly what the transcript shows.
  *
  * Budgets, checked while the copy is built so the work itself stops early:
- * - `MAX_NODES` values and keys in all (a subtree shared many times counts
- *   every time it is reached, so a small shared graph cannot expand);
+ * - `MAX_NODES` values and keys in all, every inspected key counted, hidden
+ *   ones too (a subtree shared many times counts every time it is reached,
+ *   so a small shared graph cannot expand);
  * - `MAX_SIZE` UTF-16 code units of strings and keys in all (about the length
  *   of the JSON text; a UTF-8 encoding is at most three times this);
  * - `MAX_ARRAY_LENGTH` entries per array, read from `length` before any entry
@@ -74,10 +75,11 @@ function copyObject(value: object, walk: Walk, depth: number): Copy {
   const out: { [key: string]: JsonValue } = {};
   for (const key of keys) {
     if (typeof key !== "string" || key === "__proto__") return INVALID;
+    // Every inspected key is charged, hidden or not, so the budget bounds the work done and not only the data kept.
+    if (!spend(walk, 1, key.length)) return INVALID;
     const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
     if (!descriptor || !("value" in descriptor)) return INVALID;
     if (!descriptor.enumerable) continue;
-    if (!spend(walk, 1, key.length)) return INVALID;
     const child = copy(descriptor.value, walk, depth + 1);
     if (child === INVALID) return INVALID;
     out[key] = child;
