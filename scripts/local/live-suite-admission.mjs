@@ -2,9 +2,14 @@
 //
 // A live suite reaches the stack only through the shared fixture's verified
 // transport. Admission fails closed: the suite must import a guarded fixture
-// entry, and the suite and every local module it imports, followed transitively,
+// entry, and the suite and the local modules it imports through import and
+// re-export declarations, import() and import-equals, followed transitively,
 // must pass the scan in ./live-suite-scan.mjs (parsed, JavaScript escapes
-// decoded, packages and globals on allowlists). Local means a relative or `@/`
+// decoded, packages and globals on allowlists). Only those four forms are
+// followed. A JSX pragma comment (@jsx, @jsxFrag, @jsxImportSource,
+// @jsxRuntime) makes the JSX transform load a module no import names, so `@jsx`
+// in any case, anywhere in the text of a walked code file, exempt ones included, is
+// refused. Local means a relative or `@/`
 // specifier. It is resolved the way Vite could resolve it, and these cases,
 // where Vite could read it differently, are refused: a specifier with a query
 // or hash, one that leaves the repository, one that matches no file or more
@@ -65,6 +70,13 @@ export const FORBIDDEN_MARKERS = Object.freeze([
   ["XMLHttpRequest", /XMLHttpRequest/],
   ["WebSocket", /WebSocket/],
 ]);
+
+/**
+ * A JSX pragma. TypeScript reads `@jsx`, `@jsxFrag`, `@jsxImportSource` and `@jsxRuntime` in
+ * block comments with the name in any case; esbuild and Oxc read them in block and line comments,
+ * case-sensitively. This matches `@jsx` in any case anywhere in the raw text, which covers each.
+ */
+export const JSX_PRAGMA = /@jsx/i;
 
 const TYPE_ONLY_SUPABASE =
   /^[ \t]*(?:import|export)[ \t]+type[ \t]+(?:\{[^}]*\}|\*[ \t]+as[ \t]+\w+|\w+)[ \t]+from[ \t]+(["'])@supabase\/[\w./-]+\1[ \t]*;?[ \t]*$/gm;
@@ -132,6 +144,8 @@ export function admissionProblems(suite, { read, exists, linked = () => false })
       reasons.push(`${path} is not a module the scan can read`);
       continue;
     }
+    // A pragma loads a module that no import names, so the walk could not follow it: refused in every walked file.
+    if (JSX_PRAGMA.test(source)) reasons.push(`${path} uses a JSX pragma (@jsx), which loads a module the walk does not read`);
     const scanned = scanModule(path, source);
     if (!EXEMPT_MODULES.includes(path)) reasons.push(...rawMarkers(path, source), ...scanned.reasons.map((reason) => `${path} ${reason}`));
     for (const specifier of scanned.specifiers) {
@@ -152,9 +166,11 @@ export function admissionProblems(suite, { read, exists, linked = () => false })
 }
 
 /**
- * Refuse, before the lock, every live suite that could reach the stack other than
- * through the shared fixture's verified transport. `read`, `exists` and `linked`
- * take repository-relative paths.
+ * Refuse, before the lock, each live suite that admission refuses: one whose walk (the
+ * local modules reached through import and re-export declarations, import() and
+ * import-equals) fails the scans, or that carries a JSX pragma. This covers the forms the
+ * walk reads, not every way a suite could reach the stack (docs/runbooks/local-stack.md,
+ * "Limits of admission"). `read`, `exists` and `linked` take repository-relative paths.
  */
 export function assertGuardedLiveSuites(paths, read, exists, linked) {
   const repo = read ? { read, exists, linked } : diskRepository();

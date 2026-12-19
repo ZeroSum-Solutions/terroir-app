@@ -297,6 +297,29 @@ test("the repository's live suites: the shared-fixture ones run, the legacy ones
   }
 });
 
+/** The live suites admitted on main. */
+const ADMITTED_LIVE_SUITES = ["src/adapters/agents/context/agent-context-live.test.ts", "src/adapters/agents/context/agent-context-entities-live.test.ts",
+  "src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/pilot/agent/agent-viewer-live.test.ts",
+  "src/lib/pilot/scope-context-bounds-live.test.ts", "src/test/fixtures/pilot-fresh-live.test.ts", "src/test/fixtures/live-journal-live.test.ts"];
+
+/** Admission over in-memory probes read beside the real repository; returns the refusal message or "admitted". */
+function refusalOverDisk(probes) {
+  const disk = admission.diskRepository();
+  const repo = {
+    read: (path) => (path in probes ? probes[path] : disk.read(path)),
+    exists: (path) => path in probes || disk.exists(path),
+    linked: (path) => !(path in probes) && disk.linked(path),
+  };
+  return (suite) => {
+    try {
+      assertGuardedLiveSuites([suite], repo.read, repo.exists, repo.linked);
+    } catch (error) {
+      return error.message;
+    }
+    return "admitted";
+  };
+}
+
 test("a scanned module may not import the stack or lock helpers, which reach the stack outside the shared fixture", () => {
   // The PR #39 review's probes, read beside the real repository: the fixture, stack.mjs and lock.mjs are the files on disk.
   const probes = {
@@ -316,31 +339,39 @@ test("no fixture", () => { psql(["-c", "update public.restaurants set name = 're
     "src/test/fixtures/zz-probe-lock-live.test.ts": `import { createPilotFreshFixture } from "./pilot-fresh";\nimport { take } from "./zz-probe-lock";\n`,
     "src/test/fixtures/zz-probe-lock.ts": `import { acquireStackLock } from "../../../scripts/db/lock.mjs";\nexport const take = acquireStackLock;\n`,
   };
-  const disk = admission.diskRepository();
-  const repo = {
-    read: (path) => (path in probes ? probes[path] : disk.read(path)),
-    exists: (path) => path in probes || disk.exists(path),
-    linked: (path) => !(path in probes) && disk.linked(path),
-  };
-  const refusal = (suite) => {
-    try {
-      assertGuardedLiveSuites([suite], repo.read, repo.exists, repo.linked);
-    } catch (error) {
-      return error.message;
-    }
-    return "admitted";
-  };
-  assert.match(refusal("src/test/fixtures/zz-probe-psql-live.test.ts"),
-    /REFUSING: .*zz-probe-psql-live\.test\.ts imports scripts\/db\/stack\.mjs directly/);
-  assert.match(refusal("src/p/zz-probe-raw-live.test.ts"), /REFUSING: .*zz-probe-raw-live\.test\.ts imports scripts\/db\/stack\.mjs directly/);
-  assert.match(refusal("src/test/fixtures/zz-probe-lock-live.test.ts"), /REFUSING: .*zz-probe-lock\.ts imports scripts\/db\/lock\.mjs directly/);
-  assert.match(refusal("src/test/fixtures/zz-probe-lock-live.test.ts"), /lock\.mjs directly, which reaches the stack outside the shared fixture/);
+  const refusal = refusalOverDisk(probes);
+  const helper = (path, file) => new RegExp(`REFUSING: .*${path} imports scripts/db/${file} directly, which reaches the stack outside the shared fixture`);
+  assert.match(refusal("src/test/fixtures/zz-probe-psql-live.test.ts"), helper("zz-probe-psql-live\\.test\\.ts", "stack\\.mjs"));
+  assert.match(refusal("src/p/zz-probe-raw-live.test.ts"), helper("zz-probe-raw-live\\.test\\.ts", "stack\\.mjs"));
+  assert.match(refusal("src/test/fixtures/zz-probe-lock-live.test.ts"), helper("zz-probe-lock\\.ts", "lock\\.mjs"));
   // Every live suite admitted today is still admitted: none reaches either helper except through the exempt verification record.
-  for (const suite of ["src/adapters/agents/context/agent-context-live.test.ts", "src/adapters/agents/context/agent-context-entities-live.test.ts",
-    "src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/pilot/agent/agent-viewer-live.test.ts",
-    "src/lib/pilot/scope-context-bounds-live.test.ts", "src/test/fixtures/pilot-fresh-live.test.ts", "src/test/fixtures/live-journal-live.test.ts"]) {
-    assert.equal(refusal(suite), "admitted", suite);
+  for (const suite of ADMITTED_LIVE_SUITES) assert.equal(refusal(suite), "admitted", suite);
+});
+
+test("a JSX pragma is refused, in the suite or in a module it imports, in any case and either comment form", () => {
+  // The PR #39 review's W1 probe: the pragma makes the JSX transform load ./rt/jsx-dev-runtime, which no import names.
+  const body = 'import { test } from "vitest";\nimport { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\nvoid <></>;\n' +
+    'test("x", () => { void createPilotFreshFixture; });\n';
+  const runtime = 'import { psql } from "../../../scripts/db/stack.mjs";\nexport const jsxDEV = psql;\nexport const Fragment = fetch;\n';
+  const pragmas = {
+    "jsx-import-source": "/** @jsxImportSource ./rt */\n",
+    "line": "// @jsxImportSource ./rt\n",
+    "upper": "/** @JSXIMPORTSOURCE ./rt */\n",
+    "jsx": "/** @jsx h */\n",
+    "jsx-frag": "/* @jsxFrag F */\n",
+    "jsx-runtime": "// @jsxRuntime classic\n",
+  };
+  const probes = { "src/p/rt/jsx-dev-runtime.ts": runtime, "src/p/zz-probe-clean-live.test.tsx": body };
+  for (const [name, pragma] of Object.entries(pragmas)) probes[`src/p/zz-probe-${name}-live.test.tsx`] = pragma + body;
+  probes["src/p/zz-probe-view.tsx"] = `${pragmas["jsx-import-source"]}export const view = <></>;\n`;
+  probes["src/p/zz-probe-imported-live.test.tsx"] = `import { view } from "./zz-probe-view";\n${body}`;
+  const refusal = refusalOverDisk(probes);
+  for (const name of Object.keys(pragmas)) {
+    assert.match(refusal(`src/p/zz-probe-${name}-live.test.tsx`), /REFUSING: .*src\/p\/zz-probe-[\w-]+-live\.test\.tsx uses a JSX pragma/, name);
   }
+  assert.match(refusal("src/p/zz-probe-imported-live.test.tsx"), /REFUSING: .*src\/p\/zz-probe-view\.tsx uses a JSX pragma/);
+  // The same suite without the pragma is admitted: the refusal is the pragma, not the JSX.
+  assert.equal(refusal("src/p/zz-probe-clean-live.test.tsx"), "admitted");
 });
 
 
