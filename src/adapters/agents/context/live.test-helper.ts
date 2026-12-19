@@ -1,10 +1,23 @@
 // Shared plumbing for the agent context live suites. Test-only.
 //
-// ENVIRONMENT: these suites run only with RUN_PILOT_FRESH_LIVE_TESTS=1 and the
-// verified local fixture environment (the FRESH_CANDIDATE_* variables that
-// scripts/local/verify-phase.mjs builds from the checked local stack status;
-// see src/test/fixtures/pilot-fresh.ts). scripts/local/candidate-env.sh strips
-// those variables, so they must be passed explicitly to the run that needs them.
+// ENVIRONMENT: these suites run only through `pnpm verify:phase <suite>`. The
+// runner takes the host-wide stack lock, checks the candidate status, the
+// project's containers and their one 127.0.0.1 binding each, the migration
+// history and the cluster behind the database URL, replays the undo journal of
+// an interrupted run, and only then hands over RUN_PILOT_FRESH_LIVE_TESTS=1, the
+// FRESH_CANDIDATE_* variables and a verification marker
+// (scripts/local/live-verification.mjs). `runLive` below throws at load when live
+// variables arrive without a marker that matches the runner's record, so such a
+// run fails instead of writing. Every owner statement below re-checks that record
+// against the one this file first read and runs behind an in-transaction check of
+// the verified cluster id.
+//
+// UNDO JOURNAL: a change a test makes on purpose and restores itself (a raised
+// grant flag, a place switched off, an extra business-wide grant, a reassigned
+// account, a disabled actor, an archived business) is recorded in
+// scripts/local/live-journal.mjs, with the fixture run, the prior and the changed
+// value, BEFORE it is made and forgotten only after its restore ran, so the runner
+// can put back exactly those rows if a worker is killed in between.
 //
 // ADMINISTRATIVE ACCESS: the shared fixture's administrative client is used
 // only inside createPilotFreshFixture() and cleanup(), to provision and delete
@@ -12,25 +25,72 @@
 // synthetic rows. Every context below is resolved with an ordinary signed-in
 // client, exactly as a route would: no administrative client is ever passed to
 // resolveAgentContext or to an entity lookup.
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { onTestFinished } from "vitest";
 
 import type { AgentContext } from "@/domains/agents/context";
 import type { PilotFreshActorName, PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
-import { loadFreshRuntimeEnv } from "@/test/fixtures/pilot-fresh-env";
+import {
+  freshId, liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor, type VerifiedRuntime,
+} from "@/test/fixtures/pilot-fresh-env";
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
+
+import { forgetUndo, journalDirFor, recordUndo, undoStatement } from "../../../../scripts/local/live-journal.mjs";
+import { journalTimestamp } from "../../../../scripts/local/live-journal-plan.mjs";
 
 import { resolveAgentContext, type AgentContextResolution } from "./resolve";
 
-export const runLive = process.env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
+/** False for an ordinary run; throws for live variables the runner did not verify. */
+export const runLive = liveRunRequested();
+
+// The runner's record as this file first read it; every later statement compares.
+let firstRuntime: VerifiedRuntime | undefined;
+function runtime(): VerifiedRuntime {
+  firstRuntime ??= loadFreshRuntimeEnv();
+  return firstRuntime;
+}
 
 export function ownerSql(sql: string): void {
-  const runtime = loadFreshRuntimeEnv();
-  runOwnerSql(runtime.dbUrl, runtime.dbOwnerRole, sql);
+  runOwnerSql(ownerTargetFor(runtime()), sql);
 }
 
 export function ownerQuery(sql: string): string[] {
-  const runtime = loadFreshRuntimeEnv();
-  return runOwnerQuery(runtime.dbUrl, runtime.dbOwnerRole, sql);
+  return runOwnerQuery(ownerTargetFor(runtime()), sql);
+}
+
+/**
+ * Records `entry` in the undo journal, makes the change, and registers the
+ * restore to run when the test finishes (or earlier, through the returned
+ * function); the entry is forgotten only after the restore ran. The restore is
+ * the journal's own undo statement for the entry, so every live run exercises
+ * the SQL a replay would apply. The record, the change and the restore each
+ * re-check the verified target.
+ */
+function journaled(fixture: PilotFreshFixture, entry: Record<string, unknown>, change: string): () => void {
+  const target = ownerTargetFor(runtime());
+  const home = process.env.HOME ?? "";
+  const full = { ...entry, runId: fixture.runId };
+  const id = recordUndo(home, target.systemIdentifier, full);
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    // The journal's own conditional undo: the stored entry, with its sequence and cluster.
+    ownerSql(undoStatement(storedEntry(home, id)));
+    forgetUndo(home, id);
+    restored = true;
+  };
+  onTestFinished(restore);
+  ownerSql(change);
+  return restore;
+}
+
+/** The entry as the journal stored it (with its version, sequence and cluster). */
+function storedEntry(home: string, id: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(join(journalDirFor(home), `${id}.json`), "utf8")) as Record<string, unknown>;
 }
 
 /** The ledger actor id (public.actors.id) currently bound to an Auth user. */
@@ -48,22 +108,122 @@ export function venueGrantIdOf(fixture: PilotFreshFixture, name: PilotFreshActor
   return id;
 }
 
-/** Inserts an active business-wide grant; the fixture's cleanup deletes it with the actor's grants. */
+const RAISABLE = new Set(["can_service", "can_count"]);
+
+/**
+ * Turns capability flags on for the actor's venue grant at this venue and puts
+ * the prior values back when the test finishes, pass or fail. If the worker is
+ * killed first, `pnpm verify:phase` restores the journaled prior values.
+ */
+export function raiseGrantFlags(
+  fixture: PilotFreshFixture, name: PilotFreshActorName, venueId: string, flags: ("can_service" | "can_count")[],
+): void {
+  if (flags.length === 0 || flags.some((flag) => !RAISABLE.has(flag))) throw new Error("unsupported grant flag");
+  const grantId = venueGrantIdOf(fixture, name, venueId);
+  const grant = sqlLiteral(grantId);
+  const [current] = ownerQuery(`select ${flags.map((flag) => `${flag}::text`).join(" || '|' || ")}
+    from public.scope_grants where id = ${grant}`);
+  const values = (current ?? "").split("|");
+  if (values.length !== flags.length || values.some((value) => value !== "true" && value !== "false")) {
+    throw new Error(`could not read the prior grant flags for ${name}`);
+  }
+  const prior = Object.fromEntries(flags.map((flag, at) => [flag, values[at] === "true"]));
+  journaled(
+    fixture,
+    { kind: "grant_flags", grantId, prior, changed: Object.fromEntries(flags.map((flag) => [flag, true])) },
+    `update public.scope_grants set ${flags.map((flag) => `${flag} = true`).join(", ")} where id = ${grant};`,
+  );
+}
+
+/**
+ * Inserts an active business-wide grant inside the fixture's id block and
+ * revokes it when the test finishes, pass or fail: a ledger fixture's cleanup
+ * keeps its rows, so the grant would otherwise stay active. Returns its id.
+ */
 export function insertBusinessGrant(fixture: PilotFreshFixture, input: {
-  id: string; actor: PilotFreshActorName; businessId: string; role: "owner" | "staff";
+  actor: PilotFreshActorName; businessId: string; role: "owner" | "staff";
   viewCost?: boolean; canCount?: boolean; grantedBy: PilotFreshActorName;
-}): void {
-  ownerSql(`
-    insert into public.scope_grants (
+}): string {
+  const id = freshId(fixture.runId, `business-grant-${randomUUID()}`);
+  const grantedBy = actorIdOf(fixture, input.grantedBy);
+  // The exact time the grant is granted at; the undo revokes it at that same time.
+  const at = journalTimestamp();
+  journaled(
+    fixture,
+    { kind: "business_grant", grantId: id, revokedBy: grantedBy, prior: at, changed: null },
+    `insert into public.scope_grants (
       id, actor_id, tenant_id, tenant_kind, scope_kind, venue_id, role_label,
-      can_view_catalog, view_cost, can_count, granted_by_actor_id
+      can_view_catalog, view_cost, can_count, granted_by_actor_id, granted_at
     ) values (
-      ${sqlLiteral(input.id)}, ${sqlLiteral(actorIdOf(fixture, input.actor))}, ${sqlLiteral(input.businessId)},
+      ${sqlLiteral(id)}, ${sqlLiteral(actorIdOf(fixture, input.actor))}, ${sqlLiteral(input.businessId)},
       'business', 'business_all', null, ${sqlLiteral(input.role)},
       true, ${input.viewCost ? "true" : "false"}, ${input.canCount ? "true" : "false"},
-      ${sqlLiteral(actorIdOf(fixture, input.grantedBy))}
-    );
-  `);
+      ${sqlLiteral(grantedBy)}, ${sqlLiteral(at)}::timestamptz
+    );`,
+  );
+  return id;
+}
+
+/** Switches a place off until the returned restore runs or the test finishes, pass or fail. */
+export function switchPlaceOff(fixture: PilotFreshFixture, rawPlaceId: string): () => void {
+  const placeId = rawPlaceId.toLowerCase();
+  const place = sqlLiteral(placeId);
+  const [row] = ownerQuery(`select active::text || ' ' || tenant_id::text from public.custody_locations where id = ${place}`);
+  const [prior, tenantId] = (row ?? "").split(" ");
+  if (prior !== "true" && prior !== "false") throw new Error("could not read whether the place is active");
+  // The database makes place ids; the journal binds the place to its fixture business.
+  const scoped = `id = ${place} and tenant_id = ${sqlLiteral(tenantId)}`;
+  return journaled(
+    fixture,
+    { kind: "place_active", placeId, tenantId, prior: prior === "true", changed: false },
+    `update public.custody_locations set active = false where ${scoped};`,
+  );
+}
+
+/**
+ * Moves `to`'s ledger actor onto `from`'s account (auth_user_id is UNIQUE, so `from`'s
+ * actor lets go of it first) until the returned restore runs or the test finishes.
+ * One journal entry covers both rows; its undo is null, set, set in one transaction.
+ */
+export function moveAccount(
+  fixture: PilotFreshFixture, input: { account: PilotFreshActorName; toActorOf: PilotFreshActorName },
+): () => void {
+  const from = actorIdOf(fixture, input.account);
+  const to = actorIdOf(fixture, input.toActorOf);
+  const prior = { from: fixture.actors[input.account].id, to: fixture.actors[input.toActorOf].id };
+  return journaled(
+    fixture,
+    { kind: "actor_swap", from, to, prior, changed: { from: null, to: prior.from } },
+    `update public.actors set auth_user_id = null where id = ${sqlLiteral(from)};
+     update public.actors set auth_user_id = ${sqlLiteral(prior.from)} where id = ${sqlLiteral(to)};`,
+  );
+}
+
+/** Disables the actor until the returned restore runs or the test finishes. */
+export function disableActor(fixture: PilotFreshFixture, name: PilotFreshActorName): () => void {
+  const actorId = actorIdOf(fixture, name);
+  const [state] = ownerQuery(`select disabled_at is null from public.actors where id = ${sqlLiteral(actorId)}`);
+  if (state !== "t") throw new Error(`${name} is already disabled`);
+  const at = journalTimestamp();
+  return journaled(
+    fixture,
+    { kind: "actor_disabled", actorId, prior: null, changed: at },
+    `update public.actors set disabled_at = ${sqlLiteral(at)}::timestamptz
+     where id = ${sqlLiteral(actorId)} and disabled_at is null;`,
+  );
+}
+
+/** Archives one of the run's businesses until the returned restore runs or the test finishes. */
+export function archiveBusiness(fixture: PilotFreshFixture, tenantId: string): () => void {
+  const [state] = ownerQuery(`select archived_at is null from public.tenants where id = ${sqlLiteral(tenantId)}`);
+  if (state !== "t") throw new Error("the business is already archived");
+  const at = journalTimestamp();
+  return journaled(
+    fixture,
+    { kind: "tenant_archived", tenantId, prior: null, changed: at },
+    `update public.tenants set archived_at = ${sqlLiteral(at)}::timestamptz
+     where id = ${sqlLiteral(tenantId)} and archived_at is null;`,
+  );
 }
 
 export function revokeGrant(fixture: PilotFreshFixture, grantId: string, by: PilotFreshActorName): void {
@@ -109,6 +269,16 @@ export function statusOf(resolution: AgentContextResolution): number | "resolved
  * cleans it up. A body failure is always the error reported: cleanup can never
  * mask it. Without a failure, the cleanup outcome must match what the body
  * committed (`retained` once any ledger row exists, `removed` otherwise).
+ *
+ * What a retained run keeps ON PURPOSE: the stock ledger's history triggers
+ * (0153) keep ledger rows for every role, so once a receipt commits, cleanup
+ * removes nothing and the run's synthetic Auth users, tenants, venues, grants,
+ * catalog rows, receipts, lots, bottles and places stay in the local stack
+ * under that run's own ids (the f153a000 block, a fresh runId each run). No
+ * later run reads them. What it must NOT keep is a state the suite switched
+ * for a check: a place switched off, a raised grant flag or an extra
+ * business-wide grant. Those are restored in `onTestFinished`, and replayed
+ * from the undo journal by `pnpm verify:phase` if a killed worker skipped that.
  */
 export async function withLedgerFixture(
   create: () => Promise<PilotFreshFixture>,

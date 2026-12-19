@@ -10,10 +10,12 @@ import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "../local/candidate-target.mjs";
-import { PGTAP_PRELUDE, inlineIncludes, parseTap } from "../local/verify-phase.mjs";
+import { confirmCluster, stackReaders } from "../local/live-stack.mjs";
+import { clusterGuardSql } from "../local/live-verification.mjs";
+import { parseTap, sqlSuiteScript } from "../local/verify-phase.mjs";
 import { acquireStackLock } from "./lock.mjs";
 import { forwardMigrations } from "./migrations.mjs";
-import { assertHistoryMatches, assertOwnedStack, candidateStatus, psql, requireNetworkId } from "./stack.mjs";
+import { assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedQuery, requireNetworkId } from "./stack.mjs";
 
 /** Active forward pgTAP suites run against the full bootstrapped schema (0001..latest). */
 export const FORWARD_SQL_SUITES = [
@@ -145,13 +147,17 @@ function runForward() {
   const release = acquireStackLock({ command: "db:test:forward", worktree: REPO_ROOT });
   try {
     candidateStatus();
-    assertOwnedStack(requireNetworkId());
-    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
+    // Every statement goes to the database container just inspected, by its full id,
+    // and that container's cluster must be the one behind the canonical database URL.
+    const owned = { containers: assertOwnedStack(requireNetworkId()) };
+    const read = stackReaders(owned);
+    const systemIdentifier = confirmCluster({ read });
+    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned));
     let passed = 0, failed = 0, skipped = 0;
     for (const path of FORWARD_SQL_SUITES) {
       let counts;
       try {
-        counts = parseTap(psql(["-At", "-f", "-"], PGTAP_PRELUDE + inlineIncludes(path)));
+        counts = parseTap(read.sql(sqlSuiteScript(path, systemIdentifier)));
       } catch (error) {
         console.error(`${path}: ${error.message}`);
         counts = { passed: 0, failed: 1, skipped: 0 };
@@ -177,16 +183,21 @@ function runRollback() {
   const release = acquireStackLock({ command: "db:test:rollback", worktree: REPO_ROOT });
   try {
     candidateStatus();
-    assertOwnedStack(requireNetworkId());
-    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")));
+    // Every statement goes to the database container just inspected, by its full id,
+    // and that container's cluster must be the one behind the canonical database URL.
+    const owned = { containers: assertOwnedStack(requireNetworkId()) };
+    const read = stackReaders(owned);
+    const systemIdentifier = confirmCluster({ read });
+    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned));
     for (const pair of ROLLBACK_ROUNDTRIP_MIGRATIONS) {
       const sql = [
         "BEGIN;",
+        clusterGuardSql(systemIdentifier),
         readFileSync(resolve(REPO_ROOT, pair.down), "utf8"),
         readFileSync(resolve(REPO_ROOT, pair.up), "utf8"),
         "ROLLBACK;",
       ].join("\n");
-      psql(["-v", "ON_ERROR_STOP=1", "-q", "-f", "-"], sql);
+      read.sql(sql);
       console.log(`rollback down->up smoke test ok (rolled back): ${pair.name}`);
     }
     console.log(`NOT RUN (historical down_assertions requiring step-down replay): ${ROLLBACK_DOWN_ASSERTIONS.join(", ")}`);

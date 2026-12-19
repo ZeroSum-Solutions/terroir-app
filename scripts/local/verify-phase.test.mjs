@@ -6,22 +6,33 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
-  analyzePlaywright, analyzeVitest, assertPathsExist, classify, e2eEnvironment, inlineIncludes, parseTap, verdict,
+  PGTAP_PRELUDE, analyzePlaywright, assertGuardedLiveSuites, analyzeVitest, assertPathsExist, classify, e2eEnvironment, inlineIncludes, parseTap,
+  sqlSuiteScript, verdict,
 } from "./verify-phase.mjs";
 
-test("paths go to their runners; --project is the only flag and needs an e2e path", () => {
-  const groups = classify(["e2e/pilot-receiving.test.ts", "supabase/tests/x.test.sql", "src/app/api/pilot/receiving", "--project=iphone"]);
+test("paths go to their runners; --project needs an e2e path, and every e2e path is withheld", () => {
+  const groups = classify(["supabase/tests/x.test.sql", "src/app/api/pilot/receiving"]);
   assert.deepEqual(groups, {
-    e2e: ["e2e/pilot-receiving.test.ts"], sql: ["supabase/tests/x.test.sql"],
-    unit: ["src/app/api/pilot/receiving"], projects: ["iphone"],
+    e2e: [], sql: ["supabase/tests/x.test.sql"], live: [], unit: ["src/app/api/pilot/receiving"], projects: [],
   });
   assert.throws(() => classify([]), /usage/);
   assert.throws(() => classify(["src/x", "--project=iphone"]), /no e2e path/);
+  // The app server and browser of an e2e run bypass the per-request checks: refused before any lock.
+  for (const e2e of [["e2e/pilot-receiving.test.ts"], ["e2e/pilot-receiving.test.ts", "--project=iphone"], ["src/x", "e2e/pilot-scope.test.ts"]]) {
+    assert.throws(() => classify(e2e), /REFUSING: e2e\/.* is an e2e file\. E2e runs are withheld/, e2e.join(" "));
+  }
+});
+
+test("a src/**/*-live.test.ts file is a live Vitest suite; a directory stays a unit path", () => {
+  const groups = classify(["src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/agents", "src/test/fixtures/pilot-fresh-live.test.ts"]);
+  assert.deepEqual(groups.live, ["src/adapters/agents/tools/agent-tools-live.test.ts", "src/test/fixtures/pilot-fresh-live.test.ts"]);
+  assert.deepEqual(groups.unit, ["src/adapters/agents"]);
+  assert.throws(() => classify(["src/adapters/agents/tools/agent-tools-live.test.ts", "--project=iphone"]), /no e2e path/);
 });
 
 test("every other flag is refused, so none can pick another config, add retries or filter tests out", () => {
   for (const flag of ["--config=x.ts", "--retries=3", "-g", "--grep=foo", "--update-snapshots", "--project=a b", "--project=", "--reporter=dot", "-c"]) {
-    assert.throws(() => classify(["e2e/pilot-receiving.test.ts", flag]), /not accepted/, flag);
+    assert.throws(() => classify(["src/x", flag]), /not accepted/, flag);
   }
 });
 
@@ -73,6 +84,21 @@ test("an included SQL fixture is inlined; includes cannot leave supabase/tests",
     assert.throws(() => inlineIncludes("supabase/tests/evil.sql", root), /outside supabase\/tests/);
     writeFileSync(join(root, "supabase/tests/loop.sql"), "\\ir loop.sql");
     assert.throws(() => inlineIncludes("supabase/tests/loop.sql", root), /deep/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a SQL suite checks the verified cluster before the pgTAP prelude and the file", () => {
+  const root = mkdtempSync(join(tmpdir(), "verify-phase-"));
+  try {
+    mkdirSync(join(root, "supabase/tests"), { recursive: true });
+    writeFileSync(join(root, "supabase/tests/t.sql"), "select 'body';");
+    const script = sqlSuiteScript("supabase/tests/t.sql", "7000000000000000001", root);
+    assert.ok(script.startsWith("DO $cluster_guard$"));
+    assert.ok(script.indexOf("<> '7000000000000000001'") < script.indexOf(PGTAP_PRELUDE));
+    assert.ok(script.indexOf(PGTAP_PRELUDE) < script.indexOf("select 'body';"));
+    assert.throws(() => sqlSuiteScript("supabase/tests/t.sql", "", root), /cluster id must be a number/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -138,4 +164,54 @@ test("the e2e run targets the bootstrapped stack with the live flag", () => {
   assert.equal(env.FRESH_CANDIDATE_DB_OWNER_ROLE, "postgres");
   assert.equal(env.FRESH_CANDIDATE_DB_NAME, "postgres");
   assert.equal(env.HOME, "/h");
+  assert.equal(env.TERROIR_LIVE_VERIFICATION, undefined);
 });
+
+test("the live environment carries the runner's marker and drops inherited live variables", () => {
+  const status = {
+    API_URL: "http://127.0.0.1:58321", DB_URL: "postgresql://postgres:postgres@127.0.0.1:58322/postgres",
+    PUBLISHABLE_KEY: "pk", SERVICE_ROLE_KEY: "sk",
+  };
+  const env = e2eEnvironment(status, { HOME: "/h", FRESH_CANDIDATE_EXTRA: "x", TERROIR_LIVE_VERIFICATION: "old" }, "c".repeat(64));
+  assert.equal(env.TERROIR_LIVE_VERIFICATION, "c".repeat(64));
+  assert.equal(env.FRESH_CANDIDATE_EXTRA, undefined);
+  assert.equal(env.FRESH_CANDIDATE_DB_URL, status.DB_URL);
+});
+
+test("the live environment always hands over the canonical 127.0.0.1 endpoints", () => {
+  const env = e2eEnvironment({
+    API_URL: "http://127.0.0.1:58321", DB_URL: "postgres://postgres:postgres@127.0.0.1:58322/postgres",
+    PUBLISHABLE_KEY: "pk", SERVICE_ROLE_KEY: "sk",
+  }, { HOME: "/h" }, "d".repeat(64));
+  assert.equal(env.FRESH_CANDIDATE_API_URL, "http://127.0.0.1:58321");
+  assert.equal(env.FRESH_CANDIDATE_DB_URL, "postgresql://postgres:postgres@127.0.0.1:58322/postgres");
+});
+
+test("a live suite runs only when every request goes through the shared fixture", () => {
+  const read = (sources) => (path) => sources[path];
+  const guarded = {
+    "src/a-live.test.ts": 'import type { SupabaseClient } from "@supabase/supabase-js";\nimport { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n',
+    "src/b-live.test.ts": 'import { signIn } from "./live.test-helper";\n',
+    "src/test/fixtures/c-live.test.ts": 'import { runOwnerSql } from "./pilot-fresh-sql";\nimport { createPilotFreshFixture } from "./pilot-fresh";\n',
+  };
+  assert.doesNotThrow(() => assertGuardedLiveSuites(Object.keys(guarded), read(guarded)));
+  const withheld = {
+    "src/raw-live.test.ts": 'import { createClient } from "@supabase/supabase-js";\nimport { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";\n',
+    "src/legacy-live.test.ts": 'import { createClient, type SupabaseClient } from "@supabase/supabase-js";\nimport { assertLiveDbTargetIsLocal } from "@/test/live-db-target";\n',
+    "src/env-only-live.test.ts": 'import { runOwnerSql } from "@/test/fixtures/pilot-fresh-sql";\n',
+  };
+  for (const path of Object.keys(withheld)) {
+    assert.throws(() => assertGuardedLiveSuites([path], read(withheld)), /REFUSING: .* is withheld from the stack/, path);
+  }
+});
+
+test("the repository's live suites: the shared-fixture ones run, the legacy ones are withheld", () => {
+  const runs = ["src/adapters/agents/context/agent-context-live.test.ts", "src/adapters/agents/context/agent-context-entities-live.test.ts",
+    "src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/pilot/agent/agent-viewer-live.test.ts",
+    "src/lib/pilot/scope-context-bounds-live.test.ts", "src/test/fixtures/pilot-fresh-live.test.ts", "src/test/fixtures/live-journal-live.test.ts"];
+  assert.doesNotThrow(() => assertGuardedLiveSuites(runs));
+  for (const legacy of ["src/app/api/search/unified-search-live.test.ts", "src/domains/import/p3-live.test.ts", "src/test/fixtures/pilot-live.test.ts"]) {
+    assert.throws(() => assertGuardedLiveSuites([legacy]), /withheld/, legacy);
+  }
+});
+
