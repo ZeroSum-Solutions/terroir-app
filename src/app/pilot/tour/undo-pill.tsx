@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Change } from "./stock";
-import type { CountEntry } from "./types";
+import type { EntryTrail } from "./undo-entries";
 
 export const UNDO_MS = 10_000;
 
-export type UndoState = { change: Change; until: number; prior?: CountEntry };
+export type UndoState = { change: Change; until: number; trail: EntryTrail };
 export type UndoHold = "hover" | "focus";
 
 const RELEASED: Record<UndoHold, boolean> = { hover: false, focus: false };
@@ -37,9 +37,9 @@ export function useUndo() {
   return {
     undo,
     paused,
-    start(change: Change, prior: CountEntry | undefined) {
+    start(change: Change, trail: EntryTrail) {
       release();
-      setUndo({ change, prior, until: Date.now() + UNDO_MS });
+      setUndo({ change, trail, until: Date.now() + UNDO_MS });
     },
     hold(kind: UndoHold, on: boolean) {
       if (holds.current[kind] === on) return;
@@ -80,6 +80,9 @@ export function UndoPill({ undo, notice, onHold, onLeave, onUndo }: UndoPillProp
   const button = useRef<HTMLButtonElement>(null);
   const change = undo?.change;
   const text = undo ? `${undo.change.receipt} · Bin ${undo.change.wine.bin}` : "";
+  const spoken = undo
+    ? `${undo.change.receipt} in bin ${undo.change.wine.bin}. Undo puts it back. The Undo button goes away after ${UNDO_MS / 1000} seconds, and waits while you point at it or it has focus.`
+    : notice;
 
   useEffect(() => {
     if (change) button.current?.focus({ preventScroll: true });
@@ -88,7 +91,7 @@ export function UndoPill({ undo, notice, onHold, onLeave, onUndo }: UndoPillProp
   return (
     <>
       <span className="sr-only" role="status">
-        {undo ? `${text}. Undo available.` : notice}
+        {spoken}
       </span>
       {undo ? (
         <div
