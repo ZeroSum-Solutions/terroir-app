@@ -32,18 +32,26 @@ The Method column holds the HTTP method (`POST`, `PUT`, `PATCH`, `DELETE`) for a
 - Route files the shared inventory does not read. The extractor reads only files named
   `route.ts`, so a `route.tsx`, `route.js` or `route.mjs` is not seen. `pnpm verify:api-contract`
   has the same limit, and this test does not add a second extractor.
+- Route handlers under `src/app/pilot/**`, which the inventory does not read.
+- `"use server"` modules outside `src/app/pilot/**` that a pilot page imports.
+- A proposal made through a transport this test does not know by name. The test knows
+  `createProposalOnlyWriter`, `createProposalWriter` and `pilot_agent_propose`, and follows an
+  import up to four modules deep.
 
 ## The "assistant can propose" column
 
 `yes` means the assistant creates a proposal row through this action, which a person then
 confirms, rejects or undoes. It is tied to code, not to prose:
 
-- A yes row must be a route under `src/app/api/pilot/agent/` that reaches the propose-only
-  writer (`createProposalOnlyWriter`), and every such route must be marked yes. The test computes
-  the set from the source and compares it with the yes rows.
+- A yes row must be a route under `src/app/api/pilot/agent/` whose own handler (decided per
+  method, not per file) reaches a proposal transport, and every such handler must be marked yes.
+  The test computes the set from the source with the TypeScript parser and compares it with the
+  yes rows. A re-exported handler cannot be read, so the test counts it as proposing when its file
+  holds a transport.
 - A yes row's Note must name the proposal kind it creates, taken from `PROPOSAL_KINDS` in
-  `src/domains/agents/proposal.ts` (`receive.commit`, `receive.commit_prepared_cost`), and
-  every kind must be named by some yes row.
+  `src/domains/agents/proposal.ts` (`receive.commit`, `receive.commit_prepared_cost`), as a whole
+  token, and every kind must be named by some yes row. The route source does not name its kind,
+  so which kind a route creates is kept by this note and by review, not by the test.
 - The header count "X of N" must equal the yes rows and the total rows.
 
 Today two routes create a proposal: `agent/proposals` (POST, the direct channel) and

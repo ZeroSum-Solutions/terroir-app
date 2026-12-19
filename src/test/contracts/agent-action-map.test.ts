@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
 import {
-  checkProposalColumn, compare, discoverHandlers, discoverServerActionFiles, parseActionMap, proposingRoutes,
+  checkProposalColumn, compare, discoverHandlers, discoverServerActionFiles, namesKind, parseActionMap, proposingRoutes,
 } from "./agent-action-map.helpers";
 
 const REAL = process.cwd();
@@ -158,5 +158,83 @@ describe("action map checks fail when a rule is broken", () => {
     expect(check(root, rows, 1, 5).join()).toContain("header says 1 of 5");
     expect(parseActionMap(doc(rows, "Assistant can propose: 1 of 1 write actions.")).claimed).toEqual({ x: 1, n: 1 });
     expect(parseActionMap(doc(rows, "<!-- Assistant can propose: 1 of 1 -->")).problems.join()).toContain("header");
+  });
+
+  const rootRoute = "export async function POST() { return new Response(null, { status: 204 }); }\n";
+
+  it("lists a write route at /api/pilot itself and in a route group", () => {
+    const plain = probeRoot({ "src/app/api/pilot/route.ts": rootRoute });
+    expect(discoverHandlers(plain)).toContainEqual({ file: "src/app/api/pilot/route.ts", method: "POST" });
+    const grouped = probeRoot({ "src/app/api/pilot/(zz-probe-g)/route.ts": rootRoute });
+    expect(discoverHandlers(grouped)).toContainEqual({ file: "src/app/api/pilot/(zz-probe-g)/route.ts", method: "POST" });
+  });
+
+  it("does not count a row after a four-backtick fence holding three-backtick lines", () => {
+    const body = ["````", "```", row(route, "POST"), "```", "````"];
+    const md = `## Write actions\n\n${HEAD}${row("src/a/route.ts", "POST")}\n${body.join("\n")}\n`;
+    expect(parse(md).map((r) => r.file)).toEqual(["src/a/route.ts"]);
+    const unclosed = `## Write actions\n\n${HEAD}${row("src/a/route.ts", "POST")}\n\`\`\`\n${row(route, "POST")}\n`;
+    expect(parse(unclosed).map((r) => r.file)).toEqual(["src/a/route.ts"]);
+    const info = `## Write actions\n\n${HEAD}${row("src/a/route.ts", "POST")}\n\`\`\`\n\`\`\`js\n${row(route, "POST")}\n\`\`\`\n`;
+    expect(parse(info).map((r) => r.file)).toEqual(["src/a/route.ts"]);
+  });
+
+  it("hides everything after a comment that never closes", () => {
+    expect(parse(`## Write actions\n\n<!--\n\n${HEAD}${row("src/a/route.ts", "POST")}\n`)).toEqual([]);
+    expect(parse(`## Write actions\n\nx <!-- y\n\n${HEAD}${row("src/a/route.ts", "POST")}\n`)).toEqual([]);
+  });
+
+  it("does not read an indented code block above the visible table", () => {
+    const md = `## Write actions\n\n    ${HEAD.split("\n").join("\n    ")}\n    ${row("src/hidden/route.ts", "POST")}\n\n${HEAD}${row("src/a/route.ts", "POST")}\n`;
+    expect(parse(md).map((r) => r.file)).toEqual(["src/a/route.ts"]);
+  });
+
+  it("keeps an escaped pipe inside its cell", () => {
+    const md = `## Write actions\n\n${HEAD}| A \\| B | \`src/a/route.ts\` | POST | no | n |\n`;
+    expect(parse(md).map((r) => [r.action, r.file])).toEqual([["A | B", "src/a/route.ts"]]);
+  });
+
+  it("fails when a symbolic link sits under src/app/pilot", () => {
+    const root = probeRoot({ "src/app/pilot/zz-probe-x/real.ts": "export {};\n" });
+    symlinkSync(path.join(root, "src/app/pilot/zz-probe-x/real.ts"), path.join(root, "src/app/pilot/zz-probe-x/link.ts"));
+    expect(() => discoverServerActionFiles(root)).toThrow(/symbolic link/);
+  });
+
+  describe("proposal column is decided per method", () => {
+    const mixed = `${proposer}export async function DELETE(){ return new Response(null); }\n`;
+    const rowsFor = (...ys: string[]) => [row(agentFile, "POST", ys[0], kind), row(agentFile, "DELETE", ys[1], kind)];
+
+    it("accepts POST yes with DELETE no in one file", () => {
+      const root = probeRoot({ [agentFile]: mixed });
+      expect(proposingRoutes(root)).toEqual([`POST ${agentFile}`]);
+      expect(check(root, rowsFor("yes", "no"), 1, 2)).toEqual([]);
+    });
+
+    it("fails a yes row on the non-proposing method of a file that also proposes", () => {
+      const root = probeRoot({ [agentFile]: mixed });
+      expect(check(root, rowsFor("yes", "yes"), 2, 2)).not.toEqual([]);
+    });
+
+    it("sees the other writer transport and a helper that holds the transport", () => {
+      const viaWriter = 'import { createProposalWriter } from "@/adapters/agents/proposal-rpc";\nexport async function POST(){ return createProposalWriter({} as never); }\n';
+      const root = probeRoot({ [agentFile]: viaWriter });
+      expect(check(root, [row(agentFile, "POST", "no")], 0, 1)).not.toEqual([]);
+      const helper = 'import { createProposalOnlyWriter } from "x";\nfunction go(){ return createProposalOnlyWriter(); }\nexport const POST = async () => go();\nexport const DELETE = async () => new Response(null);\n';
+      expect(proposingRoutes(probeRoot({ [agentFile]: helper }))).toEqual([`POST ${agentFile}`]);
+      const viaModule = 'import { go } from "./go";\nexport async function POST(){ return go(); }\n';
+      const files = { [agentFile]: viaModule, "src/app/api/pilot/agent/zz-probe-p/go.ts": 'export const go = () => createProposalOnlyWriter();\n' };
+      expect(proposingRoutes(probeRoot(files))).toEqual([`POST ${agentFile}`]);
+    });
+
+    it("fails closed on a re-exported method in a file that holds a transport", () => {
+      const reexport = 'import { createProposalOnlyWriter } from "x";\nexport { POST } from "./h";\nvoid createProposalOnlyWriter;\n';
+      expect(proposingRoutes(probeRoot({ [agentFile]: reexport }))).toEqual([`POST ${agentFile}`]);
+    });
+
+    it("matches a kind as a whole token", () => {
+      expect(namesKind("kind `receive.commit_prepared_cost`", "receive.commit")).toBe(false);
+      expect(namesKind("kind `receive.commit_prepared_cost`", "receive.commit_prepared_cost")).toBe(true);
+      expect(namesKind("kinds receive.commit, x", "receive.commit")).toBe(true);
+    });
   });
 });
