@@ -16,7 +16,6 @@
 // scripts/local/live-verification.mjs).
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import path from "node:path";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -51,7 +50,8 @@ const ALLOWED_CONVERSATION_FUNCTIONS = [
   "pilot_agent_conversation_begin", "pilot_agent_conversation_complete", "pilot_agent_conversation_forget",
 ] as const;
 
-const CONVERSATION_MIGRATION = "supabase/migrations/0171_agent_conversation_state.sql";
+/** Located from this file through import.meta.url, which the live-suite admission scan accepts. */
+const CONVERSATION_MIGRATION = new URL("../../../../supabase/migrations/0171_agent_conversation_state.sql", import.meta.url);
 
 /** The public pilot functions a migration's text creates, sorted. */
 function createdPilotFunctions(sql: string): string[] {
@@ -77,7 +77,7 @@ function writerPinProblems(executable: readonly string[], writers: readonly stri
 }
 
 describe("the agent viewer writer pin", () => {
-  const migrationFunctions = createdPilotFunctions(readFileSync(path.join(process.cwd(), CONVERSATION_MIGRATION), "utf8"));
+  const migrationFunctions = createdPilotFunctions(readFileSync(CONVERSATION_MIGRATION, "utf8"));
   const executable = [...PILOT_WRITERS, ...ALLOWED_CONVERSATION_FUNCTIONS].sort();
 
   test("the allowance is exactly the functions the conversation migration creates", () => {
@@ -204,7 +204,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
       where n.nspname = 'public' and p.proname like 'pilot\\_%' and p.prokind in ('f', 'p') and p.provolatile = 'v'
         and has_function_privilege('authenticated', p.oid, 'EXECUTE')
       order by 1`);
-    const migrationFunctions = createdPilotFunctions(readFileSync(path.join(process.cwd(), CONVERSATION_MIGRATION), "utf8"));
+    const migrationFunctions = createdPilotFunctions(readFileSync(CONVERSATION_MIGRATION, "utf8"));
     expect(writerPinProblems(executable, PILOT_WRITERS, ALLOWED_CONVERSATION_FUNCTIONS, migrationFunctions)).toEqual([]);
     expect(executable).toEqual([...PILOT_WRITERS, ...ALLOWED_CONVERSATION_FUNCTIONS].sort());
   });
