@@ -167,8 +167,8 @@ export function WineDetail({ wine, wines, role, currentYear, size, openWine, ask
                   className="focus-ring card-surface flex min-h-11 w-full items-center gap-sm rounded-md p-xs text-left hover:bg-surface-raised"
                 >
                   <span className="min-w-0">
-                    <span className="block truncate text-body font-medium text-ink">{pick.name}</span>
-                    <span className="block truncate text-body-sm text-grey">
+                    <span className="block break-words text-body font-medium text-ink">{pick.name}</span>
+                    <span className="block break-words text-body-sm text-grey">
                       {COLOUR_NAME[pick.colour]} · {pick.producer} <span className="tabular">{pick.vintage}</span> · Bin {pick.bin}
                     </span>
                   </span>

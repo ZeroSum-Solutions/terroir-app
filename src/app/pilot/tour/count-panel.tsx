@@ -8,8 +8,8 @@ import { StatusChip } from "@/components/status-chip";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { useTerroirReducedMotion } from "@/components/terroir-ui/use-reduced-motion";
 import { cn } from "@/lib/utils";
+import { completeText } from "./change-log";
 import type { CountEntries, CountEntry, CountPanelProps, TourWine } from "./types";
-import { useKeyedAnnouncement } from "./use-keyed-announcement";
 
 export const COUNT_REASONS = [
   "Breakage",
@@ -24,15 +24,20 @@ const MAX_COUNT = 9999;
 const WHOLE = /^\d{1,4}$/;
 
 /**
- * The entry for a wine, or a fresh one. A stored entry only applies while its
- * expected figure still matches stock, or once a confirmed count has landed.
+ * The entry for a wine, or a fresh one. A typed draft is always kept, even when
+ * the bin's stock has moved since (see `isStale`). A saved count only applies
+ * while the bin still holds the counted figure.
  */
 export function entryFor(wine: TourWine, entries: CountEntries): CountEntry {
   const entry = entries[wine.id];
-  if (entry && (entry.expected === wine.bottles || (entry.submitted && entry.value === wine.bottles))) {
-    return entry;
-  }
+  if (entry && (!entry.submitted || entry.value === wine.bottles)) return entry;
   return { expected: wine.bottles, value: wine.bottles, reason: "", submitted: false };
+}
+
+/** True when a draft was typed against a different sealed figure than the bin holds now. */
+export function isStale(wine: TourWine, entries: CountEntries): boolean {
+  const entry = entries[wine.id];
+  return Boolean(entry && !entry.submitted && entry.expected !== wine.bottles);
 }
 
 export function isCounted(wine: TourWine, entries: CountEntries) {
@@ -40,25 +45,9 @@ export function isCounted(wine: TourWine, entries: CountEntries) {
   return Boolean(entry.submitted) && entry.value === wine.bottles;
 }
 
-/** Result line for one bin, the same words the chip shows. */
-function resultText(wine: TourWine, entries: CountEntries): string {
-  const entry = entryFor(wine, entries);
-  const done = isCounted(wine, entries);
-  const difference = entry.value - (done ? entry.expected : wine.bottles);
-  if (difference !== 0) return `${done ? "Counted, " : ""}${Math.abs(difference)} ${difference < 0 ? "short" : "extra"}`;
-  return done ? "Counted" : "Matches stock";
-}
-
-/** What the panel's one live region says: the bin, its result and the progress. */
-export function countAnnouncement(wine: TourWine | undefined, entries: CountEntries, wines: TourWine[]): string {
-  if (!wine) return "";
-  const total = wines.filter((item) => isCounted(item, entries)).length;
-  return `Bin ${wine.bin}: ${resultText(wine, entries)}. ${total} of ${wines.length} bins counted.`;
-}
-
 type Draft = { id: string; text: string };
 
-export function CountPanel({ wines, propose, openWine, go, entries, setEntries }: CountPanelProps) {
+export function CountPanel({ wines, propose, openWine, go, entries, setEntries, record }: CountPanelProps) {
   const [active, setActive] = useState(wines[0]?.id);
   const [draft, setDraft] = useState<Draft | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -66,11 +55,6 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
   const reduced = useTerroirReducedMotion();
   const id = useId();
   const wine = wines.find((item) => item.id === active) ?? wines[0];
-  // One polite region for the whole panel. It speaks when the reader moves to a bin or types a
-  // count. A confirmed change is not repeated here: the change log announces that once.
-  const typed = draft && draft.id === wine?.id ? draft.text : "";
-  const heard = `${wine?.id ?? ""}|${wine ? entryFor(wine, entries).value : ""}|${typed}`;
-  const announced = useKeyedAnnouncement(heard, countAnnouncement(wine, entries, wines));
 
   if (!wine) {
     return (
@@ -99,6 +83,7 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
   // Step from what the field shows: an empty field counts from 0, never from a hidden stored value.
   const amount = valid ? Number(text) : 0;
   const canStep = valid || text === "";
+  const stale = isStale(wine, entries);
   const expected = done ? entry.expected : wine.bottles;
   const difference = amount - expected;
   const variance = valid && difference !== 0;
@@ -151,7 +136,9 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
         propose(wine.id, "count", amount);
         return;
       }
-      setEntries((prev) => ({ ...prev, [wine.id]: { ...entry, submitted: true } }));
+      setEntries((prev) => ({ ...prev, [wine.id]: { ...entry, expected: wine.bottles, submitted: true } }));
+      // Counting the last bin finishes the count: that is the one change this path confirms.
+      if (total + 1 === wines.length) record(completeText(wines.length));
     }
     if (next) jump(next, keyboard);
     else if (complete) go("cellar");
@@ -194,7 +181,6 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
         >
           <div className="h-full rounded-pill bg-primary" style={{ width: `${percent}%` }} />
         </div>
-        <p className="sr-only" aria-live="polite">{announced}</p>
       </header>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -223,7 +209,6 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
             id={`${id}-quantity`}
             label="Sealed bottles"
             description={`Expected ${expected}`}
-            error={valid ? null : "Enter a whole number from 0 to 9,999."}
           >
             {(a11y) => (
               <div className="mt-xs flex items-center gap-xs">
@@ -242,7 +227,9 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
                   inputMode="numeric"
                   autoComplete="off"
                   value={text}
-                  aria-describedby={[`${id}-bin`, a11y["aria-describedby"]].filter(Boolean).join(" ")}
+                  aria-invalid={valid ? undefined : true}
+                  aria-describedby={[`${id}-bin`, a11y["aria-describedby"], valid ? null : `${id}-quantity-error`, stale ? `${id}-stale` : null]
+                    .filter(Boolean).join(" ")}
                   enterKeyHint={next && !variance ? "next" : "done"}
                   aria-keyshortcuts="ArrowUp ArrowDown Enter"
                   onFocus={(event) => event.currentTarget.select()}
@@ -270,6 +257,15 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
               </div>
             )}
           </Field>
+
+          {valid ? null : (
+            <p id={`${id}-quantity-error`} className="text-ledger text-risk-ink">Enter a whole number from 0 to 9,999.</p>
+          )}
+          {stale ? (
+            <p id={`${id}-stale`} className="text-body-sm text-risk-ink">
+              Stock changed to {wine.bottles} since you typed. Check your count.
+            </p>
+          ) : null}
 
           <div id={`${id}-result`} className="flex flex-wrap items-center gap-xs text-body-sm text-ink-soft">
             <StatusChip tone={tone}>

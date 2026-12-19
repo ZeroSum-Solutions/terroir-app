@@ -7,7 +7,6 @@ import { StatusChip, type WaxTone } from "@/components/status-chip";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { cn } from "@/lib/utils";
 import type { TourColour, TourPanelProps, TourWine } from "./types";
-import { useKeyedAnnouncement } from "./use-keyed-announcement";
 import { plural, usd } from "./windows";
 
 /** Sealed bottles at or below this count are flagged for venue roles. */
@@ -135,12 +134,11 @@ function Row({ wine, collector, currentYear, openWine }: {
         className="focus-ring-inset flex min-h-11 w-full items-center gap-sm px-sm py-sm text-left hover:bg-surface-raised md:px-md"
       >
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-body font-medium text-ink">
+          <span className="block break-words text-body font-medium text-ink">
             {wine.name} <span className="tabular text-ink-soft">{wine.vintage}</span>
           </span>
-          <span className="block truncate text-body-sm text-ink-soft">
-            {COLOUR_NAME[wine.colour]} · {wine.producer} · {wine.region}
-            <span className="hidden sm:inline"> · {wine.grape}</span>
+          <span className="block break-words text-body-sm text-ink-soft">
+            {COLOUR_NAME[wine.colour]} · {wine.producer} · {wine.region} · {wine.grape}
           </span>
           <span className="mt-3xs flex flex-wrap items-center gap-xs">
             <StatusChip tone={PHASE_TONE[phase]}>{PHASE_LABEL[phase]}</StatusChip>
@@ -186,9 +184,6 @@ function Ledger({ wines, collector, currentYear, openWine }: {
   const active = filters.find((item) => item.label === filter) ?? ALL;
   const rows = matches.filter((wine) => active.test(wine, currentYear)).sort(sortById(sort).compare);
   const sealed = rows.reduce((sum, wine) => sum + wine.bottles, 0);
-  const summary = `${plural(rows.length, "wine")} · ${sealed} sealed`;
-  // Announced for the reader's own search and filter; a confirmed change is announced by its receipt.
-  const announced = useKeyedAnnouncement(`${filter}\u0000${query}`, summary);
 
   function showAll() {
     setQuery("");
@@ -236,7 +231,6 @@ function Ledger({ wines, collector, currentYear, openWine }: {
             <span className="font-serif text-heading-sm text-ink">{plural(rows.length, "wine")}</span>
             <span className="tabular"> · {sealed} sealed</span>
           </p>
-          <p role="status" aria-atomic="true" className="sr-only">{announced}</p>
           <Field id={sortId} label="Sort by" className="flex flex-col">
             {(a11y) => (
               <select

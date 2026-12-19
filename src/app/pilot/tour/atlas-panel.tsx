@@ -7,7 +7,6 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { cn } from "@/lib/utils";
 import { RACK_BINS, RACK_COLUMNS, RACK_ROWS } from "./sample-cellar";
 import type { TourColour, TourPanelProps, TourRole, TourWine } from "./types";
-import { useKeyedAnnouncement } from "./use-keyed-announcement";
 import { plural, usd, windowState } from "./windows";
 
 /** Colour is written out in every bin; nothing here is carried by colour alone. */
@@ -86,8 +85,6 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
 
   const money = wine ? moneyFacts(wine, role) : [];
   const shown = country ? `${plural(shownBottles, "bottle")} from ${country}` : "All countries shown";
-  // Announced when the reader picks a country; a confirmed drink is announced by its receipt.
-  const announced = useKeyedAnnouncement(country ?? "", shown);
 
   return (
     <section className="flex flex-col gap-lg" aria-labelledby={`${id}-title`}>
@@ -120,7 +117,6 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
           <div className="flex flex-wrap items-baseline justify-between gap-xs">
             <h2 id={`${id}-rack`} className="font-serif text-heading-sm text-ink">Rack</h2>
             <p className="text-ledger text-grey">{shown}</p>
-            <p className="sr-only" aria-live="polite">{announced}</p>
           </div>
           {/* Bins never shrink below a 44px target. Five columns fit a 320px phone; if a wider
               rack ever does not, only this scroller moves sideways. The padding keeps focus rings inside. */}

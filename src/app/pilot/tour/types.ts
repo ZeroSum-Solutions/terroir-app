@@ -52,6 +52,8 @@ export type CountEntries = Record<string, CountEntry>;
 export type CountPanelProps = TourPanelProps & {
   entries: CountEntries;
   setEntries: Dispatch<SetStateAction<CountEntries>>;
+  /** Adds one line to the change log. The only way a panel writes to it. */
+  record: (text: string) => void;
 };
 export type ServicePanelProps = TourPanelProps & { size: number; setSize: (size: number) => void };
 export type WineDetailProps = TourPanelProps & { wine: TourWine; size: number };

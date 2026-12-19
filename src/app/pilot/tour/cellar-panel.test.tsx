@@ -79,6 +79,15 @@ describe("CellarPanel", () => {
     expect(p.openWine).toHaveBeenCalledWith("A5");
   });
 
+  it("writes the whole detail line, colour to grape, and wraps it rather than cutting it off", async () => {
+    const container = await mount(<CellarPanel {...props("manager")} />);
+    const row = [...container.querySelectorAll("li button")].find((item) => item.textContent?.includes("Brisolet"))!;
+    const detail = [...row.querySelectorAll("span")].find((item) => item.textContent?.startsWith("Red · Orvelline"))!;
+    expect(detail.textContent).toBe("Red · Orvelline · Douro · Touriga Nacional");
+    expect(detail.className).not.toMatch(/truncate|hidden|whitespace-nowrap/);
+    expect(detail.className).toContain("break-words");
+  });
+
   it("never features a wine outside its window or without sealed stock", () => {
     const wines = sampleCellar(YEAR).map((wine) => (wine.id === "A5" ? { ...wine, bottles: 0 } : wine));
     expect(drinkFirst(wines, YEAR)?.id).toBe("A2");
@@ -95,7 +104,7 @@ describe("CellarPanel", () => {
     expect(hold.getAttribute("aria-pressed")).toBe("true");
     expect(filter(container, "All").getAttribute("aria-pressed")).toBe("false");
     expect(rows(container)).toHaveLength(2);
-    expect(container.querySelector('[role="status"]')!.textContent).toContain("2 wines");
+    expect(container.textContent).toContain("2 wines");
     await click(filter(container, "Past window"));
     expect(rows(container).map((row) => row.textContent)).toEqual([
       expect.stringContaining("Gristavel"),

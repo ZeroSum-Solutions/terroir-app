@@ -30,6 +30,7 @@ vi.mock("./insights-panel", () => ({ InsightsPanel: stub("insights") }));
 vi.mock("./overview-panel", () => ({ OverviewPanel: stub("overview") }));
 vi.mock("./service-panel", () => ({ ServicePanel: stub("service") }));
 vi.mock("./count-panel", () => ({
+  isCounted: (wine: { id: string }, entries: Record<string, { submitted?: boolean }>) => Boolean(entries[wine.id]?.submitted),
   CountPanel: (props: CountPanelProps) => (
     <section data-panel="count">
       <p data-testid="a1">{props.wines.find((item) => item.id === "A1")!.bottles}</p>

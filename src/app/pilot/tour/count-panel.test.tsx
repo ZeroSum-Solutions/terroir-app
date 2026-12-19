@@ -20,6 +20,7 @@ type Calls = {
   propose: ReturnType<typeof vi.fn<(id: string, action: StockAction, amount: number) => void>>;
   openWine: ReturnType<typeof vi.fn<(id: string) => void>>;
   go: ReturnType<typeof vi.fn<(screen: string) => void>>;
+  log: ReturnType<typeof vi.fn<(text: string) => void>>;
   latest: { entries: CountEntries };
   record: (entries: CountEntries) => void;
 };
@@ -37,6 +38,7 @@ function Harness({ wines, initial, calls }: { wines: TourWine[]; initial: CountE
       propose={calls.propose}
       entries={entries}
       setEntries={setEntries}
+      record={calls.log}
     />
   );
 }
@@ -44,7 +46,7 @@ function Harness({ wines, initial, calls }: { wines: TourWine[]; initial: CountE
 function makeCalls(): Calls {
   const latest = { entries: {} as CountEntries };
   return {
-    propose: vi.fn(), openWine: vi.fn(), go: vi.fn(), latest,
+    propose: vi.fn(), openWine: vi.fn(), go: vi.fn(), log: vi.fn(), latest,
     record: (entries) => { latest.entries = entries; },
   };
 }
@@ -178,28 +180,53 @@ describe("CountPanel", () => {
     expect(quantity(container).value).toBe("1");
   });
 
-  it("speaks each count event once, from a single live region", async () => {
+  it("has no live region of its own and describes the field by visible text", async () => {
     const { container } = await render();
     const a1 = sampleCellar(YEAR).find((wine) => wine.id === "A1")!;
-    const regions = container.querySelectorAll("[aria-live]");
-    expect(regions).toHaveLength(1);
-    expect(container.querySelectorAll('[role="status"]')).toHaveLength(0);
-    const live = regions[0];
-    const input = quantity(container);
-    const described = (input.getAttribute("aria-describedby") ?? "").split(" ").map((ref) => document.getElementById(ref));
-    expect(described.some((node) => node?.hasAttribute("aria-live"))).toBe(false);
+    expect(container.querySelectorAll("[aria-live], [role=status], [role=alert], [role=log]")).toHaveLength(0);
+    const described = (quantity(container).getAttribute("aria-describedby") ?? "").split(" ").map((ref) => document.getElementById(ref));
     expect(described.map((node) => node?.textContent).join(" ")).toContain(`Bin A1, ${a1.name} ${a1.vintage}.`);
 
-    await click(byLabel(container, "Add one bottle"));
-    expect(live.textContent).toBe("Bin A1: 1 extra. 0 of 15 bins counted.");
-    // Choosing a reason changes nothing the reader typed or counted, so the region stays as it was.
-    await choose(container.querySelector("select")!, "New delivery");
-    expect(live.textContent).toBe("Bin A1: 1 extra. 0 of 15 bins counted.");
+    await type(quantity(container), "");
+    expect(container.querySelectorAll("[aria-live], [role=status], [role=alert], [role=log]")).toHaveLength(0);
+    const error = document.getElementById(quantity(container).getAttribute("aria-describedby")!.split(" ").find((ref) => ref.endsWith("-quantity-error"))!);
+    expect(error?.textContent).toBe("Enter a whole number from 0 to 9,999.");
+  });
 
-    await click(byLabel(container, "Remove one bottle"));
+  it("keeps a typed draft and its reason when the bin's stock changes, and says so", async () => {
+    const wines = sampleCellar(YEAR);
+    const a1 = wines.find((wine) => wine.id === "A1")!;
+    // The bin's sealed stock moved through another path after the draft was typed.
+    const moved = wines.map((wine) => (wine.id === "A1" ? { ...wine, bottles: wine.bottles - 1 } : wine));
+    const view = await render(
+      { A1: { expected: a1.bottles, value: a1.bottles + 2, reason: "New delivery", submitted: false } },
+      moved,
+    );
+    const text = view.container.textContent ?? "";
+    expect(text).toContain(`Stock changed to ${a1.bottles - 1} since you typed. Check your count.`);
+    expect(quantity(view.container).value).toBe(String(a1.bottles + 2));
+    expect(view.container.querySelector("select")!.value).toBe("New delivery");
+    expect(view.calls.latest.entries.A1).toMatchObject({ value: a1.bottles + 2, reason: "New delivery" });
+    // Typing again clears the notice: the draft now agrees with the stock it was typed against.
+    await click(byLabel(view.container, "Add one bottle"));
+    expect(view.container.textContent).not.toContain("since you typed");
+  });
+
+  it("logs a finished count once, only when the last bin is counted", async () => {
+    const wines = sampleCellar(YEAR);
+    const rest = Object.fromEntries(
+      wines.filter((wine) => wine.id !== "A1").map((wine) => [wine.id, { expected: wine.bottles, value: wine.bottles, reason: "", submitted: true }]),
+    );
+    const { container, calls } = await render(rest);
+    await click(byText(container, "Finish count"));
+    expect(calls.log).toHaveBeenCalledTimes(1);
+    expect(calls.log).toHaveBeenCalledWith("Count complete: 15 bins counted.");
+  });
+
+  it("does not log a bin that is counted before the last", async () => {
+    const { container, calls } = await render();
     await click(byText(container, "Count and next"));
-    expect(live.textContent).toBe("Bin A2: Matches stock. 1 of 15 bins counted.");
-    expect(container.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("1");
+    expect(calls.log).not.toHaveBeenCalled();
   });
 
   it("opens wine details and jumps between bins", async () => {

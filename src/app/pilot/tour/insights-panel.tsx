@@ -4,7 +4,6 @@ import { useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { InsightsHeatmap, amountText } from "./insights-heatmap";
 import type { TourPanelProps, TourRole, TourWine } from "./types";
-import { useKeyedAnnouncement } from "./use-keyed-announcement";
 import { LENSES, insightsModel, pct, plural, usd, windowState, type Group, type Lens, type Measure } from "./windows";
 
 const DRILL_ID = "tour-insights-drill";
@@ -107,17 +106,16 @@ function Segmented<T extends string>({ id, label, options, value, onChange }: {
 export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, propose }: TourPanelProps) {
   const [lens, setLens] = useState<Lens>("window");
   const [chosen, setChosen] = useState<Measure>("bottles");
-  const [picked, setPicked] = useState<string | null>(null);
+  // The shown group is held by its id. It starts as the first group at mount and changes only
+  // when the reader picks a group or a lens, so a reorder after a confirmed change never swaps it.
+  const [shown, setShown] = useState<string | null>(
+    () => insightsModel(wines, "window", "bottles", role === "collector", currentYear).groups[0]?.key ?? null,
+  );
 
   const collector = role === "collector";
   const measure: Measure = role === "staff" ? "bottles" : chosen;
   const model = insightsModel(wines, lens, measure, collector, currentYear);
-  const selected = model.groups.find((g) => g.key === picked) ?? model.groups[0];
-  const size = selected ? (measure === "bottles" ? selected.bottles : selected.value) : 0;
-  const total = measure === "bottles" ? model.bottles : model.value;
-  // Announced for the reader's own choices; a confirmed change is announced by its receipt.
-  const announced = useKeyedAnnouncement(`${lens}|${measure}|${selected?.key ?? ""}`,
-    selected ? `${selected.label}: ${amountText(size, measure)}, ${pct(size, total)}% of the total.` : "");
+  const selected = model.groups.find((g) => g.key === shown) ?? model.groups[0];
 
   const head = (
     <header className="flex flex-col gap-2xs">
@@ -165,7 +163,7 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
           value={lens}
           onChange={(next) => {
             setLens(next);
-            setPicked(null);
+            setShown(insightsModel(wines, next, measure, collector, currentYear).groups[0]?.key ?? null);
           }}
         />
         {role === "staff" ? null : (
@@ -182,7 +180,7 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
             measure={measure}
             selected={selected.key}
             controls={DRILL_ID}
-            onPick={setPicked}
+            onPick={setShown}
           />
         </section>
 
@@ -239,8 +237,6 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
           </div>
         </section>
       </div>
-
-      <p className="sr-only" aria-live="polite">{announced}</p>
     </section>
   );
 }

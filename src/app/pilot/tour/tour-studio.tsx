@@ -9,9 +9,9 @@ import { cn } from "@/lib/utils";
 import { AskPanel } from "./ask-panel";
 import { AtlasPanel } from "./atlas-panel";
 import { CellarPanel } from "./cellar-panel";
-import { appendLogged, ChangeLog, loggedText, type LoggedChange } from "./change-log";
+import { appendLogged, ChangeLog, completeText, loggedText, type LoggedChange } from "./change-log";
 import { entryAfterSave, withEntry } from "./count-entries";
-import { CountPanel } from "./count-panel";
+import { CountPanel, isCounted } from "./count-panel";
 import { InsightsPanel } from "./insights-panel";
 import { OverviewPanel } from "./overview-panel";
 import { ROLES, RolePicker } from "./role-picker";
@@ -45,7 +45,8 @@ type Sheet =
  * The sample cellar tour: one in-memory cellar seen as a collector, an owner,
  * a manager or a member of staff. Panels never change wines themselves; they
  * propose a change, the tour previews it in a sheet, and only Confirm applies
- * it. Each confirmed change is added to a visible log.
+ * it. Each confirmed change is added to a visible log, which is the tour's one
+ * live region. Selecting, navigating and opening sheets never write to it.
  */
 export function TourStudio({ currentYear }: { currentYear: number }) {
   const [wines, setWines] = useState<TourWine[]>(() => sampleCellar(currentYear));
@@ -121,16 +122,25 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
     },
   };
 
+  /** Adds one item to the change log. */
+  function record(text: string) {
+    logged.current += 1;
+    const entry = logged.current;
+    setLog((items) => appendLogged(items, entry, text));
+  }
+
   function save(change: Change) {
     const id = change.wine.id;
     const prior = entries[id];
     const after = entryAfterSave(change, prior);
     setWines((items) => items.map((item) => (item.id === id ? change.next : item)));
     if (after !== prior) setEntries((current) => withEntry(current, id, after));
-    const text = loggedText(change);
-    logged.current += 1;
-    const entry = logged.current;
-    setLog((items) => appendLogged(items, entry, text));
+    // One confirmed change is one log item, and a count that this change finishes says so in that item.
+    const changed = wines.map((item) => (item.id === id ? change.next : item));
+    const entriesNow = withEntry(entries, id, after);
+    const finishes = change.action === "count" &&
+      !wines.every((item) => isCounted(item, entries)) && changed.every((item) => isCounted(item, entriesNow));
+    record(finishes ? `${loggedText(change)} ${completeText(wines.length)}` : loggedText(change));
     refocus.current = true;
     close();
   }
@@ -187,7 +197,7 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
       case "insights": return <InsightsPanel {...props} />;
       case "overview": return <OverviewPanel {...props} />;
       case "service": return <ServicePanel {...props} size={size} setSize={setSize} />;
-      case "count": return <CountPanel {...props} entries={entries} setEntries={setEntries} />;
+      case "count": return <CountPanel {...props} entries={entries} setEntries={setEntries} record={record} />;
     }
   }
 

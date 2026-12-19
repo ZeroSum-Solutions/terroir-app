@@ -1,9 +1,9 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, click, mount } from "@/test/render";
 import { InsightsPanel } from "./insights-panel";
 import { sampleCellar } from "./sample-cellar";
-import type { TourPanelProps, TourRole } from "./types";
+import type { TourPanelProps, TourRole, TourWine } from "./types";
 
 vi.mock("motion/react", () => ({
   motion: {
@@ -131,5 +131,52 @@ describe("tour insights panel", () => {
   it("says when there is nothing to read", async () => {
     const root = await mount(<InsightsPanel {...props()} wines={[]} />);
     expect(root.textContent).toContain("There are no wines to read yet.");
+  });
+
+  describe("the shown group across a reorder", () => {
+    /** The panel inside a shell that can change stock from outside, as a confirmed change does. */
+    function Shell() {
+      const [wines, setWines] = useState<TourWine[]>(() => sampleCellar(2026));
+      return (
+        <>
+          <button type="button" data-testid="reorder" onClick={() => setWines((items) => items.map((w) => (w.id === "A2" ? { ...w, bottles: 8 } : w)))}>
+            Change stock
+          </button>
+          <InsightsPanel {...props("collector")} wines={wines} />
+        </>
+      );
+    }
+    const title = (root: ParentNode) => root.querySelector("#tour-insights-drill-title")!.textContent;
+    const order = (root: ParentNode) => rows(root).map((r) => r.textContent ?? "");
+    const change = (root: ParentNode) => click(root.querySelector('[data-testid="reorder"]')!);
+
+    it("keeps the first group it showed when no group was chosen", async () => {
+      const root = await mount(<Shell />);
+      await click(byText(group(root, "Group by"), "Grape")!);
+      expect(title(root)).toBe("Alvarinho");
+      const before = order(root);
+      await change(root);
+      expect(order(root)).not.toEqual(before);
+      expect(order(root)[0]).toContain("Grenache");
+      expect(title(root)).toBe("Alvarinho");
+      expect(root.querySelectorAll("[aria-live], [role=status], [role=alert], [role=log]")).toHaveLength(0);
+    });
+
+    it("keeps a group the reader chose", async () => {
+      const root = await mount(<Shell />);
+      await click(byText(group(root, "Group by"), "Grape")!);
+      await click(rows(root).find((r) => r.textContent?.includes("Malbec"))!);
+      expect(title(root)).toBe("Malbec");
+      await change(root);
+      expect(order(root)[0]).toContain("Grenache");
+      expect(title(root)).toBe("Malbec");
+    });
+
+    it("falls back to the first group only when the shown one is gone", async () => {
+      const root = await mount(<Shell />);
+      expect(title(root)).toBe("Past the window");
+      const gone = await mount(<InsightsPanel {...props()} wines={sampleCellar(2026).filter((w) => w.until >= 2026)} />);
+      expect(title(gone)).toBe("Last call");
+    });
   });
 });

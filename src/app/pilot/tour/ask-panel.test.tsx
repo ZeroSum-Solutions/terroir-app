@@ -69,7 +69,7 @@ describe("AskPanel", () => {
     expect(button(container, "Ask")?.disabled).toBe(true);
     const ideas = samples("owner", p.wines, YEAR);
     for (const idea of ideas) expect(button(container, idea)).toBeDefined();
-    expect(container.querySelector('[role="status"]')?.textContent).toBe("");
+    expect(container.querySelector("[data-answer]")?.textContent).toBe("");
   });
 
   it("answers a submitted question, remembers it and links to the next screen", async () => {
@@ -79,9 +79,8 @@ describe("AskPanel", () => {
     await submit(container, query);
     const expected = answer(query, p.wines, "owner", YEAR);
     expect(p.remember).toHaveBeenCalledWith(query);
-    const live = container.querySelector('[role="status"]')!;
-    expect(live.getAttribute("aria-live")).toBe("polite");
-    expect(live.textContent).toContain(expected.lead);
+    expect(container.querySelector("[aria-live], [role=status], [role=alert], [role=log]")).toBeNull();
+    expect(container.querySelector("[data-answer]")!.textContent).toContain(expected.lead);
     expect(cards(container)).toHaveLength(Math.min(LIMIT, expected.wines.length));
     expect(expected.next).toBeDefined();
     await click(button(container, SCREEN_LABEL[expected.next!])!);
@@ -92,7 +91,7 @@ describe("AskPanel", () => {
     const p = props({ query: "Where is bin B2?" });
     const container = await mount(<AskPanel {...p} />);
     const expected = answer("Where is bin B2?", p.wines, "owner", YEAR);
-    expect(container.querySelector('[role="status"]')?.textContent).toContain(expected.lead);
+    expect(container.querySelector("[data-answer]")?.textContent).toContain(expected.lead);
     expect(cards(container)).toHaveLength(1);
     expect(p.remember).not.toHaveBeenCalled();
     await click(button(cards(container)[0], "Details")!);
@@ -105,7 +104,7 @@ describe("AskPanel", () => {
     const idea = samples("manager", p.wines, YEAR)[3];
     await click(button(container, idea)!);
     expect(p.remember).toHaveBeenCalledWith(idea);
-    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+    expect(container.querySelector("[data-answer]")?.textContent).toContain(
       answer(idea, p.wines, "manager", YEAR).lead,
     );
     expect(button(container, idea)?.getAttribute("aria-current")).toBe("true");
@@ -130,7 +129,7 @@ describe("AskPanel", () => {
 
   it("keeps cost away from staff", async () => {
     const container = await mount(<AskPanel {...props({ role: "staff", query: "What is the stock worth at cost?" })} />);
-    expect(container.querySelector('[role="status"]')?.textContent).toContain("The staff view leaves cost out.");
+    expect(container.querySelector("[data-answer]")?.textContent).toContain("The staff view leaves cost out.");
     expect(cards(container)).toHaveLength(0);
     expect(container.textContent).not.toMatch(/at cost,|paid/);
   });

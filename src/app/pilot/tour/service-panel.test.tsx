@@ -120,7 +120,8 @@ describe("ServicePanel", () => {
     expect(container.querySelector(`label[for="${input.id}"]`)?.textContent).toBe("Search wines by the glass");
     await type(input, "riesling");
     expect(container.querySelectorAll("li")).toHaveLength(1);
-    expect(container.querySelector('[role="status"]')?.textContent).toBe("1 wine by the glass");
+    expect(container.textContent).toContain("1 wine by the glass");
+    expect(container.querySelector("[aria-live], [role=status], [role=alert], [role=log]")).toBeNull();
     await type(input, "nothing like this");
     expect(container.textContent).toContain("No matching wines by the glass.");
     await click(button(container, "Show all wines"));

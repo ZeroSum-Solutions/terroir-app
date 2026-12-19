@@ -4,7 +4,6 @@ import { useId, useRef, useState } from "react";
 import { LayoutGrid, Search, X } from "lucide-react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { ServicePanelProps, TourRole, TourWine } from "./types";
-import { useKeyedAnnouncement } from "./use-keyed-announcement";
 import { plural, usd } from "./windows";
 
 export const POUR_SIZES = [75, 125, 150] as const;
@@ -123,9 +122,6 @@ export function ServicePanel({ wines, role, openWine, go, propose, size, setSize
   // Open bottles lead. Their places are kept through pours and opens so cards do not jump.
   const [initiallyOpen] = useState(() => new Set(open.map((wine) => wine.id)));
   const pours = open.reduce((total, wine) => total + Math.floor(wine.remaining / size), 0);
-  // Announced when the pour size changes; a confirmed pour is announced by its receipt.
-  const announced = useKeyedAnnouncement(String(size),
-    `${plural(open.length, "open bottle")} · ${plural(pours, "full pour")} of ${size} ml available`);
   const search = fold(query);
   const results = list
     .filter((wine) => !search || matches(wine, search))
@@ -194,7 +190,7 @@ export function ServicePanel({ wines, role, openWine, go, propose, size, setSize
         </PressButton>
       </div>
 
-      <p role="status" className="text-body-sm text-grey">
+      <p className="text-body-sm text-grey">
         {plural(results.length, "wine")} by the glass
       </p>
       {results.length ? (
@@ -218,7 +214,6 @@ export function ServicePanel({ wines, role, openWine, go, propose, size, setSize
           {search ? <PressButton onClick={clearSearch}>Show all wines</PressButton> : null}
         </div>
       )}
-      <p role="status" aria-atomic="true" className="sr-only">{announced}</p>
     </section>
   );
 }

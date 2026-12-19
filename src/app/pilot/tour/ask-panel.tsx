@@ -153,7 +153,7 @@ export function AskPanel({ wines, role, currentYear, openWine, go, propose, quer
         </PressButton>
       </form>
 
-      <div role="status" aria-live="polite">
+      <div data-answer>
         {result ? (
           <div key={turn} className="flex flex-col gap-2xs">
             <p className="text-caption uppercase tracking-[0.13em] text-grey">{asked}</p>
