@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { PROFILE } from './next-ten-bootstrap-app.mjs';
 
 test('handle-less VM startup and pre-ready simulated signal naturally exit70 without success markers', () => {
@@ -12,7 +13,7 @@ test('handle-less VM startup and pre-ready simulated signal naturally exit70 wit
   for (const name of ['hang', 'pre-ready-signal']) {
     const argv = [PROFILE.node, '--experimental-vm-modules',
       fileURLToPath(new URL('./next-ten-startup-default-worker.mjs', import.meta.url)), name];
-    const env = { PATH: '/usr/bin:/bin', HOME: '/Users/zero', LANG: 'en_US.UTF-8',
+    const env = { PATH: '/usr/bin:/bin', HOME: homedir(), LANG: 'en_US.UTF-8',
       LC_ALL: 'en_US.UTF-8', __CF_USER_TEXT_ENCODING: '0x1F5:0x0:0x0' };
     const result = spawnSync(argv[0], argv.slice(1), {
       env,

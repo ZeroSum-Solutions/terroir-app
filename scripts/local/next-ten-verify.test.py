@@ -142,11 +142,11 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(set(c._node.AUTH_SUPPORT),{'scripts/local/next-ten/verify_node_tests.py','scripts/local/next-ten/verify_node_test_inputs.json'})
 
     def test_node_inconsistent_committed_pin_reaches_exact_join_without_source_write(self):
-        value=json.loads(c._node._DATA);value['node_sha256']='0'*64
+        value=json.loads(c._node._DATA);value['node_sha256']='0'*64  # changed: the cache below is the token-expanded copy
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/'inputs.json';path.write_text(json.dumps(value))
             raw=path.read_bytes();original=c.source_file;name='scripts/local/next-ten/verify_node_test_inputs.json'
-            with patch.object(c._node,'_DATA',raw),patch.object(c._node,'_INPUTS',value),\
+            with patch.object(c._node,'_DATA',raw),patch.object(c._node,'_INPUTS',c._node._expand(raw)),\
               patch.object(c,'source_file',side_effect=lambda n,**kw:raw if n==name else original(n,**kw)),\
               self.assertRaisesRegex(c.Refusal,'inconsistent Node binary pin'):
                 c._node.check_inputs(c,{name:c.digest(raw)})

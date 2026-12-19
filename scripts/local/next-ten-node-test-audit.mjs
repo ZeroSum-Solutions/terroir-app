@@ -8,12 +8,14 @@ import { fileURLToPath } from 'node:url';
 import Module, { registerHooks, syncBuiltinESMExports, isBuiltin } from 'node:module';
 const ROOT=fileURLToPath(new URL('../../',import.meta.url));
 const SELF=fileURLToPath(import.meta.url);
-const NODE='/Users/zero/.nvm/versions/node/v24.18.0/bin/node';
+const NODE=process.execPath;
 const read=fs.readFileSync,real=fs.realpathSync,write=process.stdout.write.bind(process.stdout);
 const sha=(raw)=>createHash('sha256').update(raw).digest('hex');
 const INPUT=path.join(ROOT,'scripts/local/next-ten/verify_node_test_inputs.json');
 const inputRaw=Reflect.apply(read,fs,[INPUT]);
-const inputs=JSON.parse(inputRaw),allowed=new Set(inputs.source_files);
+// The manifest names the checkout as <repo> and the Node binary as <node>; both are bound here.
+const token=(value)=>JSON.stringify(value).slice(1,-1);
+const inputs=JSON.parse(String(inputRaw).replaceAll('<repo>',token(ROOT.replace(/\/$/,''))).replaceAll('<node>',token(NODE))),allowed=new Set(inputs.source_files);
 const rows=new Map(),loads=new Map(),builtins=new Set(),virtual=[],children=[];
 let busy=false,frozen=false;
 function file(value){
