@@ -268,3 +268,40 @@ for (const [name, [body, fixture]] of Object.entries(ACROSS_INCLUDE)) {
     });
   });
 }
+
+// Corners where psql reads a number differently from the check (review of #47, W1 and W2). In each
+// body psql runs the `\!` line as a meta-command; the check, without the number rules, reads it as
+// a comment or as part of a dollar-quoted body. They are refused as malformed numbers.
+const NUMBER_CORNERS = {
+  "an exponent marker with no digits before a -- (W1)": ["select 1e--\\! true\nselect 1;", /malformed number/],
+  "an exponent sign followed by a non-digit (W1)": ["select 1e+x;", /malformed number/],
+  "a dollar tag right after a number with an underscore (W2)": ["select 1_$a$ \\r\n\\! true\nselect $a$\n-- $a$;", /dollar sign right after a number/],
+};
+
+for (const [name, [body, reason]] of Object.entries(NUMBER_CORNERS)) {
+  test(`a forward suite with ${name} is refused before the run`, () => {
+    withSuites({ "supabase/tests/f.sql": suite(body) }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), new RegExp(`REFUSING: supabase/tests/f\\.sql .*${reason.source}`));
+    });
+  });
+}
+
+// psql's line reader drops the rest of a line after a NUL byte and joins the next line to it (W3).
+const CONTROL_BYTES = {
+  "a NUL byte (W3)": "select 'x' \0 '\n\\! true\n\0 '\n;",
+  "a form feed": "select 1;\fselect 2;",
+  "a DEL byte": "select 1;\x7f",
+};
+
+for (const [name, body] of Object.entries(CONTROL_BYTES)) {
+  test(`a forward suite with ${name} is refused before the run`, () => {
+    withSuites({ "supabase/tests/f.sql": suite(body) }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: supabase\/tests\/f\.sql .*control byte/);
+    });
+  });
+  test(`an included fixture with ${name} is refused before the run`, () => {
+    withSuites({ "supabase/tests/f.sql": suite("\\ir fixtures/fx.sql"), "supabase/tests/fixtures/fx.sql": `${body}\n` }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: supabase\/tests\/f\.sql .*fixtures\/fx\.sql.*control byte/);
+    });
+  });
+}
