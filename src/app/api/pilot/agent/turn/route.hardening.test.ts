@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
-import { deriveTurnIdentity, type TurnContext } from "@/domains/agents/conversation";
+import { deriveTurnIdentity, type TurnContext, type TurnTools } from "@/domains/agents/conversation";
 import { APPROVAL, CONVERSATION, PACKAGE, fakeTools, scriptedModel, toolsRunning, turnContext } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { FAKE_BUSINESS_A, FAKE_BUSINESS_B, FAKE_TWO_CONTEXTS, FAKE_USER, FAKE_VENUE_A1, FAKE_VENUE_B1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
 
@@ -26,7 +26,7 @@ const placed = (): TurnContext => ({ ...turnContext(), actor: { ...turnContext()
 
 let agent: { rpc: ReturnType<typeof vi.fn> };
 
-function configure(buildContext: (request: { scope: { businessId: string; venueId: string } }) => Promise<unknown>, script: unknown[] = [PROPOSE], tools = fakeTools()) {
+function configure(buildContext: (request: { scope: { businessId: string; venueId: string } }) => Promise<unknown>, script: unknown[] = [PROPOSE], tools: TurnTools = fakeTools()) {
   const build = vi.fn(buildContext);
   resolveAssistantMock.mockReturnValue({ model: scriptedModel(script), tools, buildContext: build });
   return build;

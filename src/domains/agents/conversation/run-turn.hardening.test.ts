@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ProposalError } from "../proposal";
 import { deriveTurnIdentity } from "./ids";
-import type { TurnContext, TurnResult } from "./ports";
+import type { ModelStep, TurnContext, TurnResult, TurnTools } from "./ports";
 import { runTurn } from "./run-turn";
 import {
   APPROVAL, BUSINESS, CONVERSATION, OTHER_VENUE, PACKAGE, VENUE, fakeTools, memoryProposals, scriptedModel, toolsRunning, turnContext,
@@ -20,7 +20,7 @@ function proposalOf(result: TurnResult) {
   return result.proposal;
 }
 
-const go = (context: TurnContext, script: unknown[], store = memoryProposals(), tools = fakeTools(), history: { role: "user" | "assistant"; text: string }[] = []) =>
+const go = (context: TurnContext, script: unknown[], store = memoryProposals(), tools: TurnTools = fakeTools(), history: { role: "user" | "assistant"; text: string }[] = []) =>
   runTurn({ context, message: "Receive six bottles.", history, model: scriptedModel(script), tools, writer: store.writer });
 
 describe("item 1: canonical identity", () => {
@@ -55,7 +55,7 @@ describe("item 2: adapters cannot move the turn", () => {
   });
 
   it("a model that grants itself a capability is still refused", async () => {
-    const model = { next: async ({ context }: { context: TurnContext }) => { context.actor.capabilities.push("can_receive"); return PROPOSE; } };
+    const model = { next: async ({ context }: { context: TurnContext }) => { context.actor.capabilities.push("can_receive"); return PROPOSE as ModelStep; } };
     const store = memoryProposals();
     const result = await runTurn({ context: turnContext({ capabilities: [] }), message: "Receive six.", history: [], model, tools: fakeTools(), writer: store.writer });
     expect(result).toEqual({ kind: "refused", reason: "capability_missing" });
