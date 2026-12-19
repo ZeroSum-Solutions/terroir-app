@@ -49,6 +49,10 @@ cutoff or the underlying rows changed after review.
 
 ## Proof
 
+A sale and a recorded pour can be evidence of the same consumption. The commercial and
+physical balances are kept separately and compared at the same cutoff. Required fixture:
+one linked sale and pour reduce expected stock exactly once.
+
 Golden closing shifts built from synthetic data, covering: a clean close, voids, a
 duplicate import, unmatched pours, a late receipt, a transfer in flight, a concurrent
 correction and a reversal. Each fixture has a fixed expected variance table. The same input

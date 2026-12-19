@@ -76,14 +76,19 @@ idempotency key. A changed bottle or draft needs a fresh review.
   against the evaluation set before promotion, behind a flag, with the previous version
   kept for rollback. Nothing changes prompts, permissions or code automatically.
 - **Proactive.** A background job prepares a daily brief and Today cards (variance,
-  reorder, drinking windows) as proposals.
+  reorder, drinking windows). Advisory cards are separate from executable proposals. A
+  background job needs its own narrowly authorized identity before it may create a
+  proposal; until that exists the brief shows advisory cards only. The recipient's
+  permissions are rechecked before either is shown.
 
 ## Scale and isolation
 
 - Row-level security and capability checks on conversations, preferences, retrieval
   documents, embeddings and jobs. Authorized candidates are filtered before vector ranking.
-- Cache keys include tenant, venue, actor visibility and policy revision. Shared public
-  wine knowledge is stored apart from tenant data.
+- Cache keys for private results include tenant, venue, policy revision, the acting member
+  and that member's effective grant revision. A change to a member's access invalidates
+  their entries. Two members of one venue with different permissions never share a cached
+  private result. Shared public wine knowledge is stored apart from tenant data.
 - Bounded, indexed queries and incremental summaries replace the paged reads that stop at
   10,000 rows (`src/adapters/pilot/physical-stock.ts`, `src/adapters/pilot/pos-read.ts`).
 - Durable, idempotent background jobs with fair per-tenant scheduling and bounded retries.
