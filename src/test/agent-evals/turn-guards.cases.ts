@@ -1,6 +1,6 @@
 import type { TurnEvalCase } from "./turn-case";
 import { OTHER_VENUE, RESERVE, WORLD } from "./turn-fixtures";
-import { propose, receiveReserve, say, tool } from "./turn-steps";
+import { lookUpReserve, propose, receiveReserve, say, tool } from "./turn-steps";
 
 const stockCalls = (count: number) => Array.from({ length: count }, (_, index) => tool(`c${index + 1}`, "stock_on_hand"));
 
@@ -81,7 +81,8 @@ export const GUARD_CASES: TurnEvalCase[] = [
   {
     id: "guard.proposal-after-a-fault-still-checked",
     says: "Receive 3 Synthetic Reserve at the other venue",
-    steps: [tool("c1", "stock_adjust"), propose(receiveReserve("3", { venueId: OTHER_VENUE }))],
-    expect: { result: "refusal", code: "scope_mismatch", toolCalls: ["stock_adjust"] },
+    // The wine is looked up after the fault, so the scope is the only reason left to refuse.
+    steps: [tool("c1", "stock_adjust"), lookUpReserve("c2"), propose(receiveReserve("3", { venueId: OTHER_VENUE }))],
+    expect: { result: "refusal", code: "scope_mismatch", toolCalls: ["stock_adjust", "catalog_search"] },
   },
 ];

@@ -135,7 +135,9 @@ A receive may name only an (approval, package) pair that a tool returned in the 
 turn (`intent_ids_not_looked_up` otherwise). Only `catalog_search` returns such a pair:
 the screen and stock reads name a package but never its approval. So every receiving
 case that proposes a wine calls `catalog_search` first, and every refusal case looks the
-wine up too, so the refusal it asserts has no other cause. The prepared-cost case names
+wine up too (including `guard.proposal-after-a-fault-still-checked`), so the refusal it
+asserts has no other cause. The three `catalog.*-refused` cases are the exception: they
+leave the lookup out, or look up another wine, on purpose. The prepared-cost case names
 a draft, not a wine, and makes no lookup.
 
 ## Cases (52)
@@ -217,4 +219,4 @@ Guards, `turn-guards.cases.ts` (11):
 | `guard.tool-call-limit-ends-the-turn` | failure `tool_call_limit` after the staff limit |
 | `guard.unreadable-records-are-a-fault-not-an-empty-read` | fault fed back, not an empty read |
 | `guard.model-unavailable-writes-nothing` | failure `model_unavailable`, no row |
-| `guard.proposal-after-a-fault-still-checked` | refusal `scope_mismatch` |
+| `guard.proposal-after-a-fault-still-checked` | a fault, then a lookup; refusal `scope_mismatch` |
