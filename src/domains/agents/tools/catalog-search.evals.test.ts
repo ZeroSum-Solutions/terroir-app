@@ -25,6 +25,10 @@ const CELLAR = {
   rosemary: wine(8, "Synthetic Estate", "Rosemary Hill", 2021),
   riesling: wine(9, "Synthetic Estate", "Riesling", 2019, 2000),
   koshu: wine(10, "Synthetic Estate", "甲州", 2019),
+  planA18: wine(11, "Synthetic Estate", "Plan A", 2018),
+  planB19: wine(12, "Synthetic Estate", "Plan B", 2019),
+  cuvee2000: wine(13, "Synthetic Estate", "Cuvée 2000", 2019),
+  bin389: wine(14, "Synthetic Estate", "Bin 389", 2020),
 } as const;
 type Name = keyof typeof CELLAR;
 
@@ -49,6 +53,18 @@ const CASES: { says: string; match: string; wines: Name[] }[] = [
   { says: "riesling 2000", match: "partial", wines: ["riesling"] },
   { says: "poyeux magnum", match: "partial", wines: ["poyeux"] },
   { says: "甲州 2018", match: "partial", wines: ["koshu"] },
+  // A number that could be a name, a vintage or a size is never guessed.
+  { says: "plan a 2018", match: "exact", wines: ["planA18"] },
+  { says: "plan a 2019", match: "partial", wines: ["planA18", "planB19"] },
+  { says: "cuvée 2000", match: "partial", wines: ["cuvee2000"] },
+  { says: "cuvée 2000 2019", match: "exact", wines: ["cuvee2000"] },
+  { says: "bin 389", match: "exact", wines: ["bin389"] },
+  { says: "bin 750", match: "partial", wines: ["bin389"] },
+  { says: "rougeard 2019 750", match: "partial", wines: ["rougeard19"] },
+  { says: "riesling 2,000ml 2019", match: "exact", wines: ["riesling"] },
+  // Details alone name no wine: candidates, never a confident pick.
+  { says: "magnum", match: "partial", wines: ["rougeard19Magnum"] },
+  { says: "2020", match: "partial", wines: ["bin389"] },
   // A whole sentence still points at the wine, marked partial.
   { says: "six bottles of les poyeux from the delivery", match: "partial", wines: ["poyeux"] },
   // Not on the list: nothing, never the nearest stranger.
