@@ -14,6 +14,8 @@ export const SERVER_ACTION = "server action";
 export const ROUTE_FILE_NAMES = ["route.ts", "route.tsx", "route.js", "route.jsx", "route.mjs"] as const;
 /** Folders a router could read outside src/app. Each one fails the test, so no write can sit there unseen. */
 export const UNSUPPORTED_ROUTER_ROOTS = ["app", "pages", "src/pages"] as const;
+/** Next config files. A `pageExtensions` setting in one would change which names are route files, so it fails the test. */
+export const NEXT_CONFIG_FILES = ["next.config.ts", "next.config.mjs", "next.config.js", "next.config.cjs", "next.config.mts"] as const;
 
 /** Proposal transport markers: the two writer factories, the function migration 0170 defines to create a proposal, and the propose-only client's path and fetch. */
 export const TRANSPORT_MARKERS = [
@@ -30,6 +32,7 @@ const USE_SERVER = /["'`]use server["'`]/;
 const WRITE_WORD = new RegExp(`\\b(${WRITE_METHODS.join("|")})\\b`);
 const RE_EXPORT = /\bexport\s*\*|\bexport\s*(type\s*)?\{[^}]*\}\s*from\b/;
 const NAME_ESCAPE = /\\u[0-9a-fA-F{]/;
+const COMMON_JS = /\bmodule\.exports\b|\bexports\s*[.[]|\brequire\s*\(/;
 
 /** Every file under src/, relative and sorted. Nothing is skipped by folder, node_modules included, except a
  * __tests__ folder; test files are skipped by name. A symbolic link throws. */
@@ -48,8 +51,10 @@ export function srcFiles(root: string): string[] {
 }
 
 export const isRouteFile = (file: string) => file.startsWith("src/app/") && (ROUTE_FILE_NAMES as readonly string[]).includes(path.posix.basename(file));
-/** Fails closed: a write method named as a word anywhere (comments included), any re-export, or an identifier escape. */
-export const isWriteRouteText = (text: string) => WRITE_WORD.test(text) || RE_EXPORT.test(text) || NAME_ESCAPE.test(text);
+/** Fails closed: a write method named as a word anywhere (comments included), any re-export, an identifier escape,
+ * or a CommonJS export or require (which can hand over a handler without naming it). */
+export const isWriteRouteText = (text: string) =>
+  WRITE_WORD.test(text) || RE_EXPORT.test(text) || NAME_ESCAPE.test(text) || COMMON_JS.test(text);
 export const isServerActionText = (text: string) => USE_SERVER.test(text);
 
 /** Every write route file under src/app and every server action file under src/, by file. */
@@ -62,8 +67,11 @@ export function discoverWriteFiles(root: string): WriteFile[] {
   });
 }
 
-export const unsupportedRouterRoots = (root: string): string[] =>
-  UNSUPPORTED_ROUTER_ROOTS.filter((dir) => existsSync(path.join(root, dir))).map((dir) => `unsupported router root: ${dir}`);
+export const unsupportedRouterRoots = (root: string): string[] => [
+  ...UNSUPPORTED_ROUTER_ROOTS.filter((dir) => existsSync(path.join(root, dir))).map((dir) => `unsupported router root: ${dir}`),
+  ...NEXT_CONFIG_FILES.filter((file) => existsSync(path.join(root, file)) && readFileSync(path.join(root, file), "utf8").includes("pageExtensions"))
+    .map((file) => `unsupported pageExtensions setting: ${file}`),
+];
 
 /** Each write file is a row or under one exclusion, never both; each row and each exclusion matches a write file. */
 export function coverageFailures(files: readonly WriteFile[], rows: readonly RowKey[], outside: readonly OutsideEntry[]): string[] {

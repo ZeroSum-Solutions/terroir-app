@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -16,7 +16,7 @@ const POST = "export async function POST() { return new Response(null, { status:
 const GET = "export async function GET() { return new Response(null); }\n";
 const unclassified = (root: string) => coverageFailures(discoverWriteFiles(root), [], []);
 
-describe("the file walk finds write files in any folder shape", () => {
+describe("the file walk finds write files in each probed folder shape", () => {
   const shapes = [
     "src/app/[x]/pilot/zz/route.ts",
     "src/app/[...x]/route.ts",
@@ -52,6 +52,13 @@ describe("the file walk finds write files in any folder shape", () => {
     expect(unclassified(probe({ [file]: "export const P\\u004fST = async () => null;\n" }))).toEqual([`unclassified write file: ${file}`]);
   });
 
+  it("classifies a route file that hands over a handler through CommonJS", () => {
+    for (const text of ['module.exports = require("./handlers");\n', "exports.handler = async () => null;\n"]) {
+      const file = "src/app/api/zz-cjs/route.js";
+      expect(unclassified(probe({ [file]: text }))).toEqual([`unclassified write file: ${file}`]);
+    }
+  });
+
   it("leaves out a GET-only route file and a write word outside a route file", () => {
     expect(discoverWriteFiles(probe({ "src/app/api/zz/route.ts": GET, "src/lib/zz.ts": "const m = 'POST';\n", "src/app/zz/routes.ts": POST }))).toEqual([]);
   });
@@ -69,7 +76,7 @@ describe("the file walk finds write files in any folder shape", () => {
     expect(unclassified(root)).toEqual([`unclassified write file: ${file}`]);
   });
 
-  it("skips test files by name and files under a __tests__ folder, and nothing else", () => {
+  it("skips test files by name and files under a __tests__ folder, but reads a node_modules folder", () => {
     const root = probe({
       "src/app/api/zz/route.test.ts": POST,
       "src/app/api/zz/a.spec.tsx": '"use server"',
@@ -82,7 +89,7 @@ describe("the file walk finds write files in any folder shape", () => {
     expect(unclassified(kept)).toEqual(["unclassified write file: src/app/api/zz/node_modules/y/route.ts"]);
   });
 
-  it("throws on a symbolic link anywhere under src, node_modules folders included", () => {
+  it("throws on a symbolic link inside a node_modules folder under src", () => {
     const root = probe({ "src/x/node_modules/real.ts": "export {};\n" });
     symlinkSync(path.join(root, "src/x/node_modules/real.ts"), path.join(root, "src/x/node_modules/link.ts"));
     expect(() => discoverWriteFiles(root)).toThrow(/symbolic link/);
@@ -100,6 +107,12 @@ describe("the file walk finds write files in any folder shape", () => {
     mkdirSync(path.join(root, "pages"));
     expect(unsupportedRouterRoots(root)).toEqual(["unsupported router root: app", "unsupported router root: pages", "unsupported router root: src/pages"]);
     expect(unsupportedRouterRoots(probe())).toEqual([]);
+  });
+
+  it("fails when a Next config sets pageExtensions, which would change the route file names", () => {
+    const root = probe();
+    writeFileSync(path.join(root, "next.config.ts"), 'export default { pageExtensions: ["page.ts"] };\n');
+    expect(unsupportedRouterRoots(root)).toEqual(["unsupported pageExtensions setting: next.config.ts"]);
   });
 });
 
