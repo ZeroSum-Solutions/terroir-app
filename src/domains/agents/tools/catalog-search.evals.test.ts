@@ -10,9 +10,9 @@ import { catalogEntry, id } from "./fixtures.test-helper";
  *
  * The bar is every case: a wrong wine marked exact becomes a wrong receipt.
  */
-const wine = (n: number, producerName: string, wineName: string, vintageYear: number | null, volumeMl = 750) =>
+const wine = (n: number, producerName: string, wineName: string, vintageYear: number | null, volumeMl = 750, packageKind = "bottle") =>
   catalogEntry(n, { approvalId: id(800 + n), packageId: id(200 + n), wineId: id(100 + n), producerName, wineName,
-    vintageKind: vintageYear === null ? "non_vintage" : "year", vintageYear, volumeMl });
+    vintageKind: vintageYear === null ? "non_vintage" : "year", vintageYear, volumeMl, packageKind });
 
 const CELLAR = {
   rougeard19: wine(1, "Foucault", "Clos Rougeard", 2019),
@@ -30,9 +30,35 @@ const CELLAR = {
   cuvee2000: wine(13, "Synthetic Estate", "Cuvée 2000", 2019),
   bin389: wine(14, "Synthetic Estate", "Bin 389", 2020),
 } as const;
-type Name = keyof typeof CELLAR;
 
-const CASES: { says: string; match: string; wines: Name[] }[] = [
+/** Small catalogs for the review probes: each case names the rows it runs against. */
+const PROBES = {
+  pinotNoir18: wine(21, "Estate", "Pinot Noir", 2018),
+  pinotGris19: wine(22, "Noir Estate", "Pinot Gris", 2019),
+  sec18: wine(23, "Synthetic Estate", "Sec", 2018),
+  demiSec19: wine(24, "Synthetic Estate", "Demi-Sec", 2019),
+  cuvee1999: wine(25, "Synthetic Estate", "Cuvée 1999", 2000),
+  brutOne500: wine(26, "Synthetic Estate", "Brut 1", null, 500),
+  brut1500: wine(27, "Synthetic Estate", "Brut", null, 1500),
+  roseCan: wine(28, "Estate", "Rosé", null, 250, "can"),
+  roseBottle: wine(29, "Can Estate", "Rosé", null, 750, "bottle"),
+  madeiraNamed: wine(30, "Synthetic Lodge", "Madeira 1890", 1900),
+  madeiraAged: wine(31, "Synthetic Lodge", "Madeira", 1890),
+  brutCl18: wine(32, "Synthetic Estate", "Brut CL", 2018),
+  brut19: wine(33, "Synthetic Estate", "Brut", 2019),
+} as const;
+const ROWS = { ...CELLAR, ...PROBES };
+type Name = keyof typeof ROWS;
+const PLANS: Name[] = ["planA18", "planB19"];
+const PINOTS: Name[] = ["pinotNoir18", "pinotGris19"];
+const SECS: Name[] = ["sec18", "demiSec19"];
+const BRUTS: Name[] = ["brutOne500", "brut1500"];
+const ROSES: Name[] = ["roseCan", "roseBottle"];
+const MADEIRAS: Name[] = ["madeiraNamed", "madeiraAged"];
+const CL: Name[] = ["brutCl18", "brut19"];
+
+/** `among` is the catalog for the case; without it the case runs against the whole CELLAR. */
+const CASES: { says: string; match: string; wines: Name[]; among?: Name[] }[] = [
   // The person names one wine fully: safe to use without asking.
   { says: "Clos Rougeard 2019 750ml", match: "exact", wines: ["rougeard19"] },
   { says: "clos rougeard 2019 magnum", match: "exact", wines: ["rougeard19Magnum"] },
@@ -74,12 +100,40 @@ const CASES: { says: string; match: string; wines: Name[] }[] = [
   // No naming words: the whole list.
   { says: "", match: "all", wines: Object.keys(CELLAR) as Name[] },
   { says: "the wines", match: "all", wines: Object.keys(CELLAR) as Name[] },
+  // Review probe 1: a filler word never changes which wine is meant.
+  { says: "the Plan A 2019", match: "partial", wines: PLANS, among: PLANS },
+  { says: "Plan A 2019", match: "partial", wines: ["planB19"], among: ["planB19"] },
+  { says: "the plan a 2018", match: "partial", wines: ["planA18"], among: PLANS },
+  // Review probe 2: a weaker name match never displaces the wine named in full.
+  { says: "Pinot Noir 2019", match: "partial", wines: PINOTS, among: PINOTS },
+  { says: "Pinot Noir", match: "exact", wines: ["pinotNoir18"], among: PINOTS },
+  { says: "Sec 2019", match: "partial", wines: SECS, among: SECS },
+  // Review probe 3: one number claims one thing once.
+  { says: "Cuvée 2000 2000", match: "partial", wines: ["cuvee1999"], among: ["cuvee1999"] },
+  { says: "Bin 389 389", match: "partial", wines: ["bin389"], among: ["bin389"] },
+  // Review probe 4: a grouped size reads two ways, so it never picks one.
+  { says: "Brut,1,500ml", match: "partial", wines: BRUTS, among: BRUTS },
+  { says: "Brut 1\u202f500 ml", match: "partial", wines: BRUTS, among: BRUTS },
+  { says: "Brut 1.500ml", match: "partial", wines: BRUTS, among: BRUTS },
+  { says: "Brut 1 500ml", match: "partial", wines: BRUTS, among: BRUTS },
+  { says: "Brut 1500ml", match: "exact", wines: ["brut1500"], among: BRUTS },
+  // Review probe 5: package words are details, and "can" may also be a name.
+  { says: "Rosé can", match: "exact", wines: ["roseCan"], among: ROSES },
+  { says: "Rosé bottle", match: "exact", wines: ["roseBottle"], among: ROSES },
+  { says: "Can Estate Rosé", match: "partial", wines: ROSES, among: ROSES },
+  { says: "rosé bag in box", match: "partial", wines: ROSES, among: ROSES },
+  // Review warnings: a rival under another reading is found at every level; a bare unit is a word.
+  { says: "Madeirra 1890", match: "partial", wines: MADEIRAS, among: MADEIRAS },
+  { says: "Madeira 1890", match: "partial", wines: MADEIRAS, among: MADEIRAS },
+  { says: "Madeira 1890 1900", match: "exact", wines: ["madeiraNamed"], among: MADEIRAS },
+  { says: "Brut CL 2019", match: "partial", wines: CL, among: CL },
+  { says: "Brut 2019", match: "exact", wines: ["brut19"], among: CL },
 ];
 
 describe("catalog_search eval", () => {
-  const rows = Object.values(CELLAR);
-  const nameOf = new Map(Object.entries(CELLAR).map(([name, row]) => [row.approvalId, name]));
+  const nameOf = new Map(Object.entries(ROWS).map(([name, row]) => [row.approvalId, name]));
   const outcomes = CASES.map((entry) => {
+    const rows = (entry.among ?? (Object.keys(CELLAR) as Name[])).map((name) => ROWS[name]);
     const found = searchCatalog(rows, entry.says);
     const got = found.rows.map((row) => nameOf.get(row.approvalId)).sort();
     return { ...entry, got: { match: found.match, wines: got }, pass: found.match === entry.match && JSON.stringify(got) === JSON.stringify([...entry.wines].sort()) };
