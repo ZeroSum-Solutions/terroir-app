@@ -169,7 +169,8 @@ function refusePending(reason: string): never {
  * Finds what a pending run made, read-only in the owner session, by the run's
  * deterministic identities only: each Auth user by its email, each user's signup
  * restaurant by its name. Refuses another cluster, ids that are not this run's and
- * any identity that matches twice. With all seven users the provisioning may have
+ * any identity that matches twice. With fewer than seven users the run's operating
+ * group must be absent (the provisioning never committed). With all seven users the provisioning may have
  * committed, so it returns a whole run record; a signup restaurant that is gone (the
  * agent's, which provisioning strips) is named by an id of the run's block no row holds.
  */
@@ -192,7 +193,14 @@ function resolvePending(raw: PendingRun, ops: GuardedOps) {
     if (found.length > 1) refusePending(`matches ${found.length} signup restaurants of "${name}"`);
     if (found.length === 1) restaurants[name] = found[0];
   }
-  if (created.length < NAMES.length) return { created, restaurants, record: null };
+  if (created.length < NAMES.length) {
+    // Fewer users reads as a part-way setup only if the provisioning never committed:
+    // its one transaction made the run's operating group, so that row must be absent.
+    if (ops.ownerQuery(`SELECT 1 FROM public.operating_groups WHERE id = ${sqlLiteral(raw.ids.groupId)}::uuid`).length > 0) {
+      refusePending(`has ${created.length} of ${NAMES.length} Auth users, but its provisioning committed (its operating group exists)`);
+    }
+    return { created, restaurants, record: null };
+  }
   const record: PilotFreshRunRecord = {
     runId,
     systemIdentifier: raw.systemIdentifier,
@@ -213,8 +221,8 @@ export async function checkPendingPilotFreshRun(raw: PendingRun, deps: PilotFres
 /**
  * Removes exactly what a pending run record names, under the same ownership checks
  * as a complete one: with all seven users, as a whole run (./pilot-fresh-record
- * check first); with fewer, the provisioning transaction never ran, so as a
- * part-way setup (rollbackSetup).
+ * check first); with fewer, and the run's operating group absent, the provisioning
+ * transaction never committed, so as a part-way setup (rollbackSetup).
  */
 export async function cleanupPendingPilotFreshRun(raw: PendingRun, deps: PilotFreshDeps = {}): Promise<PilotFreshCleanupOutcome> {
   const ops = guardedOps(deps);

@@ -155,6 +155,26 @@ describe("agent:viewer steps", () => {
     expect(stack.db.users.size).toBe(0);
   });
 
+  it("refuses a pending record with fewer users when the run's provisioning committed, and changes nothing", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    let pending = "";
+    stack.hooks.created = (n) => { if (n === 7) pending = readFileSync(paths.run, "utf8"); };
+    await provisionViewer(paths.credentials, paths.run, stack.deps);
+    writeFileSync(paths.run, pending);
+    // One user removed by hand after the provisioning committed: the user count alone would read as a part-way setup.
+    const [gone] = [...stack.db.users.keys()];
+    stack.db.users.delete(gone);
+    stack.log.sql.length = 0;
+    stack.log.sent.length = 0;
+    await expect(checkViewer(paths.run, stack.deps)).rejects.toThrow(/^REFUSING: the pending fresh pilot run record has 6 of 7 Auth users, but its provisioning committed/);
+    await expect(cleanupViewer(paths.run, stack.deps)).rejects.toThrow(/^REFUSING: the pending fresh pilot run record has 6 of 7 Auth users, but its provisioning committed/);
+    expect(stack.log.sql).toEqual([]);
+    expect(stack.log.sent.filter((sent) => sent.method !== "GET")).toEqual([]);
+    expect(stack.db.users.size).toBe(6);
+    expect(read(paths.run).state).toBe("pending");
+  });
+
   it("refuses a pending record of another cluster or with ids that are not its run's, and changes nothing", async () => {
     const stack = fakeStack(home);
     const paths = viewerPaths(home);
