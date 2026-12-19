@@ -25,9 +25,11 @@ import { canonicalId } from "./ids";
  *
  * What this proves, and what it does not:
  * - It proves binding to the owner, not that the server made the id. The hash
- *   is unkeyed, so a caller can compute an id bound to ITSELF without asking;
- *   that is the same as starting a new conversation, which it may always do.
- *   It cannot compute one that verifies for anyone else.
+ *   is unkeyed, so anyone who knows an owner's binding inputs (user id, ledger
+ *   actor id, business id, venue id) can compute an id that verifies for that
+ *   owner, without the server. For a caller's own inputs that is the same as
+ *   starting a new conversation. Verification only shows the id is bound to the
+ *   owner making the current request; it is not a secret and grants nothing.
  * - It cannot enforce turn order. Without stored state the server cannot tell
  *   turn 7 from a skipped turn 6. Replay safety does not depend on order:
  *   proposal ids are derived from (business, venue, user, conversation, turn)

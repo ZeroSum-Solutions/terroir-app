@@ -89,15 +89,18 @@ elsewhere; the agent CLI under the wrapper reads only the default path. If writi
 confirmed, otherwise the record stays for `cleanup`.
 
 Every owner statement and every write request to Auth or the API re-checks the marker, the lock,
-the containers and the cluster first. An Auth admin call also needs a witness row, written through
-owner SQL just before, to be visible through the API, which shows the API and Auth reach the
-verified database.
+the containers (and the database's data volume) and the cluster first. Before an Auth admin write,
+owner SQL inserts a witness Auth user into the verified database and the fixture reads it back by
+id through the Auth admin API, then re-checks the lock and containers. That shows Auth answered
+from the verified database for that batch; it is not a transaction around the write.
 
-`cleanup` takes the lock again and reads the run record strictly: exactly the expected keys, a
-viewer email that matches the run id, ids that the run id produces, and the verified cluster id.
-Before it changes anything it checks the record against the database (each Auth user's email,
-each actor row's user, each sign-up restaurant's name and members); any difference refuses the
-cleanup with nothing changed. It then deletes the sign-up restaurants by id and name (never one
+`cleanup` reads the run record's outer shape before it takes the lock. Under the lock, after the
+stack checks and before the undo journal is replayed, it checks the whole record read-only: exactly
+the expected keys, a viewer email that matches the run id, ids that the run id produces, the
+verified cluster id, and in one read-only transaction each Auth user's email, each actor row's user
+and each sign-up restaurant's name and members. Any difference refuses the cleanup with nothing
+changed, not even by the replay. If removing the sign-up restaurants fails, cleanup stops there and
+changes nothing else. It then deletes the sign-up restaurants by id and name (never one
 with another member) and confirms they are gone, removes the run's rows, and deletes the Auth
 users, treating a user that is already gone as done. If a receipt was committed the run's rows
 and users are kept on purpose (`retained`). Last, it deletes the credentials file if it is still

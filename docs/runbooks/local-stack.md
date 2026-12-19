@@ -117,41 +117,54 @@ no `auth.users` rows, no `storage.objects`); `--recreate` first stops this
 project's stack and removes its volumes. After a `pilot_commit_receipt` run the
 ledger keeps immutable rows, so run `supabase/tests/*.sql` right after a bootstrap.
 
-Live Vitest suites (`src/**/*-live.test.ts` that use the shared pilot fixture) and
-the pilot e2e files run only through `pnpm verify:phase <file>`; `pnpm agent:viewer`
+Live Vitest suites (`src/**/*-live.test.ts` that send every request through the shared
+pilot fixture) run only through `pnpm verify:phase <file>`; `pnpm agent:viewer`
 makes the same checks before it provisions or removes the agent viewer
 ([agent-mcp.md](agent-mcp.md)). Under the lock the runner checks the candidate status,
 that the database and API containers each publish exactly one binding,
-`127.0.0.1:58322` and `127.0.0.1:58321` (no IPv6, no wildcard, no other port), the
-migration history, and that the database URL reaches the same cluster as the
-database container. Every stack-bound run makes that cluster check, SQL-only runs
-included, and sends its SQL to the inspected container by its full id; each
-`supabase/tests/*.sql` file is preceded by a check of that cluster id. For live suites
-it then replays the undo journal under `~/.cache/terroir-rebuild/live-journal/` for
-that cluster and hands the suite the canonical IPv4 URLs with a one-run verification
-marker that names the cluster id, the network and both containers.
+`127.0.0.1:58322` and `127.0.0.1:58321` (no IPv6, no wildcard, no other port), that the
+database container keeps `/var/lib/postgresql/data` on the project's own volume
+`supabase_db_terroir-rebuild-local` (one mount, of type volume), the migration history
+(read inside that container, by its full id), and that the database URL reaches the
+same cluster as the database container, a cluster that runs from that data directory.
+Every stack-bound run makes that cluster check, SQL-only runs included, and sends its
+SQL to the inspected container by its full id; each `supabase/tests/*.sql` file is
+preceded by a check of that cluster id. For live suites it then issues a one-run
+verification marker that names the cluster id, the network, both containers and the
+data volume, and replays the undo journal under `~/.cache/terroir-rebuild/live-journal/`
+for that cluster, then hands the suite the canonical IPv4 URLs with the marker.
+
+Withheld from the stack, and refused by `pnpm verify:phase` before it takes the lock:
+
+- e2e files (`e2e/**`). The app server and the browser they start send requests that do
+  not pass through the fixture's per-request checks.
+- Live suites that build their own Supabase client or do not use the shared fixture
+  (the older search, import and `pilot-live` suites). The wrapper never hands them keys,
+  and `src/test/live-db-target.ts` refuses them without a verified run.
+- `scripts/run-live-import-timing.ts`, which takes the same exact target check and has no
+  runner that issues it a marker.
 
 The fixture refuses live variables without a marker that matches the runner's record
 ([live-verification.mjs](../../scripts/local/live-verification.mjs)). Before every
 owner SQL statement it re-checks the record, the lock holder and the URLs, and each
 owner transaction first refuses a cluster whose `system_identifier` differs from the
-marker's. Before every write request to Auth or the API it re-inspects both
-containers. Before an Auth admin call it also reads a witness row (a restaurant named
-`Pilot Fresh witness <hex>`, written by owner SQL for that batch) through the API, so the
-API and Auth must reach the verified database. A suite started any other way fails
-before its first write.
+marker's. Before every write request to Auth or the API it re-inspects both containers
+(ids, start times and the data volume). Before an Auth admin write it proves which
+database Auth uses: owner SQL inserts a witness Auth user (`pilot-fresh-witness-<hex>@example.test`)
+into the verified database, the fixture reads that user back by id through the Auth
+admin API and its signup restaurant through the API, re-checks the lock and the
+containers, and only then sends the write. The witness and its restaurant are removed
+by id and name afterwards. A suite started any other way fails before its first write.
 
 Limits of these checks, stated plainly:
 
 - They run just before each request; they are not a transaction around it. A
-  container swapped between the check and the request is caught at the next request.
-- The first Auth user of a batch is created before Auth's own database is confirmed
-  for that user; the fixture then reads the user back through owner SQL and refuses
-  (and rolls back) if the verified database does not hold it.
-- Requests the app server or a browser makes during an e2e run do not pass through
-  the fixture's checks; they rely on the runner's checks and the canonical URLs.
-- A run killed mid-batch can leave one `Pilot Fresh witness` restaurant with no member.
-  It is synthetic and harmless; remove it by its id and name on the local stack.
+  container swapped between the last check and the request is caught at the next request.
+- The witness shows that Auth answered from the verified database for that batch, not
+  that it cannot be pointed elsewhere between the read and the write.
+- A run killed mid-batch can leave a witness Auth user and its restaurant, and a run
+  killed during provisioning can leave Auth users with no run record. Both are synthetic;
+  see "Maintenance of retained and leftover runs" below.
 - The lock, the marker, the journal and the run records live under the same account's
   home directory as every process that could forge them. They stop mistakes and stale
   state on this machine, not a hostile process running as the same user.
@@ -160,12 +173,39 @@ Temporary grant flags, place switches, business grants, account moves, disabled 
 and archived businesses are journaled before the change, with the fixture run, a
 sequence number, the prior value and the changed value. The runner replays the
 journal before the run and again before it releases the lock, newest entry first,
-in one transaction that checks the cluster: a row still at the changed value is put
-back, a row already at its prior value is left, and anything else (another value, a
-row that is not the fixture run's, two entries on one value, an old-format entry)
-refuses the run until someone inspects the journal
+in one transaction that checks the cluster and locks each journaled row. Timestamps
+are journaled exactly (microseconds, UTC). A row still at the changed value is put back
+with a conditional update that must touch exactly one row; a row already at its prior
+value is counted and left; a row that is gone is skipped. Anything else refuses the
+whole replay with nothing restored and the journal kept: another value
+(`LIVE_JOURNAL_CONFLICT`), a row that is not the fixture run's (`LIVE_JOURNAL_FOREIGN`),
+a swap pair with one side gone (`LIVE_JOURNAL_PARTIAL`), two entries on one value, an
+old-format entry, or a replay that reports no outcome. The runner logs
+`journal <when>: restored R, already at prior A, absent X of N recorded change(s)`
 ([live-journal.mjs](../../scripts/local/live-journal.mjs)). Live files run one at a
-time. Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
+time.
+
+### Maintenance of retained and leftover runs
+
+Each fixture run makes seven synthetic Auth users (`pilot-fresh-<run id>-<name>@example.test`).
+A run whose ledger kept a committed receipt is `retained` on purpose: its users and
+scope rows stay. Leftovers accumulate, so on the local stack only, under the lock:
+
+1. Run `pnpm verify:phase` with any live file first, so the journal is replayed and
+   reads `restored 0` before you start.
+2. List leftovers read-only through the database container:
+   `select email from auth.users where email like 'pilot-fresh-%@example.test' order by created_at;`
+   A `pilot-fresh-witness-<hex>@example.test` user is a witness left by a killed batch.
+3. For a run with a record (`~/.cache/terroir-rebuild/agent-viewer.run.json`), use
+   `pnpm agent:viewer cleanup`; it checks the record read-only first and changes nothing
+   if it does not match.
+4. Retained runs are not removed piecemeal: their ledger rows are immutable. When they
+   get in the way, rebuild the local stack with `pnpm db:bootstrap --recreate` (this
+   project's stack only), then rerun the live suites.
+5. A witness user and its `Pilot Fresh witness <hex>` restaurant can be deleted by that
+   id and name once no other member is on the restaurant.
+
+ Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
 
 All catalog, prodshape and demo seeders remain unadmitted. Repairs to the direct
 SQL guards in [seed-lwin-catalog.sh](../../scripts/local/seed-lwin-catalog.sh),
