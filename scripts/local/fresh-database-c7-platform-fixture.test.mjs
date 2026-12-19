@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   API_URL,
@@ -12,6 +15,7 @@ import {
   FixtureError,
   parseInput,
   runPlatformFixture,
+  sha256,
 } from "./fresh-database-c7-platform-fixture.mjs";
 
 const PASSWORDS = {
@@ -28,6 +32,64 @@ function input(action, sourceReceipt = null) {
     service_role_key: "test-service-role-key-that-is-never-printed",
     source_receipt: sourceReceipt,
   };
+}
+
+// The frozen specs as they stand on main. The evidence runner pins the same digests.
+const FROZEN_OBJECT_SPECS = [
+  {
+    bucket: "invoice-images",
+    bucketPublic: false,
+    path: `${RESTAURANT_ID}/c7/invoice.jpg`,
+    source: "test-invoices/OIP-2427424005.jpg",
+    size: 42511,
+    sha256: "37a0e31216610fa23d8ca7fe8af27a43b75444286dbdde959cc9eb065c366308",
+  },
+  {
+    bucket: "wine-images",
+    bucketPublic: true,
+    path: `${RESTAURANT_ID}/c7/wine.jpg`,
+    source: "test-invoices/OIP-3239974709.jpg",
+    size: 25113,
+    sha256: "830b81b38b5088d05b2da65054755cbe01e129e75176701444fe4addd639084d",
+  },
+];
+
+function segment(marker, payload) {
+  const length = payload.length + 2;
+  return [0xff, marker, length >> 8, length & 0xff, ...payload];
+}
+
+// A 1x1 grayscale baseline JPEG built from bytes: one flat block, so the scan is a
+// zero DC difference and an end-of-block, each a one-bit Huffman code ("00" padded).
+function syntheticJpeg(label) {
+  const comment = [...Buffer.from(`terroir synthetic c7 ${label}`, "ascii")];
+  return Buffer.from([
+    0xff, 0xd8,
+    ...segment(0xfe, comment),
+    ...segment(0xdb, [0x00, ...new Array(64).fill(1)]),
+    ...segment(0xc0, [0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00]),
+    ...segment(0xc4, [0x00, 0x01, ...new Array(15).fill(0), 0x00]),
+    ...segment(0xc4, [0x10, 0x01, ...new Array(15).fill(0), 0x00]),
+    ...segment(0xda, [0x01, 0x01, 0x00, 0x00, 0x3f, 0x00]),
+    0x3f,
+    0xff, 0xd9,
+  ]);
+}
+
+async function withSyntheticSpecs(run) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "c7-platform-fixture-")));
+  try {
+    const specs = [];
+    for (const spec of OBJECT_SPECS) {
+      const bytes = syntheticJpeg(spec.bucket);
+      const source = join(dir, `${spec.bucket}.jpg`);
+      await writeFile(source, bytes);
+      specs.push(Object.freeze({ ...spec, sha256: sha256(bytes), size: bytes.length, source }));
+    }
+    return await run(Object.freeze(specs));
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
 }
 
 function projected(row, fields) {
@@ -212,9 +274,51 @@ test("input is fixed to source-create or receipt-bound restore-verify", () => {
   );
 });
 
-test("source creates exact Auth, trigger cleanup, memberships, and two object bytes; restore only verifies", async () => {
+test("default object specs stay the frozen OBJECT_SPECS with main's digests", async () => {
+  assert.ok(Object.isFrozen(OBJECT_SPECS) && OBJECT_SPECS.every((spec) => Object.isFrozen(spec)));
+  assert.deepEqual(
+    OBJECT_SPECS.map((spec) => ({ ...spec })),
+    FROZEN_OBJECT_SPECS.map((spec) => ({ ...spec, source: fileURLToPath(new URL(`../../${spec.source}`, import.meta.url)) })),
+  );
+  const runner = await readFile(new URL("./fresh-database-c7-run.py", import.meta.url), "utf8");
+  for (const spec of FROZEN_OBJECT_SPECS) {
+    assert.ok(runner.includes(`"sha256": "${spec.sha256}"`) && runner.includes(`"size": ${spec.size},`));
+  }
+
+  const frozenReceipt = {
+    api_url: API_URL,
+    deleted_signup_restaurant_ids: [1, 2, 3].map((n) => `d0000000-0000-4000-8000-00000000000${n}`),
+    objects: OBJECT_SPECS.map((spec) => ({
+      bucket: spec.bucket, cache_control: "max-age=3600", content_type: "image/jpeg", path: spec.path, sha256: spec.sha256, size: spec.size,
+    })),
+    restaurant_id: RESTAURANT_ID,
+    schema: "terroir-c7-platform-fixture-result-v1",
+    users: USER_SPECS.map((spec, index) => ({
+      email: spec.email,
+      id: `a0000000-0000-4000-8000-00000000000${index + 1}`,
+      identity_id: `b0000000-0000-4000-8000-00000000000${index + 1}`,
+      membership_role: spec.membershipRole,
+      provider: "email",
+      role: spec.role,
+    })),
+  };
+  assert.equal(parseInput(Buffer.from(JSON.stringify(input("restore-verify", frozenReceipt)))).action, "restore-verify");
+  await withSyntheticSpecs(async (objectSpecs) => {
+    assert.throws(
+      () => parseInput(Buffer.from(JSON.stringify(input("restore-verify", frozenReceipt))), objectSpecs),
+      (error) => error instanceof FixtureError && error.message === "SOURCE_RECEIPT_INVALID",
+    );
+    const source = await runPlatformFixture(input("source-create"), { client: new FakeClient(), objectSpecs });
+    await assert.rejects(
+      runPlatformFixture(input("restore-verify", source), { client: new FakeClient() }),
+      /SOURCE_RECEIPT_INVALID/,
+    );
+  });
+});
+
+test("source creates exact Auth, trigger cleanup, memberships, and two object bytes; restore only verifies", () => withSyntheticSpecs(async (objectSpecs) => {
   const client = new FakeClient();
-  const source = await runPlatformFixture(input("source-create"), { client });
+  const source = await runPlatformFixture(input("source-create"), { client, objectSpecs });
   assert.equal(source.api_url, API_URL);
   assert.equal(source.restaurant_id, RESTAURANT_ID);
   assert.deepEqual(source.users.map(({ role }) => role), USER_SPECS.map(({ role }) => role));
@@ -223,18 +327,25 @@ test("source creates exact Auth, trigger cleanup, memberships, and two object by
   assert.equal(client.tables.memberships.length, 3);
   assert.deepEqual(source.objects.map(({ bucket }) => bucket), OBJECT_SPECS.map(({ bucket }) => bucket));
   assert.equal(client.objects.size, 2);
+  for (const spec of objectSpecs) {
+    const stored = client.objects.get(`${spec.bucket}/${spec.path}`);
+    assert.equal(stored.bytes.length, spec.size);
+    assert.equal(sha256(stored.bytes), spec.sha256);
+    assert.deepEqual(stored.bytes, await readFile(spec.source));
+  }
+  assert.deepEqual(source.objects.map(({ sha256: digest, size }) => ({ digest, size })), objectSpecs.map(({ sha256: digest, size }) => ({ digest, size })));
 
   const snapshot = JSON.stringify({ objects: [...client.objects], tables: client.tables, users: client.users });
-  const restored = await runPlatformFixture(input("restore-verify", source), { client });
+  const restored = await runPlatformFixture(input("restore-verify", source), { client, objectSpecs });
   assert.deepEqual(restored, source);
   assert.equal(JSON.stringify({ objects: [...client.objects], tables: client.tables, users: client.users }), snapshot);
 
   client.users[0].identities[0].identity_id = "b0000000-0000-4000-8000-000000000099";
   await assert.rejects(
-    runPlatformFixture(input("restore-verify", source), { client }),
+    runPlatformFixture(input("restore-verify", source), { client, objectSpecs }),
     /AUTH_RESTORE_MISMATCH/,
   );
-});
+}));
 
 test("source refuses pre-existing Auth or Storage state", async () => {
   const authClient = new FakeClient();
