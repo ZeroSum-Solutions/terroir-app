@@ -1,0 +1,270 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  BarChart3, ChevronDown, Grid2X2, LayoutGrid, List, ListChecks, Search, Wine as WineIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { AskPanel } from "./ask-panel";
+import { AtlasPanel } from "./atlas-panel";
+import { CellarPanel } from "./cellar-panel";
+import { CountPanel } from "./count-panel";
+import { InsightsPanel } from "./insights-panel";
+import { OverviewPanel } from "./overview-panel";
+import { ROLES, RolePicker } from "./role-picker";
+import { sampleCellar } from "./sample-cellar";
+import { ServicePanel } from "./service-panel";
+import { proposal, type Change } from "./stock";
+import { ChangeConfirm, InvalidNotice, ResetConfirm, TourSheet } from "./tour-sheet";
+import type { CountEntries, TourPanelProps, TourRole, TourScreen, TourWine } from "./types";
+import { entriesAfterUndo, entryAfterSave, undoneNotice, withEntry } from "./undo-entries";
+import { UndoPill, useUndo } from "./undo-pill";
+import { WineDetail } from "./wine-detail";
+import "./tour.css";
+
+const SCREENS: Record<TourScreen, { label: string; Icon: LucideIcon }> = {
+  cellar: { label: "Cellar", Icon: List },
+  atlas: { label: "Atlas", Icon: Grid2X2 },
+  service: { label: "Service", Icon: WineIcon },
+  count: { label: "Count", Icon: ListChecks },
+  insights: { label: "Insights", Icon: BarChart3 },
+  overview: { label: "Overview", Icon: LayoutGrid },
+};
+
+export const TOUR_WORKSPACE_ID = "tour-workspace";
+const DEFAULT_POUR_ML = 150;
+
+type Sheet =
+  | { kind: "wine"; id: string }
+  | { kind: "ask"; query: string }
+  | { kind: "change"; change: Change }
+  | { kind: "roles" | "reset" | "invalid" };
+
+/**
+ * The sample cellar tour: one in-memory cellar seen as a collector, an owner,
+ * a manager or a member of staff. Panels never change wines themselves; they
+ * propose a change, the tour previews it in a sheet, and only Confirm applies
+ * it, with a short window to undo.
+ */
+export function TourStudio({ currentYear }: { currentYear: number }) {
+  const [wines, setWines] = useState<TourWine[]>(() => sampleCellar(currentYear));
+  const [role, setRole] = useState<TourRole>("collector");
+  const [screen, setScreen] = useState<TourScreen>("cellar");
+  const [entries, setEntries] = useState<CountEntries>({});
+  const [size, setSize] = useState(DEFAULT_POUR_ML);
+  const [sheets, setSheets] = useState<Sheet[]>([]);
+  const [version, setVersion] = useState(0);
+  const [notice, setNotice] = useState("");
+  const undo = useUndo();
+  // The control that opened each sheet, by depth, so closing a sheet hands focus back to it.
+  const openers = useRef<(HTMLElement | null)[]>([]);
+  const pending = useRef<HTMLElement | null>(null);
+  const refocus = useRef(false);
+
+  const view = ROLES[role];
+  /** Closes every sheet without moving focus: the caller decides where focus goes next. */
+  const close = () => setSheets([]);
+  /** The user closed the sheets: focus goes back to the control that opened the first one. */
+  const dismiss = () => {
+    pending.current = openers.current[0] ?? null;
+    close();
+  };
+  /** One sheet back: focus goes to the control inside the sheet below that opened this one. */
+  const back = () => {
+    pending.current = openers.current[sheets.length - 1] ?? null;
+    setSheets((items) => items.slice(0, -1));
+  };
+  const show = (sheet: Sheet) => {
+    openers.current[sheets.length] = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSheets((items) => [...items, sheet]);
+  };
+
+  /** Back to the control the change began from, or the workspace when a change removed or disabled it. */
+  function focusBack() {
+    const target = openers.current[0];
+    const usable = target?.isConnected && target !== document.body && !target.closest("[data-tour-undo]") &&
+      !(target instanceof HTMLButtonElement && target.disabled);
+    if (usable) target.focus();
+    else document.getElementById(TOUR_WORKSPACE_ID)?.focus({ preventScroll: true });
+  }
+
+  // After an undo commits, the restored stock may have brought the opener back.
+  // After a sheet closes, its opener is in the page again once the render lands.
+  useEffect(() => {
+    const target = pending.current;
+    pending.current = null;
+    if (target?.isConnected) target.focus();
+    if (!refocus.current) return;
+    refocus.current = false;
+    focusBack();
+  });
+
+  function visit(next: TourScreen, as: TourRole = role) {
+    if (!ROLES[as].screens.includes(next)) return;
+    close();
+    setRole(as);
+    setScreen(next);
+    window.scrollTo({ top: 0, behavior: "instant" });
+    requestAnimationFrame(() => document.getElementById(TOUR_WORKSPACE_ID)?.focus({ preventScroll: true }));
+  }
+
+  const props: TourPanelProps = {
+    wines,
+    role,
+    currentYear,
+    go: (next) => visit(next),
+    openWine: (id) => show({ kind: "wine", id }),
+    ask: (query = "") => show({ kind: "ask", query }),
+    propose: (id, action, amount) => {
+      const change = action === "count" && !entries[id]?.reason ? null : proposal(wines, id, action, amount);
+      show(change ? { kind: "change", change } : { kind: "invalid" });
+    },
+  };
+
+  function save(change: Change) {
+    const id = change.wine.id;
+    const prior = entries[id];
+    const after = entryAfterSave(change, prior);
+    setWines((items) => items.map((item) => (item.id === id ? change.next : item)));
+    if (after !== prior) setEntries((current) => withEntry(current, id, after));
+    setNotice("");
+    undo.start(change, { prior, after });
+    close();
+  }
+
+  function revert() {
+    const current = undo.undo;
+    if (!current) return;
+    if (undo.live()) {
+      const { change, trail } = current;
+      setEntries((items) => entriesAfterUndo(items, change, trail));
+      setWines((items) => items.map((item) => (item.id === change.wine.id ? change.wine : item)));
+      setNotice(undoneNotice(change));
+    }
+    refocus.current = true;
+    undo.clear();
+  }
+
+  function reset() {
+    setWines(sampleCellar(currentYear));
+    setSize(DEFAULT_POUR_ML);
+    setEntries({});
+    undo.clear();
+    setNotice("Sample cellar reset");
+    setVersion((value) => value + 1);
+    visit("cellar", "collector");
+  }
+
+  function sheetContent(sheet: Sheet, index: number): { title: string; body: ReactNode } {
+    switch (sheet.kind) {
+      case "roles":
+        return {
+          title: "Switch role",
+          body: <RolePicker role={role} onPick={(key) => visit(ROLES[key].screens[0], key)} onReset={() => show({ kind: "reset" })} />,
+        };
+      case "ask":
+        return {
+          title: "Ask Terroir",
+          body: (
+            <AskPanel
+              {...props}
+              query={sheet.query}
+              remember={(query) => setSheets((items) => items.map((item, at) => (at === index ? { kind: "ask", query } : item)))}
+            />
+          ),
+        };
+      case "wine": {
+        const wine = wines.find((item) => item.id === sheet.id);
+        if (!wine) return { title: "Unavailable", body: <p className="text-body text-ink">This bottle isn&apos;t in the sample cellar.</p> };
+        return { title: "Wine details", body: <WineDetail {...props} wine={wine} size={size} /> };
+      }
+      case "change":
+        return {
+          title: sheet.change.title,
+          body: <ChangeConfirm change={sheet.change} reason={entries[sheet.change.wine.id]?.reason} onCancel={back} onConfirm={() => save(sheet.change)} />,
+        };
+      case "invalid":
+        return { title: "Check the quantity", body: <InvalidNotice /> };
+      case "reset":
+        return { title: "Reset the demo?", body: <ResetConfirm count={wines.length} onCancel={back} onConfirm={reset} /> };
+    }
+  }
+
+  function renderPanel() {
+    switch (screen) {
+      case "cellar": return <CellarPanel {...props} />;
+      case "atlas": return <AtlasPanel {...props} />;
+      case "insights": return <InsightsPanel {...props} />;
+      case "overview": return <OverviewPanel {...props} />;
+      case "service": return <ServicePanel {...props} size={size} setSize={setSize} />;
+      case "count": return <CountPanel {...props} entries={entries} setEntries={setEntries} />;
+    }
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-[1500px] lg:grid lg:grid-cols-[220px_minmax(0,1fr)]">
+      <aside className="sticky top-0 z-[var(--z-sticky)] flex flex-col gap-xs border-b border-rule bg-canvas px-md pt-xs lg:h-dvh lg:gap-lg lg:overflow-y-auto lg:border-b-0 lg:border-r lg:px-md lg:py-lg">
+        <div className="flex items-center gap-xs lg:flex-col lg:items-stretch lg:gap-sm">
+          <button
+            type="button"
+            aria-label={`Switch role, ${view.name}`}
+            onClick={() => show({ kind: "roles" })}
+            className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-xs rounded-md px-xs text-left hover:bg-wash focus-ring lg:flex-none lg:bg-wash lg:px-sm lg:py-xs"
+          >
+            <span className="min-w-0">
+              <span className="block truncate text-caption text-grey">{view.venue}</span>
+              <span className="block truncate text-control font-semibold text-ink">{view.name}</span>
+            </span>
+            <ChevronDown size={18} aria-hidden="true" className="shrink-0 text-ink-soft" />
+          </button>
+          <button
+            type="button"
+            aria-label="Ask Terroir"
+            onClick={() => props.ask()}
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-xs rounded-pill border border-edge bg-surface px-sm text-control font-medium text-ink shadow-card hover:bg-surface-raised focus-ring lg:order-last lg:justify-start"
+          >
+            <Search size={18} aria-hidden="true" />
+            <span className="hidden sm:inline">Ask Terroir</span>
+          </button>
+        </div>
+        <nav aria-label="Tour screens">
+          <ul className="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-3xs pb-xs sm:flex sm:flex-wrap lg:flex-col lg:flex-nowrap lg:gap-2xs lg:pb-0">
+            {view.screens.map((id) => {
+              const { label, Icon } = SCREENS[id];
+              const current = screen === id;
+              return (
+                <li key={id} className="min-w-0">
+                  <button
+                    type="button"
+                    aria-current={current ? "page" : undefined}
+                    onClick={() => visit(id)}
+                    className={cn(
+                      "flex min-h-11 w-full items-center justify-center gap-3xs whitespace-nowrap rounded-pill px-2xs text-body-sm focus-ring sm:justify-start sm:gap-xs sm:px-sm sm:text-control lg:rounded-md lg:py-xs",
+                      current ? "bg-surface-raised font-semibold text-ink shadow-card" : "text-ink-soft hover:bg-wash",
+                    )}
+                  >
+                    <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
+                    {label}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+      </aside>
+      <main id={TOUR_WORKSPACE_ID} tabIndex={-1} className="min-w-0 px-md pb-2xl pt-lg outline-none lg:px-xl lg:pt-xl">
+        <div key={`${role}-${screen}-${version}`}>{renderPanel()}</div>
+      </main>
+      {sheets.map((sheet, index) => {
+        const { title, body } = sheetContent(sheet, index);
+        return (
+          <TourSheet key={index} title={title} close={dismiss} back={index > 0 ? back : undefined}>
+            {body}
+          </TourSheet>
+        );
+      })}
+      <UndoPill undo={undo.undo} notice={notice} onHold={undo.hold} onLeave={focusBack} onUndo={revert} />
+    </div>
+  );
+}
