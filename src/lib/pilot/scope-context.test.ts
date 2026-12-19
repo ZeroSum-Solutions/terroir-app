@@ -85,11 +85,12 @@ describe("business and venue selectors", () => {
     expect((await response({}, query)).status).toBe(400);
   });
 
-  it("accepts uppercase UUID syntax but matches the selected venue case-sensitively", async () => {
-    // The selector retains its original case during the context lookup.
+  it("accepts uppercase UUID syntax and matches the selected venue in lowercase", async () => {
+    // The selector is lowercased before the lookup: database ids are lowercase.
     expect(PILOT_UUID.safeParse(venueA2.toUpperCase()).success).toBe(true);
     const options = { grants: grants(wide), venues };
-    expect((await response(options, selector(FAKE_BUSINESS_A, venueA2.toUpperCase()))).status).toBe(403);
+    expect(await resolve(options, selector(FAKE_BUSINESS_A, venueA2.toUpperCase())))
+      .toMatchObject({ kind: "resolved", context: { venueId: venueA2 } });
   });
 });
 
