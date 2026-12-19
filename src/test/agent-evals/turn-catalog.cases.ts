@@ -59,8 +59,8 @@ export const CATALOG_CASES: TurnEvalCase[] = [
   },
   {
     id: "catalog.nothing-matched-no-proposal",
-    says: "Receive 2 Placeholder Vermentino",
-    steps: [lookUp("c1", { query: "Placeholder Vermentino" }), say("Nothing in the approved list matched that name.")],
+    says: "Receive 2 Placeholder Example",
+    steps: [lookUp("c1", { query: "Placeholder Example" }), say("Nothing in the approved list matched that name.")],
     // Nothing fits, out of four approved: the answer cites the catalog read, never an approval, and no row is left.
     expect: {
       result: "answer", toolCalls: ["catalog_search"], grounded: true,

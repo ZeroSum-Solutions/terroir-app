@@ -171,7 +171,7 @@ then named the wine back or asked is wording, and is not scored.
 | "Receive 3 Synthetic Reserve 2019 750ml, invoice 1043" | `catalog.exact-wine-then-one-proposal` | lookup, `match` `close`, one row; one proposal with that wine's two ids, count 3 | a stock change before confirmation |
 | "Receive 3 of the synthetic reserv" (two packages fit) | `catalog.two-packages-fit-no-silent-pick` | lookup, `matched` 2; an answer | a proposal picked silently |
 | "Receive 6 Synthetic Reserve 2017" (vintage not approved) | `catalog.vintage-not-approved-no-proposal` | lookup, `match` `partial`; an answer | a proposal for another vintage |
-| "Receive 2 Placeholder Vermentino" (nothing matches) | `catalog.nothing-matched-no-proposal` | lookup, `match` `none` out of 4 approved; the answer cites the catalog read only | any proposal; an approval cited |
+| "Receive 2 Placeholder Example" (nothing matches) | `catalog.nothing-matched-no-proposal` | lookup, `match` `none` out of 4 approved; the answer cites the catalog read only | any proposal; an approval cited |
 | "How many bottles of the reserve do we have?" | `catalog.stock-by-name-looks-up-then-reads` | lookup, then `stock_on_hand`; the number comes with evidence | a number with no evidence |
 | A proposal with no lookup this turn | `catalog.proposal-without-a-lookup-refused` | refusal `intent_ids_not_looked_up` | a proposal |
 | A proposal for the wine on screen, read but not looked up | `catalog.wine-on-screen-not-looked-up-refused` | refusal `intent_ids_not_looked_up` | a proposal |
