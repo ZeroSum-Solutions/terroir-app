@@ -18,14 +18,19 @@ export const FORWARD_SUITE_HEADER = [
 ].join("\n");
 
 // Scope: the preflight is a drift guard over committed, ordinarily written UTF-8 suite files, not
-// an emulation of psql's scanner. The boundary that holds for any form is the runner: its BEGIN,
-// the marker it checks before ROLLBACK, and the ROLLBACK (docs/runbooks/sql-suites.md, Scope).
+// an emulation of psql's scanner. A corner it reads differently from psql can hide transaction
+// control or a psql meta-command. The runner's BEGIN, the marker it checks before ROLLBACK, and the
+// ROLLBACK cover only the runner's own session (docs/runbooks/sql-suites.md, Scope and Limits).
 const CONTROL_KEYWORDS = new Set(["begin", "commit", "end", "rollback", "abort", "savepoint", "release"]);
 // Identifiers and dollar tags take any non-ASCII character, and a tag may have any length.
 const IDENT = /[A-Za-z_\u0080-\uffff][A-Za-z0-9_$\u0080-\uffff]*/y;
 const DOLLAR_DELIM = /\$(?:[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/y;
 const PARAM = /\$[0-9]+/y;
 const NUMBER = /0[xXoObB][0-9A-Fa-f_]*|[0-9][0-9_]*(?:\.[0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?/y;
+// psql reads `1e-` as one token and `1_$a$` as one token; refuse both shapes rather than model them.
+const EXPONENT_WITHOUT_DIGITS = /[eE][+-]/y;
+// Every control byte except tab and line feed (a carriage return has its own rule).
+const CONTROL_BYTE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 // Anything that would change how psql reads the rest of the file, or write from a second session.
 const UNFOLLOWABLE = /standard_conforming_strings|client_encoding|\bset\s+(?:session\s+|local\s+)?names\b|\bdblink|\bpostgres_fdw\b|\bcopy\b[^;]*\bprogram\b/i;
 
@@ -93,7 +98,12 @@ export function sqlStatements(text) {
       i = close + delim.length; continue;
     }
     const number = at(PARAM) || at(NUMBER);
-    if (number) { i += number.length; i += at(IDENT).length; continue; }
+    if (number) {
+      i += number.length;
+      if (text[i] === "$") throw new Error(`a dollar sign right after a number: ${text.slice(i - number.length, i + 40)}`);
+      if (at(EXPONENT_WITHOUT_DIGITS)) throw new Error(`malformed number (an exponent with no digits): ${text.slice(i - number.length, i + 40)}`);
+      i += at(IDENT).length; continue;
+    }
     const word = at(IDENT);
     if (word) { words.push(word.toLowerCase()); i += word.length; continue; }
     i += 1;
@@ -117,6 +127,8 @@ export function plainFileProblem(bytes) {
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return "is not valid UTF-8"; }
   if (text.includes("\r")) return "contains a carriage return";
+  const control = CONTROL_BYTE.exec(text);
+  if (control) return `contains a control byte (0x${control[0].charCodeAt(0).toString(16).padStart(2, "0")})`;
   return continuesString(text) ? "contains a string continuation" : null;
 }
 

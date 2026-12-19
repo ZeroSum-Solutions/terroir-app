@@ -93,8 +93,6 @@ const HIDDEN_COMMIT = {
   "300-character dollar tag": `select $${"u".repeat(300)}$'$${"u".repeat(300)}$;\ncommit;\nselect $${"u".repeat(300)}$'$${"u".repeat(300)}$;`,
   "dollar sign inside a non-ASCII identifier": "select 1 as é$x$;\ncommit;\nselect 1 as é$x$;",
   "string after an identifier that ends in e": "select éE'\\';\ncommit;\nselect 'x';--'",
-  "dollar tag right after a number": "select 1$a$'$a$;\ncommit;\nselect 1$a$'$a$;",
-  "dollar tag right after a parameter": "select $1$a$'$a$;\ncommit;\nselect $1$a$'$a$;",
 };
 
 for (const [name, body] of Object.entries(HIDDEN_COMMIT)) {
@@ -135,6 +133,7 @@ test("ordinary SQL that is not transaction control is accepted", () => {
     "select 1 as é$x$, 1 as ab$c$;",
     "select $é$ commit; $é$;",
     "select 1.5e3, .5, 1_000;",
+    "select 1e-3, 2E+10, 0x1F, 1 as e1, 1 - -1, $1 from (select 1) q where false;",
   ].join("\n");
   withSuites({ "supabase/tests/f.sql": suite(body) }, (root) => {
     assert.doesNotThrow(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root));
@@ -276,6 +275,8 @@ const NUMBER_CORNERS = {
   "an exponent marker with no digits before a -- (W1)": ["select 1e--\\! true\nselect 1;", /malformed number/],
   "an exponent sign followed by a non-digit (W1)": ["select 1e+x;", /malformed number/],
   "a dollar tag right after a number with an underscore (W2)": ["select 1_$a$ \\r\n\\! true\nselect $a$\n-- $a$;", /dollar sign right after a number/],
+  "a dollar tag right after a number": ["select 1$a$'$a$;\ncommit;\nselect 1$a$'$a$;", /dollar sign right after a number/],
+  "a dollar tag right after a parameter": ["select $1$a$'$a$;\ncommit;\nselect $1$a$'$a$;", /dollar sign right after a number/],
 };
 
 for (const [name, [body, reason]] of Object.entries(NUMBER_CORNERS)) {
