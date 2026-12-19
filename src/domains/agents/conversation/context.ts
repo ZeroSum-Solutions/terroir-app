@@ -1,32 +1,18 @@
-import { z } from "zod";
-
+import { agentContextSchema } from "../context/contract";
 import { agentId } from "../proposal";
-import { canonicalId } from "./ids";
 import type { TurnContext } from "./ports";
 
-const text = z.string().max(400);
-
 /**
- * The context fields a turn relies on. Parsing builds a new object, so nothing
- * the caller still holds a reference to can reach the snapshot.
+ * The canonical context schema (slice 1) plus what a turn needs on top of it:
+ * the ids a proposal identity is derived from must be UUIDs, and a turn is
+ * numbered from 1 (the canonical contract allows 0). Parsing builds a new
+ * object (strict, lowercased UUIDs), so nothing the caller still holds a
+ * reference to can reach the snapshot.
  */
-const turnContextSchema = z.object({
-  version: z.literal(1),
-  actor: z.object({
-    userId: agentId.transform(canonicalId),
-    memberId: agentId.transform(canonicalId),
-    role: text,
-    capabilities: z.array(text).max(64),
-    grantRevision: text,
-  }),
-  place: z.object({ businessId: agentId.transform(canonicalId), venueId: agentId.transform(canonicalId), timezone: text }),
-  screen: z.object({
-    route: text,
-    entity: z.object({ kind: z.enum(["bottle", "wine", "package", "delivery", "count"]), id: text }).optional(),
-  }),
-  conversation: z.object({ id: agentId.transform(canonicalId), turn: z.number().int().min(1) }),
-  limits: z.object({ maxToolCalls: z.number().int().min(0), maxRows: z.number().int().min(0), canSeeCost: z.boolean() }),
-  policyRevision: text,
+const turnContextSchema = agentContextSchema.superRefine((context, issues) => {
+  const ids = [context.actor.userId, context.actor.memberId, context.place.businessId, context.place.venueId, context.conversation.id];
+  if (!ids.every((value) => agentId.safeParse(value).success)) issues.addIssue({ code: "custom", message: "turn ids must be UUIDs" });
+  if (context.conversation.turn < 1) issues.addIssue({ code: "custom", message: "turns start at 1" });
 });
 
 function deepFreeze<T>(value: T): T {

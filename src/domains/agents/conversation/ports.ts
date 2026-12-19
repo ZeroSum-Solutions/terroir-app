@@ -1,39 +1,20 @@
+import type { AgentContext } from "../context/contract";
+import type { ModelMessage, ModelPort, ModelStep, ModelToolSpec } from "../model/port";
 import type { ProposalErrorCode, ProposalView } from "../proposal";
 import type { ProposalWriter } from "../ports";
+import type { EvidenceRef, ToolRegistry } from "../tools/contract";
+import type { ToolCallRefusal } from "./tool-outcome";
 
 /**
- * Shared agent contracts, v1, declared locally.
- *
- * Slice 1 (server-built context, model port) and slice 2 (read tools) own the
- * canonical versions. These are local copies with the same names, written to
- * the shared v1 contract; they are not checked against slice 1 or slice 2 code.
- * Integration replaces them with imports and updates boundary.test.ts.
+ * The turn is written against the canonical agent contracts: slice 1's
+ * `AgentContext` and `ModelPort`, and slice 2's `ToolRegistry` and
+ * `EvidenceRef`. The names below are aliases, kept so turn code reads in its
+ * own words; there is no second shape to keep in step.
  */
-
-export type TurnContext = {
-  version: 1;
-  actor: { userId: string; memberId: string; role: string; capabilities: string[]; grantRevision: string };
-  place: { businessId: string; venueId: string; timezone: string };
-  screen: { route: string; entity?: { kind: "bottle" | "wine" | "package" | "delivery" | "count"; id: string } };
-  conversation: { id: string; turn: number };
-  limits: { maxToolCalls: number; maxRows: number; canSeeCost: boolean };
-  policyRevision: string;
-};
-
-export type ModelMessage = { role: "user" | "assistant" | "tool"; text: string; callId?: string };
-
-export type ModelToolSpec = { name: string; description: string; inputJsonSchema: unknown };
-
-export type ModelStep =
-  | { kind: "say"; text: string }
-  | { kind: "tool"; callId: string; name: string; input: unknown }
-  | { kind: "propose"; intent: unknown };
-
-export interface TurnModel {
-  next(input: { context: TurnContext; messages: ModelMessage[]; tools: ModelToolSpec[] }): Promise<ModelStep>;
-}
-
-export type EvidenceRef = { kind: string; id: string; label: string; asOf: string };
+export type TurnContext = AgentContext;
+export type TurnModel = ModelPort;
+export type TurnTools = ToolRegistry;
+export type { EvidenceRef, ModelMessage, ModelStep, ModelToolSpec };
 
 /**
  * What one successful tool call cited: its leading references the turn kept,
@@ -41,11 +22,6 @@ export type EvidenceRef = { kind: string; id: string; label: string; asOf: strin
  * the turn's evidence budget.
  */
 export type EvidenceGroup = { callId: string; tool: string; refs: EvidenceRef[]; observed: number; dropped: number; trimmed: boolean };
-
-export interface TurnTools {
-  list(context: TurnContext): ModelToolSpec[];
-  run(context: TurnContext, name: string, input: unknown): Promise<{ data: unknown; evidence: EvidenceRef[]; truncated: boolean }>;
-}
 
 /** Earlier turns a caller may replay to the model. Tool output is never accepted from outside. */
 export type TurnHistoryMessage = { role: "user" | "assistant"; text: string };
@@ -80,7 +56,16 @@ export type TurnFailure =
   | "tools_unavailable";
 
 export type TurnResult =
-  | { kind: "answer"; text: string; evidence: EvidenceGroup[]; evidenceTrimmed: boolean }
+  | {
+    kind: "answer";
+    text: string;
+    /** False when no tool call in this turn returned evidence: the text was not checked against any record. */
+    grounded: boolean;
+    evidence: EvidenceGroup[];
+    evidenceTrimmed: boolean;
+    /** Tool calls refused for access in this turn, by code. Never an empty read. */
+    refusals: ToolCallRefusal[];
+  }
   | { kind: "proposal"; proposal: ProposalView; text: string }
   | { kind: "refused"; reason: TurnRefusal }
   | { kind: "failed"; reason: TurnFailure };

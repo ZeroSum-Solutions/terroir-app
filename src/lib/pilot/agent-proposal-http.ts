@@ -2,10 +2,25 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { isProposalError, type ProposalErrorCode, type VenueScope } from "@/domains/agents";
 import { pilotBodyResponse } from "@/lib/pilot/request-body";
-import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
+import { NO_STORE, pilotJson, resolvePilotScope, type PilotScopeResolution } from "@/lib/pilot/scope-context";
 import { createClient } from "@/lib/supabase/server";
 
-export type ProposalRequestContext = { client: SupabaseClient; scope: VenueScope; actorUserId: string };
+export type ResolvedProposalScope = Extract<PilotScopeResolution, { kind: "resolved" }>;
+
+/**
+ * What a proposal route knows after scope resolution. `actorUserId` is the
+ * signed-in auth user; `actorId` is the ledger actor (`public.actors.id`) the
+ * grants belong to. `pilot` is the whole resolution, for a caller that builds
+ * more from the same scope read (the assistant context) instead of reading it
+ * again.
+ */
+export type ProposalRequestContext = {
+  client: SupabaseClient;
+  scope: VenueScope;
+  actorUserId: string;
+  actorId: string;
+  pilot: ResolvedProposalScope;
+};
 
 const STATUS: Partial<Record<ProposalErrorCode, number>> = {
   STOCK_AUTH_REQUIRED: 401,
@@ -50,7 +65,7 @@ export async function withProposalScope(request: Request, run: (context: Proposa
     const resolution = await resolvePilotScope(request, client);
     if (resolution.kind === "response") return resolution.response;
     const scope = { businessId: resolution.context.businessId, venueId: resolution.context.venueId };
-    return await run({ client, scope, actorUserId: resolution.actorUserId });
+    return await run({ client, scope, actorUserId: resolution.actorUserId, actorId: resolution.actorId, pilot: resolution });
   } catch (error) {
     return proposalErrorResponse(error);
   }

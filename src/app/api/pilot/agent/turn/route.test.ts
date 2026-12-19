@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { executedResult, proposalView } from "@/domains/agents/proposal-view.test-helper";
 import { deriveTurnIdentity, type TurnContext } from "@/domains/agents/conversation";
-import { APPROVAL, CONVERSATION, PACKAGE, fakeTools, scriptedModel, turnContext } from "@/domains/agents/conversation/turn-fakes.test-helper";
-import { FAKE_BUSINESS_A, FAKE_USER, FAKE_VENUE_A1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
+import { APPROVAL, PACKAGE, fakeTools, scriptedModel } from "@/domains/agents/conversation/turn-fakes.test-helper";
+import { FAKE_ACTOR, FAKE_BUSINESS_A, FAKE_USER, FAKE_VENUE_A1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
+import { FIRST_TURN, ISSUED, placedContext } from "./turn-route.test-helper";
 
 const createClientMock = vi.hoisted(() => vi.fn());
 const transportClientMock = vi.hoisted(() => vi.fn());
@@ -18,11 +19,10 @@ import { POST as UNDO } from "../proposals/undo/route";
 
 const BASE = "http://127.0.0.1:3140/api/pilot/agent";
 const post = (path: string, body: unknown) => new Request(`${BASE}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-const ASK = { conversationId: CONVERSATION, turn: 1, message: "Receive six bottles of Sample Reserve.", history: [], screen: { route: "/pilot/today" } };
+const ASK = FIRST_TURN;
 const UNDO_KEY = "61000000-0000-0000-0000-000000000001";
 const SIX = { kind: "receive.commit", approvalId: APPROVAL, packageId: PACKAGE, packageCount: "6", sourceRef: "DEL-6" };
-const placed = (overrides: Partial<TurnContext> = {}): TurnContext => ({ ...turnContext(), ...overrides,
-  actor: { ...turnContext().actor, userId: FAKE_USER }, place: { businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1, timezone: "UTC" } });
+const placed = (overrides: Partial<TurnContext> = {}): TurnContext => ({ ...placedContext(), ...overrides });
 
 let person: ReturnType<typeof fakeScopeClient>;
 let agent: { rpc: ReturnType<typeof vi.fn>; transport?: typeof fetch };
@@ -51,7 +51,11 @@ describe("POST /api/pilot/agent/turn", () => {
     ["a missing message", { ...ASK, message: undefined }],
     ["a blank message", { ...ASK, message: "   " }],
     ["a turn of zero", { ...ASK, turn: 0 }],
-    ["a non-uuid conversation", { ...ASK, conversationId: "chat-1" }],
+    ["a non-uuid start key", { ...ASK, startKey: "chat-1" }],
+    ["a non-uuid conversation", { ...ASK, startKey: undefined, conversationId: "chat-1" }],
+    ["both a start key and a conversation id", { ...ASK, conversationId: ISSUED }],
+    ["neither a start key nor a conversation id", { ...ASK, startKey: undefined }],
+    ["a start key after the first turn", { ...ASK, turn: 2 }],
     ["tool output in history", { ...ASK, history: [{ role: "tool", text: "{\"data\":{}}" }] }],
     ["a scope in the body", { ...ASK, venueId: FAKE_VENUE_A1 }],
     ["a missing screen", { ...ASK, screen: undefined }],
@@ -68,9 +72,11 @@ describe("POST /api/pilot/agent/turn", () => {
     expect(transportClientMock).not.toHaveBeenCalled();
   });
 
-  it("ships unconfigured: the real factory returns no assistant", async () => {
+  it("ships configured: the real factory composes an assistant on the scripted model", async () => {
     const actual = await vi.importActual<typeof import("./assistant")>("./assistant");
-    expect(actual.resolveTurnAssistant()).toBeNull();
+    const assistant = actual.resolveTurnAssistant(person as never);
+    expect(assistant).not.toBeNull();
+    expect(await assistant!.model.next({ context: placed(), messages: [], tools: [] })).toEqual({ kind: "say", text: actual.OFFLINE_MODEL_TEXT });
   });
 
   it("accepts the largest valid body within the read cap", async () => {
@@ -98,8 +104,10 @@ describe("POST /api/pilot/agent/turn", () => {
     expect(body.result.kind).toBe("proposal");
     expect(body.result.proposal).toMatchObject({ id: identity.proposalId, status: "pending" });
     expect(body.message).toBe("I proposed receiving 6 bottles of Sample Reserve 2019. Nothing is in stock until you confirm it.");
-    expect(buildContext).toHaveBeenCalledWith(expect.objectContaining({ scope: { businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 }, actorUserId: FAKE_USER,
-      conversation: { id: CONVERSATION, turn: 1 }, screen: { route: "/pilot/today" } }));
+    expect(buildContext).toHaveBeenCalledWith(expect.objectContaining({
+      pilot: expect.objectContaining({ actorUserId: FAKE_USER, actorId: FAKE_ACTOR, context: expect.objectContaining({ businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 }) }),
+      conversation: { id: ISSUED, turn: 1 }, screen: { route: "/pilot/today" } }));
+    expect(body.conversation).toEqual({ id: ISSUED, turn: 1 });
     expect(person.rpcCalls).toEqual([]);
     expect(agent.rpc).toHaveBeenCalledWith("pilot_agent_propose", { p_business_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1, p_id: identity.proposalId,
       p_kind: "receive.commit", p_proposer: "agent", p_agent_role: "receiving",
@@ -134,7 +142,7 @@ describe("POST /api/pilot/agent/turn", () => {
     const response = await POST(post("/turn", ASK));
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body.result).toEqual({ kind: "answer", text: "Six bottles of Sample Reserve 2019 are on the open delivery.", evidenceTrimmed: false,
+    expect(body.result).toEqual({ kind: "answer", text: "Six bottles of Sample Reserve 2019 are on the open delivery.", grounded: true, refusals: [], evidenceTrimmed: false,
       evidence: [{ callId: "c1", tool: "catalog.find", observed: 1, dropped: 0, trimmed: false,
         refs: [{ kind: "package", id: PACKAGE, label: "Sample Reserve 2019, 750 ml", asOf: "2026-12-01T10:00:00Z" }] }] });
     expect(body.message).toBe("Six bottles of Sample Reserve 2019 are on the open delivery.");

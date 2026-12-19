@@ -14,9 +14,17 @@ const turnText = (max: number) => z.string().min(1).max(max)
  * The limits keep a valid body inside the route's 128 KiB read cap even when
  * every character takes three UTF-8 bytes. Ids are lowercased: lower case is
  * the canonical form proposal identity is derived from.
+ *
+ * Conversation: the server derives the conversation id; nothing is stored
+ * (derived, owner-bound, unordered, no durable issuance; see
+ * conversation-id.ts). A new conversation sends `startKey` (a UUID the browser
+ * makes once for it) with turn 1, and the response carries the derived
+ * `conversation.id`; every later turn sends that id instead. Exactly one of the two. A retried first turn sends the same
+ * start key, so it gets the same conversation and the same proposal.
  */
 export const turnRequestSchema = z.strictObject({
-  conversationId: agentId.transform(canonicalId),
+  conversationId: agentId.transform(canonicalId).optional(),
+  startKey: agentId.transform(canonicalId).optional(),
   turn: z.number().int().min(1).max(10_000),
   message: turnText(4000),
   history: z.array(z.strictObject({ role: z.enum(["user", "assistant"]), text: turnText(1500) })).max(20).default([]),
@@ -24,5 +32,6 @@ export const turnRequestSchema = z.strictObject({
     route: z.string().regex(/^\/[A-Za-z0-9/_-]{0,200}$/),
     entity: z.strictObject({ kind: z.enum(["bottle", "wine", "package", "delivery", "count"]), id: agentId.transform(canonicalId) }).optional(),
   }),
-});
+}).refine((body) => (body.conversationId === undefined) !== (body.startKey === undefined), "conversationId or startKey")
+  .refine((body) => body.startKey === undefined || body.turn === 1, "a startKey begins at turn 1");
 export type TurnRequest = z.infer<typeof turnRequestSchema>;

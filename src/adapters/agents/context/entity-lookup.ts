@@ -13,6 +13,13 @@ export type EntityLookup = (client: SupabaseClient, place: EntityPlace, entity: 
  * venues can read the other venue's rows, so every lookup also filters on the
  * resolved business and venue. Wines and packages have no venue of their own;
  * they count as visible only while approved for this venue.
+ *
+ * So `screen_describe_entity` only ever receives an approved wine. Its fallback
+ * for a wine with no approval and a bottle at a switched-off place ("Wine name
+ * unavailable") stays as a guard for an approval withdrawn between this check
+ * and the tool's read; it is not reached from the screen otherwise. Letting an
+ * unapproved wine through would tell the model it exists here: that is a policy
+ * change, made with an `AGENT_POLICY.version` bump, not an adapter edit.
  */
 const SOURCES: Record<AgentEntityKind, { table: string; id: string; business: string; venue: string }> = {
   bottle: { table: "physical_bottles", id: "id", business: "owner_tenant_id", venue: "venue_id" },

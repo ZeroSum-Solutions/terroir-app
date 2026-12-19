@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { ENTITY_KINDS, scopeOf, UUID_PATTERN, type EntityKind, type ToolContext } from "./context";
 import {
-  rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, TRUNCATED_NOTE, type AgentTool, type EvidenceRef, type ToolResult,
+  rowCap, STOCK_ADVISORY_NOTE, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, TRUNCATED_NOTE, type AgentTool, type EvidenceRef, type ToolResult,
 } from "./contract";
 import { bottleEvidence } from "./bottle-history";
 import { evidenceRef, receiptName, wineLabel, wineTitle } from "./labels";
@@ -159,7 +159,7 @@ export function describeEntityTool(ports: ToolPorts): AgentTool<DescribeEntityIn
     name: "screen_describe_entity",
     description: "Describes the bottle, wine, package or delivery open on the user's screen, from this venue's records. "
       + "Takes no input: the entity comes from the screen, never from the conversation. A wine's stock "
-      + `${ACTIVE_PLACES_NOTE.charAt(0).toLowerCase()}${ACTIVE_PLACES_NOTE.slice(1)} ` + TRUNCATED_NOTE,
+      + `${ACTIVE_PLACES_NOTE.charAt(0).toLowerCase()}${ACTIVE_PLACES_NOTE.slice(1)} ` + STOCK_ADVISORY_NOTE + " " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],

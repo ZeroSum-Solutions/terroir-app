@@ -14,7 +14,8 @@ export const evidenceRefSchema = z.strictObject({
   kind: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
   id: z.string().min(1).max(200),
   label: z.string().max(500),
-  asOf: z.string().datetime({ offset: true }),
+  /** Any valid ISO datetime, at most 64 characters: fractional seconds have no other limit. */
+  asOf: z.string().max(64).datetime({ offset: true }),
 });
 
 export type ToolResult<O> = { data: O; evidence: EvidenceRef[]; truncated: boolean };
@@ -101,6 +102,18 @@ export const UNSEEN_CHECK_MAX_PLACES = 50;
 export const TRUNCATED_NOTE = "When a result says truncated, records may have been left out: never present its counts, "
   + "lists or totals as complete. A partial figure (one marked partial or AtLeast) is a lower bound over the "
   + "records read: never state it as the amount on hand.";
+
+/**
+ * Stock observations are advisory. A stock read is a snapshot taken once per
+ * turn; nothing downstream rechecks it. Confirming a receiving proposal
+ * rechecks the catalog approval and the proposal's own basis (0170), never a
+ * stock balance. So no stock figure may be presented as a precondition for a
+ * quantity. FOLLOW-UP: a fresh balance check at confirmation before any
+ * stock-dependent quantity recommendation is enabled.
+ */
+export const STOCK_ADVISORY_NOTE = "Stock figures are advisory: an observation as of each record's asOf, read once per "
+  + "turn. Confirming a proposal rechecks the catalog, never these balances, so never present a stock figure as a "
+  + "precondition for a quantity or as checked at confirmation.";
 
 export function rowCap(context: ToolContext): number {
   return Math.max(1, Math.min(context.limits.maxRows, TOOL_ROW_CEILING));

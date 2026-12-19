@@ -1,10 +1,12 @@
 import { z } from "zod";
 
+import { evidenceRefSchema, type ToolRefusalCode } from "../tools/contract";
 import { adapterCopy, snapshotTurnContext } from "./context";
 import { TOOL_EVIDENCE_CEILING, evidenceCollector } from "./evidence";
 import { jsonSnapshot } from "./json-value";
 import { proposeFromTurn } from "./propose-step";
 import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
+import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
 
 /**
  * One conversation turn: the user's message in, model steps and read-only tool
@@ -29,19 +31,22 @@ import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, 
  *   A snapshot over its node, size or array-length budget is a fault.
  * - Every `tool` step counts toward `limits.maxToolCalls` (clamped to a hard
  *   ceiling); one more fails the turn.
+ * - A tool refusal is sorted by its code (`classifyToolError`): an
+ *   authorization refusal is told to the model as a refusal and listed in the
+ *   answer, never folded into an empty or successful read.
+ * - Every evidence reference is checked against the canonical tool contract
+ *   (`evidenceRefSchema`, at most `TOOL_EVIDENCE_CEILING` per result), the same
+ *   rule the registry enforces; a reference that breaks it is a tool fault.
  * - A `say` step is an answer, whatever its text says. Only a `propose` step can
  *   reach the writer, and it ends the turn.
+ * - Grounding: an answer is `grounded` only when at least one tool call in THIS
+ *   turn returned evidence. Otherwise it carries `grounded: false`, whatever its
+ *   text claims, so a caller can mark it as not checked against the records.
+ *   The turn does not read the text for claims.
  */
 export const TOOL_CALL_CEILING = 16;
 export const FAULT_BUDGET = 1;
 const MAX_TEXT = 8000;
-
-/** Bounds on each evidence reference; a result with a longer field is a tool fault. */
-export const EVIDENCE_FIELD_LIMITS = { kind: 64, id: 256, label: 512, asOf: 64 } as const;
-const evidenceSchema = z.object({
-  kind: z.string().min(1).max(EVIDENCE_FIELD_LIMITS.kind), id: z.string().min(1).max(EVIDENCE_FIELD_LIMITS.id),
-  label: z.string().max(EVIDENCE_FIELD_LIMITS.label), asOf: z.string().max(EVIDENCE_FIELD_LIMITS.asOf),
-});
 
 const modelStepSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("say"), text: z.string().trim().min(1).max(MAX_TEXT) }),
@@ -51,7 +56,7 @@ const modelStepSchema = z.discriminatedUnion("kind", [
 
 const toolSpecsSchema = z.array(z.object({ name: z.string().min(1).max(128), description: z.string().max(4000), inputJsonSchema: z.unknown() })).max(64);
 
-const toolOutputSchema = z.object({ data: z.unknown().refine((value) => value !== undefined), evidence: z.array(evidenceSchema).max(TOOL_EVIDENCE_CEILING), truncated: z.boolean() });
+const toolOutputSchema = z.object({ data: z.unknown().refine((value) => value !== undefined), evidence: z.array(evidenceRefSchema).max(TOOL_EVIDENCE_CEILING), truncated: z.boolean() });
 
 function capOf(maxToolCalls: number): number {
   return Math.min(Math.max(0, Math.floor(maxToolCalls)), TOOL_CALL_CEILING);
@@ -100,14 +105,15 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const cap = capOf(context.limits.maxToolCalls);
   const messages: ModelMessage[] = [...input.history.map(({ role, text }) => ({ role, text })), { role: "user", text: input.message }];
   const evidence = evidenceCollector();
+  const refusals: ToolCallRefusal[] = [];
   let toolCalls = 0;
   let faults = 0;
 
   /** Feeds one fault back to the model, or fails the turn on the second. */
-  const fault = (reason: TurnFailure, callId?: string): TurnResult | null => {
+  const fault = (reason: TurnFailure, callId?: string, code?: ToolRefusalCode): TurnResult | null => {
     faults += 1;
     if (faults > FAULT_BUDGET) return { kind: "failed", reason };
-    const text = JSON.stringify({ error: reason });
+    const text = JSON.stringify(code === undefined ? { error: reason } : { error: reason, code });
     messages.push(callId === undefined ? { role: "tool", text } : { role: "tool", text, callId });
     return null;
   };
@@ -128,7 +134,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       continue;
     }
     const step = parsed.data;
-    if (step.kind === "say") return { kind: "answer", text: step.text, ...evidence.result() };
+    if (step.kind === "say") {
+      const kept = evidence.result();
+      return { kind: "answer", text: step.text, grounded: kept.evidence.length > 0, ...kept, refusals: refusals.map((entry) => ({ ...entry })) };
+    }
     if (step.kind === "propose") {
       const intent = jsonSnapshot(step.intent);
       return intent ? proposeFromTurn(context, intent.value, input.writer) : { kind: "refused", reason: "intent_invalid" };
@@ -145,8 +154,22 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       continue;
     }
     let result: { text: string; evidence: EvidenceRef[] } | null = null;
+    let returned: unknown;
     try {
-      const raw = jsonSnapshot(await input.tools.run(adapterCopy(context), step.name, structuredClone(toolInput.value)));
+      returned = await input.tools.run(adapterCopy(context), step.name, structuredClone(toolInput.value));
+    } catch (error) {
+      const outcome = classifyToolError(error);
+      if (outcome.kind === "refused") {
+        refusals.push({ callId: step.callId, tool: step.name, code: outcome.code });
+        messages.push({ role: "tool", text: JSON.stringify({ refused: outcome.code, note: outcome.message }), callId: step.callId });
+        continue;
+      }
+      const stop = fault(outcome.reason, step.callId, outcome.code);
+      if (stop) return stop;
+      continue;
+    }
+    try {
+      const raw = jsonSnapshot(returned);
       const output = raw ? toolOutputSchema.parse(raw.value) : null;
       if (output) result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence };
     } catch {

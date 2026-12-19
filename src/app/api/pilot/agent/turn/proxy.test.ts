@@ -5,11 +5,12 @@ import { describe, expect, it } from "vitest";
 import { proxy } from "@/proxy";
 
 /**
- * Today the candidate proxy does not register this route, so it answers 404
- * before any handler runs, signed in or not. Integration adds the route to
- * `src/lib/pilot/route-policy.ts` and replaces this expectation with the
- * candidate-API rules (same origin for POST, then the handler: 401 signed out,
- * 503 while no assistant is configured).
+ * The handler is wired (scripted model, read tools, server-built context), but
+ * the candidate proxy does not register this route, so it still answers 404
+ * before any handler runs, signed in or not. Enabling it is a separate change
+ * after the Lens work lands: add the route to `src/lib/pilot/route-policy.ts`
+ * and replace this expectation with the candidate-API rules (same origin for
+ * POST, then the handler: 401 signed out).
  */
 describe("proxy containment for POST /api/pilot/agent/turn", () => {
   const request = (cookie?: string) => new NextRequest("http://127.0.0.1:3140/api/pilot/agent/turn", {

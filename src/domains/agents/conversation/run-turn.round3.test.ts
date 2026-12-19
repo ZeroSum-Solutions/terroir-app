@@ -92,11 +92,14 @@ describe("round 3, item 4: the fake compares uuid values, not text", () => {
 });
 
 describe("round 3, item 2: long evidence lists are trimmed, not faults", () => {
-  it("accepts 201 references from one lookup and marks the answer as trimmed", async () => {
-    const tools = toolsRunning(() => ({ data: { rows: 200 }, evidence: refs(201), truncated: false }));
-    const result = await go([LOOKUP, SAY], tools);
+  // Integration: a result may carry at most the tool contract's 200 references (the registry's own
+  // ceiling), so trimming happens across calls: two full lookups share the turn's 200 evenly.
+  it("accepts two full 200-reference lookups and marks the answer as trimmed", async () => {
+    const tools = toolsRunning(() => ({ data: { rows: 200 }, evidence: refs(TOOL_EVIDENCE_CEILING), truncated: false }));
+    const result = await go([LOOKUP, { ...LOOKUP, callId: "c2" }, SAY], tools);
     expect(result).toMatchObject({ kind: "answer", text: "Done.", evidenceTrimmed: true });
-    expect(result.kind === "answer" && result.evidence.map((group) => [group.refs.length, group.dropped])).toEqual([[TURN_EVIDENCE_LIMIT, 1]]);
+    expect(result.kind === "answer" && result.evidence.map((group) => [group.refs.length, group.dropped]))
+      .toEqual([[TURN_EVIDENCE_LIMIT / 2, TOOL_EVIDENCE_CEILING / 2], [TURN_EVIDENCE_LIMIT / 2, TOOL_EVIDENCE_CEILING / 2]]);
   });
 
   it("keeps a whole 200-reference result untrimmed", async () => {

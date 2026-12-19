@@ -1,12 +1,16 @@
+import { TOOL_EVIDENCE_CEILING } from "../tools/contract";
 import type { EvidenceGroup, EvidenceRef } from "./ports";
+
+export { TOOL_EVIDENCE_CEILING };
 
 /**
  * The evidence a turn keeps for its answer, grouped by the tool call that
  * returned it, so the caller can see which call supports what.
  *
- * - A tool may return up to `TOOL_EVIDENCE_CEILING` references; more is a tool
- *   fault. A long list is otherwise normal (one reference per row plus the
- *   subject).
+ * - A tool may return up to `TOOL_EVIDENCE_CEILING` references, the canonical
+ *   tool contract's per-result ceiling (200, the same number the registry
+ *   enforces); more is a tool fault. A long list is otherwise normal (one
+ *   reference per row plus the subject).
  * - An observation is (kind, id, asOf). Within one call a repeated observation
  *   counts once; two observations of the same thing at different times are
  *   both kept, so a newer one is never hidden behind an older one. Calls are
@@ -21,7 +25,6 @@ import type { EvidenceGroup, EvidenceRef } from "./ports";
  *   distinct references plus its count (no call can keep more than the whole
  *   turn budget), so its state stays bounded whatever the tools return.
  */
-export const TOOL_EVIDENCE_CEILING = 10_000;
 export const TURN_EVIDENCE_LIMIT = 200;
 
 /** Splits `budget` across `sizes` as evenly as possible, never giving a call more than it has. */

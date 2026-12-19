@@ -11,7 +11,7 @@ const LOOKUP = { kind: "tool", callId: "call-1", name: "catalog.find", input: { 
 const SAY = { kind: "say", text: "Done." };
 
 describe("round 5, item 5: the evidence collector keeps bounded state", () => {
-  it("holds at most the leading 200 distinct references per call, with exact counts, over sixteen calls of 10,000", () => {
+  it("holds at most the leading 200 distinct references per call, with exact counts, over sixteen full calls", () => {
     const collector = evidenceCollector();
     for (let call = 0; call < 16; call += 1) {
       const many = refs(`c${call}`, TOOL_EVIDENCE_CEILING);
@@ -26,11 +26,16 @@ describe("round 5, item 5: the evidence collector keeps bounded state", () => {
     expect(evidence[0].refs[0]).toEqual(refs("c0", 1)[0]);
   });
 
+  // Integration: the turn checks each reference with the canonical tool contract's schema, the
+  // same rule the registry enforces (kind a lower-case name of at most 64, id 200, label 500,
+  // asOf an ISO time with offset), not a looser copy of its own.
   it.each([
     ["kind", { kind: "k".repeat(65) }],
-    ["id", { id: "i".repeat(257) }],
-    ["label", { label: "l".repeat(513) }],
-    ["asOf", { asOf: "2".repeat(65) }],
+    ["kind shape", { kind: "Stock Read" }],
+    ["id", { id: "i".repeat(201) }],
+    ["label", { label: "l".repeat(501) }],
+    ["asOf", { asOf: "2".repeat(64) }],
+    ["an extra field", { price: "12.00" }],
   ])("refuses a tool result whose reference %s is over its bound as a tool_error", async (_field, override) => {
     const ref = { ...refs("x", 1)[0], ...override };
     const model = scriptedModel([LOOKUP, SAY]);
@@ -41,7 +46,7 @@ describe("round 5, item 5: the evidence collector keeps bounded state", () => {
   });
 
   it("keeps a reference at its bounds", async () => {
-    const ref = { kind: "k".repeat(64), id: "i".repeat(256), label: "l".repeat(512), asOf: "2".repeat(64) };
+    const ref = { kind: "k".repeat(64), id: "i".repeat(200), label: "\u{1F377}".repeat(250), asOf: "2026-12-01T10:00:00.000+02:00" };
     const tools = toolsRunning(() => ({ data: {}, evidence: [ref], truncated: false }));
     const result = await runTurn({ context: turnContext(), message: "Look.", history: [], model: scriptedModel([LOOKUP, SAY]), tools, writer: memoryProposals().writer });
     expect(result).toMatchObject({ kind: "answer", evidence: [{ callId: "call-1", refs: [ref], trimmed: false }] });
