@@ -117,6 +117,21 @@ function runScript(target: OwnerTarget, script: string, what: string, readOutput
   }
 }
 
+/** A line whose first non-space character is a backslash: psql reads it as a meta-command. */
+const META_COMMAND_LINE = /^[^\S\n]*\\/m;
+
+/**
+ * Refuses an owner body with a line that starts with a backslash (`\!`, `\i`, `\set`):
+ * psql would run it as a meta-command, not send it to the server. Checked before the
+ * script file is written. A backslash later in a line (`like 'pilot\_%'`) is left to
+ * the body; see "Limits of admission" in docs/runbooks/local-stack.md.
+ */
+export function assertNoMetaCommandLine(body: string): void {
+  if (META_COMMAND_LINE.test(body.replace(/\r/g, "\n"))) {
+    throw new Error("REFUSING: an owner SQL body has a line that starts with a backslash (a psql meta-command); nothing was run.");
+  }
+}
+
 /**
  * Runs `sqlBody` as the owner role on the verified cluster, in one transaction
  * behind the cluster and role guards (ownerScript). This is the ONLY authorized
@@ -126,11 +141,13 @@ function runScript(target: OwnerTarget, script: string, what: string, readOutput
  * truncated, as a diagnostic aid rather than a guarantee.
  */
 export function runOwnerSql(target: OwnerTarget, sqlBody: string): void {
+  assertNoMetaCommandLine(sqlBody);
   runScript(target, ownerScript(target, sqlBody), "provisioning", false);
 }
 
 /** Runs one read-only query as the owner role on the verified cluster. */
 export function runOwnerQuery(target: OwnerTarget, sqlQuery: string): string[] {
+  assertNoMetaCommandLine(sqlQuery);
   const output = runScript(target, ownerScript(target, `${sqlQuery.trim().replace(/;$/, "")};`, "read"), "query", true);
   return output.split("\n").filter(Boolean);
 }
@@ -151,6 +168,7 @@ const TRANSACTION_CONTROL = /^\s*(?:BEGIN|COMMIT|ROLLBACK|END|ABORT|START\s+TRAN
 
 /** The script runOwnerTransaction sends: the caller's statements inside ownerScript. */
 export function ownerTransactionScript(target: OwnerTarget, script: string): string {
+  assertNoMetaCommandLine(script);
   const head = `BEGIN;\n${clusterGuardSql(target.systemIdentifier)}\n`;
   const body = script.trim();
   const inner = body.startsWith(head) && body.endsWith("\nCOMMIT;") ? body.slice(head.length, -"COMMIT;".length).trim() : null;
