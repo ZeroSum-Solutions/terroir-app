@@ -105,18 +105,18 @@ describe.skipIf(!runLive).sequential("agent read-tool ports (live)", () => {
       const approvals = await ports().catalog.readPackage(costScope, seeded.ids.catalog.packageId);
       expect(approvals.map((row) => row.approvalId)).toContain(seeded.ids.catalog.approvalId.toLowerCase());
 
-      // The unseen-bottle check: nothing outside the seen place, a bottle once that place is excluded from nothing.
+      // The unseen-bottle count: none outside the seen place, at least one once that place is excluded from nothing.
       const wineFilter = { wineId: seeded.ids.catalog.wineId };
-      expect(await ports().stock.findUnseenBottle(costScope, wineFilter, [place.toUpperCase()])).toBe(false);
-      expect(await ports().stock.findUnseenBottle(costScope, wineFilter, [])).toBe(true);
-      expect(await ports().stock.findUnseenBottle(costScope, { wineId: randomUUID() }, [])).toBe(false);
+      expect(await ports().stock.countUnseenBottles(costScope, wineFilter, [place.toUpperCase()])).toEqual({ count: 0 });
+      expect((await ports().stock.countUnseenBottles(costScope, wineFilter, [])).count).toBeGreaterThanOrEqual(1);
+      expect(await ports().stock.countUnseenBottles(costScope, { wineId: randomUUID() }, [])).toEqual({ count: 0 });
 
-      // A place switched off drops out of the stock views, and the unseen check still finds its bottle.
+      // A place switched off drops out of the stock views, and the unseen count still counts its bottle.
       const switchBack = switchPlaceOff(seeded, place);
       const dark = await ports().stock.readStock(costScope);
       expect(dark.bottles.some((row) => row.bottleId === bottleId.toLowerCase())).toBe(false);
       expect(dark.lots.some((row) => row.locationId === place)).toBe(false);
-      expect(await ports().stock.findUnseenBottle(costScope, wineFilter, [])).toBe(true);
+      expect((await ports().stock.countUnseenBottles(costScope, wineFilter, [])).count).toBeGreaterThanOrEqual(1);
       switchBack();
 
       // A signed-in person with no grant sees nothing of this venue through any port.
@@ -127,7 +127,7 @@ describe.skipIf(!runLive).sequential("agent read-tool ports (live)", () => {
       expect({ lots: outsiderStock.lots, bottles: outsiderStock.bottles }).toEqual({ lots: [], bottles: [] });
       expect((await theirs.receiving.readReceiptLines(outsiderScope)).rows).toEqual([]);
       expect(await theirs.bottles.readBottle(outsiderScope, bottleId)).toBeNull();
-      expect(await theirs.stock.findUnseenBottle(outsiderScope, {}, [])).toBe(false);
+      expect(await theirs.stock.countUnseenBottles(outsiderScope, {}, [])).toEqual({ count: 0 });
       expect((await theirs.costs.readCosts(outsiderScope, [receiptId], 5)).rows).toEqual([]);
       expect((await theirs.catalog.readWine(outsiderScope, seeded.ids.catalog.wineId, 5)).rows).toEqual([]);
     });

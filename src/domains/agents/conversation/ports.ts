@@ -3,6 +3,7 @@ import type { ModelMessage, ModelPort, ModelStep, ModelToolSpec } from "../model
 import type { ProposalErrorCode, ProposalView } from "../proposal";
 import type { ProposalWriter } from "../ports";
 import type { EvidenceRef, ToolRegistry } from "../tools/contract";
+import type { ReadState, TurnRead } from "./read-labels";
 import type { ToolCallRefusal } from "./tool-outcome";
 
 /**
@@ -66,6 +67,10 @@ export type TurnResult =
     evidenceTrimmed: boolean;
     /** Tool calls refused for access in this turn, by code. Never an empty read. */
     refusals: ToolCallRefusal[];
+    /** Every tool call that ran in this turn, with what it stated it found. `runTurn` always sets it. */
+    reads?: TurnRead[];
+    /** What the reads add up to (see `ReadState`). `runTurn` always sets it; without it no text is added to the answer. */
+    readState?: ReadState;
   }
   | { kind: "proposal"; proposal: ProposalView; text: string }
   | { kind: "refused"; reason: TurnRefusal }

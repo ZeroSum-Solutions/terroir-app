@@ -1,12 +1,13 @@
 import { z } from "zod";
 
-import { evidenceRefSchema, type ToolRefusalCode } from "../tools/contract";
+import { evidenceRefSchema, readOutcomeSchema, type ToolRefusalCode } from "../tools/contract";
 import { adapterCopy, snapshotTurnContext } from "./context";
 import { TOOL_EVIDENCE_CEILING, evidenceCollector } from "./evidence";
 import { jsonSnapshot } from "./json-value";
 import { canonicalId } from "./ids";
 import { proposeFromTurn, type OfferedPair } from "./propose-step";
 import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
+import { readStateOf, turnRead, type TurnRead } from "./read-labels";
 import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
 
 /**
@@ -47,6 +48,9 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   turn returned evidence. Otherwise it carries `grounded: false`, whatever its
  *   text claims, so a caller can mark it as not checked against the records.
  *   The turn does not read the text for claims.
+ * - Reads: an answer lists every tool call that ran (`reads`), with the `read`
+ *   its tool stated, and labels them all (`readState`, see read-labels.ts).
+ *   Neither comes from the model's text.
  */
 export const TOOL_CALL_CEILING = 16;
 export const FAULT_BUDGET = 1;
@@ -60,7 +64,8 @@ const modelStepSchema = z.discriminatedUnion("kind", [
 
 const toolSpecsSchema = z.array(z.object({ name: z.string().min(1).max(128), description: z.string().max(4000), inputJsonSchema: z.unknown() })).max(64);
 
-const toolOutputSchema = z.object({ data: z.unknown().refine((value) => value !== undefined), evidence: z.array(evidenceRefSchema).max(TOOL_EVIDENCE_CEILING), truncated: z.boolean() });
+const toolOutputSchema = z.object({ data: z.unknown().refine((value) => value !== undefined), evidence: z.array(evidenceRefSchema).max(TOOL_EVIDENCE_CEILING), truncated: z.boolean(),
+  read: readOutcomeSchema.optional() });
 
 /**
  * Every (approvalId, packageId) pair held side by side in one object of a
@@ -132,6 +137,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const evidence = evidenceCollector();
   const refusals: ToolCallRefusal[] = [];
   const offered: OfferedPair[] = [];
+  const reads: TurnRead[] = [];
   let toolCalls = 0;
   let faults = 0;
 
@@ -162,7 +168,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     const step = parsed.data;
     if (step.kind === "say") {
       const kept = evidence.result();
-      return { kind: "answer", text: step.text, grounded: kept.evidence.length > 0, ...kept, refusals: refusals.map((entry) => ({ ...entry })) };
+      return { kind: "answer", text: step.text, grounded: kept.evidence.length > 0, ...kept, refusals: refusals.map((entry) => ({ ...entry })),
+        reads: reads.map((entry) => ({ ...entry })), readState: readStateOf(reads, refusals.length) };
     }
     if (step.kind === "propose") {
       const intent = jsonSnapshot(step.intent);
@@ -179,7 +186,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       if (stop) return stop;
       continue;
     }
-    let result: { text: string; evidence: EvidenceRef[] } | null = null;
+    let result: { text: string; evidence: EvidenceRef[]; read: TurnRead } | null = null;
     let returned: unknown;
     try {
       returned = await input.tools.run(adapterCopy(context), step.name, structuredClone(toolInput.value));
@@ -198,7 +205,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       const raw = jsonSnapshot(returned);
       const output = raw ? toolOutputSchema.parse(raw.value) : null;
       if (output) {
-        result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence };
+        result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence,
+          read: turnRead(step.callId, step.name, output) };
         pairsIn(output.data, JSON.stringify(toolInput.value).toLowerCase(), offered);
       }
     } catch {
@@ -210,6 +218,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       continue;
     }
     evidence.add(step.callId, step.name, result.evidence);
+    reads.push(result.read);
     messages.push({ role: "tool", text: result.text, callId: step.callId });
   }
   return { kind: "failed", reason: "step_limit" };

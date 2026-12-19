@@ -3,6 +3,7 @@ import { z } from "zod";
 import { toolContextSchema, type ToolContext } from "./context";
 import {
   evidenceRefSchema,
+  readOutcomeSchema,
   TOOL_EVIDENCE_CEILING,
   TOOL_NAME_PATTERN,
   ToolRefusal,
@@ -19,6 +20,7 @@ const envelopeSchema = z.strictObject({
   data: z.unknown(),
   evidence: z.array(evidenceRefSchema).max(TOOL_EVIDENCE_CEILING),
   truncated: z.boolean(),
+  read: readOutcomeSchema.optional(),
 });
 
 /** Field names that carry money. Without `canSeeCost` none may appear, at any depth. */
@@ -103,7 +105,8 @@ export function createToolRegistry(tools: readonly AnyAgentTool[]): ToolRegistry
         throw new ToolRefusal("cost_hidden");
       }
       if (hasNumber(data.data) && envelope.data.evidence.length === 0) throw new ToolRefusal("missing_evidence");
-      return { data: data.data, evidence: envelope.data.evidence, truncated: envelope.data.truncated };
+      const { evidence, truncated, read } = envelope.data;
+      return { data: data.data, evidence, truncated, ...(read === undefined ? {} : { read }) };
     },
   };
 }

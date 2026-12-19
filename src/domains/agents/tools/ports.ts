@@ -52,17 +52,20 @@ export type StockBottleRow = Scoped & {
  */
 export type StockSnapshot = { lots: StockLotRow[]; bottles: StockBottleRow[]; observedAt: string };
 
+/** Tracked bottles at places a stock read did not see: a count, or null when it could not be counted. */
+export type UnseenCount = { count: number } | { count: null };
+
 export interface StockReadPort {
   readStock(scope: ToolScope): Promise<StockSnapshot>;
   /**
-   * Whether a live tracked bottle (sealed or open, not retired) of this venue,
-   * and of this wine when given, sits at a place outside `seenLocationIds`:
-   * one the stock read did not see, such as a place that was switched off.
-   * Reads at most one row. True says such a bottle may exist: it was found, or
-   * more than `UNSEEN_CHECK_MAX_PLACES` places were seen and no request was
-   * sent. False proves nothing about sealed packages without tracked bottles.
+   * How many live tracked bottles (sealed or open, not retired) of this venue,
+   * and of this wine when given, sit at places outside `seenLocationIds`: ones
+   * the stock read did not see, such as a place that was switched off. One
+   * exact count request that returns no rows. `{ count: null }` when more than
+   * `UNSEEN_CHECK_MAX_PLACES` places were seen: then no request is sent. The
+   * count says nothing about sealed packages without tracked bottles.
    */
-  findUnseenBottle(scope: ToolScope, filter: { wineId?: string }, seenLocationIds: string[]): Promise<boolean>;
+  countUnseenBottles(scope: ToolScope, filter: { wineId?: string }, seenLocationIds: string[]): Promise<UnseenCount>;
 }
 
 export type BottleEventKind = "open" | "pour" | "waste" | "close" | "undo" | "count" | "move";

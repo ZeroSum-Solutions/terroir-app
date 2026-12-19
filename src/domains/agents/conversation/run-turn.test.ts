@@ -65,7 +65,9 @@ describe("runTurn: ask to receive six bottles", () => {
     const result = await run;
     expect(result).toEqual({ kind: "answer", text: "There are no open deliveries for Sample Reserve.", grounded: true, refusals: [], evidence: [{ callId: "call-1", tool: "catalog.find", refs: [
       { kind: "package", id: PACKAGE, label: "Sample Reserve 2019, 750 ml", asOf: "2026-12-01T10:00:00Z" },
-    ], observed: 1, dropped: 0, trimmed: false }], evidenceTrimmed: false });
+    ], observed: 1, dropped: 0, trimmed: false }], evidenceTrimmed: false,
+    // The fake tool states no read, so it counts as rows: never as empty.
+    reads: [{ callId: "call-1", tool: "catalog.find", read: "rows", truncated: false }], readState: "rows" });
     expect(store.calls).toEqual([]);
   });
 

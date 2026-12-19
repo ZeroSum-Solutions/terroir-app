@@ -83,8 +83,6 @@ export type FakeData = {
   /** Receipt reads after the first, in order: lets a test change the records between reads. */
   laterReceipts?: ReceiptLineRow[][];
   fail?: boolean;
-  /** What the unseen-bottle check answers: a live tracked bottle at a place the stock read cannot see. */
-  unseenBottle?: boolean;
   /** What the unseen-bottle count answers: live tracked bottles at places the stock read cannot see (default 0). */
   unseenCount?: number;
 };
@@ -99,7 +97,10 @@ export function fakePorts(data: FakeData = {}) {
   const ports: ToolPorts = {
     stock: {
       async readStock(scope) { record("stock", scope); return { lots: [], bottles: [], observedAt: OBSERVED, ...data.stock }; },
-      async findUnseenBottle(scope, filter, seenLocationIds) { record("unseen", scope, filter, seenLocationIds); return data.unseenBottle ?? false; },
+      async countUnseenBottles(scope, filter, seenLocationIds) {
+        record("unseen", scope, filter, seenLocationIds);
+        return { count: data.unseenCount ?? 0 };
+      },
     },
     bottles: { async readBottle(scope, bottleId) {
       record("bottles", scope, bottleId);
