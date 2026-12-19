@@ -43,7 +43,7 @@ def tap_lines(count: int) -> bytes:
     return ("\n".join(rows) + "\n").encode()
 
 
-def auth_binding_document(review_path: str = "/Users/zero/reviews/c5-auth-review.md") -> dict:
+def auth_binding_document(review_path: str = "/tmp/terroir-fixture/reviews/c5-auth-review.md") -> dict:
     return {
         "review": {"path": review_path, "sha256": "a" * 64},
         "schema": c5c6.AUTH_BINDING_FILE_SCHEMA,
@@ -610,8 +610,8 @@ class CommandLineTests(unittest.TestCase):
     def test_relative_paths_unknown_actions_and_bad_hashes_are_refused(self):
         good = [
             "--action", "post-c7-c5-c6",
-            "--admission", "/Users/zero/.claude/goal-state/x/admission.json", "--admission-sha256", "a" * 64,
-            "--auth-binding", "/Users/zero/auth.json", "--auth-binding-sha256", "b" * 64,
+            "--admission", "/tmp/terroir-fixture/state/x/admission.json", "--admission-sha256", "a" * 64,
+            "--auth-binding", "/tmp/terroir-fixture/auth.json", "--auth-binding-sha256", "b" * 64,
         ]
         self.assertEqual(c5c6.main(good[:2] + ["--admission", "relative.json"] + good[4:]), 2)
         self.assertEqual(c5c6.main(good[:4] + ["--admission-sha256", "A" * 64] + good[6:]), 2)
@@ -939,8 +939,8 @@ class RefusalExitCodeTests(unittest.TestCase):
     def test_a_runtime_failure_still_exits_one_and_is_not_a_refusal(self):
         argv = [
             "--action", "pre-c7-c5",
-            "--admission", "/Users/zero/.claude/goal-state/x/admission.json", "--admission-sha256", "a" * 64,
-            "--auth-binding", "/Users/zero/auth.json", "--auth-binding-sha256", "b" * 64,
+            "--admission", "/tmp/terroir-fixture/state/x/admission.json", "--admission-sha256", "a" * 64,
+            "--auth-binding", "/tmp/terroir-fixture/auth.json", "--auth-binding-sha256", "b" * 64,
         ]
         for code, expected in (("RESTORE_STOP_UNRESOLVED", 1), ("FAILURE_CONTAINMENT_UNRESOLVED", 1), ("PATHS_INVALID", 2)):
             def failing(*_arguments, _code=code):
@@ -954,8 +954,8 @@ class RefusalExitCodeTests(unittest.TestCase):
     def test_a_non_idempotent_pending_c6_step_refusal_exits_two(self):
         argv = [
             "--action", "recover-post-c7-c5-c6",
-            "--admission", "/Users/zero/.claude/goal-state/x/admission.json", "--admission-sha256", "a" * 64,
-            "--auth-binding", "/Users/zero/auth.json", "--auth-binding-sha256", "b" * 64,
+            "--admission", "/tmp/terroir-fixture/state/x/admission.json", "--admission-sha256", "a" * 64,
+            "--auth-binding", "/tmp/terroir-fixture/auth.json", "--auth-binding-sha256", "b" * 64,
         ]
 
         def refusing(*_arguments):
@@ -1150,7 +1150,7 @@ class RecoveryAdmissionResultBindingTests(unittest.TestCase):
             "paths": {},
             "protected_resources": [{"canonical_sha256": "d" * 64, "kind": "container", "name": "protected"}],
             "receipts": {
-                "auth_fixture_review": {"path": "/Users/zero/reviews/c5-auth-review.md", "sha256": "b" * 64},
+                "auth_fixture_review": {"path": "/tmp/terroir-fixture/reviews/c5-auth-review.md", "sha256": "b" * 64},
                 "controller_source_review": {"path": str(c5c6.SOURCE_REVIEW_PATH), "sha256": "c" * 64},
             },
             "recovery": {

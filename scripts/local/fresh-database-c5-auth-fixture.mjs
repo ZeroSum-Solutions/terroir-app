@@ -16,7 +16,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { homedir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 
 export const INPUT_SCHEMA = "terroir-c5-auth-fixture-input-v1";
@@ -26,9 +27,10 @@ export const RESULT_SCHEMA = "terroir-c5-auth-fixture-result-v2";
 export const API_URL = "http://127.0.0.1:58421";
 export const DB_PORT = 58422;
 export const PROJECT_ID = "terroir-rebuild-restore-20260908-c7";
-export const WORKDIR = "/Users/zero/projects/terroir-rebuild/.tmp/fresh-db-restore-20260908-c7";
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url.split("?")[0])), "../..");
+export const WORKDIR = resolve(REPO_ROOT, ".tmp/fresh-db-restore-20260908-c7");
 export const NETWORK_NAME = "terroir-rebuild-restore-20260908-c7-loopback";
-export const GOAL_ROOT = "/Users/zero/.claude/goal-state/terroir-fresh-database-20260908";
+export const GOAL_ROOT = resolve(homedir(), ".terroir-local/fresh-database");
 export const MAX_STDIN_BYTES = 8 * 1024;
 export const REQUEST_TIMEOUT_MS = 10_000;
 export const MAX_RESPONSE_BYTES = 256 * 1024;

@@ -10,7 +10,8 @@ fail() {
 [ "$#" -eq 1 ] || fail "expected exactly one SQL file"
 
 sql_file=$1
-pack_dir=/Users/zero/projects/terroir-rebuild/.tmp/fresh-database-testpack-20260908-a2-downfix
+repo_root=$(cd "$(/usr/bin/dirname "$0")/../.." && /bin/pwd -P) || fail "repository root does not resolve"
+pack_dir=$repo_root/.tmp/fresh-database-testpack-20260908-a2-downfix
 case "$sql_file" in
   "$pack_dir/0152-scope-foundation-82.sql") expected_sha=fdce9778f480989b26fa1e6402a5109d37687d5a908ec854841acc154c6ea329 ;;
   "$pack_dir/0153-stock-ledger-40.sql") expected_sha=78867180233ccb25aa54055fb847a5287ad2db9bcbfc4b101240dcdc855cd929 ;;
