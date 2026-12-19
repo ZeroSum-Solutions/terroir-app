@@ -1,63 +1,36 @@
-import { z } from "zod";
+import { AGENT_ENTITY_KINDS, agentContextSchema, type AgentContext, type AgentEntityKind } from "../context/contract";
 
 /**
- * A LOCAL structural copy of the shared AgentContext (contract v1).
+ * The tools read slice 1's canonical `AgentContext` (`../context/contract`).
+ * There is no second shape: `ToolContext` is that type, and the schema the
+ * registry checks every call against is the canonical schema plus the few
+ * rules a read needs on top of it.
  *
- * The server builds the canonical object elsewhere; tools only read it. The
- * names match that contract exactly so the server's object fits without a
- * change, and an integration step replaces this file with an import.
- *
- * The schema is deliberately not strict: a newer context may carry extra
- * fields, and tools never read anything outside these names. Extra fields are
- * stripped before a tool sees the context.
+ * The canonical schema is strict and lowercases every UUID. The extra rules:
+ * the business, venue, user and ledger actor ids must be UUIDs (they reach
+ * query filters through `scopeOf`), and `limits.maxRows` must be at least 1.
  */
-export const ENTITY_KINDS = ["bottle", "wine", "package", "delivery", "count"] as const;
-export type EntityKind = (typeof ENTITY_KINDS)[number];
+export const ENTITY_KINDS = AGENT_ENTITY_KINDS;
+export type EntityKind = AgentEntityKind;
 
 export const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-const uuid = z.string().regex(UUID_PATTERN);
-const text = z.string().min(1).max(256);
 
-export const toolContextSchema = z.object({
-  version: z.literal(1),
-  actor: z.object({
-    userId: uuid,
-    memberId: uuid,
-    role: text,
-    capabilities: z.array(text).max(64),
-    grantRevision: text,
-  }),
-  place: z.object({ businessId: uuid, venueId: uuid, timezone: text }),
-  screen: z.object({
-    route: z.string().max(500),
-    entity: z.object({ kind: z.enum(ENTITY_KINDS), id: text }).optional(),
-  }),
-  conversation: z.object({ id: text, turn: z.number().int().min(0) }),
-  limits: z.object({
-    maxToolCalls: z.number().int().min(0),
-    maxRows: z.number().int().min(1),
-    canSeeCost: z.boolean(),
-  }),
-  policyRevision: text,
+export type ToolContext = AgentContext;
+
+export const toolContextSchema = agentContextSchema.superRefine((context, issues) => {
+  const ids = [context.actor.userId, context.actor.memberId, context.place.businessId, context.place.venueId];
+  if (!ids.every((value) => UUID_PATTERN.test(value))) issues.addIssue({ code: "custom", message: "scope ids must be UUIDs" });
+  if (context.limits.maxRows < 1) issues.addIssue({ code: "custom", message: "maxRows must be at least 1" });
 });
-
-export type ToolContext = {
-  version: 1;
-  actor: { userId: string; memberId: string; role: string; capabilities: string[]; grantRevision: string };
-  place: { businessId: string; venueId: string; timezone: string };
-  screen: { route: string; entity?: { kind: EntityKind; id: string } };
-  conversation: { id: string; turn: number };
-  limits: { maxToolCalls: number; maxRows: number; canSeeCost: boolean };
-  policyRevision: string;
-};
 
 /**
  * The one place a tool learns where it may read. Nothing in a tool's input can
  * name a business or venue; every port call is scoped from this.
  *
- * `actor.memberId` is `public.actors.id`, the actor the ledger checks grants
- * against, and `actor.userId` is the signed-in auth user id (as the server's
- * context builder documents).
+ * Identity mapping (fixed at integration, see `gatherAgentFacts`):
+ * `actor.memberId` is `public.actors.id`, the ledger actor the grants and the
+ * bottle-history RPC check, so it becomes `actorId`; `actor.userId` is the
+ * signed-in auth user id, so it becomes `actorUserId`.
  */
 export type ToolScope = { businessId: string; venueId: string; actorId: string; actorUserId: string };
 
