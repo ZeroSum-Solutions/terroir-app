@@ -35,12 +35,46 @@ describe("agent context grants", () => {
     const { result, queries } = await resolveIn(tables);
     expect(result.kind === "resolved" && result.context.actor.capabilities).toEqual(["can_count", "can_view_catalog"]);
     const grantReads = queries.filter((query) => query.table === "scope_grants").slice(1);
-    expect(grantReads.map((query) => query.filters)).toEqual(expect.arrayContaining([
-      [["actor_id", IDS.actor], ["tenant_id", IDS.business], ["tenant_kind", "business"], ["scope_kind", "venue"],
-        ["revoked_at", null], ["venue_id", IDS.venue]],
-      [["actor_id", IDS.actor], ["tenant_id", IDS.business], ["tenant_kind", "business"], ["scope_kind", "business_all"],
-        ["revoked_at", null], ["venue_id", null]],
-    ]));
+    expect(grantReads).toEqual([{
+      table: "scope_grants",
+      filters: [["actor_id", IDS.actor], ["tenant_id", IDS.business], ["tenant_kind", "business"], ["revoked_at", null]],
+      or: [[["scope_kind", "venue"], ["venue_id", IDS.venue]], [["scope_kind", "business_all"], ["venue_id", null]]],
+    }]);
+  });
+
+  it("reads both covering grants in one query, so two snapshots can never be combined", async () => {
+    // A concurrent transaction adds a restrictive venue grant AND widens the
+    // business-wide grant. The scope resolver's query (the first) sees the
+    // state after it commits; the next grants query sees the state before;
+    // any later one sees the state after. Two separate reads (venue, then
+    // business) would mix the old venue state with the new business state: a
+    // context with cost and receive rights that no committed state ever held.
+    const before = [businessGrant({ role_label: "staff" })];
+    const after = [
+      grant({ role_label: "staff" }),
+      businessGrant({ role_label: "owner", view_cost: true, can_receive: true, enter_cost: true }),
+    ];
+    let reads = 0;
+    const { result, queries } = await resolveIn(world(after), undefined, {
+      client: { grantsSnapshot: () => (reads++ === 1 ? before : after) },
+    });
+    if (result.kind !== "resolved") throw new Error("expected a context");
+    // The one read saw `before`: the business-wide catalog grant alone.
+    expect({ actor: result.context.actor, canSeeCost: result.context.limits.canSeeCost }).toMatchObject({
+      actor: { role: "staff", capabilities: ["can_view_catalog"] }, canSeeCost: false,
+    });
+    // The scope resolver's read plus exactly one covering-grant read.
+    expect(queries.filter((query) => query.table === "scope_grants")).toHaveLength(2);
+  });
+
+  it("answers 503 when the grant read returns no data and no error", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let grantReads = 0;
+    const { result } = await resolveIn(world([grant({}), businessGrant({ view_cost: true, can_receive: true })]), undefined, {
+      client: { nullData: (query) => query.table === "scope_grants" && grantReads++ === 1 },
+    });
+    expect(result).toMatchObject({ kind: "response", response: { status: 503 } });
+    errors.mockRestore();
   });
 
   it("fails closed when the database returns more than one grant of a kind", async () => {

@@ -57,28 +57,39 @@ const byId = (left: AgentGrantRow, right: AgentGrantRow) => {
 const same = (left: string | null, right: string | null) =>
   left !== null && right !== null && left.toLowerCase() === right.toLowerCase();
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * Reads only the two grants that can cover this venue: the actor's active
- * venue grant for it and the actor's active business-wide grant. The partial
- * unique indexes `scope_grants_active_venue_uq` and
- * `scope_grants_active_business_all_uq` (0152) allow at most one of each, so a
- * response can never approach the API row cap (`max_rows`), and more than one
- * row of a kind means the source is not what this code assumes: fail closed.
+ * Reads the two grants that can cover this venue, the actor's active venue
+ * grant for it and the actor's active business-wide grant, in ONE query.
+ *
+ * One query means one database snapshot. Two separate reads could each see a
+ * different moment: a transaction that adds a restrictive venue grant and
+ * widens the business-wide grant could show the old venue state beside the new
+ * business state, and the context would claim permissions that never existed
+ * together. The partial unique indexes `scope_grants_active_venue_uq` and
+ * `scope_grants_active_business_all_uq` (0152) allow at most one row of each
+ * kind, so the query asks for three: a third row, a duplicate kind, a row of
+ * any other shape, or a response with no data and no error all fail closed.
  */
 export async function readCoveringGrants(client: SupabaseClient, scope: AgentGrantScope): Promise<AgentGrantRow[]> {
-  const read = async (kind: "venue" | "business_all") => {
-    let query = client.from("scope_grants").select(GRANT_COLUMNS)
-      .eq("actor_id", scope.actorId).eq("tenant_id", scope.businessId).eq("tenant_kind", "business")
-      .eq("scope_kind", kind).is("revoked_at", null);
-    query = kind === "venue" ? query.eq("venue_id", scope.venueId) : query.is("venue_id", null);
-    const { data, error } = await query.limit(2);
-    if (error) throw new AgentContextSourceError("scope_grants_unavailable", { cause: error });
-    const parsed = z.array(grantRowSchema).max(1).safeParse(data ?? []);
-    if (!parsed.success) throw new AgentContextSourceError("scope_grants_unreadable", { cause: parsed.error });
-    return parsed.data;
-  };
-  const [venue, business] = await Promise.all([read("venue"), read("business_all")]);
-  return [...venue, ...business];
+  // The venue id is interpolated into the filter string, so it must be a UUID.
+  if (!UUID.test(scope.venueId)) throw new AgentContextSourceError("scope_grants_bad_venue");
+  const venueId = scope.venueId.toLowerCase();
+  const { data, error } = await client.from("scope_grants").select(GRANT_COLUMNS)
+    .eq("actor_id", scope.actorId).eq("tenant_id", scope.businessId).eq("tenant_kind", "business")
+    .is("revoked_at", null)
+    .or(`and(scope_kind.eq.venue,venue_id.eq.${venueId}),and(scope_kind.eq.business_all,venue_id.is.null)`)
+    .limit(3);
+  if (error) throw new AgentContextSourceError("scope_grants_unavailable", { cause: error });
+  if (data === null || data === undefined) throw new AgentContextSourceError("scope_grants_missing");
+  const parsed = z.array(grantRowSchema).max(2).safeParse(data);
+  if (!parsed.success) throw new AgentContextSourceError("scope_grants_unreadable", { cause: parsed.error });
+  const rows = parsed.data;
+  if (coveringGrants(rows, scope).length !== rows.length) throw new AgentContextSourceError("scope_grants_out_of_scope");
+  const kinds = rows.map((row) => row.scope_kind);
+  if (new Set(kinds).size !== kinds.length) throw new AgentContextSourceError("scope_grants_duplicate_kind");
+  return rows;
 }
 
 /** Active business grants of this actor that cover this venue. */

@@ -17,7 +17,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  */
 export type FakeRow = Record<string, unknown>;
 export type FakeTables = Record<string, FakeRow[]>;
-export type FakeQuery = { table: string; filters: [string, unknown][] };
+export type FakeFilter = [string, unknown];
+/** `or` holds PostgREST's `or=(and(...),and(...))`: any group, every filter in it. */
+export type FakeQuery = { table: string; filters: FakeFilter[]; or?: FakeFilter[][] };
 
 export type FakeClientOptions = {
   userId?: string | null;
@@ -25,6 +27,14 @@ export type FakeClientOptions = {
   /** Skip `assertPossibleWorld`: only for proving the adapter fails closed. */
   impossibleOnPurpose?: boolean;
   maxRows?: number;
+  /**
+   * The `scope_grants` table as one query sees it, for modelling concurrent
+   * transactions: each query may see a different committed snapshot. Each
+   * snapshot must itself be a possible state.
+   */
+  grantsSnapshot?: (query: FakeQuery) => FakeRow[];
+  /** Queries answered `{ data: null, error: null }`. */
+  nullData?: (query: FakeQuery) => boolean;
 };
 
 export const IDS = {
@@ -46,9 +56,25 @@ export const IDS = {
 
 const lower = (value: unknown) => (typeof value === "string" ? value.toLowerCase() : value);
 
-function matches(row: FakeRow, [column, expected]: [string, unknown]): boolean {
+function matches(row: FakeRow, [column, expected]: FakeFilter): boolean {
   return lower(row[column]) === lower(expected);
 }
+
+/** Parses the subset of PostgREST `or` syntax the adapters use: `and(col.eq.v,col.is.null),...`. */
+function parseOr(expression: string): FakeFilter[][] {
+  const groups = expression.match(/and\(([^()]*)\)/g);
+  if (!groups || groups.join(",") !== expression) throw new Error(`fake client cannot parse or=${expression}`);
+  return groups.map((group) => group.slice(4, -1).split(",").map((part): FakeFilter => {
+    const [column, operator, ...rest] = part.split(".");
+    const value = rest.join(".");
+    if (operator === "eq") return [column, value];
+    if (operator === "is" && value === "null") return [column, null];
+    throw new Error(`fake client cannot parse ${part}`);
+  }));
+}
+
+const queryMatches = (row: FakeRow, query: FakeQuery) => query.filters.every((filter) => matches(row, filter))
+  && (query.or === undefined || query.or.some((group) => group.every((filter) => matches(row, filter))));
 
 /** Throws on a state the schema's constraints and unique indexes forbid. */
 export function assertPossibleWorld(tables: FakeTables): void {
@@ -76,8 +102,12 @@ export function fakeClient(tables: FakeTables, options: FakeClientOptions = {}) 
   const maxRows = options.maxRows ?? 1000;
   const actor = (tables.actors ?? []).find((row) => userId !== null && lower(row.auth_user_id) === lower(userId));
 
-  function visibleRows(table: string): FakeRow[] {
-    const rows = tables[table] ?? [];
+  function visibleRows(table: string, query: FakeQuery): FakeRow[] {
+    let rows = tables[table] ?? [];
+    if (table === "scope_grants" && options.grantsSnapshot) {
+      rows = options.grantsSnapshot(query);
+      assertPossibleWorld({ scope_grants: rows });
+    }
     if (!actor) return table === "scope_grants" || table === "actors" ? [] : rows;
     const active = actor.disabled_at === null;
     const liveTenant = (id: unknown) => (tables.tenants ?? []).some((t) => lower(t.id) === lower(id) && t.archived_at === null);
@@ -100,10 +130,12 @@ export function fakeClient(tables: FakeTables, options: FakeClientOptions = {}) 
       range: () => builder,
       eq: (column: string, value: unknown) => { query.filters.push([column, value]); return builder; },
       is: (column: string, value: unknown) => { query.filters.push([column, value]); return builder; },
+      or: (expression: string) => { query.or = parseOr(expression); return builder; },
       limit: (count: number) => { limit = count; return builder; },
       then<T>(resolve: (value: { data: FakeRow[] | null; error: { code: string } | null }) => T) {
         if (options.failing?.includes(table)) return Promise.resolve(resolve({ data: null, error: { code: "XX000" } }));
-        const rows = visibleRows(table).filter((row) => query.filters.every((filter) => matches(row, filter)));
+        if (options.nullData?.(query)) return Promise.resolve(resolve({ data: null, error: null }));
+        const rows = visibleRows(table, query).filter((row) => queryMatches(row, query));
         return Promise.resolve(resolve({ data: structuredClone(rows.slice(0, Math.min(limit, maxRows))), error: null }));
       },
     };

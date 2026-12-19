@@ -67,9 +67,11 @@ export async function gatherAgentFacts(
   const selected = selectGrant(covering);
   if (!selected || !actorActive || !tenantActive || !venueActive) return undefined;
 
+  // Cost is judged on the selected grant alone: the grant that speaks for the
+  // context, so a wider business grant never lends cost to a venue grant.
   const canSeeCost = canViewFinancialCost(
     { actorId: resolved.actorId, tenantId: businessId, venueId,
-      actorActive, tenantActive, venueActive, grants: covering.map(financialGrant) },
+      actorActive, tenantActive, venueActive, grants: [financialGrant(selected)] },
     { actorId: resolved.actorId, tenantId: businessId, venueId },
   );
 
