@@ -34,7 +34,7 @@ create function pg_temp.all_bottles(lot uuid) returns bigint language sql securi
 create function pg_temp.remaining(b uuid) returns integer language sql security definer as $$ select remaining_ml from public.physical_bottles where id=b $$;
 create function pg_temp.ops(k uuid) returns bigint language sql security definer as $$ select count(*) from public.stock_operations where operation_key=k $$;
 create function pg_temp.payload_of(k uuid) returns jsonb language sql security definer as $$ select canonical_payload from public.stock_operations where operation_key=k $$;
-create function pg_temp.sessions() returns bigint language sql security definer as $$ select count(*) from public.pilot_count_sessions $$;
+create function pg_temp.sessions() returns bigint language sql security definer as $$ select count(*) from public.pilot_count_sessions where owner_tenant_id='f1534000-0000-4000-8000-000000000001' $$;
 create function pg_temp.digest(i integer) returns text language sql security definer as $$ select digest from public.agent_proposals where id=pg_temp.pid(i) $$;
 create function pg_temp.status(i integer) returns text language sql security definer as $$ select status||'/'||undo_state from public.agent_proposals where id=pg_temp.pid(i) $$;
 create function pg_temp.lot1() returns uuid language sql security definer as $$ select (value->>'lot')::uuid from count_results where key='receive' $$;
