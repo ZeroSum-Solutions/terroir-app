@@ -3,9 +3,7 @@
 import { useId } from "react";
 import { GlassWater, MapPin, MessageCircle, Wine as WineIcon } from "lucide-react";
 import { Fact } from "@/components/detail-sections";
-import { DrinkWindowTimeline } from "@/components/drink-window-timeline";
 import { StatusChip } from "@/components/status-chip";
-import { CapsuleThumb } from "@/components/terroir-ui/capsule-thumb";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { windowText } from "./answers";
 import { COLOUR_NAME, PHASE_TONE, phaseOf } from "./cellar-panel";
@@ -88,18 +86,15 @@ export function WineDetail({ wine, wines, role, currentYear, size, openWine, ask
 
   return (
     <article aria-labelledby={headingId} className="flex flex-col gap-lg">
-      <header className="flex items-start gap-md">
-        <CapsuleThumb label={COLOUR_NAME[wine.colour]} />
-        <div className="min-w-0">
-          <p className="text-caption uppercase text-grey">
-            {wine.producer} · <span className="tabular">{wine.vintage}</span>
-          </p>
-          <h2 id={headingId} className="font-serif text-heading text-ink">{wine.name}</h2>
-          <p className="text-body-sm text-ink-soft">{wine.grape}, {COLOUR_NAME[wine.colour].toLowerCase()}</p>
-        </div>
+      <header className="min-w-0">
+        <p className="text-caption uppercase text-grey">
+          {wine.producer} · <span className="tabular">{wine.vintage}</span>
+        </p>
+        <h2 id={headingId} className="font-serif text-heading text-ink">{wine.name}</h2>
+        <p className="text-body-sm text-ink-soft">{wine.grape}, {COLOUR_NAME[wine.colour].toLowerCase()}</p>
       </header>
 
-      <dl className="grid gap-x-lg sm:grid-cols-2 tabular">
+      <dl className="grid grid-cols-[minmax(0,1fr)] gap-x-lg sm:grid-cols-[repeat(2,minmax(0,1fr))] tabular">
         <Fact label="Bottles" value={String(wine.bottles)} />
         {wine.remaining > 0 && <Fact label="Open" value={`${wine.remaining} ml`} />}
         {moneyFacts(wine, role).map(([label, value]) => (
@@ -122,10 +117,9 @@ export function WineDetail({ wine, wines, role, currentYear, size, openWine, ask
           <h3 id={`${headingId}-window`} className={subheading}>Drinking window</h3>
           <StatusChip tone={PHASE_TONE[phase]}>{windowText(wine, currentYear)}</StatusChip>
         </div>
-        <p className="sr-only">
-          Window {wine.from} to {wine.until}. Now {currentYear}.
+        <p className="tabular text-body text-ink">
+          From {wine.from} to {wine.until}. This year is {currentYear}.
         </p>
-        <DrinkWindowTimeline start={wine.from} end={wine.until} currentYear={currentYear} size="full" />
       </section>
 
       <section aria-labelledby={`${headingId}-note`} className="flex flex-col gap-xs">
@@ -154,11 +148,11 @@ export function WineDetail({ wine, wines, role, currentYear, size, openWine, ask
             {action.label}
           </PressButton>
           <PressButton
-            onClick={() => ask(`Tell me about the ${wine.vintage} ${wine.producer} ${wine.name}`)}
+            onClick={() => ask(`What food suits the ${wine.name} ${wine.vintage}?`)}
             className="inline-flex items-center gap-xs"
           >
             <MessageCircle size={18} aria-hidden="true" />
-            Ask about this wine
+            Ask what to eat with it
           </PressButton>
         </div>
         {action.hint && <p id={hintId} className="text-body-sm text-grey">{action.hint}</p>}
@@ -175,11 +169,10 @@ export function WineDetail({ wine, wines, role, currentYear, size, openWine, ask
                   onClick={() => openWine(pick.id)}
                   className="focus-ring card-surface flex min-h-11 w-full items-center gap-sm rounded-md p-xs text-left hover:bg-surface-raised"
                 >
-                  <CapsuleThumb label={COLOUR_NAME[pick.colour]} />
                   <span className="min-w-0">
                     <span className="block truncate text-body font-medium text-ink">{pick.name}</span>
                     <span className="block truncate text-body-sm text-grey">
-                      {pick.producer} <span className="tabular">{pick.vintage}</span> · Bin {pick.bin}
+                      {COLOUR_NAME[pick.colour]} · {pick.producer} <span className="tabular">{pick.vintage}</span> · Bin {pick.bin}
                     </span>
                   </span>
                 </button>

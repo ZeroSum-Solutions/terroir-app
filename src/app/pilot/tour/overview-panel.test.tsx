@@ -83,7 +83,7 @@ describe("tour overview panel", () => {
     expect(p.go).toHaveBeenNthCalledWith(3, "service");
     expect(p.go).toHaveBeenNthCalledWith(4, "count");
     await click(byText(root, "Review low stock")!);
-    expect(p.ask).toHaveBeenCalledWith("What is running low?");
+    expect(p.ask).toHaveBeenCalledWith("Which wines are close to running out?");
     expect(p.propose).not.toHaveBeenCalled();
   });
 
@@ -96,15 +96,16 @@ describe("tour overview panel", () => {
     expect(text).toContain("Bottles by style");
   });
 
-  it("gives every style its own fill in the style mix and its legend", async () => {
-    const root = await mount(<OverviewPanel {...props()} />);
-    const segments = [...root.querySelectorAll<HTMLElement>("[data-colour]")];
-    expect(segments.map((segment) => segment.dataset.colour)).toEqual(["red", "white", "rose", "sparkling"]);
-    const fills = segments.map((segment) => segment.className.split(/\s+/).find((name) => name.startsWith("bg-")));
-    expect(new Set(fills).size).toBe(4);
-    expect(fills).not.toContain("bg-mark");
-    expect(fills).not.toContain("bg-accent");
-    expect(segments[0].parentElement?.className).toContain("gap-2xs");
+  it("lists the style mix as text, with each share, count and cost written out", async () => {
+    const p = props();
+    const root = await mount(<OverviewPanel {...p} />);
+    const list = root.querySelector('ul[aria-labelledby="tour-overview-mix"]')!;
+    const items = [...list.querySelectorAll<HTMLElement>("li[data-colour]")];
+    expect(items.map((item) => item.dataset.colour)).toEqual(["red", "white", "rose", "sparkling"]);
+    const reds = p.wines.filter((w) => w.colour === "red").reduce((n, w) => n + w.bottles, 0);
+    expect(items[0].textContent).toMatch(new RegExp(`^Red \\d+% · ${reds} btl · \\$[\\d,]+$`));
+    // No swatch, bar or dot: the words carry the whole reading.
+    for (const item of items) expect(item.querySelectorAll("[style], i, svg")).toHaveLength(0);
   });
 
   it("uses no pictures", async () => {

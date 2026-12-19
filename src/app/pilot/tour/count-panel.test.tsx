@@ -96,24 +96,28 @@ afterEach(async () => {
 describe("CountPanel", () => {
   it("shows progress from submitted entries and the first bin's expected stock", async () => {
     const wines = sampleCellar(YEAR);
-    const a01 = wines.find((wine) => wine.id === "A01")!;
-    const b01 = wines.find((wine) => wine.id === "B01")!;
+    const a1 = wines.find((wine) => wine.id === "A1")!;
+    const b1 = wines.find((wine) => wine.id === "B1")!;
     const { container } = await render({
-      A01: { expected: a01.bottles, value: a01.bottles, reason: "", submitted: true },
-      B01: { expected: b01.bottles, value: b01.bottles, reason: "", submitted: true },
+      A1: { expected: a1.bottles, value: a1.bottles, reason: "", submitted: true },
+      B1: { expected: b1.bottles, value: b1.bottles, reason: "", submitted: true },
     });
-    expect(container.textContent).toContain("2 of 18 bins counted");
-    expect(container.textContent).toContain("Bin A01");
-    expect(container.textContent).toContain(`Expected ${a01.bottles}`);
-    expect(byLabel(container, `Bin A01, ${a01.name} ${a01.vintage}, counted`)).toBeTruthy();
+    expect(container.textContent).toContain("2 of 15 bins counted");
+    expect(container.textContent).toContain("Bin A1");
+    expect(container.textContent).toContain(`Expected ${a1.bottles}`);
+    expect(byLabel(container, `Bin A1, ${a1.name} ${a1.vintage}, counted`)).toBeTruthy();
+    const bar = container.querySelector('[role="progressbar"]')!;
+    expect(bar.getAttribute("aria-valuenow")).toBe("2");
+    expect(bar.getAttribute("aria-valuemax")).toBe("15");
+    expect(container.textContent).toContain("13%");
   });
 
   it("requires a reason before a variance is proposed, then proposes the counted value", async () => {
     const { container, calls } = await render();
     await click(byLabel(container, "Add one bottle"));
-    expect(quantity(container).value).toBe("5");
+    expect(quantity(container).value).toBe("6");
     expect(container.textContent).toContain("1 extra");
-    expect(calls.latest.entries.A01).toMatchObject({ expected: 4, value: 5, submitted: false });
+    expect(calls.latest.entries.A1).toMatchObject({ expected: 5, value: 6, submitted: false });
 
     const review = byText(container, "Review count");
     expect(review.disabled).toBe(true);
@@ -126,18 +130,18 @@ describe("CountPanel", () => {
     expect(calls.propose).not.toHaveBeenCalled();
 
     await choose(select, "New delivery");
-    expect(calls.latest.entries.A01.reason).toBe("New delivery");
+    expect(calls.latest.entries.A1.reason).toBe("New delivery");
     await click(byText(container, "Review count"));
-    expect(calls.propose).toHaveBeenCalledWith("A01", "count", 5);
+    expect(calls.propose).toHaveBeenCalledWith("A1", "count", 6);
   });
 
   it("records a matching count without a proposal and moves to the next bin", async () => {
     const { container, calls } = await render();
     await click(byText(container, "Count and next"));
     expect(calls.propose).not.toHaveBeenCalled();
-    expect(calls.latest.entries.A01).toMatchObject({ value: 4, submitted: true });
-    expect(container.textContent).toContain("1 of 18 bins counted");
-    expect(container.textContent).toContain("Bin A02");
+    expect(calls.latest.entries.A1).toMatchObject({ value: 5, submitted: true });
+    expect(container.textContent).toContain("1 of 15 bins counted");
+    expect(container.textContent).toContain("Bin A2");
   });
 
   it("adjusts with the arrow keys, rejects text that is not a count and submits with Enter", async () => {
@@ -145,24 +149,24 @@ describe("CountPanel", () => {
     const input = quantity(container);
     await key(input, "ArrowDown");
     await key(input, "ArrowDown");
-    expect(input.value).toBe("2");
+    expect(input.value).toBe("3");
     expect(container.textContent).toContain("2 short");
 
     await type(input, "");
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(container.textContent).toContain("Enter a whole number from 0 to 9,999.");
-    await type(input, "3");
+    await type(input, "4");
     await choose(container.querySelector("select")!, "Breakage");
     await key(quantity(container), "Enter");
-    expect(calls.propose).toHaveBeenCalledWith("A01", "count", 3);
+    expect(calls.propose).toHaveBeenCalledWith("A1", "count", 4);
   });
 
   it("steps an emptied field from 0, not from the stored count", async () => {
     const wines = sampleCellar(YEAR);
-    const a01 = wines.find((wine) => wine.id === "A01")!;
-    const { container } = await render({ A01: { expected: a01.bottles, value: 6, reason: "", submitted: false } });
+    const a1 = wines.find((wine) => wine.id === "A1")!;
+    const { container } = await render({ A1: { expected: a1.bottles, value: 8, reason: "", submitted: false } });
     const input = quantity(container);
-    expect(input.value).toBe("6");
+    expect(input.value).toBe("8");
 
     await type(input, "");
     expect(byLabel(container, "Remove one bottle").disabled).toBe(true);
@@ -174,24 +178,38 @@ describe("CountPanel", () => {
     expect(quantity(container).value).toBe("1");
   });
 
-  it("announces each count event once", async () => {
+  it("speaks each count event once, from a single live region", async () => {
     const { container } = await render();
-    const a01 = sampleCellar(YEAR).find((wine) => wine.id === "A01")!;
-    expect(container.querySelectorAll("[aria-live]")).toHaveLength(0);
+    const a1 = sampleCellar(YEAR).find((wine) => wine.id === "A1")!;
+    const regions = container.querySelectorAll("[aria-live]");
+    expect(regions).toHaveLength(1);
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(0);
+    const live = regions[0];
     const input = quantity(container);
     const described = (input.getAttribute("aria-describedby") ?? "").split(" ").map((ref) => document.getElementById(ref));
-    expect(described.every((node) => node?.getAttribute("role") !== "status")).toBe(true);
-    expect(described.map((node) => node?.textContent).join(" ")).toContain(`Bin A01, ${a01.name} ${a01.vintage}.`);
+    expect(described.some((node) => node?.hasAttribute("aria-live"))).toBe(false);
+    expect(described.map((node) => node?.textContent).join(" ")).toContain(`Bin A1, ${a1.name} ${a1.vintage}.`);
+
+    await click(byLabel(container, "Add one bottle"));
+    expect(live.textContent).toBe("Bin A1: 1 extra. 0 of 15 bins counted.");
+    // Choosing a reason changes nothing the reader typed or counted, so the region stays as it was.
+    await choose(container.querySelector("select")!, "New delivery");
+    expect(live.textContent).toBe("Bin A1: 1 extra. 0 of 15 bins counted.");
+
+    await click(byLabel(container, "Remove one bottle"));
+    await click(byText(container, "Count and next"));
+    expect(live.textContent).toBe("Bin A2: Matches stock. 1 of 15 bins counted.");
+    expect(container.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("1");
   });
 
   it("opens wine details and jumps between bins", async () => {
     const { container, calls } = await render();
     await click(byText(container, "Wine details"));
-    expect(calls.openWine).toHaveBeenCalledWith("A01");
-    const c02 = sampleCellar(YEAR).find((wine) => wine.id === "C02")!;
-    await click(byLabel(container, `Bin C02, ${c02.name} ${c02.vintage}`));
-    expect(container.textContent).toContain(`Expected ${c02.bottles}`);
-    expect(byLabel(container, `Bin C02, ${c02.name} ${c02.vintage}`).getAttribute("aria-current")).toBe("true");
+    expect(calls.openWine).toHaveBeenCalledWith("A1");
+    const c2 = sampleCellar(YEAR).find((wine) => wine.id === "C2")!;
+    await click(byLabel(container, `Bin C2, ${c2.name} ${c2.vintage}`));
+    expect(container.textContent).toContain(`Expected ${c2.bottles}`);
+    expect(byLabel(container, `Bin C2, ${c2.name} ${c2.vintage}`).getAttribute("aria-current")).toBe("true");
   });
 
   it("offers the cellar once every bin is counted", async () => {

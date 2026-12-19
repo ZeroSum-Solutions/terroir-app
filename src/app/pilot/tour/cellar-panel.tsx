@@ -4,7 +4,6 @@ import { useId, useRef, useState } from "react";
 import { ChevronRight, ClipboardCheck, Search, Wine as Glass } from "lucide-react";
 import { Field } from "@/components/field";
 import { StatusChip, type WaxTone } from "@/components/status-chip";
-import { CapsuleThumb } from "@/components/terroir-ui/capsule-thumb";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { cn } from "@/lib/utils";
 import type { TourColour, TourPanelProps, TourWine } from "./types";
@@ -85,21 +84,18 @@ function DrinkFirst({ wine, currentYear, openWine, propose }: {
 }) {
   const headingId = useId();
   return (
-    <section aria-labelledby={headingId} className="card-surface rounded-card p-md md:p-lg">
+    <section aria-labelledby={headingId} className="card-surface min-w-0 rounded-card p-md md:p-lg">
       <div className="flex flex-wrap items-center gap-xs">
         <p className="text-caption font-medium uppercase text-grey">Drink first</p>
         <StatusChip tone={wine.until === currentYear ? "attention" : "optimal"}>
           {wine.until === currentYear ? "Best by year end" : `Best through ${wine.until}`}
         </StatusChip>
       </div>
-      <div className="mt-sm flex items-start gap-md">
-        <CapsuleThumb label={COLOUR_NAME[wine.colour]} />
-        <div className="min-w-0">
-          <h2 id={headingId} className="font-serif text-heading-sm text-ink">
-            {wine.name} <span className="tabular text-ink-soft">{wine.vintage}</span>
-          </h2>
-          <p className="text-body-sm text-ink-soft">{wine.producer} · {wine.region}</p>
-        </div>
+      <div className="mt-sm min-w-0">
+        <h2 id={headingId} className="font-serif text-heading-sm text-ink">
+          {wine.name} <span className="tabular text-ink-soft">{wine.vintage}</span>
+        </h2>
+        <p className="text-body-sm text-ink-soft">{COLOUR_NAME[wine.colour]} · {wine.producer} · {wine.region}</p>
       </div>
       <p className="mt-sm text-body text-ink">{wine.note}</p>
       <p className="mt-xs text-ledger text-grey tabular">
@@ -138,13 +134,12 @@ function Row({ wine, collector, currentYear, openWine }: {
         onClick={() => openWine(wine.id)}
         className="focus-ring-inset flex min-h-11 w-full items-center gap-sm px-sm py-sm text-left hover:bg-surface-raised md:px-md"
       >
-        <CapsuleThumb label={COLOUR_NAME[wine.colour]} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-body font-medium text-ink">
             {wine.name} <span className="tabular text-ink-soft">{wine.vintage}</span>
           </span>
           <span className="block truncate text-body-sm text-ink-soft">
-            {wine.producer} · {wine.region}
+            {COLOUR_NAME[wine.colour]} · {wine.producer} · {wine.region}
             <span className="hidden sm:inline"> · {wine.grape}</span>
           </span>
           <span className="mt-3xs flex flex-wrap items-center gap-xs">

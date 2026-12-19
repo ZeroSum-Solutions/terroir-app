@@ -1,10 +1,8 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
-import { CapsuleThumb } from "@/components/terroir-ui/capsule-thumb";
+import { useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { StatusChip } from "@/components/status-chip";
-import { cn } from "@/lib/utils";
 import { SCREEN_LABEL } from "./answers";
 import { SAMPLE_VENUE } from "./sample-cellar";
 import type { TourColour, TourPanelProps, TourRole, TourScreen, TourWine } from "./types";
@@ -16,8 +14,6 @@ const LOW_STOCK = 2;
 const SHOWN = 5;
 
 const COLOUR_LABEL: Record<TourColour, string> = { red: "Red", white: "White", rose: "Rose", sparkling: "Sparkling" };
-/** Four different tokens, the same set Atlas uses, so no two styles ever share a colour in either theme. */
-const COLOUR_FILL: Record<TourColour, string> = { red: "bg-primary", white: "bg-lit", rose: "bg-risk-fill", sparkling: "bg-hold" };
 const ROLE_LABEL: Record<TourRole, string> = { collector: "Collector", owner: "Owner", manager: "Manager", staff: "Staff" };
 const NAV: { screen: TourScreen; title: string }[] = [
   { screen: "cellar", title: "Cellar" },
@@ -90,7 +86,9 @@ function CardHead({ title, note }: { title: string; note?: string }) {
   );
 }
 
-const rowButton = "flex min-h-11 w-full items-center gap-sm rounded-md px-xs py-xs text-left hover:bg-surface-raised focus-ring";
+// Rows wrap on narrow phones: the text keeps the line and a chip or figure drops below it.
+const rowButton = "flex min-h-11 w-full flex-wrap items-center gap-x-sm gap-y-2xs rounded-md px-xs py-xs text-left hover:bg-surface-raised focus-ring";
+const rowText = "flex min-w-0 flex-1 basis-40 flex-col";
 
 export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: TourPanelProps) {
   const [expanded, setExpanded] = useState(false);
@@ -100,7 +98,6 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
   const shown = expanded ? items : items.slice(0, SHOWN);
   const mixTotal = money ? data.atCost : data.bottles;
   const share = (c: { count: number; cost: number }) => pct(money ? c.cost : c.count, mixTotal);
-  const maxGross = Math.max(1, ...data.earners.map((w) => w.price - w.cost));
 
   return (
     <section className="flex flex-col gap-lg" aria-labelledby="tour-overview-title">
@@ -113,9 +110,9 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
         </p>
       </header>
 
-      <article className="card-surface flex flex-col gap-md rounded-card p-md">
+      <article className="card-surface flex min-w-0 flex-col gap-md rounded-card p-md">
         <h2 className="font-serif text-subheading text-ink">Sealed inventory</h2>
-        <dl className="grid grid-cols-2 gap-md sm:grid-cols-3">
+        <dl className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-md sm:grid-cols-[repeat(3,minmax(0,1fr))]">
           <Figure label="Sealed bottles" value={String(data.bottles)} />
           {money ? <Figure label="Cellar at cost" value={usd.format(data.atCost)} /> : null}
           {money ? <Figure label="At list price" value={usd.format(data.atList)} /> : null}
@@ -123,18 +120,9 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
         </dl>
         <div className="flex flex-col gap-xs">
           <p id="tour-overview-mix" className="text-caption text-grey">{money ? "Cost by style" : "Bottles by style"}</p>
-          {/* A surface gap between segments, and the legend in the same left-to-right order, so
-              neighbouring segments never read as one block whatever their contrast. */}
-          <div className="flex h-3 w-full gap-2xs overflow-hidden rounded-pill bg-surface" aria-hidden="true">
-            {data.colours.map((c) => (
-              <span key={c.colour} data-colour={c.colour} className={cn("h-full", COLOUR_FILL[c.colour])}
-                style={{ width: `${Math.max(share(c), 2)}%` } as CSSProperties} />
-            ))}
-          </div>
           <ul aria-labelledby="tour-overview-mix" className="flex flex-wrap gap-x-md gap-y-2xs text-body-sm text-ink">
             {data.colours.map((c) => (
-              <li key={c.colour} className="flex items-center gap-2xs">
-                <span className={cn("size-2.5 rounded-pill", COLOUR_FILL[c.colour])} aria-hidden="true" />
+              <li key={c.colour} data-colour={c.colour} className="flex items-baseline gap-2xs">
                 {COLOUR_LABEL[c.colour]}{" "}
                 <span className="tabular text-grey">
                   {share(c)}% · {c.count} btl{money ? ` · ${usd.format(c.cost)}` : ""}
@@ -145,8 +133,8 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
         </div>
       </article>
 
-      <div className="grid gap-lg md:grid-cols-2">
-        <article className="card-surface flex flex-col gap-sm rounded-card p-md">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-lg md:grid-cols-[repeat(2,minmax(0,1fr))]">
+        <article className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md">
           <CardHead title="Before doors open" note={plural(items.length, "item")} />
           {items.length === 0 ? (
             <p className="text-body-sm text-ink-soft">Nothing needs you before service. Every bin is stocked and in its window.</p>
@@ -155,9 +143,8 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
               {shown.map((p) => (
                 <li key={`${p.kind}-${p.wine.id}`}>
                   <button type="button" className={rowButton} onClick={() => openWine(p.wine.id)}>
-                    <CapsuleThumb label={COLOUR_LABEL[p.wine.colour]} />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-body text-ink">
+                    <span className={rowText}>
+                      <span className="text-body text-ink">
                         {p.wine.name} <span className="tabular text-grey">{p.wine.vintage}</span>
                       </span>
                       <span className="text-caption text-ink-soft">{p.detail}</span>
@@ -176,12 +163,12 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
           ) : null}
           <div className="flex flex-wrap gap-xs">
             <PressButton onClick={() => go("count")}>Start the count</PressButton>
-            <PressButton onClick={() => ask("What is running low?")}>Review low stock</PressButton>
+            <PressButton onClick={() => ask("Which wines are close to running out?")}>Review low stock</PressButton>
           </div>
         </article>
 
         {money ? (
-          <article className="card-surface flex flex-col gap-sm rounded-card p-md">
+          <article className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md">
             <CardHead title="Gross profit per bottle" note="List less cost" />
             <ol className="flex flex-col gap-2xs">
               {data.earners.map((w) => {
@@ -189,11 +176,9 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
                 return (
                   <li key={w.id}>
                     <button type="button" className={rowButton} onClick={() => openWine(w.id)}>
-                      <span className="flex min-w-0 flex-1 flex-col gap-2xs">
-                        <span className="truncate text-body text-ink">{w.name}</span>
-                        <span className="block h-2 w-full overflow-hidden rounded-pill bg-surface-sunken" aria-hidden="true">
-                          <span className="block h-full rounded-pill bg-primary" style={{ width: `${(gross / maxGross) * 100}%` }} />
-                        </span>
+                      <span className={rowText}>
+                        <span className="text-body text-ink">{w.name} <span className="tabular text-grey">{w.vintage}</span></span>
+                        <span className="tabular text-caption text-grey">{usd.format(w.price)} list · {usd.format(w.cost)} cost</span>
                       </span>
                       <span className="flex flex-col items-end">
                         <span className="tabular text-body text-ink">{usd.format(gross)}</span>
@@ -209,14 +194,14 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
       </div>
 
       {data.byGlass.length > 0 ? (
-        <article className="card-surface flex flex-col gap-sm rounded-card p-md">
+        <article className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md">
           <CardHead title="By the glass tonight" note="Five 150 ml pours a bottle" />
-          <ul aria-label="Wines poured by the glass" className="grid gap-2xs sm:grid-cols-2">
+          <ul aria-label="Wines poured by the glass" className="grid grid-cols-[minmax(0,1fr)] gap-2xs sm:grid-cols-[repeat(2,minmax(0,1fr))]">
             {data.byGlass.map(({ wine: w, perBottle, lift }) => (
               <li key={w.id}>
                 <button type="button" className={rowButton} onClick={() => openWine(w.id)}>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-body text-ink">{w.name}</span>
+                  <span className={rowText}>
+                    <span className="text-body text-ink">{w.name}</span>
                     <span className="tabular text-caption text-ink-soft">
                       {usd.format(w.glass)} a glass · {usd.format(perBottle)} a bottle poured
                     </span>
@@ -231,10 +216,10 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
         </article>
       ) : null}
 
-      <nav aria-label="Owner screens" className="grid grid-cols-2 gap-sm sm:grid-cols-4">
+      <nav aria-label="Owner screens" className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-sm sm:grid-cols-[repeat(4,minmax(0,1fr))]">
         {NAV.map((n) => (
           <button key={n.screen} type="button" onClick={() => go(n.screen)}
-            className="card-surface flex min-h-11 flex-col items-start gap-2xs rounded-card p-md text-left hover:bg-surface-raised focus-ring">
+            className="card-surface flex min-h-11 min-w-0 flex-col items-start gap-2xs rounded-card p-md text-left hover:bg-surface-raised focus-ring">
             <span className="font-serif text-subheading text-ink">{n.title}</span>
             <span className="text-caption text-grey">{SCREEN_LABEL[n.screen]}</span>
           </button>

@@ -5,11 +5,11 @@ import { ArrowRight, Check, ChevronRight, Minus, Plus } from "lucide-react";
 import { Field } from "@/components/field";
 import { IconButton } from "@/components/icon-button";
 import { StatusChip } from "@/components/status-chip";
-import { CapsuleThumb } from "@/components/terroir-ui/capsule-thumb";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { useTerroirReducedMotion } from "@/components/terroir-ui/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import type { CountEntries, CountEntry, CountPanelProps, TourWine } from "./types";
+import { useKeyedAnnouncement } from "./use-keyed-announcement";
 
 export const COUNT_REASONS = [
   "Breakage",
@@ -40,6 +40,22 @@ export function isCounted(wine: TourWine, entries: CountEntries) {
   return Boolean(entry.submitted) && entry.value === wine.bottles;
 }
 
+/** Result line for one bin, the same words the chip shows. */
+function resultText(wine: TourWine, entries: CountEntries): string {
+  const entry = entryFor(wine, entries);
+  const done = isCounted(wine, entries);
+  const difference = entry.value - (done ? entry.expected : wine.bottles);
+  if (difference !== 0) return `${done ? "Counted, " : ""}${Math.abs(difference)} ${difference < 0 ? "short" : "extra"}`;
+  return done ? "Counted" : "Matches stock";
+}
+
+/** What the panel's one live region says: the bin, its result and the progress. */
+export function countAnnouncement(wine: TourWine | undefined, entries: CountEntries, wines: TourWine[]): string {
+  if (!wine) return "";
+  const total = wines.filter((item) => isCounted(item, entries)).length;
+  return `Bin ${wine.bin}: ${resultText(wine, entries)}. ${total} of ${wines.length} bins counted.`;
+}
+
 type Draft = { id: string; text: string };
 
 export function CountPanel({ wines, propose, openWine, go, entries, setEntries }: CountPanelProps) {
@@ -50,6 +66,11 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
   const reduced = useTerroirReducedMotion();
   const id = useId();
   const wine = wines.find((item) => item.id === active) ?? wines[0];
+  // One polite region for the whole panel. It speaks when the reader moves to a bin or types a
+  // count. A confirmed change is not repeated here: the Undo receipt announces that once.
+  const typed = draft && draft.id === wine?.id ? draft.text : "";
+  const heard = `${wine?.id ?? ""}|${wine ? entryFor(wine, entries).value : ""}|${typed}`;
+  const announced = useKeyedAnnouncement(heard, countAnnouncement(wine, entries, wines));
 
   if (!wine) {
     return (
@@ -65,6 +86,7 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
   const finished = new Set(wines.filter((item) => isCounted(item, entries)).map((item) => item.id));
   const total = finished.size;
   const complete = total === wines.length;
+  const percent = Math.round((100 * total) / wines.length);
   const index = wines.indexOf(wine);
   const rest = [...wines.slice(index + 1), ...wines.slice(0, index)];
   const next = rest.find((item) => !finished.has(item.id));
@@ -155,27 +177,29 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
     <section className="flex flex-col gap-lg" aria-labelledby={id}>
       <header className="flex flex-col gap-sm">
         <h1 id={id} className="font-serif text-heading text-ink">Cellar count</h1>
-        <div role="status" className="flex items-baseline justify-between gap-sm">
-          <strong className="text-body font-medium text-ink">
+        <div className="flex items-baseline justify-between gap-sm">
+          <strong id={`${id}-progress`} className="text-body font-medium text-ink">
             {complete ? "Count complete" : `${total} of ${wines.length} bins counted`}
           </strong>
-          <span className="tabular text-ledger text-grey">{Math.round((100 * total) / wines.length)}%</span>
+          <span className="tabular text-ledger text-grey">{percent}%</span>
         </div>
-        <div className="flex gap-2xs" aria-hidden="true">
-          {wines.map((item) => (
-            <i
-              key={item.id}
-              data-done={finished.has(item.id)}
-              className={cn("h-1 flex-1 rounded-pill", finished.has(item.id) ? "bg-primary" : "bg-rule")}
-            />
-          ))}
+        <div
+          role="progressbar"
+          aria-labelledby={`${id}-progress`}
+          aria-valuemin={0}
+          aria-valuemax={wines.length}
+          aria-valuenow={total}
+          aria-valuetext={`${total} of ${wines.length} bins counted`}
+          className="h-1 overflow-hidden rounded-pill bg-rule"
+        >
+          <div className="h-full rounded-pill bg-primary" style={{ width: `${percent}%` }} />
         </div>
+        <p className="sr-only" aria-live="polite">{announced}</p>
       </header>
 
-      <div className="grid gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div ref={editor} className="card-surface flex flex-col gap-md rounded-card p-md">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div ref={editor} className="card-surface flex min-w-0 flex-col gap-md rounded-card p-md">
           <div className="flex items-start gap-md">
-            <CapsuleThumb label={wine.name} />
             <div className="flex min-w-0 flex-col gap-2xs">
               <p className="font-mono text-caption uppercase tracking-[0.18em] text-grey">Bin {wine.bin}</p>
               <span id={`${id}-bin`} className="sr-only">Bin {wine.bin}, {wine.name} {wine.vintage}.</span>
@@ -247,7 +271,7 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
             )}
           </Field>
 
-          <div id={`${id}-result`} role="status" className="flex flex-wrap items-center gap-xs text-body-sm text-ink-soft">
+          <div id={`${id}-result`} className="flex flex-wrap items-center gap-xs text-body-sm text-ink-soft">
             <StatusChip tone={tone}>
               {done && !variance ? <Check size={12} aria-hidden="true" /> : null}
               {valid ? result : "Not a count"}
@@ -296,12 +320,12 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
           </div>
         </div>
 
-        <section className="flex flex-col gap-sm" aria-labelledby={`${id}-bins`}>
+        <section className="flex min-w-0 flex-col gap-sm" aria-labelledby={`${id}-bins`}>
           <div className="flex items-baseline justify-between gap-sm">
             <h2 id={`${id}-bins`} className="font-serif text-heading-sm text-ink">Jump to bin</h2>
             <span className="text-ledger text-grey">{wines.length - total} left</span>
           </div>
-          <ul className="grid grid-cols-3 gap-xs sm:grid-cols-6 lg:grid-cols-3">
+          <ul className="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-xs sm:grid-cols-[repeat(5,minmax(0,1fr))] lg:grid-cols-[repeat(3,minmax(0,1fr))]">
             {wines.map((item) => {
               const checked = finished.has(item.id);
               const current = item.id === wine.id;

@@ -3,23 +3,21 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Globe2, MessageCircle, Wine as WineIcon } from "lucide-react";
 import { StatusChip, type WaxTone } from "@/components/status-chip";
-import { CapsuleThumb } from "@/components/terroir-ui/capsule-thumb";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { cn } from "@/lib/utils";
+import { RACK_BINS, RACK_COLUMNS, RACK_ROWS } from "./sample-cellar";
 import type { TourColour, TourPanelProps, TourRole, TourWine } from "./types";
 import { useKeyedAnnouncement } from "./use-keyed-announcement";
 import { plural, usd, windowState } from "./windows";
 
-export const RACK_ROWS = ["A", "B", "C"] as const;
-export const RACK_COLUMNS = ["01", "02", "03", "04", "05", "06"] as const;
-export const RACK_BINS = RACK_ROWS.flatMap((row) => RACK_COLUMNS.map((column) => `${row}${column}`));
-
-const COLOUR: Record<TourColour, { label: string; short: string; band: string }> = {
-  red: { label: "Red", short: "Red", band: "bg-primary" },
-  white: { label: "White", short: "Wht", band: "bg-lit" },
-  rose: { label: "Rosé", short: "Rosé", band: "bg-risk-wash border border-risk-ink" },
-  sparkling: { label: "Sparkling", short: "Spk", band: "bg-hold" },
+/** Colour is written out in every bin; nothing here is carried by colour alone. */
+const COLOUR: Record<TourColour, { label: string; short: string }> = {
+  red: { label: "Red", short: "Red" },
+  white: { label: "White", short: "Wht" },
+  rose: { label: "Rosé", short: "Rosé" },
+  sparkling: { label: "Sparkling", short: "Spk" },
 };
+const RACK_TRACKS = "grid-cols-[1rem_repeat(5,minmax(2.75rem,1fr))]";
 
 function windowTone(wine: TourWine, currentYear: number): WaxTone {
   if (wine.until < currentYear) return "attention";
@@ -87,7 +85,7 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
   }
 
   const money = wine ? moneyFacts(wine, role) : [];
-  const shown = country ? `${plural(shownBottles, "bottle")} from ${country}` : "Bottle ends face out";
+  const shown = country ? `${plural(shownBottles, "bottle")} from ${country}` : "All countries shown";
   // Announced when the reader picks a country; a confirmed drink is announced by its receipt.
   const announced = useKeyedAnnouncement(country ?? "", shown);
 
@@ -117,24 +115,24 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
         ))}
       </div>
 
-      <div className="grid gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className="card-surface flex flex-col gap-sm rounded-card p-sm sm:p-md">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-sm sm:p-md">
           <div className="flex flex-wrap items-baseline justify-between gap-xs">
             <h2 id={`${id}-rack`} className="font-serif text-heading-sm text-ink">Rack</h2>
             <p className="text-ledger text-grey">{shown}</p>
             <p className="sr-only" aria-live="polite">{announced}</p>
           </div>
-          {/* Bins never shrink below a 44px target: on the narrowest phones the rack scrolls sideways
-              instead. The padding keeps each bin's focus ring inside the scroller. */}
+          {/* Bins never shrink below a 44px target. Five columns fit a 320px phone; if a wider
+              rack ever does not, only this scroller moves sideways. The padding keeps focus rings inside. */}
           <div className="-m-3xs flex flex-col gap-sm overflow-x-auto p-3xs">
-            <div className="grid grid-cols-[1rem_repeat(6,minmax(2.75rem,1fr))] gap-2xs font-mono text-micro text-grey" aria-hidden="true">
+            <div className={cn("grid gap-2xs font-mono text-micro text-grey", RACK_TRACKS)} aria-hidden="true">
               <span />
               {RACK_COLUMNS.map((column) => <span key={column} className="text-center">{column}</span>)}
             </div>
             <div role="grid" aria-labelledby={`${id}-rack`} aria-describedby={`${id}-keys`} className="flex flex-col gap-2xs">
               {RACK_ROWS.map((row, rowIndex) => (
                 <div key={row} role="row" aria-label={`Row ${row}`}
-                  className="grid grid-cols-[1rem_repeat(6,minmax(2.75rem,1fr))] items-stretch gap-2xs">
+                  className={cn("grid items-stretch gap-2xs", RACK_TRACKS)}>
                   <span aria-hidden="true" className="self-center font-mono text-micro text-grey">{row}</span>
                   {RACK_COLUMNS.map((column, columnIndex) => {
                     const index = rowIndex * RACK_COLUMNS.length + columnIndex;
@@ -160,14 +158,13 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
                           className={cn(
                             "focus-ring flex min-h-14 w-full min-w-11 flex-col items-center justify-center gap-2xs rounded-md border px-0 py-2xs",
                             isSelected ? "border-primary bg-surface-raised" : "border-rule bg-surface-sunken hover:bg-surface-raised",
-                            // Bins outside the chosen country stay readable: a dashed edge and a faded
-                            // colour band mark them, never faded text.
+                            // Bins outside the chosen country stay readable: a dashed edge and a plain
+                            // surface mark them, never faded text.
                             dim && !isSelected && "border-dashed border-rule-strong bg-surface",
                           )}
                         >
                           {item ? (
                             <>
-                              <span aria-hidden="true" className={cn("h-1.5 w-6 rounded-pill", COLOUR[item.colour].band, dim && "opacity-40")} />
                               <span aria-hidden="true" className="tabular text-ledger text-ink">{item.bottles}</span>
                               <span aria-hidden="true" className="text-micro text-grey">{COLOUR[item.colour].short}</span>
                             </>
@@ -183,32 +180,28 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
             </div>
           </div>
           <p id={`${id}-keys`} className="text-caption text-grey">Arrow keys move between bins. Home and End jump to the row ends.</p>
-          <ul aria-label="Legend" className="flex flex-wrap gap-x-md gap-y-2xs text-caption text-ink-soft">
-            {(Object.keys(COLOUR) as TourColour[]).map((key) => (
-              <li key={key} className="inline-flex items-center gap-2xs">
-                <span aria-hidden="true" className={cn("h-1.5 w-4 rounded-pill", COLOUR[key].band)} />
-                {COLOUR[key].short === COLOUR[key].label ? COLOUR[key].label : `${COLOUR[key].short}, ${COLOUR[key].label.toLowerCase()}`}
-              </li>
-            ))}
-          </ul>
+          <p className="text-caption text-ink-soft">
+            Each bin shows its sealed bottles and colour:{" "}
+            {(Object.keys(COLOUR) as TourColour[])
+              .map((key) => (COLOUR[key].short === COLOUR[key].label ? COLOUR[key].label : `${COLOUR[key].short} ${COLOUR[key].label.toLowerCase()}`))
+              .join(", ")}
+            .
+          </p>
         </div>
 
-        <article className="card-surface flex flex-col gap-sm rounded-card p-md" aria-labelledby={`${id}-detail`}>
+        <article className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md" aria-labelledby={`${id}-detail`}>
           {wine ? (
             <>
-              <div className="flex items-start gap-md">
-                <CapsuleThumb label={wine.name} />
-                <div className="flex min-w-0 flex-col gap-2xs">
-                  <p className="text-caption font-medium uppercase tracking-[0.18em] text-grey">
-                    Bin {selected} · {wine.region}, {wine.country}
-                  </p>
-                  <h2 id={`${id}-detail`} className="font-serif text-subheading text-ink">{wine.name}</h2>
-                  <p className="text-body-sm text-ink-soft">
-                    {wine.producer} · {wine.vintage} · {wine.grape} · {COLOUR[wine.colour].label}
-                  </p>
-                </div>
+              <div className="flex min-w-0 flex-col gap-2xs">
+                <p className="text-caption font-medium uppercase tracking-[0.18em] text-grey">
+                  Bin {selected} · {wine.region}, {wine.country}
+                </p>
+                <h2 id={`${id}-detail`} className="font-serif text-subheading text-ink">{wine.name}</h2>
+                <p className="text-body-sm text-ink-soft">
+                  {wine.producer} · {wine.vintage} · {wine.grape} · {COLOUR[wine.colour].label}
+                </p>
               </div>
-              <dl className="grid grid-cols-2 gap-xs sm:grid-cols-3">
+              <dl className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-xs sm:grid-cols-[repeat(3,minmax(0,1fr))]">
                 <div><dt className="text-caption text-grey">Sealed</dt><dd className="tabular text-body text-ink">{wine.bottles}</dd></div>
                 <div><dt className="text-caption text-grey">Window</dt><dd className="tabular text-body text-ink">{wine.from}–{wine.until}</dd></div>
                 {money.map((fact) => (
@@ -226,7 +219,7 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
                 {role === "collector" && wine.bottles > 0 ? (
                   <PressButton onClick={() => propose(wine.id, "drink", 1)}>Drink one</PressButton>
                 ) : null}
-                <PressButton onClick={() => ask(`What should I serve with the ${wine.name} ${wine.vintage}?`)}
+                <PressButton onClick={() => ask(`What food suits the ${wine.name} ${wine.vintage}?`)}
                   className="inline-flex items-center gap-xs">
                   <MessageCircle size={18} aria-hidden="true" />
                   Ask

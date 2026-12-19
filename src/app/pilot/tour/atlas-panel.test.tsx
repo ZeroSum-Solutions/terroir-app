@@ -55,35 +55,35 @@ afterEach(async () => {
 });
 
 describe("AtlasPanel", () => {
-  it("lays out a three by six rack with a named cell per bin", async () => {
+  it("lays out a four by five rack with a named cell per bin", async () => {
     const { container } = await render();
-    expect(container.querySelectorAll('[role="grid"] [role="row"]')).toHaveLength(3);
-    expect(container.querySelectorAll('[role="gridcell"]')).toHaveLength(18);
-    const a01 = wine("A01");
-    expect(cell(container, "A01").getAttribute("aria-label")).toBe(
-      `Bin A01, ${a01.name} ${a01.vintage}, red, ${a01.bottles} bottles`,
+    expect(container.querySelectorAll('[role="grid"] [role="row"]')).toHaveLength(4);
+    expect(container.querySelectorAll('[role="gridcell"]')).toHaveLength(20);
+    const a1 = wine("A1");
+    expect(cell(container, "A1").getAttribute("aria-label")).toBe(
+      `Bin A1, ${a1.name} ${a1.vintage}, red, ${a1.bottles} bottles`,
     );
-    expect(cell(container, "A01").tabIndex).toBe(0);
-    expect(cell(container, "A02").tabIndex).toBe(-1);
+    expect(cell(container, "A1").tabIndex).toBe(0);
+    expect(cell(container, "A2").tabIndex).toBe(-1);
     // Colour is never shown by colour alone: each filled cell carries a text code.
-    expect(cell(container, "A02").textContent).toContain("Wht");
+    expect(cell(container, "A2").textContent).toContain("Wht");
   });
 
   it("moves the selection with arrow keys, Home and End using a roving tab stop", async () => {
     const { container } = await render();
-    await key(cell(container, "A01"), "ArrowRight");
-    expect(cell(container, "A02").tabIndex).toBe(0);
-    expect(document.activeElement).toBe(cell(container, "A02"));
-    expect(cell(container, "A02").parentElement!.getAttribute("aria-selected")).toBe("true");
-    expect(detail(container).textContent).toContain(wine("A02").name);
+    await key(cell(container, "A1"), "ArrowRight");
+    expect(cell(container, "A2").tabIndex).toBe(0);
+    expect(document.activeElement).toBe(cell(container, "A2"));
+    expect(cell(container, "A2").parentElement!.getAttribute("aria-selected")).toBe("true");
+    expect(detail(container).textContent).toContain(wine("A2").name);
 
-    await key(cell(container, "A02"), "End");
-    expect(document.activeElement).toBe(cell(container, "A06"));
-    await key(cell(container, "A06"), "ArrowDown");
-    expect(document.activeElement).toBe(cell(container, "B06"));
-    await key(cell(container, "B06"), "Home");
-    expect(document.activeElement).toBe(cell(container, "B01"));
-    expect(cell(container, "A01").tabIndex).toBe(-1);
+    await key(cell(container, "A2"), "End");
+    expect(document.activeElement).toBe(cell(container, "A5"));
+    await key(cell(container, "A5"), "ArrowDown");
+    expect(document.activeElement).toBe(cell(container, "B5"));
+    await key(cell(container, "B5"), "Home");
+    expect(document.activeElement).toBe(cell(container, "B1"));
+    expect(cell(container, "A1").tabIndex).toBe(-1);
   });
 
   it("filters by country, jumping to the first matching bin and marking the rest", async () => {
@@ -95,18 +95,18 @@ describe("AtlasPanel", () => {
     await click(chip);
     expect(chip.getAttribute("aria-pressed")).toBe("true");
     expect(container.textContent).toContain(`${bottles} bottles from Italy`);
-    expect(cell(container, "A04").tabIndex).toBe(0);
-    expect(cell(container, "A01").getAttribute("aria-label")).toContain("not from Italy");
-    expect(cell(container, "A04").getAttribute("aria-label")).not.toContain("not from");
+    expect(cell(container, "C3").tabIndex).toBe(0);
+    expect(cell(container, "A1").getAttribute("aria-label")).toContain("not from Italy");
+    expect(cell(container, "C3").getAttribute("aria-label")).not.toContain("not from");
 
     await click(byText(container, "All countries")!);
-    expect(cell(container, "A01").getAttribute("aria-label")).not.toContain("not from");
+    expect(cell(container, "A1").getAttribute("aria-label")).not.toContain("not from");
   });
 
   it("marks bins outside the country without fading their text, and keeps every bin 44px wide", async () => {
     const { container } = await render();
     await click(byText(container, "Italy")!);
-    const outside = cell(container, "A01");
+    const outside = cell(container, "A1");
     expect(outside.dataset.dim).toBeDefined();
     expect(outside.className).not.toMatch(/opacity/);
     expect(outside.className).toContain("border-dashed");
@@ -121,16 +121,16 @@ describe("AtlasPanel", () => {
 
   it("lets a collector see paid and value and drink one bottle", async () => {
     const { container, calls } = await render("collector");
-    const a01 = wine("A01");
+    const a1 = wine("A1");
     expect(detail(container).textContent).toContain("Paid");
-    expect(detail(container).textContent).toContain(`$${a01.cost}`);
-    expect(detail(container).textContent).toContain(`$${a01.price}`);
+    expect(detail(container).textContent).toContain(`$${a1.cost}`);
+    expect(detail(container).textContent).toContain(`$${a1.price}`);
     await click(byText(container, "Drink one")!);
-    expect(calls.propose).toHaveBeenCalledWith("A01", "drink", 1);
+    expect(calls.propose).toHaveBeenCalledWith("A1", "drink", 1);
     await click(byText(container, "Open details")!);
-    expect(calls.openWine).toHaveBeenCalledWith("A01");
+    expect(calls.openWine).toHaveBeenCalledWith("A1");
     await click(byText(container, "Ask")!);
-    expect(calls.ask).toHaveBeenCalledWith(expect.stringContaining(a01.name));
+    expect(calls.ask).toHaveBeenCalledWith(expect.stringContaining(a1.name));
   });
 
   it("shows venue roles cost, list and glass without a drink action", async () => {
@@ -144,7 +144,7 @@ describe("AtlasPanel", () => {
 
   it("never shows staff any money", async () => {
     const { container } = await render("staff");
-    for (const id of ["A01", "B06", "C05"]) {
+    for (const id of ["A1", "B5", "D4"]) {
       await click(cell(container, id));
       const text = detail(container).textContent ?? "";
       expect(text).not.toContain("$");

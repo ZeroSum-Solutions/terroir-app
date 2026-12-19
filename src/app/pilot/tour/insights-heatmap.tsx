@@ -1,6 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
+import { cn } from "@/lib/utils";
 import type { Group, Measure } from "./windows";
 import { pct, plural, usd } from "./windows";
 import "./insights.css";
@@ -9,27 +10,29 @@ type Props = {
   groups: Group[];
   years: number[];
   currentYear: number;
-  peak: number;
   measure: Measure;
   selected: string;
-  /** Id of the drilldown region each row updates. */
+  /** Id of the drilldown region each group button updates. */
   controls: string;
   onPick: (key: string) => void;
 };
 
 /**
- * The lightest filled step is a 50% mix, which holds at least 3:1 against an
- * empty year and against the card in both themes, so a small amount never
- * reads as nothing.
+ * Strongest tint behind a number, as a percentage of the primary token mixed
+ * into the card. Kept light so the number on top keeps its contrast in both
+ * themes; the number, not the tint, carries the reading.
  */
-export const MIN_SHADE = 50;
-const RAMP = [50, 63, 75, 88, 100];
+export const MAX_TINT = 24;
 
 export function amountText(amount: number, measure: Measure) {
   return measure === "bottles" ? plural(amount, "bottle") : usd.format(amount);
 }
 
-/** Plain-language reading of one row, so the chart never depends on shade alone. */
+function cellText(amount: number, measure: Measure) {
+  return measure === "bottles" ? String(amount) : usd.format(amount);
+}
+
+/** Plain-language reading of one group, read out with its button. */
 export function rowReading(group: Group, years: number[], measure: Measure) {
   const open = group.cells.map((amount, i) => ({ amount, year: years[i] })).filter((c) => c.amount > 0);
   if (open.length === 0) return `Nothing drinkable between ${years[0]} and ${years[years.length - 1]}.`;
@@ -37,91 +40,95 @@ export function rowReading(group: Group, years: number[], measure: Measure) {
   return `Drinkable from ${open[0].year} to ${open[open.length - 1].year}, most in ${most.year} with ${amountText(most.amount, measure)}.`;
 }
 
-export function shadeStep(amount: number, peak: number): number {
-  return amount > 0 && peak > 0 ? Math.round(MIN_SHADE + (100 - MIN_SHADE) * Math.min(1, amount / peak)) : 0;
+/** Tint step for one cell: none for an empty year, otherwise 4% up to MAX_TINT by share of the column's peak. */
+export function tintStep(amount: number, peak: number): number {
+  if (amount <= 0 || peak <= 0) return 0;
+  return Math.round(4 + (MAX_TINT - 4) * Math.min(1, amount / peak));
 }
 
-function shade(amount: number, peak: number): CSSProperties {
-  return { "--tour-v": `${shadeStep(amount, peak)}%` } as CSSProperties;
+function tint(amount: number, peak: number): CSSProperties {
+  return { "--tour-v": `${tintStep(amount, peak)}%` } as CSSProperties;
 }
 
-export function InsightsHeatmap({ groups, years, currentYear, peak, measure, selected, controls, onPick }: Props) {
-  const span = years.length;
-  const nowIndex = years.indexOf(currentYear);
-  const total = groups.reduce((s, g) => s + (measure === "bottles" ? g.bottles : g.value), 0);
-  const nowLeft = nowIndex >= 0 ? ((nowIndex + 0.5) / span) * 100 : null;
+/**
+ * The drinking-window view: a list of groups to pick from, then a table of
+ * the picked group and the whole cellar, year by year, with the number in
+ * every cell. A light tint sits behind each number as a second cue only.
+ */
+export function InsightsHeatmap({ groups, years, currentYear, measure, selected, controls, onPick }: Props) {
+  const size = (g: Group) => (measure === "bottles" ? g.bottles : g.value);
+  const total = groups.reduce((s, g) => s + size(g), 0);
+  const group = groups.find((g) => g.key === selected) ?? groups[0];
+  const whole = years.map((_, i) => groups.reduce((s, g) => s + g.cells[i], 0));
+  const groupPeak = Math.max(0, ...(group?.cells ?? []));
+  const wholePeak = Math.max(0, ...whole);
+  const unit = measure === "bottles" ? "bottles" : "value";
 
   return (
-    <div className="flex flex-col gap-sm">
-      <div className="flex flex-wrap items-center justify-between gap-xs">
-        <h2 id="tour-heat-title" className="font-serif text-subheading text-ink">Drinkable by year</h2>
-        <p className="flex items-center gap-2xs text-caption text-grey" aria-hidden="true">
-          <span>Less</span>
-          <span className="tour-heat-strip w-20">
-            {RAMP.map((v) => (
-              <span key={v} className="tour-heat-cell" style={{ "--tour-v": `${v}%` } as CSSProperties} />
-            ))}
-          </span>
-          <span>More {measure === "bottles" ? "bottles" : "value"}</span>
-        </p>
-      </div>
-      <p className="sr-only">
-        Each row lists the years from {years[0]} to {years[span - 1]}. The outlined year is {currentYear}.
-      </p>
+    <div className="flex min-w-0 flex-col gap-md">
+      <h2 id="tour-heat-title" className="font-serif text-subheading text-ink">Drinkable by year</h2>
 
-      <ul aria-labelledby="tour-heat-title" className="flex flex-col gap-2xs">
-        {groups.map((g) => {
-          const size = measure === "bottles" ? g.bottles : g.value;
-          return (
-            <li key={g.key}>
-              <button
-                type="button"
-                aria-pressed={selected === g.key}
-                aria-controls={controls}
-                onClick={() => onPick(g.key)}
-                className="grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-sm gap-y-xs rounded-md border border-transparent px-xs py-xs text-left hover:bg-surface-raised focus-ring aria-pressed:border-edge aria-pressed:bg-surface-raised"
-              >
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-body text-ink">{g.label}</span>
-                  <span className={g.past > 0 ? "text-caption text-risk-ink" : "text-caption text-grey"}>
-                    {g.past > 0 && g.key !== "past" ? `${g.past} past the window · ${g.hint}` : g.hint}
-                  </span>
+      <ul aria-label="Groups" className="flex flex-col gap-2xs">
+        {groups.map((g) => (
+          <li key={g.key}>
+            <button
+              type="button"
+              aria-pressed={selected === g.key}
+              aria-controls={controls}
+              onClick={() => onPick(g.key)}
+              className="grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-sm rounded-md border border-transparent px-xs py-xs text-left hover:bg-surface-raised focus-ring aria-pressed:border-edge aria-pressed:bg-surface-raised"
+            >
+              <span className="flex min-w-0 flex-col">
+                <span className="text-body text-ink">{g.label}</span>
+                <span className={g.past > 0 ? "text-caption text-risk-ink" : "text-caption text-grey"}>
+                  {g.past > 0 && g.key !== "past" ? `${g.past} past the window · ${g.hint}` : g.hint}
                 </span>
-                <span className="flex flex-col items-end">
-                  <span className="tabular text-body-sm text-ink">{amountText(size, measure)}</span>
-                  <span className="tabular text-caption text-grey">
-                    {pct(size, total)}%<span className="sr-only"> of the total</span>
-                  </span>
+              </span>
+              <span className="flex flex-col items-end">
+                <span className="tabular text-body-sm text-ink">{amountText(size(g), measure)}</span>
+                <span className="tabular text-caption text-grey">
+                  {pct(size(g), total)}%<span className="sr-only"> of the total</span>
                 </span>
-                <span className="tour-heat-strip col-span-2 w-full" aria-hidden="true">
-                  {g.cells.map((amount, i) => (
-                    <span
-                      key={years[i]}
-                      className="tour-heat-cell"
-                      data-now={i === nowIndex ? "" : undefined}
-                      data-year={years[i]}
-                      style={shade(amount, peak)}
-                    />
-                  ))}
-                </span>
-                <span className="sr-only">{rowReading(g, years, measure)}</span>
-              </button>
-            </li>
-          );
-        })}
+              </span>
+              <span className="sr-only">{rowReading(g, years, measure)}</span>
+            </button>
+          </li>
+        ))}
       </ul>
 
-      <div className="relative h-5 px-xs text-caption text-grey tabular" aria-hidden="true">
-        <span className="relative block h-full">
-          {nowLeft === null || nowLeft > 14 ? <span className="absolute left-0">{years[0]}</span> : null}
-          {nowLeft !== null ? (
-            <span className="absolute -translate-x-1/2 font-medium text-ink" style={{ left: `${nowLeft}%` }}>
-              {currentYear}
-            </span>
-          ) : null}
-          {nowLeft === null || nowLeft < 80 ? <span className="absolute right-0">{years[span - 1]}</span> : null}
-        </span>
-      </div>
+      {group ? (
+        <table className="w-full table-fixed border-collapse text-body-sm">
+          <caption className="pb-xs text-left text-caption text-grey">
+            Sealed {unit} inside the drinking window each year, {years[0]} to {years[years.length - 1]}.
+          </caption>
+          <thead>
+            <tr className="border-b border-rule text-caption text-grey">
+              <th scope="col" className="w-[5.5rem] py-2xs pr-xs text-left font-medium">Year</th>
+              <th scope="col" className="py-2xs pr-xs text-right font-medium">{group.label}</th>
+              <th scope="col" className="py-2xs text-right font-medium">Whole cellar</th>
+            </tr>
+          </thead>
+          <tbody>
+            {years.map((year, i) => {
+              const now = year === currentYear;
+              return (
+                <tr key={year} className={cn("border-b border-rule", now && "font-semibold")}>
+                  <th scope="row" className="tabular py-2xs pr-xs text-left font-[inherit] text-ink">
+                    {year}
+                    {now ? <span className="ml-2xs text-caption text-ink">Now</span> : null}
+                  </th>
+                  <td className="tour-heat-td tabular px-xs py-2xs text-right text-ink" style={tint(group.cells[i], groupPeak)}>
+                    {cellText(group.cells[i], measure)}
+                  </td>
+                  <td className="tour-heat-td tabular px-xs py-2xs text-right text-ink" style={tint(whole[i], wholePeak)}>
+                    {cellText(whole[i], measure)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : null}
     </div>
   );
 }

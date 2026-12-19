@@ -79,39 +79,39 @@ describe("ServicePanel", () => {
   it("pours the chosen size, finishes the bottle and opens details", async () => {
     const p = props();
     const container = await mount(<ServicePanel {...p} />);
-    const a01 = card(container, "A01");
-    const meter = a01.querySelector('[role="meter"]')!;
-    expect(meter.getAttribute("aria-valuenow")).toBe("450");
-    expect(meter.getAttribute("aria-valuetext")).toBe("450 ml left");
-    await click(button(a01, "Pour 125 ml"));
-    expect(p.propose).toHaveBeenLastCalledWith("A01", "pour", 125);
-    await click(button(a01, "Finish"));
-    expect(p.propose).toHaveBeenLastCalledWith("A01", "pour", 450);
-    await click(button(a01, "Details"));
-    expect(p.openWine).toHaveBeenCalledWith("A01");
+    const a2 = card(container, "A2");
+    const meter = a2.querySelector('[role="meter"]')!;
+    expect(meter.getAttribute("aria-valuenow")).toBe("520");
+    expect(meter.getAttribute("aria-valuetext")).toBe("520 ml left");
+    await click(button(a2, "Pour 125 ml"));
+    expect(p.propose).toHaveBeenLastCalledWith("A2", "pour", 125);
+    await click(button(a2, "Finish"));
+    expect(p.propose).toHaveBeenLastCalledWith("A2", "pour", 520);
+    await click(button(a2, "Details"));
+    expect(p.openWine).toHaveBeenCalledWith("A2");
   });
 
   it("disables a pour larger than what is left and says why", async () => {
-    const wines: TourWine[] = sampleCellar(2026).map((w) => (w.id === "A01" ? { ...w, remaining: 100 } : w));
+    const wines: TourWine[] = sampleCellar(2026).map((w) => (w.id === "A2" ? { ...w, remaining: 100 } : w));
     const p = props({ wines });
     const container = await mount(<ServicePanel {...p} />);
-    const a01 = card(container, "A01");
-    const pour = button(a01, "Pour 125 ml");
+    const a2 = card(container, "A2");
+    const pour = button(a2, "Pour 125 ml");
     expect(pour.disabled).toBe(true);
-    const reason = a01.querySelector(`#${CSS.escape(pour.getAttribute("aria-describedby")!)}`);
+    const reason = a2.querySelector(`#${CSS.escape(pour.getAttribute("aria-describedby")!)}`);
     expect(reason?.textContent).toContain("Only 100 ml left");
-    await click(button(a01, "Finish"));
-    expect(p.propose).toHaveBeenCalledWith("A01", "pour", 100);
+    await click(button(a2, "Finish"));
+    expect(p.propose).toHaveBeenCalledWith("A2", "pour", 100);
   });
 
   it("offers to open a sealed bottle when none is open", async () => {
     const p = props();
     const container = await mount(<ServicePanel {...p} />);
-    const b01 = card(container, "B01");
-    expect(button(b01, "Pour")).toBeUndefined();
-    expect(button(b01, "Finish")).toBeUndefined();
-    await click(button(b01, "Open a bottle"));
-    expect(p.propose).toHaveBeenCalledWith("B01", "open", 1);
+    const a4 = card(container, "A4");
+    expect(button(a4, "Pour")).toBeUndefined();
+    expect(button(a4, "Finish")).toBeUndefined();
+    await click(button(a4, "Open a bottle"));
+    expect(p.propose).toHaveBeenCalledWith("A4", "open", 1);
   });
 
   it("narrows the list with the labelled search and clears it", async () => {
@@ -130,10 +130,10 @@ describe("ServicePanel", () => {
   it("never shows cost to staff but does to managers", async () => {
     const staff = await mount(<ServicePanel {...props({ role: "staff" })} />);
     expect(staff.textContent?.toLowerCase()).not.toContain("cost");
-    expect(card(staff, "A01").textContent).toContain("$20 a glass");
+    expect(card(staff, "A2").textContent).toContain("$9 a glass");
     await cleanup();
     const manager = await mount(<ServicePanel {...props({ role: "manager" })} />);
-    expect(card(manager, "A01").textContent).toContain("cost $60");
+    expect(card(manager, "A2").textContent).toContain("cost $11");
   });
 
   it("sends the cellar button to the cellar screen", async () => {

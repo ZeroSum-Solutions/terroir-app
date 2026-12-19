@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { DrinkWindowTimeline } from "@/components/drink-window-timeline";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { InsightsHeatmap, amountText } from "./insights-heatmap";
 import type { TourPanelProps, TourRole, TourWine } from "./types";
@@ -68,7 +67,7 @@ function drillStats(group: Group, role: TourRole): Stat[] {
 
 function Stats({ stats }: { stats: Stat[] }) {
   return (
-    <dl className="grid grid-cols-2 gap-sm sm:grid-cols-3">
+    <dl className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-sm sm:grid-cols-[repeat(3,minmax(0,1fr))]">
       {stats.map((s) => (
         <div key={s.label} className="min-w-0">
           <dt className="text-caption text-grey">{s.label}</dt>
@@ -152,8 +151,8 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
       <div className="flex flex-col gap-md">
         {head}
         <p className="text-body-sm text-ink-soft">
-          {finding(model, role, currentYear)} Each year from {years[0]} to {years[years.length - 1]} is shaded by how much
-          of the {collector ? "cellar" : "list"} is inside its drinking window. Pick a row to see the wines behind it.
+          {finding(model, role, currentYear)} The table counts, for each year from {years[0]} to {years[years.length - 1]}, how much
+          of the {collector ? "cellar" : "list"} is inside its drinking window. Pick a group to see the wines behind it.
         </p>
         <Stats stats={headlineStats(model, wines, role, currentYear)} />
       </div>
@@ -170,17 +169,16 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
           }}
         />
         {role === "staff" ? null : (
-          <Segmented id="tour-insights-shade" label="Shade by" options={MEASURES} value={chosen} onChange={setChosen} />
+          <Segmented id="tour-insights-measure" label="Measure" options={MEASURES} value={chosen} onChange={setChosen} />
         )}
       </div>
 
-      <div className="grid gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <section className="card-surface rounded-card p-md" aria-labelledby="tour-heat-title">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <section className="card-surface min-w-0 rounded-card p-md" aria-labelledby="tour-heat-title">
           <InsightsHeatmap
             groups={model.groups}
             years={years}
             currentYear={currentYear}
-            peak={model.peak}
             measure={measure}
             selected={selected.key}
             controls={DRILL_ID}
@@ -188,7 +186,7 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
           />
         </section>
 
-        <section id={DRILL_ID} className="card-surface flex flex-col gap-md rounded-card p-md" aria-labelledby="tour-insights-drill-title">
+        <section id={DRILL_ID} className="card-surface flex min-w-0 flex-col gap-md rounded-card p-md" aria-labelledby="tour-insights-drill-title">
           <div className="flex flex-col gap-2xs">
             <p className="text-micro uppercase tracking-[0.13em] text-grey">By {groupWord}</p>
             <h2 id="tour-insights-drill-title" className="font-serif text-subheading text-ink">{selected.label}</h2>
@@ -210,15 +208,15 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
                   >
                     <span className="flex w-full items-start justify-between gap-sm">
                       <span className="flex min-w-0 flex-col">
-                        <span className="truncate text-body text-ink">{w.name} <span className="tabular text-grey">{w.vintage}</span></span>
-                        <span className="truncate text-caption text-grey">{w.producer} · bin {w.bin}</span>
+                        <span className="text-body text-ink">{w.name} <span className="tabular text-grey">{w.vintage}</span></span>
+                        <span className="text-caption text-grey">{w.producer} · bin {w.bin}</span>
+                        <span className="tabular text-caption text-grey">Window {w.from} to {w.until}</span>
                       </span>
                       <span className="flex shrink-0 flex-col items-end">
                         <span className="tabular text-body-sm text-ink">{plural(w.bottles, "bottle")}</span>
                         <span className={past ? "text-caption text-risk-ink" : "text-caption text-grey"}>{windowState(w, currentYear)}</span>
                       </span>
                     </span>
-                    <DrinkWindowTimeline start={w.from} end={w.until} currentYear={currentYear} size="mini" />
                   </button>
                 </li>
               );
@@ -226,8 +224,8 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
           </ul>
 
           <div className="flex flex-wrap gap-xs">
-            <PressButton tone="primary" onClick={() => ask(`Tell me about the ${first.name} ${first.vintage}`)}>
-              Ask about the first wine
+            <PressButton tone="primary" onClick={() => ask(`What food suits the ${first.name} ${first.vintage}?`)}>
+              Ask what to eat with it
             </PressButton>
             {collector && urgent ? (
               <PressButton

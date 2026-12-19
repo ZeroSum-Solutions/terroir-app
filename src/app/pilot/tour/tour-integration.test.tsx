@@ -22,7 +22,7 @@ vi.mock("motion/react", () => {
   };
 });
 
-const dialog = () => document.querySelector<HTMLDialogElement>("dialog");
+const dialog = () => [...document.querySelectorAll<HTMLDialogElement>("dialog")].at(-1) ?? null;
 const navButtons = (root: ParentNode) =>
   [...root.querySelectorAll<HTMLButtonElement>('nav[aria-label="Tour screens"] button')];
 

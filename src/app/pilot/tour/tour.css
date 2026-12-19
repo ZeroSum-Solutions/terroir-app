@@ -1,6 +1,5 @@
 /* Sample cellar tour shell. Layout lives in Tailwind utilities; this file only
    holds what utilities cannot express. */
-.tour-nav { scrollbar-width: thin; }
 body:has(.tour-sheet[open]) { overflow: hidden; }
 
 @media (prefers-reduced-motion: no-preference) {

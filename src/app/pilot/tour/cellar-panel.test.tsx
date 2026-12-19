@@ -65,7 +65,7 @@ describe("CellarPanel", () => {
   it("features the ready wine that closes soonest for a collector", async () => {
     const p = props("collector");
     const pick = drinkFirst(p.wines, YEAR)!;
-    expect(pick.id).toBe("A01");
+    expect(pick.id).toBe("A5");
     const container = await mount(<CellarPanel {...p} />);
     const feature = container.querySelector('section[aria-labelledby]')!;
     expect(feature.textContent).toContain("Drink first");
@@ -74,32 +74,32 @@ describe("CellarPanel", () => {
     expect(container.querySelector("img")).toBeNull();
 
     await click(button(feature, "Drink one"));
-    expect(p.propose).toHaveBeenCalledWith("A01", "drink", 1);
+    expect(p.propose).toHaveBeenCalledWith("A5", "drink", 1);
     await click(button(feature, "Details"));
-    expect(p.openWine).toHaveBeenCalledWith("A01");
+    expect(p.openWine).toHaveBeenCalledWith("A5");
   });
 
   it("never features a wine outside its window or without sealed stock", () => {
-    const wines = sampleCellar(YEAR).map((wine) => (wine.id === "A01" ? { ...wine, bottles: 0 } : wine));
-    expect(drinkFirst(wines, YEAR)?.id).toBe("A05");
+    const wines = sampleCellar(YEAR).map((wine) => (wine.id === "A5" ? { ...wine, bottles: 0 } : wine));
+    expect(drinkFirst(wines, YEAR)?.id).toBe("A2");
     const none = sampleCellar(YEAR).map((wine) => ({ ...wine, from: YEAR + 1 }));
     expect(drinkFirst(none, YEAR)).toBeUndefined();
   });
 
   it("narrows the collector ledger with window filters", async () => {
     const container = await mount(<CellarPanel {...props("collector")} />);
-    expect(rows(container)).toHaveLength(18);
+    expect(rows(container)).toHaveLength(15);
     const hold = filter(container, "Hold");
-    expect(hold.textContent).toContain("3");
+    expect(hold.textContent).toContain("2");
     await click(hold);
     expect(hold.getAttribute("aria-pressed")).toBe("true");
     expect(filter(container, "All").getAttribute("aria-pressed")).toBe("false");
-    expect(rows(container)).toHaveLength(3);
-    expect(container.querySelector('[role="status"]')!.textContent).toContain("3 wines");
+    expect(rows(container)).toHaveLength(2);
+    expect(container.querySelector('[role="status"]')!.textContent).toContain("2 wines");
     await click(filter(container, "Past window"));
     expect(rows(container).map((row) => row.textContent)).toEqual([
-      expect.stringContaining("Old Terrace Red"),
-      expect.stringContaining("River Bend Primitivo"),
+      expect.stringContaining("Gristavel"),
+      expect.stringContaining("Epplodrin"),
     ]);
   });
 
@@ -109,9 +109,9 @@ describe("CellarPanel", () => {
     const label = container.querySelector(`label[for="${input.id}"]`);
     expect(label?.textContent).toBe("Search the cellar");
     await type(input, "ROSÉ");
+    expect(rows(container)).toHaveLength(1);
+    await type(input, "DRUVASCO");
     expect(rows(container)).toHaveLength(2);
-    await type(input, "bin c0");
-    expect(rows(container)).toHaveLength(6);
   });
 
   it("offers a way back from an empty result", async () => {
@@ -120,18 +120,18 @@ describe("CellarPanel", () => {
     expect(rows(container)).toHaveLength(0);
     expect(container.textContent).toContain("No wines match this selection.");
     await click(button(container, "Show all wines"));
-    expect(rows(container)).toHaveLength(18);
+    expect(rows(container)).toHaveLength(15);
   });
 
   it("sorts with a native select", async () => {
     const container = await mount(<CellarPanel {...props("manager")} />);
     const select = container.querySelector<HTMLSelectElement>("select")!;
     expect(container.querySelector(`label[for="${select.id}"]`)?.textContent).toBe("Sort by");
-    expect(rows(container)[0].textContent).toContain("Hillside Red");
+    expect(rows(container)[0].textContent).toContain("Brisolet");
     await choose(select, "fewest");
-    expect(rows(container)[0].textContent).toContain("Sandstone Riesling");
+    expect(rows(container)[0].textContent).toContain("Vopsimeth");
     await choose(select, "most");
-    expect(rows(container)[0].textContent).toContain("Slate Shore Verdejo");
+    expect(rows(container)[0].textContent).toContain("Tamquill");
   });
 
   it("gives venue roles stock filters and opens a wine from its row", async () => {
@@ -142,11 +142,11 @@ describe("CellarPanel", () => {
     expect(rows(container)).toHaveLength(4);
     expect(container.textContent).toContain("Open only");
     await click(filter(container, "By the glass"));
-    expect(rows(container)).toHaveLength(11);
+    expect(rows(container)).toHaveLength(8);
     await click(filter(container, "Open"));
-    expect(rows(container)).toHaveLength(6);
+    expect(rows(container)).toHaveLength(3);
     await click(rows(container)[0].querySelector("button")!);
-    expect(p.openWine).toHaveBeenCalledWith("A01");
+    expect(p.openWine).toHaveBeenCalledWith("A2");
     await click(button(container, "Count stock"));
     expect(p.go).toHaveBeenCalledWith("count");
   });
@@ -157,7 +157,7 @@ describe("CellarPanel", () => {
     expect(button(container, "Count stock")).toBeUndefined();
     await click(button(container, "Service"));
     expect(p.go).toHaveBeenCalledWith("service");
-    expect(container.textContent).toContain("$20 a glass");
+    expect(container.textContent).toContain("$9 a glass");
     expect(container.textContent).not.toMatch(/cost/i);
   });
 });

@@ -89,14 +89,14 @@ describe("AskPanel", () => {
   });
 
   it("shows the answer for a query passed on mount without remembering it again", async () => {
-    const p = props({ query: "Where is bin B04?" });
+    const p = props({ query: "Where is bin B2?" });
     const container = await mount(<AskPanel {...p} />);
-    const expected = answer("Where is bin B04?", p.wines, "owner", YEAR);
+    const expected = answer("Where is bin B2?", p.wines, "owner", YEAR);
     expect(container.querySelector('[role="status"]')?.textContent).toContain(expected.lead);
     expect(cards(container)).toHaveLength(1);
     expect(p.remember).not.toHaveBeenCalled();
     await click(button(cards(container)[0], "Details")!);
-    expect(p.openWine).toHaveBeenCalledWith("B04");
+    expect(p.openWine).toHaveBeenCalledWith("B2");
   });
 
   it("runs a suggested question when it is chosen", async () => {
@@ -122,15 +122,15 @@ describe("AskPanel", () => {
   });
 
   it("lets a venue role open a by-the-glass bottle with none open", async () => {
-    const p = props({ role: "manager", query: "Where is bin B01?" });
+    const p = props({ role: "manager", query: "Where is bin A4?" });
     const container = await mount(<AskPanel {...p} />);
     await click(button(cards(container)[0], "Open a bottle")!);
-    expect(p.propose).toHaveBeenCalledWith("B01", "open", 1);
+    expect(p.propose).toHaveBeenCalledWith("A4", "open", 1);
   });
 
   it("keeps cost away from staff", async () => {
-    const container = await mount(<AskPanel {...props({ role: "staff", query: "What is the cellar worth at cost?" })} />);
-    expect(container.querySelector('[role="status"]')?.textContent).toContain("Cost is not part of the staff view.");
+    const container = await mount(<AskPanel {...props({ role: "staff", query: "What is the stock worth at cost?" })} />);
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("The staff view leaves cost out.");
     expect(cards(container)).toHaveLength(0);
     expect(container.textContent).not.toMatch(/at cost,|paid/);
   });

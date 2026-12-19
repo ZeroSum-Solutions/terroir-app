@@ -2,7 +2,6 @@
 
 import { useId, useRef, useState } from "react";
 import { LayoutGrid, Search, X } from "lucide-react";
-import { CapsuleThumb } from "@/components/terroir-ui/capsule-thumb";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { ServicePanelProps, TourRole, TourWine } from "./types";
 import { useKeyedAnnouncement } from "./use-keyed-announcement";
@@ -50,9 +49,8 @@ function GlassCard({ wine, size, role, propose, openWine }: GlassCardProps) {
   const share = Math.min(100, Math.round((remaining / BOTTLE_ML) * 100));
 
   return (
-    <li className="card-surface flex flex-col gap-sm rounded-card p-md">
+    <li className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md">
       <div className="flex items-start gap-sm">
-        <CapsuleThumb label={label} />
         <div className="min-w-0 flex-1">
           <h2 className="font-serif text-subheading text-ink">{name}</h2>
           <p className="text-body-sm text-ink-soft">
@@ -148,7 +146,7 @@ export function ServicePanel({ wines, role, openWine, go, propose, size, setSize
           <strong className="text-ink">{plural(open.length, "open bottle")}</strong> ·{" "}
           {plural(pours, "full pour")} of {size} ml available
         </p>
-        <div role="group" aria-label="Pour size" className="grid grid-cols-3 gap-xs">
+        <div role="group" aria-label="Pour size" className="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-xs">
           {POUR_SIZES.map((ml) => (
             <PressButton
               key={ml}
@@ -200,7 +198,7 @@ export function ServicePanel({ wines, role, openWine, go, propose, size, setSize
         {plural(results.length, "wine")} by the glass
       </p>
       {results.length ? (
-        <ul className="grid gap-md sm:grid-cols-2" aria-label="Wines by the glass">
+        <ul className="grid grid-cols-[minmax(0,1fr)] gap-md sm:grid-cols-[repeat(2,minmax(0,1fr))]" aria-label="Wines by the glass">
           {results.map((wine) => (
             <GlassCard
               key={wine.id}

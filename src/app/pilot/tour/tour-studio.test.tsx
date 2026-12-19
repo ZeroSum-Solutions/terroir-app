@@ -14,12 +14,12 @@ vi.mock("motion/react", () => ({
 // Panels are replaced by small stand-ins that drive the shell through the same props.
 function stub(name: string) {
   return function StubPanel(props: TourPanelProps) {
-    const wine = props.wines.find((item) => item.id === "A01")!;
+    const wine = props.wines.find((item) => item.id === "A1")!;
     return (
       <section data-panel={name}>
-        <p data-testid="a01">{wine.bottles}</p>
-        <button type="button" onClick={() => props.propose("A01", "drink", 1)}>Log A01</button>
-        <button type="button" onClick={() => props.openWine("A01")}>Show A01</button>
+        <p data-testid="a1">{wine.bottles}</p>
+        <button type="button" onClick={() => props.propose("A1", "drink", 1)}>Log A1</button>
+        <button type="button" onClick={() => props.openWine("A1")}>Show A1</button>
       </section>
     );
   };
@@ -32,10 +32,10 @@ vi.mock("./service-panel", () => ({ ServicePanel: stub("service") }));
 vi.mock("./count-panel", () => ({
   CountPanel: (props: CountPanelProps) => (
     <section data-panel="count">
-      <p data-testid="a01">{props.wines.find((item) => item.id === "A01")!.bottles}</p>
-      <p data-testid="entry">{JSON.stringify(props.entries.A01 ?? null)}</p>
-      <button type="button" onClick={() => props.setEntries({ A01: { expected: 4, value: 2, reason: "Breakage" } })}>Add reason</button>
-      <button type="button" onClick={() => props.propose("A01", "count", 2)}>Count A01</button>
+      <p data-testid="a1">{props.wines.find((item) => item.id === "A1")!.bottles}</p>
+      <p data-testid="entry">{JSON.stringify(props.entries.A1 ?? null)}</p>
+      <button type="button" onClick={() => props.setEntries({ A1: { expected: 5, value: 2, reason: "Breakage" } })}>Add reason</button>
+      <button type="button" onClick={() => props.propose("A1", "count", 2)}>Count A1</button>
     </section>
   ),
 }));
@@ -44,7 +44,7 @@ vi.mock("./wine-detail", () => ({
 }));
 vi.mock("./ask-panel", () => ({
   AskPanel: ({ query, remember }: AskPanelProps) => (
-    <button type="button" onClick={() => remember("where is A01")}>Query: {query || "none"}</button>
+    <button type="button" onClick={() => remember("where is A1")}>Query: {query || "none"}</button>
   ),
 }));
 
@@ -54,8 +54,8 @@ const navLabels = (root: ParentNode) =>
   [...root.querySelectorAll('nav[aria-label="Tour screens"] button')].map((item) => item.textContent?.trim());
 const current = (root: ParentNode) =>
   root.querySelector('nav[aria-label="Tour screens"] [aria-current="page"]')?.textContent?.trim();
-const dialog = () => document.querySelector<HTMLDialogElement>("dialog");
-const a01 = () => document.querySelector('[data-testid="a01"]')?.textContent;
+const dialog = () => [...document.querySelectorAll<HTMLDialogElement>("dialog")].at(-1) ?? null;
+const a1 = () => document.querySelector('[data-testid="a1"]')?.textContent;
 const status = () => document.querySelector('[role="status"]')?.textContent;
 
 beforeEach(() => {
@@ -110,30 +110,32 @@ describe("sample cellar tour shell", () => {
 
   it("confirms a change on the sample cellar and Undo restores it", async () => {
     await mount(<TourStudio currentYear={2026} />);
-    expect(a01()).toBe("4");
-    await click(byText("Log A01")!);
+    expect(a1()).toBe("5");
+    await click(byText("Log A1")!);
     const sheet = dialog()!;
     expect(sheet.open).toBe(true);
     expect(sheet.textContent).toContain("Log one bottle?");
-    expect(sheet.textContent).toContain("Bin A01");
-    expect(sheet.textContent).toContain("4 → 3 sealed");
+    expect(sheet.textContent).toContain("Bin A1");
+    expect(sheet.textContent).toContain("5 → 4 sealed");
     expect(sheet.textContent).toContain("Only the sample cellar will change.");
 
     await click(byText("Confirm")!);
     expect(dialog()).toBeNull();
-    expect(a01()).toBe("3");
-    expect(status()).toBe("Bottle logged · Bin A01. Undo available.");
+    expect(a1()).toBe("4");
+    expect(status()).toBe(
+      "Bottle logged in bin A1. Undo puts it back. The Undo button goes away after 10 seconds, and waits while you point at it or it has focus.",
+    );
 
     await act(async () => { vi.advanceTimersByTime(5_000); });
     await click(byText("Undo")!);
-    expect(a01()).toBe("4");
+    expect(a1()).toBe("5");
     expect(byText("Undo")).toBeUndefined();
-    expect(status()).toContain("Undone");
+    expect(status()).toBe("Undone. Bin A1 is back to 5 sealed bottles.");
   });
 
   it("drops the Undo pill after ten seconds unless it is hovered", async () => {
     await mount(<TourStudio currentYear={2026} />);
-    await click(byText("Log A01")!);
+    await click(byText("Log A1")!);
     await click(byText("Confirm")!);
     const pill = document.querySelector("[data-tour-undo]")!;
     await escape(pill);
@@ -147,12 +149,12 @@ describe("sample cellar tour shell", () => {
     expect(byText("Undo")).toBeDefined();
     await act(async () => { vi.advanceTimersByTime(1_500); });
     expect(byText("Undo")).toBeUndefined();
-    expect(a01()).toBe("3");
+    expect(a1()).toBe("4");
   });
 
   it("moves focus to Undo after Confirm and keeps the clock stopped while Undo has focus", async () => {
     await mount(<TourStudio currentYear={2026} />);
-    await click(byText("Log A01")!);
+    await click(byText("Log A1")!);
     await click(byText("Confirm")!);
     expect(document.activeElement).toBe(byText("Undo"));
     const pill = document.querySelector("[data-tour-undo]")!;
@@ -168,7 +170,7 @@ describe("sample cellar tour shell", () => {
 
   it("keeps the clock stopped while hovered after focus leaves the pill", async () => {
     await mount(<TourStudio currentYear={2026} />);
-    await click(byText("Log A01")!);
+    await click(byText("Log A1")!);
     await click(byText("Confirm")!);
     const pill = document.querySelector("[data-tour-undo]")!;
     await hover(pill, true);
@@ -182,18 +184,18 @@ describe("sample cellar tour shell", () => {
 
   it("returns focus to the control the change began from after Undo", async () => {
     await mount(<TourStudio currentYear={2026} />);
-    const opener = byText("Log A01")!;
+    const opener = byText("Log A1")!;
     opener.focus();
     await click(opener);
     await click(byText("Confirm")!);
     await click(byText("Undo")!);
-    expect(a01()).toBe("4");
+    expect(a1()).toBe("5");
     expect(document.activeElement).toBe(opener);
   });
 
   it("falls back to the workspace when the change removed or disabled its control", async () => {
     const root = await mount(<TourStudio currentYear={2026} />);
-    const opener = byText("Log A01")!;
+    const opener = byText("Log A1")!;
     opener.focus();
     await click(opener);
     await click(byText("Confirm")!);
@@ -209,29 +211,29 @@ describe("sample cellar tour shell", () => {
   it("asks for a reason before a count can change stock", async () => {
     await mount(<TourStudio currentYear={2026} />);
     await switchRole("Manager");
-    await click(byText("Count A01")!);
+    await click(byText("Count A1")!);
     expect(dialog()!.textContent).toContain("Check the quantity");
     await click(dialog()!.querySelector('button[aria-label="Close"]')!);
     expect(dialog()).toBeNull();
 
     await click(byText("Add reason")!);
-    await click(byText("Count A01")!);
+    await click(byText("Count A1")!);
     expect(dialog()!.textContent).toContain("Update the count?");
     expect(dialog()!.textContent).toContain("Reason · Breakage");
     await click(byText("Confirm")!);
-    expect(a01()).toBe("2");
+    expect(a1()).toBe("2");
     expect(JSON.parse(document.querySelector('[data-testid="entry"]')!.textContent!)).toMatchObject({ submitted: true });
 
     await click(byText("Undo")!);
-    expect(a01()).toBe("4");
-    expect(JSON.parse(document.querySelector('[data-testid="entry"]')!.textContent!)).toEqual({ expected: 4, value: 2, reason: "Breakage" });
+    expect(a1()).toBe("5");
+    expect(JSON.parse(document.querySelector('[data-testid="entry"]')!.textContent!)).toEqual({ expected: 5, value: 2, reason: "Breakage" });
   });
 
   it("stacks sheets: Escape steps back, the backdrop closes everything", async () => {
     await mount(<TourStudio currentYear={2026} />);
     await click(document.querySelector('button[aria-label^="Switch role"]')!);
     await click(byText("Reset demo")!);
-    expect(dialog()!.textContent).toContain("Restore all 18 sample wines");
+    expect(dialog()!.textContent).toContain("Restore all 15 sample wines");
     expect(dialog()!.querySelector('button[aria-label="Back"]')).not.toBeNull();
 
     await act(async () => { dialog()!.dispatchEvent(new Event("cancel", { cancelable: true })); });
@@ -242,31 +244,50 @@ describe("sample cellar tour shell", () => {
     expect(dialog()).toBeNull();
   });
 
+  it("hands focus back to the control that opened each sheet as the sheets close", async () => {
+    await mount(<TourStudio currentYear={2026} />);
+    const roles = document.querySelector<HTMLButtonElement>('button[aria-label^="Switch role"]')!;
+    roles.focus();
+    await click(roles);
+    const reset = byText("Reset demo")!;
+    reset.focus();
+    await click(reset);
+    expect(document.querySelectorAll("dialog")).toHaveLength(2);
+
+    await click(dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!);
+    expect(document.querySelectorAll("dialog")).toHaveLength(1);
+    expect(document.activeElement).toBe(reset);
+
+    await click(dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!);
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(roles);
+  });
+
   it("reset restores the starting cellar and the collector view", async () => {
     const root = await mount(<TourStudio currentYear={2026} />);
     await switchRole("Staff");
-    await click(byText("Log A01")!);
+    await click(byText("Log A1")!);
     await click(byText("Confirm")!);
-    expect(a01()).toBe("3");
+    expect(a1()).toBe("4");
     await click(document.querySelector('button[aria-label^="Switch role"]')!);
     await click(byText("Reset demo")!);
     await click([...dialog()!.querySelectorAll("button")].filter((item) => item.textContent === "Reset demo").at(-1)!);
     expect(dialog()).toBeNull();
-    expect(a01()).toBe("4");
+    expect(a1()).toBe("5");
     expect(current(root)).toBe("Cellar");
     expect(byText("Undo")).toBeUndefined();
   });
 
   it("opens wine details and the Ask sheet, which remembers its query", async () => {
     await mount(<TourStudio currentYear={2026} />);
-    await click(byText("Show A01")!);
-    expect(document.querySelector('[data-testid="detail"]')?.textContent).toBe("Hillside Red · 150 ml");
+    await click(byText("Show A1")!);
+    expect(document.querySelector('[data-testid="detail"]')?.textContent).toBe("Brisolet · 150 ml");
     await click(dialog()!.querySelector('button[aria-label="Close"]')!);
 
     await click(document.querySelector('button[aria-label="Ask Terroir"]')!);
     expect(dialog()!.textContent).toContain("Query: none");
     await click(byText("Query: none")!);
-    expect(dialog()!.textContent).toContain("Query: where is A01");
+    expect(dialog()!.textContent).toContain("Query: where is A1");
   });
 
   it("moves focus to the workspace after a screen switch", async () => {

@@ -3,7 +3,6 @@
 import { useId, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ArrowRight, ArrowUp, MapPin } from "lucide-react";
-import { CapsuleThumb } from "@/components/terroir-ui/capsule-thumb";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { AskPanelProps, TourPanelProps, TourRole, TourWine } from "./types";
 import { answer, label, LIMIT, samples, SCREEN_LABEL, windowText, type Focus } from "./answers";
@@ -16,7 +15,7 @@ type CardProps = Pick<TourPanelProps, "openWine" | "propose" | "role" | "current
 
 /** The one line a card leads with, chosen by what the question was about. */
 function focusLine(w: TourWine, focus: Focus, role: TourRole, currentYear: number) {
-  if (focus === "pairing") return `Listed with ${w.pairing.replace(/\.$/, "")}`;
+  if (focus === "pairing") return `Suggested with ${w.pairing.replace(/\.$/, "")}`;
   if (focus === "glass") {
     const open = w.remaining > 0 ? `${w.remaining} ml left in the open bottle` : "no bottle open";
     return `${usd.format(w.glass)} a glass, ${open}`;
@@ -52,9 +51,8 @@ function AnswerCard({ wine: w, focus, role, currentYear, openWine, propose }: Ca
   const windowFocus = focus === "bin" || focus === "qty" || focus === "window";
 
   return (
-    <li className="card-surface flex flex-col gap-sm rounded-card p-md">
+    <li className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md">
       <div className="flex items-start gap-sm">
-        <CapsuleThumb label={name} />
         <div className="min-w-0 flex-1">
           <h3 className="font-serif text-subheading text-ink">{w.name}</h3>
           <p className="text-body-sm text-ink-soft">
@@ -62,7 +60,7 @@ function AnswerCard({ wine: w, focus, role, currentYear, openWine, propose }: Ca
           </p>
         </div>
       </div>
-      <dl className="grid grid-cols-3 gap-xs">
+      <dl className="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-xs">
         <Fact term="Bin" keyFact={focus === "bin"}>
           <MapPin size={14} aria-hidden="true" />
           {w.bin}
@@ -74,10 +72,7 @@ function AnswerCard({ wine: w, focus, role, currentYear, openWine, propose }: Ca
           {w.remaining > 0 ? `${w.remaining} ml` : usd.format(w.price)}
         </Fact>
       </dl>
-      <p className="flex items-center gap-xs text-body-sm text-ink">
-        {past && windowFocus ? (
-          <span className="inline-block size-2 shrink-0 rounded-pill bg-risk-ink" aria-hidden="true" />
-        ) : null}
+      <p className={past && windowFocus ? "text-body-sm font-medium text-risk-ink" : "text-body-sm text-ink"}>
         {focusLine(w, focus, role, currentYear)}
       </p>
       <div className="flex flex-wrap gap-xs">
@@ -169,7 +164,7 @@ export function AskPanel({ wines, role, currentYear, openWine, go, propose, quer
       </div>
 
       {result && shown.length > 0 ? (
-        <ul key={`list-${turn}`} aria-label="Wines in this answer" className="grid gap-md sm:grid-cols-2">
+        <ul key={`list-${turn}`} aria-label="Wines in this answer" className="grid grid-cols-[minmax(0,1fr)] gap-md sm:grid-cols-[repeat(2,minmax(0,1fr))]">
           {shown.map((w) => (
             <AnswerCard
               key={w.id}

@@ -48,7 +48,7 @@ const rows = (root: ParentNode) => buttons(root).filter((b) => b.getAttribute("a
 const drill = (root: ParentNode) => root.querySelector<HTMLElement>("#tour-insights-drill")!;
 
 describe("tour insights panel", () => {
-  it("groups by window, marks the current year and reads each row in text", async () => {
+  it("groups by window, marks the current year in a table and reads each row in text", async () => {
     const root = await mount(<InsightsPanel {...props()} />);
     expect(rows(root).map((r) => r.textContent)).toEqual([
       expect.stringContaining("Past the window"),
@@ -56,9 +56,14 @@ describe("tour insights panel", () => {
       expect.stringContaining("In the window"),
       expect.stringContaining("Still waiting"),
     ]);
-    const now = root.querySelectorAll(".tour-heat-cell[data-now]");
-    expect(now).toHaveLength(4);
-    for (const cell of now) expect(cell.getAttribute("data-year")).toBe("2026");
+    const table = root.querySelector("table")!;
+    expect(table.querySelector("caption")?.textContent).toMatch(/^Sealed bottles inside the drinking window each year/);
+    expect([...table.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual(["Year", "Past the window", "Whole cellar"]);
+    const now = [...table.querySelectorAll('tbody th[scope="row"]')].filter((th) => th.textContent?.includes("Now"));
+    expect(now).toHaveLength(1);
+    expect(now[0].textContent).toBe("2026Now");
+    // Every cell carries its number as text; the tint behind it is a second cue only.
+    for (const cell of table.querySelectorAll("td")) expect(cell.textContent).toMatch(/^\d+$/);
     expect(rows(root)[0].textContent).toMatch(/Drinkable from \d{4} to \d{4}, most in \d{4}/);
     expect(rows(root)[0].getAttribute("aria-pressed")).toBe("true");
   });
@@ -69,13 +74,14 @@ describe("tour insights panel", () => {
     const region = byText(group(root, "Group by"), "Region")!;
     await click(region);
     expect(region.getAttribute("aria-pressed")).toBe("true");
-    const burgundy = rows(root).find((r) => r.textContent?.includes("Burgundy"))!;
-    await click(burgundy);
-    expect(burgundy.getAttribute("aria-pressed")).toBe("true");
-    expect(drill(root).querySelector("h2")?.textContent).toBe("Burgundy");
-    const wine = buttons(drill(root)).find((b) => b.textContent?.includes("Valley Floor Pinot"))!;
+    const provence = rows(root).find((r) => r.textContent?.includes("Provence"))!;
+    await click(provence);
+    expect(provence.getAttribute("aria-pressed")).toBe("true");
+    expect(drill(root).querySelector("h2")?.textContent).toBe("Provence");
+    expect([...root.querySelectorAll("thead th")][1].textContent).toBe("Provence");
+    const wine = buttons(drill(root)).find((b) => b.textContent?.includes("Pexalune"))!;
     await click(wine);
-    expect(p.openWine).toHaveBeenCalledWith("B06");
+    expect(p.openWine).toHaveBeenCalledWith("C2");
   });
 
   it("lets a collector drink the first wine to close, ask and open the cellar", async () => {
@@ -86,28 +92,30 @@ describe("tour insights panel", () => {
     await click(byText(drill(root), "Drink the first to close")!);
     const first = p.wines.filter((w) => w.until === 2026 && w.bottles > 0).sort((a, b) => a.id.localeCompare(b.id))[0];
     expect(p.propose).toHaveBeenCalledWith(first.id, "drink", 1);
-    await click(byText(drill(root), "Ask about the first wine")!);
-    expect(p.ask).toHaveBeenCalledWith(expect.stringMatching(/^Tell me about the /));
+    await click(byText(drill(root), "Ask what to eat with it")!);
+    expect(p.ask).toHaveBeenCalledWith(expect.stringMatching(/^What food suits the /));
     await click(byText(drill(root), "Open the cellar")!);
     expect(p.go).toHaveBeenCalledWith("cellar");
   });
 
-  it("shows the collector what was paid and changes the shade to value", async () => {
+  it("shows the collector what was paid and switches the table to value", async () => {
     const p = props();
     const root = await mount(<InsightsPanel {...p} />);
     const paid = p.wines.reduce((s, w) => s + w.bottles * w.cost, 0);
     expect(root.textContent).toContain("Paid");
     expect(root.textContent).toContain(`$${paid.toLocaleString("en-US")}`);
-    const value = byText(group(root, "Shade by"), "Value")!;
+    const value = byText(group(root, "Measure"), "Value")!;
     await click(value);
     expect(value.getAttribute("aria-pressed")).toBe("true");
-    expect(root.textContent).toContain("More value");
+    const table = root.querySelector("table")!;
+    expect(table.querySelector("caption")?.textContent).toMatch(/^Sealed value inside the drinking window each year/);
+    for (const cell of table.querySelectorAll("td")) expect(cell.textContent).toMatch(/^\$[\d,]+$/);
   });
 
   it("hides value shading, cost and margin from staff and offers no drink action", async () => {
     const root = await mount(<InsightsPanel {...props("staff")} />);
     const text = root.textContent ?? "";
-    expect(text).not.toContain("Shade by");
+    expect(text).not.toContain("Measure");
     expect(text).not.toContain("$");
     expect(text).not.toMatch(/margin|paid/i);
     expect(byText(root, "Drink the first to close")).toBeUndefined();

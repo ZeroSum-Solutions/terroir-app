@@ -18,6 +18,7 @@ import { ServicePanel } from "./service-panel";
 import { proposal, type Change } from "./stock";
 import { ChangeConfirm, InvalidNotice, ResetConfirm, TourSheet } from "./tour-sheet";
 import type { CountEntries, TourPanelProps, TourRole, TourScreen, TourWine } from "./types";
+import { entriesAfterUndo, entryAfterSave, undoneNotice, withEntry } from "./undo-entries";
 import { UndoPill, useUndo } from "./undo-pill";
 import { WineDetail } from "./wine-detail";
 import "./tour.css";
@@ -56,21 +57,32 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState("");
   const undo = useUndo();
-  // The control that opened the first sheet, so focus can go back to it after an undo.
-  const opener = useRef<HTMLElement | null>(null);
+  // The control that opened each sheet, by depth, so closing a sheet hands focus back to it.
+  const openers = useRef<(HTMLElement | null)[]>([]);
+  const pending = useRef<HTMLElement | null>(null);
   const refocus = useRef(false);
 
   const view = ROLES[role];
+  /** Closes every sheet without moving focus: the caller decides where focus goes next. */
   const close = () => setSheets([]);
-  const back = () => setSheets((items) => items.slice(0, -1));
+  /** The user closed the sheets: focus goes back to the control that opened the first one. */
+  const dismiss = () => {
+    pending.current = openers.current[0] ?? null;
+    close();
+  };
+  /** One sheet back: focus goes to the control inside the sheet below that opened this one. */
+  const back = () => {
+    pending.current = openers.current[sheets.length - 1] ?? null;
+    setSheets((items) => items.slice(0, -1));
+  };
   const show = (sheet: Sheet) => {
-    if (sheets.length === 0) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    openers.current[sheets.length] = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSheets((items) => [...items, sheet]);
   };
 
   /** Back to the control the change began from, or the workspace when a change removed or disabled it. */
   function focusBack() {
-    const target = opener.current;
+    const target = openers.current[0];
     const usable = target?.isConnected && target !== document.body && !target.closest("[data-tour-undo]") &&
       !(target instanceof HTMLButtonElement && target.disabled);
     if (usable) target.focus();
@@ -78,7 +90,11 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
   }
 
   // After an undo commits, the restored stock may have brought the opener back.
+  // After a sheet closes, its opener is in the page again once the render lands.
   useEffect(() => {
+    const target = pending.current;
+    pending.current = null;
+    if (target?.isConnected) target.focus();
     if (!refocus.current) return;
     refocus.current = false;
     focusBack();
@@ -109,14 +125,11 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
   function save(change: Change) {
     const id = change.wine.id;
     const prior = entries[id];
+    const after = entryAfterSave(change, prior);
     setWines((items) => items.map((item) => (item.id === id ? change.next : item)));
-    if (change.action === "count" && prior) {
-      setEntries((current) => ({ ...current, [id]: { ...prior, submitted: true } }));
-    } else if (prior && change.next.bottles !== change.wine.bottles) {
-      setEntries((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
-    }
+    if (after !== prior) setEntries((current) => withEntry(current, id, after));
     setNotice("");
-    undo.start(change, prior);
+    undo.start(change, { prior, after });
     close();
   }
 
@@ -124,13 +137,10 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
     const current = undo.undo;
     if (!current) return;
     if (undo.live()) {
-      const { change, prior } = current;
-      const id = change.wine.id;
-      if (prior && change.next.bottles !== change.wine.bottles) {
-        setEntries((items) => ({ ...items, [id]: prior }));
-      }
-      setWines((items) => items.map((item) => (item.id === id ? change.wine : item)));
-      setNotice(`Undone · ${change.receipt} · Bin ${change.wine.bin}`);
+      const { change, trail } = current;
+      setEntries((items) => entriesAfterUndo(items, change, trail));
+      setWines((items) => items.map((item) => (item.id === change.wine.id ? change.wine : item)));
+      setNotice(undoneNotice(change));
     }
     refocus.current = true;
     undo.clear();
@@ -192,9 +202,6 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
     }
   }
 
-  const top = sheets.length ? sheets[sheets.length - 1] : undefined;
-  const content = top ? sheetContent(top, sheets.length - 1) : null;
-
   return (
     <div className="mx-auto w-full max-w-[1500px] lg:grid lg:grid-cols-[220px_minmax(0,1fr)]">
       <aside className="sticky top-0 z-[var(--z-sticky)] flex flex-col gap-xs border-b border-rule bg-canvas px-md pt-xs lg:h-dvh lg:gap-lg lg:overflow-y-auto lg:border-b-0 lg:border-r lg:px-md lg:py-lg">
@@ -221,19 +228,19 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
             <span className="hidden sm:inline">Ask Terroir</span>
           </button>
         </div>
-        <nav aria-label="Tour screens" className="tour-nav -mx-md overflow-x-auto px-md lg:mx-0 lg:overflow-visible lg:px-0">
-          <ul className="flex gap-3xs pb-xs lg:flex-col lg:gap-2xs lg:pb-0">
+        <nav aria-label="Tour screens">
+          <ul className="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-3xs pb-xs sm:flex sm:flex-wrap lg:flex-col lg:flex-nowrap lg:gap-2xs lg:pb-0">
             {view.screens.map((id) => {
               const { label, Icon } = SCREENS[id];
               const current = screen === id;
               return (
-                <li key={id} className="shrink-0">
+                <li key={id} className="min-w-0">
                   <button
                     type="button"
                     aria-current={current ? "page" : undefined}
                     onClick={() => visit(id)}
                     className={cn(
-                      "flex min-h-11 w-full items-center gap-xs whitespace-nowrap rounded-pill px-sm text-control focus-ring lg:rounded-md lg:py-xs",
+                      "flex min-h-11 w-full items-center justify-center gap-3xs whitespace-nowrap rounded-pill px-2xs text-body-sm focus-ring sm:justify-start sm:gap-xs sm:px-sm sm:text-control lg:rounded-md lg:py-xs",
                       current ? "bg-surface-raised font-semibold text-ink shadow-card" : "text-ink-soft hover:bg-wash",
                     )}
                   >
@@ -249,11 +256,14 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
       <main id={TOUR_WORKSPACE_ID} tabIndex={-1} className="min-w-0 px-md pb-2xl pt-lg outline-none lg:px-xl lg:pt-xl">
         <div key={`${role}-${screen}-${version}`}>{renderPanel()}</div>
       </main>
-      {content ? (
-        <TourSheet key={sheets.length} title={content.title} close={close} back={sheets.length > 1 ? back : undefined}>
-          {content.body}
-        </TourSheet>
-      ) : null}
+      {sheets.map((sheet, index) => {
+        const { title, body } = sheetContent(sheet, index);
+        return (
+          <TourSheet key={index} title={title} close={dismiss} back={index > 0 ? back : undefined}>
+            {body}
+          </TourSheet>
+        );
+      })}
       <UndoPill undo={undo.undo} notice={notice} onHold={undo.hold} onLeave={focusBack} onUndo={revert} />
     </div>
   );
