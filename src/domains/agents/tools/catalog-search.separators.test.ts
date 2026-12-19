@@ -4,12 +4,12 @@ import { searchCatalog, searchWords } from "./catalog-search";
 import { catalogEntry, id } from "./fixtures.test-helper";
 
 /**
- * Whatever sits between two words, they stay two words and the lookup never
- * picks one package. The lookup splits at any character that is not a
- * letter, digit or mark, so every such character, and any run of them, may
+ * Whatever sits between two words, they stay two words and the lookup lists
+ * both packages, never exact. The lookup splits at any character that is not
+ * a letter, digit or mark, so every such character, and any run of them, may
  * stand between "1" and "500". The eval's BRUTS catalog: "Brut 1" in 500 ml
  * and "Brut" in 1500 ml. A size typed into the query is name words, and both
- * wines' words are among "Brut 1{gap}500ml", so neither may be exact.
+ * wines' words are among "Brut 1{gap}500ml", so both are candidates.
  */
 const wine = (n: number, wineName: string, volumeMl: number) => catalogEntry(n, { approvalId: id(800 + n), packageId: id(200 + n),
   wineId: id(100 + n), producerName: "Synthetic Estate", wineName, vintageKind: "non_vintage", vintageYear: null, volumeMl, packageKind: "bottle" });
@@ -27,8 +27,19 @@ const RUNS = [", ", " - ", "  ", "\t", " \u200b", "\u00a0\u00a0", "._", "\u3001 
 const GAPS = [...GAP_CHARACTERS, ...RUNS];
 const shown = (gap: string) => [...gap].map((character) => `U+${character.codePointAt(0)!.toString(16).padStart(4, "0")}`).join(" ");
 
+/** A gap that folds to no letter, digit or mark. A few signs fold to letters ("\u33b5" is "nV") and so join the words. */
+const plainGap = (gap: string) => !/[\p{L}\p{N}\p{M}]/u.test(gap.normalize("NFKD"));
+
+/**
+ * The gaps for which the lookup answers exact, or, for a plain gap, leaves
+ * out one of the two packages. A gap that folds to letters changes the words;
+ * whether the other package is still listed then is search quality, not asserted.
+ */
 function exactFor(query: (gap: string) => string, fields: { volumeMl?: number } = {}): string[] {
-  return GAPS.filter((gap) => searchCatalog(BRUTS, { query: query(gap), ...fields }).match === "exact").map(shown);
+  return GAPS.filter((gap) => {
+    const found = searchCatalog(BRUTS, { query: query(gap), ...fields });
+    return String(found.match) === "exact" || (plainGap(gap) && found.rows.length !== BRUTS.length);
+  }).map(shown);
 }
 
 describe("catalog_search: separators", () => {
@@ -49,8 +60,7 @@ describe("catalog_search: separators", () => {
   });
 
   it("splits two words at every gap that folds to no letter or digit, and reads them the same whatever the gap", () => {
-    // A few signs fold to letters ("\u33b5" is "nV") and so join the words: that only ever makes a match weaker.
-    const plain = GAP_CHARACTERS.filter((gap) => !/[\p{L}\p{N}\p{M}]/u.test(gap.normalize("NFKD")));
+    const plain = GAP_CHARACTERS.filter(plainGap);
     expect(plain.length).toBeGreaterThan(1000);
     const wrong = plain.filter((gap) => searchWords(`Brut${gap}Nature`).join(" ") !== "brut nature").map(shown);
     expect(wrong).toEqual([]);
@@ -73,6 +83,7 @@ describe("catalog_search: separators", () => {
   it("reads full-width letters and digits as their plain forms, in a query and in a name", () => {
     expect(searchCatalog(BRUTS, { query: "Ｂｒｕｔ １" })).toEqual(searchCatalog(BRUTS, { query: "Brut 1" }));
     const wide = wine(40, "Ｃｕｖｅｅ ４２", 750);
-    expect(searchCatalog([wide], { query: "cuvee 42" })).toEqual({ match: "exact", rows: [wide] });
+    // changed: exact to close (fallback round).
+    expect(searchCatalog([wide], { query: "cuvee 42" })).toEqual({ match: "close", rows: [wide] });
   });
 });

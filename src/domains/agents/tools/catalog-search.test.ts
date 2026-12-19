@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { searchCatalog, searchWords, type CatalogSearchInput } from "./catalog-search";
-import { createReadToolRegistry, TOOL_EVIDENCE_CEILING, ToolRefusal } from "./index";
+import { catalogSearchTool, createReadToolRegistry, TOOL_EVIDENCE_CEILING, ToolRefusal } from "./index";
 import { catalogEntry, context, fakePorts, id, isPlainJson, NOW, OTHER_VENUE, VENUE } from "./fixtures.test-helper";
 import type { CatalogEntryRow } from "./ports";
 
@@ -25,7 +25,7 @@ describe("catalog_search", () => {
     expect(result.data).toMatchObject({ asOf: NOW.toISOString(), match: "all", matched: 4, approvedPackages: 4 });
     const wines = (result.data as { wines: Record<string, unknown>[] }).wines;
     expect(wines).toContainEqual({ approvalId: exemple.approvalId, packageId: exemple.packageId, wineId: exemple.wineId,
-      wine: "Example Cellars · Clos Exemple · 2019 · 750 ml", packageKind: "bottle", volumeMl: 750 });
+      wine: "Example Cellars · Clos Exemple · 2019 · 750 ml", packageKind: "bottle", volumeMl: 750, vintage: 2019 });
     expect(result.truncated).toBe(false);
     expect(isPlainJson(result)).toBe(true);
   });
@@ -39,14 +39,14 @@ describe("catalog_search", () => {
   });
 
   it("finds a wine by the words a person uses, whatever the case, accents or word order", () => {
-    expect(find(catalog, "clos exemple", { vintage: 2019, volumeMl: 750 })).toEqual({ match: "exact", rows: [exemple] });
-    expect(find(catalog, "Example Cellars Clos Exemple", { volumeMl: 750, vintage: 2019 })).toEqual({ match: "exact", rows: [exemple] });
-    expect(find(catalog, "Brut Réserve", { vintage: "NV" })).toEqual({ match: "exact", rows: [brut] });
+    expect(find(catalog, "clos exemple", { vintage: 2019, volumeMl: 750 })).toEqual({ match: "close", rows: [exemple] });
+    expect(find(catalog, "Example Cellars Clos Exemple", { volumeMl: 750, vintage: 2019 })).toEqual({ match: "close", rows: [exemple] });
+    expect(find(catalog, "Brut Réserve", { vintage: "NV" })).toEqual({ match: "close", rows: [brut] });
     // The right words for two packages of one wine: close, so the model asks which package.
     const reordered = find(catalog, "EXEMPLE clos");
     expect(reordered.match).toBe("close");
     expect(names(reordered.rows)).toEqual(names([exemple, exempleMagnum]));
-    // Part of the name is a candidate, never exact: the typed words must be the name, one for one.
+    // Part of the name is a candidate too.
     expect(find(catalog, "exemple", { volumeMl: 1500 })).toEqual({ match: "close", rows: [exempleMagnum] });
     expect(find(catalog, "essai reserve")).toEqual({ match: "close", rows: [brut] });
     expect(find(catalog, "brut", { vintage: "NV" })).toEqual({ match: "close", rows: [brut] });
@@ -59,20 +59,20 @@ describe("catalog_search", () => {
     expect(find(catalog, "example cellars").rows).toHaveLength(3);
   });
 
-  it("calls a word that only begins a name word close, never exact", () => {
+  it("calls a word that only begins a name word close", () => {
     expect(find(catalog, "exem")).toMatchObject({ match: "close" });
     expect(find(catalog, "exem").rows).toHaveLength(2);
     const rosemary = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Rosemary Hill" });
     expect(find([rosemary], "Rosé")).toEqual({ match: "close", rows: [rosemary] });
     const rose = catalogEntry(6, { producerName: "Synthetic Estate", wineName: "Rosé" });
-    expect(find([rosemary, rose], "Rosé")).toEqual({ match: "exact", rows: [rose] });
+    expect(find([rosemary, rose], "Rosé")).toEqual({ match: "close", rows: [rosemary, rose] });
   });
 
   it("gives each query word a name word of its own", () => {
     const noirs = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Blancs de Noirs" });
     expect(find([noirs], "Blanc de Blancs")).toEqual({ match: "partial", rows: [noirs] });
     const blancs = catalogEntry(6, { producerName: "Synthetic Estate", wineName: "Blanc de Blancs" });
-    expect(find([noirs, blancs], "Blanc de Blancs")).toEqual({ match: "exact", rows: [blancs] });
+    expect(find([noirs, blancs], "Blanc de Blancs")).toEqual({ match: "close", rows: [blancs] });
     // A slip in each of two words is still one wine, and still only close.
     expect(find([noirs, blancs], "blnac de blacns")).toEqual({ match: "close", rows: [blancs] });
   });
@@ -82,9 +82,9 @@ describe("catalog_search", () => {
     expect(names(find(catalog, "clos exmple").rows)).toEqual(names([exemple, exempleMagnum]));
     expect(find(catalog, "exmple", { vintage: 2019, volumeMl: 750 })).toEqual({ match: "close", rows: [exemple] });
     expect(find(catalog, "sytnhèses")).toEqual({ match: "close", rows: [syntheses] });
-    // An exact match is never widened by a slip elsewhere in the catalog; part of a name is close, with the slip beside it.
+    // A name one slip away is listed beside the name typed: both are candidates.
     const exempel = catalogEntry(5, { wineName: "Clos Exempel" });
-    expect(find([exemple, exempel], "clos exemple")).toEqual({ match: "exact", rows: [exemple] });
+    expect(find([exemple, exempel], "clos exemple")).toEqual({ match: "close", rows: [exemple, exempel] });
     expect(find([exemple, exempel], "exemple")).toEqual({ match: "close", rows: [exemple, exempel] });
     // A short word never slips: "clo" begins a word, "cls" is nothing.
     expect(find(catalog, "cls")).toEqual({ match: "none", rows: [] });
@@ -97,8 +97,8 @@ describe("catalog_search", () => {
     // The fields pick one package of one wine: a can or a bag in box is never a bottle.
     const can = catalogEntry(8, { producerName: "Synthetic Estate", wineName: "Rosé", packageKind: "can", volumeMl: 250 });
     const box = catalogEntry(9, { ...can, approvalId: id(809), packageId: id(209), packageKind: "bag_in_box", volumeMl: 3000 });
-    expect(find([can, box], "Rosé", { packageKind: "can" })).toEqual({ match: "exact", rows: [can] });
-    expect(find([can, box], "Rosé", { packageKind: "bag_in_box" })).toEqual({ match: "exact", rows: [box] });
+    expect(find([can, box], "Rosé", { packageKind: "can" })).toEqual({ match: "close", rows: [can] });
+    expect(find([can, box], "Rosé", { packageKind: "bag_in_box" })).toEqual({ match: "close", rows: [box] });
     expect(find([can, box], "Rosé", { packageKind: "bottle" })).toMatchObject({ match: "partial" });
     // Two wines with the same name are rivals whatever the fields pick.
     const otherBox = catalogEntry(10, { producerName: "Synthetic Estate", wineName: "Rosé", packageKind: "bag_in_box", volumeMl: 3000 });
@@ -107,58 +107,58 @@ describe("catalog_search", () => {
     const riesling = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Riesling", vintageYear: 2019, volumeMl: 2000 });
     expect(find([riesling], "Riesling", { vintage: 2000 })).toEqual({ match: "partial", rows: [riesling] });
     expect(find([riesling], "Riesling", { vintage: "NV" })).toEqual({ match: "partial", rows: [riesling] });
-    expect(find([riesling], "Riesling", { volumeMl: 2000, vintage: 2019 })).toEqual({ match: "exact", rows: [riesling] });
+    expect(find([riesling], "Riesling", { volumeMl: 2000, vintage: 2019 })).toEqual({ match: "close", rows: [riesling] });
     // A wine whose vintage is not recorded agrees with no vintage given.
     const unknown = catalogEntry(6, { producerName: "Synthetic Estate", wineName: "Mystery", vintageKind: "unknown", vintageYear: null });
     expect(find([unknown], "Mystery", { vintage: "NV" })).toEqual({ match: "partial", rows: [unknown] });
     expect(find([unknown], "Mystery", { vintage: 2020 })).toEqual({ match: "partial", rows: [unknown] });
-    expect(find([unknown], "Mystery")).toEqual({ match: "exact", rows: [unknown] });
+    expect(find([unknown], "Mystery")).toEqual({ match: "close", rows: [unknown] });
   });
 
   it("reads every number in the query as a name word, never as a size or vintage", () => {
     const numbered = catalogEntry(6, { producerName: "Synthetic Estate", wineName: "Chardonnay No. 750", volumeMl: 1500 });
     expect(find([numbered], "Chardonnay", { volumeMl: 750 })).toEqual({ match: "partial", rows: [numbered] });
     expect(find([numbered], "Chardonnay 750")).toEqual({ match: "close", rows: [numbered] });
-    expect(find([numbered], "Chardonnay No. 750", { volumeMl: 1500 })).toEqual({ match: "exact", rows: [numbered] });
+    expect(find([numbered], "Chardonnay No. 750", { volumeMl: 1500 })).toEqual({ match: "close", rows: [numbered] });
     const maison = catalogEntry(5, { producerName: "Maison 2000", wineName: "Brut", vintageKind: "non_vintage", vintageYear: null });
     expect(find([maison], "Brut", { vintage: 2000 })).toEqual({ match: "partial", rows: [maison] });
-    expect(find([maison], "Maison 2000 Brut", { vintage: "NV" })).toEqual({ match: "exact", rows: [maison] });
+    expect(find([maison], "Maison 2000 Brut", { vintage: "NV" })).toEqual({ match: "close", rows: [maison] });
     const cuvee = catalogEntry(7, { producerName: "Synthetic Estate", wineName: "Cuvée 2000", vintageYear: 2019 });
     expect(find([cuvee], undefined, { vintage: 2000 })).toEqual({ match: "none", rows: [] });
     expect(find([cuvee], "2000")).toEqual({ match: "close", rows: [cuvee] });
     expect(find([cuvee], "Cuvée 2000", { vintage: 2000 })).toEqual({ match: "partial", rows: [cuvee] });
-    expect(find([cuvee], "Cuvée 2000", { vintage: 2019 })).toEqual({ match: "exact", rows: [cuvee] });
-    // A size typed into the query is two more name words: never exact, even for the one wine there is.
+    expect(find([cuvee], "Cuvée 2000", { vintage: 2019 })).toEqual({ match: "close", rows: [cuvee] });
+    // A size typed into the query is two more name words: partial, even for the one wine there is.
     const lot = catalogEntry(8, { producerName: "Synthetic Estate", wineName: "Lot 28" });
     expect(find([lot], "Lot 750")).toEqual({ match: "partial", rows: [lot] });
-    expect(find([lot], "Lot 28")).toEqual({ match: "exact", rows: [lot] });
-    expect(find([lot], "Lot 28", { volumeMl: 750 })).toEqual({ match: "exact", rows: [lot] });
+    expect(find([lot], "Lot 28")).toEqual({ match: "close", rows: [lot] });
+    expect(find([lot], "Lot 28", { volumeMl: 750 })).toEqual({ match: "close", rows: [lot] });
     expect(find([lot], "Lot 28 750ml")).toEqual({ match: "partial", rows: [lot] });
     const edition = catalogEntry(9, { producerName: "Synthetic Estate", wineName: "Edition No. 5" });
     expect(find([edition], "Edition No. 750")).toEqual({ match: "partial", rows: [edition] });
   });
 
-  it("never makes a wine exact by dropping a small word another wine's name holds", () => {
+  it("never drops a wine whose name holds the words when a small word tells them apart", () => {
     const planA = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Plan A", vintageYear: 2018 });
     const planB = catalogEntry(6, { producerName: "Synthetic Estate", wineName: "Plan B", vintageYear: 2019 });
     const asked = find([planA, planB], "Plan A", { vintage: 2019 });
     expect(asked.match).toBe("partial");
     expect(names(asked.rows)).toEqual(names([planA, planB]));
-    expect(find([planA, planB], "Plan A", { vintage: 2018 })).toEqual({ match: "exact", rows: [planA] });
-    expect(find([planA, planB], "Plan B", { vintage: 2019 })).toEqual({ match: "exact", rows: [planB] });
+    expect(find([planA, planB], "Plan A", { vintage: 2018 })).toEqual({ match: "close", rows: [planA] });
+    expect(find([planA, planB], "Plan B", { vintage: 2019 })).toEqual({ match: "close", rows: [planB] });
     const a = catalogEntry(7, { producerName: "Synthetic Estate", wineName: "A", vintageYear: 2018 });
     expect(find([a, planB], "A", { vintage: 2019 })).toEqual({ match: "partial", rows: [a] });
-    expect(find([a, planB], "A", { vintage: 2018 })).toEqual({ match: "exact", rows: [a] });
+    expect(find([a, planB], "A", { vintage: 2018 })).toEqual({ match: "close", rows: [a] });
   });
 
   it("takes a magnum as a 1500 ml bottle, never 1500 ml of something else", () => {
     const box = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Riesling", packageKind: "bag_in_box", volumeMl: 1500 });
     expect(find([box], "Riesling", { volumeMl: 1500, packageKind: "bottle" })).toEqual({ match: "partial", rows: [box] });
     expect(find([box], undefined, { volumeMl: 1500, packageKind: "bottle" })).toEqual({ match: "none", rows: [] });
-    expect(find([box], "Riesling", { volumeMl: 1500 })).toEqual({ match: "exact", rows: [box] });
+    expect(find([box], "Riesling", { volumeMl: 1500 })).toEqual({ match: "close", rows: [box] });
   });
 
-  it("lists by fields alone only the wines that agree with all of them, and never exact", () => {
+  it("lists by fields alone only the wines that agree with all of them, as partial", () => {
     expect(find(catalog, undefined, { vintage: 2019 })).toMatchObject({ match: "partial" });
     expect(find(catalog, undefined, { vintage: 2019 }).rows).toHaveLength(2);
     expect(find(catalog, undefined, { vintage: 2019, volumeMl: 1500 })).toEqual({ match: "partial", rows: [exempleMagnum] });
@@ -182,7 +182,7 @@ describe("catalog_search", () => {
     expect(find(catalog, "the wines")).toEqual({ match: "none", rows: [] });
     expect(find(catalog, "a")).toEqual({ match: "none", rows: [] });
     const a = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "A" });
-    expect(find([...catalog, a], "a")).toEqual({ match: "exact", rows: [a] });
+    expect(find([...catalog, a], "a")).toEqual({ match: "close", rows: [a] });
     // Every typed word is a name word, filler included: a wine holding it is a rival, so at best close.
     const house = catalogEntry(6, { producerName: "Synthetic Estate", wineName: "House Wines" });
     expect(find([...catalog, house], "wines")).toEqual({ match: "close", rows: [house] });
@@ -195,12 +195,12 @@ describe("catalog_search", () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
-  it("matches a query full of numbers against a large catalog quickly, and never exact", () => {
+  it("matches a query full of numbers against a large catalog quickly, as partial", () => {
     const many = Array.from({ length: 1000 }, (_, index) => catalogEntry(index + 1, { producerName: "Synthetic Estate", wineName: `Cuvee ${index}` }));
     const query = `cuvee ${Array.from({ length: 40 }, (_, index) => index).join(" ")}`;
     const started = performance.now();
     expect(find(many, query.slice(0, 200)).match).toBe("partial");
-    expect(find(many, "1,501 1,502 1,503 nv nv").match).not.toBe("exact");
+    expect(find(many, "1,501 1,502 1,503 nv nv").match).toBe("none");
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
@@ -210,7 +210,7 @@ describe("catalog_search", () => {
     expect(searchWords("Brut brut BRUT")).toEqual(["brut"]);
     expect(searchWords("コート")).not.toEqual(searchWords("ゴート"));
     const koshu = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "甲州", vintageYear: 2019 });
-    expect(find([koshu], "甲州", { vintage: 2019 })).toEqual({ match: "exact", rows: [koshu] });
+    expect(find([koshu], "甲州", { vintage: 2019 })).toEqual({ match: "close", rows: [koshu] });
     expect(find([koshu], "甲州", { vintage: 2018 })).toEqual({ match: "partial", rows: [koshu] });
   });
 
@@ -232,18 +232,65 @@ describe("catalog_search", () => {
     const listing = createReadToolRegistry(fakePorts({ catalog }).ports).list(context()).find((tool) => tool.name === "catalog_search");
     expect(listing?.description).toMatch(/never shows it is not approved/);
     expect(listing?.description).not.toMatch(/not listed is not approved/);
-    expect(listing?.description).toMatch(/only when match is exact, matched is 1 and the reply is not truncated/);
     expect(listing?.description).toMatch(/never propose a wine whose vintage, size or package kind differs/);
     expect(listing?.description).toMatch(/never a size, vintage or package/);
-    expect(listing?.description).toMatch(/exactly one package of exactly one wine/);
     const properties = (listing?.inputJsonSchema as { properties: Record<string, { description?: string }> }).properties;
     expect(Object.keys(properties).sort()).toEqual(["packageKind", "query", "vintage", "volumeMl"]);
     for (const property of Object.values(properties)) expect(property.description).toBeTruthy();
   });
 
-  it("answers exact with one package only, and says when a list was cut off", async () => {
-    const exact = await run({ query: "clos exemple", vintage: 2019, volumeMl: 750 });
-    expect(exact.data).toMatchObject({ match: "exact", matched: 1 });
+  it("tells the model the rows are candidates to confirm with the person, and never that one is certain", () => {
+    const listing = createReadToolRegistry(fakePorts({ catalog }).ports).list(context()).find((tool) => tool.name === "catalog_search");
+    const description = listing?.description ?? "";
+    expect(description).toMatch(/The rows are candidates, never a sure match: the catalog may hold other spellings of the same name that this search did not find/);
+    expect(description).toMatch(/Before you propose a receive, name the producer, wine, vintage and size back to the person and let them confirm, whatever match says/);
+    expect(description).not.toMatch(/exact/i);
+    expect(description).not.toMatch(/without checking|only when match is/i);
+    const properties = (listing?.inputJsonSchema as { properties: Record<string, { description?: string }> }).properties;
+    for (const property of Object.values(properties)) expect(property.description).not.toMatch(/exact/i);
+  });
+
+  it("has no exact in its output: the match values are all, close, partial and none", () => {
+    const tool = catalogSearchTool(fakePorts({ catalog }).ports);
+    const reply = (match: string) => ({ asOf: NOW.toISOString(), match, wines: [], matched: 0, approvedPackages: 0 });
+    for (const match of ["all", "close", "partial", "none"]) expect(tool.outputSchema.safeParse(reply(match)).success).toBe(true);
+    expect(tool.outputSchema.safeParse(reply("exact")).success).toBe(false);
+  });
+
+  it("lists a release whose vintage is not recorded beside the vintage given, marked unknown (round 3 W2)", () => {
+    const lot19 = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Lot Rouge", vintageYear: 2019 });
+    const release = (n: number, overrides: Partial<CatalogEntryRow>) => catalogEntry(n, { ...lot19, approvalId: id(800 + n), packageId: id(200 + n), ...overrides });
+    const unknown = release(6, { vintageKind: "unknown", vintageYear: null });
+    const unknownMagnum = release(7, { vintageKind: "unknown", vintageYear: null, volumeMl: 1500 });
+    const nv = release(8, { vintageKind: "non_vintage", vintageYear: null });
+    const otherWine = catalogEntry(9, { producerName: "Example Cellars", wineName: "Les Synthèses", vintageKind: "unknown", vintageYear: null });
+    const rows = [lot19, unknown, unknownMagnum, nv, otherWine];
+    // The unknown releases of the wine come with the 2019 one: either may be the 2019 the person has.
+    expect(find(rows, "Lot Rouge", { vintage: 2019 })).toEqual({ match: "close", rows: [lot19, unknown, unknownMagnum] });
+    // Only those agreeing with the size given.
+    expect(find(rows, "Lot Rouge", { vintage: 2019, volumeMl: 750 })).toEqual({ match: "close", rows: [lot19, unknown] });
+    // NV too: an unknown release may be the non-vintage one.
+    expect(find(rows, "Lot Rouge", { vintage: "NV", volumeMl: 750 })).toEqual({ match: "close", rows: [unknown, nv] });
+    // Fields alone: the same, and never another wine's unknown release.
+    expect(find(rows, undefined, { vintage: 2019, volumeMl: 750 })).toEqual({ match: "partial", rows: [lot19, unknown] });
+  });
+
+  it("gives each row its recorded vintage, so the model can say when it is not recorded", async () => {
+    const lot19 = catalogEntry(5, { producerName: "Synthetic Estate", wineName: "Lot Rouge", vintageYear: 2019 });
+    const unknown = catalogEntry(6, { ...lot19, approvalId: id(806), packageId: id(206), vintageKind: "unknown", vintageYear: null });
+    const result = await run({ query: "Lot Rouge", vintage: 2019 }, [lot19, unknown]);
+    expect(result.data).toMatchObject({ match: "close", matched: 2 });
+    expect((result.data as { wines: { approvalId: string; vintage: unknown; wine: string }[] }).wines).toEqual([
+      expect.objectContaining({ approvalId: lot19.approvalId, vintage: 2019 }),
+      expect.objectContaining({ approvalId: unknown.approvalId, vintage: "unknown", wine: "Synthetic Estate · Lot Rouge · vintage unknown · 750 ml" }),
+    ]);
+    const nv = await run({ query: "Brut Réserve" });
+    expect((nv.data as { wines: { vintage: unknown }[] }).wines).toEqual([expect.objectContaining({ vintage: "NV" })]);
+  });
+
+  it("answers one package as close, and says when a list was cut off", async () => {
+    const one = await run({ query: "clos exemple", vintage: 2019, volumeMl: 750 });
+    expect(one.data).toMatchObject({ match: "close", matched: 1 });
     const cut = await run({ query: "clos exemple" }, catalog, { maxRows: 1 });
     expect(cut.data).toMatchObject({ match: "close", matched: 2 });
     expect((cut.data as { wines: unknown[] }).wines).toHaveLength(1);

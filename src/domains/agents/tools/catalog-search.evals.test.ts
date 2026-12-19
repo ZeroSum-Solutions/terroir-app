@@ -9,11 +9,13 @@ import { CELLAR, lookup, rowsOf, type CatalogName, type LookupInput, type Name }
  * synthetic. Add a row whenever a real query goes wrong; a failing row names
  * the input and what came back.
  *
- * The bar is every case: a wrong wine marked exact becomes a wrong receipt.
- * Exact is one package of the one wine the words can name.
+ * The bar is every case. No answer is ever "exact": every row is a candidate
+ * the model names back to the person before a receive, because the catalog
+ * may spell the same name another way.
  *
- * A "changed:" comment marks a row whose expected answer moved when sizes,
- * vintages and packages left the free text (round-3 design).
+ * A "changed:" comment marks a row whose expected answer moved: when sizes,
+ * vintages and packages left the free text (round-3 design), or when exact
+ * was removed (fallback round).
  */
 type Case = { says: string; input: LookupInput; match: string; wines: Name[]; among?: CatalogName };
 
@@ -28,15 +30,20 @@ const CL: Name[] = ["brutCl18", "brut19"];
 const EXEMPLES: Name[] = ["exemple19", "exemple19Magnum", "exemple18"];
 
 const CASES: Case[] = [
-  // The person names one package of one wine fully: safe to use without asking.
-  { says: "Clos Exemple 2019 750ml", input: { query: "Clos Exemple", vintage: 2019, volumeMl: 750 }, match: "exact", wines: ["exemple19"] },
-  { says: "clos exemple 2019 magnum", input: { query: "clos exemple", vintage: 2019, volumeMl: 1500, packageKind: "bottle" }, match: "exact", wines: ["exemple19Magnum"] },
-  { says: "les synthèses", input: { query: "les synthèses" }, match: "exact", wines: ["syntheses"] },
-  { says: "blanc de blancs", input: { query: "blanc de blancs" }, match: "exact", wines: ["blancDeBlancs"] },
-  { says: "甲州 2019", input: { query: "甲州", vintage: 2019 }, match: "exact", wines: ["koshu"] },
-  // changed: exact to close. The name is right but three packages fit; exact is one package, so the model must ask.
+  // The person names one package of one wine fully: close, with that package, and still confirmed with the person.
+  // changed: exact to close (fallback round). The one package fits; it is a candidate, not a sure pick.
+  { says: "Clos Exemple 2019 750ml", input: { query: "Clos Exemple", vintage: 2019, volumeMl: 750 }, match: "close", wines: ["exemple19"] },
+  // changed: exact to close (fallback round). The magnum is the one candidate.
+  { says: "clos exemple 2019 magnum", input: { query: "clos exemple", vintage: 2019, volumeMl: 1500, packageKind: "bottle" }, match: "close", wines: ["exemple19Magnum"] },
+  // changed: exact to close (fallback round). The wine name, word for word, is a candidate too.
+  { says: "les synthèses", input: { query: "les synthèses" }, match: "close", wines: ["syntheses"] },
+  // changed: exact to close (fallback round). "Blancs de Noirs" is still left out: "blancs" takes its one word.
+  { says: "blanc de blancs", input: { query: "blanc de blancs" }, match: "close", wines: ["blancDeBlancs"] },
+  // changed: exact to close (fallback round). An unspaced name can hide a longer one (round 3 B3).
+  { says: "甲州 2019", input: { query: "甲州", vintage: 2019 }, match: "close", wines: ["koshu"] },
+  // changed: exact to close (round-3 design). The name is right but three packages fit, so the model must ask.
   { says: "clos exemple", input: { query: "clos exemple" }, match: "close", wines: EXEMPLES },
-  // Part of the name, or a slip: found, but only close. Exact means the typed name words are the name, one for one.
+  // Part of the name, or a slip: found, and close.
   { says: "essai brut nv", input: { query: "essai brut", vintage: "NV" }, match: "close", wines: ["brut"] },
   { says: "exemple 2019", input: { query: "exemple", vintage: 2019 }, match: "close", wines: ["exemple19", "exemple19Magnum"] },
   { says: "clos exmple 2018", input: { query: "clos exmple", vintage: 2018 }, match: "close", wines: ["exemple18"] },
@@ -49,16 +56,21 @@ const CASES: Case[] = [
   { says: "synthèses magnum", input: { query: "synthèses", volumeMl: 1500, packageKind: "bottle" }, match: "partial", wines: ["syntheses"] },
   { says: "甲州 2018", input: { query: "甲州", vintage: 2018 }, match: "partial", wines: ["koshu"] },
   // A number in the query is a name word; a vintage or size goes in its field.
-  { says: "plan a 2018", input: { query: "plan a", vintage: 2018 }, match: "exact", wines: ["planA18"] },
+  // changed: exact to close (fallback round). "Plan B" is 2019, so only Plan A agrees.
+  { says: "plan a 2018", input: { query: "plan a", vintage: 2018 }, match: "close", wines: ["planA18"] },
   { says: "plan a 2019", input: { query: "plan a", vintage: 2019 }, match: "partial", wines: PLANS },
-  // changed: partial to exact. "2000" in the query is a word of the name, and only one wine has these words.
-  { says: "cuvée 2000", input: { query: "cuvée 2000" }, match: "exact", wines: ["cuvee2000"] },
-  { says: "cuvée 2000 2019", input: { query: "cuvée 2000", vintage: 2019 }, match: "exact", wines: ["cuvee2000"] },
-  { says: "lot 28", input: { query: "lot 28" }, match: "exact", wines: ["lot28"] },
+  // changed: partial to exact (round-3 design), then exact to close (fallback round). "2000" is a word of the name.
+  { says: "cuvée 2000", input: { query: "cuvée 2000" }, match: "close", wines: ["cuvee2000"] },
+  // changed: exact to close (fallback round). The vintage agrees and "2000" stays a name word.
+  { says: "cuvée 2000 2019", input: { query: "cuvée 2000", vintage: 2019 }, match: "close", wines: ["cuvee2000"] },
+  // changed: exact to close (fallback round). The number is a name word.
+  { says: "lot 28", input: { query: "lot 28" }, match: "close", wines: ["lot28"] },
+  // changed: same answer, new reason (round-3 design). "750" is a name word no wine has, no longer a size; "lot" points at Lot 28.
   { says: "lot 750", input: { query: "lot 750" }, match: "partial", wines: ["lot28"] },
   // changed: partial to close. The size is a field now, so a size said without a unit no longer demotes the match.
   { says: "exemple 2019 750", input: { query: "exemple", vintage: 2019, volumeMl: 750 }, match: "close", wines: ["exemple19"] },
-  { says: "riesling 2,000ml 2019", input: { query: "riesling", volumeMl: 2000, vintage: 2019 }, match: "exact", wines: ["riesling"] },
+  // changed: exact to close (fallback round). Size and vintage agree with the one package.
+  { says: "riesling 2,000ml 2019", input: { query: "riesling", volumeMl: 2000, vintage: 2019 }, match: "close", wines: ["riesling"] },
   // Fields alone name no wine: candidates, never a confident pick.
   { says: "magnum", input: { volumeMl: 1500, packageKind: "bottle" }, match: "partial", wines: ["exemple19Magnum"] },
   { says: "2020", input: { vintage: 2020 }, match: "partial", wines: ["lot28"] },
@@ -83,8 +95,8 @@ const CASES: Case[] = [
   { says: "Sec 2019", input: { query: "Sec", vintage: 2019 }, match: "partial", wines: SECS, among: "secs" },
   // Review probe 3: one number claims one thing once.
   { says: "Cuvée 2000 2000", input: { query: "Cuvée 2000", vintage: 2000 }, match: "partial", wines: ["cuvee1999"], among: "cuvee1999" },
-  // changed: partial to exact. The query is a set of words, so a repeated word adds nothing; only one wine has them.
-  { says: "Lot 28 28", input: { query: "Lot 28 28" }, match: "exact", wines: ["lot28"], among: "lot28" },
+  // changed: partial to exact (round-3 design), then exact to close (fallback round). A repeated word adds nothing.
+  { says: "Lot 28 28", input: { query: "Lot 28 28" }, match: "close", wines: ["lot28"], among: "lot28" },
   // Review probe 4: a grouped size typed into the query is name words, and both wines hold some of them.
   { says: "Brut,1,500ml", input: { query: "Brut,1,500ml" }, match: "partial", wines: BRUTS, among: "bruts" },
   { says: "Brut 1\u202f500 ml", input: { query: "Brut 1\u202f500 ml" }, match: "partial", wines: BRUTS, among: "bruts" },
@@ -97,8 +109,8 @@ const CASES: Case[] = [
   { says: "Rosé bottle", input: { query: "Rosé", packageKind: "bottle" }, match: "partial", wines: ROSES, among: "roses" },
   { says: "Can Estate Rosé", input: { query: "Can Estate Rosé" }, match: "partial", wines: ROSES, among: "roses" },
   { says: "rosé bag in box", input: { query: "rosé", packageKind: "bag_in_box" }, match: "partial", wines: ROSES, among: "roses" },
-  // changed: partial to exact. "can" in the query is a name word; a package goes in packageKind.
-  { says: "can", input: { query: "can" }, match: "exact", wines: ["canNamed"], among: "canOrCanned" },
+  // changed: partial to exact (round-3 design), then exact to close (fallback round). "can" in the query is a name word.
+  { says: "can", input: { query: "can" }, match: "close", wines: ["canNamed"], among: "canOrCanned" },
   // Review warnings: a rival is found at every level; a bare unit is a word.
   // changed: partial to close. A slip is no rival; close still makes the model confirm.
   { says: "Madeirra 1890", input: { query: "Madeirra", vintage: 1890 }, match: "close", wines: ["madeiraAged"], among: "madeiras" },
@@ -116,11 +128,11 @@ const CASES: Case[] = [
   { says: "Brut 1 500-ml", input: { query: "Brut 1 500-ml" }, match: "partial", wines: BRUTS, among: "bruts" },
   // changed: exact to partial. Full-width text folds to "Brut", and "Brut 1" holds that word.
   { says: "Ｂｒｕｔ １５００ｍｌ", input: { query: "Ｂｒｕｔ", volumeMl: 1500 }, match: "partial", wines: BRUTS, among: "bruts" },
-  // Round 2 review: two wines with the same words are two wines, never exact together.
+  // Round 2 review: two wines with the same words are two wines, both listed.
   { says: "synthetic estate reserve", input: { query: "synthetic estate reserve" }, match: "partial", wines: ["splitProducer", "splitWine"], among: "sameWords" },
   { says: "rose", input: { query: "rose" }, match: "partial", wines: ["roseAccent", "rosePlain"], among: "rosesSameProducer" },
   { says: "rosé", input: { query: "rosé" }, match: "partial", wines: ["roseAccent", "rosePlain"], among: "rosesSameProducer" },
-  // Round 2 review: a wine name with no word in it is never exact from the producer alone, only close.
+  // Round 2 review: a wine name with no word in it is found from the producer alone, as close.
   { says: "synthetic estate", input: { query: "synthetic estate" }, match: "close", wines: ["dash"], among: "dash" },
   // Round 3: the space between a number and its letters never tells two wines apart.
   { says: "lot 50 cl", input: { query: "lot 50 cl", volumeMl: 500 }, match: "partial", wines: ["lot50Spaced", "lot50"], among: "spacedUnit" },
@@ -134,6 +146,10 @@ const outcome = async (entry: Case) => {
 const expected = (entry: Case) => ({ match: entry.match, wines: [...entry.wines].sort() });
 
 describe("catalog_search eval", () => {
+  it("expects no row to answer exact", () => {
+    expect(CASES.filter((entry) => entry.match === "exact").map((entry) => entry.says)).toEqual([]);
+  });
+
   it.each(CASES)("\"$says\" is $match", async (entry) => {
     expect(await outcome(entry)).toEqual(expected(entry));
   });
