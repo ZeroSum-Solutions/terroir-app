@@ -25,7 +25,11 @@ const allowedActions = [
   "pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1",
   "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
 ];
-const eventArg = "--event=${{ github.event_name }}";
+// The two admitted expressions: the event name, a GitHub-controlled enum, and the
+// commit a push moved main from, a GitHub-controlled commit id (empty on schedule
+// and workflow_dispatch; the selector ignores it on a pull request).
+const eventArg = "--event=${{ github.event_name }} --base=${{ github.event.before }}";
+const eventPlaceholder = "--event=EVENT --base=BASE";
 const sourceVitestArgs = "src --exclude=src/test/contracts/** --maxWorkers=2";
 const requiredContracts = [
   "src/test/contracts/rebuild-source-workflow.test.ts", "src/test/contracts/live-db-skip-banner.test.ts",
@@ -67,12 +71,15 @@ describe("candidate source CI boundary", () => {
       .toBe(source);
   });
 
-  it("uses only bounded source triggers, read permission and hosted Ubuntu", () => {
+  it("uses only bounded source triggers, a nightly full run, read permission and hosted Ubuntu", () => {
     expect(Object.keys(workflow).sort()).toEqual(["concurrency", "jobs", "name", "on", "permissions"]);
     expect(workflow.name).toBe("Rebuild source checks");
     expect(workflow.on).toEqual({
       pull_request: { branches: ["main"] },
       push: { branches: ["main"] },
+      // The whole suite: one daily run at an off-peak minute, and on demand with no inputs.
+      schedule: [{ cron: "23 7 * * *" }],
+      workflow_dispatch: {},
     });
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(workflow.concurrency).toEqual({
@@ -85,7 +92,9 @@ describe("candidate source CI boundary", () => {
     expect(job.name).toBe("Rebuild source checks");
     expect(job["runs-on"]).toBe("ubuntu-latest");
     expect(job["timeout-minutes"]).toBe(25);
-    expect(source).not.toMatch(/secrets\.|self-hosted|pull_request_target|workflow_dispatch|schedule:/iu);
+    expect(source).not.toMatch(/secrets\.|self-hosted|pull_request_target|workflow_run|inputs\./iu);
+    // Pull requests cancel superseded runs; push, schedule and workflow_dispatch get one group per run.
+    expect(workflow.concurrency).toMatchObject({ group: expect.stringContaining("github.event.pull_request.number || github.run_id") });
   });
 
   it("pins admitted actions and isolates every executable command", () => {
@@ -102,8 +111,8 @@ describe("candidate source CI boundary", () => {
       expect(Object.keys(step).every(key => ["name", "uses", "with", "run"].includes(key))).toBe(true);
       expect(Boolean(step.uses) !== Boolean(step.run)).toBe(true);
       for (const rawLine of step.run?.trim().split("\n") ?? []) {
-        // The one admitted expression: the event name, a GitHub-controlled enum.
-        const line = rawLine.replace(eventArg, "--event=EVENT");
+        // Only the two admitted expressions, in that order and together.
+        const line = rawLine.replace(eventArg, eventPlaceholder);
         expect(line).toMatch(/^bash scripts\/local\/candidate-env\.sh (?:(?:pnpm|node) |python3 scripts\/local\/next-ten\/fixture_cases\.test\.py$)/u);
         expect(line).not.toMatch(/secrets\.|https?:\/\/|\$\{|[;&|`]|\$\(|\b(?:supabase|railway|docker|curl|gh|deploy|migration|seed)\b/iu);
       }
@@ -153,10 +162,12 @@ describe("candidate source CI boundary", () => {
   it("scopes only the pilot vitest and lint steps; every other gate always runs", () => {
     const runs = workflow.jobs.source.steps.flatMap(step => step.run ? [step.run.trim()] : []);
     const dispatch = runs.filter(run => run.includes("select-tests.mjs")).map(run => {
-      const tokens = run.replace(eventArg, "--event=EVENT").split(/\s+/u);
+      expect(run.includes("select-tests.mjs require") || run.includes(eventArg), run).toBe(true);
+      const tokens = run.replace(eventArg, eventPlaceholder).split(/\s+/u);
       expect(tokens.slice(0, 4)).toEqual(["bash", "scripts/local/candidate-env.sh", "node", "scripts/ci/select-tests.mjs"]);
       const run_ = tokens[4] === "run";
       expect(tokens[run_ ? 6 : 5], run).toBe(tokens[4] === "require" ? requiredContracts[0] : "--event=EVENT");
+      if (tokens[4] !== "require") expect(tokens[run_ ? 7 : 6], run).toBe("--base=BASE");
       return run_ ? `run ${tokens[5]}` : tokens[4];
     });
     expect(dispatch).toEqual(["plan", "run vitest", "require", "run lint"]);
@@ -169,6 +180,8 @@ describe("candidate source CI boundary", () => {
       'vitest: Object.freeze(["pnpm", "exec", "vitest", "run"])',
       'lint: Object.freeze(["pnpm", "exec", "eslint"])',
       'MAIN_REF = "origin/main"',
+      'FULL_EVENTS = Object.freeze(["schedule", "workflow_dispatch"])',
+      'SHARED_PREFIXES = Object.freeze(["scripts/ci/"])',
     ]) expect(selector).toContain(command);
     expect(selector).not.toContain('"build"');
     const spawns = selector.match(/\bspawnSync\(/gu)?.length ?? 0;
