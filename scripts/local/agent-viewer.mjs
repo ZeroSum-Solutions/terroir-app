@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { acquireStackLock } from "../db/lock.mjs";
 import { REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "./candidate-target.mjs";
-import { assertCanProvision, viewerPaths } from "./agent-viewer-files.mjs";
+import { assertCanProvision, readRunRecord, viewerPaths } from "./agent-viewer-files.mjs";
 import { checkOwnedStack, verifyLiveTarget } from "./live-stack.mjs";
 import { e2eEnvironment } from "./verify-phase.mjs";
 
@@ -45,6 +45,7 @@ export function main(argv = process.argv.slice(2)) {
   const home = process.env.HOME ?? "";
   const paths = viewerPaths(home);
   if (action === "provision") assertCanProvision({ credentials: out ?? paths.credentials, run: paths.run });
+  else readRunRecord(paths.run);
   const release = acquireStackLock({ command: `agent:viewer ${action}`, worktree: REPO_ROOT });
   try {
     console.log(`verify:phase stack: lock held by pid ${process.pid}`);
