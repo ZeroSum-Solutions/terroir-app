@@ -39,7 +39,7 @@ const requiredContracts = [
 ];
 const lintPaths = [
   "src/app/login", "src/app/api/pilot", "src/adapters/pilot", "src/adapters/agents", "src/lib/pilot", "src/lib/auth",
-  "src/components/terroir-ui", "src/test/next-ten", "src/test/contracts", "src/app/pilot",
+  "src/lib/api-route-inventory", "src/components/terroir-ui", "src/test/next-ten", "src/test/contracts", "src/app/pilot",
   "src/domains/personas", "src/domains/pilot", "src/domains/custody", "src/domains/agents",
   "scripts/release/rebuild-preflight.mjs", "scripts/release/rebuild-preflight.test.mjs",
   "scripts/local/candidate-target.test.mjs", "scripts/ci/select-tests.mjs", "scripts/ci/select-tests.test.mjs",

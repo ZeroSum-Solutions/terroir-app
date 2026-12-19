@@ -1,0 +1,132 @@
+import type { ProposalKind } from "@/domains/agents/proposal";
+
+/** The source of truth for docs/agent/action-map.md. The document is rendered from this file. */
+
+export type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE" | "server action";
+export type Change = "stock" | "money" | "permissions" | "catalog" | "other";
+
+export type ActionRow = Readonly<{
+  action: string;
+  handler: string;
+  method: WriteMethod;
+  changes: readonly Change[];
+  domainFunction: string;
+  pages: string;
+  assistantCanPropose: boolean;
+  /** Typed from PROPOSAL_KINDS. Empty exactly when assistantCanPropose is false. */
+  kinds: readonly ProposalKind[];
+  note: string;
+  /** A write route that is a read in effect. The doc's read-in-effect sentence is computed from this flag. */
+  readInEffect?: true;
+}>;
+
+export type TransportUser = Readonly<{ file: string; reason: string }>;
+
+/** A folder (path under src/ ending in "/") or one file (path under src/ without it) whose write files are outside the map on purpose, with the reason. */
+export type OutsideEntry = Readonly<{ prefix: string; reason: string }>;
+
+const ASSISTANT_BOTH: readonly ProposalKind[] = ["receive.commit", "receive.commit_prepared_cost"];
+
+export const actionRows: readonly ActionRow[] = [
+  { action: "Receive a delivery", handler: "src/app/api/pilot/receiving/route.ts", method: "POST", changes: ["stock", "money"],
+    domainFunction: "`receive`, `createStockLedgerAdapter` (`pilot_commit_receipt`); `commitPreparedCost` (`pilot_commit_prepared_receiving_cost`)",
+    pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [],
+    note: "A person's direct commit. The assistant proposes the same two kinds through `agent/proposals`." },
+  { action: "Correct or replace a receipt", handler: "src/app/api/pilot/receiving/correction/route.ts", method: "POST", changes: ["stock"],
+    domainFunction: "`correct`, `replaceReceipt`", pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Save a private cost draft", handler: "src/app/api/pilot/receiving/cost-draft/route.ts", method: "POST", changes: ["money"],
+    domainFunction: "`writeCostRecord` (`pilot_write_receiving_cost_draft`)", pages: "`/pilot/receiving`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Begin or commit a count", handler: "src/app/api/pilot/count/route.ts", method: "POST", changes: ["stock"],
+    domainFunction: "`physicalPost`, `commitPhysicalRequest`", pages: "`/pilot/count`, `/pilot/service`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Record service or materialize", handler: "src/app/api/pilot/service/route.ts", method: "POST", changes: ["stock"],
+    domainFunction: "`physicalPost`, `commitPhysicalRequest`", pages: "`/pilot/service`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Create or move a place", handler: "src/app/api/pilot/places/route.ts", method: "POST", changes: ["catalog", "stock"],
+    domainFunction: "`commitVenuePlace` (`pilot_commit_venue_place`)", pages: "`/pilot/service`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Add, move or identify a bottle", handler: "src/app/api/pilot/collection/route.ts", method: "POST", changes: ["catalog", "stock"],
+    domainFunction: "`commitCollection` (`pilot_commit_collection`)", pages: "`/pilot/collection`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Save a bottle photo", handler: "src/app/api/pilot/collection/photo/route.ts", method: "POST", changes: ["catalog"],
+    domainFunction: "`prepareCollectionPhoto`, `commitCollection`", pages: "`/pilot/collection`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Post POS depletion", handler: "src/app/api/pilot/pos/route.ts", method: "POST", changes: ["stock"],
+    domainFunction: "`commitPos` (`pilot_commit_pos`)", pages: "`/pilot/count`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Import POS sales", handler: "src/app/api/pilot/pos/import/route.ts", method: "POST", changes: ["stock", "catalog"],
+    domainFunction: "`commitPosImport`, `commitPosImportV2` (`pilot_commit_pos_import`)", pages: "`/pilot/count`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Map a POS item to a wine", handler: "src/app/api/pilot/pos/mappings/route.ts", method: "POST", changes: ["catalog"],
+    domainFunction: "`commitPosMapping` (`pilot_commit_pos_mapping`)", pages: "`/pilot/count`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Assert wine facts", handler: "src/app/api/pilot/discovery/facts/route.ts", method: "POST", changes: ["catalog"],
+    domainFunction: "`commitWineAssertion` (`pilot_assert_wine_facts`)", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "" },
+  { action: "Ask for stock advice", handler: "src/app/api/pilot/discovery/advice/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`evaluateStockAdvice`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen.", readInEffect: true },
+  { action: "Recheck advice candidates", handler: "src/app/api/pilot/discovery/recheck/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`readAdviceCandidates`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen.",
+    readInEffect: true },
+  { action: "Sign in", handler: "src/app/api/pilot/session/route.ts", method: "POST", changes: ["permissions"],
+    domainFunction: "Supabase `createClient`", pages: "`/login` (`src/app/login/password-form.tsx`), `/pilot`", assistantCanPropose: false, kinds: [], note: "Sets the session cookie." },
+  { action: "Sign out", handler: "src/app/api/pilot/session/route.ts", method: "DELETE", changes: ["permissions"],
+    domainFunction: "Supabase `createClient`", pages: "`/pilot`", assistantCanPropose: false, kinds: [], note: "Clears the session cookie." },
+  { action: "Run an assistant turn", handler: "src/app/api/pilot/agent/turn/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`createProposalOnlyWriter`", pages: "none on main", assistantCanPropose: true, kinds: ASSISTANT_BOTH,
+    note: "Creates at most one proposal row through the propose-only writer. No stock change." },
+  { action: "Create a proposal", handler: "src/app/api/pilot/agent/proposals/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`proposeReceiving`, `createProposalDesk`", pages: "none on main", assistantCanPropose: true, kinds: ASSISTANT_BOTH,
+    note: "Creates one proposal row through the propose-only writer. No stock change." },
+  { action: "Confirm a proposal", handler: "src/app/api/pilot/agent/proposals/confirm/route.ts", method: "POST", changes: ["stock", "money"],
+    domainFunction: "`createProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [], note: "Person action; executes a receiving proposal." },
+  { action: "Reject a proposal", handler: "src/app/api/pilot/agent/proposals/reject/route.ts", method: "POST", changes: ["other"],
+    domainFunction: "`createProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [], note: "Person action; sets proposal state." },
+  { action: "Undo a proposal", handler: "src/app/api/pilot/agent/proposals/undo/route.ts", method: "POST", changes: ["stock"],
+    domainFunction: "`createProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [], note: "Person action; undoes an executed receiving proposal." },
+];
+
+/** Rendered at the top of "What counts as a write". */
+export const scope: readonly string[] = [
+  "This test is a drift guard for ordinarily written source. Coverage reads text markers, so it does not defend against",
+  "source written to evade it; the forms that review found it misses are under \"Not covered\". Code review is the boundary for",
+  "those. The assistant's only write path is its runtime transport allowlist: `proposalOnlyFetch` in",
+  "`src/adapters/agents/proposal-only-client.ts` refuses every request except a `POST` to the propose function's path on the",
+  "configured Supabase origin. Reads go over the person's ordinary client and are not part of this map.",
+];
+
+export const notCovered: readonly string[] = [
+  "Client-only state (nothing leaves the browser).",
+  "Test files, by name only: `*.test.*` and `*.spec.*`, and any file under a `__tests__` folder. Every other file under `src/` is read, `node_modules` folders included, and a symbolic link outside a `__tests__` folder fails the test. A `pages` router folder (`src/pages`, `pages`) or a root `app` folder fails the test.",
+  "A write outside a route file and a server action file, such as one made while a page renders or in the request proxy (`src/proxy.ts`). The rule classifies files by name and text, not by behaviour.",
+  "A route file whose text matches none of the route file markers above, yet still answers a write. A route file that names a write method only in a comment is still classified.",
+  "Files outside `src/`: a module in a root folder or in the root `node_modules` (a server action module or a route handler) that a file in `src/` imports is not read. A Next config file at the root (`next.config.ts`, `.mjs`, `.js`, `.cjs` or `.mts`) whose text contains the word `pageExtensions` fails the test, because that setting would change which names are route files.",
+  "A comment between `export` and the `*` or `{` of a re-export (for example `export /* note */ * from`). The re-export markers do not match it.",
+  "A server action directive spelled with an escape (`\"use\\x20server\"`, or a `\\u0073` in place of a letter) or split by a line continuation inside the string. The server action marker does not match it.",
+  "An escape other than `\\u` in an export name, such as a `\\x` escape in a quoted export name (`export { h as \"P\\x4fST\" }`). The route file markers do not match it.",
+  "A computed `pageExtensions` key in the Next config, such as one built by joining two strings. The config check matches the literal word only.",
+  "Write files under the exclusions in \"Outside the map\" above. Each is excluded with a reason, and an exclusion that covers no write file fails the test.",
+  "A `pageExtensions` set in a module that the root config imports and spreads. The config check reads the text of the config files only, so it does not see it.",
+  "A CommonJS route file that builds the method name at run time, such as `module[\"exports\"] = { [m]: h }` or `Object.defineProperty(exports, m, ...)`. The text names no method and neither written form holds a route file marker, so the file is not seen unless another marker matches it.",
+  "The method column is checked by the shared route inventory, which reads only files named `route.ts` under `src/app/api`. For a route file of another name or place, see \"Clearing cases\" above.",
+  "The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it on marker text only: a route file that re-exports another route's handler (for example the turn route's `POST` re-exported from a route file with a `no` row) or that builds the function name by concatenation (`'pilot_' + 'agent_propose'`) is not seen unless it names a marker. The markers include the propose-only client's path constant `PROPOSE_RPC_PATH` and its `proposalOnlyFetch`.",
+];
+
+const LEGACY = "Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.";
+const legacyApi = [
+  "bins", "brand-kit", "cellar", "cellar-health", "import", "inventory", "open-bottles", "pdf", "pour",
+  "pricing-recommendations", "reconcile", "reconcile-queue", "restaurant", "scan", "scan-bottle", "scans", "stock-adjustments",
+  "team", "wine-list-items", "wine-list-sections", "wine-lists", "wines",
+];
+
+/** Write files that are not pilot actions. Every write file under src/ is a row above or under exactly one of these exclusions. */
+export const outsideTheMap: readonly OutsideEntry[] = [
+  ...legacyApi.map((name) => ({ prefix: `src/app/api/${name}/`, reason: LEGACY })),
+  { prefix: "src/app/api/dev-login/", reason: "Development sign-in bypass: it answers 404 in production, `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it." },
+  { prefix: "src/app/auth/", reason: "Account state (sign-out route, password reset server action), not a pilot write. `src/proxy.ts` answers 404 for these paths, and the assistant has no transport to them." },
+  { prefix: "src/app/login/", reason: "Sign-in server actions. `src/proxy.ts` answers 404 to a server action post to `/login`; pilot sign-in is the `Sign in` row. The assistant has no transport to them." },
+];
+
+/** Every non-test file under src/ whose text holds a proposal transport marker. Fails closed in both directions. */
+export const proposalTransportUsers: readonly TransportUser[] = [
+  { file: "src/adapters/agents/proposal-only-client.ts", reason: "Builds the propose-only writer that can reach the propose function and nothing else." },
+  { file: "src/adapters/agents/proposal-rpc.ts", reason: "Defines the writer and the rpc calls for propose, list, confirm, reject, undo and cost read." },
+  { file: "src/app/api/pilot/agent/proposals/route.ts", reason: "Row `Create a proposal`: a person or role posts a receiving proposal." },
+  { file: "src/app/api/pilot/agent/turn/route.ts", reason: "Row `Run an assistant turn`: a conversation turn that ends in at most one proposal." },
+  { file: "src/domains/agents/conversation/propose-step.ts", reason: "Comment only; names the capabilities the propose function checks. Reached from the turn route." },
+  { file: "src/domains/agents/ports.ts", reason: "Comment only; says the transport reaches the propose function and nothing else." },
+  { file: "src/test/contracts/agent-action-map.data.ts", reason: "Row `Run an assistant turn` names the propose-only writer by function, a not-covered line names the client's markers, and the scope paragraph names `proposalOnlyFetch`." },
+  { file: "src/test/contracts/agent-action-map.helpers.ts", reason: "This check's own marker list." },
+  { file: "src/types/database.ts", reason: "Generated database types name every function, including the propose function." },
+];
