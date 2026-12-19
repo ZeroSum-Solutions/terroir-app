@@ -67,7 +67,7 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
   const id = useId();
   const wine = wines.find((item) => item.id === active) ?? wines[0];
   // One polite region for the whole panel. It speaks when the reader moves to a bin or types a
-  // count. A confirmed change is not repeated here: the Undo receipt announces that once.
+  // count. A confirmed change is not repeated here: the change log announces that once.
   const typed = draft && draft.id === wine?.id ? draft.text : "";
   const heard = `${wine?.id ?? ""}|${wine ? entryFor(wine, entries).value : ""}|${typed}`;
   const announced = useKeyedAnnouncement(heard, countAnnouncement(wine, entries, wines));

@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import { AskPanel } from "./ask-panel";
 import { AtlasPanel } from "./atlas-panel";
 import { CellarPanel } from "./cellar-panel";
+import { appendLogged, ChangeLog, loggedText, type LoggedChange } from "./change-log";
+import { entryAfterSave, withEntry } from "./count-entries";
 import { CountPanel } from "./count-panel";
 import { InsightsPanel } from "./insights-panel";
 import { OverviewPanel } from "./overview-panel";
@@ -18,8 +20,6 @@ import { ServicePanel } from "./service-panel";
 import { proposal, type Change } from "./stock";
 import { ChangeConfirm, InvalidNotice, ResetConfirm, TourSheet } from "./tour-sheet";
 import type { CountEntries, TourPanelProps, TourRole, TourScreen, TourWine } from "./types";
-import { entriesAfterUndo, entryAfterSave, undoneNotice, withEntry } from "./undo-entries";
-import { UndoPill, useUndo } from "./undo-pill";
 import { WineDetail } from "./wine-detail";
 import "./tour.css";
 
@@ -45,7 +45,7 @@ type Sheet =
  * The sample cellar tour: one in-memory cellar seen as a collector, an owner,
  * a manager or a member of staff. Panels never change wines themselves; they
  * propose a change, the tour previews it in a sheet, and only Confirm applies
- * it, with a short window to undo.
+ * it. Each confirmed change is added to a visible log.
  */
 export function TourStudio({ currentYear }: { currentYear: number }) {
   const [wines, setWines] = useState<TourWine[]>(() => sampleCellar(currentYear));
@@ -55,8 +55,8 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
   const [size, setSize] = useState(DEFAULT_POUR_ML);
   const [sheets, setSheets] = useState<Sheet[]>([]);
   const [version, setVersion] = useState(0);
-  const [notice, setNotice] = useState("");
-  const undo = useUndo();
+  const [log, setLog] = useState<LoggedChange[]>([]);
+  const logged = useRef(0);
   // The control that opened each sheet, by depth, so closing a sheet hands focus back to it.
   const openers = useRef<(HTMLElement | null)[]>([]);
   const pending = useRef<HTMLElement | null>(null);
@@ -83,13 +83,12 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
   /** Back to the control the change began from, or the workspace when a change removed or disabled it. */
   function focusBack() {
     const target = openers.current[0];
-    const usable = target?.isConnected && target !== document.body && !target.closest("[data-tour-undo]") &&
+    const usable = target?.isConnected && target !== document.body &&
       !(target instanceof HTMLButtonElement && target.disabled);
     if (usable) target.focus();
     else document.getElementById(TOUR_WORKSPACE_ID)?.focus({ preventScroll: true });
   }
 
-  // After an undo commits, the restored stock may have brought the opener back.
   // After a sheet closes, its opener is in the page again once the render lands.
   useEffect(() => {
     const target = pending.current;
@@ -128,30 +127,20 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
     const after = entryAfterSave(change, prior);
     setWines((items) => items.map((item) => (item.id === id ? change.next : item)));
     if (after !== prior) setEntries((current) => withEntry(current, id, after));
-    setNotice("");
-    undo.start(change, { prior, after });
-    close();
-  }
-
-  function revert() {
-    const current = undo.undo;
-    if (!current) return;
-    if (undo.live()) {
-      const { change, trail } = current;
-      setEntries((items) => entriesAfterUndo(items, change, trail));
-      setWines((items) => items.map((item) => (item.id === change.wine.id ? change.wine : item)));
-      setNotice(undoneNotice(change));
-    }
+    const text = loggedText(change);
+    logged.current += 1;
+    const entry = logged.current;
+    setLog((items) => appendLogged(items, entry, text));
     refocus.current = true;
-    undo.clear();
+    close();
   }
 
   function reset() {
     setWines(sampleCellar(currentYear));
     setSize(DEFAULT_POUR_ML);
     setEntries({});
-    undo.clear();
-    setNotice("Sample cellar reset");
+    logged.current += 1;
+    setLog([{ id: logged.current, text: "Sample cellar reset." }]);
     setVersion((value) => value + 1);
     visit("cellar", "collector");
   }
@@ -255,6 +244,7 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
       </aside>
       <main id={TOUR_WORKSPACE_ID} tabIndex={-1} className="min-w-0 px-md pb-2xl pt-lg outline-none lg:px-xl lg:pt-xl">
         <div key={`${role}-${screen}-${version}`}>{renderPanel()}</div>
+        <ChangeLog items={log} />
       </main>
       {sheets.map((sheet, index) => {
         const { title, body } = sheetContent(sheet, index);
@@ -264,7 +254,6 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
           </TourSheet>
         );
       })}
-      <UndoPill undo={undo.undo} notice={notice} onHold={undo.hold} onLeave={focusBack} onUndo={revert} />
     </div>
   );
 }

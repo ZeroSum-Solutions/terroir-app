@@ -1,0 +1,42 @@
+"use client";
+
+import type { Change } from "./stock";
+
+export type LoggedChange = { id: number; text: string };
+
+/** Entries kept on screen; older ones scroll off the top of the list. */
+const KEPT = 5;
+
+/** One plain sentence for a confirmed change, with where the stock stands now. */
+export function loggedText(change: Change): string {
+  const { wine, next } = change;
+  const stock = change.action === "pour" || change.action === "open"
+    ? `${next.remaining} ml left in the open bottle`
+    : `${next.bottles} sealed ${next.bottles === 1 ? "bottle" : "bottles"}`;
+  return `${change.receipt} in bin ${wine.bin}. Now ${stock}.`;
+}
+
+/** The newest entries, oldest first. */
+export function appendLogged(items: LoggedChange[], id: number, text: string): LoggedChange[] {
+  return [...items, { id, text }].slice(-KEPT);
+}
+
+/**
+ * A visible list of what the tour has confirmed. It is a log region that only
+ * ever gains items, so each confirmed change is a new node and is announced
+ * once, even when its words match the one before. Nothing in it steals focus.
+ */
+export function ChangeLog({ items }: { items: LoggedChange[] }) {
+  return (
+    <section className="mt-lg flex flex-col gap-xs" aria-label="Confirmed changes">
+      {items.length ? <h2 className="text-body-sm font-semibold text-ink">Confirmed in this tour</h2> : null}
+      <ol role="log" aria-live="polite" aria-relevant="additions" className="m-0 flex list-none flex-col gap-3xs p-0">
+        {items.map((item) => (
+          <li key={item.id} className="text-body-sm text-ink-soft">
+            {item.text}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
