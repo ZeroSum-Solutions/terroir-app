@@ -121,6 +121,7 @@ import {
   isDisjointFromReserved,
   loadFreshRuntimeEnv,
   parseFreshRuntimeEnv,
+  provisioningIds,
   type Actor,
   type FreshRuntime,
   type PilotFreshActorName,
@@ -132,7 +133,9 @@ import type { PilotFreshRunRecord } from "./pilot-fresh-record";
 import { buildProvisioningSql, buildRevokeSql, grantActiveSql, revokedGrantId, type ProvisioningIds } from "./pilot-fresh-sql";
 import { cleanupRun, message, rollbackSetup, throwIfRefused } from "./pilot-fresh-teardown";
 
-export { checkPilotFreshRun, cleanupPilotFreshRun } from "./pilot-fresh-teardown";
+export {
+  checkPendingPilotFreshRun, checkPilotFreshRun, cleanupPendingPilotFreshRun, cleanupPilotFreshRun, type PendingRun,
+} from "./pilot-fresh-teardown";
 
 export {
   FRESH_CANDIDATE,
@@ -196,6 +199,7 @@ export async function createPilotFreshFixture(deps: PilotFreshDeps = {}): Promis
   const restaurants: Partial<Record<PilotFreshActorName, string>> = {};
   let ids: ProvisioningIds;
   try {
+    await deps.onPlanned?.({ runId, systemIdentifier: runtime.verification.systemIdentifier, ids: provisioningIds(runId) });
     await ops.withWitness(async () => {
       for (const name of NAMES) {
         const email = fixtureEmail(runId, name);

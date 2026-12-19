@@ -44,6 +44,7 @@ import {
   type GuardOptions,
   type OwnerTarget,
   type PilotFreshActorName,
+  type ProvisioningIds,
 } from "./pilot-fresh-env";
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "./pilot-fresh-sql";
 
@@ -54,6 +55,11 @@ export type PilotFreshDeps = {
   fetch?: typeof fetch;
   runSql?: (target: OwnerTarget, sql: string) => void;
   runQuery?: (target: OwnerTarget, sql: string) => string[];
+  /**
+   * Runs once the run id is chosen and before the first database or Auth write, with
+   * what the run will provision; a throw stops the run before anything is created.
+   */
+  onPlanned?: (planned: { runId: string; systemIdentifier: string; ids: ProvisioningIds }) => void | Promise<void>;
   /** Live tests only: runs after the signups and before the provisioning transaction. */
   beforeProvisioning?: (actors: Record<PilotFreshActorName, Actor>) => void | Promise<void>;
 };
@@ -65,7 +71,7 @@ type Witness = { userId: string; email: string; name: string; restaurantId: stri
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-const signupRestaurantSql = (userId: string, restaurantName: string) =>
+export const signupRestaurantSql = (userId: string, restaurantName: string) =>
   `SELECT m.restaurant_id FROM public.memberships m JOIN public.restaurants r ON r.id = m.restaurant_id
         WHERE m.user_id = ${sqlLiteral(userId)}::uuid AND m.role = 'owner' AND r.name = ${sqlLiteral(restaurantName)}`;
 

@@ -104,6 +104,8 @@ export function fakeStack(home: string) {
     }
     const grant = sql.match(/^SELECT revoked_at IS NULL FROM public\.scope_grants\s+WHERE id = '([^']+)'::uuid AND actor_id = '[^']+'::uuid$/);
     if (grant) return [db.revokedGrants.has(grant[1]) ? "f" : "t"];
+    const byEmail = sql.match(/^SELECT u\.id FROM auth\.users u WHERE u\.email = '([^']+)'$/);
+    if (byEmail) return [...db.users].filter(([, email]) => email === byEmail[1]).map(([id]) => id);
     const signup = sql.match(/m\.user_id = '([^']+)'::uuid AND m\.role = 'owner' AND r\.name = '([^']+)'/);
     if (signup) {
       return [...db.restaurants].filter(([, row]) => row.member === signup[1] && row.name === signup[2]).map(([id]) => id);

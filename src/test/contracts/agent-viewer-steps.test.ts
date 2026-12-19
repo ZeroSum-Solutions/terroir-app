@@ -1,7 +1,9 @@
 // The in-environment steps of `pnpm agent:viewer` on a recording fake of the stack
-// (./fake-stack.harness): a failed write rolls the run back, and the run record this
-// step wrote is removed only once that rollback is confirmed.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// (./fake-stack.harness): the run record is on disk, pending, before the first Auth
+// write; a failed write rolls the run back, and the run record this step wrote is
+// removed only once that rollback is confirmed; a pending record left by a killed
+// run is cleaned up from the record alone.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,7 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { viewerPaths } from "../../../scripts/local/agent-viewer-files.mjs";
 import { checkViewer, cleanupViewer, provisionViewer } from "../../../scripts/local/agent-viewer-steps";
+import { provisioningIds } from "../fixtures/pilot-fresh-env";
 import { fakeStack } from "./fake-stack.harness";
+
+type RunFile = Record<string, unknown> & { state?: string; email?: string; run: Record<string, unknown> & { runId: string; ids: Record<string, unknown> } };
+const read = (path: string) => JSON.parse(readFileSync(path, "utf8")) as RunFile;
 
 let home: string;
 beforeEach(() => {
@@ -84,5 +90,86 @@ describe("agent:viewer steps", () => {
     expect(stack.log.sent.filter((sent) => sent.method !== "GET")).toEqual([]);
     expect(stack.db.users.size).toBe(7);
     expect(existsSync(paths.run)).toBe(true);
+  });
+
+  it("has the pending record on disk, naming the run's ids, while the first user exists (the review's probe)", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    let seen: RunFile | null = null;
+    stack.hooks.created = (n) => { if (n === 1) seen = existsSync(paths.run) ? read(paths.run) : null; };
+    await provisionViewer(paths.credentials, paths.run, stack.deps);
+    expect(seen).not.toBeNull();
+    const pending = seen!;
+    expect(Object.keys(pending).sort()).toEqual(["credentials", "email", "kind", "run", "state"]);
+    expect(pending.state).toBe("pending");
+    expect(Object.keys(pending.run).sort()).toEqual(["ids", "runId", "systemIdentifier"]);
+    expect(pending.run.ids).toEqual(provisioningIds(pending.run.runId));
+    expect(pending.email).toBe(`pilot-fresh-${pending.run.runId}-agent@example.test`);
+    const complete = read(paths.run);
+    expect(complete.state).toBe("complete");
+    expect(complete.run.runId).toBe(pending.run.runId);
+    expect(readdirSync(join(home, ".cache/terroir-rebuild")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("cleans up a run killed after provisioning from its pending record alone, checking it read-only first", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    let pending = "";
+    stack.hooks.created = (n) => { if (n === 7) pending = readFileSync(paths.run, "utf8"); };
+    await provisionViewer(paths.credentials, paths.run, stack.deps);
+    // A process killed before the record was completed: the pending record, no credentials.
+    writeFileSync(paths.run, pending);
+    rmSync(paths.credentials);
+    stack.log.sql.length = 0;
+    await checkViewer(paths.run, stack.deps);
+    expect(stack.log.sql).toEqual([]);
+    await cleanupViewer(paths.run, stack.deps);
+    expect(stack.log.sql.some((sql) => sql.includes("DO $record_check$"))).toBe(true);
+    expect(existsSync(paths.run)).toBe(false);
+    expect(stack.db.users.size).toBe(0);
+    expect(stack.db.restaurants.size).toBe(0);
+  });
+
+  it("keeps the pending record when a part-way failure cannot be rolled back, and cleanup removes exactly those users", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    stack.hooks.createStatus = (n) => (n === 4 ? 500 : 200);
+    stack.hooks.deleteStatus = () => 500;
+    await expect(provisionViewer(paths.credentials, paths.run, stack.deps))
+      .rejects.toThrow(/The pending run record stays at .*agent-viewer\.run\.json for pnpm agent:viewer cleanup/);
+    expect(read(paths.run).state).toBe("pending");
+    expect(stack.db.users.size).toBe(3);
+    stack.hooks.deleteStatus = () => 200;
+    await cleanupViewer(paths.run, stack.deps);
+    expect(existsSync(paths.run)).toBe(false);
+    expect(stack.db.users.size).toBe(0);
+    expect(stack.db.restaurants.size).toBe(0);
+  });
+
+  it("removes the pending record after a part-way failure only once the rollback is confirmed", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    stack.hooks.createStatus = (n) => (n === 4 ? 500 : 200);
+    await expect(provisionViewer(paths.credentials, paths.run, stack.deps)).rejects.toThrow(/Auth creation failed/);
+    expect(existsSync(paths.run)).toBe(false);
+    expect(stack.db.users.size).toBe(0);
+  });
+
+  it("refuses a pending record of another cluster or with ids that are not its run's, and changes nothing", async () => {
+    const stack = fakeStack(home);
+    const paths = viewerPaths(home);
+    let pending = {} as RunFile;
+    stack.hooks.created = (n) => { if (n === 7) pending = read(paths.run); };
+    await provisionViewer(paths.credentials, paths.run, stack.deps);
+    for (const run of [
+      { ...pending.run, systemIdentifier: "7400000000000000002" },
+      { ...pending.run, ids: { ...pending.run.ids, groupId: provisioningIds("zz0000000000-0123456789ab").groupId } },
+    ]) {
+      writeFileSync(paths.run, JSON.stringify({ ...pending, run }));
+      stack.log.sql.length = 0;
+      await expect(cleanupViewer(paths.run, stack.deps)).rejects.toThrow(/^REFUSING: the pending fresh pilot run record (was written against cluster|names ids that are not)/);
+      expect(stack.log.sql).toEqual([]);
+      expect(stack.db.users.size).toBe(7);
+    }
   });
 });

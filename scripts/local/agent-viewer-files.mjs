@@ -2,8 +2,15 @@
 // run record that lets `pnpm agent:viewer cleanup` remove exactly what provisioning
 // created. Both live under $HOME/.cache/terroir-rebuild, outside the lock directory,
 // are written once with O_EXCL and O_NOFOLLOW and mode 0600, and are never
-// overwritten. The run record holds ids only, never a password.
-import { closeSync, constants, lstatSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+// overwritten by another run. The run record holds ids only, never a password.
+//
+// The run record is written BEFORE the first Auth write, in a "pending" state that
+// names the run id, the cluster and the deterministic ids it will provision. Once the
+// run is provisioned, provisioning replaces it (an exclusive temporary file renamed
+// over it) with the "complete" record. A record without a state is a complete record
+// written before pending records existed.
+import { randomBytes } from "node:crypto";
+import { closeSync, constants, lstatSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 export const CREDENTIALS_KIND = "terroir-agent-viewer";
@@ -48,6 +55,18 @@ export function writeExclusive(path, value) {
   }
 }
 
+/** Replaces this command's own run record in one rename: never a half-written record. */
+export function replaceRunRecord(path, value) {
+  const staged = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  writeExclusive(staged, value);
+  try {
+    renameSync(staged, path);
+  } catch (error) {
+    rmSync(staged, { force: true });
+    throw error;
+  }
+}
+
 /** The credentials file for the agent CLI (docs/runbooks/agent-mcp.md). */
 export function credentialsFor({ email, password }) {
   return { kind: CREDENTIALS_KIND, origin: ORIGIN, email, password };
@@ -55,7 +74,9 @@ export function credentialsFor({ email, password }) {
 
 const RUN_ID = /^[0-9a-z]{1,12}-[0-9a-f]{12}$/;
 const RECORD_KEYS = ["credentials", "email", "kind", "run"];
+const STATED_KEYS = ["credentials", "email", "kind", "run", "state"];
 const RUN_KEYS = ["authUserIds", "ids", "runId", "signupRestaurantIds", "systemIdentifier"];
+const PENDING_RUN_KEYS = ["ids", "runId", "systemIdentifier"];
 
 /** @param {unknown} value */
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -69,9 +90,11 @@ function hasExactKeys(value, keys) {
 
 /**
  * Reads the run record and checks its outer shape exactly, before the stack lock:
- * the known keys and no other, the viewer's deterministic email for the run id, and
- * no password. The fixture checks the rest under the lock (ids recomputed from the
- * run id, the cluster, and each target in the owner session).
+ * the known keys of its state and no other, the viewer's deterministic email for the
+ * run id, and no password. A pending record names only the run id, the cluster and
+ * the ids. The fixture checks the rest under the lock (ids recomputed from the run id,
+ * the cluster, and each target in the owner session). Returns the record with its
+ * state ("pending" or "complete").
  */
 export function readRunRecord(path) {
   let value;
@@ -82,13 +105,17 @@ export function readRunRecord(path) {
     throw new Error(`REFUSING: the viewer run record at ${path} is unreadable.`);
   }
   const run = value?.run;
-  const valid = hasExactKeys(value, RECORD_KEYS) && value.kind === RUN_KIND &&
+  const state = hasExactKeys(value, RECORD_KEYS) ? "complete" : isObject(value) && value.state;
+  const pending = state === "pending" && hasExactKeys(value, STATED_KEYS) && hasExactKeys(run, PENDING_RUN_KEYS) &&
+    isObject(run.ids);
+  const complete = state === "complete" && (hasExactKeys(value, RECORD_KEYS) || hasExactKeys(value, STATED_KEYS)) &&
+    hasExactKeys(run, RUN_KEYS) && ["authUserIds", "signupRestaurantIds", "ids"].every((key) => isObject(run[key]));
+  const valid = (pending || complete) && value.kind === RUN_KIND &&
     typeof value.credentials === "string" && isAbsolute(value.credentials) &&
-    hasExactKeys(run, RUN_KEYS) && typeof run.runId === "string" && RUN_ID.test(run.runId) &&
-    value.email === `pilot-fresh-${run.runId}-agent@example.test` && typeof run.systemIdentifier === "string" &&
-    ["authUserIds", "signupRestaurantIds", "ids"].every((key) => isObject(run[key]));
+    typeof run.runId === "string" && RUN_ID.test(run.runId) &&
+    value.email === `pilot-fresh-${run.runId}-agent@example.test` && typeof run.systemIdentifier === "string";
   if (!valid) throw new Error(`REFUSING: ${path} is not a viewer run record written by pnpm agent:viewer.`);
-  return value;
+  return { ...value, state };
 }
 
 /** Removes the credentials file only when it is the one this run wrote; any other file stays. */
