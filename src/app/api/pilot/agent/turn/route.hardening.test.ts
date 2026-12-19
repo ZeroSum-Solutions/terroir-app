@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
 import { deriveTurnIdentity, type TurnContext, type TurnTools } from "@/domains/agents/conversation";
-import { APPROVAL, CONVERSATION, PACKAGE, fakeTools, scriptedModel, toolsRunning, turnContext } from "@/domains/agents/conversation/turn-fakes.test-helper";
-import { FAKE_BUSINESS_A, FAKE_BUSINESS_B, FAKE_TWO_CONTEXTS, FAKE_USER, FAKE_VENUE_A1, FAKE_VENUE_B1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
+import { APPROVAL, PACKAGE, fakeTools, scriptedModel, toolsRunning } from "@/domains/agents/conversation/turn-fakes.test-helper";
+import { FAKE_BUSINESS_A, FAKE_BUSINESS_B, FAKE_TWO_CONTEXTS, FAKE_VENUE_A1, FAKE_VENUE_B1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
+import { FIRST_TURN, ISSUED, placedContext } from "./turn-route.test-helper";
 
 const createClientMock = vi.hoisted(() => vi.fn());
 const transportClientMock = vi.hoisted(() => vi.fn());
@@ -17,16 +18,15 @@ import { POST } from "./route";
 const URL_BASE = "http://127.0.0.1:3140/api/pilot/agent/turn";
 const send = (body: string, query = "") => new Request(`${URL_BASE}${query}`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
 const post = (body: unknown, query = "") => send(JSON.stringify(body), query);
-const ASK = { conversationId: CONVERSATION, turn: 1, message: "Receive six bottles.", history: [], screen: { route: "/pilot/today" } };
+const ASK = { ...FIRST_TURN, message: "Receive six bottles." };
 const SIX = { kind: "receive.commit", approvalId: APPROVAL, packageId: PACKAGE, packageCount: "6", sourceRef: "DEL-6" };
 const PROPOSE = { kind: "propose", intent: SIX };
 const LOOKUP = { kind: "tool", callId: "c1", name: "catalog.find", input: {} };
-const placed = (): TurnContext => ({ ...turnContext(), actor: { ...turnContext().actor, userId: FAKE_USER },
-  place: { businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1, timezone: "UTC" } });
+const placed = (): TurnContext => placedContext();
 
 let agent: { rpc: ReturnType<typeof vi.fn> };
 
-function configure(buildContext: (request: { scope: { businessId: string; venueId: string } }) => Promise<unknown>, script: unknown[] = [PROPOSE], tools: TurnTools = fakeTools()) {
+function configure(buildContext: (request: { pilot: { context: { businessId: string; venueId: string } } }) => Promise<unknown>, script: unknown[] = [PROPOSE], tools: TurnTools = fakeTools()) {
   const build = vi.fn(buildContext);
   resolveAssistantMock.mockReturnValue({ model: scriptedModel(script), tools, buildContext: build });
   return build;
@@ -44,8 +44,8 @@ beforeEach(() => {
 describe("item 2: the builder cannot move what it is checked against", () => {
   it("fails closed when the builder rewrites the scope it was handed", async () => {
     configure(async (request) => {
-      request.scope.businessId = FAKE_BUSINESS_B;
-      request.scope.venueId = FAKE_VENUE_B1;
+      request.pilot.context.businessId = FAKE_BUSINESS_B;
+      request.pilot.context.venueId = FAKE_VENUE_B1;
       return { ...placed(), place: { businessId: FAKE_BUSINESS_B, venueId: FAKE_VENUE_B1, timezone: "UTC" } };
     });
     expect((await POST(post(ASK))).status).toBe(503);
@@ -66,11 +66,11 @@ describe("item 2: the builder cannot move what it is checked against", () => {
 });
 
 describe("item 1: canonical conversation id", () => {
-  it("lowercases the requested conversation id before building and comparing", async () => {
+  it("lowercases the requested conversation id before verifying, building and comparing", async () => {
     const build = configure(async () => placed());
-    const response = await POST(post({ ...ASK, conversationId: CONVERSATION.toUpperCase() }));
+    const response = await POST(post({ ...ASK, startKey: undefined, conversationId: ISSUED.toUpperCase() }));
     expect(response.status).toBe(200);
-    expect(build).toHaveBeenCalledWith(expect.objectContaining({ conversation: { id: CONVERSATION, turn: 1 } }));
+    expect(build).toHaveBeenCalledWith(expect.objectContaining({ conversation: { id: ISSUED, turn: 1 } }));
     expect((await response.json()).result.proposal.id).toBe((await deriveTurnIdentity(placed())).proposalId);
   });
 });
@@ -78,10 +78,11 @@ describe("item 1: canonical conversation id", () => {
 describe("items 7 and 9: the built context must match the request exactly", () => {
   it.each([
     ["another actor", () => ({ ...placed(), actor: { ...placed().actor, userId: "50000000-0000-0000-0000-000000000008" } })],
+    ["another ledger actor", () => ({ ...placed(), actor: { ...placed().actor, memberId: "50000000-0000-0000-0000-000000000008" } })],
     ["another business", () => ({ ...placed(), place: { ...placed().place, businessId: FAKE_BUSINESS_B } })],
     ["another venue", () => ({ ...placed(), place: { ...placed().place, venueId: FAKE_VENUE_B1 } })],
     ["another conversation", () => ({ ...placed(), conversation: { id: "c0000000-0000-0000-0000-000000000002", turn: 1 } })],
-    ["another turn", () => ({ ...placed(), conversation: { id: CONVERSATION, turn: 2 } })],
+    ["another turn", () => ({ ...placed(), conversation: { id: ISSUED, turn: 2 } })],
     ["another context version", () => ({ ...placed(), version: 2 })],
     ["no context", () => null],
   ])("fails closed on %s", async (_label, context) => {
@@ -125,7 +126,7 @@ describe("item 8: caller history cannot change scope, identity or capabilities",
     const build = configure(async () => placed());
     const response = await POST(post({ ...ASK, history }));
     expect(response.status).toBe(200);
-    expect(Object.keys(build.mock.calls[0][0]).sort()).toEqual(["actorUserId", "client", "conversation", "scope", "screen"]);
+    expect(Object.keys(build.mock.calls[0][0]).sort()).toEqual(["conversation", "pilot", "screen"]);
     expect(agent.rpc).toHaveBeenCalledWith("pilot_agent_propose", expect.objectContaining({
       p_business_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1, p_id: (await deriveTurnIdentity(placed())).proposalId }));
   });

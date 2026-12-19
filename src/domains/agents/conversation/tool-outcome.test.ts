@@ -3,12 +3,13 @@ import { describe, expect, it } from "vitest";
 import { ToolRefusal, type ToolRefusalCode } from "../tools/contract";
 import { runTurn } from "./run-turn";
 import { classifyToolError } from "./tool-outcome";
+import type { TurnTools } from "./ports";
 import { fakeTools, memoryProposals, scriptedModel, toolsRunning, turnContext } from "./turn-fakes.test-helper";
 
 const LOOKUP = { kind: "tool", callId: "call-1", name: "catalog.find", input: {} };
 const SAY = { kind: "say", text: "Here is what I found." };
 const refusing = (code: ToolRefusalCode) => toolsRunning(() => { throw new ToolRefusal(code, "row data that must never reach the model"); });
-const go = (script: unknown[], tools = fakeTools()) => {
+const go = (script: unknown[], tools: TurnTools = fakeTools()) => {
   const model = scriptedModel(script);
   return { model, result: runTurn({ context: turnContext(), message: "What is on hand?", history: [], model, tools, writer: memoryProposals().writer }) };
 };

@@ -1,54 +1,80 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { VenueScope } from "@/domains/agents";
-import type { TurnContext, TurnModel, TurnTools } from "@/domains/agents/conversation";
+import { resolveAgentContextForScope } from "@/adapters/agents/context";
+import { createAgentReadToolRegistry } from "@/adapters/agents/tools";
+import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import type { AgentContext, AgentConversation, AgentEntity } from "@/domains/agents/context";
+import { ScriptedModel, type ModelPort } from "@/domains/agents/model";
+import type { ToolRegistry } from "@/domains/agents/tools";
+import type { ResolvedProposalScope } from "@/lib/pilot/agent-proposal-http";
 
 /** What the route knows when it asks for a context: resolved server-side, never from the body alone. */
 export type TurnContextRequest = {
-  client: SupabaseClient;
-  scope: VenueScope;
-  actorUserId: string;
-  conversation: TurnContext["conversation"];
-  screen: TurnContext["screen"];
+  /** The route's own scope resolution on this request and client. The context speaks for exactly this read. */
+  pilot: ResolvedProposalScope;
+  /** Already verified by the route (`resolveConversationClaim`). */
+  conversation: AgentConversation;
+  screen: { route: string; entity?: AgentEntity };
 };
 
-/** Everything a turn needs besides the writer, which the route builds itself. */
+/** Everything a turn needs besides the writer, which the route builds itself, all bound to one client. */
 export type TurnAssistant = {
-  model: TurnModel;
-  tools: TurnTools;
-  buildContext(request: TurnContextRequest): Promise<TurnContext>;
+  model: ModelPort;
+  tools: ToolRegistry;
+  /** A context, or the response to send instead (403 without a catalog grant, 503 on a read fault). */
+  buildContext(request: TurnContextRequest): Promise<AgentContext | Response>;
 };
 
 /**
- * The single integration point for the conversation turn.
- *
- * INTEGRATION: return the real ModelPort (slice 1), ToolRegistry (slice 2) and
- * server-side context builder (slice 1) here. Until then this returns null and
- * POST /api/pilot/agent/turn answers 503 "assistant not configured". Nothing in
- * this file may read a model key, call a model or open a network connection
- * while it returns null.
- *
- * CONVERSATION OWNERSHIP: the conversation id and turn arrive from the caller.
- * The context builder's conversation resolver MUST reject a conversation that
- * is not this actor's in this venue. A replayed turn keeps its number; the
- * resolver must never adopt, renumber or rewrite the claimed id. The route fails closed if
- * the built context names any other conversation, turn, person or place than
- * the request. Proposal ids are derived from business, venue, person,
- * conversation and turn, so a borrowed conversation id cannot collide with
- * another person's proposals, but ownership is still the resolver's check.
- * Slice 1's default (a fresh conversation for each request) cannot satisfy
- * this route: it needs a server-owned resolver that checks both the sign-in
- * user and the ledger actor, and keeps replay numbering.
- *
- * Also at integration:
- * - carry the resolved ledger actor id through agent-proposal-http and fail
- *   closed when `actor.memberId` differs, as the route already does for user,
- *   business, venue, conversation and turn;
- * - map each ToolRefusal code a slice 2 tool throws on purpose, so an
- *   authorization refusal is never read as an empty, successful lookup;
- * - replace the local types in conversation/ports.ts with the canonical
- *   imports and widen conversation/boundary.test.ts to match.
+ * Said by the default model. No language model is connected: the assistant
+ * runs on the scripted fake behind the model port until the owner chooses a
+ * provider, a budget and the data terms. The answer is not grounded.
  */
-export function resolveTurnAssistant(): TurnAssistant | null {
-  return null;
+export const OFFLINE_MODEL_TEXT = "The assistant's language model is not connected yet, so I cannot answer this here. "
+  + "Nothing was looked up or changed.";
+
+/**
+ * The scripted model the route runs on. A new instance per request: a
+ * `ScriptedModel` keeps every input it was asked with, so one shared instance
+ * would hold every person's context and run out after one step. The request
+ * never chooses the script.
+ */
+export function createOfflineModel(): ModelPort {
+  return new ScriptedModel([{ kind: "say", text: OFFLINE_MODEL_TEXT }]);
+}
+
+export type TurnAssistantOptions = {
+  /** Test seam: the model for this request. Defaults to `createOfflineModel()`. */
+  model?: ModelPort;
+  /** Test seam: the registry for this request. Defaults to the read tools over `client`. */
+  tools?: ToolRegistry;
+};
+
+/**
+ * The single composition point for one assistant turn, built per request.
+ *
+ * - Model: the scripted model port (no provider, no key, no network).
+ * - Tools: `createAgentReadToolRegistry(client)`, the four read tools.
+ * - Context: slice 1's resolver (`resolveAgentContextForScope`) over the
+ *   route's own scope resolution, with a conversation resolver that returns
+ *   the conversation the route already verified.
+ *
+ * Every read (context facts, entity lookup, tools) and the proposal write run
+ * on the person's own authenticated session: `client` here, and the route's
+ * propose-only writer, which is a second client on the same cookies. No
+ * service-role client exists on this path.
+ */
+export function resolveTurnAssistant(client: SupabaseClient, options: TurnAssistantOptions = {}): TurnAssistant | null {
+  const tools = options.tools ?? createAgentReadToolRegistry(client as unknown as ReceivingDb);
+  return {
+    model: options.model ?? createOfflineModel(),
+    tools,
+    async buildContext({ pilot, conversation, screen }) {
+      const verified: AgentConversation = { id: conversation.id, turn: conversation.turn };
+      const resolution = await resolveAgentContextForScope(client, pilot, { route: screen.route, entity: screen.entity, conversationId: verified.id }, {
+        conversation: async () => ({ ...verified }),
+      });
+      return resolution.kind === "resolved" ? resolution.context : resolution.response;
+    },
+  };
 }

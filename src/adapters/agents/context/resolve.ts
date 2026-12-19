@@ -9,7 +9,7 @@ import {
 } from "@/domains/agents/context";
 import { pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 
-import { gatherAgentFacts } from "./facts";
+import { gatherAgentFacts, type ResolvedPilotScope } from "./facts";
 import { lookupVisibleEntity, type EntityLookup } from "./entity-lookup";
 
 export type AgentConversationScope = { actorUserId: string; actorId: string; businessId: string; venueId: string };
@@ -18,12 +18,18 @@ export type AgentConversationScope = { actorUserId: string; actorId: string; bus
  * Turns the hint's CLAIMED conversation id into a conversation the server
  * vouches for.
  *
- * An implementation MUST reject a claimed conversation that does not belong to
- * this signed-in user (`actorUserId`) AND this ledger actor (`actorId`) in this
- * business and venue, and then start a new conversation instead. Both
- * identities are required because `actors.auth_user_id` can be reassigned: a
- * new account behind the same ledger actor must not resume the old account's
- * conversation. Ids arrive lowercased; return a lowercase id.
+ * An implementation MUST NOT vouch for a claimed conversation that does not
+ * belong to this signed-in user (`actorUserId`) AND this ledger actor
+ * (`actorId`) in this business and venue. Both identities are required because
+ * `actors.auth_user_id` can be reassigned: a new account behind the same ledger
+ * actor must not resume the old account's conversation. Ids arrive lowercased;
+ * return a lowercase id.
+ *
+ * The turn route checks the claim BEFORE it builds a context
+ * (`resolveConversationClaim` in the conversation domain) and answers 409 for a
+ * refused claim instead of starting a new conversation, so the caller's turn
+ * numbering never points at a conversation it did not start. It then passes a
+ * resolver that returns exactly the verified conversation.
  */
 export type AgentConversationResolver =
   (claimedId: string | undefined, scope: AgentConversationScope) => Promise<AgentConversation>;
@@ -64,7 +70,32 @@ export async function resolveAgentContext(
   try {
     const scope = await resolvePilotScope(request, client);
     if (scope.kind === "response") return { kind: "response", response: scope.response };
+    return await resolveAgentContextForScope(client, scope, hint, options);
+  } catch (error) {
+    return unavailable(error);
+  }
+}
 
+function unavailable(error: unknown): AgentContextResolution {
+  console.error("[agents/context] context resolution failed", {
+    reason: error instanceof Error ? error.message : "unknown",
+  });
+  return { kind: "response", response: pilotJson("The assistant is temporarily unavailable.", 503) };
+}
+
+/**
+ * Steps 2 to 4 of `resolveAgentContext`, for a caller that already resolved
+ * the pilot scope on this request and client (the turn route does, through
+ * `withProposalScope`). Using that one resolution means the context and the
+ * route's own checks speak for the same scope read, not two.
+ */
+export async function resolveAgentContextForScope(
+  client: SupabaseClient,
+  scope: ResolvedPilotScope,
+  hint: unknown,
+  options: ResolveAgentContextOptions = {},
+): Promise<AgentContextResolution> {
+  try {
     const facts = await gatherAgentFacts(client, scope);
     if (!facts) return { kind: "response", response: pilotJson("Pilot access is not assigned.", 403) };
 
@@ -87,9 +118,6 @@ export async function resolveAgentContext(
     });
     return { kind: "resolved", context };
   } catch (error) {
-    console.error("[agents/context] context resolution failed", {
-      reason: error instanceof Error ? error.message : "unknown",
-    });
-    return { kind: "response", response: pilotJson("The assistant is temporarily unavailable.", 503) };
+    return unavailable(error);
   }
 }
