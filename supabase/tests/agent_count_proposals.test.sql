@@ -96,6 +96,9 @@ select ok((select bool_and(strpos(p.prosrc,'lock_venue_authority')>0 and strpos(
  from pg_proc p where p.oid in ('agent_internal.count_propose(uuid,uuid,uuid,jsonb,text,text)'::regprocedure,'agent_internal.count_confirm(uuid,uuid,uuid,text)'::regprocedure,
  'agent_internal.count_reject(uuid,uuid,uuid,text,text)'::regprocedure,'agent_internal.count_undo(uuid,uuid,uuid,text,uuid,text)'::regprocedure)),
  'lock order: grant gate, then the proposal row, then the count writers');
+select ok((select strpos(prosrc,'grant_membership_gate(false)')>0 and strpos(prosrc,'grant_membership_gate(false)')<strpos(prosrc,'for share')
+ and strpos(prosrc,'for share')<strpos(prosrc,'for update') and strpos(prosrc,'for update')<strpos(prosrc,'lock_physical_scope')
+ from pg_proc where oid='stock_internal.lock_exact_count_scope(uuid,uuid)'::regprocedure),'lock order: the count writers take the gate, actor, grants, then stock');
 
 set local role authenticated;
 select pg_temp.as_actor(1);

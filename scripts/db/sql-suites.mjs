@@ -58,6 +58,9 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0171_agent_conversation_state", up: "supabase/migrations/0171_agent_conversation_state.sql",
   down: "supabase/migrations/down/0171_agent_conversation_state.down.sql",
+}, {
+  name: "0172_agent_count_proposals", up: "supabase/migrations/0172_agent_count_proposals.sql",
+  down: "supabase/migrations/down/0172_agent_count_proposals.down.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */
