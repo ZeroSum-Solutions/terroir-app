@@ -16,6 +16,7 @@ const req = () => ({ method: 'GET', url: '/login', httpVersion: '1.1', rawTraile
   socket: { localAddress: '127.0.0.1', localPort: 3130, remoteAddress: '127.0.0.1' } });
 
 test('the binary pin matches observed local bytes and version', () => {
+  // changed: PROFILE.node is now the running binary, so identity rests on the version, size and SHA-256 below.
   assert.equal(process.execPath, PROFILE.node);
   assert.equal(process.version, PROFILE.nodeVersion);
   const bytes = readFileSync(PROFILE.node);

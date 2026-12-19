@@ -21,9 +21,13 @@ export function vmTest(test, assert, fileUrl) {
   if (typeof vm.SourceTextModule === 'function') return test;
   test('reruns this file with --experimental-vm-modules', () => {
     const file = fileURLToPath(fileUrl);
-    const result = spawnSync(process.execPath, ['--experimental-vm-modules', '--test', file],
-      { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+    // A nested runner that inherits the parent's test context runs nothing and exits 0.
+    const { NODE_TEST_CONTEXT: _parent, ...env } = process.env;
+    const result = spawnSync(process.execPath, ['--experimental-vm-modules', '--test', '--test-reporter=tap', file],
+      { encoding: 'utf8', timeout: 60000, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const count = (name) => Number((new RegExp(`^# ${name} (\\d+)$`, 'm').exec(result.stdout) ?? [])[1]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.ok(count('pass') > 0 && count('fail') === 0, result.stdout + result.stderr);
   });
   return () => {};
 }

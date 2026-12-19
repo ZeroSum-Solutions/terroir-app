@@ -127,7 +127,7 @@ def _mkdir(path,*,deadline=None):
 
 def _backup_folder(parent,*,deadline=None):
     if deadline is not None:return __import__('witness_disposal_staged_io').backup_folder(parent,deadline=deadline)
-    # Existing ~/Backups may be traversable, but may not be writable by other
+    # The existing backup container may be traversable, but not writable by other
     # users. Every new link is synced; the service/attempt leaves remain 0700.
     container=BACKUPS.parent
     if container.exists():
