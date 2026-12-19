@@ -122,7 +122,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       if (stop) return stop;
       continue;
     }
-    evidence.add(result.evidence);
+    evidence.add(step.callId, step.name, result.evidence);
     messages.push({ role: "tool", text: result.text, callId: step.callId });
   }
   return { kind: "failed", reason: "step_limit" };

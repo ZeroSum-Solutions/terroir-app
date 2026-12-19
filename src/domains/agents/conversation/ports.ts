@@ -5,8 +5,9 @@ import type { ProposalWriter } from "../ports";
  * Shared agent contracts, v1, declared locally.
  *
  * Slice 1 (server-built context, model port) and slice 2 (read tools) own the
- * canonical versions. These are structural copies with the same names, so
- * their objects fit here unchanged; integration replaces them with imports.
+ * canonical versions. These are local copies with the same names, written to
+ * the shared v1 contract; they are not checked against slice 1 or slice 2 code.
+ * Integration replaces them with imports and updates boundary.test.ts.
  */
 
 export type TurnContext = {
@@ -33,6 +34,13 @@ export interface TurnModel {
 }
 
 export type EvidenceRef = { kind: string; id: string; label: string; asOf: string };
+
+/**
+ * What one successful tool call cited: its leading references the turn kept,
+ * how many distinct observations it made, and how many were dropped to share
+ * the turn's evidence budget.
+ */
+export type EvidenceGroup = { callId: string; tool: string; refs: EvidenceRef[]; observed: number; dropped: number; trimmed: boolean };
 
 export interface TurnTools {
   list(context: TurnContext): ModelToolSpec[];
@@ -72,7 +80,7 @@ export type TurnFailure =
   | "tools_unavailable";
 
 export type TurnResult =
-  | { kind: "answer"; text: string; evidence: EvidenceRef[]; evidenceTrimmed: boolean }
+  | { kind: "answer"; text: string; evidence: EvidenceGroup[]; evidenceTrimmed: boolean }
   | { kind: "proposal"; proposal: ProposalView; text: string }
   | { kind: "refused"; reason: TurnRefusal }
   | { kind: "failed"; reason: TurnFailure };

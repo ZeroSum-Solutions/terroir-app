@@ -1,7 +1,9 @@
 export { snapshotTurnContext } from "./context";
+export { TOOL_EVIDENCE_CEILING, TURN_EVIDENCE_LIMIT } from "./evidence";
 export { canonicalId, deriveTurnIdentity, type TurnIdentity } from "./ids";
 export { turnResultMessage } from "./messages";
 export type {
+  EvidenceGroup,
   EvidenceRef,
   ModelMessage,
   ModelStep,

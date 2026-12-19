@@ -94,19 +94,19 @@ describe("round 3, item 4: the fake compares uuid values, not text", () => {
 describe("round 3, item 2: long evidence lists are trimmed, not faults", () => {
   it("accepts 201 references from one lookup and marks the answer as trimmed", async () => {
     const tools = toolsRunning(() => ({ data: { rows: 200 }, evidence: refs(201), truncated: false }));
-    const result = await go([LOOKUP, LOOKUP, SAY], tools);
+    const result = await go([LOOKUP, SAY], tools);
     expect(result).toMatchObject({ kind: "answer", text: "Done.", evidenceTrimmed: true });
-    expect(result.kind === "answer" && result.evidence).toHaveLength(TURN_EVIDENCE_LIMIT);
+    expect(result.kind === "answer" && result.evidence.map((group) => [group.refs.length, group.dropped])).toEqual([[TURN_EVIDENCE_LIMIT, 1]]);
   });
 
   it("keeps a whole 200-reference result untrimmed", async () => {
     const tools = toolsRunning(() => ({ data: {}, evidence: refs(200), truncated: false }));
-    expect(await go([LOOKUP, SAY], tools)).toMatchObject({ kind: "answer", evidence: refs(200), evidenceTrimmed: false });
+    expect(await go([LOOKUP, SAY], tools)).toMatchObject({ kind: "answer", evidence: [{ refs: refs(200), dropped: 0, trimmed: false }], evidenceTrimmed: false });
   });
 
   it("does not mark a short list as trimmed", async () => {
     const tools = toolsRunning(() => ({ data: {}, evidence: refs(3), truncated: false }));
-    expect(await go([LOOKUP, SAY], tools)).toMatchObject({ evidenceTrimmed: false, evidence: refs(3) });
+    expect(await go([LOOKUP, SAY], tools)).toMatchObject({ evidenceTrimmed: false, evidence: [{ refs: refs(3), trimmed: false }] });
   });
 
   it("still treats more than the hard ceiling as a tool fault", async () => {

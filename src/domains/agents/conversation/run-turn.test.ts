@@ -63,9 +63,9 @@ describe("runTurn: ask to receive six bottles", () => {
   it("answers in plain text with the evidence it read, and writes nothing", async () => {
     const { run, store } = turn([LOOKUP, say("There are no open deliveries for Sample Reserve.")]);
     const result = await run;
-    expect(result).toEqual({ kind: "answer", text: "There are no open deliveries for Sample Reserve.", evidence: [
+    expect(result).toEqual({ kind: "answer", text: "There are no open deliveries for Sample Reserve.", evidence: [{ callId: "call-1", tool: "catalog.find", refs: [
       { kind: "package", id: PACKAGE, label: "Sample Reserve 2019, 750 ml", asOf: "2026-12-01T10:00:00Z" },
-    ], evidenceTrimmed: false });
+    ], observed: 1, dropped: 0, trimmed: false }], evidenceTrimmed: false });
     expect(store.calls).toEqual([]);
   });
 
