@@ -97,8 +97,10 @@ const BUILT_IN_TAIL = new RegExp(`^[ \\t]+(?:${BUILT_IN_ENVIRONMENTS.join("|")})
 
 /**
  * Refuse each environment comment unless the rest of its line is exactly a built-in name, with
- * at most the end of a block comment after it; refuse every options comment, whose JSON jsdom
- * and happy-dom act on (jsdom runs the scripts in its `html` option and can fetch them).
+ * at most the end of a block comment after it; refuse every options comment, whose JSON Vitest
+ * hands to jsdom or happy-dom as constructor options (index.DC7d2Pf8.js:338-375, 434-445), which
+ * can turn on script evaluation and loading: happy-dom's `settings.enableJavaScriptEvaluation`,
+ * jsdom's `html` with `runScripts`.
  */
 export function environmentProblems(path, source) {
   const reasons = [];

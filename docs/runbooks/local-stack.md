@@ -210,9 +210,11 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     refused. Vitest 4.1 reads the first `@(?:vitest|jest)-environment\s+([\w-]+)\b` in
     the raw text of a test file, case-sensitively; the refusal is wider. An environment
     options comment (`@vitest-environment-options`, `@jest-environment-options`) is
-    refused in any form: Vitest hands its JSON to jsdom or happy-dom, and jsdom runs the
-    scripts in its `html` option and, with `resources`, fetches them. The admitted suites
-    use `node`.
+    refused in any form: Vitest hands its JSON to jsdom or happy-dom as constructor
+    options, and those options can make the environment run code no import names
+    (happy-dom, which is installed, evaluates and loads scripts when its
+    `settings.enableJavaScriptEvaluation` is set; jsdom, which is not installed, runs the
+    scripts in its `html` option). The admitted suites use `node`.
   - A parse of the module, which decodes JavaScript escapes (`\u0066`) in names and in
     string literals and template text, but not an HTML character reference in JSX. An
     import or re-export declaration, an `import()` call and an `import x = require()` are

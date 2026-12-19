@@ -425,10 +425,10 @@ test("a test environment comment that names anything but a built-in environment 
 });
 
 test("a test environment options comment is refused: it can make the environment run script the walk does not read", () => {
-  // Vitest hands the JSON to jsdom or happy-dom; jsdom runs the scripts of its `html` option and, with `resources`, fetches them.
-  const options = '{ "html": "<script src=\\"http://127.0.0.1/x.js\\"></script>", "resources": "usable" }';
+  // Vitest hands the JSON to happy-dom or jsdom as constructor options, which can turn on script evaluation and loading.
+  const options = '{ "settings": { "enableJavaScriptEvaluation": true } }';
   const probes = {
-    "src/p/zz-probe-env-options-live.test.ts": `/**\n * @vitest-environment jsdom\n * @vitest-environment-options ${options}\n */\n${ENV_BODY}`,
+    "src/p/zz-probe-env-options-live.test.ts": `/**\n * @vitest-environment happy-dom\n * @vitest-environment-options ${options}\n */\n${ENV_BODY}`,
     "src/p/zz-probe-env-options-jest-live.test.ts": `// @JEST-environment-options {}\n${ENV_BODY}`,
   };
   const refusal = refusalOverDisk(probes);
