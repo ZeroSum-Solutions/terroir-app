@@ -1,5 +1,7 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+
+import ts from "typescript";
 
 export const WRITE_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
 const ROOT = process.cwd();
@@ -8,6 +10,7 @@ export type Handler = Readonly<{ file: string; method: string }>;
 
 function walk(dir: string): string[] {
   const out: string[] = [];
+  if (!existsSync(dir)) return out;
   for (const name of readdirSync(dir).sort()) {
     const full = path.join(dir, name);
     if (statSync(full).isDirectory()) out.push(...walk(full));
@@ -16,47 +19,77 @@ function walk(dir: string): string[] {
   return out;
 }
 
-const rel = (full: string) => path.relative(ROOT, full).split(path.sep).join("/");
+const rel = (full: string, root = ROOT) => path.relative(root, full).split(path.sep).join("/");
 
-/** Names a module exports, from declarations and `export { a, b as c }` lists. */
-export function exportedNames(source: string): string[] {
+const hasMod = (node: ts.Node, kind: ts.SyntaxKind) => ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === kind);
+
+/** Names a module exports (TypeScript AST): declarations, export lists, re-exports and `default`. */
+export function exportedNames(source: string, file = "module.tsx"): string[] {
+  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.TSX);
   const names = new Set<string>();
-  for (const m of source.matchAll(/^\s*export\s+(?:async\s+)?(?:function\s*\*?|const|let|var)\s+([A-Za-z_$][\w$]*)/gm)) names.add(m[1]);
-  for (const m of source.matchAll(/^\s*export\s*\{([^}]*)\}/gm)) {
-    for (const part of m[1].split(",")) {
-      const name = part.trim().split(/\s+as\s+/).pop()?.trim();
-      if (name) names.add(name);
+  for (const st of ast.statements) {
+    if (ts.isExportAssignment(st)) { names.add("default"); continue; }
+    if (ts.isExportDeclaration(st)) {
+      if (st.isTypeOnly) continue;
+      if (st.exportClause && ts.isNamedExports(st.exportClause)) {
+        for (const el of st.exportClause.elements) if (!el.isTypeOnly) names.add(el.name.text);
+      } else if (!st.exportClause) names.add("*");
+      continue;
+    }
+    if (!hasMod(st, ts.SyntaxKind.ExportKeyword)) continue;
+    if (hasMod(st, ts.SyntaxKind.DefaultKeyword)) { names.add("default"); continue; }
+    if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) { if (st.name) names.add(st.name.text); }
+    else if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) names.add(d.name.text);
     }
   }
   return [...names];
 }
 
-export function discoverRouteHandlers(): Handler[] {
-  const base = path.join(ROOT, "src/app/api/pilot");
+export function discoverRouteHandlers(root = ROOT): Handler[] {
+  const base = path.join(root, "src/app/api/pilot");
   return walk(base)
     .filter((f) => path.basename(f) === "route.ts")
     .flatMap((f) => {
-      const names = exportedNames(readFileSync(f, "utf8"));
-      return WRITE_METHODS.filter((m) => names.includes(m)).map((method) => ({ file: rel(f), method }));
+      const names = exportedNames(readFileSync(f, "utf8"), f);
+      return WRITE_METHODS.filter((m) => names.includes(m)).map((method) => ({ file: rel(f, root), method }));
     });
 }
 
-const USE_SERVER = /^\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*\s*["']use server["']/;
+const isUseServer = (st: ts.Statement) => ts.isExpressionStatement(st) && ts.isStringLiteral(st.expression) && st.expression.text === "use server";
 
-/** Modules under src/app/pilot that start with "use server": one handler per exported name. */
-export function discoverServerActions(): Handler[] {
-  const base = path.join(ROOT, "src/app/pilot");
+/** Names of functions (declared or assigned) that carry their own "use server" directive. */
+function inlineActions(ast: ts.SourceFile): string[] {
+  const out: string[] = [];
+  const visit = (node: ts.Node) => {
+    if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node)) && node.body && ts.isBlock(node.body) && node.body.statements.some(isUseServer)) {
+      const parent = node.parent;
+      const name = (ts.isFunctionDeclaration(node) && node.name?.text) || (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && parent.name.text) || "anonymous";
+      out.push(name);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  return out;
+}
+
+/** Modules under src/app/pilot with a module-level "use server" (one handler per export, default included) and functions with an inline "use server". */
+export function discoverServerActions(root = ROOT): Handler[] {
+  const base = path.join(root, "src/app/pilot");
   return walk(base)
     .filter((f) => /\.(ts|tsx)$/.test(f) && !/\.test\.tsx?$/.test(f))
     .flatMap((f) => {
       const source = readFileSync(f, "utf8");
-      if (!USE_SERVER.test(source)) return [];
-      return exportedNames(source).map((name) => ({ file: rel(f), method: `action:${name}` }));
+      if (!source.includes("use server")) return [];
+      const ast = ts.createSourceFile(f, source, ts.ScriptTarget.Latest, true, f.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.TSX);
+      const names = ast.statements.some(isUseServer) ? exportedNames(source, f) : [];
+      const all = [...new Set([...names, ...inlineActions(ast)])];
+      return all.map((name) => ({ file: rel(f, root), method: `action:${name}` }));
     });
 }
 
-export function discoverHandlers(): Handler[] {
-  return [...discoverRouteHandlers(), ...discoverServerActions()];
+export function discoverHandlers(root = ROOT): Handler[] {
+  return [...discoverRouteHandlers(root), ...discoverServerActions(root)];
 }
 
 export type Row = Readonly<{ action: string; file: string; method: string; proposal: string; line: number }>;
@@ -70,7 +103,7 @@ export function parseActionMap(markdown: string): { rows: Row[]; problems: strin
   const claim = /Assistant can propose:\s*(\d+)\s+of\s+(\d+)/.exec(markdown);
   let cols: Record<string, number> | null = null;
   lines.forEach((text, i) => {
-    if (!text.trim().startsWith("|")) { cols = cols && text.trim() === "" ? cols : cols; return; }
+    if (!text.trim().startsWith("|")) return;
     const cells = text.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
     if (cells.every((c) => /^:?-{3,}:?$/.test(c))) return;
     const lower = cells.map((c) => c.toLowerCase());
