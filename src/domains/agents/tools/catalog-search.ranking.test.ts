@@ -169,11 +169,11 @@ describe("catalog_search: the cut never drops a better fit, over random catalogs
   }, 60_000);
 });
 
-/** Distinct letters-only words, joined to exactly `length` characters. */
-function literalName(length: number, tag: string): string {
+/** Distinct letters-only words (the tag and four letters counting from `from`), joined to exactly `length` characters. */
+function literalName(length: number, tag: string, from = 0): string {
   const words: string[] = [];
-  for (let n = 0; words.join(" ").length < length; n += 1) {
-    words.push(tag + [...n.toString(26).padStart(3, "0")].map((digit) => String.fromCharCode(97 + parseInt(digit, 26))).join(""));
+  for (let n = from; words.join(" ").length < length; n += 1) {
+    words.push(tag + [...n.toString(26).padStart(4, "0")].map((digit) => String.fromCharCode(97 + parseInt(digit, 26))).join(""));
   }
   return words.join(" ").slice(0, length).trimEnd().padEnd(length, "z");
 }
@@ -197,11 +197,22 @@ describe("catalog_search: the longest literal name receiving accepts (W3 at 8f97
     await expect(registry.run(context(), "catalog_search", { query: `${producerName} ${wineName}x` })).rejects.toMatchObject({ code: "invalid_input" });
   });
 
-  it("answers a full-length query against a large catalog quickly", async () => {
+  // Every name word below is its own: no two rows share one, so nothing is answered twice.
+  it("answers a full-length query against 1000 wines with names of their own quickly", async () => {
     const many = Array.from({ length: 1000 }, (_, index) => catalogEntry(index + 1,
-      { producerName: "Synthetic Estate", wineName: `Reserve ${literalName(40, `c${String.fromCharCode(97 + (index % 26))}`)}` }));
+      { producerName: "Synthetic Estate", wineName: literalName(60, "r", index * 20) }));
     const started = performance.now();
-    await search([...many, long], { query: `${producerName} ${wineName}` });
+    const found = await search([...many, long], { query: `${producerName} ${wineName}` });
     expect(performance.now() - started).toBeLessThan(2000);
+    expect(found.wines[0].approvalId).toBe(long.approvalId);
+  });
+
+  it("answers a full-length query against 300 wines with full-length names quickly", async () => {
+    const many = Array.from({ length: 300 }, (_, index) => catalogEntry(index + 1,
+      { producerName: literalName(1000, "pa", index * 300), wineName: literalName(1000, "wa", index * 300) }));
+    const started = performance.now();
+    const found = await search([...many, long], { query: `${producerName} ${wineName}` });
+    expect(performance.now() - started).toBeLessThan(3000);
+    expect(found.wines[0].approvalId).toBe(long.approvalId);
   });
 });

@@ -2,21 +2,30 @@ import { FILLER, isNumber, searchWords } from "./catalog-query";
 import { wineLabel } from "./labels";
 import type { CatalogEntryRow } from "./ports";
 
-/** Edits between two words, a swap of neighbours counted once; stops caring past `limit`. */
+/**
+ * Edits between two words, a swap of neighbours counted once; stops caring past `limit`. Once two rows in a
+ * row are all past `limit`, no later cell can come back under it (each cell builds on the row above or the
+ * one before that), so the answer is past `limit` and the rest is not computed.
+ */
 function editDistance(a: string, b: string, limit: number): number {
   if (Math.abs(a.length - b.length) > limit) return limit + 1;
   let twoBack: number[] = [];
   let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
+  let previousLow = 0;
   for (let i = 1; i <= a.length; i += 1) {
     const current = [i];
+    let low = i;
     for (let j = 1; j <= b.length; j += 1) {
       const substitution = a[i - 1] === b[j - 1] ? 0 : 1;
       let best = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + substitution);
       if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) best = Math.min(best, twoBack[j - 2] + 1);
       current.push(best);
+      if (best < low) low = best;
     }
+    if (low > limit && previousLow > limit) return limit + 1;
     twoBack = previous;
     previous = current;
+    previousLow = low;
   }
   return previous[b.length];
 }
@@ -33,23 +42,12 @@ export function loose(queryWord: string, nameWord: string): boolean {
   return allowance > 0 && editDistance(queryWord, nameWord, allowance) <= allowance;
 }
 
-/**
- * How many of `left` can each take a word of `right` of its own (a maximum
- * matching). One name word serves one query word, so "blanc de blancs" does
- * not match a name that says "blancs" once.
- */
-export function paired(left: readonly string[], right: readonly string[], fits: (l: string, r: string) => boolean): number {
-  const known = new Map<string, boolean[]>();
-  const rowOf = (word: string) => {
-    let found = known.get(word);
-    if (!found) known.set(word, found = right.map((other) => fits(word, other)));
-    return found;
-  };
-  const rows = left.map(rowOf);
-  const owner = new Array<number>(right.length).fill(-1);
+/** The size of a maximum matching: `adjacency[i]` lists, in order, the right-hand words left word `i` may take. */
+function matched(adjacency: readonly (readonly number[])[], rightSize: number): number {
+  const owner = new Array<number>(rightSize).fill(-1);
   const place = (index: number, tried: boolean[]): boolean => {
-    for (let other = 0; other < right.length; other += 1) {
-      if (tried[other] || !rows[index][other]) continue;
+    for (const other of adjacency[index]) {
+      if (tried[other]) continue;
       tried[other] = true;
       if (owner[other] === -1 || place(owner[other], tried)) {
         owner[other] = index;
@@ -59,8 +57,34 @@ export function paired(left: readonly string[], right: readonly string[], fits: 
     return false;
   };
   let placed = 0;
-  for (let index = 0; index < rows.length; index += 1) if (place(index, new Array<boolean>(right.length).fill(false))) placed += 1;
+  for (let index = 0; index < adjacency.length; index += 1) if (place(index, new Array<boolean>(rightSize).fill(false))) placed += 1;
   return placed;
+}
+
+/**
+ * How many of `left` can each take a word of `right` of its own (a maximum
+ * matching). One name word serves one query word, so "blanc de blancs" does
+ * not match a name that says "blancs" once.
+ */
+export function paired(left: readonly string[], right: readonly string[], fits: (l: string, r: string) => boolean): number {
+  const known = new Map<string, number[]>();
+  const adjacency = left.map((word) => {
+    let found = known.get(word);
+    if (!found) known.set(word, found = right.flatMap((other, index) => (fits(word, other) ? [index] : [])));
+    return found;
+  });
+  return matched(adjacency, right.length);
+}
+
+/** `paired`, with the query words that fit each name word found by `fitting` instead of trying every pair. */
+export function pairedFitting(left: readonly string[], right: readonly string[], fitting: Fitting): number {
+  const at = new Map<string, number[]>();
+  left.forEach((word, index) => at.set(word, [...(at.get(word) ?? []), index]));
+  const adjacency: number[][] = left.map(() => []);
+  right.forEach((nameWord, other) => {
+    for (const word of fitting(nameWord)) for (const index of at.get(word) ?? []) adjacency[index].push(other);
+  });
+  return matched(adjacency, right.length);
 }
 
 /** A word long enough, or in a script compact enough, to point at a wine by itself. A number never does. */
@@ -87,26 +111,92 @@ export const rivals = (query: ReadonlySet<string>, forms: Forms) =>
   query.size > 0 && [forms.wine, forms.full].some((form) => within(query, form) || within(form, query));
 
 /** Every query word takes a name word of its own, loosely (the start of a word or a spelling slip). */
-export const covers = (query: readonly string[], forms: Forms, fits: Fits = loose) =>
-  query.length > 0 && paired(query, [...forms.full], fits) === query.length;
+export const covers = (query: readonly string[], forms: Forms, fitting: Fitting = fittingFor(query)) =>
+  query.length > 0 && query.length <= forms.full.size && pairedFitting(query, [...forms.full], fitting) === query.length;
 
-type Fits = (queryWord: string, nameWord: string) => boolean;
-const REMEMBERED_MAX = 500_000;
+/** The query words a name word fits, each as `loose` decides. */
+export type Fitting = (nameWord: string) => ReadonlySet<string>;
+
+/** Query words this long or longer are compared with each name word of a near length; shorter ones are indexed. */
+const COMPARED_FROM = 18;
+
+/** The word and every word made from it by deleting up to `most` characters. */
+function deletions(word: string, most: number): Set<string> {
+  const all = new Set([word]);
+  let layer = [word];
+  for (let round = 0; round < most; round += 1) {
+    const next: string[] = [];
+    for (const from of layer) {
+      for (let at = 0; at < from.length; at += 1) {
+        const variant = from.slice(0, at) + from.slice(at + 1);
+        if (!all.has(variant)) {
+          all.add(variant);
+          next.push(variant);
+        }
+      }
+    }
+    layer = next;
+  }
+  return all;
+}
+
+function addTo(map: Map<string | number, string[]>, key: string | number, word: string) {
+  const list = map.get(key);
+  if (list) list.push(word);
+  else map.set(key, [word]);
+}
 
 /**
- * `loose`, remembered for one search: the names of a catalog share most of
- * their words, so a long query against a large catalog compares each pair of
- * words once. Past `REMEMBERED_MAX` pairs it stops remembering and still answers.
+ * `loose` for one query against a whole catalog, without trying every pair of
+ * words: a long query against a catalog of long names would otherwise compare
+ * hundreds of thousands of pairs per search. The same answers as `loose`:
+ * - the whole word: a set;
+ * - the start of a name word: the query words by their text, looked up with
+ *   the name word's start at each query word length;
+ * - a spelling slip of up to `allowance` edits: two words that far apart
+ *   become the same word after at most `allowance` deletions from each (a
+ *   change, an addition or a swap of neighbours costs at most one deletion a
+ *   side), so the query words are indexed by their deletions, each name word's
+ *   deletions are looked up, and every hit is checked with `editDistance`.
+ *   A query word of `COMPARED_FROM` characters or more is instead compared with
+ *   every name word whose length is within its allowance.
+ * Each name word is answered once per search.
  */
-export function rememberedLoose(): Fits {
-  const known = new Map<string, boolean>();
-  return (queryWord, nameWord) => {
-    const key = `${queryWord}\u0000${nameWord}`;
-    const seen = known.get(key);
-    if (seen !== undefined) return seen;
-    const fits = loose(queryWord, nameWord);
-    if (known.size < REMEMBERED_MAX) known.set(key, fits);
-    return fits;
+export function fittingFor(queryWords: readonly string[]): Fitting {
+  const whole = new Set(queryWords);
+  const byStart = new Map<string | number, string[]>();
+  const startLengths = new Set<number>();
+  const byDeletion = new Map<string | number, string[]>();
+  const byLength = new Map<string | number, string[]>();
+  for (const word of whole) {
+    if (isNumber(word) || FILLER.has(word)) continue;
+    if (word.length >= 3) {
+      addTo(byStart, word, word);
+      startLengths.add(word.length);
+    }
+    const allowance = slipAllowance(word);
+    if (allowance === 0) continue;
+    if (word.length >= COMPARED_FROM) addTo(byLength, word.length, word);
+    else for (const variant of deletions(word, allowance)) addTo(byDeletion, variant, word);
+  }
+  const known = new Map<string, Set<string>>();
+  return (nameWord) => {
+    const seen = known.get(nameWord);
+    if (seen) return seen;
+    const found = new Set<string>(whole.has(nameWord) ? [nameWord] : []);
+    if (!isNumber(nameWord)) {
+      for (const length of startLengths) if (length <= nameWord.length) for (const word of byStart.get(nameWord.slice(0, length)) ?? []) found.add(word);
+      const slip = (word: string) => {
+        if (!found.has(word) && editDistance(word, nameWord, slipAllowance(word)) <= slipAllowance(word)) found.add(word);
+      };
+      // An indexed word is under COMPARED_FROM characters, so a name word within two edits of one is at most one longer.
+      if (byDeletion.size > 0 && nameWord.length <= COMPARED_FROM + 1) {
+        for (const variant of deletions(nameWord, 2)) for (const word of byDeletion.get(variant) ?? []) slip(word);
+      }
+      for (let length = nameWord.length - 2; length <= nameWord.length + 2; length += 1) for (const word of byLength.get(length) ?? []) slip(word);
+    }
+    known.set(nameWord, found);
+    return found;
   };
 }
 
@@ -152,14 +242,15 @@ type Keyed = { row: CatalogEntryRow; label: string; named: number; left: number;
  * 4. one wine's rows together, placed at the wine's first label;
  * 5. within one wine, the release rank (see `releaseRank`);
  * 6. label, then approval id.
- * No query word and no field (the whole catalog) is label order.
+ * No query word and no field (the whole catalog) is label order, apart from
+ * keeping one wine's rows together.
  */
 export function orderByFit(rows: readonly CatalogEntryRow[], query: string, fields: CatalogFields): CatalogEntryRow[] {
   const words = searchWords(query).filter((word) => !FILLER.has(word));
-  const fits = rememberedLoose();
+  const fitting = fittingFor(words);
   const keyed: Keyed[] = rows.map((row) => {
     const full = [...formsOf(row).full];
-    const named = words.length === 0 ? 0 : paired(words, full, fits);
+    const named = words.length === 0 ? 0 : pairedFitting(words, full, fitting);
     return { row, label: wineLabel(row), named, left: words.length === 0 ? 0 : full.length - named,
       agreeing: fieldChecks(row, fields).filter(Boolean).length, wine: row.wineId.toLowerCase(), release: releaseRank(row, fields.vintage) };
   });
