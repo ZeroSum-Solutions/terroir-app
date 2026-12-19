@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { runBounded } from "../bounded-child";
 
 const { load } = createRequire(import.meta.url)("js-yaml") as {
   load: (source: string) => unknown;
@@ -46,6 +47,17 @@ const lintPaths = [
   "scripts/local/dev-local.mjs", "scripts/local/dev-local.test.mjs", "scripts/ci-commit-check.test.mjs",
   "e2e/pilot-scope.test.ts", "e2e/pilot-receiving.test.ts", "e2e/pilot-proposal-receiving.test.ts", "e2e/sign-in.ts",
 ];
+// Tracked scripts node tests that are not on the Release guard line, each with the
+// reason. A file leaves this map in the same change that adds it to the line.
+const pendingFix = "fails on a clean checkout; fix pending";
+const NOT_ON_LINE: Record<string, string> = {
+  "scripts/local/fresh-database-c7-platform-fixture.test.mjs": pendingFix,
+  "scripts/local/fresh-database-profile.test.mjs": pendingFix,
+  "scripts/local/next-ten-adapter.test.mjs": pendingFix,
+  "scripts/local/next-ten-bootstrap-app.test.mjs": pendingFix,
+  "scripts/local/next-ten-bootstrap-lifecycle.test.mjs": pendingFix,
+  "scripts/local/next-ten-startup-default.test.mjs": pendingFix,
+};
 type Step = { name?: string; uses?: string; run?: string; with?: Record<string, unknown> };
 type Workflow = {
   name: string;
@@ -132,7 +144,7 @@ describe("candidate source CI boundary", () => {
     const env = "bash scripts/local/candidate-env.sh ";
     expect(named("Frozen install without lifecycle scripts"))
       .toEqual([`${env}pnpm install --frozen-lockfile --ignore-scripts`]);
-    expect(named("Release guard tests")).toEqual([`${env}node --test scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.test.mjs scripts/local/verify-phase.test.mjs scripts/local/dev-local.test.mjs scripts/local/fresh-database-c5-auth-fixture.test.mjs scripts/local/fresh-database-c7-restore-profile.test.mjs scripts/local/fresh-database-c7-sql-fixture.test.mjs scripts/local/next-ten-bootstrap-policy.test.mjs scripts/db/db.test.mjs scripts/db/migrate.test.mjs scripts/ci-commit-check.test.mjs`]);
+    expect(named("Release guard tests")).toEqual([`${env}node --test scripts/release/rebuild-preflight.test.mjs scripts/local/candidate-target.test.mjs scripts/ci/select-tests.test.mjs scripts/local/verify-phase.test.mjs scripts/local/dev-local.test.mjs scripts/local/fresh-database-c5-auth-fixture.test.mjs scripts/local/fresh-database-c7-restore-profile.test.mjs scripts/local/fresh-database-c7-sql-fixture.test.mjs scripts/local/next-ten-bootstrap-policy.test.mjs scripts/db/db.test.mjs scripts/db/migrate.test.mjs scripts/ci-commit-check.test.mjs scripts/check-file-cap.test.mjs scripts/db/sql-suites.test.mjs`]);
     expect(named("Fixture journal durability tests")).toEqual([`${env}python3 scripts/local/next-ten/fixture_cases.test.py`]);
     expect(named("Exact committed source preflight")).toEqual([`${env}node scripts/release/rebuild-preflight.mjs`]);
     expect(named("Select affected checks")).toEqual([`${env}node scripts/ci/select-tests.mjs plan ${eventArg}`]);
@@ -153,6 +165,28 @@ describe("candidate source CI boundary", () => {
     expect(steps).toHaveLength(12);
     const commands = steps.flatMap(runs).join("\n");
     expect(commands).not.toMatch(/pnpm (?:test|coverage)\b|RUN_\w+_LIVE|playwright test/u);
+  });
+
+  it("runs every tracked scripts node test on the Release guard line or names why it does not", () => {
+    const listed = runBounded("git", ["ls-files", "-z", "--", "scripts"], 30_000, { cwd: root });
+    expect(listed.status, listed.stderr).toBe(0);
+    const tracked = listed.stdout.split("\0").filter(file => file.endsWith(".test.mjs")).sort();
+    expect(tracked.length).toBeGreaterThan(0);
+    const guard = workflow.jobs.source.steps.filter(step => step.name === "Release guard tests");
+    expect(guard).toHaveLength(1);
+    const tokens = (guard[0].run ?? "").trim().split(/\s+/u);
+    expect(tokens.slice(0, 4)).toEqual(["bash", "scripts/local/candidate-env.sh", "node", "--test"]);
+    const onLine = tokens.slice(4);
+    expect(new Set(onLine).size, "duplicate file on the line").toBe(onLine.length);
+    for (const file of onLine) expect(tracked, `${file} is on the line but not tracked`).toContain(file);
+    for (const [file, reason] of Object.entries(NOT_ON_LINE)) {
+      expect(tracked, `${file} is in NOT_ON_LINE but not tracked`).toContain(file);
+      expect(onLine, `${file} is on the line and in NOT_ON_LINE`).not.toContain(file);
+      expect(reason.trim(), file).not.toBe("");
+      expect(reason, file).not.toMatch(/[\r\n]/u);
+    }
+    expect(tracked.filter(file => !onLine.includes(file) && !(file in NOT_ON_LINE)), "tracked node tests on neither list")
+      .toEqual([]);
   });
 
   it("names only required contract suites that exist on disk", () => {
