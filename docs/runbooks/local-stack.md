@@ -124,7 +124,9 @@ makes the same checks before it provisions or removes the agent viewer
 that the database and API containers each publish exactly one binding,
 `127.0.0.1:58322` and `127.0.0.1:58321` (no IPv6, no wildcard, no other port), that the
 database container keeps `/var/lib/postgresql/data` on the project's own volume
-`supabase_db_terroir-rebuild-local` (one mount, of type volume), the migration history
+`supabase_db_terroir-rebuild-local` (one mount, of type volume; the volume carries this
+project's Supabase CLI label, uses the `local` driver and has no device or bind
+options), the migration history
 (read inside that container, by its full id), and that the database URL reaches the
 same cluster as the database container, a cluster that runs from that data directory.
 Every stack-bound run makes that cluster check, SQL-only runs included, and sends its
@@ -140,7 +142,14 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   not pass through the fixture's per-request checks.
 - Live suites that build their own Supabase client or do not use the shared fixture
   (the older search, import and `pilot-live` suites). The wrapper never hands them keys,
-  and `src/test/live-db-target.ts` refuses them without a verified run.
+  and `src/test/live-db-target.ts` refuses them without a verified run. A live suite is
+  admitted only when it imports the shared fixture directly and neither it nor any local
+  module it imports, followed transitively (relative and `@/` paths, over `.ts`, `.tsx`,
+  `.js`, `.mjs` and index files), mentions a Supabase client package, `SERVICE_ROLE`,
+  `fetch`, `undici`, a Node network module, `XMLHttpRequest` or `WebSocket`. Type-only
+  Supabase imports are allowed. Only the fixture's own transport modules are exempt, by
+  exact path. An import that does not resolve, or that is computed, refuses the suite
+  ([live-suite-admission.mjs](../../scripts/local/live-suite-admission.mjs)).
 - `scripts/run-live-import-timing.ts`, which takes the same exact target check and has no
   runner that issues it a marker.
 
@@ -149,11 +158,13 @@ The fixture refuses live variables without a marker that matches the runner's re
 owner SQL statement it re-checks the record, the lock holder and the URLs, and each
 owner transaction first refuses a cluster whose `system_identifier` differs from the
 marker's. Before every write request to Auth or the API it re-inspects both containers
-(ids, start times and the data volume). Before an Auth admin write it proves which
-database Auth uses: owner SQL inserts a witness Auth user (`pilot-fresh-witness-<hex>@example.test`)
+(ids, start times and the data volume). Before every Auth write (any request to
+`/auth/v1/` but GET, HEAD and OPTIONS: admin calls, password sign-in, signup) it proves
+which database Auth uses: owner SQL inserts a witness Auth user (`pilot-fresh-witness-<hex>@example.test`)
 into the verified database, the fixture reads that user back by id through the Auth
 admin API and its signup restaurant through the API, re-checks the lock and the
-containers, and only then sends the write. The witness and its restaurant are removed
+containers, and only then sends the write. An admin batch shares one witness; a sign-in
+outside a batch gets a witness of its own. The witness and its restaurant are removed
 by id and name afterwards. A suite started any other way fails before its first write.
 
 Limits of these checks, stated plainly:
@@ -162,15 +173,17 @@ Limits of these checks, stated plainly:
   container swapped between the last check and the request is caught at the next request.
 - The witness shows that Auth answered from the verified database for that batch, not
   that it cannot be pointed elsewhere between the read and the write.
-- A run killed mid-batch can leave a witness Auth user and its restaurant, and a run
-  killed during provisioning can leave Auth users with no run record. Both are synthetic;
-  see "Maintenance of retained and leftover runs" below.
+- A run killed mid-batch can leave a witness Auth user and its restaurant, and a test
+  fixture run killed during provisioning can leave Auth users with no run record. Both
+  are synthetic; see "Maintenance of retained and leftover runs" below. `pnpm agent:viewer`
+  writes its run record before the first Auth write, in a `pending` state that names the
+  run id, the cluster and the ids it will provision, and completes it afterwards.
 - The lock, the marker, the journal and the run records live under the same account's
   home directory as every process that could forge them. They stop mistakes and stale
   state on this machine, not a hostile process running as the same user.
 
-Temporary grant flags, place switches, business grants, account moves, disabled actors
-and archived businesses are journaled before the change, with the fixture run, a
+Temporary grant flags, place switches, business grants, account moves, disabled actors,
+archived businesses and grant revocations are journaled before the change, with the fixture run, a
 sequence number, the prior value and the changed value. The runner replays the
 journal before the run and again before it releases the lock, newest entry first,
 in one transaction that checks the cluster and locks each journaled row. Timestamps
@@ -180,8 +193,12 @@ value is counted and left; a row that is gone is skipped. Anything else refuses 
 whole replay with nothing restored and the journal kept: another value
 (`LIVE_JOURNAL_CONFLICT`), a row that is not the fixture run's (`LIVE_JOURNAL_FOREIGN`),
 a swap pair with one side gone (`LIVE_JOURNAL_PARTIAL`), two entries on one value, an
-old-format entry, or a replay that reports no outcome. The runner logs
-`journal <when>: restored R, already at prior A, absent X of N recorded change(s)`
+old-format entry, or a replay that reports no outcome. A revocation cannot be undone
+(migration 0152 makes it permanent), so a grant still at the journaled revocation is
+counted as kept, never restored. A second entry for a value that already has one is
+refused when it is recorded, unless it is the same change again. The runner logs
+`journal <when>: restored R, already at prior A, absent X of N recorded change(s)`,
+with `kept (not restorable) K` added when K is above 0
 ([live-journal.mjs](../../scripts/local/live-journal.mjs)). Live files run one at a
 time.
 
@@ -198,14 +215,37 @@ scope rows stay. Leftovers accumulate, so on the local stack only, under the loc
    A `pilot-fresh-witness-<hex>@example.test` user is a witness left by a killed batch.
 3. For a run with a record (`~/.cache/terroir-rebuild/agent-viewer.run.json`), use
    `pnpm agent:viewer cleanup`; it checks the record read-only first and changes nothing
-   if it does not match.
+   if it does not match. A `pending` record is cleaned up from what it names: the run's
+   users are found by their exact emails and their signup restaurants by their exact
+   names, more than one match refuses, and the same ownership checks run as for a
+   complete record.
 4. Retained runs are not removed piecemeal: their ledger rows are immutable. When they
    get in the way, rebuild the local stack with `pnpm db:bootstrap --recreate` (this
    project's stack only), then rerun the live suites.
 5. A witness user and its `Pilot Fresh witness <hex>` restaurant can be deleted by that
    id and name once no other member is on the restaurant.
 
- Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
+### A stuck journal entry
+
+When a replay refuses, or a new entry is refused because another one already names
+the same value, the entry stays in `~/.cache/terroir-rebuild/live-journal/` and every
+live run stops at it. To clear it, on the local stack only and while holding the lock:
+
+1. Read the entry file named in the error. It is JSON: `kind`, `runId`, the row ids,
+   `prior` and `changed`.
+2. Read that row read-only through the database container and compare it with `prior`
+   and `changed`.
+3. If the row holds `changed`, run `pnpm verify:phase` with any live file: the replay
+   restores it (or counts a revocation as kept) and removes the entry. If the row holds
+   `prior`, the replay counts it and removes the entry as well.
+4. Decide by hand only when the row holds a third value, is not the fixture run's, or
+   two entries name it. Keep at most the one entry whose `changed` value the row holds,
+   put the row back yourself if it is the run's and no entry will, and move every other
+   entry file out of the journal directory (keep it for the record). Never edit an
+   entry in place.
+5. Run `pnpm verify:phase` again and confirm the journal line reads `restored 0`.
+
+Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
 
 All catalog, prodshape and demo seeders remain unadmitted. Repairs to the direct
 SQL guards in [seed-lwin-catalog.sh](../../scripts/local/seed-lwin-catalog.sh),
