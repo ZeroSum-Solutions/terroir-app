@@ -58,7 +58,8 @@ describe("catalog_search: an unrecorded vintage never counts against a candidate
     expect(searchCatalog([mystery], { query: "Mystery", vintage: 2019 })).toEqual({ match: "close", rows: [mystery] });
   });
 
-  it("still leaves out a release of the same wine whose recorded vintage is another year", () => {
+  it("answers close with the unknown release and leaves out the same wine's release recorded as another year", () => {
+    // At 8f97241 this was partial with both rows: the unknown release disagreed, so nothing was close.
     const lot18 = catalogEntry(9, { ...lotUnknown, approvalId: id(809), packageId: id(209), vintageKind: "year", vintageYear: 2018 });
     expect(searchCatalog([lot18, lotUnknown], { query: "Lot Rouge", vintage: 2019 })).toEqual({ match: "close", rows: [lotUnknown] });
   });
