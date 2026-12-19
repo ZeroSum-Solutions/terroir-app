@@ -21,7 +21,7 @@ type Overrides = {
 export function context(overrides: Overrides = {}): ToolContext {
   return {
     version: 1,
-    actor: { userId: id(10), memberId: id(11), role: "staff", capabilities: overrides.capabilities ?? ["catalog"], grantRevision: "g1" },
+    actor: { userId: id(10), memberId: id(11), role: "staff", capabilities: overrides.capabilities ?? ["can_view_catalog"], grantRevision: "g1" },
     place: { businessId: BUSINESS, venueId: VENUE, timezone: "UTC", ...overrides.place },
     screen: { route: "/pilot/stock", ...(overrides.entity ? { entity: overrides.entity } : {}) },
     conversation: { id: "conversation-1", turn: 1 },
@@ -57,7 +57,12 @@ export function receiptLine(receipt: number, wine: number, packageCount: number,
   const w = identity(wine);
   return { businessId: BUSINESS, venueId: VENUE, receiptId: id(600 + receipt), packageId: w.packageId, sourceRef: `INV-${receipt}`,
     receivedAt, correctsReceiptId: null, packageCount, volumeMl: w.volumeMl, producerName: w.producerName, wineName: w.wineName,
-    vintageKind: w.vintageKind, vintageYear: w.vintageYear, reversed: false, reversedAt: null, ...overrides };
+    vintageKind: w.vintageKind, vintageYear: w.vintageYear, reversed: false, reversedAt: null, correctionEventId: null, ...overrides };
+}
+
+/** The same line, reversed by ledger event `event` at `at`. */
+export function reversed(line: ReceiptLineRow, event: number, at: string): ReceiptLineRow {
+  return { ...line, reversed: true, reversedAt: at, correctionEventId: id(1200 + event) };
 }
 
 export function costRow(n: number, receipt: number, overrides: Partial<ReceiptCostRow> = {}): ReceiptCostRow {
@@ -75,6 +80,8 @@ export type FakeData = {
   receipts?: ReceiptLineRow[];
   costs?: ReceiptCostRow[];
   catalog?: CatalogEntryRow[];
+  /** Receipt reads after the first, in order: lets a test change the records between reads. */
+  laterReceipts?: ReceiptLineRow[][];
   fail?: boolean;
 };
 
@@ -91,7 +98,12 @@ export function fakePorts(data: FakeData = {}) {
       record("bottles", scope, bottleId);
       return data.bottles?.find((row) => row.bottleId === bottleId) ?? null;
     } },
-    receiving: { async readReceiptLines(scope) { record("receiving", scope); return { rows: data.receipts ?? [], observedAt: OBSERVED }; } },
+    receiving: { async readReceiptLines(scope) {
+      const read = calls.filter((call) => call.port === "receiving").length;
+      record("receiving", scope);
+      const rows = read === 0 ? data.receipts : data.laterReceipts?.[Math.min(read, data.laterReceipts.length) - 1] ?? data.receipts;
+      return { rows: rows ?? [], observedAt: OBSERVED };
+    } },
     costs: { async readCosts(scope, receiptIds, limit) {
       record("costs", scope, receiptIds, limit);
       const rows = (data.costs ?? []).filter((row) => receiptIds.includes(row.receiptId));
@@ -100,8 +112,23 @@ export function fakePorts(data: FakeData = {}) {
     catalog: { async readPackage(scope, packageId) {
       record("catalog", scope, packageId);
       return (data.catalog ?? []).filter((row) => row.packageId === packageId);
+    },
+    async readWine(scope, wineId, limit) {
+      record("catalogWine", scope, wineId, limit);
+      const rows = (data.catalog ?? []).filter((row) => row.wineId === wineId);
+      return { rows: rows.slice(0, limit), truncated: rows.length > limit };
     } },
     now: () => NOW,
   };
   return { ports, calls };
+}
+
+/** Asserts a value is plain JSON: it survives a JSON round trip unchanged and holds no undefined anywhere. */
+export function isPlainJson(value: unknown, depth = 0): boolean {
+  if (depth > 63) return false;
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every((item) => isPlainJson(item, depth + 1));
+  if (typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  return Object.values(value).every((child) => child !== undefined && isPlainJson(child, depth + 1));
 }

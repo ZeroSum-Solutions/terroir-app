@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { createReadToolRegistry, ToolRefusal, type EvidenceRef } from "./index";
 import type { StockOnHandOutput } from "./stock-on-hand";
-import { bottle, context, fakePorts, identity, lot, OBSERVED, OTHER_VENUE, type FakeData } from "./fixtures.test-helper";
+import { bottle, context, fakePorts, id, identity, isPlainJson, lot, OBSERVED, OTHER_VENUE, type FakeData } from "./fixtures.test-helper";
 
 const run = async (stock: FakeData["stock"], input: object = {}, maxRows = 50) => {
   const result = await createReadToolRegistry(fakePorts({ stock }).ports).run(context({ maxRows }), "stock_on_hand", input);
@@ -92,5 +92,48 @@ describe("stock_on_hand", () => {
   it("never names cost", async () => {
     const { data } = await run({ lots: [lot(1, 1, 3)] });
     expect(JSON.stringify(data)).not.toMatch(/cost|price|amount|currency/i);
+  });
+
+  it("returns plain JSON only", async () => {
+    const { data, evidence } = await run({ lots: [lot(1, 1, 3)], bottles: [bottle(1, 1, 1, "open", 200)] });
+    expect(isPlainJson(data) && isPlainJson(evidence)).toBe(true);
+    expect(JSON.parse(JSON.stringify({ data, evidence }))).toEqual({ data, evidence });
+  });
+
+  describe("evidence ceiling (200 refs per result)", () => {
+    /** `n` one-package lots of one package at one place: one group needing `n` refs. */
+    const lotsOf = (n: number, wine = identity(1), place = 1, first = 1) =>
+      Array.from({ length: n }, (_, i) => lot(first + i, place, 1, wine, { lotId: id(10_000 + first + i) }));
+
+    it.each([199, 200])("shows a group of %i refs whole, with totals", async (n) => {
+      const { data, evidence, truncated } = await run({ lots: lotsOf(n) }, {}, 200);
+      expect(truncated).toBe(false);
+      expect(evidence).toHaveLength(n);
+      expect(data.groups[0]).toMatchObject({ sealedPackages: n });
+      expect(data.groups[0].partial).toBeUndefined();
+      expect(data.totals).toEqual({ sealedPackages: n, openBottles: 0, openRemainingMl: 0, groups: 1 });
+      expectCited(data, evidence);
+    });
+
+    it.each([200, 1])("shows a 201-ref group as partial, numbers over its 200 cited records only (maxRows %i)", async (maxRows) => {
+      const { data, evidence, truncated } = await run({ lots: lotsOf(201) }, {}, maxRows);
+      expect(truncated).toBe(true);
+      expect(evidence).toHaveLength(200);
+      expect(data.groups).toHaveLength(1);
+      expect(data.groups[0]).toMatchObject({ partial: true, sealedPackages: 200 });
+      expect(data.totals).toBeUndefined();
+      expectCited(data, evidence);
+    });
+
+    it("takes whole groups while their refs fit and drops the rest, without totals", async () => {
+      const lots = [...lotsOf(150, identity(1)), ...lotsOf(51, identity(2), 1, 500)];
+      const { data, evidence, truncated } = await run({ lots }, {}, 200);
+      expect(truncated).toBe(true);
+      expect(data.groups).toHaveLength(1);
+      expect(data.groups[0]).toMatchObject({ sealedPackages: 150 });
+      expect(data.groups[0].partial).toBeUndefined();
+      expect(evidence).toHaveLength(150);
+      expect(data.totals).toBeUndefined();
+    });
   });
 });

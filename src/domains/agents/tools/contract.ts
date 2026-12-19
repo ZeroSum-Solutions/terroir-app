@@ -67,15 +67,24 @@ export class ToolRefusal extends Error {
 }
 
 /**
- * Capability names a tool may require. They match the database's own words:
- * `catalog` is `scope_grants.can_view_catalog`, the grant every stock and
- * receiving read already needs. Cost is not a capability here; it is
+ * Capability names a tool may require: the boolean column names of
+ * `public.scope_grants`, verbatim, the same words the server's context lists in
+ * `actor.capabilities`. Every read here needs `can_view_catalog`, the grant the
+ * stock and receiving reads already need. Cost is not a capability here; it is
  * `limits.canSeeCost`, which the server derives from `view_cost`.
  */
-export const TOOL_CAPABILITIES = { catalog: "catalog" } as const;
+export const TOOL_CAPABILITIES = { viewCatalog: "can_view_catalog" } as const;
 
 /** No tool returns more rows than this, whatever `limits.maxRows` says. */
 export const TOOL_ROW_CEILING = 200;
+
+/**
+ * No tool result carries more evidence refs than this. The conversation turn
+ * accepts no more per result, so each tool fits its answer inside it and says
+ * `truncated: true` when something was left out; the registry refuses a result
+ * that does not fit.
+ */
+export const TOOL_EVIDENCE_CEILING = 200;
 
 export function rowCap(context: ToolContext): number {
   return Math.max(1, Math.min(context.limits.maxRows, TOOL_ROW_CEILING));
@@ -88,3 +97,18 @@ export const toolUuid = z.string().regex(
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
 );
 export const isoTime = z.string().datetime({ offset: true });
+
+export type SafeToolOutcome = { ok: true; result: ToolResult<unknown> } | { ok: false; code: ToolRefusalCode };
+
+/**
+ * Runs a tool and returns a stable refusal code instead of throwing, so callers
+ * can tell refusals apart without parsing errors. Neither the message nor the
+ * cause of an error is returned: nothing from a failed read can reach model text.
+ */
+export async function runSafely(registry: ToolRegistry, context: ToolContext, name: string, input: unknown): Promise<SafeToolOutcome> {
+  try {
+    return { ok: true, result: await registry.run(context, name, input) };
+  } catch (error) {
+    return { ok: false, code: error instanceof ToolRefusal ? error.code : "unavailable" };
+  }
+}

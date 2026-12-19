@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createReadToolRegistry } from "./index";
 import type { BottleHistoryOutput } from "./bottle-history";
 import type { BottleEventRow } from "./ports";
-import { bottleRecord, context, fakePorts, id, OTHER_BUSINESS } from "./fixtures.test-helper";
+import { bottleRecord, context, fakePorts, id, isPlainJson, OTHER_BUSINESS } from "./fixtures.test-helper";
 
 const event = (n: number, kind: BottleEventRow["kind"], beforeMl: number, afterMl: number, reverses: number | null = null): BottleEventRow => ({
   eventId: id(1000 + n), kind, occurredAt: `2026-06-${String(n).padStart(2, "0")}T18:00:00.000Z`,
@@ -32,7 +32,31 @@ describe("bottle_history", () => {
     // The undone waste is not counted.
     expect(data.totals).toEqual({ events: 5, pouredMl: 300, wastedMl: 0 });
     expect(evidence[0]).toMatchObject({ kind: "bottle", id: id(501) });
-    expect(evidence.slice(1).map((ref) => ref.id)).toEqual(data.events.map((row) => row.eventId));
+    // Most relevant first: the bottle now, then its events newest first.
+    expect(evidence.slice(1).map((ref) => ref.id)).toEqual(data.events.map((row) => row.eventId).reverse());
+  });
+
+  it("returns plain JSON only", async () => {
+    const result = await run({ bottleId: id(501) });
+    expect(isPlainJson(result.data) && isPlainJson(result.evidence)).toBe(true);
+    expect(JSON.parse(JSON.stringify({ data: result.data, evidence: result.evidence })))
+      .toEqual({ data: result.data, evidence: result.evidence });
+  });
+
+  it("keeps one evidence ref for the bottle: 200 events show the latest 199, truncated, without totals", async () => {
+    const many = Array.from({ length: 200 }, (_, i) => ({ ...event(1, "count", 450, 450), eventId: id(2000 + i),
+      occurredAt: new Date(Date.UTC(2026, 4, 1, 0, i)).toISOString() }));
+    const { data, evidence, truncated } = await run({ bottleId: id(501) }, [bottleRecord({ events: many })], 200);
+    if (!data.found) throw new Error("expected found");
+    expect(evidence).toHaveLength(200);
+    expect(evidence[0]).toMatchObject({ kind: "bottle" });
+    expect(data.events).toHaveLength(199);
+    expect(data.events[198].eventId).toBe(id(2199));
+    expect(truncated).toBe(true);
+    expect(data.totals).toBeUndefined();
+    const fits = await run({ bottleId: id(501) }, [bottleRecord({ events: many.slice(1) })], 200);
+    expect(fits).toMatchObject({ truncated: false, data: { totals: { events: 199 } } });
+    expect(fits.evidence).toHaveLength(200);
   });
 
   it("keeps the latest events when it cuts, and drops the partial totals", async () => {

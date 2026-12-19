@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import { createReadToolRegistry } from "./index";
 import type { ReceivingRecentOutput } from "./receiving-recent";
-import { context, costRow, fakePorts, id, identity, OTHER_VENUE, receiptLine } from "./fixtures.test-helper";
+import { context, costRow, fakePorts, id, identity, isPlainJson, OTHER_VENUE, receiptLine, reversed } from "./fixtures.test-helper";
 
 const receipts = [
   receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z"),
   receiptLine(1, 2, 12, "2026-06-01T10:00:00.000Z"),
   receiptLine(2, 1, 3, "2026-06-10T10:00:00.000Z"),
-  receiptLine(3, 3, 24, "2026-06-12T10:00:00.000Z", { reversed: true, reversedAt: "2026-06-12T11:00:00.000Z" }),
+  reversed(receiptLine(3, 3, 24, "2026-06-12T10:00:00.000Z"), 3, "2026-06-12T11:00:00.000Z"),
   receiptLine(4, 1, 1, "2026-01-05T10:00:00.000Z"),
 ];
 
@@ -25,10 +25,11 @@ describe("receiving_recent", () => {
     expect(truncated).toBe(false);
     expect(data.since).toBe("2026-05-16T12:00:00.000Z");
     expect(data.receipts.map((row) => row.receiptId)).toEqual([id(603), id(602), id(601)]);
-    expect(data.receipts[2]).toMatchObject({ sourceRef: "INV-1", packagesReceived: 18, lines: [
+    expect(data.receipts[2]).not.toHaveProperty("sourceRef");
+    expect(data.receipts[2]).toMatchObject({ reversedAt: null, packagesReceived: 18, lines: [
       { packageId: identity(1).packageId, packageCount: 6 }, { packageId: identity(2).packageId, packageCount: 12 }] });
     expect(data.totals).toEqual({ receipts: 2, packagesReceived: 21, reversedReceipts: 1 });
-    expect(evidence.map((ref) => ref.kind)).toEqual(["receipt_line", "receipt_line", "receipt_line", "receipt_line"]);
+    expect(evidence.map((ref) => ref.kind)).toEqual(["receipt_line", "receipt_reversal", "receipt_line", "receipt_line", "receipt_line"]);
     expect(evidence.find((ref) => ref.id === `${id(601)}:${identity(2).packageId}`)).toMatchObject({ asOf: "2026-06-01T10:00:00.000Z" });
   });
 
@@ -44,13 +45,14 @@ describe("receiving_recent", () => {
     const { data, calls } = await run();
     for (const receipt of data.receipts) expect("costs" in receipt).toBe(false);
     expect(JSON.stringify(data)).not.toMatch(/cost|price|amount|currency/i);
-    expect(calls.map((call) => call.port)).toEqual(["receiving"]);
+    expect(calls.map((call) => call.port)).toEqual(["receiving", "receiving"]);
   });
 
   it("shows recorded cost components with the right, unsummed, unresolved as null", async () => {
     const { data, evidence, calls } = await run({}, { canSeeCost: true });
-    // Four line rows are shown, so cost components get the remaining 46 of the 50-row budget.
-    expect(calls.find((call) => call.port === "costs")?.args.slice(1)).toEqual([[id(603), id(602), id(601)], 46]);
+    // Four line rows and one reversal are shown, so cost components get the remaining 45 of the 50-row budget.
+    expect(calls.find((call) => call.port === "costs")?.args.slice(1)).toEqual([[id(603), id(602), id(601)], 45]);
+    expect(data.receipts[2]).toMatchObject({ sourceRef: "INV-1" });
     const byId = new Map(data.receipts.map((row) => [row.receiptId, row]));
     expect(byId.get(id(601))?.costs).toEqual([{ costId: id(701), component: "product", basis: "line_total", amountMinor: "12345", currency: "EUR" }]);
     expect(byId.get(id(602))?.costs).toEqual([expect.objectContaining({ amountMinor: null })]);
@@ -59,9 +61,11 @@ describe("receiving_recent", () => {
   });
 
   it("caps receipts at maxRows, marks truncated and drops the period total", async () => {
-    const { data, truncated } = await run({}, { maxRows: 2 });
+    // The reversed receipt spends one row on its line and one on its reversal.
+    const { data, truncated, evidence } = await run({}, { maxRows: 2 });
     expect(truncated).toBe(true);
-    expect(data.receipts.map((row) => row.receiptId)).toEqual([id(603), id(602)]);
+    expect(data.receipts.map((row) => row.receiptId)).toEqual([id(603)]);
+    expect(evidence).toHaveLength(2);
     expect(data.totals).toBeUndefined();
   });
 
@@ -111,7 +115,7 @@ describe("receiving_recent", () => {
     const { truncated, data, calls } = await run({}, { canSeeCost: true, maxRows: 4 });
     expect(truncated).toBe(true);
     for (const receipt of data.receipts) expect(receipt).not.toHaveProperty("costs");
-    expect(calls.map((call) => call.port)).toEqual(["receiving"]);
+    expect(calls.map((call) => call.port)).toEqual(["receiving", "receiving"]);
   });
 
   it("clips a long evidence label instead of failing the output check", async () => {
@@ -130,5 +134,58 @@ describe("receiving_recent", () => {
   it("rejects a window outside 1 to 365 days", async () => {
     await expect(run({ days: 0 })).rejects.toMatchObject({ code: "invalid_input" });
     await expect(run({ days: 4000 })).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
+  it("cites a reversal by its own event at the time it happened, and keeps the receipt date", async () => {
+    const { data, evidence } = await run();
+    expect(data.receipts[0]).toMatchObject({ receiptId: id(603), receivedAt: "2026-06-12T10:00:00.000Z",
+      reversed: true, reversedAt: "2026-06-12T11:00:00.000Z" });
+    expect(evidence.find((ref) => ref.kind === "receipt_reversal")).toMatchObject({ id: id(1203), asOf: "2026-06-12T11:00:00.000Z" });
+  });
+
+  it("never shows a typed receipt reference without cost visibility", async () => {
+    const priced = [receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z", { sourceRef: "INV-42 — $18 per bottle" })];
+    const hidden = await run({}, { data: { receipts: priced } });
+    expect(JSON.stringify([hidden.data, hidden.evidence])).not.toMatch(/INV-42|\$18/);
+    const shown = await run({}, { canSeeCost: true, data: { receipts: priced } });
+    expect(shown.data.receipts[0].sourceRef).toBe("INV-42 — $18 per bottle");
+  });
+
+  describe("a correction during the read", () => {
+    const original = receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z");
+    const replacement = receiptLine(2, 1, 8, "2026-06-01T10:00:00.000Z", { correctsReceiptId: id(601) });
+    const before = [original];
+    const after = [reversed(original, 1, "2026-06-02T10:00:00.000Z"), replacement];
+
+    it("reads again when the two reads differ, and counts the replacement only", async () => {
+      const { data, calls } = await run({}, { data: { receipts: before, laterReceipts: [after, after, after] } });
+      expect(calls.filter((call) => call.port === "receiving")).toHaveLength(4);
+      expect(data.totals).toEqual({ receipts: 1, packagesReceived: 8, reversedReceipts: 1 });
+    });
+
+    it("refuses as unavailable when the records keep changing", async () => {
+      await expect(run({}, { data: { receipts: before, laterReceipts: [after, before, after] } }))
+        .rejects.toMatchObject({ code: "unavailable" });
+    });
+
+    it("refuses as unavailable when a stable read shows an original still active beside its replacement", async () => {
+      const mixed = [original, replacement];
+      await expect(run({}, { data: { receipts: mixed } })).rejects.toMatchObject({ code: "unavailable" });
+    });
+  });
+
+  it("holds the evidence ceiling: 250 lines at maxRows 200 give 200 refs and truncated", async () => {
+    const wide = Array.from({ length: 250 }, (_, n) => receiptLine(9, n + 1, 1, "2026-06-14T10:00:00.000Z",
+      { packageId: id(20_000 + n) }));
+    const { evidence, truncated, data } = await run({}, { maxRows: 200, data: { receipts: wide } });
+    expect(evidence).toHaveLength(200);
+    expect(truncated).toBe(true);
+    expect(data.totals).toBeUndefined();
+  });
+
+  it("returns plain JSON only", async () => {
+    const { data, evidence } = await run({}, { canSeeCost: true });
+    expect(isPlainJson(data) && isPlainJson(evidence)).toBe(true);
+    expect(JSON.parse(JSON.stringify({ data, evidence }))).toEqual({ data, evidence });
   });
 });

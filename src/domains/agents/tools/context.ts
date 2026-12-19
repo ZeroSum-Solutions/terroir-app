@@ -16,7 +16,7 @@ export type EntityKind = (typeof ENTITY_KINDS)[number];
 
 export const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const uuid = z.string().regex(UUID_PATTERN);
-const text = z.string().min(1).max(200);
+const text = z.string().min(1).max(256);
 
 export const toolContextSchema = z.object({
   version: z.literal(1),
@@ -24,13 +24,13 @@ export const toolContextSchema = z.object({
     userId: uuid,
     memberId: uuid,
     role: text,
-    capabilities: z.array(text).max(100),
+    capabilities: z.array(text).max(64),
     grantRevision: text,
   }),
   place: z.object({ businessId: uuid, venueId: uuid, timezone: text }),
   screen: z.object({
     route: z.string().max(500),
-    entity: z.object({ kind: z.enum(ENTITY_KINDS), id: z.string().min(1).max(200) }).optional(),
+    entity: z.object({ kind: z.enum(ENTITY_KINDS), id: text }).optional(),
   }),
   conversation: z.object({ id: text, turn: z.number().int().min(0) }),
   limits: z.object({
@@ -55,9 +55,9 @@ export type ToolContext = {
  * The one place a tool learns where it may read. Nothing in a tool's input can
  * name a business or venue; every port call is scoped from this.
  *
- * Assumption (until the shared context lands): `actor.memberId` is the
- * actor row id the ledger checks grants against, and `actor.userId` is the
- * signed-in auth user id.
+ * `actor.memberId` is `public.actors.id`, the actor the ledger checks grants
+ * against, and `actor.userId` is the signed-in auth user id (as the server's
+ * context builder documents).
  */
 export type ToolScope = { businessId: string; venueId: string; actorId: string; actorUserId: string };
 

@@ -84,7 +84,11 @@ export interface BottleReadPort {
   readBottle(scope: ToolScope, bottleId: string): Promise<BottleRecord | null>;
 }
 
-/** One received package line of one receipt. */
+/**
+ * One received package line of one receipt. `sourceRef` is free text a person
+ * typed (often an invoice reference, which can carry a price), so tools show it
+ * only to an actor who may see cost.
+ */
 export type ReceiptLineRow = Scoped & {
   receiptId: string;
   packageId: string;
@@ -99,9 +103,12 @@ export type ReceiptLineRow = Scoped & {
   vintageYear: number | null;
   reversed: boolean;
   reversedAt: string | null;
+  /** The ledger event that reversed this receipt; set exactly when `reversed`. */
+  correctionEventId: string | null;
 };
 
 export interface ReceivingReadPort {
+  /** The whole venue's receipt lines, one read. Tools read twice and compare before they count. */
   readReceiptLines(scope: ToolScope): Promise<{ rows: ReceiptLineRow[]; observedAt: string }>;
 }
 
@@ -133,6 +140,8 @@ export type CatalogEntryRow = Scoped & WineIdentity & {
 export interface CatalogReadPort {
   /** Approvals for one package at this venue. */
   readPackage(scope: ToolScope, packageId: string): Promise<CatalogEntryRow[]>;
+  /** At most `limit` approvals of one wine at this venue; `truncated` when more exist. */
+  readWine(scope: ToolScope, wineId: string, limit: number): Promise<{ rows: CatalogEntryRow[]; truncated: boolean }>;
 }
 
 export type ToolPorts = {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { toolContextSchema, type ToolContext } from "./context";
 import {
   evidenceRefSchema,
+  TOOL_EVIDENCE_CEILING,
   TOOL_NAME_PATTERN,
   ToolRefusal,
   type AgentTool,
@@ -16,7 +17,7 @@ export type AnyAgentTool = AgentTool<unknown, unknown>;
 
 const envelopeSchema = z.strictObject({
   data: z.unknown(),
-  evidence: z.array(evidenceRefSchema).max(10_000),
+  evidence: z.array(evidenceRefSchema).max(TOOL_EVIDENCE_CEILING),
   truncated: z.boolean(),
 });
 
@@ -55,7 +56,9 @@ function jsonSchema(tool: AnyAgentTool): unknown {
  * Builds the registry conversation code calls. It is the enforcement point:
  * it re-checks capabilities on every run (it never trusts `list`), validates
  * input and output against the tool's own schemas, refuses money fields the
- * actor may not see, and refuses numbers that arrive without evidence.
+ * actor may not see, refuses numbers that arrive without evidence, and refuses
+ * a result with more evidence than `TOOL_EVIDENCE_CEILING` (each tool fits its
+ * answer inside it and marks the cut with `truncated`).
  */
 export function createToolRegistry(tools: readonly AnyAgentTool[]): ToolRegistry {
   const byName = new Map<string, AnyAgentTool>();

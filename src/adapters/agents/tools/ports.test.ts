@@ -5,7 +5,9 @@ import { BottleHistoryUnavailable, readBottleHistory } from "@/adapters/pilot/bo
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import { readApprovedCatalog, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readReceiptHistory } from "@/adapters/pilot/receiving-history";
-import { BottleReadUnavailable, createAgentReadToolRegistry, createAgentToolPorts, ReceiptCostUnavailable } from "./index";
+import {
+  BottleReadUnavailable, CatalogReadUnavailable, createAgentReadToolRegistry, createAgentToolPorts, ReceiptCostUnavailable,
+} from "./index";
 
 vi.mock("@/adapters/pilot/physical-stock", async (original) => ({ ...await original<object>(), readPhysicalStock: vi.fn() }));
 vi.mock("@/adapters/pilot/bottle-history", async (original) => ({ ...await original<object>(), readBottleHistory: vi.fn() }));
@@ -24,16 +26,26 @@ const physical = { tenantId: id(1), venueId: id(2), bottleId: id(501), lotId: id
 const observation = { startedAt: "2026-06-15T11:59:58.000Z", completedAt: "2026-06-15T11:59:59.000Z", consistency: "multiquery" as const };
 
 type Call = [string, string, ...unknown[]];
-/** A chainable stand-in for the caller's client. Each table answers with its fixed result. */
-function stubClient(results: Record<string, { data: unknown; error: unknown }>) {
+type Answer = { data: unknown; error: unknown };
+/**
+ * A chainable stand-in for the caller's client. Each table answers with its fixed
+ * result, or with the next of a list of results, one per query (the last repeats).
+ */
+function stubClient(results: Record<string, Answer | Answer[]>) {
   const calls: Call[] = [];
+  const served: Record<string, number> = {};
+  const answer = (table: string): Answer => {
+    const result = results[table];
+    if (!Array.isArray(result)) return result ?? { data: null, error: { message: "unexpected table" } };
+    const n = served[table] = (served[table] ?? 0) + 1;
+    return result[Math.min(n, result.length) - 1];
+  };
   const client = { from(table: string) {
     const query: Record<string, unknown> = {};
     for (const method of ["select", "eq", "in", "order", "limit"]) {
       query[method] = (...args: unknown[]) => { calls.push([table, method, ...args]); return query; };
     }
-    query.then = (resolve: (value: unknown) => unknown) =>
-      Promise.resolve(results[table] ?? { data: null, error: { message: "unexpected table" } }).then(resolve);
+    query.then = (resolve: (value: unknown) => unknown) => Promise.resolve(answer(table)).then(resolve);
     return query;
   } } as unknown as ReceivingDb;
   return { client, calls };
@@ -63,7 +75,7 @@ describe("agent tool ports over the pilot reads", () => {
   it("wires a registry end to end over the caller's client", async () => {
     vi.mocked(readPhysicalStock).mockResolvedValue({ observation, bottles: [], lots: [{ lotId: id(301), tenantId: id(1), venueId: id(2),
       custodyLocationId: id(401), locationLabel: "Rack 1", packageCount: 4, packageVolumeMl: 750, materializedCount: 0, identity }] });
-    const context = { version: 1 as const, actor: { userId: id(10), memberId: id(11), role: "staff", capabilities: ["catalog"], grantRevision: "g" },
+    const context = { version: 1 as const, actor: { userId: id(10), memberId: id(11), role: "staff", capabilities: ["can_receive", "can_view_catalog"], grantRevision: "g" },
       place: { businessId: id(1), venueId: id(2), timezone: "UTC" }, screen: { route: "/pilot/stock" }, conversation: { id: "c", turn: 1 },
       limits: { maxToolCalls: 4, maxRows: 10, canSeeCost: false }, policyRevision: "p" };
     const result = await createAgentReadToolRegistry(stubClient({}).client, now).run(context, "stock_on_hand", {});
@@ -73,7 +85,8 @@ describe("agent tool ports over the pilot reads", () => {
   it("maps receipt history and the catalog through the pilot scope", async () => {
     vi.mocked(readReceiptHistory).mockResolvedValue([{ receiptId: id(601), businessId: id(1), venueId: id(2), sourceRef: "INV-1",
       receivedAt: "2026-06-01T10:00:00.000Z", correctsReceiptId: null, packageId: id(201), packageCount: 6, packageVolumeMl: 750,
-      producerName: "Producer 1", wineName: "Cuvee 1", vintageKind: "year", vintageYear: 2020, reversed: false, reversedAt: null, correctionEventId: null }]);
+      producerName: "Producer 1", wineName: "Cuvee 1", vintageKind: "year", vintageYear: 2020, reversed: true,
+      reversedAt: "2026-06-02T10:00:00.000Z", correctionEventId: id(1201) }]);
     vi.mocked(readApprovedCatalog).mockResolvedValue([{ approvalId: id(801), businessId: id(1), venueId: id(2), packageId: id(201),
       packageKind: "bottle", volumeMl: 750, releaseId: id(901), vintageKind: "year", vintageYear: 2020, wineId: id(101),
       wineName: "Cuvee 1", producerId: id(902), producerName: "Producer 1", countryCode: "FR" }]);
@@ -83,7 +96,7 @@ describe("agent tool ports over the pilot reads", () => {
     expect(vi.mocked(readReceiptHistory)).toHaveBeenCalledWith(client, { businessId: id(1), venueId: id(2) });
     expect(receipts.observedAt).toBe(NOW.toISOString());
     expect(receipts.rows[0]).toMatchObject({ receiptId: id(601), packageCount: 6, volumeMl: 750 });
-    expect(receipts.rows[0]).not.toHaveProperty("correctionEventId");
+    expect(receipts.rows[0]).toMatchObject({ reversed: true, reversedAt: "2026-06-02T10:00:00.000Z", correctionEventId: id(1201) });
     const catalog = await ports.catalog.readPackage(scope, id(201));
     expect(vi.mocked(readApprovedCatalog)).toHaveBeenCalledWith(client, { businessId: id(1), venueId: id(2) }, id(201));
     expect(catalog[0]).toMatchObject({ approvalId: id(801), packageId: id(201), wineId: id(101), countryCode: "FR" });
@@ -128,6 +141,33 @@ describe("bottle port", () => {
     await expect(createAgentToolPorts(failing.client, now).bottles.readBottle(scope, id(599))).rejects.toBeInstanceOf(BottleReadUnavailable);
   });
 
+  it("reads again when the history and the place disagree, and stamps the time the agreeing pair completed", async () => {
+    vi.mocked(readBottleHistory).mockResolvedValue(history);
+    let tick = 0;
+    const clock = () => new Date(NOW.getTime() + 1000 * tick++);
+    const moved = stubClient({ pilot_stock_bottles: [{ data: [{ ...stockRow, state_version: 4 }], error: null }, { data: [stockRow], error: null }] });
+    const record = await createAgentToolPorts(moved.client, clock).bottles.readBottle(scope, id(501));
+    expect(vi.mocked(readBottleHistory)).toHaveBeenCalledTimes(2);
+    expect(record?.observedAt).toBe(new Date(NOW.getTime() + 1000 * (tick - 1)).toISOString());
+    expect(record?.observedAt).not.toBe(observation.completedAt);
+  });
+
+  it("refuses after a second disagreement: a moved, retired or reappearing bottle", async () => {
+    const cases: [typeof history, unknown[]][] = [
+      [history, [{ ...stockRow, state_version: 4 }]],
+      [history, []],
+      [{ ...history, retired: true }, [stockRow]],
+      [history, [{ ...stockRow, remaining_ml: 300 }]],
+    ];
+    for (const [read, rows] of cases) {
+      vi.mocked(readBottleHistory).mockReset();
+      vi.mocked(readBottleHistory).mockResolvedValue(read);
+      const stub = stubClient({ pilot_stock_bottles: { data: rows, error: null } });
+      await expect(createAgentToolPorts(stub.client, now).bottles.readBottle(scope, id(501))).rejects.toThrow("bottle_read_inconsistent");
+      expect(vi.mocked(readBottleHistory)).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("refuses a place read that does not match", async () => {
     vi.mocked(readBottleHistory).mockResolvedValue(history);
     const twice = stubClient({ pilot_stock_bottles: { data: [stockRow, stockRow], error: null } });
@@ -139,14 +179,14 @@ describe("bottle port", () => {
 
 describe("receipt cost port", () => {
   const cost = (n: number, overrides: Record<string, unknown> = {}) => ({ id: id(700 + n), owner_tenant_id: id(1), venue_id: id(2),
-    receipt_id: id(601), receipt_line_id: null, component_kind: "product", amount_minor: 12345, currency: "EUR", basis: "line_total",
+    receipt_id: id(601), receipt_line_id: null, component_kind: "product", amount_minor: "12345", currency: "EUR", basis: "line_total",
     normalization_status: "normalized", recorded_at: "2026-06-10T09:00:00+00:00", ...overrides });
 
   it("makes one bounded query keyed by the shown receipts", async () => {
     const { client, calls } = stubClient({ stock_receipt_costs: { data: [cost(1), cost(2, { amount_minor: null, normalization_status: "unresolved" })], error: null } });
     const result = await createAgentToolPorts(client, now).costs.readCosts(scope, [id(601), id(601)], 5);
     expect(calls).toEqual([
-      ["stock_receipt_costs", "select", "id,owner_tenant_id,venue_id,receipt_id,receipt_line_id,component_kind,amount_minor,currency,basis,normalization_status,recorded_at"],
+      ["stock_receipt_costs", "select", "id,owner_tenant_id,venue_id,receipt_id,receipt_line_id,component_kind,amount_minor::text,currency,basis,normalization_status,recorded_at"],
       ["stock_receipt_costs", "eq", "owner_tenant_id", id(1)], ["stock_receipt_costs", "eq", "venue_id", id(2)],
       ["stock_receipt_costs", "in", "receipt_id", [id(601)]], ["stock_receipt_costs", "order", "receipt_id"],
       ["stock_receipt_costs", "order", "id"], ["stock_receipt_costs", "limit", 6],
@@ -169,5 +209,47 @@ describe("receipt cost port", () => {
     await expect(createAgentToolPorts(failing.client, now).costs.readCosts(scope, [id(601)], 5)).rejects.toBeInstanceOf(ReceiptCostUnavailable);
     const other = stubClient({ stock_receipt_costs: { data: [cost(1, { receipt_id: id(699) })], error: null } });
     await expect(createAgentToolPorts(other.client, now).costs.readCosts(scope, [id(601)], 5)).rejects.toThrow("receipt_cost_scope_mismatch");
+  });
+
+  it("carries a bigint amount past the safe-integer range intact, as text, and refuses anything else", async () => {
+    const big = "9223372036854775807";
+    const ok = stubClient({ stock_receipt_costs: { data: [cost(1, { amount_minor: big }), cost(2, { amount_minor: "-42" })], error: null } });
+    expect((await createAgentToolPorts(ok.client, now).costs.readCosts(scope, [id(601)], 5)).rows.map((row) => row.amountMinor))
+      .toEqual([big, "-42"]);
+    for (const bad of [12345, "9223372036854775808", "1.5", "007", "1e3"]) {
+      const stub = stubClient({ stock_receipt_costs: { data: [cost(1, { amount_minor: bad })], error: null } });
+      await expect(createAgentToolPorts(stub.client, now).costs.readCosts(scope, [id(601)], 5)).rejects.toThrow("receipt_cost_unreadable");
+    }
+  });
+});
+
+describe("catalog port by wine", () => {
+  const approval = (n: number, overrides: Record<string, unknown> = {}) => ({ approval_id: id(800 + n), business_id: id(1), venue_id: id(2),
+    package_id: id(200 + n), package_kind: "bottle", volume_ml: 750, release_id: id(900 + n), vintage_kind: "year", vintage_year: 2020,
+    wine_id: id(101), wine_name: "Cuvee 1", producer_id: id(902), producer_name: "Producer 1", country_code: "FR", ...overrides });
+
+  it("makes one bounded, venue-scoped query for the wine", async () => {
+    const { client, calls } = stubClient({ pilot_v1_approved_catalog: { data: [approval(1), approval(2), approval(3)], error: null } });
+    const result = await createAgentToolPorts(client, now).catalog.readWine(scope, id(101).toUpperCase(), 2);
+    expect(calls.filter(([, method]) => method !== "select")).toEqual([
+      ["pilot_v1_approved_catalog", "eq", "business_id", id(1)], ["pilot_v1_approved_catalog", "eq", "venue_id", id(2)],
+      ["pilot_v1_approved_catalog", "eq", "wine_id", id(101)], ["pilot_v1_approved_catalog", "order", "approval_id"],
+      ["pilot_v1_approved_catalog", "limit", 3],
+    ]);
+    expect(result).toMatchObject({ truncated: true, rows: [{ approvalId: id(801), wineId: id(101), packageId: id(201), businessId: id(1) },
+      { approvalId: id(802) }] });
+  });
+
+  it("refuses errors, unreadable rows and rows for another wine", async () => {
+    for (const [answer, reason] of [
+      [{ data: null, error: { message: "denied" } }, "catalog_wine_unavailable"],
+      [{ data: [{ ...approval(1), volume_ml: "x" }], error: null }, "catalog_wine_unreadable"],
+      [{ data: [approval(1, { wine_id: id(199) })], error: null }, "catalog_wine_mismatch"],
+    ] as const) {
+      const stub = stubClient({ pilot_v1_approved_catalog: answer });
+      const error = await createAgentToolPorts(stub.client, now).catalog.readWine(scope, id(101), 5).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(CatalogReadUnavailable);
+      expect(error).toMatchObject({ message: reason });
+    }
   });
 });

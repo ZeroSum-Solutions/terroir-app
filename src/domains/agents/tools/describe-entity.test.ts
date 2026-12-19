@@ -3,18 +3,23 @@ import { describe, expect, it } from "vitest";
 import { createReadToolRegistry } from "./index";
 import type { DescribeEntityOutput } from "./describe-entity";
 import type { ToolContext } from "./context";
-import { bottle, bottleRecord, catalogEntry, context, fakePorts, id, identity, lot, receiptLine } from "./fixtures.test-helper";
+import {
+  bottle, bottleRecord, catalogEntry, context, fakePorts, id, identity, isPlainJson, lot, receiptLine, reversed, type FakeData,
+} from "./fixtures.test-helper";
 
 type Entity = NonNullable<ToolContext["screen"]["entity"]>;
 
-async function describeOn(entity: Entity | undefined, maxRows = 50) {
+const PRICED_REF = "INV-42 — $18 per bottle";
+
+async function describeOn(entity: Entity | undefined, maxRows = 50, data: FakeData = {}, canSeeCost = false) {
   const { ports, calls } = fakePorts({
     bottles: [bottleRecord()],
     catalog: [catalogEntry(1)],
     stock: { lots: [lot(1, 1, 4, identity(1)), lot(2, 2, 2, identity(1))], bottles: [bottle(1, 1, 1, "open", 300, identity(1))] },
     receipts: [receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z"), receiptLine(1, 2, 12, "2026-06-01T10:00:00.000Z")],
+    ...data,
   });
-  const result = await createReadToolRegistry(ports).run(context({ entity, maxRows }), "screen_describe_entity", {});
+  const result = await createReadToolRegistry(ports).run(context({ entity, maxRows, canSeeCost }), "screen_describe_entity", {});
   return { ...result, data: result.data as DescribeEntityOutput, calls };
 }
 
@@ -52,11 +57,61 @@ describe("screen_describe_entity", () => {
     expect(data.facts.some((fact) => typeof fact.value === "number")).toBe(false);
   });
 
+  it("counts places, not package-place groups: a 750 ml and a magnum on one rack are one place", async () => {
+    const magnum = identity(1, { packageId: id(209), volumeMl: 1500 });
+    const { data } = await describeOn({ kind: "wine", id: identity(1).wineId }, 50,
+      { stock: { lots: [lot(1, 1, 4, identity(1)), lot(2, 1, 1, magnum)] } });
+    expect(data).toMatchObject({ described: true, title: "Producer 1 · Cuvee 1 · 2020", facts: [
+      { label: "sealed packages on hand", value: 5 }, { label: "open bottles", value: 0 }, { label: "places", value: 1 }] });
+  });
+
+  it("names a wine without a vintage when its packages do not share one", async () => {
+    const older = identity(1, { packageId: id(209), vintageYear: 2019 });
+    const { data } = await describeOn({ kind: "wine", id: identity(1).wineId }, 50,
+      { stock: { lots: [lot(1, 1, 4, identity(1)), lot(2, 1, 1, older)] } });
+    expect(data).toMatchObject({ described: true, title: "Producer 1 · Cuvee 1" });
+  });
+
+  it("describes an approved wine with nothing on hand, citing the approval and the empty stock read", async () => {
+    const { data, evidence, truncated } = await describeOn({ kind: "wine", id: identity(1).wineId }, 50, { stock: { lots: [] } });
+    expect(truncated).toBe(false);
+    expect(data).toEqual({ described: true, kind: "wine", id: identity(1).wineId, title: "Producer 1 · Cuvee 1 · 2020", facts: [
+      { label: "on hand", value: "none" }, { label: "approved at this venue", value: "yes" }, { label: "approved packages", value: 1 }] });
+    expect(evidence.map((ref) => ref.kind)).toEqual(["stock_read", "catalog_approval"]);
+  });
+
   it("describes a delivery from its receipt lines", async () => {
-    const { data, evidence } = await describeOn({ kind: "delivery", id: id(601) });
+    const { data, evidence } = await describeOn({ kind: "delivery", id: id(601) }, 50, {}, true);
     expect(data).toMatchObject({ described: true, kind: "delivery", title: "Receipt INV-1",
       facts: expect.arrayContaining([{ label: "packages received", value: 18 }, { label: "wines", value: 2 }]) });
     expect(evidence).toHaveLength(2);
+  });
+
+  it("never shows a typed receipt reference without cost visibility", async () => {
+    const receipts = [receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z", { sourceRef: PRICED_REF })];
+    const hidden = await describeOn({ kind: "delivery", id: id(601) }, 50, { receipts });
+    expect(hidden.data).toMatchObject({ title: "Receipt received 2026-06-01" });
+    expect(JSON.stringify([hidden.data, hidden.evidence])).not.toMatch(/INV-42|\$18/);
+    const shown = await describeOn({ kind: "delivery", id: id(601) }, 50, { receipts }, true);
+    expect(shown.data).toMatchObject({ title: `Receipt ${PRICED_REF}` });
+  });
+
+  it("cites a reversed delivery's reversal at the time it happened", async () => {
+    const receipts = [reversed(receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z"), 1, "2026-06-03T09:00:00.000Z")];
+    const { data, evidence } = await describeOn({ kind: "delivery", id: id(601) }, 50, { receipts });
+    expect(data).toMatchObject({ facts: expect.arrayContaining([{ label: "received at", value: "2026-06-01T10:00:00.000Z" },
+      { label: "reversed at", value: "2026-06-03T09:00:00.000Z" }]) });
+    expect(evidence).toEqual([expect.objectContaining({ kind: "receipt_line", asOf: "2026-06-01T10:00:00.000Z" }),
+      expect.objectContaining({ kind: "receipt_reversal", id: id(1201), asOf: "2026-06-03T09:00:00.000Z" })]);
+  });
+
+  it("returns plain JSON only, for every kind", async () => {
+    for (const kind of ["bottle", "package", "wine", "delivery"] as const) {
+      const entityId = { bottle: id(501), package: identity(1).packageId, wine: identity(1).wineId, delivery: id(601) }[kind];
+      const { data, evidence } = await describeOn({ kind, id: entityId });
+      expect(isPlainJson(data) && isPlainJson(evidence)).toBe(true);
+      expect(JSON.parse(JSON.stringify({ data, evidence }))).toEqual({ data, evidence });
+    }
   });
 
   it("finds nothing for an id outside this venue's records", async () => {

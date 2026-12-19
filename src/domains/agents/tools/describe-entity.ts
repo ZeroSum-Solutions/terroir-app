@@ -1,11 +1,16 @@
 import { z } from "zod";
 
 import { ENTITY_KINDS, scopeOf, UUID_PATTERN, type EntityKind, type ToolContext } from "./context";
-import { rowCap, TOOL_CAPABILITIES, type AgentTool, type EvidenceRef, type ToolResult } from "./contract";
+import { rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, type AgentTool, type EvidenceRef, type ToolResult } from "./contract";
 import { bottleEvidence } from "./bottle-history";
-import { evidenceRef, wineLabel } from "./labels";
+import { evidenceRef, receiptName, wineLabel, wineTitle } from "./labels";
 import { assertScoped, type ToolPorts } from "./ports";
+import { readReceiptsConsistently } from "./receipt-read";
+import { lineEvidence, reversalEvidence } from "./receiving-recent";
 import { summarizeStock } from "./stock-on-hand";
+
+/** Rows and refs one description may use. */
+const budgetOf = (context: ToolContext) => Math.min(rowCap(context), TOOL_EVIDENCE_CEILING);
 
 const inputSchema = z.strictObject({});
 export type DescribeEntityInput = z.infer<typeof inputSchema>;
@@ -62,43 +67,67 @@ async function describePackage(ports: ToolPorts, context: ToolContext, id: strin
   ] }, evidence, truncated: false };
 }
 
+/**
+ * A wine approved at this venue with nothing on hand: the screen can show it,
+ * so it is described from its approvals (one bounded read) and the empty stock
+ * read. A wine with neither stays not found.
+ */
+async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: string, stockAsOf: string): Promise<Result> {
+  const scope = scopeOf(context);
+  const { rows, truncated } = await ports.catalog.readWine(scope, id, budgetOf(context) - 1);
+  assertScoped(scope, rows);
+  const approvals = rows.filter((row) => row.wineId === id);
+  const title = wineTitle(approvals);
+  if (title === null) return missing("wine");
+  const asOf = ports.now().toISOString();
+  const evidence: EvidenceRef[] = [
+    evidenceRef("stock_read", scope.venueId, `no stock of ${title} at this venue`, stockAsOf),
+    ...approvals.map((row) => evidenceRef("catalog_approval", row.approvalId, `approved · ${wineLabel(row)}`, asOf)),
+  ];
+  return { data: { described: true, kind: "wine", id, title, facts: [
+    { label: "on hand", value: "none" },
+    { label: "approved at this venue", value: "yes" },
+    ...(truncated ? [] : [{ label: "approved packages", value: approvals.length }]),
+  ] }, evidence, truncated };
+}
+
 async function describeWine(ports: ToolPorts, context: ToolContext, id: string): Promise<Result> {
   const scope = scopeOf(context);
   const snapshot = await ports.stock.readStock(scope);
   assertScoped(scope, [...snapshot.lots, ...snapshot.bottles]);
   const summary = summarizeStock(snapshot, { wineId: id }, rowCap(context));
-  const first = summary.groups[0];
-  if (!first) return missing("wine");
-  const title = `${first.wine.split(" · ").slice(0, -1).join(" · ")}`;
+  const title = wineTitle(summary.identities);
+  if (title === null) return describeApprovedWine(ports, context, id, snapshot.observedAt);
+  // A group is a package at a place, so a 750 ml and a magnum on one rack are one place.
   const facts = summary.totals ? [
     { label: "sealed packages on hand", value: summary.totals.sealedPackages },
     { label: "open bottles", value: summary.totals.openBottles },
-    { label: "places", value: summary.totals.groups },
-  ] : [{ label: "on hand", value: "too many places to total here; use stock_on_hand" }];
+    { label: "places", value: new Set(summary.groups.map((group) => group.locationId)).size },
+  ] : [{ label: "on hand", value: "too many records to total here; use stock_on_hand" }];
   return { data: { described: true, kind: "wine", id, title, facts }, evidence: summary.evidence, truncated: summary.truncated };
 }
 
 async function describeDelivery(ports: ToolPorts, context: ToolContext, id: string): Promise<Result> {
   const scope = scopeOf(context);
-  const { rows } = await ports.receiving.readReceiptLines(scope);
-  assertScoped(scope, rows);
+  const { rows } = await readReceiptsConsistently(ports, scope);
   const lines = rows.filter((row) => row.receiptId === id)
     .sort((a, b) => wineLabel(a).localeCompare(wineLabel(b)) || a.packageId.localeCompare(b.packageId));
   const head = lines[0];
   if (!head) return missing("delivery");
-  const shown = lines.slice(0, rowCap(context));
+  const shown = lines.slice(0, budgetOf(context) - (head.reversed ? 1 : 0));
   const truncated = shown.length < lines.length;
-  const evidence: EvidenceRef[] = shown.map((row) => evidenceRef("receipt_line", `${row.receiptId}:${row.packageId}`,
-    `${row.packageCount} received · ${wineLabel(row)}${row.reversed ? " · reversed" : ""}`, row.receivedAt));
+  const evidence: EvidenceRef[] = [...shown.map(lineEvidence), ...(head.reversed ? [reversalEvidence(head)] : [])];
   const facts = [
     { label: "received at", value: head.receivedAt },
     { label: "reversed", value: head.reversed ? "yes" : "no" },
+    ...(head.reversed && head.reversedAt ? [{ label: "reversed at", value: head.reversedAt }] : []),
     ...(truncated ? [] : [
       { label: "wines", value: lines.length },
       { label: "packages received", value: lines.reduce((sum, row) => sum + row.packageCount, 0) },
     ]),
   ];
-  return { data: { described: true, kind: "delivery", id, title: `Receipt ${head.sourceRef}`, facts }, evidence, truncated };
+  return { data: { described: true, kind: "delivery", id, title: receiptName(head, context.limits.canSeeCost), facts },
+    evidence, truncated };
 }
 
 export function describeEntityTool(ports: ToolPorts): AgentTool<DescribeEntityInput, DescribeEntityOutput> {
@@ -108,7 +137,7 @@ export function describeEntityTool(ports: ToolPorts): AgentTool<DescribeEntityIn
       + "Takes no input: the entity comes from the screen, never from the conversation.",
     inputSchema,
     outputSchema,
-    requires: [TOOL_CAPABILITIES.catalog],
+    requires: [TOOL_CAPABILITIES.viewCatalog],
     effect: "read",
     async run(context) {
       const entity = context.screen.entity;

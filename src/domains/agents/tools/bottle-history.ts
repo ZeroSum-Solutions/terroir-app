@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 import { scopeOf } from "./context";
-import { isoTime, rowCap, TOOL_CAPABILITIES, toolUuid, type AgentTool, type EvidenceRef } from "./contract";
+import {
+  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, type AgentTool, type EvidenceRef,
+} from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type BottleRecord, type ToolPorts } from "./ports";
 
@@ -70,19 +72,21 @@ export function bottleHistoryTool(ports: ToolPorts): AgentTool<BottleHistoryInpu
       + "moved, counted, closed), from the bottle's own ledger events at this venue.",
     inputSchema,
     outputSchema,
-    requires: [TOOL_CAPABILITIES.catalog],
+    requires: [TOOL_CAPABILITIES.viewCatalog],
     effect: "read",
     async run(context, input) {
       const scope = scopeOf(context);
       const record = await ports.bottles.readBottle(scope, input.bottleId.toLowerCase());
       if (record === null) return { data: { found: false, bottleId: input.bottleId }, evidence: [], truncated: false };
       assertScoped(scope, [record]);
-      const cap = rowCap(context);
+      // One evidence ref is the bottle itself; the events share what is left.
+      const cap = Math.min(rowCap(context), TOOL_EVIDENCE_CEILING - 1);
       const shown = record.events.slice(-cap);
       const truncated = shown.length < record.events.length;
       const wine = record.identity ? wineLabel(record.identity) : null;
-      const evidence: EvidenceRef[] = [bottleEvidence(record), ...shown.map((event) => evidenceRef("bottle_event", event.eventId,
-        `${event.kind}: ${event.beforeMl} → ${event.afterMl} ml${wine ? ` · ${wine}` : ""}`, event.occurredAt))];
+      // Most relevant first: the bottle as it is now, then its events newest first.
+      const evidence: EvidenceRef[] = [bottleEvidence(record), ...[...shown].reverse().map((event) => evidenceRef("bottle_event",
+        event.eventId, `${event.kind}: ${event.beforeMl} → ${event.afterMl} ml${wine ? ` · ${wine}` : ""}`, event.occurredAt))];
       return {
         data: {
           found: true,

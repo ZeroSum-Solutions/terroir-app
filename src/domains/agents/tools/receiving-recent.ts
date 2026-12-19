@@ -1,9 +1,12 @@
 import { z } from "zod";
 
 import { scopeOf } from "./context";
-import { isoTime, rowCap, TOOL_CAPABILITIES, toolUuid, type AgentTool, type EvidenceRef } from "./contract";
+import {
+  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, type AgentTool, type EvidenceRef,
+} from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type ReceiptCostRow, type ReceiptLineRow, type ToolPorts } from "./ports";
+import { readReceiptsConsistently } from "./receipt-read";
 
 const DEFAULT_DAYS = 30;
 const inputSchema = z.strictObject({
@@ -23,9 +26,12 @@ const costSchema = z.strictObject({
 });
 const receiptSchema = z.strictObject({
   receiptId: toolUuid,
+  /** When the delivery was received; a reversal keeps this and adds `reversedAt`. */
   receivedAt: isoTime,
-  sourceRef: z.string(),
+  /** The typed receipt reference. Present only for an actor who may see cost: it can carry a price. */
+  sourceRef: z.string().optional(),
   reversed: z.boolean(),
+  reversedAt: isoTime.nullable(),
   correctsReceiptId: toolUuid.nullable(),
   lines: z.array(z.strictObject({ packageId: toolUuid, wine: z.string(), packageCount: count })),
   /** Present only when every line of the receipt is shown. */
@@ -50,9 +56,15 @@ function groupReceipts(rows: ReceiptLineRow[]): Map<string, ReceiptLineRow[]> {
   return receipts;
 }
 
-function lineEvidence(row: ReceiptLineRow): EvidenceRef {
+export function lineEvidence(row: ReceiptLineRow): EvidenceRef {
   return evidenceRef("receipt_line", `${row.receiptId}:${row.packageId}`,
     `${row.packageCount} received · ${wineLabel(row)}${row.reversed ? " · reversed" : ""}`, row.receivedAt);
+}
+
+/** The reversal is cited at the time it happened, by its own ledger event. */
+export function reversalEvidence(row: ReceiptLineRow): EvidenceRef {
+  return evidenceRef("receipt_reversal", row.correctionEventId ?? row.receiptId,
+    `reversed · receipt received ${row.receivedAt.slice(0, 10)}`, row.reversedAt ?? row.receivedAt);
 }
 
 function costEvidence(row: ReceiptCostRow): EvidenceRef {
@@ -67,37 +79,40 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
       + "from the receiving ledger. Reversed receipts are marked and left out of totals.",
     inputSchema,
     outputSchema,
-    requires: [TOOL_CAPABILITIES.catalog],
+    requires: [TOOL_CAPABILITIES.viewCatalog],
     effect: "read",
     async run(context, input) {
       const scope = scopeOf(context);
       const cap = rowCap(context);
       const now = ports.now();
       const since = new Date(now.getTime() - (input.days ?? DEFAULT_DAYS) * 86_400_000).toISOString();
-      const { rows, observedAt } = await ports.receiving.readReceiptLines(scope);
-      assertScoped(scope, rows);
+      const { rows, observedAt } = await readReceiptsConsistently(ports, scope);
 
       const wanted = input.packageId?.toLowerCase();
       const recent = rows.filter((row) => Date.parse(row.receivedAt) >= Date.parse(since)
         && (wanted === undefined || row.packageId === wanted));
       const ordered = [...groupReceipts(recent).values()]
         .sort((a, b) => Date.parse(b[0].receivedAt) - Date.parse(a[0].receivedAt) || a[0].receiptId.localeCompare(b[0].receiptId));
-      // One row budget for the whole answer: receipt lines first, newest receipt first, then cost components.
-      let budget = cap;
+      // One budget for the whole answer, in rows and in evidence refs alike: each receipt line, each
+      // reversal and each cost component is one row and one ref. Lines first, newest receipt first, then costs.
+      let budget = Math.min(cap, TOOL_EVIDENCE_CEILING);
       let linesCut = false;
       const evidence: EvidenceRef[] = [];
       const receipts: Receipt[] = [];
       for (const lines of ordered) {
-        if (budget === 0) { linesCut = true; break; }
+        const head = lines[0];
+        const reversalRefs = head.reversed ? 1 : 0;
+        if (budget < reversalRefs + 1) { linesCut = true; break; }
+        budget -= reversalRefs;
         const sorted = [...lines].sort((a, b) => wineLabel(a).localeCompare(wineLabel(b)) || a.packageId.localeCompare(b.packageId));
         const shownLines = sorted.slice(0, budget);
         budget -= shownLines.length;
         if (shownLines.length < sorted.length) linesCut = true;
-        evidence.push(...shownLines.map(lineEvidence));
-        const head = lines[0];
+        evidence.push(...shownLines.map(lineEvidence), ...(head.reversed ? [reversalEvidence(head)] : []));
         receipts.push({
-          receiptId: head.receiptId, receivedAt: head.receivedAt, sourceRef: head.sourceRef, reversed: head.reversed,
-          correctsReceiptId: head.correctsReceiptId,
+          receiptId: head.receiptId, receivedAt: head.receivedAt,
+          ...(context.limits.canSeeCost ? { sourceRef: head.sourceRef } : {}),
+          reversed: head.reversed, reversedAt: head.reversedAt, correctsReceiptId: head.correctsReceiptId,
           lines: shownLines.map((line) => ({ packageId: line.packageId, wine: wineLabel(line), packageCount: line.packageCount })),
           ...(shownLines.length === sorted.length ? { packagesReceived: sorted.reduce((sum, line) => sum + line.packageCount, 0) } : {}),
         });
@@ -105,7 +120,7 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
 
       let costsCut = false;
       if (context.limits.canSeeCost && receipts.length > 0) {
-        if (budget === 0) {
+        if (budget <= 0) {
           // No rows left for cost: say so through `truncated`; no receipt claims "no cost recorded".
           costsCut = true;
         } else {

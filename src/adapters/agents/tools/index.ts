@@ -5,7 +5,7 @@ import { createCatalogReadPort, createReceiptCostPort, createReceivingReadPort }
 import { createStockReadPort } from "./stock-ports";
 
 export { BottleReadUnavailable } from "./bottle-port";
-export { ReceiptCostUnavailable } from "./receiving-ports";
+export { CatalogReadUnavailable, ReceiptCostUnavailable } from "./receiving-ports";
 export { custodyScope, pilotScope } from "./stock-ports";
 
 /**

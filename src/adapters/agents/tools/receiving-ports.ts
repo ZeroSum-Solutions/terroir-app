@@ -17,14 +17,37 @@ export function createReceivingReadPort(client: ReceivingDb, now: () => Date): R
           sourceRef: row.sourceRef, receivedAt: row.receivedAt, correctsReceiptId: row.correctsReceiptId,
           packageCount: row.packageCount, volumeMl: row.packageVolumeMl, producerName: row.producerName,
           wineName: row.wineName, vintageKind: row.vintageKind, vintageYear: row.vintageYear,
-          reversed: row.reversed, reversedAt: row.reversedAt,
+          reversed: row.reversed, reversedAt: row.reversedAt, correctionEventId: row.correctionEventId,
         })),
       };
     },
   };
 }
 
-/** Approvals for one package, over the existing `readApprovedCatalog` with its package filter. */
+const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).transform((value) => value.toLowerCase());
+
+/** The approved-catalog view's columns, as `readApprovedCatalog` reads them. */
+const CATALOG_COLUMNS = "approval_id,business_id,venue_id,package_id,package_kind,volume_ml,release_id,"
+  + "vintage_kind,vintage_year,wine_id,wine_name,producer_id,producer_name,country_code";
+const catalogRowSchema = z.object({
+  approval_id: uuid, business_id: uuid, venue_id: uuid, package_id: uuid, package_kind: z.string(),
+  volume_ml: z.number().int().positive(), vintage_kind: z.enum(["unknown", "non_vintage", "year"]),
+  vintage_year: z.number().int().nullable(), wine_id: uuid, wine_name: z.string(), producer_name: z.string(),
+  country_code: z.string().nullable(),
+});
+
+export class CatalogReadUnavailable extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "CatalogReadUnavailable";
+  }
+}
+
+/**
+ * Approvals for one package over the existing `readApprovedCatalog` (package
+ * filter), and for one wine with ONE bounded query (`limit + 1` rows) on the
+ * same view, with the same scope predicates.
+ */
 export function createCatalogReadPort(client: ReceivingDb): CatalogReadPort {
   return {
     async readPackage(scope, packageId) {
@@ -35,15 +58,42 @@ export function createCatalogReadPort(client: ReceivingDb): CatalogReadPort {
         wineName: row.wineName, vintageKind: row.vintageKind, vintageYear: row.vintageYear, volumeMl: row.volumeMl,
       }));
     },
+    async readWine(scope, wineId, limit) {
+      const wanted = uuid.parse(wineId);
+      const { data, error } = await client.from("pilot_v1_approved_catalog").select(CATALOG_COLUMNS)
+        .eq("business_id", scope.businessId).eq("venue_id", scope.venueId).eq("wine_id", wanted)
+        .order("approval_id").limit(limit + 1);
+      if (error) throw new CatalogReadUnavailable("catalog_wine_unavailable");
+      const parsed = z.array(catalogRowSchema).safeParse(data ?? []);
+      if (!parsed.success) throw new CatalogReadUnavailable("catalog_wine_unreadable");
+      if (parsed.data.some((row) => row.wine_id !== wanted)) throw new CatalogReadUnavailable("catalog_wine_mismatch");
+      const rows = parsed.data.slice(0, limit).map((row) => ({
+        businessId: row.business_id, venueId: row.venue_id, approvalId: row.approval_id, packageId: row.package_id,
+        packageKind: row.package_kind, countryCode: row.country_code, wineId: row.wine_id, producerName: row.producer_name,
+        wineName: row.wine_name, vintageKind: row.vintage_kind, vintageYear: row.vintage_year, volumeMl: row.volume_ml,
+      }));
+      return { rows, truncated: parsed.data.length > limit };
+    },
   };
 }
-
-const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).transform((value) => value.toLowerCase());
-const COST_COLUMNS = "id,owner_tenant_id,venue_id,receipt_id,receipt_line_id,component_kind,amount_minor,currency,basis,normalization_status,recorded_at";
+/**
+ * `amount_minor` is a bigint: it is cast to text in the select, so a value past
+ * the JavaScript safe-integer range arrives intact as a decimal string.
+ */
+const COST_COLUMNS = "id,owner_tenant_id,venue_id,receipt_id,receipt_line_id,component_kind,amount_minor::text,currency,basis,"
+  + "normalization_status,recorded_at";
+const BIGINT_MAX = BigInt("9223372036854775807");
+const BIGINT_TEXT = /^-?(0|[1-9][0-9]{0,18})$/;
+/** A decimal integer string inside the bigint range (zod would run a separate refine even after a failed regex). */
+const bigintText = z.string().refine((value) => {
+  if (!BIGINT_TEXT.test(value)) return false;
+  const n = BigInt(value);
+  return n <= BIGINT_MAX && n >= -BIGINT_MAX - BigInt(1);
+});
 const costRowSchema = z.object({
   id: uuid, owner_tenant_id: uuid, venue_id: uuid, receipt_id: uuid, receipt_line_id: uuid.nullable(),
   component_kind: z.enum(["product", "tax", "freight", "discount", "deposit", "duty", "other"]),
-  amount_minor: z.union([z.number().int().refine(Number.isSafeInteger), z.string().regex(/^-?[0-9]{1,19}$/)]).nullable(),
+  amount_minor: bigintText.nullable(),
   currency: z.string().regex(/^[A-Z]{3}$/),
   basis: z.enum(["per_package", "line_total", "document_total"]),
   normalization_status: z.enum(["normalized", "unresolved"]),
@@ -80,7 +130,7 @@ export function createReceiptCostPort(client: ReceivingDb): ReceiptCostPort {
       const rows = parsed.data.slice(0, limit).map((row) => ({
         businessId: row.owner_tenant_id, venueId: row.venue_id, costId: row.id, receiptId: row.receipt_id,
         receiptLineId: row.receipt_line_id, component: row.component_kind, basis: row.basis, currency: row.currency,
-        amountMinor: row.normalization_status === "normalized" && row.amount_minor !== null ? String(row.amount_minor) : null,
+        amountMinor: row.normalization_status === "normalized" ? row.amount_minor : null,
         recordedAt: row.recorded_at,
       }));
       return { rows, truncated: parsed.data.length > limit };

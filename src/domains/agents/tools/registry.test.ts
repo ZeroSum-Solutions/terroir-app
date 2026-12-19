@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { createReadTools, createReadToolRegistry, createToolRegistry, ToolRefusal, type AgentTool, type AnyAgentTool } from "./index";
+import {
+  createReadTools, createReadToolRegistry, createToolRegistry, runSafely, TOOL_EVIDENCE_CEILING, ToolRefusal, type AgentTool, type AnyAgentTool,
+  type ToolContext,
+} from "./index";
 import { BUSINESS, context, fakePorts, id, identity, lot, OBSERVED, OTHER_BUSINESS, OTHER_VENUE, VENUE } from "./fixtures.test-helper";
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
@@ -11,7 +14,7 @@ async function refusal(promise: Promise<unknown>): Promise<string> {
 
 function fakeTool(overrides: Partial<AgentTool<{ n?: number }, unknown>> = {}): AnyAgentTool {
   return {
-    name: "fake_tool", description: "test", requires: ["catalog"], effect: "read",
+    name: "fake_tool", description: "test", requires: ["can_view_catalog"], effect: "read",
     inputSchema: z.strictObject({ n: z.number().optional() }),
     outputSchema: z.strictObject({ count: z.number() }),
     run: async () => ({ data: { count: 1 }, evidence: [{ kind: "stock_lot", id: "x", label: "x", asOf: OBSERVED }], truncated: false }),
@@ -40,7 +43,7 @@ describe("tool registry", () => {
     const { ports, calls } = fakePorts({ stock });
     const registry = createReadToolRegistry(ports);
     for (const name of ["stock_on_hand", "bottle_history", "receiving_recent", "screen_describe_entity"]) {
-      expect(await refusal(registry.run(context({ capabilities: ["receive"] }), name, { bottleId: id(501) }))).toBe("forbidden");
+      expect(await refusal(registry.run(context({ capabilities: ["can_receive", "view_cost"] }), name, { bottleId: id(501) }))).toBe("forbidden");
     }
     expect(calls).toEqual([]);
   });
@@ -100,10 +103,10 @@ describe("tool registry", () => {
     expect(() => createToolRegistry([fakeTool({ effect: "write" as never })])).toThrow(/tool_effect_unsupported/);
   });
 
-  it("ships read tools only, each requiring catalog", () => {
+  it("ships read tools only, each requiring can_view_catalog and nothing else", () => {
     for (const tool of createReadTools(fakePorts().ports)) {
       expect(tool.effect).toBe("read");
-      expect(tool.requires).toEqual(["catalog"]);
+      expect(tool.requires).toEqual(["can_view_catalog"]);
     }
   });
 
@@ -111,5 +114,53 @@ describe("tool registry", () => {
     const result = await createReadToolRegistry(fakePorts({ stock: { lots: [lot(1, 1, 3, identity(1))] } }).ports)
       .run(context(), "stock_on_hand", {});
     expect(result.evidence).toEqual([expect.objectContaining({ kind: "stock_lot", asOf: OBSERVED })]);
+  });
+
+  describe("with a context shaped exactly like the server's context builder", () => {
+    // The server lists the true scope_grants columns of the covering grant, sorted, and derives the revisions.
+    const built = (capabilities: string[]): ToolContext => ({
+      version: 1,
+      actor: { userId: id(10), memberId: id(11), role: "staff", capabilities, grantRevision: `grants-${"a".repeat(64)}` },
+      place: { businessId: BUSINESS, venueId: VENUE, timezone: "UTC" },
+      screen: { route: "/pilot/stock" },
+      conversation: { id: id(12), turn: 0 },
+      limits: { maxToolCalls: 6, maxRows: 100, canSeeCost: false },
+      policyRevision: `policy-${"b".repeat(64)}`,
+    });
+
+    it("runs every tool for a grant with can_view_catalog", async () => {
+      const registry = createReadToolRegistry(fakePorts({ stock }).ports);
+      const context = built(["can_receive", "can_view_catalog"]);
+      expect(registry.list(context)).toHaveLength(4);
+      await expect(registry.run(context, "stock_on_hand", {})).resolves.toMatchObject({ data: { totals: { sealedPackages: 3 } } });
+    });
+
+    it("refuses every tool when can_view_catalog is absent, and the old word does not stand in for it", async () => {
+      const { ports, calls } = fakePorts({ stock });
+      const registry = createReadToolRegistry(ports);
+      for (const capabilities of [["can_receive", "view_cost"], ["catalog", "can_service"]]) {
+        expect(registry.list(built(capabilities))).toEqual([]);
+        expect(await refusal(registry.run(built(capabilities), "stock_on_hand", {}))).toBe("forbidden");
+      }
+      expect(calls).toEqual([]);
+    });
+  });
+
+  it("refuses a result with more evidence refs than the ceiling", async () => {
+    const refs = (n: number) => Array.from({ length: n }, (_, i) => ({ kind: "stock_lot", id: `r${i}`, label: "", asOf: OBSERVED }));
+    const at = (n: number) => createToolRegistry([fakeTool({ run: async () => ({ data: { count: 1 }, evidence: refs(n), truncated: false }) })]);
+    await expect(at(TOOL_EVIDENCE_CEILING).run(context(), "fake_tool", {})).resolves.toMatchObject({ data: { count: 1 } });
+    expect(await refusal(at(TOOL_EVIDENCE_CEILING + 1).run(context(), "fake_tool", {}))).toBe("invalid_output");
+  });
+
+  it("runSafely returns a code, never a message or a cause", async () => {
+    const registry = createReadToolRegistry(fakePorts({ stock }).ports);
+    expect(await runSafely(registry, context(), "stock_on_hand", {})).toMatchObject({ ok: true, result: { truncated: false } });
+    expect(await runSafely(registry, context(), "stock_delete", {})).toEqual({ ok: false, code: "unknown_tool" });
+    expect(await runSafely(registry, context({ capabilities: [] }), "stock_on_hand", {})).toEqual({ ok: false, code: "forbidden" });
+    const failing = createReadToolRegistry(fakePorts({ fail: true }).ports);
+    expect(await runSafely(failing, context(), "stock_on_hand", {})).toEqual({ ok: false, code: "unavailable" });
+    const throwing = { list: () => [], run: async () => { throw new Error("secret row text"); } };
+    expect(await runSafely(throwing, context(), "x", {})).toEqual({ ok: false, code: "unavailable" });
   });
 });
