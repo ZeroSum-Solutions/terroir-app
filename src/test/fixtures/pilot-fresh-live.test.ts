@@ -20,7 +20,8 @@ import {
   type PilotFreshActorName,
   type PilotFreshFixture,
 } from "./pilot-fresh";
-import { liveRunRequested } from "./pilot-fresh-env";
+import { liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor } from "./pilot-fresh-env";
+import { runOwnerQuery, runOwnerSql, sqlLiteral } from "./pilot-fresh-sql";
 
 let fixture: PilotFreshFixture;
 const runPilotFreshLiveTests = liveRunRequested();
@@ -121,6 +122,18 @@ describe.skipIf(!runPilotFreshLiveTests).sequential(
         revoked.from("scope_grants").select("revoked_at"),
       );
       expect(grants.every((row) => row.revoked_at !== null)).toBe(true);
+    });
+
+    test("an owner statement bound to another cluster is refused by the database and changes nothing", () => {
+      const target = ownerTargetFor(loadFreshRuntimeEnv());
+      const venue = sqlLiteral(fixture.ids.venues.a1);
+      const read = `select name from public.venues where id = ${venue}`;
+      const [before] = runOwnerQuery(target, read);
+      const elsewhere = { ...target, systemIdentifier: String(BigInt(target.systemIdentifier) + BigInt(1)) };
+      expect(() => runOwnerSql(elsewhere, `update public.venues set name = 'moved' where id = ${venue};`))
+        .toThrow(/CLUSTER_MISMATCH/);
+      expect(() => runOwnerQuery(elsewhere, read)).toThrow(/CLUSTER_MISMATCH/);
+      expect(runOwnerQuery(target, read)).toEqual([before]);
     });
   },
 );

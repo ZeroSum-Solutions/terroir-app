@@ -36,7 +36,7 @@ import {
 } from "@/test/fixtures/pilot-fresh-env";
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
-import { forgetUndo, recordUndo } from "../../../../scripts/local/live-journal.mjs";
+import { forgetUndo, recordUndo, undoStatement } from "../../../../scripts/local/live-journal.mjs";
 
 import { resolveAgentContext, type AgentContextResolution } from "./resolve";
 
@@ -61,17 +61,19 @@ export function ownerQuery(sql: string): string[] {
 /**
  * Records `entry` in the undo journal, makes the change, and registers the
  * restore to run when the test finishes (or earlier, through the returned
- * function); the entry is forgotten only after the restore ran. The record and
- * the change both re-check the verified target.
+ * function); the entry is forgotten only after the restore ran. The restore is
+ * the journal's own undo statement for the entry, so every live run exercises
+ * the SQL a replay would apply. The record, the change and the restore each
+ * re-check the verified target.
  */
-function journaled(entry: Record<string, unknown>, change: string, restoreSql: string): () => void {
+function journaled(entry: Record<string, unknown>, change: string): () => void {
   const target = ownerTargetFor(runtime());
   const home = process.env.HOME ?? "";
   const id = recordUndo(home, target.systemIdentifier, entry);
   let restored = false;
   const restore = () => {
     if (restored) return;
-    ownerSql(restoreSql);
+    ownerSql(undoStatement(entry));
     forgetUndo(home, id);
     restored = true;
   };
@@ -118,7 +120,6 @@ export function raiseGrantFlags(
   journaled(
     { kind: "grant_flags", grantId, prior },
     `update public.scope_grants set ${flags.map((flag) => `${flag} = true`).join(", ")} where id = ${grant};`,
-    `update public.scope_grants set ${flags.map((flag, at) => `${flag} = ${values[at]}`).join(", ")} where id = ${grant};`,
   );
 }
 
@@ -144,8 +145,6 @@ export function insertBusinessGrant(fixture: PilotFreshFixture, input: {
       true, ${input.viewCost ? "true" : "false"}, ${input.canCount ? "true" : "false"},
       ${sqlLiteral(grantedBy)}
     );`,
-    `update public.scope_grants set revoked_at = now(), revoked_by_actor_id = ${sqlLiteral(grantedBy)}
-      where id = ${sqlLiteral(id)} and revoked_at is null;`,
   );
   return id;
 }
@@ -161,7 +160,6 @@ export function switchPlaceOff(placeId: string): () => void {
   return journaled(
     { kind: "place_active", placeId, tenantId, prior: prior === "true" },
     `update public.custody_locations set active = false where ${scoped};`,
-    `update public.custody_locations set active = ${prior} where ${scoped};`,
   );
 }
 
