@@ -30,21 +30,31 @@ function urlSystemIdentifier(dbUrl) {
   return result.stdout.trim();
 }
 
+/** The readers the runner uses against the real stack. Tests inject their own. */
+const STACK_READERS = Object.freeze({
+  container: containerSystemIdentifier,
+  url: urlSystemIdentifier,
+  repair: (sql) => psql(["-At", "-f", "-"], sql),
+});
+
 /**
  * Confirms the database URL reaches the project's container, repairs what an
  * interrupted live run left switched, and issues the marker. Returns the marker.
+ * Nothing is repaired and no marker is issued unless both cluster reads agree.
  * @param {{ API_URL: string, DB_URL: string }} status
  */
-export function verifyLiveTarget(status, { log = console.log, home = process.env.HOME ?? "" } = {}) {
-  const inside = containerSystemIdentifier();
-  const through = urlSystemIdentifier(status.DB_URL);
+export function verifyLiveTarget(status, {
+  log = console.log, home = process.env.HOME ?? "", read = STACK_READERS, issue = issueVerification,
+} = {}) {
+  const inside = read.container();
+  const through = read.url(status.DB_URL);
   if (!/^\d+$/.test(inside) || inside !== through) {
     throw new Error("REFUSING: the database URL reaches another cluster than the project's database container.");
   }
   log(`verify:phase live: cluster ${inside} behind the database URL is the project's database container`);
-  const repaired = parseRepairCounts(psql(["-At", "-f", "-"], liveRepairSql(FIXTURE_ID_BLOCK)));
+  const repaired = parseRepairCounts(read.repair(liveRepairSql(FIXTURE_ID_BLOCK)));
   log(`verify:phase live: recovery reactivated ${repaired.places} place(s) and reset ${repaired.grants} venue grant(s) in the ${FIXTURE_ID_BLOCK} fixture block`);
-  const marker = issueVerification({ home, apiUrl: status.API_URL, dbUrl: status.DB_URL, systemIdentifier: inside });
+  const marker = issue({ home, apiUrl: status.API_URL, dbUrl: status.DB_URL, systemIdentifier: inside });
   log(`verify:phase live: verification marker issued under the stack lock held by pid ${process.pid}`);
   return marker;
 }
