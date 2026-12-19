@@ -1,10 +1,14 @@
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
+import { runBounded } from "../bounded-child";
+
 const checkerPath = join(process.cwd(), "scripts", "check-down-migrations.mjs");
+// Bound for one checker run (see src/test/bounded-child.ts): it took 0.04 s under a
+// full local run; short runs get an 8 s floor for scheduling noise.
+const CHECKER_BOUND_MS = 8_000;
 
 const fixtureRoots: string[] = [];
 
@@ -30,9 +34,8 @@ function createFixture(
 }
 
 function runChecker(root: string) {
-  return spawnSync(process.execPath, [checkerPath], {
+  return runBounded(process.execPath, [checkerPath], CHECKER_BOUND_MS, {
     cwd: root,
-    encoding: "utf8",
   });
 }
 

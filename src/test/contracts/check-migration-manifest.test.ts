@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -12,6 +11,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { checkMigrationManifest } from "../../../scripts/check-migration-manifest.mjs";
+import { runBounded } from "../bounded-child";
+
+// Bound for one checker run (see src/test/bounded-child.ts): it took 0.04 s under a
+// full local run; short runs get an 8 s floor for scheduling noise.
+const CHECKER_BOUND_MS = 8_000;
 
 const manifestPath = join(
   process.cwd(),
@@ -164,9 +168,8 @@ describe("check-migration-manifest", () => {
       manifestDocument,
     );
 
-    const result = spawnSync(process.execPath, [checkerPath], {
+    const result = runBounded(process.execPath, [checkerPath], CHECKER_BOUND_MS, {
       cwd: root,
-      encoding: "utf8",
     });
 
     expect(result.status).toBe(1);
