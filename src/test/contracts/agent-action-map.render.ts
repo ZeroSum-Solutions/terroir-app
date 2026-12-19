@@ -1,16 +1,33 @@
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
-import type { ActionRow, TransportUser } from "./agent-action-map.data";
+import type { ActionRow, OutsideEntry, TransportUser } from "./agent-action-map.data";
 
 export type ActionMapData = Readonly<{
   rows: readonly ActionRow[];
   notCovered: readonly string[];
+  outsideTheMap: readonly OutsideEntry[];
   proposalTransportUsers: readonly TransportUser[];
 }>;
 
 function serverActionSentence(rows: readonly ActionRow[]): string {
   const n = rows.filter((r) => r.method === "server action").length;
   return n === 0 ? "  None exist on main today, so the table has no such row." : `  ${n} such ${n === 1 ? "row is" : "rows are"} in the table.`;
+}
+
+const NUMBER_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+const andList = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+const folderOf = (handler: string) => `\`${handler.split("/").slice(-2, -1)[0]}\``;
+
+function readInEffectSentence(rows: readonly ActionRow[]): string {
+  const read = rows.filter((r) => r.readInEffect === true);
+  if (read.length === 0) return "  No listed route is read in effect.";
+  const count = NUMBER_WORDS[read.length] ?? String(read.length);
+  const methods = [...new Set(read.map((r) => r.method))];
+  const one = read.length === 1;
+  const subject = methods.length === 1
+    ? `${count} \`${methods[0]}\` route${one ? "" : "s"} (${andList(read.map((r) => folderOf(r.handler)))})`
+    : `${count} routes (${andList(read.map((r) => `${folderOf(r.handler)} \`${r.method}\``))})`;
+  return `  ${subject} ${one ? "is" : "are"} read in effect but ${one ? "is" : "are"} listed, because method alone cannot tell.`;
 }
 
 const cell = (text: string) => (text === "" ? "" : text.split("|").join("\\|"));
@@ -32,14 +49,18 @@ export function renderActionMap(data: ActionMapData): string {
     "",
     "## What counts as a write",
     "",
-    "- Routes: every `POST`, `PUT`, `PATCH` or `DELETE` that the repo's own route inventory",
-    "  (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for a URL at or under",
-    "  `/api/pilot` (including a dynamic segment right after `/api`, which could serve it), or for a file under `src/app/api/pilot/`.",
-    "  The inventory is run on `src/app/api` and on each `api` folder under route groups, such as `src/app/(group)/api`. `GET`-only routes are reads and are not listed.",
-    "  Two `POST` routes (advice and recheck) are read in effect but are listed, because method alone cannot tell.",
-    "- Server actions: any file under `src/app/pilot/**`, of any extension, whose text holds a `\"use server\"`",
-    "  directive anywhere. Each such file has one row with method `server action`. Test files (`*.test.*`, `*.spec.*`)",
-    "  and `__tests__` folders are skipped, and a symbolic link under `src/app/pilot` fails the test.",
+    "Coverage is decided by file, never by URL. The test walks every file under `src/`, in every folder (route groups,",
+    "dynamic and catch-all segments, parallel-route slots and `node_modules` folders included), and skips only test files:",
+    "`*.test.*`, `*.spec.*` and files under a `__tests__` folder. A symbolic link under `src/` fails the test.",
+    "",
+    "- Route files: a file under `src/app` named `route.ts`, `route.tsx`, `route.js`, `route.jsx` or `route.mjs` is a write file",
+    "  when its text names `POST`, `PUT`, `PATCH` or `DELETE` as a word (a comment counts), holds an `export *` or an",
+    "  `export { ... } from` re-export, or holds an identifier escape (`\\u`). A rowed route file's methods must equal the write",
+    "  methods the shared route inventory (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for it.",
+    readInEffectSentence(data.rows),
+    "- Server actions: any file under `src/`, of any extension, whose text holds the `\"use server\"` directive in any quote style",
+    "  (double, single or backtick).",
+    "  Each such file in the map has one row with method `server action`.",
     serverActionSentence(data.rows),
     "",
     "## The \"assistant can propose\" column",
@@ -60,6 +81,13 @@ export function renderActionMap(data: ActionMapData): string {
         cell(r.action), `\`${r.handler}\``, r.method, r.changes.join(", "), cell(r.domainFunction), cell(r.pages),
         r.assistantCanPropose ? "yes" : "no", r.kinds.map((k) => `\`${k}\``).join(", "), cell(r.note),
       ].join(" | ")} |`),
+    "",
+    "## Outside the map",
+    "",
+    `Every write file is a row above or sits under exactly one of these ${data.outsideTheMap.length} folders, never both.`,
+    "A folder that holds no write file fails the test, and so does a write file in neither place.",
+    "",
+    ...data.outsideTheMap.map((o) => `- \`${o.prefix}\`: ${o.reason}`),
     "",
     "## Not covered",
     "",

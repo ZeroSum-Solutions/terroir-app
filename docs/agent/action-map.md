@@ -11,14 +11,18 @@ or when the data and the source tree disagree. Do not edit it by hand: change th
 
 ## What counts as a write
 
-- Routes: every `POST`, `PUT`, `PATCH` or `DELETE` that the repo's own route inventory
-  (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for a URL at or under
-  `/api/pilot` (including a dynamic segment right after `/api`, which could serve it), or for a file under `src/app/api/pilot/`.
-  The inventory is run on `src/app/api` and on each `api` folder under route groups, such as `src/app/(group)/api`. `GET`-only routes are reads and are not listed.
-  Two `POST` routes (advice and recheck) are read in effect but are listed, because method alone cannot tell.
-- Server actions: any file under `src/app/pilot/**`, of any extension, whose text holds a `"use server"`
-  directive anywhere. Each such file has one row with method `server action`. Test files (`*.test.*`, `*.spec.*`)
-  and `__tests__` folders are skipped, and a symbolic link under `src/app/pilot` fails the test.
+Coverage is decided by file, never by URL. The test walks every file under `src/`, in every folder (route groups,
+dynamic and catch-all segments, parallel-route slots and `node_modules` folders included), and skips only test files:
+`*.test.*`, `*.spec.*` and files under a `__tests__` folder. A symbolic link under `src/` fails the test.
+
+- Route files: a file under `src/app` named `route.ts`, `route.tsx`, `route.js`, `route.jsx` or `route.mjs` is a write file
+  when its text names `POST`, `PUT`, `PATCH` or `DELETE` as a word (a comment counts), holds an `export *` or an
+  `export { ... } from` re-export, or holds an identifier escape (`\u`). A rowed route file's methods must equal the write
+  methods the shared route inventory (`scripts/generate-api-route-inventory.mjs`, gated by `pnpm verify:api-contract`) reports for it.
+  Two `POST` routes (`advice` and `recheck`) are read in effect but are listed, because method alone cannot tell.
+- Server actions: any file under `src/`, of any extension, whose text holds the `"use server"` directive in any quote style
+  (double, single or backtick).
+  Each such file in the map has one row with method `server action`.
   None exist on main today, so the table has no such row.
 
 ## The "assistant can propose" column
@@ -56,14 +60,46 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Reject a proposal | `src/app/api/pilot/agent/proposals/reject/route.ts` | POST | other | `createProposalDesk` | `/pilot/today` | no |  | Person action; sets proposal state. |
 | Undo a proposal | `src/app/api/pilot/agent/proposals/undo/route.ts` | POST | stock | `createProposalDesk` | `/pilot/today` | no |  | Person action; undoes an executed receiving proposal. |
 
+## Outside the map
+
+Every write file is a row above or sits under exactly one of these 25 folders, never both.
+A folder that holds no write file fails the test, and so does a write file in neither place.
+
+- `src/app/api/bins/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/brand-kit/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/cellar/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/cellar-health/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/dev-login/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/import/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/inventory/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/open-bottles/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/pdf/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/pour/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/pricing-recommendations/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/reconcile/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/reconcile-queue/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/restaurant/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/scan/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/scan-bottle/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/scans/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/stock-adjustments/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/team/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/wine-list-items/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/wine-list-sections/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/wine-lists/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/api/wines/`: Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.
+- `src/app/auth/`: Account state (sign-out route, password reset server action), not a pilot write. `src/proxy.ts` answers 404 for these paths, and the assistant has no transport to them.
+- `src/app/login/`: Sign-in server actions. `src/proxy.ts` answers 404 to a server action post to `/login`; pilot sign-in is the `Sign in` row. The assistant has no transport to them.
+
 ## Not covered
 
 - Client-only state (nothing leaves the browser).
-- Routes outside `src/app/api/pilot/**` whose URL is not under `/api/pilot`, and server actions outside `src/app/pilot/**` (the login actions in `src/app/login/actions.ts` change sign-in state and are not pilot pages).
-- Route files the shared inventory does not read. It reads only files named `route.ts`, so a `route.tsx`, `route.js` or `route.mjs` is not seen. `pnpm verify:api-contract` has the same limit, and this test does not add a second extractor. It also reads one source root at a time: this test runs it on `src/app/api` and on each `api` folder reached through route groups only. An `api` folder anywhere else under `src/app` (outside a route group) is not read.
-- Route handlers under `src/app/pilot/**`, which the inventory does not read.
-- `"use server"` modules outside `src/app/pilot/**` that a pilot page imports.
-- The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it: a file whose text names a proposal transport marker and is not listed fails the test until a person decides its row. The check is on marker text: a route that reaches a transport only through an import or a re-export is not seen unless it names a marker.
+- Test files, by name only: `*.test.*` and `*.spec.*`, and any file under a `__tests__` folder. Every other file under `src/` is read, `node_modules` folders included, and a symbolic link fails the test. A `pages` router folder (`src/pages`, `pages`) or a root `app` folder fails the test.
+- A write outside a route file and a server action file, such as one made while a page renders or in the request proxy (`src/proxy.ts`). The rule classifies files by name and text, not by behaviour.
+- A route file that names no write method as a word, holds no re-export and no identifier escape, yet still answers a write (for example a handler name built at run time). A route file that names a write method only in a comment is still classified.
+- Write files under the folders in "Outside the map" above. They are excluded by folder with a reason, and a folder that holds no write file fails the test.
+- The method column is checked by the shared route inventory, which reads only files named `route.ts` under `src/app/api`. A rowed route file of another name or place fails the test until that inventory reads it.
+- The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it on marker text only: a route file that re-exports another route's handler (for example the turn route's `POST` re-exported from a route file with a `no` row) or that builds the function name by concatenation (`'pilot_' + 'agent_propose'`) is not seen unless it names a marker. The markers include the propose-only client's path constant `PROPOSE_RPC_PATH` and its `proposalOnlyFetch`.
 
 ## Files that name a proposal transport marker
 
@@ -76,6 +112,6 @@ must still hold one. A new path to a proposal fails the test until a person deci
 - `src/app/api/pilot/agent/turn/route.ts`: Row `Run an assistant turn`: a conversation turn that ends in at most one proposal.
 - `src/domains/agents/conversation/propose-step.ts`: Comment only; names the capabilities the propose function checks. Reached from the turn route.
 - `src/domains/agents/ports.ts`: Comment only; says the transport reaches the propose function and nothing else.
-- `src/test/contracts/agent-action-map.data.ts`: Row `Run an assistant turn` names the propose-only writer by function.
+- `src/test/contracts/agent-action-map.data.ts`: Row `Run an assistant turn` names the propose-only writer by function, and a not-covered line names the client's markers.
 - `src/test/contracts/agent-action-map.helpers.ts`: This check's own marker list.
 - `src/types/database.ts`: Generated database types name every function, including the propose function.

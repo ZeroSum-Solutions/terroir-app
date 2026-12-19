@@ -1,130 +1,141 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-// The repo's own route inventory extractor (the one `verify:api-contract` gates).
-// It reads `route.ts` files under one source root; this helper runs it once for src/app/api and once
-// for each `api` folder that sits under route groups only, and adds no second extractor.
+// The repo's own route inventory extractor (the one `verify:api-contract` gates). Coverage does not use it:
+// it only checks the method column of rowed route files, which it reads when they are `route.ts` under src/app/api.
 import { discoverRouteOperations } from "../../../scripts/generate-api-route-inventory.mjs";
 
 import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
-import type { ActionRow, TransportUser } from "./agent-action-map.data";
+import type { ActionRow, OutsideEntry, TransportUser } from "./agent-action-map.data";
 
 export const WRITE_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
 export const SERVER_ACTION = "server action";
+export const ROUTE_FILE_NAMES = ["route.ts", "route.tsx", "route.js", "route.jsx", "route.mjs"] as const;
+/** Folders a router could read outside src/app. Each one fails the test, so no write can sit there unseen. */
+export const UNSUPPORTED_ROUTER_ROOTS = ["app", "pages", "src/pages"] as const;
 
 /** Proposal transport markers: the two writer factories, the function migration 0170 defines to create a proposal, and the propose-only client's path and fetch. */
 export const TRANSPORT_MARKERS = [
   "createProposalOnlyWriter", "createProposalWriter", "pilot_agent_propose", "PROPOSE_RPC_PATH", "proposalOnlyFetch",
 ] as const;
 
-export type Handler = Readonly<{ file: string; method: string }>;
+export type WriteFile = Readonly<{ file: string; route: boolean; serverAction: boolean }>;
+type RowKey = Pick<ActionRow, "handler" | "method">;
 
 const posix = (p: string) => p.split(path.sep).join("/");
-const keyOf = (h: Handler) => `${h.method} ${h.file}`;
+const keyOf = (r: RowKey) => `${r.method} ${r.handler}`;
 const isTestFile = (name: string) => /\.(test|spec)\./.test(name);
 const USE_SERVER = /["'`]use server["'`]/;
+const WRITE_WORD = new RegExp(`\\b(${WRITE_METHODS.join("|")})\\b`);
+const RE_EXPORT = /\bexport\s*\*|\bexport\s*(type\s*)?\{[^}]*\}\s*from\b/;
+const NAME_ESCAPE = /\\u[0-9a-fA-F{]/;
 
-type RouteOp = { method: string; path: string; source: { file: string } };
-
-const isGroup = (name: string) => /^\([^/()]+\)$/.test(name);
-const isDynamic = (segment: string) => /^\[.+\]$/.test(segment);
-
-/** A pilot URL, or one a dynamic segment right after /api could serve (such as /api/[area]/x). */
-function mayServePilot(urlPath: string): boolean {
-  if (urlPath === "/api/pilot" || urlPath.startsWith("/api/pilot/")) return true;
-  const second = urlPath.split("/")[2];
-  return second !== undefined && isDynamic(second);
+/** Every file under src/, relative and sorted. Nothing is skipped by folder, node_modules included, except a
+ * __tests__ folder; test files are skipped by name. A symbolic link throws. */
+export function srcFiles(root: string): string[] {
+  const visit = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : 1))
+      .flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        if (entry.isSymbolicLink()) throw new Error(`symbolic link under src is not supported: ${posix(path.relative(root, full))}`);
+        if (entry.isDirectory()) return entry.name === "__tests__" ? [] : visit(full);
+        return entry.isFile() && !isTestFile(entry.name) ? [posix(path.relative(root, full))] : [];
+      });
+  const src = path.join(root, "src");
+  return existsSync(src) ? visit(src) : [];
 }
 
-/** `src/app/api` plus every `api` folder reached through route groups only, such as `src/app/(g)/api`. */
-export function apiSourceRoots(root: string): string[] {
-  const roots = ["src/app/api"];
-  const visit = (rel: string) => {
-    const dir = path.join(root, rel);
-    if (!existsSync(dir)) return;
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      if (!isGroup(entry.name) && !(rel !== "src/app" && entry.name === "api")) continue;
-      if (entry.isSymbolicLink()) throw new Error(`symbolic link under src/app is not supported: ${rel}/${entry.name}`);
-      if (!entry.isDirectory()) continue;
-      if (isGroup(entry.name)) visit(`${rel}/${entry.name}`);
-      else roots.push(`${rel}/${entry.name}`);
-    }
-  };
-  visit("src/app");
-  return roots;
-}
+export const isRouteFile = (file: string) => file.startsWith("src/app/") && (ROUTE_FILE_NAMES as readonly string[]).includes(path.posix.basename(file));
+/** Fails closed: a write method named as a word anywhere (comments included), any re-export, or an identifier escape. */
+export const isWriteRouteText = (text: string) => WRITE_WORD.test(text) || RE_EXPORT.test(text) || NAME_ESCAPE.test(text);
+export const isServerActionText = (text: string) => USE_SERVER.test(text);
 
-/** Every pilot write the shared inventory reports: by URL, or by file under src/app/api/pilot/. */
-export function discoverRouteWrites(root: string): Handler[] {
-  return apiSourceRoots(root).flatMap((sourceRoot) => {
-    const { operations } = discoverRouteOperations({ projectRoot: root, sourceRoot }) as { operations: RouteOp[] };
-    return operations
-      .filter((op) => (WRITE_METHODS as readonly string[]).includes(op.method))
-      .filter((op) => mayServePilot(op.path) || op.source.file.startsWith("src/app/api/pilot/"))
-      .map((op) => ({ file: op.source.file, method: op.method }));
+/** Every write route file under src/app and every server action file under src/, by file. */
+export function discoverWriteFiles(root: string): WriteFile[] {
+  return srcFiles(root).flatMap((file) => {
+    const text = readFileSync(path.join(root, file), "utf8");
+    const route = isRouteFile(file) && isWriteRouteText(text);
+    const serverAction = isServerActionText(text);
+    return route || serverAction ? [{ file, route, serverAction }] : [];
   });
 }
 
-/** Every non-test file under `dir`, sorted; a symbolic link throws. */
-function walk(dir: string, label: string): string[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
-    .sort((a, b) => (a.name < b.name ? -1 : 1))
-    .flatMap((entry) => {
-      const full = path.join(dir, entry.name);
-      if (entry.isSymbolicLink()) throw new Error(`symbolic link under ${label} is not supported: ${full}`);
-      if (entry.isDirectory()) return entry.name === "__tests__" || entry.name === "node_modules" ? [] : walk(full, label);
-      return entry.isFile() && !isTestFile(entry.name) ? [full] : [];
-    });
-}
+export const unsupportedRouterRoots = (root: string): string[] =>
+  UNSUPPORTED_ROUTER_ROOTS.filter((dir) => existsSync(path.join(root, dir))).map((dir) => `unsupported router root: ${dir}`);
 
-/** Fails closed on text: any file under src/app/pilot with the directive anywhere in it, in any extension. */
-export function discoverServerActionFiles(root: string): Handler[] {
-  return walk(path.join(root, "src/app/pilot"), "src/app/pilot")
-    .filter((file) => USE_SERVER.test(readFileSync(file, "utf8")))
-    .map((file) => ({ file: posix(path.relative(root, file)), method: SERVER_ACTION }));
-}
-
-export const discoverHandlers = (root: string): Handler[] => [...discoverRouteWrites(root), ...discoverServerActionFiles(root)];
-
-/** Non-test files under src/ whose text holds a proposal transport marker. */
-export function discoverTransportFiles(root: string): string[] {
-  return walk(path.join(root, "src"), "src")
-    .filter((file) => {
-      const text = readFileSync(file, "utf8");
-      return TRANSPORT_MARKERS.some((m) => text.includes(m));
-    })
-    .map((file) => posix(path.relative(root, file)));
-}
-
-/** Handlers against rows, both directions, each key once. */
-export function compareHandlers(handlers: readonly Handler[], rows: readonly Pick<ActionRow, "handler" | "method">[]): string[] {
+/** Each write file is a row or under one exclusion, never both; each row and each exclusion matches a write file. */
+export function coverageFailures(files: readonly WriteFile[], rows: readonly RowKey[], outside: readonly OutsideEntry[]): string[] {
   const failures: string[] = [];
-  const known = new Set<string>();
-  for (const h of handlers) {
-    if (known.has(keyOf(h))) failures.push(`handler discovered twice: ${keyOf(h)}`);
-    known.add(keyOf(h));
-  }
-  const seen = new Set<string>();
+  const byFile = new Map(files.map((f) => [f.file, f]));
+  const rowed = new Set<string>();
+  const keys = new Set<string>();
   for (const r of rows) {
-    const k = keyOf({ file: r.handler, method: r.method });
-    if (seen.has(k)) failures.push(`duplicate row for ${k}`);
-    seen.add(k);
-    if (!known.has(k)) failures.push(`row names a handler that does not exist: ${k}`);
+    if (keys.has(keyOf(r))) failures.push(`duplicate row for ${keyOf(r)}`);
+    keys.add(keyOf(r));
+    rowed.add(r.handler);
+    const f = byFile.get(r.handler);
+    if (!(r.method === SERVER_ACTION ? f?.serverAction : f?.route)) failures.push(`row file is not a write file: ${keyOf(r)}`);
   }
-  for (const k of known) if (!seen.has(k)) failures.push(`write handler has no row: ${k}`);
+  const prefixes = new Set<string>();
+  for (const o of outside) {
+    if (!o.prefix.startsWith("src/") || !o.prefix.endsWith("/")) failures.push(`exclusion prefix must be a folder under src/ ending in /: ${o.prefix}`);
+    if (prefixes.has(o.prefix)) failures.push(`exclusion listed twice: ${o.prefix}`);
+    prefixes.add(o.prefix);
+    if (o.reason.trim() === "") failures.push(`exclusion has no reason: ${o.prefix}`);
+    if (!files.some((f) => f.file.startsWith(o.prefix))) failures.push(`stale exclusion: ${o.prefix}`);
+  }
+  for (const f of files) {
+    const under = [...prefixes].filter((p) => f.file.startsWith(p)).length;
+    if (under > 1) failures.push(`write file under more than one exclusion: ${f.file}`);
+    if (under > 0 && rowed.has(f.file)) failures.push(`write file both rowed and excluded: ${f.file}`);
+    if (under === 0 && !rowed.has(f.file)) failures.push(`unclassified write file: ${f.file}`);
+  }
   return failures;
 }
 
-/** The yes column: kinds present exactly on yes rows, and every kind named by a yes row, compared as typed values. */
+type RouteOp = { method: string; source: { file: string } };
+
+/** For each rowed route file, the rows' methods equal the write methods the shared route inventory reports for it. */
+export function routeMethodFailures(root: string, rows: readonly RowKey[]): string[] {
+  const routeRows = rows.filter((r) => r.method !== SERVER_ACTION);
+  if (routeRows.length === 0) return [];
+  const failures: string[] = [];
+  const readable = (file: string) => file.startsWith("src/app/api/") && path.posix.basename(file) === "route.ts";
+  const { operations } = existsSync(path.join(root, "src/app/api"))
+    ? (discoverRouteOperations({ projectRoot: root, sourceRoot: "src/app/api" }) as { operations: RouteOp[] })
+    : { operations: [] };
+  for (const file of [...new Set(routeRows.map((r) => r.handler))]) {
+    if (!readable(file)) {
+      failures.push(`route inventory does not read the rowed file: ${file}`);
+      continue;
+    }
+    const exported = new Set(operations.filter((op) => op.source.file === file && (WRITE_METHODS as readonly string[]).includes(op.method)).map((op) => op.method));
+    const rowed = new Set(routeRows.filter((r) => r.handler === file).map((r) => r.method as string));
+    for (const m of exported) if (!rowed.has(m)) failures.push(`write method has no row: ${m} ${file}`);
+    for (const m of rowed) if (!exported.has(m)) failures.push(`row method is not exported: ${m} ${file}`);
+  }
+  return failures;
+}
+
+/** Non-test files under src/ whose text holds a proposal transport marker, from the same walk. */
+export function discoverTransportFiles(root: string): string[] {
+  return srcFiles(root).filter((file) => {
+    const text = readFileSync(path.join(root, file), "utf8");
+    return TRANSPORT_MARKERS.some((m) => text.includes(m));
+  });
+}
+
+/** The yes column: kinds present exactly on yes rows, each once per row, and every kind named by a yes row, compared as typed values. */
 export function checkKinds(rows: readonly ActionRow[], allKinds: readonly string[] = PROPOSAL_KINDS): string[] {
   const failures: string[] = [];
   for (const r of rows) {
-    const k = keyOf({ file: r.handler, method: r.method });
+    const k = keyOf(r);
     if (r.assistantCanPropose && r.kinds.length === 0) failures.push(`yes row has no kinds: ${k}`);
     if (!r.assistantCanPropose && r.kinds.length > 0) failures.push(`no row has kinds: ${k}`);
     for (const kind of r.kinds) if (!allKinds.includes(kind)) failures.push(`unknown kind ${String(kind)}: ${k}`);
+    for (const kind of new Set(r.kinds)) if (r.kinds.filter((x) => x === kind).length > 1) failures.push(`kind named twice on one row: ${kind}: ${k}`);
   }
   for (const kind of allKinds) {
     if (!rows.some((r) => r.assistantCanPropose && (r.kinds as readonly string[]).includes(kind))) failures.push(`no yes row has the proposal kind ${kind}`);

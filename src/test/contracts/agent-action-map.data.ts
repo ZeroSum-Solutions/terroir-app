@@ -16,9 +16,14 @@ export type ActionRow = Readonly<{
   /** Typed from PROPOSAL_KINDS. Empty exactly when assistantCanPropose is false. */
   kinds: readonly ProposalKind[];
   note: string;
+  /** A write route that is a read in effect. The doc's read-in-effect sentence is computed from this flag. */
+  readInEffect?: true;
 }>;
 
 export type TransportUser = Readonly<{ file: string; reason: string }>;
+
+/** A folder (path under src/ ending in "/") whose write files are outside the map on purpose, with the reason. */
+export type OutsideEntry = Readonly<{ prefix: string; reason: string }>;
 
 const ASSISTANT_BOTH: readonly ProposalKind[] = ["receive.commit", "receive.commit_prepared_cost"];
 
@@ -50,9 +55,10 @@ export const actionRows: readonly ActionRow[] = [
   { action: "Assert wine facts", handler: "src/app/api/pilot/discovery/facts/route.ts", method: "POST", changes: ["catalog"],
     domainFunction: "`commitWineAssertion` (`pilot_assert_wine_facts`)", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "" },
   { action: "Ask for stock advice", handler: "src/app/api/pilot/discovery/advice/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`evaluateStockAdvice`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen." },
+    domainFunction: "`evaluateStockAdvice`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen.", readInEffect: true },
   { action: "Recheck advice candidates", handler: "src/app/api/pilot/discovery/recheck/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`readAdviceCandidates`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen." },
+    domainFunction: "`readAdviceCandidates`", pages: "`/pilot/discovery`", assistantCanPropose: false, kinds: [], note: "Read in effect; no database write seen.",
+    readInEffect: true },
   { action: "Sign in", handler: "src/app/api/pilot/session/route.ts", method: "POST", changes: ["permissions"],
     domainFunction: "Supabase `createClient`", pages: "`/login` (`src/app/login/password-form.tsx`), `/pilot`", assistantCanPropose: false, kinds: [], note: "Sets the session cookie." },
   { action: "Sign out", handler: "src/app/api/pilot/session/route.ts", method: "DELETE", changes: ["permissions"],
@@ -73,11 +79,26 @@ export const actionRows: readonly ActionRow[] = [
 
 export const notCovered: readonly string[] = [
   "Client-only state (nothing leaves the browser).",
-  "Routes outside `src/app/api/pilot/**` whose URL is not under `/api/pilot`, and server actions outside `src/app/pilot/**` (the login actions in `src/app/login/actions.ts` change sign-in state and are not pilot pages).",
-  "Route files the shared inventory does not read. It reads only files named `route.ts`, so a `route.tsx`, `route.js` or `route.mjs` is not seen. `pnpm verify:api-contract` has the same limit, and this test does not add a second extractor. It also reads one source root at a time: this test runs it on `src/app/api` and on each `api` folder reached through route groups only. An `api` folder anywhere else under `src/app` (outside a route group) is not read.",
-  "Route handlers under `src/app/pilot/**`, which the inventory does not read.",
-  "`\"use server\"` modules outside `src/app/pilot/**` that a pilot page imports.",
-  "The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it: a file whose text names a proposal transport marker and is not listed fails the test until a person decides its row. The check is on marker text: a route that reaches a transport only through an import or a re-export is not seen unless it names a marker.",
+  "Test files, by name only: `*.test.*` and `*.spec.*`, and any file under a `__tests__` folder. Every other file under `src/` is read, `node_modules` folders included, and a symbolic link fails the test. A `pages` router folder (`src/pages`, `pages`) or a root `app` folder fails the test.",
+  "A write outside a route file and a server action file, such as one made while a page renders or in the request proxy (`src/proxy.ts`). The rule classifies files by name and text, not by behaviour.",
+  "A route file that names no write method as a word, holds no re-export and no identifier escape, yet still answers a write (for example a handler name built at run time). A route file that names a write method only in a comment is still classified.",
+  "Write files under the folders in \"Outside the map\" above. They are excluded by folder with a reason, and a folder that holds no write file fails the test.",
+  "The method column is checked by the shared route inventory, which reads only files named `route.ts` under `src/app/api`. A rowed route file of another name or place fails the test until that inventory reads it.",
+  "The link from a yes row to its route's real behaviour is declared and reviewed, not computed. The transport-user allowlist guards it on marker text only: a route file that re-exports another route's handler (for example the turn route's `POST` re-exported from a route file with a `no` row) or that builds the function name by concatenation (`'pilot_' + 'agent_propose'`) is not seen unless it names a marker. The markers include the propose-only client's path constant `PROPOSE_RPC_PATH` and its `proposalOnlyFetch`.",
+];
+
+const LEGACY = "Legacy app surface: `src/proxy.ts` answers 404 for it because `src/lib/pilot/route-policy.ts` does not list it, and the assistant has no transport to it.";
+const legacyApi = [
+  "bins", "brand-kit", "cellar", "cellar-health", "dev-login", "import", "inventory", "open-bottles", "pdf", "pour",
+  "pricing-recommendations", "reconcile", "reconcile-queue", "restaurant", "scan", "scan-bottle", "scans", "stock-adjustments",
+  "team", "wine-list-items", "wine-list-sections", "wine-lists", "wines",
+];
+
+/** Write files that are not pilot actions. Every write file under src/ is a row above or under exactly one of these folders. */
+export const outsideTheMap: readonly OutsideEntry[] = [
+  ...legacyApi.map((name) => ({ prefix: `src/app/api/${name}/`, reason: LEGACY })),
+  { prefix: "src/app/auth/", reason: "Account state (sign-out route, password reset server action), not a pilot write. `src/proxy.ts` answers 404 for these paths, and the assistant has no transport to them." },
+  { prefix: "src/app/login/", reason: "Sign-in server actions. `src/proxy.ts` answers 404 to a server action post to `/login`; pilot sign-in is the `Sign in` row. The assistant has no transport to them." },
 ];
 
 /** Every non-test file under src/ whose text holds a proposal transport marker. Fails closed in both directions. */
@@ -88,7 +109,7 @@ export const proposalTransportUsers: readonly TransportUser[] = [
   { file: "src/app/api/pilot/agent/turn/route.ts", reason: "Row `Run an assistant turn`: a conversation turn that ends in at most one proposal." },
   { file: "src/domains/agents/conversation/propose-step.ts", reason: "Comment only; names the capabilities the propose function checks. Reached from the turn route." },
   { file: "src/domains/agents/ports.ts", reason: "Comment only; says the transport reaches the propose function and nothing else." },
-  { file: "src/test/contracts/agent-action-map.data.ts", reason: "Row `Run an assistant turn` names the propose-only writer by function." },
+  { file: "src/test/contracts/agent-action-map.data.ts", reason: "Row `Run an assistant turn` names the propose-only writer by function, and a not-covered line names the client's markers." },
   { file: "src/test/contracts/agent-action-map.helpers.ts", reason: "This check's own marker list." },
   { file: "src/types/database.ts", reason: "Generated database types name every function, including the propose function." },
 ];
