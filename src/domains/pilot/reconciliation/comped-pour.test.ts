@@ -30,6 +30,9 @@ describe("a comp served as a pour", () => {
     const row = only(reconcile(shift(1500, { events: [pour, undo], movements: [comp] })));
     expect(table(row)).toEqual([1350, 1500, 1500, 150, 150]);
     expect(row.candidates).toEqual([]);
+    // The same as a sale linked to a pour that is undone in the window.
+    const sold = only(reconcile(shift(1500, { observations: [sale], events: [pour, undo], links: [link] })));
+    expect([table(sold), sold.candidates]).toEqual([table(row), []]);
   });
 
   it("deducts each side once across two windows when the comp follows the pour", () => {

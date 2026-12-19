@@ -66,6 +66,16 @@ describe("a comp and its pour in different windows", () => {
     expect(row.candidates).toEqual([]);
   });
 
+  it("names nothing for a pour before opening that is undone at opening, and pins the undo", () => {
+    const undone = { ...pour, id: id(17), kind: "undo" as const, occurredAt: opening, reversesEventId: pour.id };
+    const input = shift(1500, { events: [{ ...pour, occurredAt: early }, undone], movements: [comp] });
+    const result = reconcile(input);
+    expect(table(only(result))).toEqual([1350, 1500, 1500, 150, 150]);
+    expect(only(result).candidates).toEqual([]);
+    input.events[1].id = id(18);
+    expect(reconcile(input).inputSha256).not.toBe(result.inputSha256);
+  });
+
   it("names nothing for a pour after cutoff that is undone, and pins the undo", () => {
     const late = { ...pour, occurredAt: "2026-01-01T18:00:00.000003Z" };
     const undone = { ...late, id: id(17), kind: "undo" as const, reversesEventId: pour.id };

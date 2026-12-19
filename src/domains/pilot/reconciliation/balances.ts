@@ -204,11 +204,13 @@ export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
     const sale = link && observations.get(link.observationId)!;
     // A comp recorded by cutoff explains its pour: in this window it is the
     // pour's commercial use, in an earlier one a timing difference. A comp
-    // after cutoff is evidence only.
+    // after cutoff is evidence only. A comped pour is never linked to a sale.
     const comp = comps.get(id);
-    if (comp && atOrBeforeOpening(window, comp.occurredAt)) suggest(row, "comp_in_earlier_window", -quantityMl, id, comp.id);
-    else if (comp && !afterCutoff(window, comp.occurredAt)) cited.add(comp.id);
-    else if (!link) suggest(row, "unmatched_pour", -quantityMl, id);
+    if (comp && !afterCutoff(window, comp.occurredAt)) {
+      if (atOrBeforeOpening(window, comp.occurredAt)) suggest(row, "comp_in_earlier_window", -quantityMl, id, comp.id);
+      continue;
+    }
+    if (!link) suggest(row, "unmatched_pour", -quantityMl, id);
     else if (sale && atOrBeforeOpening(window, sale.occurredAt)) {
       suggest(row, "sale_in_earlier_window", -quantityMl, id, sale.id, link.id);
     }
