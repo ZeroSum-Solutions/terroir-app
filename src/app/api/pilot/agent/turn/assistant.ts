@@ -54,7 +54,7 @@ export type TurnAssistantOptions = {
  * The single composition point for one assistant turn, built per request.
  *
  * - Model: the scripted model port (no provider, no key, no network).
- * - Tools: `createAgentReadToolRegistry(client)`, the four read tools.
+ * - Tools: `createAgentReadToolRegistry(client)`, the read tools.
  * - Context: slice 1's resolver (`resolveAgentContextForScope`) over the
  *   route's own scope resolution, with a conversation resolver that returns
  *   the conversation the route already verified.
