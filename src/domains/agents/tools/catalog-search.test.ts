@@ -200,6 +200,15 @@ describe("catalog_search", () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
+  it("reads a query full of either-way words and grouped numbers against a large catalog quickly, and never exact", () => {
+    const many = Array.from({ length: 1000 }, (_, index) => catalogEntry(index + 1, { producerName: "Synthetic Estate", wineName: `Cuvee ${index}` }));
+    const started = performance.now();
+    for (const query of ["nv nv nv nv nv nv 1,501 1,502 1,503", "cuvee nv nv nv nv nv nv 1,501 1,502 1,503"]) {
+      expect(searchCatalog(many, query).match).not.toBe("exact");
+    }
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it("splits digits from letters, folds Latin accents and keeps the marks other scripts depend on", () => {
     expect(searchWords("Château d'Épernay 750ml NV2020")).toEqual(["chateau", "d", "epernay", "750", "ml", "nv", "2020"]);
     expect(searchWords("コート")).not.toEqual(searchWords("ゴート"));

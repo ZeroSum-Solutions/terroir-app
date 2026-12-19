@@ -46,6 +46,7 @@ const PROBES = {
   madeiraAged: wine(31, "Synthetic Lodge", "Madeira", 1890),
   brutCl18: wine(32, "Synthetic Estate", "Brut CL", 2018),
   brut19: wine(33, "Synthetic Estate", "Brut", 2019),
+  canNamed: wine(34, "Synthetic Estate", "Can", null),
 } as const;
 const ROWS = { ...CELLAR, ...PROBES };
 type Name = keyof typeof ROWS;
@@ -122,6 +123,7 @@ const CASES: { says: string; match: string; wines: Name[]; among?: Name[] }[] = 
   { says: "Rosé bottle", match: "exact", wines: ["roseBottle"], among: ROSES },
   { says: "Can Estate Rosé", match: "partial", wines: ROSES, among: ROSES },
   { says: "rosé bag in box", match: "partial", wines: ROSES, among: ROSES },
+  { says: "can", match: "partial", wines: ["canNamed", "roseCan"], among: ["canNamed", "roseCan"] },
   // Review warnings: a rival under another reading is found at every level; a bare unit is a word.
   { says: "Madeirra 1890", match: "partial", wines: MADEIRAS, among: MADEIRAS },
   { says: "Madeira 1890", match: "partial", wines: MADEIRAS, among: MADEIRAS },

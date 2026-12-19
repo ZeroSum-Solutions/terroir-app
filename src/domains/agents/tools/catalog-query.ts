@@ -82,12 +82,15 @@ function tokensOf(words: readonly string[]): Token[] {
  */
 export type Reading = { names: string[]; details: Detail[]; ambiguous: boolean; clash: boolean };
 
-/** At most this many either-way words are tried both ways; past it, a query is read once and never exact. */
-const MAX_EITHER_WAY = 6;
+/**
+ * At most this many readings in all. Past it, each text is read once, every
+ * either-way word as a detail, and flagged ambiguous, so it is never exact.
+ */
+const MAX_READINGS = 16;
 
-function readingsOf(tokens: readonly Token[], grouped: boolean): Reading[] {
+function readingsOf(tokens: readonly Token[], grouped: boolean, texts: number): Reading[] {
   const either = tokens.filter((token) => token.detail && token.words.length > 0);
-  const tried = either.length <= MAX_EITHER_WAY;
+  const tried = texts * 2 ** either.length <= MAX_READINGS;
   const readings: Reading[] = [];
   for (let mask = 0; mask < (tried ? 2 ** either.length : 1); mask += 1) {
     const asName = new Set(either.filter((_, bit) => (mask >> bit) & 1));
@@ -141,6 +144,6 @@ function textsOf(query: string): { texts: string[]; grouped: boolean } {
 /** Every reading of a query; the first reads every either-way word as a detail and every grouped number whole. */
 export function readQuery(query: string): { readings: Reading[]; empty: boolean } {
   const { texts, grouped } = textsOf(query);
-  const readings = texts.flatMap((text) => readingsOf(tokensOf(wordsOf(text)), grouped));
+  const readings = texts.flatMap((text) => readingsOf(tokensOf(wordsOf(text)), grouped, texts.length));
   return { readings, empty: wordsOf(texts[0]).length === 0 };
 }

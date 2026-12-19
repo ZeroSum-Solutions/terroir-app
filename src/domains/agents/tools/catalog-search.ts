@@ -104,11 +104,13 @@ function withoutNames(rows: readonly CatalogEntryRow[], readings: readonly Readi
   const rivals = scored.filter((entry) => entry.rivalExact && !entry.exact);
   if (exact.length > 0 && rivals.length === 0 && identities(exact).size === 1) return { match: "exact", rows: rowsOf(exact) };
   const equal = scored.filter((entry) => fitRow(first, entry.row, entry.words).equal);
-  const literal = pick(scored, exact, rivals, equal);
-  if (literal.length > 0) return { match: "partial", rows: literal };
+  if (exact.length > 0 || equal.length > 0) return { match: "partial", rows: pick(scored, exact, rivals, equal) };
+  // A wine named only under a guessed reading ("can": a package, or the wine "Can") stands beside the rows the details find.
   if (first.details.length > 0) {
-    return listed(rowsOf(scored.filter((entry) => entry.close || entry.rivalClose || (!first.clash && first.details.every((detail) => detail.agrees(entry.row))))));
+    const agreeing = scored.filter((entry) => entry.close || entry.rivalClose || (!first.clash && first.details.every((detail) => detail.agrees(entry.row))));
+    return listed(pick(scored, rivals, agreeing));
   }
+  if (rivals.length > 0) return { match: "partial", rows: rowsOf(rivals) };
   return empty || first.names.some((word) => LIST_WORDS.has(word)) ? { match: "all", rows: [...rows] } : { match: "none", rows: [] };
 }
 
