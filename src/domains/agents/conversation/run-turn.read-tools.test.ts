@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { evidenceRefSchema } from "../tools/contract";
+import { evidenceRefSchema, TOOL_ROW_CEILING } from "../tools/contract";
 import { createReadToolRegistry, type ToolPorts } from "../tools";
 import {
   bottle, bottleRecord, catalogEntry, costRow, fakePorts, identity, lot, receiptLine, type FakeData,
 } from "../tools/fixtures.test-helper";
 import type { TurnContext, TurnResult } from "./ports";
 import { TURN_EVIDENCE_LIMIT } from "./evidence";
+import { MAX_SIZE } from "./json-value";
 import { runTurn } from "./run-turn";
 import { BUSINESS, CONVERSATION, MEMBER, memoryProposals, OTHER_VENUE, scriptedModel, USER, VENUE } from "./turn-fakes.test-helper";
 
@@ -116,7 +117,7 @@ describe("runTurn over the real read tools", () => {
 
   it("keeps several evidence-heavy reads with long Unicode labels and mixed vintages inside every bound", async () => {
     const long = "🍷".repeat(300);
-    const wines = Array.from({ length: 120 }, (_, n) => identity(n + 10, {
+    const wines = Array.from({ length: 260 }, (_, n) => identity(n + 10, {
       producerName: `${long} ${n}`, wineName: `Cuvée ${long}`,
       ...(n % 3 === 0 ? { vintageKind: "non_vintage" as const, vintageYear: null }
         : n % 3 === 1 ? { vintageKind: "unknown" as const, vintageYear: null } : { vintageYear: 1990 + (n % 30) }),
@@ -131,9 +132,10 @@ describe("runTurn over the real read tools", () => {
     const refs = done.evidence.flatMap((group) => group.refs);
     expect(refs.length).toBeLessThanOrEqual(TURN_EVIDENCE_LIMIT);
     expect(done.evidenceTrimmed).toBe(true);
-    // 120 refs per read, three reads, one shared budget of 200: a fair share each, the rest counted as dropped.
+    // 260 groups per read: the row ceiling (200) and the evidence ceiling (200) both bind in every result, and
+    // three such reads share one turn budget of 200: a fair share each, the rest counted as dropped.
     expect(done.evidence.map((group) => [group.refs.length, group.observed, group.dropped, group.trimmed]))
-      .toEqual([[67, 120, 53, true], [67, 120, 53, true], [66, 120, 54, true]]);
+      .toEqual([[67, 200, 133, true], [67, 200, 133, true], [66, 200, 134, true]]);
     for (const ref of refs) {
       expect(evidenceRefSchema.safeParse(ref).success).toBe(true);
       expect(ref.label.length).toBeLessThanOrEqual(500);
@@ -142,7 +144,17 @@ describe("runTurn over the real read tools", () => {
     const replies = toolReplies(model.seen);
     expect(replies).toHaveLength(3);
     // The model sees each whole result (data, not the evidence refs), mixed vintages named apart.
-    for (const reply of replies) expect(Object.keys(reply)).toEqual(["data", "truncated"]);
+    for (const reply of replies) {
+      expect(Object.keys(reply)).toEqual(["data", "truncated"]);
+      expect(reply.truncated).toBe(true);
+      expect((reply.data as { groups: unknown[] }).groups).toHaveLength(TOOL_ROW_CEILING);
+    }
+    // Worst-case labels make each reply about 440 KB: inside the snapshot cap, far past a model context. Sizing a
+    // transcript budget is left to the change that connects a real model (see the PR's deferrals).
+    for (const message of model.seen.at(-1)!.filter((entry) => entry.role === "tool")) {
+      expect(message.text.length).toBeGreaterThan(400_000);
+      expect(message.text.length).toBeLessThan(MAX_SIZE);
+    }
     const shown = JSON.stringify(replies[0]);
     expect(shown).toContain(" · NV · ");
     expect(shown).toContain("vintage unknown");

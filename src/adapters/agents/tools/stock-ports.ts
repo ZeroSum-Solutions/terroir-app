@@ -77,9 +77,17 @@ export function createStockReadPort(client: ReceivingDb, now: () => Date): Stock
   };
 }
 
+/** Every tool call in the turn shares this snapshot, so it is frozen: a tool that changed it would change the others' answers. */
+function freezeSnapshot(snapshot: StockSnapshot): StockSnapshot {
+  for (const row of [...snapshot.lots, ...snapshot.bottles]) Object.freeze(Object.freeze(row).identity);
+  Object.freeze(snapshot.lots);
+  Object.freeze(snapshot.bottles);
+  return Object.freeze(snapshot);
+}
+
 async function readStockOnce(client: ReceivingDb, scope: ToolScope, now: () => Date): Promise<StockSnapshot> {
   const stock = await readPhysicalStock(client, custodyScope(scope), now);
-  return {
+  return freezeSnapshot({
     observedAt: stock.observation.completedAt,
     lots: stock.lots.map((lot) => ({
       businessId: lot.tenantId, venueId: lot.venueId, lotId: lot.lotId, locationId: lot.custodyLocationId,
@@ -90,7 +98,7 @@ async function readStockOnce(client: ReceivingDb, scope: ToolScope, now: () => D
       locationId: custodyLocationId, locationLabel, status: bottle.status, remainingMl: bottle.remainingMl,
       capacityMl: bottle.capturedCapacityMl, identity: wineIdentity(identity),
     })),
-  };
+  });
 }
 
 export class UnseenBottleUnavailable extends Error {

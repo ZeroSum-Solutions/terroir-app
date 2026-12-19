@@ -25,6 +25,7 @@ describe("stock reads within one turn", () => {
     expect(vi.mocked(readPhysicalStock)).toHaveBeenCalledTimes(1);
     expect(reads[1]).toBe(reads[0]);
     expect(reads[2]).toBe(reads[0]);
+    expect(Object.isFrozen(reads[0]) && Object.isFrozen(reads[0].lots) && Object.isFrozen(reads[0].bottles)).toBe(true);
   });
 
   it("keeps a failed read for the rest of the turn instead of reading the venue again", async () => {

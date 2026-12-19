@@ -95,10 +95,18 @@ describe("POST /api/pilot/agent/turn over the real context resolver and read too
     expect(proposals.size).toBe(2);
   });
 
-  it("refuses a scope selected with uppercase ids, as the pilot scope selection does today (fails closed)", async () => {
+  it("never answers for a scope selected with uppercase ids under another spelling", async () => {
+    // Today the pilot scope selection compares ids as sent and refuses (403): it fails closed. If that selection
+    // starts accepting any letter case, the turn must speak for the canonical lowercase scope.
     const response = await POST(post(first(), `businessId=${IDS.business.toUpperCase()}&venueId=${IDS.venue.toUpperCase()}`));
-    expect(response.status).toBe(403);
-    expect(turn.models).toHaveLength(0);
+    if (response.status === 403) {
+      expect(turn.models).toHaveLength(0);
+      return;
+    }
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.scope).toEqual(here);
+    expect(body.conversation.id).toBe(await issueConversationId(OWNER, START_KEY));
   });
 
   it("refuses a person without can_view_catalog before any model runs: pilot access needs it", async () => {

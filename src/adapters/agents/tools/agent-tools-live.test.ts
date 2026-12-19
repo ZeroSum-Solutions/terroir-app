@@ -94,6 +94,15 @@ describe.skipIf(!runLive).sequential("agent read-tool ports (live)", () => {
       const place = held!.locationId;
       expect(stock.lots.every((row) => row.businessId === business.toLowerCase() && row.venueId === a1.toLowerCase())).toBe(true);
 
+      // Receipt history, bottle history and the package read, as the tools make them.
+      const lines = await ports().receiving.readReceiptLines(costScope);
+      expect(lines.rows.filter((row) => row.receiptId === receiptId.toLowerCase()).map((row) => row.packageCount)).toEqual([2]);
+      const record = await ports().bottles.readBottle(costScope, bottleId.toUpperCase());
+      expect(record).toMatchObject({ bottleId: bottleId.toLowerCase(), retired: false, place: { locationId: place } });
+      expect(await ports().bottles.readBottle(costScope, randomUUID())).toBeNull();
+      const approvals = await ports().catalog.readPackage(costScope, seeded.ids.catalog.packageId);
+      expect(approvals.map((row) => row.approvalId)).toContain(seeded.ids.catalog.approvalId.toLowerCase());
+
       // The unseen-bottle check: nothing outside the seen place, a bottle once that place is excluded from nothing.
       const wineFilter = { wineId: seeded.ids.catalog.wineId };
       expect(await ports().stock.findUnseenBottle(costScope, wineFilter, [place.toUpperCase()])).toBe(false);
@@ -115,8 +124,10 @@ describe.skipIf(!runLive).sequential("agent read-tool ports (live)", () => {
       const outsider = await signIn(seeded, "noGrant");
       const theirs = createAgentToolPorts(outsider as unknown as ReceivingDb);
       const outsiderScope = scopeFor("noGrant", seeded.actors.noGrant.id);
-      const outsiderStock = await theirs.stock.readStock(outsiderScope).catch(() => null);
-      expect(outsiderStock === null || (outsiderStock.lots.length === 0 && outsiderStock.bottles.length === 0)).toBe(true);
+      const outsiderStock = await theirs.stock.readStock(outsiderScope);
+      expect({ lots: outsiderStock.lots, bottles: outsiderStock.bottles }).toEqual({ lots: [], bottles: [] });
+      expect((await theirs.receiving.readReceiptLines(outsiderScope)).rows).toEqual([]);
+      expect(await theirs.bottles.readBottle(outsiderScope, bottleId)).toBeNull();
       expect(await theirs.stock.findUnseenBottle(outsiderScope, {}, [])).toBe(false);
       expect((await theirs.costs.readCosts(outsiderScope, [receiptId], 5)).rows).toEqual([]);
       expect((await theirs.catalog.readWine(outsiderScope, seeded.ids.catalog.wineId, 5)).rows).toEqual([]);
