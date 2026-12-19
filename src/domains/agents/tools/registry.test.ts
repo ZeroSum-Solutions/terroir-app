@@ -40,9 +40,10 @@ describe("tool registry", () => {
     for (const tool of listed) {
       expect(tool.description).toMatch(/truncated/);
       expect(tool.description).toMatch(/never .*(complete|whole|all)/i);
+      expect(tool.description).toMatch(/partial/);
+      expect(tool.description).toMatch(/never .*amount on hand/i);
     }
-    expect(description("stock_on_hand")).toMatch(/partial/);
-    expect(description("stock_on_hand")).toMatch(/never .*amount on hand/i);
+    expect(description("stock_on_hand")).toMatch(/coverage partial/);
     expect(description("receiving_recent")).toMatch(/costs/);
     // A description is fixed text: the same with no records as with records full of names.
     const full = createReadToolRegistry(fakePorts({ stock }).ports).list(context());

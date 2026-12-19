@@ -277,10 +277,15 @@ describe("catalog port by wine", () => {
       { approvalId: id(802) }] });
   });
 
-  it("asks for an exact count and refuses a short page: three approvals, a server cap of two rows", async () => {
-    const { client, calls } = stubClient({ pilot_v1_approved_catalog: { data: [approval(1), approval(2)], count: 3, error: null } });
-    const error = await createAgentToolPorts(client, now).catalog.readWine(scope, id(101), 99).catch((caught: unknown) => caught);
+  it("asks for an exact count", async () => {
+    const { client, calls } = stubClient({ pilot_v1_approved_catalog: { data: [approval(1)], error: null } });
+    await createAgentToolPorts(client, now).catalog.readWine(scope, id(101), 99);
     expect(calls).toContainEqual(["pilot_v1_approved_catalog", "select", expect.any(String), { count: "exact" }]);
+  });
+
+  it("refuses a short page: three approvals, a server cap of two rows", async () => {
+    const { client } = stubClient({ pilot_v1_approved_catalog: { data: [approval(1), approval(2)], count: 3, error: null } });
+    const error = await createAgentToolPorts(client, now).catalog.readWine(scope, id(101), 99).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(CatalogReadUnavailable);
     expect(error).toMatchObject({ message: "catalog_wine_incomplete" });
     for (const count of [null, 1]) {
