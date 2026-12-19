@@ -16,8 +16,8 @@
 //   - no identifier or property name from FORBIDDEN_NAMES, and none as a plain
 //     string literal directly inside member-access brackets (x["constructor"]);
 //   - none of the six network words (NETWORK_WORDS) as a whole word in a string
-//     literal, a template text part, a quoted JSX attribute or a non-type import
-//     specifier, so a literal key written in those forms is refused too;
+//     literal, a template text part, a quoted JSX attribute or the module
+//     specifier of an import that is not type-only, so a literal key written in those forms is refused too;
 //   - no Supabase client package or service-role name in a name or in those
 //     string forms.
 // A module that does not parse cleanly is refused.
@@ -55,7 +55,7 @@ export const FORBIDDEN_NAMES = Object.freeze([
   "importActual", "importMock", "requireActual", "requireMock",
 ]);
 
-/** Refused in a name or a parsed string form (string literal, template text, JSX attribute, import specifier). */
+/** Refused in a name or a parsed string form (string literal, template text, JSX attribute, module specifier). */
 const FORBIDDEN_TEXT = [["a Supabase client package", /supabase-js|@supabase\//i], ["the service-role key", /service_?role/i]];
 const NETWORK_WORDS = /\b(fetch|undici|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/;
 

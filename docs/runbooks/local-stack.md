@@ -218,13 +218,13 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     (`{ "fetch": x }`, `{ ["fetch"]: x }`, `x["fetch"]`). A regular expression, JSX text
     and a character reference in JSX are not read as strings (see the limits below). For
     the other listed names a literal key anywhere but directly inside member-access
-    brackets is not checked (see the limits below). Supabase and service-role names are
-    refused in names and in the same string forms.
+    brackets is not checked (see the limits below). A Supabase client package name and
+    the service-role name are refused in names and in the same string forms.
   - Local means a relative or `@/` specifier, resolved the way Vite could resolve it.
-    Anything Vite could read differently is refused: a query or hash, no match or more
-    than one (`twin.ts` beside `twin.mjs`, a file beside a directory index), a directory
-    with a `package.json`, a file reached through a symbolic link, or a file the scan
-    cannot read as code.
+    These cases, where Vite could read it differently, are refused: a query or hash, a
+    path that leaves the repository, no match or more than one (`twin.ts` beside
+    `twin.mjs`, a file beside a directory index), a directory with a `package.json`, a
+    file reached through a symbolic link, or a file the scan cannot read as code.
   - No scanned module may import `scripts/db/stack.mjs` or `scripts/db/lock.mjs`
     directly. The check is on the path a relative or `@/` specifier resolves to, so an
     import, a re-export or an `import()` of `../../scripts/db/stack` (no extension),
@@ -277,13 +277,12 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   - A network name in a regular expression literal (`x[/EventSource/.source]`) or in
     JSX text (`<>sendBeacon</>`): neither is a string literal, so the parse does not
     read it. The raw-text scan refuses `fetch`, `undici`, `XMLHttpRequest` and
-    `WebSocket` written plainly there, but not `EventSource` or `sendBeacon`, and not an
-    escaped spelling (`/\x66etch/`).
+    `WebSocket` written plainly there, but not `EventSource` or `sendBeacon`.
   - An HTML character reference in a quoted JSX attribute or in JSX text
     (`<B t="&#102;etch" />`, `<>&#102;etch</>`): the JSX transform decodes it at run time
     and hands the suite `fetch`, but the scan reads it undecoded and the raw-text scan
-    does not match it, so it is admitted, for any of the six network names and for
-    Supabase and service-role names.
+    does not match it, so it is admitted, for any of the six network names, a Supabase
+    client package name and the service-role name.
   - Computed member access on an ordinary object (`(() => 0)["constr" + "uctor"]`): a
     key built at run time is not seen, whatever name it builds (`x["fet" + "ch"]` too).
     The worker flag stops the code built from strings that it would lead to, but not

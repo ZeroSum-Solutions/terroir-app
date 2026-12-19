@@ -3,13 +3,14 @@
 // A live suite reaches the stack only through the shared fixture's verified
 // transport. Admission fails closed: the suite must import a guarded fixture
 // entry, and the suite and every local module it imports, followed transitively,
-// must pass the scan in ./live-suite-scan.mjs (parsed, escapes decoded, packages
-// and globals on allowlists). Local means a relative or `@/` specifier. It is
-// resolved the way Vite could resolve it, and anything Vite could read
-// differently is refused: a specifier with a query or hash, one that matches no
-// file or more than one (twin.ts beside twin.mjs, a file beside a directory
-// index), a directory with a package.json, a file reached through a symbolic
-// link, and a file the scan cannot read as code. A raw-text marker scan runs
+// must pass the scan in ./live-suite-scan.mjs (parsed, JavaScript escapes
+// decoded, packages and globals on allowlists). Local means a relative or `@/`
+// specifier. It is resolved the way Vite could resolve it, and these cases,
+// where Vite could read it differently, are refused: a specifier with a query
+// or hash, one that leaves the repository, one that matches no file or more
+// than one (twin.ts beside twin.mjs, a file beside a directory index), a
+// directory with a package.json, a file reached through a symbolic link, and a
+// file the scan cannot read as code. A raw-text marker scan runs
 // first, over comments included. The guarded transport, the stack and lock
 // helpers, the target check and the verification record are exempt by exact
 // path; their local imports are still followed. A scanned module may not import
