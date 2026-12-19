@@ -58,7 +58,7 @@ export type PilotFixture = {
 function commandJson<T>(command: string, args: string[]): T {
   try {
     const output = execFileSync(command, args, {
-      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 120_000, killSignal: "SIGKILL",
     });
     return JSON.parse(output) as T;
   } catch {
