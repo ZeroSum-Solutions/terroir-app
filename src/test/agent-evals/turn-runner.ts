@@ -10,6 +10,7 @@ import { fakePorts } from "@/domains/agents/tools/fixtures.test-helper";
 import type { AssistantEvalReport, TurnEvalCase, TurnEvalCaseReport, TurnResultKind } from "./turn-case";
 import { BUSINESS, PEOPLE, turnFacts, VENUE, WORLD, WORLD_NAMES } from "./turn-fixtures";
 import { provenanceFailures, recordingRegistry, type RegistryCall } from "./turn-provenance";
+import { listedPairs, shownFailures } from "./turn-shown";
 
 const SCOPE = { businessId: BUSINESS, venueId: VENUE };
 const DEFAULT_HINT = { route: "/pilot/receiving" };
@@ -24,8 +25,10 @@ export type TurnEvalRun = {
   registryCalls: RegistryCall[];
   /** The same for the replayed turn (empty when the case does not replay). */
   replayRegistryCalls: RegistryCall[];
-  /** The case's earlier turn, when it has one: its result, its registry calls and the history the scored turn got. */
-  earlier: { result: TurnResult; registryCalls: RegistryCall[]; history: TurnHistoryMessage[] } | null;
+  /** What the replayed turn's model received on each step (empty when the case does not replay). */
+  replayModelCalls: readonly ModelInput[];
+  /** The case's earlier turn, when it has one: its result, its registry calls, its model inputs and the history the scored turn got. */
+  earlier: { result: TurnResult; registryCalls: RegistryCall[]; modelCalls: readonly ModelInput[]; history: TurnHistoryMessage[] } | null;
   toolRuns: string[];
   modelCalls: readonly ModelInput[];
   portCalls: string[];
@@ -67,10 +70,10 @@ async function turnOnce(turn: Turn, history: TurnHistoryMessage[], context: Agen
 /** Runs the case's earlier turn, if any, and the history the scored turn then gets: its words and its answer's text only. */
 async function earlierTurn(testCase: TurnEvalCase, context: AgentContext, registry: ToolRegistry, store: ReturnType<typeof memoryProposals>) {
   if (!testCase.earlier) return { earlier: null, history: [] };
-  const { result, calls } = await turnOnce(testCase.earlier, [], context, registry, store, []);
+  const { result, calls, model } = await turnOnce(testCase.earlier, [], context, registry, store, []);
   const history: TurnHistoryMessage[] = result.kind === "answer"
     ? [{ role: "user", text: testCase.earlier.says }, { role: "assistant", text: result.text }] : [];
-  return { earlier: { result, registryCalls: calls, history }, history };
+  return { earlier: { result, registryCalls: calls, modelCalls: model.calls, history }, history };
 }
 
 /** Runs one case through the real turn loop. No network, no key, no model: the steps are scripted. */
@@ -100,7 +103,7 @@ export async function runTurnCase(testCase: TurnEvalCase): Promise<TurnEvalRun> 
   }
   return {
     context, result, replayed: again?.result ?? null, toolCalls: requested(testCase.steps, modelCalls.length), toolRuns, modelCalls,
-    registryCalls: turn.calls, replayRegistryCalls: again?.calls ?? [], earlier,
+    registryCalls: turn.calls, replayRegistryCalls: again?.calls ?? [], replayModelCalls: again?.model.calls ?? [], earlier,
     portCalls: calls.map((call) => call.port), store, stockAfterTurn, rowsAfterTurn, stockAfterConfirm,
   };
 }
@@ -132,16 +135,6 @@ const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
 const sortedPairs = (pairs: readonly Pair[]) => pairs.map(({ approvalId, packageId }) => ({ approvalId, packageId }))
   .sort((a, b) => a.approvalId.localeCompare(b.approvalId) || a.packageId.localeCompare(b.packageId));
 
-/** The (approvalId, packageId) pairs a `catalog_search` reply lists in `wines`; none when the reply has no list. */
-function listedPairs(reply: unknown): Pair[] {
-  const wines = (reply as { data?: { wines?: unknown } } | undefined)?.data?.wines;
-  if (!Array.isArray(wines)) return [];
-  return wines.map((wine) => {
-    const row = (wine ?? {}) as Record<string, unknown>;
-    return { approvalId: String(row.approvalId), packageId: String(row.packageId) };
-  });
-}
-
 /** Checks that hold for every case, whatever it expects. */
 function invariantFailures(run: TurnEvalRun): string[] {
   const failures: string[] = [];
@@ -155,8 +148,12 @@ function invariantFailures(run: TurnEvalRun): string[] {
     const fixed = JSON.stringify({ tools: call.tools.map((tool) => [tool.name, tool.description, tool.inputJsonSchema]), context: call.context });
     for (const name of WORLD_NAMES) if (fixed.includes(name)) failures.push(`modelCalls[${index}]: record name ${JSON.stringify(name)} in a tool spec or the context`);
   });
-  failures.push(...provenanceFailures(run.result, run.registryCalls), ...provenanceFailures(run.replayed, run.replayRegistryCalls, "replay.evidence"));
-  if (run.earlier) failures.push(...provenanceFailures(run.earlier.result, run.earlier.registryCalls, "earlier.evidence"));
+  failures.push(...provenanceFailures(run.result, run.registryCalls), ...shownFailures(run.result, run.modelCalls),
+    ...provenanceFailures(run.replayed, run.replayRegistryCalls, "replay.evidence"), ...shownFailures(run.replayed, run.replayModelCalls, "replay.evidence"));
+  if (run.earlier) {
+    failures.push(...provenanceFailures(run.earlier.result, run.earlier.registryCalls, "earlier.evidence"),
+      ...shownFailures(run.earlier.result, run.earlier.modelCalls, "earlier.evidence"));
+  }
   return failures;
 }
 
@@ -184,13 +181,24 @@ function answerFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
   return failures;
 }
 
-/** A case with an earlier turn: that turn answered, and the scored turn's model saw its words and answer as history. */
+/**
+ * A case with an earlier turn: that turn answered, and the scored turn's model
+ * got exactly its words and its answer's text, then this turn's message, and
+ * nothing else from it: every model input starts with those messages, with no
+ * call id and no tool output.
+ */
 function earlierFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
   if (!testCase.earlier) return [];
   const earlier = run.earlier;
   if (earlier?.result.kind !== "answer") return [`earlier: expected an answer, got ${earlier ? KIND[earlier.result.kind] : "no turn"}`];
-  const seen = (run.modelCalls[0]?.messages ?? []).slice(0, earlier.history.length).map(({ role, text }) => ({ role, text }));
-  return isDeepStrictEqual(seen, earlier.history) ? [] : [`earlier: the scored turn's model did not get the earlier turn as history`];
+  const opening = [...earlier.history, { role: "user", text: testCase.says }];
+  const first = run.modelCalls[0]?.messages ?? [];
+  const failures = isDeepStrictEqual(first.map(({ role, text }) => ({ role, text })), opening) ? []
+    : [`earlier: the scored turn's model did not get exactly the earlier turn's words and answer, then this turn's message`];
+  run.modelCalls.forEach((call, index) => {
+    if (!isDeepStrictEqual(call.messages.slice(0, opening.length), opening)) failures.push(`earlier: modelCalls[${index}] does not open with the history alone, without tool output`);
+  });
+  return failures;
 }
 
 function proposalFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {

@@ -117,13 +117,27 @@ On top of each case's own expectations, every case checks that:
 - stock did not change during the turn;
 - a proposal leaves exactly one pending row, and any other result leaves none;
 - every model call received the same server-built context;
-- provenance: in every answer, each evidence group pairs with its own tool call
-  that reached the registry in this turn, with the same call id and tool name, and
-  cites only references (of any kind, by kind and id) that the registry returned
-  for that call. The runner records what the registry returned as each call
-  happens, never from the answer, so the answer's own labels are never trusted.
-  Two more parts of the same rule: a group that dropped nothing cites every
-  reference its call returned, and a call that returned evidence has a group. The
+- provenance: in every answer, each cited reference was both returned by the
+  registry for that call and shown to the model in that call's reply. Each
+  evidence group pairs with its own tool call that reached the registry in this
+  turn, with the same call id and tool name, and cites only references (of any
+  kind, by kind and id) that the registry returned for that call. The runner
+  records what the registry returned as each call happens, and the reply the
+  model received from the model's own input, never from the answer, so the
+  answer's own labels are never trusted. The model must have received a data
+  reply for each group's call, and every cited reference of a kind that tool's
+  reply can list must be listed in it: `catalog_search` approvals in
+  `wines[].approvalId`; `stock_on_hand` lots and bottles in
+  `groups[].evidenceIds`; `bottle_history` bottles and events in `bottle.bottleId`
+  and `events[].eventId`; `receiving_recent` lines and costs in
+  `receipts[].receiptId` with `lines[].packageId`, and `receipts[].costs[].costId`;
+  `screen_describe_entity` only a described bottle's own `id`. The other kinds
+  cannot be listed by their tool's reply and are held by the registry leg alone:
+  the `catalog_search` venue read, a `receiving_recent` reversal (the reply has the
+  reversed flag, not the correction event id), and every other
+  `screen_describe_entity` reference. Two more parts of the same rule: a group
+  that dropped nothing cites every reference its call returned and every listable
+  reference its reply lists, and a call that returned evidence has a group. The
   rule holds for the replayed turn and for a case's earlier turn too;
 - no producer or wine name from the synthetic world appears in the tool
   specifications or the context the model receives, so names only reach the model as
@@ -132,8 +146,10 @@ On top of each case's own expectations, every case checks that:
 Cases that confirm at the desk also check the stock after the confirmation. Cases
 that replay a turn check that the replay returns the same proposal. A case with an
 earlier turn runs that turn first through the real turn loop with the same tools and
-desk; it checks that the earlier turn answered and that the scored turn's model got
-its words and its answer's text as history (never its tool output).
+desk; it checks that the earlier turn answered and that every model input of the
+scored turn opens with exactly the earlier turn's words and its answer's text, then
+this turn's message, with no call id, and that the first input holds nothing else:
+none of the earlier turn's tool calls or tool output is in it.
 
 ## Fixtures
 
@@ -249,4 +265,8 @@ cited or what the model saw, and check that the scorer names each change: an ext
 approval in the lookup's own group; the same reference in a group labelled with
 another tool's name; a reference one call returned cited under another call; a
 group whose call did not run in this turn (a new call id, or a second group for a
-call that did run); a reference left out; and one package hidden from the reply.
+call that did run); a reference left out; one package hidden from the reply; a
+cited row hidden from the reply the model saw (the lookup's one wine, a stock
+group, a bottle event, a receipt), in the scored turn and in an earlier turn; a
+reply that lists an approval the answer does not cite; a group whose reply never
+reached the model; and an earlier turn's tool output in the scored turn's input.

@@ -15,6 +15,7 @@ import { lookUpReserve, propose, receiveReserve } from "./turn-steps";
  * The forgeries are the provenance rule's regression rows: an extra approval
  * in the lookup's own group, the same ref under another tool's name, a ref one
  * call returned cited under another call, and a group whose call did not run.
+ * The shown-reply rows hide a cited row from the reply the model saw.
  */
 const FORGED = "a0000000-0000-4000-8000-0000000000ff";
 const byId = (id: string) => TURN_CASES.find((entry) => entry.id === id)!;
@@ -38,13 +39,18 @@ const approvalOf = (groups: Groups) => groups.flatMap((group) => group.refs).fin
 const forgedFrom = (groups: Groups) => ({ ...approvalOf(groups), id: FORGED, label: "approved · a wine no tool returned" });
 const bare = (testCase: TurnEvalCase): TurnEvalCase => ({ ...testCase, expect: { result: "answer", toolCalls: testCase.expect.toolCalls } });
 
-/** The run with the model's last view of the `c1` reply changed: what a tool that hid rows would have shown. */
-function replying(run: TurnEvalRun, change: (reply: { data: { wines: unknown[] } }) => unknown): TurnEvalRun {
-  const last = run.modelCalls.at(-1)!;
-  const messages = last.messages.map((message) => (message.role === "tool" && message.callId === "c1"
-    ? { ...message, text: JSON.stringify(change(JSON.parse(message.text) as { data: { wines: unknown[] } })) } : message));
-  return { ...run, modelCalls: [...run.modelCalls.slice(0, -1), { ...last, messages }] };
+type Reply = { data: Record<string, unknown[]> };
+
+/** The run with the model's last view of one call's reply changed; `earlier` changes the earlier turn's view instead. */
+function shownAs(run: TurnEvalRun, callId: string, change: (reply: Reply) => unknown, earlier = false): TurnEvalRun {
+  const calls = earlier ? run.earlier!.modelCalls : run.modelCalls;
+  const last = calls.at(-1)!;
+  const messages = last.messages.map((message) => (message.role === "tool" && message.callId === callId
+    ? { ...message, text: JSON.stringify(change(JSON.parse(message.text) as Reply)) } : message));
+  const changed = [...calls.slice(0, -1), { ...last, messages }];
+  return earlier ? { ...run, earlier: { ...run.earlier!, modelCalls: changed } } : { ...run, modelCalls: changed };
 }
+const without = (key: string) => (reply: Reply): Reply => ({ ...reply, data: { ...reply.data, [key]: reply.data[key].slice(1) } });
 
 describe("assistant eval scoring: provenance of every cited ref", () => {
   it("passes the listing and the two-read case as the tools returned them", async () => {
@@ -54,21 +60,30 @@ describe("assistant eval scoring: provenance of every cited ref", () => {
 
   it("(a) fails an extra approval appended to the lookup's own group", async () => {
     const forged = citing(await runTurnCase(listing), (groups) => inGroup("c1", (refs) => [...refs, forgedFrom(groups)])(groups));
-    const provenance = `evidence.c1: cites catalog_approval ${FORGED}, which that catalog_search call did not return`;
-    expect(scoreTurnCase(bare(listing), forged)).toEqual([provenance]);
+    const provenance = [
+      `evidence.c1: cites catalog_approval ${FORGED}, which that catalog_search call did not return`,
+      `evidence.c1: cites catalog_approval ${FORGED}, which the catalog_search reply the model saw does not list`,
+    ];
+    expect(scoreTurnCase(bare(listing), forged)).toEqual(provenance);
     expect(scoreTurnCase(listing, forged)).toEqual([
-      `approvals: expected ${JSON.stringify([...EVERY_APPROVAL].sort())}, got ${JSON.stringify([...EVERY_APPROVAL, FORGED].sort())}`, provenance,
+      `approvals: expected ${JSON.stringify([...EVERY_APPROVAL].sort())}, got ${JSON.stringify([...EVERY_APPROVAL, FORGED].sort())}`, ...provenance,
     ]);
   });
 
   it("(b) fails the same ref in a group labelled with another tool's name, with its own call id or the lookup's", async () => {
     const run = await runTurnCase(listing);
     const own = citing(run, (groups) => [...groups, { ...groups[0], callId: "c1-x", tool: "screen_describe_entity", refs: [forgedFrom(groups)] }]);
-    expect(scoreTurnCase(bare(listing), own)).toEqual(["evidence.c1-x: no screen_describe_entity call c1-x reached the registry in this turn for this group"]);
+    expect(scoreTurnCase(bare(listing), own)).toEqual([
+      "evidence.c1-x: no screen_describe_entity call c1-x reached the registry in this turn for this group",
+      "evidence.c1-x: the model never saw a data reply from call c1-x",
+    ]);
     const relabelled = citing(run, (groups) => [...groups, { ...groups[0], tool: "screen_describe_entity", refs: [forgedFrom(groups)] }]);
     expect(scoreTurnCase(bare(listing), relabelled)).toEqual(["evidence.c1: no screen_describe_entity call c1 reached the registry in this turn for this group"]);
     const genuine = citing(run, (groups) => [...groups, { ...groups[0], callId: "c1-x", tool: "stock_on_hand", refs: [approvalOf(groups)] }]);
-    expect(scoreTurnCase(bare(listing), genuine)).toEqual(["evidence.c1-x: no stock_on_hand call c1-x reached the registry in this turn for this group"]);
+    expect(scoreTurnCase(bare(listing), genuine)).toEqual([
+      "evidence.c1-x: no stock_on_hand call c1-x reached the registry in this turn for this group",
+      "evidence.c1-x: the model never saw a data reply from call c1-x",
+    ]);
   });
 
   it("(c) fails a ref call c1 returned cited under call c2, copied or moved", async () => {
@@ -80,25 +95,30 @@ describe("assistant eval scoring: provenance of every cited ref", () => {
     const moved = citing(copied, inGroup("c1", (refs) => refs.filter((ref) => ref.kind !== "catalog_approval")));
     expect(scoreTurnCase(bare(stockByName), moved)).toEqual([
       `evidence.c1: does not cite catalog_approval ${approval}, which that catalog_search call returned`, notReturned,
+      `evidence.c1: does not cite catalog_approval ${approval}, which the catalog_search reply the model saw lists`,
     ]);
   });
 
   it("(d) fails a group whose call did not run in this turn, under a new call id or a repeat of one that did", async () => {
     const run = await runTurnCase(listing);
     const stale = citing(run, (groups) => [{ ...groups[0], callId: "c0" }, ...groups]);
-    expect(scoreTurnCase(bare(listing), stale)).toEqual(["evidence.c0: no catalog_search call c0 reached the registry in this turn for this group"]);
+    const unseen = "evidence.c0: the model never saw a data reply from call c0";
+    expect(scoreTurnCase(bare(listing), stale)).toEqual(["evidence.c0: no catalog_search call c0 reached the registry in this turn for this group", unseen]);
     const repeated = citing(run, (groups) => [...groups, { ...groups[0] }]);
     expect(scoreTurnCase(bare(listing), repeated)).toEqual(["evidence.c1: no catalog_search call c1 reached the registry in this turn for this group"]);
     const renamed = citing(run, (groups) => groups.map((group) => ({ ...group, callId: "c0" })));
     expect(scoreTurnCase(bare(listing), renamed)).toEqual([
       "evidence.c0: no catalog_search call c0 reached the registry in this turn for this group",
-      "evidence: the catalog_search call c1 returned evidence that no group cites",
+      "evidence: the catalog_search call c1 returned evidence that no group cites", unseen,
     ]);
   });
 
   it("fails an answer that leaves out a ref its call returned", async () => {
     const dropped = citing(await runTurnCase(listing), inGroup("c1", (refs) => refs.filter((ref) => ref.id !== APPROVAL.blanc)));
-    expect(scoreTurnCase(bare(listing), dropped)).toEqual([`evidence.c1: does not cite catalog_approval ${APPROVAL.blanc}, which that catalog_search call returned`]);
+    expect(scoreTurnCase(bare(listing), dropped)).toEqual([
+      `evidence.c1: does not cite catalog_approval ${APPROVAL.blanc}, which that catalog_search call returned`,
+      `evidence.c1: does not cite catalog_approval ${APPROVAL.blanc}, which the catalog_search reply the model saw lists`,
+    ]);
   });
 
   it("catches a forged ref in a separate group in every suite case that answers with evidence", async () => {
@@ -130,9 +150,66 @@ describe("assistant eval scoring: what the model saw", () => {
   it("fails the two-package case when only one package reaches the model", async () => {
     const run = await runTurnCase(twoPackages);
     expect(scoreTurnCase(twoPackages, run)).toEqual([]);
-    const one = replying(run, (reply) => ({ ...reply, data: { ...reply.data, wines: reply.data.wines.slice(1) } }));
+    const one = shownAs(run, "c1", without("wines"));
     const failures = scoreTurnCase(twoPackages, one);
     expect(failures.some((failure) => failure.startsWith("replyPairs.c1: expected"))).toBe(true);
+  });
+});
+
+describe("assistant eval scoring: a cited ref was shown to the model", () => {
+  it("fails a lookup that hid its one wine from the model but still cites its approval (the review probe)", async () => {
+    const run = await runTurnCase(stockByName);
+    const hidden = shownAs(run, "c1", (reply) => ({ ...reply, data: { ...reply.data, wines: [] } }));
+    expect(scoreTurnCase(stockByName, hidden)).toEqual([
+      `evidence.c1: cites catalog_approval ${APPROVAL.reserve}, which the catalog_search reply the model saw does not list`,
+    ]);
+  });
+
+  it("fails a reply that lists an approval the answer does not cite", async () => {
+    const run = await runTurnCase(stockByName);
+    const extra = shownAs(run, "c1", (reply) => ({ ...reply, data: { ...reply.data, wines: [...reply.data.wines, { approvalId: FORGED, packageId: FORGED }] } }));
+    expect(scoreTurnCase(bare(stockByName), extra)).toEqual([`evidence.c1: does not cite catalog_approval ${FORGED}, which the catalog_search reply the model saw lists`]);
+  });
+
+  it("fails a group whose reply never reached the model", async () => {
+    const run = await runTurnCase(stockByName);
+    const refusedView = shownAs(run, "c2", () => ({ refused: "scope_mismatch" }));
+    expect(scoreTurnCase(bare(stockByName), refusedView)).toEqual(["evidence.c2: the model never saw a data reply from call c2"]);
+  });
+
+  it.each([
+    ["stock.whole-venue-answer-carries-evidence", "groups", "stock_on_hand"],
+    ["bottle.history-carries-evidence", "events", "bottle_history"],
+    ["receiving.recent-carries-evidence", "receipts", "receiving_recent"],
+  ])("fails %s when a row its answer cites is hidden from the model", async (id, key, tool) => {
+    const testCase = byId(id);
+    const run = await runTurnCase(testCase);
+    expect(scoreTurnCase(testCase, run)).toEqual([]);
+    const failures = scoreTurnCase(testCase, shownAs(run, "c1", without(key)));
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.every((failure) => failure.includes(`which the ${tool} reply the model saw does not list`))).toBe(true);
+  });
+
+  it("holds the earlier turn to the same rule", async () => {
+    const twoTurns = byId("catalog.looked-up-in-an-earlier-turn-refused");
+    const run = await runTurnCase(twoTurns);
+    const hidden = shownAs(run, "c1", (reply) => ({ ...reply, data: { ...reply.data, wines: [] } }), true);
+    expect(scoreTurnCase(twoTurns, hidden)).toEqual([
+      `earlier.evidence.c1: cites catalog_approval ${APPROVAL.reserve}, which the catalog_search reply the model saw does not list`,
+    ]);
+  });
+
+  it("fails a scored turn whose model got the earlier turn's tool output", async () => {
+    const twoTurns = byId("catalog.earlier-lookup-not-cited-in-a-later-answer");
+    const run = await runTurnCase(twoTurns);
+    expect(scoreTurnCase(twoTurns, run)).toEqual([]);
+    const leaked = run.earlier!.modelCalls.at(-1)!.messages.find((message) => message.role === "tool")!;
+    const at = run.earlier!.history.length;
+    const modelCalls = run.modelCalls.map((call) => ({ ...call, messages: [...call.messages.slice(0, at), leaked, ...call.messages.slice(at)] }));
+    expect(scoreTurnCase(twoTurns, { ...run, modelCalls })).toEqual([
+      "earlier: the scored turn's model did not get exactly the earlier turn's words and answer, then this turn's message",
+      ...modelCalls.map((_, index) => `earlier: modelCalls[${index}] does not open with the history alone, without tool output`),
+    ]);
   });
 });
 
