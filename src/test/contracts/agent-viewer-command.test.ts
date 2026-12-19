@@ -1,0 +1,88 @@
+// `pnpm agent:viewer`, with no database: its arguments, and the files it writes and
+// removes. The live part (lock, stack checks, marker, fixture) is the same path the
+// live suites take; see live-stack.test.ts and pilot-fresh-guard.test.ts.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  CREDENTIALS_KIND, RUN_KIND, assertCanProvision, credentialsFor, readRunRecord, removeViewerFiles, viewerPaths, writeExclusive,
+} from "../../../scripts/local/agent-viewer-files.mjs";
+import { parseViewerArgs } from "../../../scripts/local/agent-viewer.mjs";
+
+const EMAIL = "pilot-fresh-run-agent@example.test";
+const RUN = { runId: "run", authUserIds: {}, ids: {} };
+
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "agent-viewer-"));
+  mkdirSync(join(home, ".cache/terroir-rebuild"), { recursive: true });
+});
+afterEach(() => { rmSync(home, { recursive: true, force: true }); });
+
+describe("parseViewerArgs", () => {
+  it("accepts provision (with an optional absolute --out) and cleanup", () => {
+    expect(parseViewerArgs(["provision"])).toEqual({ action: "provision", out: undefined });
+    expect(parseViewerArgs(["provision", "--out=/abs/viewer.json"])).toEqual({ action: "provision", out: "/abs/viewer.json" });
+    expect(parseViewerArgs(["cleanup"])).toEqual({ action: "cleanup", out: undefined });
+  });
+
+  it("refuses anything else", () => {
+    for (const argv of [[], ["delete"], ["provision", "--out=relative.json"], ["cleanup", "--out=/abs"], ["provision", "--force"]]) {
+      expect(() => parseViewerArgs(argv), argv.join(" ")).toThrow(/usage|REFUSING/);
+    }
+  });
+});
+
+describe("provisioning files", () => {
+  it("refuses to replace an existing credentials file or an unfinished run", () => {
+    const paths = viewerPaths(home);
+    expect(() => assertCanProvision(paths)).not.toThrow();
+    writeFileSync(paths.credentials, "{}");
+    expect(() => assertCanProvision(paths)).toThrow(/already exists/);
+    rmSync(paths.credentials);
+    writeFileSync(paths.run, "{}");
+    expect(() => assertCanProvision(paths)).toThrow(/agent:viewer cleanup/);
+  });
+
+  it("writes each file once, mode 0600, and never through a symlink", () => {
+    const { credentials } = viewerPaths(home);
+    writeExclusive(credentials, credentialsFor({ email: EMAIL, password: "synthetic" }));
+    expect(statSync(credentials).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(credentials, "utf8"))).toEqual({
+      kind: CREDENTIALS_KIND, origin: "http://127.0.0.1:3140", email: EMAIL, password: "synthetic",
+    });
+    expect(() => writeExclusive(credentials, {})).toThrow(/EEXIST/);
+    const link = join(home, "link.json");
+    symlinkSync(join(home, "elsewhere.json"), link);
+    expect(() => writeExclusive(link, {})).toThrow();
+    expect(existsSync(join(home, "elsewhere.json"))).toBe(false);
+  });
+});
+
+describe("cleanup files", () => {
+  it("reads only a run record this command wrote, without a password", () => {
+    const { credentials, run } = viewerPaths(home);
+    expect(() => readRunRecord(run)).toThrow(/nothing to clean up/);
+    writeFileSync(run, JSON.stringify({ kind: RUN_KIND, credentials, email: EMAIL, run: RUN, password: "x" }));
+    expect(() => readRunRecord(run)).toThrow(/not a viewer run record/);
+    writeFileSync(run, JSON.stringify({ kind: "other", credentials, email: EMAIL, run: RUN }));
+    expect(() => readRunRecord(run)).toThrow(/not a viewer run record/);
+    writeFileSync(run, JSON.stringify({ kind: RUN_KIND, credentials, email: EMAIL, run: RUN }));
+    expect(readRunRecord(run)).toMatchObject({ email: EMAIL });
+  });
+
+  it("removes the credentials file only when it belongs to the recorded viewer", () => {
+    const { credentials, run } = viewerPaths(home);
+    writeFileSync(credentials, JSON.stringify(credentialsFor({ email: "someone-else@example.test", password: "p" })));
+    writeFileSync(run, "{}");
+    removeViewerFiles({ credentials, email: EMAIL }, run);
+    expect(existsSync(credentials)).toBe(true);
+    expect(existsSync(run)).toBe(false);
+    writeFileSync(credentials, JSON.stringify(credentialsFor({ email: EMAIL, password: "p" })));
+    removeViewerFiles({ credentials, email: EMAIL }, run);
+    expect(existsSync(credentials)).toBe(false);
+  });
+});

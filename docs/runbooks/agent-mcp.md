@@ -66,18 +66,31 @@ the wrapper). The file must belong to you, have exact mode `0600`, and be at mos
 ```
 
 The viewer comes from `createPilotFreshFixture()` (`src/test/fixtures/pilot-fresh.ts`, actor
-`agent`). The fixture refuses to run unless `pnpm verify:phase` handed it the verified live
-environment (see the paragraph on live Vitest suites in `docs/runbooks/local-stack.md`), so a viewer can no longer be
-provisioned by exporting `FRESH_CANDIDATE_*` by hand. A provisioning entry point under that runner
-is a follow-up. Once a viewer exists, write the file above (mode 0600) and verify it with:
+`agent`). The fixture refuses to run unless a runner that holds the stack lock handed it the
+verified live environment (see the paragraph on live Vitest suites in
+`docs/runbooks/local-stack.md`), so a viewer cannot be provisioned by exporting
+`FRESH_CANDIDATE_*` by hand. Provision and remove it with the guarded command:
 
 ```bash
+pnpm agent:viewer provision
 bash scripts/local/candidate-env.sh pnpm -s agent workspaces_list
+pnpm agent:viewer cleanup
 ```
 
-When finished with a local session, remove `~/.cache/terroir-rebuild/agent-viewer.json` and call
-`fixture.cleanup()` (or recreate the local stack via `docs/runbooks/local-stack.md`). Never commit
-this file and never put a real person's login in it.
+`provision` takes the stack lock, makes the same checks as `pnpm verify:phase` (both containers
+with their one `127.0.0.1` binding, migration history, the cluster behind the database URL),
+creates one synthetic fixture run, writes the credentials file above (mode 0600, never
+overwritten) and a run record next to it (`agent-viewer.run.json`, ids only, no password). It
+prints the viewer email and the `businessId` and `venueId` to use, never the password. It
+refuses while either file exists: move an older credentials file away first. `--out=<absolute
+path>` writes the credentials elsewhere; the agent CLI under the wrapper reads only the default
+path.
+
+`cleanup` takes the lock again, removes exactly the recorded run (every owner statement and Auth
+admin call re-checks the marker, the lock and the cluster), then deletes the credentials file if
+it is still the recorded viewer's, and the run record. If any row stays, the run record stays
+too, so the command can be repeated. Never commit these files and never put a real person's
+login in them.
 
 ## Run
 
