@@ -11,11 +11,14 @@
 // Every mutation below is undone in a `finally`, and the fixture's cleanup
 // removes the whole run, including the extra grant this suite inserts.
 //
-// Not covered here: a POSITIVE bottle, count or delivery lookup. Those rows
-// come only from ledger commits, which 0153's history triggers keep forever,
-// so the fixture could no longer clean up. For those kinds this suite proves
-// the scoped query is valid against the real tables and that an id the venue
-// does not hold is dropped.
+// A positive delivery lookup commits a real receipt on a SECOND fixture,
+// whose cleanup answers `retained` because 0153's history triggers keep
+// ledger rows (the pattern agent-viewer-live.test.ts uses). Not covered: a
+// POSITIVE bottle or count lookup. A bottle needs a materialize command on a
+// received lot, and a count needs a count session under a can_count grant;
+// neither payload was verified against a running stack, so for those kinds
+// this suite proves only that the scoped query is valid against the real
+// tables and that an id the venue does not hold is dropped.
 import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -58,13 +61,13 @@ function actorIdOf(name: PilotFreshActorName): string {
  * A client signed in the way a route's server client is: it holds a session,
  * so `auth.getUser()` works and PostgREST reads run as this user under RLS.
  */
-async function signIn(name: PilotFreshActorName): Promise<SupabaseClient> {
-  const client = fixture.createAnonymousClient();
+async function signIn(name: PilotFreshActorName, target: PilotFreshFixture = fixture): Promise<SupabaseClient> {
+  const client = target.createAnonymousClient();
   const { data, error } = await client.auth.signInWithPassword({
-    email: fixture.actors[name].email,
-    password: fixture.actors[name].password,
+    email: target.actors[name].email,
+    password: target.actors[name].password,
   });
-  if (error || data.user?.id !== fixture.actors[name].id) throw new Error(`sign-in failed for ${name}`);
+  if (error || data.user?.id !== target.actors[name].id) throw new Error(`sign-in failed for ${name}`);
   return client;
 }
 
@@ -212,6 +215,34 @@ describe.skipIf(!runLive).sequential("agent context against the live schema, RLS
       expect(there.screen.entity).toBeUndefined();
     }
   }, 30_000);
+
+  test("a delivery received at this venue is visible here and dropped in another venue", async () => {
+    const seeded = await createPilotFreshFixture();
+    try {
+      const business = seeded.ids.businesses.a;
+      const receiver = await signIn("a1Cost", seeded);
+      const commit = await receiver.rpc("pilot_commit_receipt", {
+        p_business_id: business,
+        p_venue_id: seeded.ids.venues.a1,
+        p_operation_key: randomUUID(),
+        p_command: {
+          version: 1, kind: "receive", source_ref: "agent context live", cost: null,
+          approval_id: seeded.ids.catalog.approvalId, package_id: seeded.ids.catalog.packageId, package_count: "1",
+        },
+      });
+      expect(commit.error).toBeNull();
+      const receiptId = (commit.data as { receipt_id: string }).receipt_id;
+      const entity: AgentEntity = { kind: "delivery", id: receiptId };
+      const hint = { route: "/pilot/receiving", entity };
+
+      const here = contextOf(await resolveAs(receiver, business, seeded.ids.venues.a1, hint));
+      expect(here.screen.entity).toEqual({ kind: "delivery", id: receiptId.toLowerCase() });
+      const there = contextOf(await resolveAs(await signIn("a2", seeded), business, seeded.ids.venues.a2, hint));
+      expect(there.screen.entity).toBeUndefined();
+    } finally {
+      expect((await seeded.cleanup()).kind).toBe("retained");
+    }
+  }, 60_000);
 
   test("every entity kind's scoped query runs against the real schema, and an unknown id is dropped", async () => {
     const place = { businessId: fixture.ids.businesses.a, venueId: fixture.ids.venues.a1 };
