@@ -8,26 +8,10 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 # A mise shim injects __MISE_* variables into every node it starts, which the
-# clean-environment check rejects. Put the real node directory just before the
-# first PATH entry that holds a node, so it beats the shim while earlier entries
-# (a test's stand-in tools, for one) keep their place.
+# clean-environment check rejects. Put the real node directory first instead.
 if command -v mise >/dev/null 2>&1; then
   real_node="$(mise which node 2>/dev/null || true)"
-  if [ -n "$real_node" ] && [ -f "$real_node" ] && [ -x "$real_node" ]; then
-    real_dir="$(dirname "$real_node")"
-    ordered=""
-    placed=""
-    IFS=: read -r -a entries <<< "$PATH"
-    for entry in "${entries[@]}"; do
-      if [ -z "$placed" ] && [ -n "$entry" ] && [ -x "$entry/node" ]; then
-        ordered="${ordered:+$ordered:}$real_dir"
-        placed=1
-      fi
-      ordered="${ordered:+$ordered:}$entry"
-    done
-    if [ -z "$placed" ]; then ordered="$real_dir${ordered:+:$ordered}"; fi
-    PATH="$ordered"
-  fi
+  if [ -n "$real_node" ] && [ -f "$real_node" ] && [ -x "$real_node" ]; then PATH="$(dirname "$real_node"):$PATH"; fi
 fi
 exec env -i \
   HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \

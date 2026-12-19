@@ -12,18 +12,11 @@ import {
 test("paths go to their runners; --project is the only flag and needs an e2e path", () => {
   const groups = classify(["e2e/pilot-receiving.test.ts", "supabase/tests/x.test.sql", "src/app/api/pilot/receiving", "--project=iphone"]);
   assert.deepEqual(groups, {
-    e2e: ["e2e/pilot-receiving.test.ts"], sql: ["supabase/tests/x.test.sql"], live: [],
+    e2e: ["e2e/pilot-receiving.test.ts"], sql: ["supabase/tests/x.test.sql"],
     unit: ["src/app/api/pilot/receiving"], projects: ["iphone"],
   });
   assert.throws(() => classify([]), /usage/);
   assert.throws(() => classify(["src/x", "--project=iphone"]), /no e2e path/);
-});
-
-test("a src/**/*-live.test.ts file is a live Vitest suite; a directory stays a unit path", () => {
-  const groups = classify(["src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/agents", "src/test/fixtures/pilot-fresh-live.test.ts"]);
-  assert.deepEqual(groups.live, ["src/adapters/agents/tools/agent-tools-live.test.ts", "src/test/fixtures/pilot-fresh-live.test.ts"]);
-  assert.deepEqual(groups.unit, ["src/adapters/agents"]);
-  assert.throws(() => classify(["src/adapters/agents/tools/agent-tools-live.test.ts", "--project=iphone"]), /no e2e path/);
 });
 
 test("every other flag is refused, so none can pick another config, add retries or filter tests out", () => {
@@ -145,16 +138,4 @@ test("the e2e run targets the bootstrapped stack with the live flag", () => {
   assert.equal(env.FRESH_CANDIDATE_DB_OWNER_ROLE, "postgres");
   assert.equal(env.FRESH_CANDIDATE_DB_NAME, "postgres");
   assert.equal(env.HOME, "/h");
-  assert.equal(env.TERROIR_LIVE_VERIFICATION, undefined);
-});
-
-test("the live environment carries the runner's marker and drops inherited live variables", () => {
-  const status = {
-    API_URL: "http://127.0.0.1:58321", DB_URL: "postgresql://postgres:postgres@127.0.0.1:58322/postgres",
-    PUBLISHABLE_KEY: "pk", SERVICE_ROLE_KEY: "sk",
-  };
-  const env = e2eEnvironment(status, { HOME: "/h", FRESH_CANDIDATE_EXTRA: "x", TERROIR_LIVE_VERIFICATION: "old" }, "c".repeat(64));
-  assert.equal(env.TERROIR_LIVE_VERIFICATION, "c".repeat(64));
-  assert.equal(env.FRESH_CANDIDATE_EXTRA, undefined);
-  assert.equal(env.FRESH_CANDIDATE_DB_URL, status.DB_URL);
 });

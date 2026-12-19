@@ -7,20 +7,19 @@
 // stock-changing function, every table write, cost projections, and
 // cross-tenant reads to refuse it, with the stock ledger left unchanged.
 //
-// Runs only through `pnpm verify:phase <this file>`, which verifies the local
-// stack and hands over the live variables with its marker; live variables
-// handed over any other way fail the file at load (see
-// scripts/local/live-verification.mjs).
+// Gated behind RUN_PILOT_FRESH_LIVE_TESTS=1 like pilot-fresh-live.test.ts; it
+// needs the bootstrapped local stack and the FRESH_CANDIDATE_* variables
+// documented in src/test/fixtures/pilot-fresh.ts.
 import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
-import { liveRunRequested, loadFreshRuntimeEnv } from "@/test/fixtures/pilot-fresh-env";
+import { loadFreshRuntimeEnv } from "@/test/fixtures/pilot-fresh-env";
 import { runOwnerQuery, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
-const runLive = liveRunRequested();
+const runLive = process.env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
 
 /**
  * Every public `pilot_*` function/procedure `authenticated` may execute that is

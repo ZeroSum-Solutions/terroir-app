@@ -116,17 +116,6 @@ names its owner and the one `rm -rf` command that clears it. A plain
 no `auth.users` rows, no `storage.objects`); `--recreate` first stops this
 project's stack and removes its volumes. After a `pilot_commit_receipt` run the
 ledger keeps immutable rows, so run `supabase/tests/*.sql` right after a bootstrap.
-
-Live Vitest suites (`src/**/*-live.test.ts` that use the shared pilot fixture) and
-the pilot e2e files run only through `pnpm verify:phase <file>`. Under the lock it
-checks the candidate status, this project's containers and loopback ports, the
-migration history and that the database URL reaches this project's database
-container. It then resets places and venue-grant flags an interrupted run left
-switched inside the fixture's `f153a000` id block, and hands the suite the live
-variables with a one-run verification marker. The fixture refuses live variables
-without a marker that matches the runner's record
-([live-verification.mjs](../../scripts/local/live-verification.mjs)), so a suite
-started any other way fails before its first write. Live files run one at a time.
 Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
 
 All catalog, prodshape and demo seeders remain unadmitted. Repairs to the direct

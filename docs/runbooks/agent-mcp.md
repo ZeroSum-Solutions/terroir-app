@@ -66,12 +66,15 @@ the wrapper). The file must belong to you, have exact mode `0600`, and be at mos
 ```
 
 The viewer comes from `createPilotFreshFixture()` (`src/test/fixtures/pilot-fresh.ts`, actor
-`agent`). The fixture refuses to run unless `pnpm verify:phase` handed it the verified live
-environment (see the paragraph on live Vitest suites in `docs/runbooks/local-stack.md`), so a viewer can no longer be
-provisioned by exporting `FRESH_CANDIDATE_*` by hand. A provisioning entry point under that runner
-is a follow-up. Once a viewer exists, write the file above (mode 0600) and verify it with:
+`agent`). To provision a local viewer on `terroir-rebuild-local`, verify it, and keep cleanup
+explicit:
 
 ```bash
+node scripts/local/candidate-target.mjs config
+# Export FRESH_CANDIDATE_* from `supabase status -o json` (see src/test/fixtures/pilot-fresh.ts),
+# create the fixture, and write { kind: "terroir-agent-viewer", origin: "http://127.0.0.1:3140",
+# email: actors.agent.email, password: actors.agent.password } (mode 0600) to
+# ~/.cache/terroir-rebuild/agent-viewer.json, then verify with:
 bash scripts/local/candidate-env.sh pnpm -s agent workspaces_list
 ```
 
@@ -108,12 +111,9 @@ bash scripts/local/candidate-env.sh pnpm exec vitest run src/adapters/pilot/agen
 ```
 
 The live denial suite (`src/adapters/pilot/agent/agent-viewer-live.test.ts`) needs the running
-local stack (`terroir-rebuild-local`) and runs only through the guarded runner, which takes the
-stack lock, verifies the target and hands the suite its variables with a verification marker:
-
-```bash
-pnpm verify:phase src/adapters/pilot/agent/agent-viewer-live.test.ts
-```
-
-Without live variables the suite skips, and a skip is not a pass. Live variables set by hand,
-without the marker, make it fail.
+local stack (`terroir-rebuild-local`), the `FRESH_CANDIDATE_*` variables from
+`supabase status -o json` (see `src/test/fixtures/pilot-fresh.ts`), and
+`RUN_PILOT_FRESH_LIVE_TESTS=1`. Because `candidate-env.sh` intentionally strips `FRESH_CANDIDATE_*`,
+verify the local target first (`node scripts/local/candidate-target.mjs config`) and run vitest with
+`--maxWorkers=1` next to the other fresh fixture suites. Without those variables the suite skips,
+and a skip is not a pass.

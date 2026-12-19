@@ -7,11 +7,10 @@
 // grant. Entity visibility and tenant isolation live in
 // agent-context-entities-live.test.ts.
 //
-// ENVIRONMENT: runs only through `pnpm verify:phase <this file>`, which holds the
-// stack lock, verifies the local stack and hands over RUN_PILOT_FRESH_LIVE_TESTS=1,
-// FRESH_CANDIDATE_* and its verification marker (see ./live.test-helper.ts). Live
-// variables handed over any other way fail the file at load; with none the suite
-// is skipped, and a skip is not a pass.
+// ENVIRONMENT: runs only with RUN_PILOT_FRESH_LIVE_TESTS=1 AND the verified
+// local fixture environment (FRESH_CANDIDATE_*, see ./live.test-helper.ts and
+// src/test/fixtures/pilot-fresh.ts). scripts/local/candidate-env.sh strips
+// those variables, so pass them explicitly. Without them the suite is skipped.
 //
 // ADMINISTRATIVE ACCESS: the shared fixture's administrative client only
 // provisions and cleans up the synthetic Auth users; owner SQL only arranges

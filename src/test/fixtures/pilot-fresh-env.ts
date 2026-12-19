@@ -6,8 +6,6 @@
 
 import { createHash } from "node:crypto";
 
-import { assertVerifiedLiveEnvironment } from "../../../scripts/local/live-verification.mjs";
-
 // PLAN.md (2026-11-22) Phase 0: the fresh profile is the one local stack that
 // `pnpm db:bootstrap` builds from empty (every migration, 0152/0153 included),
 // so the fixture binds to that stack's loopback ports. It replaced the separate
@@ -131,27 +129,8 @@ export function parseFreshRuntimeEnv(
   return { apiUrl, dbUrl, dbOwnerRole, dbName, publishableKey, serviceRoleKey };
 }
 
-/**
- * Whether a live suite should run. False for an ordinary run (no live
- * variables). Throws when live variables arrive without the verification
- * marker `pnpm verify:phase` issues after checking the stack, so a suite handed
- * those variables any other way fails instead of skipping or writing.
- */
-export function liveRunRequested(
-  env: Record<string, string | undefined> = process.env,
-  options?: { alive?: (pid: number) => boolean },
-): boolean {
-  return assertVerifiedLiveEnvironment(env, options) && env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
-}
-
-/**
- * Reads and validates the live environment. Fails closed if unset/invalid, and
- * refuses unless `pnpm verify:phase` verified this stack for this run.
- */
+/** Reads and validates the live environment. Fails closed if unset/invalid. */
 export function loadFreshRuntimeEnv(): FreshRuntime {
-  if (!assertVerifiedLiveEnvironment(process.env)) {
-    throw new Error("REFUSING: the fresh pilot fixture needs the live environment from pnpm verify:phase.");
-  }
   return parseFreshRuntimeEnv({
     FRESH_CANDIDATE_API_URL: process.env.FRESH_CANDIDATE_API_URL,
     FRESH_CANDIDATE_DB_URL: process.env.FRESH_CANDIDATE_DB_URL,

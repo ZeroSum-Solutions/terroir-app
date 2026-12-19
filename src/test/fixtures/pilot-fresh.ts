@@ -48,8 +48,7 @@
 //
 // REQUIRED ENVIRONMENT (read only when RUN_PILOT_FRESH_LIVE_TESTS=1; no
 // defaults, and no value may resolve to any port but the bootstrapped
-// 58321/58322 stack, or to a legacy/hosted target; only `pnpm verify:phase`
-// sets them, with the verification marker loadFreshRuntimeEnv requires):
+// 58321/58322 stack, or to a legacy/hosted target; `pnpm verify:phase` sets them):
 //   FRESH_CANDIDATE_API_URL           e.g. http://127.0.0.1:58321
 //   FRESH_CANDIDATE_DB_URL            e.g. postgresql://postgres:postgres@127.0.0.1:58322/postgres
 //                                     (a direct Postgres connection string

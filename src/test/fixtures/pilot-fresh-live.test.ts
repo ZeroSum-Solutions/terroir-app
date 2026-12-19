@@ -2,10 +2,11 @@
 //
 // Live Auth/PostgREST containment tests for the fresh candidate profile
 // (terroir-rebuild-local after `pnpm db:bootstrap`, 58321/58322), gated behind
-// RUN_PILOT_FRESH_LIVE_TESTS=1, which only `pnpm verify:phase <this file>`
-// hands over together with its verification marker; live variables handed
-// over any other way fail the file at load (scripts/local/live-verification.mjs).
-// See ./pilot-fresh.ts for the authority/provisioning-path rationale.
+// RUN_PILOT_FRESH_LIVE_TESTS=1 exactly like pilot-live.test.ts is gated
+// behind RUN_PILOT_LIVE_TESTS=1. Everything below is skipped unless that
+// flag is set — running it requires a healthy fresh-profile stack and the
+// env vars documented at the top of ./pilot-fresh.ts. See that file's header
+// for the full authority/provisioning-path rationale.
 //
 // Each run derives a fresh runId (Date.now + random bytes, see
 // createPilotFreshFixture) so concurrent/repeated runs never collide on
@@ -20,10 +21,9 @@ import {
   type PilotFreshActorName,
   type PilotFreshFixture,
 } from "./pilot-fresh";
-import { liveRunRequested } from "./pilot-fresh-env";
 
 let fixture: PilotFreshFixture;
-const runPilotFreshLiveTests = liveRunRequested();
+const runPilotFreshLiveTests = process.env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
 
 async function rows<T>(
   promise: PromiseLike<{ data: T[] | null; error: { code?: string } | null }>,
