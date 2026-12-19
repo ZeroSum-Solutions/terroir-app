@@ -143,13 +143,47 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
 - Live suites that build their own Supabase client or do not use the shared fixture
   (the older search, import and `pilot-live` suites). The wrapper never hands them keys,
   and `src/test/live-db-target.ts` refuses them without a verified run. A live suite is
-  admitted only when it imports the shared fixture directly and neither it nor any local
-  module it imports, followed transitively (relative and `@/` paths, over `.ts`, `.tsx`,
-  `.js`, `.mjs` and index files), mentions a Supabase client package, `SERVICE_ROLE`,
-  `fetch`, `undici`, a Node network module, `XMLHttpRequest` or `WebSocket`. Type-only
-  Supabase imports are allowed. Only the fixture's own transport modules are exempt, by
-  exact path. An import that does not resolve, or that is computed, refuses the suite
-  ([live-suite-admission.mjs](../../scripts/local/live-suite-admission.mjs)).
+  admitted only when it imports the shared fixture (or the agent live helper) directly,
+  and it and every local module it imports, followed transitively, pass two scans
+  ([live-suite-admission.mjs](../../scripts/local/live-suite-admission.mjs),
+  [live-suite-scan.mjs](../../scripts/local/live-suite-scan.mjs)):
+  - A raw-text scan, comments included, for a Supabase client package, the service-role
+    key (any case, `serviceRoleKey` included), `fetch`, `undici`, a Node network module,
+    `XMLHttpRequest` and `WebSocket`. Type-only Supabase imports are allowed.
+  - A parse of the module with escapes decoded. Every import, re-export, `import()` and
+    `require` is found whatever its spacing or comments; a computed specifier is refused.
+    Packages come from a short list (`vitest`, `zod` and a few `node:` modules;
+    `node:child_process` only in the SQL runner). From `vitest` only the test functions
+    are allowed, not `vi`, so `vi.importActual`, mocks and stubs are refused. A free name
+    must be a declared local or on a list of plain globals; `globalThis` is allowed only
+    as `globalThis.<listed global>`, `process` only as `process.env.NAME`, and
+    `import.meta` only as `import.meta.url` (so `import.meta.glob` is refused).
+    `fetch`, `eval`, `Function`, `constructor`, `createRequire`, `sendBeacon` and the like
+    are refused by name, and Supabase and service-role names in decoded strings and names.
+  - Local means a relative or `@/` specifier, resolved the way Vite could resolve it.
+    Anything Vite could read differently is refused: a query or hash, no match or more
+    than one (`twin.ts` beside `twin.mjs`, a file beside a directory index), a directory
+    with a `package.json`, a file reached through a symbolic link, or a file the scan
+    cannot read as code.
+
+  Exempt by exact path, though their own local imports are still followed: the fixture's
+  transport (`pilot-fresh.ts`, `pilot-fresh-guarded.ts`, `pilot-fresh-env.ts`) and the
+  guard's identity readers (`scripts/db/stack.mjs`, `scripts/db/lock.mjs`,
+  `scripts/local/candidate-target.mjs`, `scripts/local/live-verification.mjs`), which
+  read the environment and the process by design.
+
+  Vitest reads a positional path as a substring filter, so `a-live.test.ts` also selects
+  `a-live.test.tsx` and `x/src/a-live.test.ts`. Before the lock the runner asks Vitest
+  which files the live paths select (`vitest list --filesOnly`, which imports no test
+  file) and refuses unless that is exactly the admitted set
+  ([live-selection.mjs](../../scripts/local/live-selection.mjs)); after the run it fails
+  any report entry that was not admitted. The live workers run with
+  `--disallow-code-generation-from-strings`, so `eval` and `new Function` throw.
+
+  Limits of admission: computed member access on an ordinary object
+  (`(() => 0)["constr" + "uctor"]`) is not closed by the static scan; the worker flag
+  stops the code built from strings that it would lead to. Admission reads source; it
+  does not prove what a package on the allowlist does.
 - `scripts/run-live-import-timing.ts`, which takes the same exact target check and has no
   runner that issues it a marker.
 
