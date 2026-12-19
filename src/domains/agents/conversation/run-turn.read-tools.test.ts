@@ -21,14 +21,14 @@ const WINE = identity(1, { wineName: "Synthetic Reserve" });
 const NV = identity(2, { vintageKind: "non_vintage", vintageYear: null });
 const UNKNOWN = identity(3, { vintageKind: "unknown", vintageYear: null });
 
-function context(overrides: { capabilities?: string[]; canSeeCost?: boolean; maxToolCalls?: number; maxRows?: number; entity?: TurnContext["screen"]["entity"] } = {}): TurnContext {
+function context(overrides: { capabilities?: string[]; maxToolCalls?: number; maxRows?: number; entity?: TurnContext["screen"]["entity"] } = {}): TurnContext {
   return {
     version: 1,
     actor: { userId: USER, memberId: MEMBER, role: "staff", capabilities: overrides.capabilities ?? ["can_receive", "can_view_catalog"], grantRevision: "g-1" },
     place: { businessId: BUSINESS, venueId: VENUE, timezone: "UTC" },
     screen: { route: "/pilot/stock", ...(overrides.entity ? { entity: overrides.entity } : {}) },
     conversation: { id: CONVERSATION, turn: 1 },
-    limits: { maxToolCalls: overrides.maxToolCalls ?? 8, maxRows: overrides.maxRows ?? 50, canSeeCost: overrides.canSeeCost ?? false },
+    limits: { maxToolCalls: overrides.maxToolCalls ?? 8, maxRows: overrides.maxRows ?? 50, canSeeCost: false },
     policyRevision: "p-1",
   };
 }
@@ -102,18 +102,8 @@ describe("runTurn over the real read tools", () => {
     expect(read).toHaveProperty("data");
   });
 
-  it("shows receipt costs only when the selected grant allows cost", async () => {
-    const hidden = run([call("c1", "receiving_recent"), say]);
-    answer(await hidden.result);
-    const [withoutCost] = toolReplies(hidden.model.seen) as { data: Record<string, unknown> }[];
-    expect(JSON.stringify(withoutCost.data)).not.toMatch(/amountMinor|costCoverage|sourceRef|INV-1/);
-
-    const shown = run([call("c1", "receiving_recent"), say], context({ canSeeCost: true }));
-    answer(await shown.result);
-    const [withCost] = toolReplies(shown.model.seen) as { data: { costCoverage: string; receipts: { costs: unknown[] }[] } }[];
-    expect(withCost.data.costCoverage).toBe("complete");
-    expect(withCost.data.receipts[0].costs).toEqual([expect.objectContaining({ amountMinor: "12345", currency: "EUR" })]);
-  });
+  // Cost shown or hidden is proven over the real context builder and grants in
+  // src/adapters/agents/context/turn-cost.test.ts: a context here never claims cost.
 
   it("keeps several evidence-heavy reads with long Unicode labels and mixed vintages inside every bound", async () => {
     const long = "🍷".repeat(300);
