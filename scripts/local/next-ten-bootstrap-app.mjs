@@ -4,21 +4,27 @@ import { Server } from 'node:net';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { homedir } from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// The checkout root comes from this module location and the Node binary from the running
+// process; the binary is still held to the fixed version, size and SHA-256 below.
+const SELF = '/scripts/local/next-ten-bootstrap-app.mjs';
+const HERE = fileURLToPath(import.meta.url);
 
 export const PROFILE = Object.freeze({
-  root: '/Users/zero/projects/mishh-wt/terroir-next-ten-20261014',
-  node: '/Users/zero/.nvm/versions/node/v24.18.0/bin/node',
+  root: HERE.slice(0, HERE.length - SELF.length),
+  node: process.execPath,
   nodeSha256: 'ee6fb0e015284d83a91e8ec5213f43a157f8a392b58555301682892ba928c04a',
   nodeBytes: 120965360,
   nodeVersion: 'v24.18.0',
   policy: 'b2f1742fdec1bcae352a4009d80ccd6b9c8aad7b86dea7613cc6e8d409ae791f',
   host: '127.0.0.1', port: 3130, nextVersion: '16.2.12',
 });
-const ENTRY = `${PROFILE.root}/scripts/local/next-ten-bootstrap-app.mjs`;
+const ENTRY = `${PROFILE.root}${SELF}`;
 export const FIXED_ENV = Object.freeze({
-  HOME: '/Users/zero',
-  PATH: '/Users/zero/.nvm/versions/node/v24.18.0/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+  HOME: homedir(),
+  PATH: `${homedir()}/.nvm/versions/node/v24.18.0/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
   LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8',
   __CF_USER_TEXT_ENCODING: '0x1F5:0x0:0x0',
   DO_NOT_TRACK: '1', NEXT_TELEMETRY_DISABLED: '1', NODE_ENV: 'production',

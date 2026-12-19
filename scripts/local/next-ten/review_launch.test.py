@@ -80,8 +80,8 @@ class LaunchTests(unittest.TestCase):
             with self.assertRaises(c.Refusal): policy.validate(launch, 'claude', 'C1', 'security', SESSION)
 
     def test_actual_environment_cwd_and_native_identity_must_match(self):
-        self.assertEqual(policy.environment()['HOME'], '/Users/zero')
-        self.assertTrue(policy.environment()['PATH'].startswith('/Users/zero/.nvm/versions/node/v24.18.0/bin:'))
+        self.assertEqual(policy.environment()['HOME'], str(Path.home()))  # changed: derived from the running user
+        self.assertTrue(policy.environment()['PATH'].startswith(str(Path.home() / '.nvm/versions/node/v24.18.0/bin') + ':'))
         for key, value in [('HOME', '/foreign'), ('PATH', '/foreign'), ('OPENAI_API_KEY', 'synthetic'), ('HTTP_PROXY', 'http://foreign'), ('CODEX_HOME', '/foreign')]:
             launch = self.launch(); launch['environment'][key] = value
             with self.assertRaises(c.Refusal): policy.validate(launch, 'codex', 'C1', 'security', SESSION)

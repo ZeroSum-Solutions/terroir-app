@@ -69,7 +69,7 @@ class ComparisonV2(unittest.TestCase):
         self.assertTrue(any(row['field']=='multiplicity' for row in report.mismatches))
 
 
-CORPUS=Path('/Users/zero/Inbox/notes/terroir-next-ten-completion-20261015/preflight/synthetic-semantic-111-02/corpus')
+CORPUS=Path.home()/'.terroir-local/next-ten-completion/preflight/synthetic-semantic-111-02/corpus'
 
 
 def bounded_file(path,limit):

@@ -20,9 +20,8 @@ from typing import Any, Iterable
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SESSION_ROOT = Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2")
-OUTPUT_ROOT = SESSION_ROOT / "outputs"
-GOAL_ROOT = Path("/Users/zero/.claude/goal-state/terroir-fresh-database-20260908")
+GOAL_ROOT = Path.home() / ".terroir-local/fresh-database"  # private state and review records under the running user's home
+OUTPUT_ROOT = GOAL_ROOT / "reviews"
 
 BASE_RUNNER_PATH = Path(__file__).with_name("fresh-database-run.py")
 TAP_RUNNER_PATH = Path(__file__).with_name("fresh-database-tap-run.py")

@@ -69,7 +69,8 @@ RESTORE_PROFILE = "restore-20260908-c7"
 RESTORE_PROJECT = "terroir-rebuild-restore-20260908-c7"
 RESTORE_WORKDIR = REPO_ROOT / ".tmp/fresh-db-restore-20260908-c7"
 RESTORE_NETWORK = "terroir-rebuild-restore-20260908-c7-loopback"
-GOAL_ROOT = Path("/Users/zero/.claude/goal-state/terroir-fresh-database-20260908")
+GOAL_ROOT = Path.home() / ".terroir-local/fresh-database"  # private state and review records under the running user's home
+REVIEW_ROOT = GOAL_ROOT / "reviews"
 API_URL = "http://127.0.0.1:58421"
 PORTS = (3110, 58420, 58421, 58422, 58423, 58424, 58427, 58428, 58429)
 EXCLUSIONS = base.EXCLUSIONS
@@ -129,50 +130,46 @@ HTTP_TIMEOUT_SECONDS = 30
 
 CONTRACTS = {
     "execution_plan": (
-        Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-recreation-restore-execution-plan.md"),
+        REVIEW_ROOT / "database-recreation-restore-execution-plan.md",
         "ae52a9c2dd2d27330a4b59857eb4bbdebe6be2c8337149db373d98b212399f9c",
     ),
     "fixture_decision": (
-        Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-c7-fresh-fixture-decision-review.md"),
+        REVIEW_ROOT / "database-c7-fresh-fixture-decision-review.md",
         "2174a088f2fd07af01e424f2efdc64982603c2e49e9c6bfba0f52a769493ab07",
     ),
     "dump_restore": (
-        Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-c7-dump-restore-contract.md"),
+        REVIEW_ROOT / "database-c7-dump-restore-contract.md",
         "363fc99e3e4c8154755d0239fc1200388e82e62502206296cd5f796a5bbf6ff9",
     ),
     "fixture_sql_review": (
-        Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-c7-fresh-fixture-sql-review.md"),
+        REVIEW_ROOT / "database-c7-fresh-fixture-sql-review.md",
         "f03a622534fee9b87d58983c2f9276bf73eb31b23ff960f08ed7e8acfd0e1350",
     ),
     "fixture_sql_delta_review": (
-        Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-c7-fresh-fixture-sql-delta-review.md"),
+        REVIEW_ROOT / "database-c7-fresh-fixture-sql-delta-review.md",
         "67726ad0b3203df52906441e326ad7228a956b5dd9bcf6bba8f87d90758377a0",
     ),
     "fixture_source_package": (
-        Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-c7-fresh-fixture-source-package.md"),
+        REVIEW_ROOT / "database-c7-fresh-fixture-source-package.md",
         "3e7335335febd0b9e09442ccf7e0a0676f6d713714008984b9054ce755b98a7d",
     ),
     "role_membership_correction": (
-        Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-c7-role-dump-restore-membership-contract.md"),
+        REVIEW_ROOT / "database-c7-role-dump-restore-membership-contract.md",
         "e3adc740f7d95800c56eebee03e4ef8ba3e5fa21b8b6d6146aea3cda409bb443",
     ),
     "capacity_review": (
-        Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-capacity-revised-admission-review.md"),
+        REVIEW_ROOT / "database-capacity-revised-admission-review.md",
         "f1da72968b13c06f554b3855a108239bdf357a92bc17c37273ecfa3e12401ab2",
     ),
     "migration_parser_parity": (
-        Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-c7-pinned-cli-migration-parser-parity.md"),
+        REVIEW_ROOT / "database-c7-pinned-cli-migration-parser-parity.md",
         "11a583e3b19818f4ded07daa5bb8cf079eaa97386a94422e3c08debc67b44738",
     ),
 }
-PLATFORM_FIXTURE_REVIEW = (
-    Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-c7-platform-fixture-review.md"),
-    "a0bae760cbae183952a8053f84cf5cca59c9e9bad806f0d7070bcee096531f45",
-)
-RESTORE_PROFILE_REVIEW = (
-    Path("/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-c7-restore-profile-review.md"),
-    "a59a4e2253a8026fd9d4ae66347216ce7607741128a37323762f4907d6a9fe1e",
-)
+PLATFORM_FIXTURE_REVIEW = (REVIEW_ROOT / "database-c7-platform-fixture-review.md",
+                           "a0bae760cbae183952a8053f84cf5cca59c9e9bad806f0d7070bcee096531f45")
+RESTORE_PROFILE_REVIEW = (REVIEW_ROOT / "database-c7-restore-profile-review.md",
+                          "a59a4e2253a8026fd9d4ae66347216ce7607741128a37323762f4907d6a9fe1e")
 
 SOURCE_PATHS = {
     "bootstrap_runner": BASE_RUNNER_PATH,

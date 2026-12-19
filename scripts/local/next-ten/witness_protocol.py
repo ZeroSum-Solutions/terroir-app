@@ -277,7 +277,7 @@ def read_budget(deadline):
 def validate_root(root, *, deadline=None):
     read_budget(deadline)
     require(type(root) is Path or isinstance(root, Path), 'PATH')
-    _path(str(root)); require(not root.is_relative_to('/Users/zero/.claude/goal-state/terroir-next-ten-20261014'), 'PATH')
+    _path(str(root)); require(not root.is_relative_to(Path.home()/'.terroir-local/next-ten'), 'PATH')
     current = root
     while True:
         read_budget(deadline)

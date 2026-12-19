@@ -27,8 +27,10 @@ p = r.p
 
 def enable_synthetic_jev(env):
     """Only the owner-admitted provider is loaded, never inherited or published."""
-    token = r.command(['/Users/zero/bin/zsvault', 'get', 'typesafe_api_key',
-                       '--field', 'value'], timeout=20).strip()
+    helper = os.environ.get('TERROIR_SECRET_HELPER', '')  # credential helper executable, set by the owner
+    if not os.path.isabs(helper):
+        raise ValueError('TERROIR_SECRET_HELPER must name the credential helper by absolute path')
+    token = r.command([helper, 'get', 'typesafe_api_key', '--field', 'value'], timeout=20).strip()
     if not token or len(token) > 8192 or any(char.isspace() for char in token):
         raise ValueError('TypeSafe credential lookup returned no usable token; value withheld')
     env['TYPESAFE_API_KEY'] = token

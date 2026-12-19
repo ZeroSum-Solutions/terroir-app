@@ -27,6 +27,7 @@
     "generate:product-conformance": "node scripts/generate-product-contract-conformance.mjs --write",
     "verify:product-conformance": "node scripts/generate-product-contract-conformance.mjs --check",
     "verify:feature-ledger": "node scripts/verify-feature-ledger.mjs",
+    "eval:assistant": "tsx src/test/agent-evals/assistant-evals.ts",
     "eval:vwp": "node scripts/run-vwp-evals.mjs",
     "snapshot": "node scripts/build-schema-snapshot.mjs",
     "snapshot:check": "node scripts/build-schema-snapshot.mjs && git diff --exit-code supabase/schema.snapshot.sql",

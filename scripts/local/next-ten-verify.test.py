@@ -42,22 +42,19 @@ def fixture_state(target):
     return state
 
 
-def copy_fixture_sources():
+def copy_sources(names, keep_existing=False):
     actual = Path(__file__).resolve().parents[2]
-    for name in (*parsers.FIXTURE_SOURCES,*parsers.CASE_SOURCES):
-        destination = c.ROOT/name
-        destination.parent.mkdir(parents=True,exist_ok=True)
-        destination.write_bytes((actual/name).read_bytes())
-
-
-
-def copy_auth_sources():
-    actual = Path(__file__).resolve().parents[2]
-    for name in c.auth_sources():
+    for name in names:
         destination = c.ROOT / name
-        if destination.exists(): continue
+        if keep_existing and destination.exists(): continue
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes((actual / name).read_bytes())
+
+
+def audit_frame(value):
+    raw = json.dumps(value).encode()
+    line = 'NTNA2:' + str(len(raw)) + ':' + c.digest(raw) + ':' + raw.hex() + ':END'
+    return ''.join('# ' + line[i:i + 65536] + '\n' for i in range(0, len(line), 65536))
 
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -142,11 +139,11 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(set(c._node.AUTH_SUPPORT),{'scripts/local/next-ten/verify_node_tests.py','scripts/local/next-ten/verify_node_test_inputs.json'})
 
     def test_node_inconsistent_committed_pin_reaches_exact_join_without_source_write(self):
-        value=json.loads(c._node._DATA);value['node_sha256']='0'*64
+        value=json.loads(c._node._DATA);value['node_sha256']='0'*64  # changed: the cache below is the token-expanded copy
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/'inputs.json';path.write_text(json.dumps(value))
             raw=path.read_bytes();original=c.source_file;name='scripts/local/next-ten/verify_node_test_inputs.json'
-            with patch.object(c._node,'_DATA',raw),patch.object(c._node,'_INPUTS',value),\
+            with patch.object(c._node,'_DATA',raw),patch.object(c._node,'_INPUTS',c._node._expand(raw)),\
               patch.object(c,'source_file',side_effect=lambda n,**kw:raw if n==name else original(n,**kw)),\
               self.assertRaisesRegex(c.Refusal,'inconsistent Node binary pin'):
                 c._node.check_inputs(c,{name:c.digest(raw)})
@@ -155,10 +152,7 @@ class ParserTests(unittest.TestCase):
         files={name:c.digest(c.source_file(name)) for name in c.source_command_files(c._node.command(),c._node.SUITES)}
         pins=c._node.runtime_files(c);tap,records=c._node._audit_output(AUDITED_TAP,c)
         def render(values):
-            frames=[]
-            for value in values:
-                raw=json.dumps(value).encode();line='NTNA2:'+str(len(raw))+':'+c.digest(raw)+':'+raw.hex()+':END';frames.append(''.join('# '+line[i:i+65536]+'\n' for i in range(0,len(line),65536)))
-            return tap+''.join(frames)
+            return tap+''.join(audit_frame(value) for value in values)
         paths=[(i,None) for i in range(5)]+[(next(i for i,v in enumerate(records) if v['children']),j) for j in range(2)]
         for i,j in paths:
             base=records[i] if j is None else records[i]['children'][j]['trace']
@@ -187,7 +181,7 @@ class ParserTests(unittest.TestCase):
 
     def test_node_actual_hooks_reject_unbound_esm_and_cjs_before_execution(self):
         preload=Path(c._node.__file__).resolve().parents[3]/'scripts/local/next-ten-node-test-audit.mjs'
-        environment={'HOME':'/Users/zero','PATH':'/usr/bin:/bin','LANG':'en_US.UTF-8','LC_ALL':'en_US.UTF-8'}
+        environment={'HOME':str(Path.home()),'PATH':'/usr/bin:/bin','LANG':'en_US.UTF-8','LC_ALL':'en_US.UTF-8'}
         with tempfile.TemporaryDirectory() as temporary:
             for suffix in ('.mjs','.cjs'):
                 file=Path(temporary)/('unbound'+suffix);file.write_text("throw new Error('UNBOUND_EXECUTED');\n")
@@ -207,10 +201,8 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(observed['startup_workers'],2);self.assertEqual(len(observed['audited_suites']),5)
         self.assertTrue(set(observed['observed_files'])<=set(files)|set(pins));self.assertGreater(observed['vm_evaluations'],0)
         tap,records=c._node._audit_output(AUDITED_TAP,c)
-        def frame(value):
-            raw=json.dumps(value).encode();line='NTNA2:'+str(len(raw))+':'+c.digest(raw)+':'+raw.hex()+':END';return ''.join('# '+line[i:i+65536]+'\n' for i in range(0,len(line),65536))
         def render(values):
-            return tap+''.join(frame(value) for value in values)
+            return tap+''.join(audit_frame(value) for value in values)
         for mutate in (lambda v:v.update(main='foreign'),lambda v:v['files'].update({'/foreign/code.js':{'sha256':'0'*64,'operations':['module-load']}}),lambda v:v['builtins'].append('untrusted'),lambda v:v['loads'].update({'unread':'commonjs'})):
             bad=copy.deepcopy(records);mutate(bad[0])
             with self.assertRaises(c.Refusal):c._node.result(render(bad),'',c,source_files=files,runtime_files=pins)
@@ -422,7 +414,7 @@ class ContractTests(unittest.TestCase):
         # This synthetic proof tests legacy execution binding; live v1 schema
         # admission remains mocked with its original substantive driver output.
         write(self.goal/'type-generation-schema.json',{'version':1})
-        copy_fixture_sources(); copy_auth_sources()
+        copy_sources((*parsers.FIXTURE_SOURCES, *parsers.CASE_SOURCES)); copy_sources(c.auth_sources(), keep_existing=True)
         runtime = self.goal/'fixture-runtime';runtime.mkdir(exist_ok=True)
         self.stack.enter_context(patch.object(f.p,'WORK',runtime))
         self.stack.enter_context(patch.object(parsers,'fixture_module',return_value=f))
@@ -495,7 +487,7 @@ class ContractTests(unittest.TestCase):
         launch_path = self.goal / 'reviews/C1.security.launch.json'; write(launch_path, launch)
         with patch.object(v.launch, 'config_constraints', return_value=[]):
             self.assertEqual(len(c.reviews('C1', SOURCE)), 4)
-            launch['argv'][0] = '/Users/zero/.nvm/versions/node/v24.18.0/bin/codex'; write(launch_path, launch)
+            launch['argv'][0] = '/tmp/terroir-fixture/bin/foreign-reviewer'; write(launch_path, launch)
             with self.assertRaises(c.Refusal): c.reviews('C1', SOURCE)
 
     def test_gpt_in_claude_envelope_and_stale_max_auth_are_rejected(self):
@@ -676,13 +668,11 @@ class AuthSourceBinding(unittest.TestCase):
             self.stack.enter_context(patch.object(c, name, value))
         c.ROOT.mkdir(); c.GOAL.mkdir()
         self.stack.enter_context(patch.object(c, 'migrations', return_value=[{'path': 'supabase/migrations/0166_pos_effective_mappings.sql', 'sha256': 'a' * 64}]))
-        copy_auth_sources()
+        copy_sources(c.auth_sources(), keep_existing=True)
 
     def test_node_execute_and_after_stop_replay_bind_same_runtime_and_source(self):
-        actual=Path(__file__).resolve().parents[2]
         argv=c._node.command();files=c.source_command_files(argv,c._node.SUITES)
-        for name in files:
-            path=c.ROOT/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes((actual/name).read_bytes())
+        copy_sources(files)
         attempt=engine.Execution('T0','source');runtime=dict(c._node._INPUTS['runtime_pins'])
         def bounded(args,**_):return (0,'v24.18.0\n','') if args==['node','--version'] else (0,AUDITED_TAP,'')
         with patch.object(c,'source_commands',return_value=[(argv,'node-tap',list(c._node.SUITES))]),\
@@ -707,9 +697,8 @@ class AuthSourceBinding(unittest.TestCase):
             parsers.replay(proof,{},directory)
 
     def test_node_source_and_runtime_drift_prevent_acceptance(self):
-        actual=Path(__file__).resolve().parents[2];argv=c._node.command()
-        for name in c.source_command_files(argv,c._node.SUITES):
-            path=c.ROOT/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes((actual/name).read_bytes())
+        argv=c._node.command()
+        copy_sources(c.source_command_files(argv,c._node.SUITES))
         attempt=engine.Execution('T0','source');seen=[]
         def execute(args,**_):seen.append(args);return 'v24.18.0\n','',{}
         attempt.execute=execute
@@ -725,16 +714,11 @@ class AuthSourceBinding(unittest.TestCase):
           patch.object(c._node,'runtime_files',return_value={'fixed':'a'*64}),self.assertRaisesRegex(c.Refusal,'dependency changed'):attempt.source_tests()
 
     def test_node_required_event_omissions_refuse_execution_and_after_stop_replay(self):
-        actual=Path(__file__).resolve().parents[2];argv=c._node.command();files=c.source_command_files(argv,c._node.SUITES)
-        for name in files:
-            path=c.ROOT/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes((actual/name).read_bytes())
+        argv=c._node.command();files=c.source_command_files(argv,c._node.SUITES)
+        copy_sources(files)
         runtime=dict(c._node._INPUTS['runtime_pins']);tap,records=c._node._audit_output(AUDITED_TAP,c)
         def render(values):
-            frames=[]
-            for value in values:
-                raw=json.dumps(value).encode();line='NTNA2:'+str(len(raw))+':'+c.digest(raw)+':'+raw.hex()+':END'
-                frames.append(''.join('# '+line[i:i+65536]+'\n' for i in range(0,len(line),65536)))
-            return tap+''.join(frames)
+            return tap+''.join(audit_frame(value) for value in values)
         def execute(text):
             attempt=engine.Execution('T0','source');attempt.bound_source=SOURCE
             with patch.object(c,'source_commands',return_value=[(argv,'node-tap',list(c._node.SUITES))]),\
@@ -832,10 +816,8 @@ class AuthSourceBinding(unittest.TestCase):
         parse.assert_not_called(); self.assertNotIn('source_files', record)
 
     def test_t0_executes_combined_runner_and_hashes_actual_runner_plus_six_components(self):
-        actual = Path(__file__).resolve().parents[2]
         for args, _kind, files in c.source_commands('T0'):
-            for name in c.source_command_files(args, files):
-                path = c.ROOT / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes((actual / name).read_bytes())
+            copy_sources(c.source_command_files(args, files))
         attempt = engine.Execution('T0', 'source'); seen = []
         def bounded(args, **_kwargs):
             seen.append(args)
@@ -880,12 +862,9 @@ class SqlFixtureInputs(unittest.TestCase):
         self.target={'version':1,'project':c.PROJECT,'worktree':str(c.ROOT),'source':SOURCE,'api':c.API,'app':c.APP,
                      'ports':c.PORTS,'network':f.p.NETWORK,'identities':{'network':'actual-owned','containers':{'db':'actual-db'}},
                      'ownership_sha256':'d'*64,'synthetic':True,'migrations':[]}
-        copy_fixture_sources()
-        actual=Path(__file__).resolve().parents[2]
-        for criterion in ('T0','C1','C6','C7','C9','C10'):
-            name=f'scripts/acceptance/next-ten/{criterion}.sql';path=c.ROOT/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes((actual/name).read_bytes())
-        for name in parsers.sql_paths('C10')[1:]:
-            path=c.ROOT/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes((actual/name).read_bytes())
+        copy_sources((*parsers.FIXTURE_SOURCES, *parsers.CASE_SOURCES))
+        copy_sources(f'scripts/acceptance/next-ten/{criterion}.sql' for criterion in ('T0','C1','C6','C7','C9','C10'))
+        copy_sources(parsers.sql_paths('C10')[1:])
         self.state=fixture_state(self.target);self.state_path=self.work/'fixture-state.json';write(self.state_path,self.state)
 
     def test_production_do_precedes_criterion_begin_and_contains_no_credentials(self):

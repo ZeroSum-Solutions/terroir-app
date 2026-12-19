@@ -21,7 +21,7 @@ UPSTREAM_COMMIT = '6d4c19870ed213ba7f682f117d0345c8a40bfa94'
 RELEASE_ARCHIVE_SHA256 = 'e36776717a56d704769229649349b3a382f413cb31f1fb2ba4647ef8bcf7339b'
 CONFIG_SHA256 = '7a351f2d3541285d745906861efadd4cbff926f007194f0af4b004ed9e9c95ca'
 MANIFEST_SHA256 = '2b34d39b24aae93e06119cbcc37cdeda776d1853ef2bb9b41c8228ebfae8323f'
-PATH = '/Users/zero/.nvm/versions/node/v24.18.0/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+PATH = str(Path.home() / '.nvm/versions/node/v24.18.0/bin') + ':/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 BOOTSTRAP_SECONDS, PHASE_SECONDS, READBACK_SECONDS, ATTEMPT_SECONDS = 900, 120, 30, 2400
 DB_MEMORY, DB_NANOCPUS, JOB_MEMORY, JOB_NANOCPUS = 2147483648, 2000000000, 536870912, 1000000000
 MIN_HEADROOM = 4294967296
@@ -264,7 +264,7 @@ def native_argv():
 def clean_env(*, attempt_root, gateway, home_entries):
     p = protocol(); p._path(str(attempt_root)); p._path(str(gateway))
     p.require(isinstance(attempt_root, Path) and isinstance(gateway, Path) and gateway == attempt_root / 'gateway.sock', 'PATH')
-    p.require(not attempt_root.is_relative_to('/Users/zero/.claude/goal-state/terroir-next-ten-20261014'), 'PATH')
+    p.require(not attempt_root.is_relative_to(Path.home()/'.terroir-local/next-ten'), 'PATH')
     p.require(type(home_entries) is tuple and not home_entries, 'PROFILE')
     home = attempt_root / 'home'
     return {'HOME': str(home), 'DOCKER_CONFIG': str(home / '.docker'), 'XDG_CONFIG_HOME': str(home / '.config'), 'PATH': PATH, 'LANG': 'en_US.UTF-8', 'LC_ALL': 'en_US.UTF-8', 'DOCKER_HOST': 'unix://' + str(gateway), 'SUPABASE_TELEMETRY_DISABLED': '1', 'DO_NOT_TRACK': '1'}

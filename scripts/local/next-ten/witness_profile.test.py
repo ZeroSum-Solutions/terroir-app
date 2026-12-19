@@ -14,6 +14,7 @@ spec = importlib.util.spec_from_file_location('witness_profile_tested', PATH)
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 p = m.protocol()
 ROOT = Path(__file__).parents[3]
+GOAL = Path.home() / '.terroir-local/next-ten'  # the private goal folder the witness roots must stay outside
 SOURCE = {'revision': 'a' * 40, 'tree_sha256': 'b' * 64, 'committed': True, 'revision_role': 'exact-committed-source'}
 
 
@@ -54,15 +55,15 @@ class Profile(unittest.TestCase):
         self.assertEqual(env['HOME'], str(root / 'home')); self.assertEqual(env['DOCKER_HOST'], 'unix://' + str(gateway))
         self.assertEqual(env['SUPABASE_TELEMETRY_DISABLED'], '1'); self.assertEqual(env['DO_NOT_TRACK'], '1')
         self.assertEqual(m.validate_env(env, attempt_root=root, gateway=gateway, home_entries=()), env)
-        for key, value in [('HOME', '/Users/zero'), ('DOCKER_HOST', 'unix:///Users/zero/.orbstack/run/docker.sock'), ('SUPABASE_ACCESS_TOKEN', 'NEVER_READ'), ('ANTHROPIC_API_KEY', 'NEVER_READ'), ('SUPABASE_INTERNAL_IMAGE_REGISTRY', 'foreign'), ('VAULT_TOKEN', 'NEVER_READ')]:
+        for key, value in [('HOME', str(Path.home())), ('DOCKER_HOST', 'unix://' + str(Path.home() / '.orbstack/run/docker.sock')), ('SUPABASE_ACCESS_TOKEN', 'NEVER_READ'), ('ANTHROPIC_API_KEY', 'NEVER_READ'), ('SUPABASE_INTERNAL_IMAGE_REGISTRY', 'foreign'), ('VAULT_TOKEN', 'NEVER_READ')]:
             with self.subTest(key=key), self.assertRaises(p.ProtocolError): m.validate_env({**env, key: value}, attempt_root=root, gateway=gateway, home_entries=())
-        for entries in (('.docker/config.json',), ('.supabase/access-token',), ('.config/zs-api-keys.env',)):
+        for entries in (('.docker/config.json',), ('.supabase/access-token',), ('.config/provider-keys.env',)):
             with self.assertRaises(p.ProtocolError): m.clean_env(attempt_root=root, gateway=gateway, home_entries=entries)
         with self.assertRaises(p.ProtocolError): m.clean_env(attempt_root=root, gateway=Path('/foreign/gateway.sock'), home_entries=())
-        with self.assertRaises(p.ProtocolError): m.clean_env(attempt_root=Path('/Users/zero/.claude/goal-state/terroir-next-ten-20261014'), gateway=Path('/Users/zero/.claude/goal-state/terroir-next-ten-20261014/gateway.sock'), home_entries=())
+        with self.assertRaises(p.ProtocolError): m.clean_env(attempt_root=GOAL, gateway=GOAL / 'gateway.sock', home_entries=())
 
     def test_clean_env_rejects_double_slash_absolute_root_and_gateway(self):
-        for root in (Path('//new-witness-attempt'), Path('//Users/zero/.claude/goal-state/terroir-next-ten-20261014')):
+        for root in (Path('//new-witness-attempt'), Path('/' + str(GOAL))):
             with self.subTest(root=str(root)), self.assertRaises(p.ProtocolError):
                 m.clean_env(attempt_root=root, gateway=root / 'gateway.sock', home_entries=())
         with self.assertRaises(p.ProtocolError):

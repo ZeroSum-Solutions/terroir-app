@@ -40,7 +40,7 @@ def profile(value):
       'special_members','limits','vault','process','socket'))
     p.require(type(value['version']) is int and value['version']==1,'TYPE');info(value['daemon'])
     socket=value['socket'];p.exact(socket,('path','device','inode','uid'))
-    p.require(socket['path']=='/Users/zero/.orbstack/run/docker.sock','PATH')
+    p.require(socket['path']==posixpath.expanduser('~/.orbstack/run/docker.sock'),'PATH')
     for key in ('device','inode','uid'):p.integer(socket[key],0,2**63-1)
     process=value['process'];p.exact(process,('Cmd','Entrypoint'))
     for args in process.values():

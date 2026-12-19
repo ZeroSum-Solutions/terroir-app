@@ -31,13 +31,9 @@ DRIFT_CHECKER_PATH = REPO_ROOT / "scripts/check-types-drift.mjs"
 CONFIG_PATH = REPO_ROOT / "supabase/fresh/config.toml"
 MANIFEST_PATH = REPO_ROOT / "supabase/fresh/migration-manifest.json"
 DESTINATION_PATH = REPO_ROOT / "src/types/database.ts"
-VERIFICATION_CONTRACT_PATH = Path(
-    "/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-verification-helper-contract.md"
-)
-SOURCE_REVIEW_PATH = Path(
-    "/Users/zero/Documents/Codex/2026-09-06/users-zero-documents-codex-2026-09-2/outputs/database-c8-types-source-review.json"
-)
-GOAL_ROOT = Path("/Users/zero/.claude/goal-state/terroir-fresh-database-20260908")
+GOAL_ROOT = Path.home() / ".terroir-local/fresh-database"  # private state and review records under the running user's home
+VERIFICATION_CONTRACT_PATH = GOAL_ROOT / "reviews/database-verification-helper-contract.md"
+SOURCE_REVIEW_PATH = GOAL_ROOT / "reviews/database-c8-types-source-review.json"
 
 
 def _load_module(name: str, path: Path):

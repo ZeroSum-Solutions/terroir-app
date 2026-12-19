@@ -9,9 +9,9 @@ import witness_egress as egress
 import witness_root_platform as platform
 
 SOURCE_FILES=('scripts/local/next-ten/witness_root_preflight.py',)
-PROBE_ROOT=Path('/Users/zero/Documents/Codex/2026-10-14/terroir-next-ten-20261014/work/witness-egress-exact-01')
+PROBE_ROOT=Path.home()/'.terroir-local/next-ten-work/witness-egress-exact-01'
 PROBE_REF={'path':str(PROBE_ROOT/'receipt.json'),'sha256':'00e748e780b9d91d9442e9e223375072b258efb340237b6a0ccd95de9948243c'}
-OLD_ROOT=Path('/Users/zero/projects/mishh-wt/terroir-next-ten-20261014/.tmp/w-4be29e5505d8a9dc')
+OLD_ROOT=f.ROOT/'.tmp/w-4be29e5505d8a9dc'
 PROBE_PARTS={name:{'path':str(OLD_ROOT/path),'sha256':sha} for name,path,sha in (
  ('policy','native-network.sb','bd5c79382b047d587ba5f3f94d8d9fe4343c479db7b3183b5e3ee5b6abe21d82'),
  ('stdout','phase-FOUNDATION123.stdout','c5027e84b7b3575e6acdd94b644fac6d19617a9bed2980c104dcdbc3cbf33226'),
