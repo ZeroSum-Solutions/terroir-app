@@ -1,6 +1,9 @@
 -- Exception translation only; all executor replacements are transactional and roll back.
 -- The live physical fixture separately proves real service/count/personal stale states.
-begin;
+-- The runner (scripts/db/sql-suites.mjs) wraps this file in BEGIN ... ROLLBACK.
+\set AUTOCOMMIT off
+set local terroir.forward_suite = 'on';
+do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
 create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions,pg_catalog;
 select plan(5);
@@ -19,4 +22,3 @@ returns jsonb language plpgsql security definer set search_path='' as $$begin
  raise exception using errcode='40001',message='PHYSICAL_STALE_STATE';end $$;
 select throws_ok($$select public.pilot_commit_physical_service(null,null,null,'{}')$$,'PT409','PHYSICAL_STALE_STATE','named service conflict returns final PT409 with original message');
 select * from finish();
-rollback;
