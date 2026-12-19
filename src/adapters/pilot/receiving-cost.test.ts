@@ -25,3 +25,54 @@ describe("C8 authenticated cost recovery adapter", () => {
     await expect(readCostRecord(invalid as unknown as ReceivingDb, scope, id)).rejects.toThrow("cost_record_unreadable");
   });
 });
+
+describe("receiving cost permission", () => {
+  const permitted = fakeVenueGrant({ enter_cost: true, view_cost: true, can_receive: true });
+
+  it.each(["can_receive", "enter_cost", "view_cost"])("denies an owner missing %s", async (flag) => {
+    const row = { ...permitted, role_label: "owner", [flag]: false };
+    const client = fakeScopeClient({ grants: { data: [row], error: null } });
+    expect(await canReceiveCost(client as unknown as ReceivingDb, scope, FAKE_ACTOR)).toBe(false);
+    expect(client.from).toHaveBeenCalledWith("scope_grants");
+    expect(client.rpcCalls).toEqual([]);
+  });
+
+  it("allows one business-wide grant without correction or catalog flags", async () => {
+    // Cost pre-flight evaluates only the three required receiving flags.
+    const row = { ...permitted, scope_kind: "business_all", venue_id: null, can_view_catalog: false };
+    const client = fakeScopeClient({ grants: { data: [row], error: null } });
+    expect(await canReceiveCost(client as unknown as ReceivingDb, scope, FAKE_ACTOR)).toBe(true);
+    const query = client.from.mock.results[0].value;
+    expect(query.eq).toHaveBeenCalledWith("tenant_id", scope.businessId);
+    expect(query.is).toHaveBeenCalledWith("revoked_at", null);
+  });
+
+  it.each([
+    ["revoked", { revoked_at: "2026-01-01T00:00:00Z" }],
+    ["different venue", { venue_id: "20000000-0000-0000-0000-000000000099" }],
+    ["different business", { tenant_id: "10000000-0000-0000-0000-000000000099" }],
+    ["personal", { scope_kind: "personal", venue_id: null }],
+  ])("rejects a fully flagged grant outside scope (%s)", async (_, overrides) => {
+    const client = fakeScopeClient({ grants: { data: [{ ...permitted, ...overrides }], error: null } });
+    expect(await canReceiveCost(client as unknown as ReceivingDb, scope, FAKE_ACTOR)).toBe(false);
+  });
+
+  it("does not borrow cost visibility from a business grant for a venue receive", async () => {
+    const client = fakeScopeClient({ grants: { data: [
+      { ...permitted, view_cost: false },
+      { ...permitted, scope_kind: "business_all", venue_id: null, can_receive: false },
+    ], error: null } });
+    expect(await canReceiveCost(client as unknown as ReceivingDb, scope, FAKE_ACTOR)).toBe(false);
+  });
+
+  it("delegates draft visibility to the RPC and returns no record for a null result", async () => {
+    // The draft reader does not run the pre-flight locally.
+    const client = fakeScopeClient({ grants: { data: [fakeVenueGrant({ view_cost: false })], error: null } });
+    expect(await readCostRecord(client as unknown as ReceivingDb, scope, id)).toBeNull();
+    expect(client.from).not.toHaveBeenCalled();
+    expect(client.rpcCalls).toEqual([{
+      name: "pilot_read_receiving_cost_draft",
+      args: { p_business_id: scope.businessId, p_venue_id: scope.venueId, p_id: id },
+    }]);
+  });
+});
