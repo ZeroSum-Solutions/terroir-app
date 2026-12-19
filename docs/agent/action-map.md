@@ -1,6 +1,6 @@
 # Pilot action map
 
-Assistant can propose: 2 of 21 write actions.
+Assistant can propose: 2 of 22 write actions.
 
 Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
@@ -64,6 +64,7 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Sign in | `src/app/api/pilot/session/route.ts` | POST | permissions | Supabase `createClient` | `/login` (`src/app/login/password-form.tsx`), `/pilot` | no |  | Sets the session cookie. |
 | Sign out | `src/app/api/pilot/session/route.ts` | DELETE | permissions | Supabase `createClient` | `/pilot` | no |  | Clears the session cookie. |
 | Run an assistant turn | `src/app/api/pilot/agent/turn/route.ts` | POST | other | `createProposalOnlyWriter` | none on main | yes | `receive.commit`, `receive.commit_prepared_cost` | Creates at most one proposal row through the propose-only writer. No stock change. |
+| Forget a conversation | `src/app/api/pilot/agent/conversations/[id]/route.ts` | DELETE | other | `createConversationStore` (`pilot_agent_conversation_forget`) | none on main | no |  | Person action; deletes the caller's own conversation and its turns. Proposals and stock are untouched. |
 | Create a proposal | `src/app/api/pilot/agent/proposals/route.ts` | POST | other | `proposeReceiving`, `createProposalDesk` | none on main | yes | `receive.commit`, `receive.commit_prepared_cost` | Creates one proposal row through the propose-only writer. No stock change. |
 | Confirm a proposal | `src/app/api/pilot/agent/proposals/confirm/route.ts` | POST | stock, money | `createProposalDesk` | `/pilot/today` | no |  | Person action; executes a receiving proposal. |
 | Reject a proposal | `src/app/api/pilot/agent/proposals/reject/route.ts` | POST | other | `createProposalDesk` | `/pilot/today` | no |  | Person action; sets proposal state. |
