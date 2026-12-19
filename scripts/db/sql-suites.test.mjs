@@ -254,3 +254,17 @@ test("forward suites run in a psql whose client encoding is pinned to UTF8", () 
   const source = readFileSync(new URL("./sql-suites.mjs", import.meta.url), "utf8");
   assert.match(source, /stackReaders\(owned, forwardPsql\(\)\)/, "the forward runner sends its suites through it");
 });
+
+// psql reads the inlined script, so a string continued across an `\ir` boundary is a continuation too.
+const ACROSS_INCLUDE = {
+  "an E'' string continued into an included fixture": ["select E'a'\n\\ir fixtures/fx.sql", "'\\'';\ncommit;\nselect 'x';\n-- '\n"],
+  "a string continued into an included fixture": ["select 'a'\n\\ir fixtures/fx.sql", "  'b';\n"],
+};
+
+for (const [name, [body, fixture]] of Object.entries(ACROSS_INCLUDE)) {
+  test(`a forward suite with ${name} is refused before the run`, () => {
+    withSuites({ "supabase/tests/f.sql": suite(body), "supabase/tests/fixtures/fx.sql": fixture }, (root) => {
+      assert.throws(() => forwardSuiteScript("supabase/tests/f.sql", CLUSTER, root), /REFUSING: supabase\/tests\/f\.sql .*string continuation/);
+    });
+  });
+}
