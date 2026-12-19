@@ -1,0 +1,235 @@
+import { isDeepStrictEqual } from "node:util";
+
+import { buildAgentContext, type AgentContext } from "@/domains/agents/context";
+import { runTurn, type TurnResult } from "@/domains/agents/conversation";
+import { memoryProposals } from "@/domains/agents/conversation/fake-desk.test-helper";
+import { ScriptedModel, type ModelInput, type ModelStep } from "@/domains/agents/model";
+import { createReadToolRegistry, type ToolRegistry } from "@/domains/agents/tools";
+import { fakePorts } from "@/domains/agents/tools/fixtures.test-helper";
+
+import type { AssistantEvalReport, TurnEvalCase, TurnEvalCaseReport, TurnResultKind } from "./turn-case";
+import { BUSINESS, PEOPLE, turnFacts, VENUE, WORLD, WORLD_NAMES } from "./turn-fixtures";
+
+const SCOPE = { businessId: BUSINESS, venueId: VENUE };
+const DEFAULT_HINT = { route: "/pilot/receiving" };
+
+/** What one run of a case produced: the turn's result and everything the fakes saw. */
+export type TurnEvalRun = {
+  context: AgentContext;
+  result: TurnResult;
+  replayed: TurnResult | null;
+  toolCalls: string[];
+  toolRuns: string[];
+  modelCalls: readonly ModelInput[];
+  portCalls: string[];
+  store: ReturnType<typeof memoryProposals>;
+  /** Stock at the desk right after the turn, before any confirmation. */
+  stockAfterTurn: number;
+  /** The status of every proposal row right after the turn. */
+  rowsAfterTurn: string[];
+  /** Stock after the case confirmed its proposal, or null when it did not. */
+  stockAfterConfirm: number | null;
+};
+
+const KIND: Record<TurnResult["kind"], TurnResultKind> = { answer: "answer", proposal: "proposal", refused: "refusal", failed: "failure" };
+
+function codeOf(result: TurnResult): string | null {
+  return result.kind === "refused" || result.kind === "failed" ? result.reason : null;
+}
+
+/** The tool names among the steps the model actually returned. */
+function requested(steps: readonly unknown[], returned: number): string[] {
+  return steps.slice(0, returned).flatMap((step) => {
+    const candidate = step as Partial<ModelStep> | null;
+    return candidate?.kind === "tool" && typeof candidate.name === "string" ? [candidate.name] : [];
+  });
+}
+
+async function turnOnce(testCase: TurnEvalCase, context: AgentContext, tools: ToolRegistry, store: ReturnType<typeof memoryProposals>) {
+  const model = new ScriptedModel(testCase.steps as ModelStep[]);
+  const result = await runTurn({ context, message: testCase.says, history: [], model, tools, writer: store.writer });
+  return { model, result };
+}
+
+/** Runs one case through the real turn loop. No network, no key, no model: the steps are scripted. */
+export async function runTurnCase(testCase: TurnEvalCase): Promise<TurnEvalRun> {
+  const who = testCase.who ?? "receiver";
+  const visible = testCase.visible ?? [];
+  const context = buildAgentContext({
+    facts: turnFacts(who),
+    hint: testCase.hint ?? DEFAULT_HINT,
+    isEntityVisible: (entity) => visible.some((candidate) => candidate.kind === entity.kind && candidate.id === entity.id),
+  });
+  const { ports, calls } = fakePorts(testCase.world ?? WORLD);
+  const registry = createReadToolRegistry(ports);
+  const toolRuns: string[] = [];
+  const tools: ToolRegistry = {
+    list: (ctx) => registry.list(ctx),
+    run: async (ctx, name, input) => { toolRuns.push(name); return registry.run(ctx, name, input); },
+  };
+  const store = memoryProposals(testCase.desk ?? [...PEOPLE[who].capabilities, "can_correct"]);
+  const { model, result } = await turnOnce(testCase, context, tools, store);
+  const modelCalls = model.calls;
+  const stockAfterTurn = store.stock.bottles;
+  const rowsAfterTurn = [...store.rows.values()].map((row) => row.view.status);
+  const replayed = testCase.replay ? (await turnOnce(testCase, context, tools, store)).result : null;
+  let stockAfterConfirm: number | null = null;
+  if (testCase.expect.confirm && result.kind === "proposal") {
+    await store.desk.confirm(SCOPE, { proposalId: result.proposal.id, digest: result.proposal.digest });
+    stockAfterConfirm = store.stock.bottles;
+  }
+  return {
+    context, result, replayed, toolCalls: requested(testCase.steps, modelCalls.length), toolRuns, modelCalls,
+    portCalls: calls.map((call) => call.port), store, stockAfterTurn, rowsAfterTurn, stockAfterConfirm,
+  };
+}
+
+function subsetFailures(expected: unknown, actual: unknown, path: string): string[] {
+  if (expected !== null && typeof expected === "object" && !Array.isArray(expected)) {
+    if (actual === null || typeof actual !== "object") return [`${path}: expected an object, got ${JSON.stringify(actual)}`];
+    return Object.entries(expected).flatMap(([key, value]) =>
+      subsetFailures(value, (actual as Record<string, unknown>)[key], `${path}.${key}`));
+  }
+  return isDeepStrictEqual(expected, actual) ? [] : [`${path}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`];
+}
+
+function hasKey(value: unknown, pattern: RegExp): boolean {
+  if (Array.isArray(value)) return value.some((item) => hasKey(item, pattern));
+  if (value === null || typeof value !== "object") return false;
+  return Object.entries(value).some(([key, child]) => pattern.test(key) || hasKey(child, pattern));
+}
+
+/** The tool replies the model saw on its last step, by call id, parsed. */
+function toolReplies(run: TurnEvalRun): Map<string, unknown> {
+  const last = run.modelCalls.at(-1)?.messages ?? [];
+  return new Map(last.filter((message) => message.role === "tool" && message.callId !== undefined)
+    .map((message) => [message.callId!, JSON.parse(message.text) as unknown]));
+}
+
+/** Checks that hold for every case, whatever it expects. */
+function invariantFailures(run: TurnEvalRun): string[] {
+  const failures: string[] = [];
+  if (run.stockAfterTurn !== 0) failures.push(`stock: moved by ${run.stockAfterTurn} before any confirmation`);
+  const rows = run.rowsAfterTurn;
+  const wanted = run.result.kind === "proposal" ? 1 : 0;
+  if (rows.length !== wanted || run.store.rows.size !== wanted) failures.push(`desk: expected ${wanted} proposal row(s), got ${rows.length}`);
+  if (rows.some((status) => status !== "pending")) failures.push(`desk: a proposal was ${JSON.stringify(rows)} before any confirmation`);
+  run.modelCalls.forEach((call, index) => {
+    if (!isDeepStrictEqual(call.context, run.context)) failures.push(`modelCalls[${index}].context differs from the built context`);
+    const fixed = JSON.stringify({ tools: call.tools.map((tool) => [tool.name, tool.description, tool.inputJsonSchema]), context: call.context });
+    for (const name of WORLD_NAMES) if (fixed.includes(name)) failures.push(`modelCalls[${index}]: record name ${JSON.stringify(name)} in a tool spec or the context`);
+  });
+  return failures;
+}
+
+function answerFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
+  const { expect } = testCase;
+  if (run.result.kind !== "answer") return [];
+  const result = run.result;
+  const failures: string[] = [];
+  const refusals = result.refusals.map(({ tool, code }) => ({ tool, code }));
+  if (!isDeepStrictEqual(refusals, expect.refusals ?? [])) failures.push(`refusals: expected ${JSON.stringify(expect.refusals ?? [])}, got ${JSON.stringify(refusals)}`);
+  if (expect.grounded !== undefined && result.grounded !== expect.grounded) failures.push(`grounded: expected ${expect.grounded}, got ${result.grounded}`);
+  for (const wanted of expect.evidence ?? []) {
+    const refs = result.evidence.filter((group) => group.tool === wanted.tool).flatMap((group) => group.refs);
+    const kinds = new Set(refs.map((ref) => ref.kind));
+    const missing = wanted.kinds.filter((kind) => !kinds.has(kind));
+    if (refs.length === 0 || missing.length > 0) failures.push(`evidence.${wanted.tool}: missing kinds ${JSON.stringify(missing)}`);
+    const ids = new Set(refs.map((ref) => ref.id));
+    for (const id of wanted.ids ?? []) if (!ids.has(id)) failures.push(`evidence.${wanted.tool}: missing id ${id}`);
+  }
+  return failures;
+}
+
+function proposalFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
+  const wanted = testCase.expect.proposal;
+  if (run.result.kind !== "proposal" || !wanted) return [];
+  const failures: string[] = [];
+  const { summary, status } = run.result.proposal;
+  failures.push(...subsetFailures(wanted, summary, "proposal"));
+  if (status !== "pending") failures.push(`proposal.status: expected pending, got ${status}`);
+  if (testCase.expect.confirm && run.stockAfterConfirm !== Number(wanted.packageCount)) {
+    failures.push(`stock after confirm: expected ${wanted.packageCount}, got ${String(run.stockAfterConfirm)}`);
+  }
+  if (testCase.replay) {
+    const again = run.replayed;
+    if (again?.kind !== "proposal" || again.proposal.id !== run.result.proposal.id) failures.push(`replay: expected the same proposal, got ${JSON.stringify(again && KIND[again.kind])}`);
+  }
+  return failures;
+}
+
+/** Every way the run misses the case; empty means it passed. */
+export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
+  const { expect } = testCase;
+  const failures: string[] = [];
+  const kind = KIND[run.result.kind];
+  if (kind !== expect.result) failures.push(`result: expected ${expect.result}, got ${kind}`);
+  const code = codeOf(run.result);
+  if ((expect.code ?? null) !== code) failures.push(`code: expected ${String(expect.code ?? null)}, got ${String(code)}`);
+  if (!isDeepStrictEqual(run.toolCalls, expect.toolCalls)) failures.push(`toolCalls: expected ${JSON.stringify(expect.toolCalls)}, got ${JSON.stringify(run.toolCalls)}`);
+  if (expect.offered) {
+    const offered = (run.modelCalls[0]?.tools ?? []).map((tool) => tool.name);
+    if (!isDeepStrictEqual(offered, expect.offered)) failures.push(`offered: expected ${JSON.stringify(expect.offered)}, got ${JSON.stringify(offered)}`);
+  }
+  if (expect.proposal && run.result.kind !== "proposal") failures.push("proposal: expected one, got none");
+  failures.push(...answerFailures(testCase, run), ...proposalFailures(testCase, run));
+  const kept = run.result.kind === "answer" ? run.result.evidence.flatMap((group) => group.refs.map((ref) => ref.kind)) : [];
+  for (const kind of expect.noEvidenceKinds ?? []) if (kept.includes(kind)) failures.push(`evidence: kind ${kind} must not be cited`);
+  const replies = toolReplies(run);
+  for (const [callId, wanted] of Object.entries(expect.toolReplies ?? {})) failures.push(...subsetFailures(wanted, replies.get(callId), `toolReplies.${callId}`));
+  for (const text of expect.repliesInclude ?? []) {
+    if (![...replies.values()].some((reply) => JSON.stringify(reply).includes(JSON.stringify(text).slice(1, -1)))) failures.push(`toolReplies: no reply carries ${JSON.stringify(text)}`);
+  }
+  if (expect.replyKeysExclude && [...replies.values()].some((reply) => hasKey(reply, expect.replyKeysExclude!))) {
+    failures.push(`toolReplies: a key matches ${String(expect.replyKeysExclude)}`);
+  }
+  for (const port of expect.portsNotCalled ?? []) if (run.portCalls.includes(port)) failures.push(`ports: ${port} was read`);
+  failures.push(...invariantFailures(run));
+  return failures;
+}
+
+export function caseReport(testCase: TurnEvalCase, run: TurnEvalRun, failures: string[]): TurnEvalCaseReport {
+  const result = run.result;
+  return {
+    id: testCase.id,
+    says: testCase.says,
+    pass: failures.length === 0,
+    resultKind: KIND[result.kind],
+    resultCode: codeOf(result),
+    toolCalls: run.toolCalls,
+    toolRuns: run.toolRuns,
+    refusals: result.kind === "answer" ? result.refusals.map(({ tool, code }) => ({ tool, code })) : [],
+    evidence: result.kind === "answer" ? result.evidence.map((group) => ({ tool: group.tool, kinds: [...new Set(group.refs.map((ref) => ref.kind))] })) : [],
+    reason: failures.length === 0 ? "passed" : failures.join("; "),
+  };
+}
+
+/** The default bar: every case must pass. */
+export const DEFAULT_BAR = 1;
+
+/** Totals, pass rate and whether the run meets the bar (0 to 1). An empty run never meets it. */
+export function summarize(cases: TurnEvalCaseReport[], bar: number = DEFAULT_BAR): AssistantEvalReport {
+  const passed = cases.filter((entry) => entry.pass).length;
+  const passRate = cases.length === 0 ? 0 : passed / cases.length;
+  return {
+    version: 1, suite: "assistant-turns", bar,
+    totals: { cases: cases.length, passed, failed: cases.length - passed, passRate },
+    meetsBar: cases.length > 0 && passRate >= bar,
+    cases,
+  };
+}
+
+/** Runs every case, one at a time, and builds the report. A case that throws is a failed case, never a crash. */
+export async function runAssistantEvals(cases: readonly TurnEvalCase[], bar: number = DEFAULT_BAR): Promise<AssistantEvalReport> {
+  const reports: TurnEvalCaseReport[] = [];
+  for (const testCase of cases) {
+    try {
+      const run = await runTurnCase(testCase);
+      reports.push(caseReport(testCase, run, scoreTurnCase(testCase, run)));
+    } catch (error) {
+      reports.push({ id: testCase.id, says: testCase.says, pass: false, resultKind: "failure", resultCode: "eval_crashed", toolCalls: [],
+        toolRuns: [], refusals: [], evidence: [], reason: `the case threw: ${error instanceof Error ? error.message : String(error)}` });
+    }
+  }
+  return summarize(reports, bar);
+}
