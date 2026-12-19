@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { adapterCopy, snapshotTurnContext } from "./context";
 import { TOOL_EVIDENCE_CEILING, evidenceCollector } from "./evidence";
-import { jsonText } from "./json-value";
+import { jsonSnapshot } from "./json-value";
 import { proposeFromTurn } from "./propose-step";
 import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
 
@@ -16,8 +16,13 @@ import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, 
  *   and capabilities come from that snapshot for the whole turn; the model and
  *   the tools each get a throwaway copy, so they cannot move the turn's place.
  * - Every model step is validated. A malformed step, an unknown tool, a tool
- *   error or a tool input or output that is not plain JSON data is fed back to the model once as
- *   a tool message; the second fault of any kind in the same turn fails it.
+ *   error or a tool input or output that is not plain JSON data is fed back to
+ *   the model once as a tool message; the second fault of any kind in the same
+ *   turn fails it.
+ * - Tool input, tool output and a proposal intent are each copied once into a
+ *   plain JSON snapshot (`jsonSnapshot`). Validation, the transcript, the tool
+ *   call and the writer all use that one snapshot, never the original value.
+ *   An omitted tool input is null for both the transcript and the tool.
  * - Every `tool` step counts toward `limits.maxToolCalls` (clamped to a hard
  *   ceiling); one more fails the turn.
  * - A `say` step is an answer, whatever its text says. Only a `propose` step can
@@ -37,7 +42,7 @@ const modelStepSchema = z.discriminatedUnion("kind", [
 
 const toolSpecsSchema = z.array(z.object({ name: z.string().min(1).max(128), description: z.string().max(4000), inputJsonSchema: z.unknown() })).max(64);
 
-const toolOutputSchema = z.object({ data: z.unknown(), evidence: z.array(evidenceSchema).max(TOOL_EVIDENCE_CEILING), truncated: z.boolean() });
+const toolOutputSchema = z.object({ data: z.unknown().refine((value) => value !== undefined), evidence: z.array(evidenceSchema).max(TOOL_EVIDENCE_CEILING), truncated: z.boolean() });
 
 function capOf(maxToolCalls: number): number {
   return Math.min(Math.max(0, Math.floor(maxToolCalls)), TOOL_CALL_CEILING);
@@ -89,23 +94,26 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }
     const step = parsed.data;
     if (step.kind === "say") return { kind: "answer", text: step.text, ...evidence.result() };
-    if (step.kind === "propose") return proposeFromTurn(context, step.intent, input.writer);
+    if (step.kind === "propose") {
+      const intent = jsonSnapshot(step.intent);
+      return intent ? proposeFromTurn(context, intent.value, input.writer) : { kind: "refused", reason: "intent_invalid" };
+    }
 
     if (toolCalls >= cap) return { kind: "failed", reason: "tool_call_limit" };
     toolCalls += 1;
-    // An omitted input is null; an input with a non-JSON value inside is a fault.
-    const call = jsonText({ tool: step.name, input: step.input === undefined ? null : step.input });
-    messages.push({ role: "assistant", text: call ?? JSON.stringify({ tool: step.name }), callId: step.callId });
-    if (call === null || !known.has(step.name)) {
-      const stop = fault(call === null ? "invalid_step" : "unknown_tool", step.callId);
+    // An omitted input is null; an input that is not plain JSON data is a fault.
+    const toolInput = jsonSnapshot(step.input === undefined ? null : step.input);
+    messages.push({ role: "assistant", text: JSON.stringify({ tool: step.name, input: toolInput ? toolInput.value : null }), callId: step.callId });
+    if (toolInput === null || !known.has(step.name)) {
+      const stop = fault(toolInput === null ? "invalid_step" : "unknown_tool", step.callId);
       if (stop) return stop;
       continue;
     }
     let result: { text: string; evidence: EvidenceRef[] } | null = null;
     try {
-      const output = toolOutputSchema.parse(await input.tools.run(adapterCopy(context), step.name, step.input));
-      const text = jsonText({ data: output.data, truncated: output.truncated });
-      if (text !== null) result = { text, evidence: output.evidence };
+      const raw = jsonSnapshot(await input.tools.run(adapterCopy(context), step.name, structuredClone(toolInput.value)));
+      const output = raw ? toolOutputSchema.parse(raw.value) : null;
+      if (output) result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence };
     } catch {
       result = null;
     }
