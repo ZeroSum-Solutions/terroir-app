@@ -10,18 +10,19 @@
 // the loopback network, container ownership with exact bindings, the cluster behind
 // the canonical URL), and every statement goes to the database container it inspected
 // (pinned by id). It refuses, before any write, a history that is not an exact prefix
-// of this checkout, a pending migration without a paired down file, and more than
-// three pending migrations. Each real apply or revert appends one line to
+// of this checkout, a pending migration without a paired down file, a symlinked down
+// directory or file, transaction control or a psql meta-command in a file it would run,
+// and more than three pending migrations. Each real apply or revert appends one line to
 // ~/.cache/terroir-rebuild/migrate-journal.jsonl. See docs/runbooks/local-migrate.md.
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "../local/candidate-target.mjs";
 import { confirmCluster, stackReaders } from "../local/live-stack.mjs";
 import { acquireStackLock } from "./lock.mjs";
-import { applyArgs, forwardMigrations, withoutComments } from "./migrations.mjs";
+import { applyArgs, forwardMigrations, transactionControlIn, withoutComments } from "./migrations.mjs";
 import {
   HISTORY_QUERY, assertHistoryMatches, assertOwnedStack, candidateStatus, compareHistory, pinnedPsql, pinnedQuery,
   requireNetworkId,
@@ -29,7 +30,6 @@ import {
 
 export const MAX_PENDING = 3;
 const VERSION = /^\d{4}$/;
-const TRANSACTION_CONTROL = /^\s*(commit|rollback|abort|start\s+transaction|begin(\s+transaction)?)\s*;/im;
 const USAGE = "usage: pnpm db:migrate [--dry-run] | pnpm db:migrate --revert <version> [--dry-run]";
 
 /** The four accepted forms; anything else is refused before any check runs. */
@@ -64,19 +64,49 @@ function recordedRows(json) {
 }
 
 /**
+ * Refuses a supabase/migrations/down that is a symlink or not a directory. lstat
+ * checks only the last path component, so a down file is not proof on its own: a
+ * symlinked directory would make every file under it look regular. A missing
+ * directory passes here; readDownFile then names the missing down file.
+ */
+export function assertDownDirectory(directory) {
+  let stat;
+  try { stat = lstatSync(resolve(directory, "down")); } catch { return; }
+  if (!stat.isDirectory()) throw new Error("REFUSING: supabase/migrations/down is not a real directory (a symlink or a file); nothing was written.");
+}
+
+/** The file's text, opened without following a symlink (O_NOFOLLOW), and only when it is a regular file. */
+function readRegularFile(file, refuse) {
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw refuse();
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw refuse();
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * The paired down file of a migration, checked as forwardMigrations checks a forward
- * file: a regular file, no top-level transaction statement, no COPY ... FROM STDIN (the
- * history delete follows it on the same stdin), and at least one statement.
+ * file: in a real down directory, a regular file (not a symlink), no transaction control
+ * or psql meta-command (transactionControlIn), no COPY ... FROM STDIN (the history delete
+ * follows it on the same stdin), and at least one statement.
  */
 export function readDownFile(directory, migration) {
+  assertDownDirectory(directory);
   const file = resolve(directory, "down", `${label(migration)}.down.sql`);
-  let stat;
-  try { stat = lstatSync(file); } catch { stat = null; }
-  if (!stat) throw new Error(`REFUSING: migration ${label(migration)} has no paired down file supabase/migrations/down/${label(migration)}.down.sql.`);
-  if (!stat.isFile()) throw new Error(`REFUSING: the down file of ${label(migration)} is not a regular file (a symlink or directory).`);
-  const sql = readFileSync(file, "utf8");
+  const sql = readRegularFile(file, () => new Error(`REFUSING: the down file of ${label(migration)} is not a regular file (a symlink or directory).`));
+  if (sql === null) throw new Error(`REFUSING: migration ${label(migration)} has no paired down file supabase/migrations/down/${label(migration)}.down.sql.`);
+  let control;
+  try { control = transactionControlIn(sql); } catch (error) { throw new Error(`REFUSING: the down file of ${label(migration)} could not be scanned: ${error.message}.`); }
+  if (control.length) throw new Error(`REFUSING: the down file of ${label(migration)} has a top-level transaction statement or psql meta-command (${control.join("; ")}).`);
   const code = withoutComments(sql);
-  if (TRANSACTION_CONTROL.test(code)) throw new Error(`REFUSING: the down file of ${label(migration)} has a top-level transaction statement.`);
   if (/\bcopy\b[\s\S]*?\bfrom\s+stdin\b/i.test(code)) throw new Error(`REFUSING: the down file of ${label(migration)} uses COPY ... FROM STDIN.`);
   if (!code.replace(/[\s;]/g, "")) throw new Error(`REFUSING: the down file of ${label(migration)} holds no statement (an irreversible migration); it cannot be applied here.`);
   return { file, sql };
@@ -216,8 +246,10 @@ function revert({ migrations, stack, readDown, version, dryRun, deps }) {
 export function main(argv = process.argv.slice(2), deps = REAL) {
   const { mode, version, dryRun } = parseArgs(argv);
   deps.preflight();
-  // Checked before the lock: a bad file name, symlink or transaction statement refuses early.
+  // Checked before the lock: a bad file name, symlink, transaction statement or psql
+  // meta-command, or a symlinked down directory, refuses early.
   const migrations = forwardMigrations(deps.directory);
+  assertDownDirectory(deps.directory);
   const readDown = (migration) => readDownFile(deps.directory, migration);
   const release = deps.lock();
   try {

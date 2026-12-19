@@ -5,9 +5,6 @@ import { resolve } from "node:path";
 import { topLevelStatementHeads } from "./sql-statements.mjs";
 
 const FILE = /^(\d{4})_([a-z0-9_]+)\.sql$/;
-// A migration that ends or opens its own transaction would split the file from
-// its history row, which share one `psql -1` transaction.
-const TRANSACTION_CONTROL = /^\s*(commit|rollback|abort|start\s+transaction|begin(\s+transaction)?)\s*;/im;
 // A statement that opens, ends or splits a transaction (and PREPARE, which only
 // PREPARE TRANSACTION needs here) would split a file from its history row, which
 // share one `psql -1` transaction.
@@ -75,7 +72,8 @@ export function transactionControlIn(sql) {
   };
   for (let i = 0; i < sql.length;) {
     const ch = sql[i];
-    if (ch === "-" && sql[i + 1] === "-") { while (i < sql.length && sql[i] !== "\n") i += 1; continue; }
+    // A line comment ends at LF or CR, as in the PostgreSQL and psql lexers.
+    if (ch === "-" && sql[i + 1] === "-") { while (i < sql.length && sql[i] !== "\n" && sql[i] !== "\r") i += 1; continue; }
     if (ch === "/" && sql[i + 1] === "*") { i = blockCommentEnd(sql, i); continue; }
     if (/\s/.test(ch)) { i += 1; continue; }
     if (ch === ";") { endStatement(); i += 1; continue; }
@@ -123,8 +121,9 @@ export function forwardMigrations(directory) {
     if (!match) throw new Error(`REFUSING: unexpected migration file name ${name}.`);
     const file = resolve(directory, name);
     const sql = readFileSync(file, "utf8");
-    if (TRANSACTION_CONTROL.test(sql)) {
-      throw new Error(`REFUSING: migration ${name} has a top-level transaction statement; it runs inside one psql -1 transaction with its history row.`);
+    const control = scannedTransactionControl(sql, name);
+    if (control.length) {
+      throw new Error(`REFUSING: migration ${name} has a top-level transaction statement or psql meta-command (${control.join("; ")}); it runs inside one psql -1 transaction with its history row.`);
     }
     const migration = { version: match[1], name: match[2], file, sql };
     // Checked here, before any lock or teardown, so a collision never costs a database.
@@ -142,6 +141,15 @@ export function forwardMigrations(directory) {
   if (new Set(versions).size !== versions.length) throw new Error("REFUSING: duplicate migration versions.");
   if (migrations.length === 0) throw new Error("REFUSING: no migrations found.");
   return migrations;
+}
+
+/** transactionControlIn, with an unterminated span reported as a refusal that names the file. */
+function scannedTransactionControl(sql, file) {
+  try {
+    return transactionControlIn(sql);
+  } catch (error) {
+    throw new Error(`REFUSING: migration ${file} could not be scanned: ${error.message}.`);
+  }
 }
 
 /** SQL with comments blanked, so a comment can neither hide COPY ... FROM STDIN nor trip the check. */

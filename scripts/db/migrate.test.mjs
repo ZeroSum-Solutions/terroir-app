@@ -2,14 +2,14 @@
 // injected stack, lock and journal; no Docker, no database.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { MAX_PENDING, main, openJournal, parseArgs, revertArgs } from "./migrate.mjs";
-import { applyArgs, forwardMigrations } from "./migrations.mjs";
+import { MAX_PENDING, main, openJournal, parseArgs, readDownFile, revertArgs } from "./migrate.mjs";
+import { applyArgs, forwardMigrations, transactionControlIn } from "./migrations.mjs";
 import { HISTORY_QUERY, expectedHistory } from "./stack.mjs";
 
 const NAMES = ["alpha", "bravo", "charlie", "delta", "echo"];
@@ -273,4 +273,158 @@ test("only the four forms are accepted; anything else is refused before the lock
   assert.equal(cli.status, 1);
   assert.match(cli.stderr, /REFUSING: --unknown is not accepted/);
   assert.equal(existsSync(join(f.home, ".cache")), false);
+}));
+
+// The transaction-control lexer: what would break the one psql -1 transaction a file
+// runs in with its history row.
+const REPORTED = {
+  "commit after a semicolon on one line": ["select 1; commit;", ["line 1: commit"]],
+  "every transaction head, any case and spacing": [
+    "BEGIN;\nstart transaction;\n  Commit;\nend;\nrollback;\nabort;\nsavepoint s;\nrelease s;\nprepare transaction 'x';\ncommit prepared 'x';\nrollback prepared 'x';\n",
+    ["line 1: begin", "line 2: start", "line 3: commit", "line 4: end", "line 5: rollback", "line 6: abort", "line 7: savepoint", "line 8: release", "line 9: prepare", "line 10: commit", "line 11: rollback"],
+  ],
+  "a last statement with no semicolon": ["select 1;\ncommit", ["line 2: commit"]],
+  "a head after a block comment": ["/* setup */ commit;", ["line 1: commit"]],
+  "a head after a CR-ended line comment": ["-- note\rcommit;", ["line 1: commit"]],
+  "a head after a dollar-quoted statement": ["do $$ begin end $$; begin;", ["line 1: begin"]],
+  "a positional parameter is not a dollar quote": ["select $1; commit;", ["line 1: commit"]],
+  "a quit meta-command line": ["select 1;\n\\q\n", ["line 2: psql meta-command \\q"]],
+  "an include meta-command line": ["\\i other.sql\nselect 1;", ["line 1: psql meta-command \\i"]],
+  "a shell meta-command line after blanks": ["select 1;\n   \\! cmd\n", ["line 2: psql meta-command \\!"]],
+  "a meta-command after SQL on the same line": ["select 1 \\g\n", ["line 1: psql meta-command \\g"]],
+  "a meta-command after a closed string": ["select 'a'; \\q", ["line 1: psql meta-command \\q"]],
+  "BEGIN ATOMIC (fails closed)": ["create function f() returns int language sql begin atomic select 1; end;", ["line 1: end"]],
+};
+
+for (const [name, [sql, expected]] of Object.entries(REPORTED)) {
+  test(`the lexer reports ${name}`, () => {
+    assert.deepEqual(transactionControlIn(sql), expected);
+  });
+}
+
+const ACCEPTED = {
+  "plpgsql BEGIN/END/COMMIT inside $$": "create function f() returns void language plpgsql as $$\nbegin\n  commit;\n  rollback;\nend;\n$$;\n",
+  "a DO body with a $tag$ quote holding $$": "do $body$\nbegin\n  perform '$$';\n  commit;\nend\n$body$;\n",
+  "a backslash inside a plain string": "select 'a\\b'; select 'c\\q';",
+  "an E string with an escaped quote": "select e'it\\'s; commit; \\q';",
+  "a doubled quote in a string": "select 'it''s; commit;';",
+  "a quoted identifier": "select \"a;commit\" from t; create table \"begin\" (id int);",
+  "nested block comments": "/* outer /* inner; commit; */ still comment; commit; \\q */ select 1;",
+  "a line comment": "-- commit;\n-- \\q\nselect 1; -- begin;",
+  "a backslash inside a dollar-quoted body": "do $$ begin raise notice '\\q'; end $$;",
+  "keywords that are not statement heads": "create table t (begin_at int, commit_id int);\nselect commit from x;\nalter table t rename column ended to ended_at;",
+  "an identifier holding a dollar sign": "select x$tag$ from y;",
+};
+
+for (const [name, sql] of Object.entries(ACCEPTED)) {
+  test(`the lexer accepts ${name}`, () => {
+    assert.deepEqual(transactionControlIn(sql), []);
+  });
+}
+
+test("the lexer throws on an unterminated span rather than guess", () => {
+  for (const sql of ["select 'open;", "select \"open;", "/* open /* nested */ commit;", "do $$ begin; commit;", "select e'\\';"]) {
+    assert.throws(() => transactionControlIn(sql), /unterminated/, sql);
+  }
+});
+
+/** One run of main that must refuse with `pattern`, with no write, no journal and (when stated) no lock. */
+function assertRefused(f, argv, rows, pattern, { lockTaken } = {}) {
+  const { state, stack } = fakeStack(f, rows);
+  const run = deps(f, stack);
+  assert.throws(() => main(argv, run.deps), pattern);
+  assert.equal(state.writes.length, 0);
+  assert.equal(existsSync(journalFile(f)), false);
+  if (lockTaken !== undefined) assert.equal(run.lock.taken, lockTaken);
+  assert.equal(run.lock.taken, run.lock.released);
+}
+
+const BAD_DOWNS = {
+  "a commit after a semicolon": "drop table if exists public.t_echo; commit;\n",
+  "a whole-file BEGIN/COMMIT wrapper": "begin;\ndrop table if exists public.t_echo;\ncommit;\n",
+  "a psql include line": "drop table if exists public.t_echo;\n\\i other.sql\n",
+  "a psql shell line": "\\! cmd\ndrop table if exists public.t_echo;\n",
+};
+
+for (const [name, sql] of Object.entries(BAD_DOWNS)) {
+  test(`a pending migration whose down file has ${name} is refused with nothing written`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), sql);
+    assertRefused(f, [], recorded(f, 4), /down file of 0005_echo has a top-level transaction statement or psql meta-command/);
+    assertRefused(f, ["--dry-run"], recorded(f, 4), /down file of 0005_echo/);
+  }));
+
+  test(`a revert whose down file has ${name} is refused with nothing written`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), sql);
+    assertRefused(f, ["--revert", "0005"], recorded(f, 5), /down file of 0005_echo has a top-level transaction statement or psql meta-command/);
+  }));
+}
+
+test("a down file with an unterminated span is refused as unscannable", () => withFixture((f) => {
+  writeFileSync(join(f.directory, "down", "0005_echo.down.sql"), "drop table public.t_echo; select $$open;\n");
+  assertRefused(f, [], recorded(f, 4), /down file of 0005_echo could not be scanned: unterminated dollar quote/);
+}));
+
+const BAD_FORWARDS = {
+  "a commit after a semicolon": "create table public.t_foxtrot (id int); commit;\n",
+  "a psql quit line": "create table public.t_foxtrot (id int);\n\\q\n",
+};
+
+for (const [name, sql] of Object.entries(BAD_FORWARDS)) {
+  test(`a pending forward file with ${name} is refused before the lock with nothing written`, () => withFixture((f) => {
+    writeFileSync(join(f.directory, "0006_foxtrot.sql"), sql);
+    writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "drop table public.t_foxtrot;\n");
+    assertRefused(f, [], recorded(f, 5), /migration 0006_foxtrot\.sql has a top-level transaction statement or psql meta-command/, { lockTaken: 0 });
+  }));
+}
+
+test("a plpgsql body with BEGIN/END/COMMIT in a pending forward and down file is applied", () => withFixture((f) => {
+  const body = "create function public.f_foxtrot() returns void language plpgsql as $$\nbegin\n  commit;\nend;\n$$;\n";
+  writeFileSync(join(f.directory, "0006_foxtrot.sql"), body);
+  writeFileSync(join(f.directory, "down", "0006_foxtrot.down.sql"), "do $$ begin drop function public.f_foxtrot(); end $$;\n");
+  const g = { ...f, migrations: forwardMigrations(f.directory) };
+  const { state, stack } = fakeStack(g, expectedHistory(g.migrations.slice(0, 5)));
+  main([], deps(g, stack).deps);
+  assert.deepEqual(state.rows, expectedHistory(g.migrations));
+}));
+
+test("a symlinked down directory is refused before the lock, with nothing written", () => withFixture((f) => {
+  const real = join(f.root, "real-down");
+  renameSync(join(f.directory, "down"), real);
+  symlinkSync(real, join(f.directory, "down"));
+  assertRefused(f, [], recorded(f, 4), /supabase\/migrations\/down is not a real directory/, { lockTaken: 0 });
+  assertRefused(f, ["--revert", "0005", "--dry-run"], recorded(f, 5), /not a real directory/, { lockTaken: 0 });
+  assert.throws(() => readDownFile(f.directory, f.migrations[4]), /not a real directory/);
+}));
+
+test("a down directory that is a file is refused before the lock", () => withFixture((f) => {
+  rmSync(join(f.directory, "down"), { recursive: true });
+  writeFileSync(join(f.directory, "down"), "");
+  assertRefused(f, [], recorded(f, 4), /not a real directory/, { lockTaken: 0 });
+}));
+
+test("a symlinked down file is refused for an apply and a revert, with nothing written", () => withFixture((f) => {
+  const down = join(f.directory, "down", "0005_echo.down.sql");
+  writeFileSync(join(f.root, "elsewhere.sql"), "drop table public.t_echo;\n");
+  rmSync(down);
+  symlinkSync(join(f.root, "elsewhere.sql"), down);
+  assertRefused(f, [], recorded(f, 4), /down file of 0005_echo is not a regular file/);
+  assertRefused(f, ["--revert", "0005"], recorded(f, 5), /down file of 0005_echo is not a regular file/);
+}));
+
+test(`exactly ${MAX_PENDING} pending migrations are applied (the limit itself is allowed)`, () => withFixture((f) => {
+  assert.equal(MAX_PENDING, 3);
+  const { state, stack } = fakeStack(f, recorded(f, 2));
+  main([], deps(f, stack).deps);
+  assert.equal(state.writes.length, 3);
+  assert.deepEqual(state.rows, recorded(f, 5));
+  assert.deepEqual(journalLines(f).map((line) => line.version), ["0003", "0004", "0005"]);
+}));
+
+test("an apply whose writer returns but records no history row fails the post-apply check", () => withFixture((f) => {
+  const { state, stack } = fakeStack(f, recorded(f, 4));
+  const run = deps(f, { ...stack, write: (args, input) => { state.writes.push({ args, input }); return ""; } });
+  assert.throws(() => main([], run.deps), /schema_migrations does not match the migration files of this checkout/);
+  assert.equal(state.writes.length, 1);
+  assert.ok(!run.log.some((line) => line.startsWith("db:migrate ok")));
+  assert.deepEqual(run.lock, { taken: 1, released: 1 });
 }));
