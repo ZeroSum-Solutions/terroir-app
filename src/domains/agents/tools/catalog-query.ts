@@ -36,3 +36,13 @@ export function searchWords(text: string): string[] {
 export const FILLER = new Set(["the", "a", "an", "of", "some", "wine", "wines"]);
 
 export const isNumber = (word: string) => /^\p{N}+$/u.test(word);
+
+/**
+ * The longest producer name, and the longest wine name, receiving accepts:
+ * migration 0164 refuses a candidate whose producerName or wineName is over
+ * 1000 characters. No constant for it exists on this side of the boundary.
+ */
+export const NAME_MAX = 1000;
+
+/** The longest query: a literal producer name, one space and a literal wine name, each as long as receiving accepts. */
+export const QUERY_MAX = NAME_MAX + 1 + NAME_MAX;

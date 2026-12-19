@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyFile, commandsFor, fsReadingTests, liveDbSuites, readDiff, selectChecks } from "./select-tests.mjs";
 
@@ -41,25 +41,103 @@ function makeRepo(/** @type {Record<string, string>} */ onMain, /** @type {Recor
 }
 const cli = (/** @type {string[]} */ args, /** @type {string} */ cwd, entry = script) =>
   spawnSync("node", [entry, ...args], { cwd, encoding: "utf8" });
+/** One git query in a throwaway repository, trimmed. */
+const gitIn = (/** @type {string} */ dir, /** @type {string[]} */ ...args) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" }).trim();
 
 // Every vitest command carries one --exclude per mandatory live-database suite (scripts/ci/live-db-suites.txt).
 const liveExcludes = liveDbSuites(repoRoot).map(file => `--exclude=${file}`);
 const fullCommand = ["pnpm", "exec", "vitest", "run", ...pilotArgs, ...liveExcludes];
+/** The workflow's source vitest arguments: the whole src tree, contracts in their own step. */
+const srcArgs = ["src", "--exclude=src/test/contracts/**", "--maxWorkers=2"];
+const relatedSrc = (/** @type {string} */ from) =>
+  ["pnpm", "exec", "vitest", "run", `--changed=${from}`, "--passWithNoTests", ...srcArgs, ...liveExcludes];
+/** A full list is a vitest command that neither scopes by --changed nor names test files. */
+const isFullList = (/** @type {string[]} */ command) =>
+  !command.some(arg => arg.startsWith("--changed=") || /\.test\.tsx?$/u.test(arg));
+/** The explicit fs-reading run of a related selection over the real tree. */
+const fsRun = (/** @type {string[]} */ changed) => {
+  const commands = commandsFor("vitest", pr(changed), srcArgs, repoRoot);
+  assert.equal(commands.length, 2, `${changed}: related run plus fs-reading run`);
+  assert.ok(!commands.some(isFullList), `${changed}: no full list`);
+  return commands[1];
+};
 
-test("a prose file added, modified, deleted or renamed out of docs/ selects the full vitest list", () => {
-  for (const file of ["docs/runbooks/local-stack.md", "docs/api-route-inventory.json", "docs/new/file.txt"]) {
+/** Tests outside src/test/contracts that read docs with fs in their own source. */
+const directDocReaders = [
+  "src/lib/api-route-inventory/generator.test.ts", "src/lib/api-route-inventory/reconciliation.test.ts",
+  "src/lib/api-route-inventory/verify-api-contract.test.ts", "src/lib/feature-ledger/verify-feature-ledger.test.ts",
+  "src/lib/product-contract-conformance/generator.test.ts",
+];
+/** The one test that reads a docs/ file only through a helper (src/test/fixtures/pilot.ts reads a docs/plans manifest). */
+const helperDocReader = "src/test/fixtures/pilot-live.test.ts";
+
+test("a docs-only change selects the related run and the fs-reading run, and no full list", () => {
+  for (const file of ["docs/runbooks/local-stack.md", "docs/api-route-inventory.json", "docs/new/file.txt",
+    "README.md", "CONTRIBUTING.md", "e2e/notes.md"]) {
     assert.equal(classifyFile(file), "docs", file);
     const plan = pr([file]);
-    assert.equal(plan.vitest, "full", file);
+    assert.equal(plan.vitest, "related", file);
     assert.equal(plan.lint, "skip", file);
-    assert.deepEqual(commandsFor("vitest", plan, pilotArgs), [fullCommand], file);
+    const commands = commandsFor("vitest", plan, srcArgs, repoRoot);
+    assert.deepEqual(commands[0], relatedSrc(base), file);
+    assert.equal(commands.length, 2, file);
+    assert.ok(!commands.some(isFullList), file);
     assert.deepEqual(commandsFor("lint", plan, lintScope), [], file);
   }
-  // Deleted: the path stays in the changed list as well as the deleted list.
-  assert.equal(pr(["docs/old.md"], ["docs/old.md"]).vitest, "full");
+  // Deleted: the path stays in the changed list as well as the deleted list; a reader of it fails in the fs run.
+  assert.equal(pr(["docs/old.md"], ["docs/old.md"]).vitest, "related");
 });
 
-test("real git: an added, modified, deleted and renamed-out prose file each reach the selector and select the full list", () => {
+test("a docs change runs every test that reads docs with fs in its own source", () => {
+  const run = fsRun(["docs/feature-ledger.json"]);
+  for (const file of directDocReaders) assert.ok(run.includes(file), file);
+});
+
+test("a docs change runs the test that reads docs through src/test/fixtures/pilot.ts", () => {
+  assert.ok(fsRun(["docs/plans/2026-09-06-overnight-session/runs/20260906T074933Z/resource-manifest.json"]).includes(helperDocReader));
+  assert.ok(fsReadingTests(repoRoot, ["src/test/fixtures"]).includes(helperDocReader));
+});
+
+/** Local imports of a repository file: relative paths and the @/ alias, resolved to repository paths. */
+const IMPORT = /\bfrom\s*["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)|\bimport\s+["']([^"']+)["']|\bvi\.mock\(\s*["']([^"']+)["']/gu;
+const EXTENSIONS = ["", ".ts", ".tsx", ".mts", ".js", ".mjs", ".jsx", "/index.ts", "/index.tsx", "/index.js"];
+function localImports(/** @type {string} */ file) {
+  return [...readFileSync(join(repoRoot, file), "utf8").matchAll(IMPORT)].flatMap(match => {
+    const spec = (match[1] ?? match[2] ?? match[3] ?? match[4]).replace(/\?.*$/u, "");
+    const from = spec.startsWith("@/") ? join(repoRoot, "src", spec.slice(2))
+      : spec.startsWith(".") ? resolve(repoRoot, dirname(file), spec) : null;
+    const found = from && EXTENSIONS.map(ext => from + ext).find(path => existsSync(path) && statSync(path).isFile());
+    return found ? [relative(repoRoot, found)] : [];
+  });
+}
+
+test("every src test outside the contracts that reads prose, directly or through a module it imports, is in the fs-reading run", () => {
+  // Reads files with fs and names a docs path (a "docs" segment) or a Markdown file.
+  const readsProse = (/** @type {string} */ file) => {
+    const text = readFileSync(join(repoRoot, file), "utf8");
+    return /node:fs|["']fs(?:\/promises)?["']/u.test(text) && /(?:["'`/])docs(?:["'`/])|\.md["'`]/u.test(text);
+  };
+  const tests = readdirSync(join(repoRoot, "src"), { recursive: true, encoding: "utf8" }).map(entry => `src/${entry}`)
+    .filter(file => /\.test\.tsx?$/u.test(file) && !file.startsWith("src/test/contracts/"));
+  const readers = tests.filter(file => {
+    const seen = new Set([file]);
+    const pending = [file];
+    while (pending.length) {
+      const next = /** @type {string} */ (pending.pop());
+      if (/\.(?:m?[jt]sx?)$/u.test(next) && readsProse(next)) return true;
+      for (const dep of /\.(?:m?[jt]sx?)$/u.test(next) ? localImports(next) : []) {
+        if (!seen.has(dep)) { seen.add(dep); pending.push(dep); }
+      }
+    }
+    return false;
+  });
+  for (const file of [...directDocReaders, helperDocReader]) assert.ok(readers.includes(file), `trace finds ${file}`);
+  const selected = new Set(fsReadingTests(repoRoot, ["src"]));
+  for (const file of readers) assert.ok(selected.has(file), `${file} reads prose but the fs-reading run misses it`);
+});
+
+test("real git: an added, modified, deleted and renamed-out prose file each select the related run, not the full list", () => {
   const onMain = { "docs/keep.md": "a\n", "docs/gone.md": "b\n", "docs/moved.md": "c\n", "src/a/m.ts": "export {};\n" };
   const cases = {
     added: [{ "docs/added.md": "x\n" }, []],
@@ -72,32 +150,24 @@ test("real git: an added, modified, deleted and renamed-out prose file each reac
     try {
       const diff = readDiff(dir, "pull_request");
       const plan = selectChecks(diff, lintScope);
-      assert.equal(plan.vitest, "full", `${name}: ${diff.changed}`);
-      assert.deepEqual(commandsFor("vitest", plan, pilotArgs), [fullCommand], name);
+      assert.equal(plan.vitest, "related", `${name}: ${diff.changed}`);
+      assert.ok(!commandsFor("vitest", plan, pilotArgs, dir).some(isFullList), name);
       assert.deepEqual(commandsFor("lint", plan, lintScope), [], name);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
 });
 
-test("a root Markdown file alone selects the full vitest list and skips lint", () => {
-  for (const file of ["README.md", "CONTRIBUTING.md"]) {
-    assert.equal(classifyFile(file), "docs", file);
-    const plan = pr([file]);
-    assert.equal(plan.vitest, "full", file);
-    assert.deepEqual(commandsFor("vitest", plan, pilotArgs), [fullCommand], file);
-    assert.deepEqual(commandsFor("lint", plan, lintScope), [], file);
-  }
-});
-
-test("prose next to a source module selects the full vitest list and still lints the source file", () => {
+test("prose next to a source module selects the related run and still lints the source file", () => {
   const plan = pr(["docs/api-route-inventory.json", "src/components/terroir-ui/stepper.tsx"]);
-  assert.equal(plan.vitest, "full");
+  assert.equal(plan.vitest, "related");
   assert.deepEqual(plan.lintFiles, ["src/components/terroir-ui/stepper.tsx"]);
-  assert.deepEqual(commandsFor("vitest", plan, pilotArgs, repoRoot), [fullCommand]);
+  assert.ok(!commandsFor("vitest", plan, pilotArgs, repoRoot).some(isFullList));
   assert.deepEqual(commandsFor("lint", plan, [...lintScope, "--max-warnings=0"]),
     [["pnpm", "exec", "eslint", "--max-warnings=0", "--", "src/components/terroir-ui/stepper.tsx"]]);
   // A prose file next to an unlinted source file lints nothing.
   assert.equal(pr(["README.md", "src/domains/cellar/value.ts"]).lint, "skip");
+  // Prose never hides a file a test may read: an "other" file in the same change still selects the full list.
+  assert.equal(pr(["docs/a.md", "supabase/migrations/0170_agent_proposals.sql"]).vitest, "full");
 });
 
 test("a source-only change keeps its related run and the api inventory is linted", () => {
@@ -148,11 +218,12 @@ test("the fs scan finds tests that read files and ignores the rest", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a shared root selects every full list", () => {
-  for (const file of ["package.json", "pnpm-lock.yaml", "tsconfig.json", "vitest.config.ts", "next.config.ts",
-    "eslint.config.mjs", "vitest.global-setup.ts", "components.json", "railway.toml", "config/eslint-rules.mjs",
-    "src/test/contracts/playwright-safety.test.ts", "src/test/contracts/brand-new.test.ts",
-    ".github/workflows/rebuild-source.yml", "scripts/ci/select-tests.mjs"]) {
+test("each kept shared file selects every full list", () => {
+  for (const file of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "vitest.config.ts",
+    "vitest.setup.ts", "vitest.global-setup.ts", "eslint.config.mjs", "next.config.ts", "postcss.config.mjs", ".node-version",
+    ".github/workflows/rebuild-source.yml", "scripts/release/rebuild-ci.template.yml",
+    "scripts/ci/select-tests.mjs", "scripts/ci/live-db-suites.txt", "scripts/ci/brand-new.mjs",
+    "scripts/local/candidate-env.sh", "scripts/local/candidate-target.mjs"]) {
     const plan = pr(["src/components/terroir-ui/stepper.tsx", file]);
     assert.equal(classifyFile(file), "shared", file);
     assert.equal(plan.vitest, "full", file);
@@ -161,6 +232,51 @@ test("a shared root selects every full list", () => {
     assert.deepEqual(commandsFor("lint", plan, lintScope), [["pnpm", "exec", "eslint", ...lintScope]]);
   }
   assert.equal(classifyFile("README.md"), "docs");
+});
+
+test("each narrowed root file selects the related run: a module through vitest's graph, any other file with the fs-reading run", () => {
+  for (const file of ["components.json", "railway.toml", "railway.worker.toml", ".gitignore", ".gitleaks.toml",
+    ".railwayignore", ".env.example", ".env.local.example", "app_spec.txt"]) {
+    assert.equal(classifyFile(file), "root", file);
+    const plan = pr([file]);
+    assert.equal(plan.vitest, "related", file);
+    assert.equal(plan.lint, "skip", file);
+    assert.deepEqual(commandsFor("vitest", plan, srcArgs, repoRoot)[0], relatedSrc(base), file);
+  }
+  // app_spec.txt is read with fs by the feature-ledger verifier test: the fs-reading run carries it.
+  assert.ok(fsRun(["app_spec.txt"]).includes("src/lib/feature-ledger/verify-feature-ledger.test.ts"));
+  for (const file of ["instrumentation.ts", "instrumentation-client.ts", "playwright.config.ts",
+    "sentry.server.config.ts", "sentry.edge.config.ts"]) {
+    assert.equal(classifyFile(file), "module", file);
+    const plan = pr([file]);
+    assert.equal(plan.vitest, "related", file);
+    assert.deepEqual(commandsFor("vitest", plan, srcArgs, repoRoot)[0], relatedSrc(base), file);
+  }
+  // .github/ and config/ are no longer shared prefixes: only the workflow file is.
+  for (const file of ["config/eslint-rules.mjs", ".github/CODEOWNERS"]) {
+    assert.notEqual(classifyFile(file), "shared", file);
+    assert.notEqual(pr([file]).lint, "full", file);
+  }
+});
+
+test("a src/test helper change selects the tests that import it, not every full list", () => {
+  for (const file of ["src/test/render.tsx", "src/test/live-db-target.ts", "src/test/fixtures/pilot-scope-client.ts",
+    "src/test/mocks/brand-new.ts", "src/test/contracts/agent-action-map.helpers.ts", "src/test/contracts/brand-new.test.ts"]) {
+    assert.equal(classifyFile(file), "module", file);
+    const plan = pr([file]);
+    assert.equal(plan.vitest, "related", file);
+    assert.notEqual(plan.lint, "full", file);
+    // vitest --changed walks its import graph from the changed helper to every test that imports it.
+    const commands = commandsFor("vitest", plan, srcArgs, repoRoot);
+    assert.deepEqual(commands[0], relatedSrc(base), file);
+    assert.ok(!commands.some(isFullList), file);
+  }
+  // A changed src/test module inside the lint scope is linted on its own.
+  assert.deepEqual(pr(["src/test/contracts/agent-action-map.helpers.ts"], [], ["src/test/contracts"]).lintFiles,
+    ["src/test/contracts/agent-action-map.helpers.ts"]);
+  // Fixture data under src/test is "other": a test may read it with fs, so it keeps the full list.
+  assert.equal(classifyFile("src/test/fixtures/brand-new.json"), "other");
+  assert.equal(pr(["src/test/fixtures/brand-new.json"]).vitest, "full");
 });
 
 test("a migration file runs the full vitest list because tests read SQL with fs", () => {
@@ -183,15 +299,130 @@ test("an empty diff, an unreadable base or diff, or a failed deleted-file query 
   }
 });
 
-test("any event but pull_request runs every full list, whatever the history says", () => {
-  for (const event of ["push", "merge_group", "workflow_dispatch", "", null]) {
+test("workflow_dispatch and schedule run every full list, whatever the history or base says", () => {
+  const failing = () => { throw new Error("git must not be read for a full-suite event"); };
+  for (const event of ["workflow_dispatch", "schedule"]) {
+    const plan = selectChecks({ event, base, changed: ["docs/only.md"], deleted: [] }, lintScope);
+    assert.equal(plan.vitest, "full", event);
+    assert.equal(plan.lint, "full", event);
+    assert.equal(readDiff(".", event, { lines: failing, paths: failing }, base).changed, null, event);
+  }
+  const dir = makeRepo({}, { "src/app/pilot/a.ts": "export {};\n" });
+  try {
+    const before = gitIn(dir, "rev-parse", "origin/main");
+    for (const event of ["workflow_dispatch", "schedule"]) {
+      for (const baseArg of [[], [`--base=${before}`], ["--base="]]) {
+        const plan = cli(["plan", `--event=${event}`, ...baseArg], dir);
+        assert.equal(plan.status, 0, plan.stderr);
+        assert.equal(JSON.parse(plan.stdout).vitest, "full", `${event} ${baseArg}`);
+        const run = cli(["run", "vitest", `--event=${event}`, ...baseArg, "--dry-run", "src/app/pilot", "--maxWorkers=2"], dir);
+        assert.match(run.stdout, /vitest run src\/app\/pilot --maxWorkers=2\n$/u, `${event} ${baseArg}`);
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("any other event runs every full list without reading git", () => {
+  for (const event of ["merge_group", "pull_request_target", "", null]) {
     const plan = selectChecks({ event, base, changed: ["docs/only.md"], deleted: [] }, lintScope);
     assert.equal(plan.vitest, "full", String(event));
     assert.equal(plan.lint, "full", String(event));
   }
-  const failing = () => { throw new Error("git must not be read for a push"); };
-  assert.equal(readDiff(".", "push", { lines: failing, paths: failing }).changed, null);
-  assert.equal(readDiff(".", null, { lines: failing, paths: failing }).changed, null);
+  const failing = () => { throw new Error("git must not be read"); };
+  assert.equal(readDiff(".", null, { lines: failing, paths: failing }, base).changed, null);
+  assert.equal(readDiff(".", "merge_group", { lines: failing, paths: failing }, base).changed, null);
+  // A push without a usable base never reaches git either.
+  for (const before of [null, "", "0".repeat(40)]) {
+    assert.equal(readDiff(".", "push", { lines: failing, paths: failing }, before).changed, null, String(before));
+  }
+});
+
+/** @param {Record<string, string[] | null>} answers a fake git keyed by the joined argument list */
+const fakeGit = answers => ({
+  lines: (/** @type {string[]} */ args) => answers[args.join(" ")] ?? null,
+  paths: (/** @type {string[]} */ args) => answers[args.join(" ")] ?? null,
+});
+const pushHead = "c".repeat(40);
+const pushAnswers = {
+  "rev-parse HEAD": [pushHead], [`rev-parse --verify --quiet ${base}^{commit}`]: [base],
+  [`merge-base --is-ancestor ${base} HEAD`]: [],
+  [`diff -z --name-only --no-renames ${base}...${pushHead}`]: ["src/app/pilot/a.ts", "docs/b.md"],
+  [`diff -z --name-only --no-renames --diff-filter=D ${base}...${pushHead}`]: [],
+};
+
+test("a push with a valid base scopes to the pushed range", () => {
+  const diff = readDiff(".", "push", fakeGit(pushAnswers), base);
+  assert.deepEqual(diff, { event: "push", base, changed: ["src/app/pilot/a.ts", "docs/b.md"], deleted: [] });
+  const plan = selectChecks(diff, lintScope);
+  assert.equal(plan.vitest, "related");
+  assert.deepEqual(plan.lintFiles, ["src/app/pilot/a.ts"]);
+  assert.deepEqual(commandsFor("vitest", plan, srcArgs, repoRoot)[0], relatedSrc(base));
+  // A shared file in the pushed range still selects every full list.
+  const shared = readDiff(".", "push", fakeGit({ ...pushAnswers,
+    [`diff -z --name-only --no-renames ${base}...${pushHead}`]: ["package.json"] }), base);
+  assert.equal(selectChecks(shared, lintScope).vitest, "full");
+
+  // Real git and the CLI: the base is the pushed-from commit, and --base never reaches vitest or eslint.
+  const dir = makeRepo({ "src/app/pilot/a.test.ts": "export {};\n" }, { "src/app/pilot/a.ts": "export const a = 1;\n" });
+  try {
+    const before = gitIn(dir, "rev-parse", "origin/main");
+    const real = readDiff(dir, "push", undefined, before);
+    assert.deepEqual(real, { event: "push", base: before, changed: ["src/app/pilot/a.ts"], deleted: [] });
+    const plan = cli(["plan", "--event=push", `--base=${before}`], dir);
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.equal(JSON.parse(plan.stdout).vitest, "related");
+    const run = cli(["run", "vitest", "--event=push", `--base=${before}`, "--dry-run", "src/app/pilot", "--maxWorkers=2"], dir);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, new RegExp(`vitest run --changed=${before} --passWithNoTests src/app/pilot --maxWorkers=2\n`, "u"));
+    const lint = cli(["run", "lint", "--event=push", `--base=${before}`, "--dry-run", "src/app/pilot", "--max-warnings=0"], dir);
+    assert.match(lint.stdout, /eslint --max-warnings=0 -- src\/app\/pilot\/a\.ts\n$/u);
+    for (const output of [run.stdout, lint.stdout]) assert.doesNotMatch(output, /--base=/u);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a push with an all-zero, missing, malformed, unknown or non-ancestor base runs every full list", () => {
+  for (const before of [null, "", "0".repeat(40), "abc", base.toUpperCase(), `${base}\n`, `${base}~1`, "HEAD"]) {
+    const diff = readDiff(".", "push", fakeGit(pushAnswers), before);
+    assert.equal(diff.base, null, String(before));
+    const plan = selectChecks(diff, lintScope);
+    assert.equal(plan.vitest, "full", String(before));
+    assert.equal(plan.lint, "full", String(before));
+  }
+  // Any failed git query (unknown commit, not an ancestor of HEAD, unreadable diff) is full.
+  for (const dropped of Object.keys(pushAnswers)) {
+    const { [dropped]: _gone, ...rest } = pushAnswers;
+    assert.equal(selectChecks(readDiff(".", "push", fakeGit(rest), base), lintScope).vitest, "full", dropped);
+  }
+  const dir = makeRepo({}, { "src/app/pilot/a.ts": "export {};\n" });
+  try {
+    const orphan = gitIn(dir, "commit-tree", gitIn(dir, "rev-parse", "HEAD^{tree}"), "-m", "unrelated");
+    for (const before of ["f".repeat(40), orphan, "0".repeat(40), ""]) {
+      assert.equal(readDiff(dir, "push", undefined, before).changed, null, before);
+      const plan = cli(["plan", "--event=push", `--base=${before}`], dir);
+      assert.equal(plan.status, 0, plan.stderr);
+      assert.equal(JSON.parse(plan.stdout).vitest, "full", before);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a pull request ignores --base and keeps the merge base with main", () => {
+  const head = "c".repeat(40);
+  const other = "d".repeat(40);
+  const answers = {
+    "rev-parse HEAD": [head], "merge-base origin/main HEAD": [base],
+    [`diff -z --name-only --no-renames ${base}...${head}`]: ["src/app/pilot/a.ts"],
+    [`diff -z --name-only --no-renames --diff-filter=D ${base}...${head}`]: [],
+  };
+  assert.deepEqual(readDiff(".", "pull_request", fakeGit(answers), other),
+    { event: "pull_request", base, changed: ["src/app/pilot/a.ts"], deleted: [] });
+  const dir = makeRepo({}, { "src/app/pilot/a.ts": "export {};\n" });
+  try {
+    const mergeBase = gitIn(dir, "rev-parse", "origin/main");
+    const head = gitIn(dir, "rev-parse", "HEAD");
+    const run = cli(["run", "vitest", "--event=pull_request", `--base=${head}`, "--dry-run", "src/app/pilot"], dir);
+    assert.match(run.stdout, new RegExp(`--changed=${mergeBase} `, "u"));
+    assert.doesNotMatch(run.stdout, /--base=/u);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("files a test may read without importing select the full vitest list", () => {
@@ -294,7 +525,8 @@ test("the lint log line names the lint reason, not the vitest reason", () => {
     assert.equal(lint.status, 0, lint.stderr);
     assert.equal(lint.stdout, "select-tests: lint: skip (no changed module in the lint scope)\n");
     const vitest = cli(["run", "vitest", "--event=pull_request", "--dry-run", "src/lib/api-route-inventory"], dir);
-    assert.match(vitest.stdout, /^select-tests: vitest: run \(prose changed: run the full vitest list \(docs\/a\.md\)\)$/mu);
+    assert.match(vitest.stdout, /^select-tests: vitest: run \(prose or root files changed \(docs\/a\.md\): run the related tests and every test that reads files with fs\)$/mu);
+    assert.doesNotMatch(vitest.stdout, /vitest run src\/lib\/api-route-inventory\n/u);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
