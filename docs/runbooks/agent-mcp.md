@@ -66,21 +66,44 @@ the wrapper). The file must belong to you, have exact mode `0600`, and be at mos
 ```
 
 The viewer comes from `createPilotFreshFixture()` (`src/test/fixtures/pilot-fresh.ts`, actor
-`agent`). To provision a local viewer on `terroir-rebuild-local`, verify it, and keep cleanup
-explicit:
+`agent`). The fixture refuses to run unless a runner that holds the stack lock handed it the
+verified live environment (see the paragraph on live Vitest suites in
+`docs/runbooks/local-stack.md`), so a viewer cannot be provisioned by exporting
+`FRESH_CANDIDATE_*` by hand. Provision and remove it with the guarded command:
 
 ```bash
-node scripts/local/candidate-target.mjs config
-# Export FRESH_CANDIDATE_* from `supabase status -o json` (see src/test/fixtures/pilot-fresh.ts),
-# create the fixture, and write { kind: "terroir-agent-viewer", origin: "http://127.0.0.1:3140",
-# email: actors.agent.email, password: actors.agent.password } (mode 0600) to
-# ~/.cache/terroir-rebuild/agent-viewer.json, then verify with:
+pnpm agent:viewer provision
 bash scripts/local/candidate-env.sh pnpm -s agent workspaces_list
+pnpm agent:viewer cleanup
 ```
 
-When finished with a local session, remove `~/.cache/terroir-rebuild/agent-viewer.json` and call
-`fixture.cleanup()` (or recreate the local stack via `docs/runbooks/local-stack.md`). Never commit
-this file and never put a real person's login in it.
+`provision` takes the stack lock, makes the same checks as `pnpm verify:phase` (both containers
+with their one `127.0.0.1` binding, migration history, the cluster behind the database URL),
+creates one synthetic fixture run, writes a run record (`agent-viewer.run.json`: the run id, the
+cluster id, the Auth user ids, the sign-up restaurant ids and the fixture ids, no password) and
+then the credentials file above (mode 0600, never overwritten). It prints the viewer email and
+the `businessId` and `venueId` to use, never the password. It refuses while either file exists:
+move an older credentials file away first. `--out=<absolute path>` writes the credentials
+elsewhere; the agent CLI under the wrapper reads only the default path. If writing a file fails,
+`provision` removes the run again; it deletes the run record it wrote only once that removal is
+confirmed, otherwise the record stays for `cleanup`.
+
+Every owner statement and every write request to Auth or the API re-checks the marker, the lock,
+the containers and the cluster first. An Auth admin call also needs a witness row, written through
+owner SQL just before, to be visible through the API, which shows the API and Auth reach the
+verified database.
+
+`cleanup` takes the lock again and reads the run record strictly: exactly the expected keys, a
+viewer email that matches the run id, ids that the run id produces, and the verified cluster id.
+Before it changes anything it checks the record against the database (each Auth user's email,
+each actor row's user, each sign-up restaurant's name and members); any difference refuses the
+cleanup with nothing changed. It then deletes the sign-up restaurants by id and name (never one
+with another member) and confirms they are gone, removes the run's rows, and deletes the Auth
+users, treating a user that is already gone as done. If a receipt was committed the run's rows
+and users are kept on purpose (`retained`). Last, it deletes the credentials file if it is still
+the recorded viewer's (a file that is not, or is not JSON, is kept) and the run record. If any
+row stays, the run record stays too, so the command can be repeated. Never commit these files and
+never put a real person's login in them.
 
 ## Run
 
@@ -111,9 +134,12 @@ bash scripts/local/candidate-env.sh pnpm exec vitest run src/adapters/pilot/agen
 ```
 
 The live denial suite (`src/adapters/pilot/agent/agent-viewer-live.test.ts`) needs the running
-local stack (`terroir-rebuild-local`), the `FRESH_CANDIDATE_*` variables from
-`supabase status -o json` (see `src/test/fixtures/pilot-fresh.ts`), and
-`RUN_PILOT_FRESH_LIVE_TESTS=1`. Because `candidate-env.sh` intentionally strips `FRESH_CANDIDATE_*`,
-verify the local target first (`node scripts/local/candidate-target.mjs config`) and run vitest with
-`--maxWorkers=1` next to the other fresh fixture suites. Without those variables the suite skips,
-and a skip is not a pass.
+local stack (`terroir-rebuild-local`) and runs only through the guarded runner, which takes the
+stack lock, verifies the target and hands the suite its variables with a verification marker:
+
+```bash
+pnpm verify:phase src/adapters/pilot/agent/agent-viewer-live.test.ts
+```
+
+Without live variables the suite skips, and a skip is not a pass. Live variables set by hand,
+without the marker, make it fail.

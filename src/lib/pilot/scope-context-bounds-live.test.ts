@@ -8,9 +8,8 @@
 // the selected grant lies past it in both the unordered and the id order, and
 // show that an exact count under row level security counts past the cap.
 //
-// Gated behind RUN_PILOT_FRESH_LIVE_TESTS=1 like pilot-fresh-live.test.ts; it
-// needs the bootstrapped local stack and the FRESH_CANDIDATE_* variables
-// documented in src/test/fixtures/pilot-fresh.ts. afterAll removes every row
+// Runs only inside a verified run (pnpm verify:phase) with RUN_PILOT_FRESH_LIVE_TESTS=1,
+// like pilot-fresh-live.test.ts; see src/test/fixtures/pilot-fresh.ts. afterAll removes every row
 // this file inserts, runs the fixture's own cleanup, and then counts what is
 // left of this run, signup restaurants and reason codes included: nothing may be.
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -18,13 +17,13 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { z } from "zod";
 
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
-import { freshId, loadFreshRuntimeEnv } from "@/test/fixtures/pilot-fresh-env";
+import { freshId, liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor } from "@/test/fixtures/pilot-fresh-env";
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
 import { resolvePilotScope, type PilotContext } from "./scope-context";
 import { readAllPages, SCOPE_PAGE_SIZE } from "./scope-context-read";
 
-const runLive = process.env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
+const runLive = liveRunRequested();
 const BULK = 1100;
 const CAP = 1000;
 
@@ -97,7 +96,7 @@ function residualCounts(run: PilotFreshFixture, ids: Bulk | undefined): Record<s
     ["reason_codes", `SELECT count(*) FROM public.reason_codes WHERE restaurant_id IN (${restaurants})`],
   ];
   const sql = counts.map(([name, query]) => `SELECT ${sqlLiteral(name)} || '=' || (${query})`).join("\nUNION ALL\n");
-  return Object.fromEntries(runOwnerQuery(runtime.dbUrl, runtime.dbOwnerRole, sql).map((line) => {
+  return Object.fromEntries(runOwnerQuery(ownerTargetFor(runtime), sql).map((line) => {
     const [name, n] = line.split("=");
     return [name, Number(n)];
   }));
@@ -123,10 +122,10 @@ describe.skipIf(!runLive)("scope resolution past the Data API row cap (live)", (
     const runtime = loadFreshRuntimeEnv();
     // Read before anything can remove them, so the residual check does not rely on
     // the cleanup's own capture. The agent's restaurant is already gone (provisioning).
-    signupRestaurants = runOwnerQuery(runtime.dbUrl, runtime.dbOwnerRole,
+    signupRestaurants = runOwnerQuery(ownerTargetFor(runtime),
       `SELECT restaurant_id FROM public.memberships WHERE user_id IN (${list(Object.values(fixture.actors).map((actor) => actor.id))}) ORDER BY 1`);
     const ids = bulkIds(fixture.runId);
-    runOwnerSql(runtime.dbUrl, runtime.dbOwnerRole, insertSql(fixture.runId, ids));
+    runOwnerSql(ownerTargetFor(runtime), insertSql(fixture.runId, ids));
     bulk = ids;
     member = await signIn(fixture.actors.a1);
   }, 120_000);
@@ -136,7 +135,7 @@ describe.skipIf(!runLive)("scope resolution past the Data API row cap (live)", (
     try {
       if (bulk) {
         const runtime = loadFreshRuntimeEnv();
-        runOwnerSql(runtime.dbUrl, runtime.dbOwnerRole, deleteSql(bulk));
+        runOwnerSql(ownerTargetFor(runtime), deleteSql(bulk));
       }
     } finally {
       expect((await fixture.cleanup()).kind).toBe("removed");
@@ -150,7 +149,7 @@ describe.skipIf(!runLive)("scope resolution past the Data API row cap (live)", (
 
   test("the signups' restaurants and reason codes exist before cleanup", () => {
     const runtime = loadFreshRuntimeEnv();
-    const [codes] = runOwnerQuery(runtime.dbUrl, runtime.dbOwnerRole,
+    const [codes] = runOwnerQuery(ownerTargetFor(runtime),
       `SELECT count(*) FROM public.reason_codes WHERE restaurant_id IN (${list(signupRestaurants)})`);
     expect(signupRestaurants).toHaveLength(6);
     expect(Number(codes)).toBe(6 * 7);

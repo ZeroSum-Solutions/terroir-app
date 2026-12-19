@@ -13,6 +13,7 @@ import {
   assertNoRuntimeDotenv,
 } from "../../../scripts/local/candidate-target.mjs";
 import type { Database } from "@/types/database";
+import { assertLiveDbTargetIsLocal } from "../live-db-target";
 
 const MANIFEST = resolve(process.cwd(),
   "docs/plans/2026-09-06-overnight-session/runs/20260906T074933Z/resource-manifest.json");
@@ -92,6 +93,7 @@ function assertBindings(
   }
 }
 function loadRuntime(): { publishableKey: string; serviceRoleKey: string } {
+  assertLiveDbTargetIsLocal(CANDIDATE.api);
   assertCandidateConfig();
   assertNoRuntimeDotenv();
   const manifest = JSON.parse(readFileSync(MANIFEST, "utf8")) as Manifest;

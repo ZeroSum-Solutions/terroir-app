@@ -2,11 +2,10 @@
 //
 // Live Auth/PostgREST containment tests for the fresh candidate profile
 // (terroir-rebuild-local after `pnpm db:bootstrap`, 58321/58322), gated behind
-// RUN_PILOT_FRESH_LIVE_TESTS=1 exactly like pilot-live.test.ts is gated
-// behind RUN_PILOT_LIVE_TESTS=1. Everything below is skipped unless that
-// flag is set — running it requires a healthy fresh-profile stack and the
-// env vars documented at the top of ./pilot-fresh.ts. See that file's header
-// for the full authority/provisioning-path rationale.
+// RUN_PILOT_FRESH_LIVE_TESTS=1, which only `pnpm verify:phase <this file>`
+// hands over together with its verification marker; live variables handed
+// over any other way fail the file at load (scripts/local/live-verification.mjs).
+// See ./pilot-fresh.ts for the authority/provisioning-path rationale.
 //
 // Each run derives a fresh runId (Date.now + random bytes, see
 // createPilotFreshFixture) so concurrent/repeated runs never collide on
@@ -21,9 +20,11 @@ import {
   type PilotFreshActorName,
   type PilotFreshFixture,
 } from "./pilot-fresh";
+import { liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor } from "./pilot-fresh-env";
+import { runOwnerQuery, runOwnerSql, sqlLiteral } from "./pilot-fresh-sql";
 
 let fixture: PilotFreshFixture;
-const runPilotFreshLiveTests = process.env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
+const runPilotFreshLiveTests = liveRunRequested();
 
 async function rows<T>(
   promise: PromiseLike<{ data: T[] | null; error: { code?: string } | null }>,
@@ -121,6 +122,18 @@ describe.skipIf(!runPilotFreshLiveTests).sequential(
         revoked.from("scope_grants").select("revoked_at"),
       );
       expect(grants.every((row) => row.revoked_at !== null)).toBe(true);
+    });
+
+    test("an owner statement bound to another cluster is refused by the database and changes nothing", () => {
+      const target = ownerTargetFor(loadFreshRuntimeEnv());
+      const venue = sqlLiteral(fixture.ids.venues.a1);
+      const read = `select name from public.venues where id = ${venue}`;
+      const [before] = runOwnerQuery(target, read);
+      const elsewhere = { ...target, systemIdentifier: String(BigInt(target.systemIdentifier) + BigInt(1)) };
+      expect(() => runOwnerSql(elsewhere, `update public.venues set name = 'moved' where id = ${venue};`))
+        .toThrow(/CLUSTER_MISMATCH/);
+      expect(() => runOwnerQuery(elsewhere, read)).toThrow(/CLUSTER_MISMATCH/);
+      expect(runOwnerQuery(target, read)).toEqual([before]);
     });
   },
 );
