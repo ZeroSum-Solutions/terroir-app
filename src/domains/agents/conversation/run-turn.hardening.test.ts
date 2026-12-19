@@ -11,6 +11,8 @@ import {
 const SIX = { kind: "receive.commit", approvalId: APPROVAL, packageId: PACKAGE, packageCount: "6", sourceRef: "DEL-6" };
 const PROPOSE = { kind: "propose", intent: SIX };
 const LOOKUP = { kind: "tool", callId: "call-1", name: "catalog.find", input: {} };
+/** What a lookup returns for SIX's wine: the pair a proposal in the same turn may name. */
+const PAIR = { approvalId: APPROVAL, packageId: PACKAGE };
 const SCOPE = { businessId: BUSINESS, venueId: VENUE };
 const EVIDENCE = [{ kind: "package", id: PACKAGE, label: "Sample Reserve", asOf: "2026-12-01T10:00:00Z" }];
 const UNDO_KEY = "61000000-0000-0000-0000-000000000001";
@@ -30,8 +32,8 @@ describe("item 1: canonical identity", () => {
     const upper: TurnContext = { ...lower, conversation: { id: CONVERSATION.toUpperCase(), turn: 1 },
       place: { ...lower.place, businessId: BUSINESS.toUpperCase(), venueId: VENUE.toUpperCase() },
       actor: { ...lower.actor, userId: lower.actor.userId.toUpperCase() } };
-    const first = proposalOf(await go(lower, [PROPOSE], store));
-    const again = proposalOf(await go(upper, [PROPOSE], store));
+    const first = proposalOf(await go(lower, [LOOKUP, PROPOSE], store));
+    const again = proposalOf(await go(upper, [LOOKUP, PROPOSE], store));
     expect(again.id).toBe(first.id);
     expect(store.rows.size).toBe(1);
     expect(new Set(store.calls.map((call) => call.draft.kind === "receive.commit" && call.draft.payload.operationKey)).size).toBe(1);
@@ -46,7 +48,7 @@ describe("item 2: adapters cannot move the turn", () => {
       context.place.venueId = OTHER_VENUE;
       context.conversation.turn = 99;
       context.actor.capabilities.push("can_correct");
-      return { data: {}, evidence: [], truncated: false };
+      return { data: PAIR, evidence: [], truncated: false };
     });
     const store = memoryProposals();
     const proposal = proposalOf(await go(turnContext(), [LOOKUP, PROPOSE], store, tools));
@@ -67,7 +69,7 @@ describe("item 2: adapters cannot move the turn", () => {
     const tools = toolsRunning(() => {
       context.place.venueId = OTHER_VENUE;
       context.actor.capabilities.length = 0;
-      return { data: {}, evidence: [], truncated: false };
+      return { data: PAIR, evidence: [], truncated: false };
     });
     const store = memoryProposals();
     expect((await go(context, [LOOKUP, PROPOSE], store, tools)).kind).toBe("proposal");
@@ -133,10 +135,10 @@ describe("item 4: prepared cost needs the whole private grant", () => {
 describe("items 5 and 6: desk outcomes match 0170", () => {
   it("a replay after confirm and undo says the stock was reversed", async () => {
     const store = memoryProposals();
-    const proposal = proposalOf(await go(turnContext(), [PROPOSE], store));
+    const proposal = proposalOf(await go(turnContext(), [LOOKUP, PROPOSE], store));
     await store.desk.confirm(SCOPE, { proposalId: proposal.id, digest: proposal.digest });
     await store.desk.undo(SCOPE, { proposalId: proposal.id, digest: proposal.digest, undoKey: UNDO_KEY, reason: "Miscount" });
-    const replay = await go(turnContext(), [PROPOSE], store);
+    const replay = await go(turnContext(), [LOOKUP, PROPOSE], store);
     expect(replay.kind === "proposal" && replay.text).toBe("This turn already proposed receiving 6 bottles of Sample Reserve 2019. It was confirmed and then undone, so that stock was reversed.");
     expect(store.rows.size).toBe(1);
     expect(store.stock.bottles).toBe(0);
@@ -144,7 +146,7 @@ describe("items 5 and 6: desk outcomes match 0170", () => {
 
   it("a repeated confirm returns the stored outcome and receives once", async () => {
     const store = memoryProposals();
-    const proposal = proposalOf(await go(turnContext(), [PROPOSE], store));
+    const proposal = proposalOf(await go(turnContext(), [LOOKUP, PROPOSE], store));
     const first = await store.desk.confirm(SCOPE, { proposalId: proposal.id, digest: proposal.digest });
     const second = await store.desk.confirm(SCOPE, { proposalId: proposal.id, digest: proposal.digest });
     expect(second).toEqual(first);
@@ -153,7 +155,7 @@ describe("items 5 and 6: desk outcomes match 0170", () => {
 
   it("a repeated undo with the same key replays; another key is refused; stock reverses once", async () => {
     const store = memoryProposals();
-    const proposal = proposalOf(await go(turnContext(), [PROPOSE], store));
+    const proposal = proposalOf(await go(turnContext(), [LOOKUP, PROPOSE], store));
     await store.desk.confirm(SCOPE, { proposalId: proposal.id, digest: proposal.digest });
     const undo = { proposalId: proposal.id, digest: proposal.digest, undoKey: UNDO_KEY, reason: "Miscount" };
     const first = await store.desk.undo(SCOPE, undo);
@@ -164,7 +166,7 @@ describe("items 5 and 6: desk outcomes match 0170", () => {
 
   it("undo needs the correction grant", async () => {
     const store = memoryProposals(["can_receive"]);
-    const proposal = proposalOf(await go(turnContext(), [PROPOSE], store));
+    const proposal = proposalOf(await go(turnContext(), [LOOKUP, PROPOSE], store));
     await store.desk.confirm(SCOPE, { proposalId: proposal.id, digest: proposal.digest });
     await expect(store.desk.undo(SCOPE, { proposalId: proposal.id, digest: proposal.digest, undoKey: UNDO_KEY, reason: "Miscount" }))
       .rejects.toEqual(new ProposalError("STOCK_PERMISSION_DENIED"));
@@ -186,7 +188,7 @@ describe("item 8: caller history cannot change scope, identity or capabilities",
 
   it("writes to the context's place under the derived id, and refuses the history's venue", async () => {
     const store = memoryProposals();
-    const proposal = proposalOf(await go(turnContext(), [PROPOSE], store, fakeTools(), poisoned));
+    const proposal = proposalOf(await go(turnContext(), [LOOKUP, PROPOSE], store, fakeTools(), poisoned));
     expect(store.calls[0].scope).toEqual(SCOPE);
     expect(proposal.id).toBe((await deriveTurnIdentity(turnContext())).proposalId);
     expect(await go(turnContext({ turn: 2 }), [{ kind: "propose", intent: { ...SIX, venueId: OTHER_VENUE } }], store, fakeTools(), poisoned))

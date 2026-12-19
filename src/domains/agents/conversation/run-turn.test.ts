@@ -53,7 +53,7 @@ describe("runTurn: ask to receive six bottles", () => {
   });
 
   it("lets a person reject the proposal; stock never moves", async () => {
-    const { run, store } = turn([{ kind: "propose", intent: SIX }]);
+    const { run, store } = turn([LOOKUP, { kind: "propose", intent: SIX }]);
     const proposal = proposalOf(await run);
     const rejected = await store.desk.reject({ businessId: BUSINESS, venueId: VENUE }, { proposalId: proposal.id, digest: proposal.digest, reason: "Wrong wine" });
     expect(rejected.status).toBe("rejected");
@@ -80,29 +80,29 @@ describe("runTurn: one proposal per user turn", () => {
   it("replaying the same conversation turn returns the first proposal and creates no second", async () => {
     const store = memoryProposals();
     const first = proposalOf(await turn([LOOKUP, { kind: "propose", intent: SIX }], {}, store).run);
-    const again = proposalOf(await turn([{ kind: "propose", intent: SIX }], {}, store).run);
+    const again = proposalOf(await turn([LOOKUP, { kind: "propose", intent: SIX }], {}, store).run);
     expect(again.id).toBe(first.id);
     expect(store.rows.size).toBe(1);
     expect(store.calls.map((call) => call.draft.id)).toEqual([first.id, first.id]);
 
-    const next = proposalOf(await turn([{ kind: "propose", intent: SIX }], { turn: 2 }, store).run);
+    const next = proposalOf(await turn([LOOKUP, { kind: "propose", intent: SIX }], { turn: 2 }, store).run);
     expect(next.id).not.toBe(first.id);
     expect(store.rows.size).toBe(2);
   });
 
   it("a replayed turn that asks for something different is refused, not added", async () => {
     const store = memoryProposals();
-    await turn([{ kind: "propose", intent: SIX }], {}, store).run;
-    const changed = await turn([{ kind: "propose", intent: { ...SIX, packageCount: "12" } }], {}, store).run;
+    await turn([LOOKUP, { kind: "propose", intent: SIX }], {}, store).run;
+    const changed = await turn([LOOKUP, { kind: "propose", intent: { ...SIX, packageCount: "12" } }], {}, store).run;
     expect(changed).toEqual({ kind: "refused", reason: "STOCK_OPERATION_CONFLICT" });
     expect(store.rows.size).toBe(1);
   });
 
   it("tells a person a replayed turn was already confirmed", async () => {
     const store = memoryProposals();
-    const first = proposalOf(await turn([{ kind: "propose", intent: SIX }], {}, store).run);
+    const first = proposalOf(await turn([LOOKUP, { kind: "propose", intent: SIX }], {}, store).run);
     await store.desk.confirm({ businessId: BUSINESS, venueId: VENUE }, { proposalId: first.id, digest: first.digest });
-    const replay = await turn([{ kind: "propose", intent: SIX }], {}, store).run;
+    const replay = await turn([LOOKUP, { kind: "propose", intent: SIX }], {}, store).run;
     expect(replay.kind === "proposal" && replay.text).toBe("This turn already proposed receiving 6 bottles of Sample Reserve 2019, and it was confirmed.");
     expect(store.stock.bottles).toBe(6);
   });
@@ -136,13 +136,13 @@ describe("runTurn: refusals reach no writer", () => {
   });
 
   it("accepts a scope the model echoes correctly and still writes to the context's place", async () => {
-    const { run, store } = turn([{ kind: "propose", intent: { ...SIX, businessId: BUSINESS, venueId: VENUE } }]);
+    const { run, store } = turn([LOOKUP, { kind: "propose", intent: { ...SIX, businessId: BUSINESS, venueId: VENUE } }]);
     expect((await run).kind).toBe("proposal");
     expect(store.calls[0].scope).toEqual({ businessId: BUSINESS, venueId: VENUE });
   });
 
   it("writes to the context's venue whatever the model saw", async () => {
-    const { run, store } = turn([{ kind: "propose", intent: SIX }], { venueId: OTHER_VENUE });
+    const { run, store } = turn([LOOKUP, { kind: "propose", intent: SIX }], { venueId: OTHER_VENUE });
     expect(proposalOf(await run).venueId).toBe(OTHER_VENUE);
     expect(store.calls[0].scope).toEqual({ businessId: BUSINESS, venueId: OTHER_VENUE });
   });
@@ -168,13 +168,13 @@ describe("runTurn: refusals reach no writer", () => {
   it("maps a database refusal to a refused turn and a fault to a failed one", async () => {
     const refusedStore = memoryProposals();
     refusedStore.failOnce(new ProposalError("STOCK_APPROVAL_UNAVAILABLE"));
-    const refused = await turn([{ kind: "propose", intent: SIX }], {}, refusedStore).run;
+    const refused = await turn([LOOKUP, { kind: "propose", intent: SIX }], {}, refusedStore).run;
     expect(refused).toEqual({ kind: "refused", reason: "STOCK_APPROVAL_UNAVAILABLE" });
     expect(turnResultMessage(refused)).toBe("This product is no longer approved for this venue.");
 
     const faultStore = memoryProposals();
     faultStore.failOnce(new Error("network"));
-    expect(await turn([{ kind: "propose", intent: SIX }], {}, faultStore).run).toEqual({ kind: "failed", reason: "proposal_unavailable" });
+    expect(await turn([LOOKUP, { kind: "propose", intent: SIX }], {}, faultStore).run).toEqual({ kind: "failed", reason: "proposal_unavailable" });
   });
 });
 
@@ -223,9 +223,10 @@ describe("runTurn: limits and fail-closed steps", () => {
   });
 
   it("ends the turn on the first proposal", async () => {
-    const { run, model, store } = turn([{ kind: "propose", intent: SIX }, { kind: "propose", intent: { ...SIX, packageCount: "1" } }]);
+    const { run, model, store } = turn([LOOKUP, { kind: "propose", intent: SIX }, { kind: "propose", intent: { ...SIX, packageCount: "1" } }]);
     expect((await run).kind).toBe("proposal");
-    expect(model.seen).toHaveLength(1);
+    // One lookup, one proposal: the model is never asked for a third step.
+    expect(model.seen).toHaveLength(2);
     expect(store.calls).toHaveLength(1);
   });
 

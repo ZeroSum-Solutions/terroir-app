@@ -5,6 +5,7 @@ const REFUSALS: Partial<Record<TurnRefusal, string>> = {
   capability_missing: "Receiving is not assigned to you here, so I cannot propose it.",
   intent_invalid: "I can only propose receiving stock, and that request did not fit a receipt.",
   intent_identity_supplied: "I could not prepare that proposal. Ask again.",
+  intent_ids_not_looked_up: "I can only propose a wine I looked up for this message, so I did not make that proposal. Ask again.",
   scope_mismatch: "That proposal pointed at another venue, so I did not make it.",
 };
 
