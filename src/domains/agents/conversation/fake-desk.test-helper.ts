@@ -82,17 +82,23 @@ const validReason = (reason: unknown) => typeof reason === "string" && reason ==
  * - confirm, reject, undo (183-193, 288-371): place, capability, prepared-cost
  *   creator and private grant, digest; a repeat confirm returns the stored
  *   outcome; a repeat reject returns the rejection before the reason check;
- *   undo needs `can_correct`, and the same undo key replays;
+ *   undo needs `can_correct`, and the same undo key replays; an undo key that
+ *   is already a recorded operation key at that place (the receive it would
+ *   reverse, or an earlier undo) is STOCK_OPERATION_CONFLICT, as 0153's
+ *   `pilot_commit_receipt` (565-569) raises it, and the proposal stays
+ *   executed; a spent undo key is a recorded operation key for propose too;
  * - list (266-274, 74-83): the scope must be visible to the person (otherwise
  *   refused), rows of that business AND venue, prepared-cost rows only for
  *   their creator; `createdByMe` and `canUndo` (127-137) are the person's;
+ * - the actor and auth user are compared as uuids, in any case;
  * - readCost (277-285): the private grant and the creator only.
  *
  * NOT MODELLED. Proven only by local RPC tests at integration:
  * - the digest of the frozen basis (the fake's digest is derived from the id);
  * - a stale basis on confirm (catalog edits, a withdrawn approval, 239 and 305),
  *   except that a recorded or changed prepared draft is stale here too;
- * - failures inside the delegated writers (313-318) and their exact codes;
+ * - other failures inside the delegated writers (313-318, 365) and their exact
+ *   codes; only the operation-key conflict above is modelled;
  * - moved, sold or opened bottles and prior reversals (`undo_eligible`, 356-363);
  * - real stock operation keys outside these proposals, transactions and locking.
  */
@@ -103,7 +109,11 @@ export function memoryProposals(initial: readonly string[] | FakePerson = ["can_
   const operations = new Set<string>();
   const calls: { scope: VenueScope; draft: ProposalDraft }[] = [];
   const stock = { bottles: 0 };
-  const asPerson = (who: readonly string[] | FakePerson): FakePerson => ("grants" in who ? who : fakePerson([who as readonly string[]]));
+  /** 0170 reads the actor and auth user as uuids, so their case never matters. */
+  const asPerson = (who: readonly string[] | FakePerson): FakePerson => {
+    const whole = "grants" in who ? who : fakePerson([who as readonly string[]]);
+    return { ...whole, authUserId: uuid(whole.authUserId), actorId: uuid(whole.actorId) };
+  };
   let person: FakePerson | null = asPerson(initial);
   let failNext: Error | null = null;
   let clock = 0;
@@ -169,7 +179,8 @@ export function memoryProposals(initial: readonly string[] | FakePerson = ["can_
         summary = { ...draft.payload, approvalId: binding.approvalId!, packageId: binding.packageId!, operationKey: binding.operationKey!, cost: null };
       } else {
         const own = drafts.get(binding.draftId!);
-        if (!own || own.actorId !== held.actorId || own.authUserId !== held.authUserId || uuid(own.businessId) !== businessId || uuid(own.venueId) !== venueId) throw denied();
+        if (!own || uuid(own.actorId) !== held.actorId || uuid(own.authUserId) !== held.authUserId || uuid(own.businessId) !== businessId
+          || uuid(own.venueId) !== venueId) throw denied();
         if (own.state !== "prepared" || own.revision !== draft.payload.revision) throw conflict();
         if ([...rows.values()].some((row) => row.draftId === binding.draftId && row.view.status === "pending")) throw conflict();
         draftId = binding.draftId;
@@ -236,6 +247,10 @@ export function memoryProposals(initial: readonly string[] | FakePerson = ["can_
         throw new ProposalError("AGENT_PROPOSAL_ALREADY_UNDONE");
       }
       if (row.view.status !== "executed") throw new ProposalError("AGENT_PROPOSAL_NOT_EXECUTED");
+      // The reversal is a stock operation: a key already spent at this place with another payload conflicts (0153 565-569).
+      const operation = `${row.view.businessId}/${row.view.venueId}/${undoKey}`;
+      if (operations.has(operation)) throw conflict();
+      operations.add(operation);
       stock.bottles -= Number(row.view.summary.packageCount);
       row.undoKey = undoKey;
       row.view = proposalView({ ...row.view, undoState: "undone", undoEligible: false, undoResult: executedResult("reverse"),
