@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ChartNoAxesCombined, ChevronsUpDown, ClipboardList, GlassWater, Grid2X2,
-  LayoutDashboard, Search, Wine as WineIcon, type LucideIcon,
+  BarChart3, ChevronDown, Grid2X2, LayoutGrid, List, ListChecks, Search, Wine as WineIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AskPanel } from "./ask-panel";
@@ -24,12 +24,12 @@ import { WineDetail } from "./wine-detail";
 import "./tour.css";
 
 const SCREENS: Record<TourScreen, { label: string; Icon: LucideIcon }> = {
-  cellar: { label: "Cellar", Icon: WineIcon },
+  cellar: { label: "Cellar", Icon: List },
   atlas: { label: "Atlas", Icon: Grid2X2 },
-  service: { label: "Service", Icon: GlassWater },
-  count: { label: "Count", Icon: ClipboardList },
-  insights: { label: "Insights", Icon: ChartNoAxesCombined },
-  overview: { label: "Overview", Icon: LayoutDashboard },
+  service: { label: "Service", Icon: WineIcon },
+  count: { label: "Count", Icon: ListChecks },
+  insights: { label: "Insights", Icon: BarChart3 },
+  overview: { label: "Overview", Icon: LayoutGrid },
 };
 
 export const TOUR_WORKSPACE_ID = "tour-workspace";
@@ -216,7 +216,7 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
               <span className="block truncate text-caption text-grey">{view.venue}</span>
               <span className="block truncate text-control font-semibold text-ink">{view.name}</span>
             </span>
-            <ChevronsUpDown size={18} aria-hidden="true" className="shrink-0 text-ink-soft" />
+            <ChevronDown size={18} aria-hidden="true" className="shrink-0 text-ink-soft" />
           </button>
           <button
             type="button"

@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Globe2, MessageCircle, Wine as WineIcon } from "lucide-react";
+import { Compass, MessageCircleQuestion, Wine as WineIcon } from "lucide-react";
 import { StatusChip, type WaxTone } from "@/components/status-chip";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { cn } from "@/lib/utils";
@@ -100,7 +100,7 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
       </header>
 
       <div role="group" aria-label="Browse by country" className="flex flex-wrap items-center gap-xs">
-        <Globe2 size={18} aria-hidden="true" className="text-grey" />
+        <Compass size={18} aria-hidden="true" className="text-grey" />
         <PressButton aria-pressed={country === null} onClick={() => chooseCountry(null)}
           className={cn(country === null && "border-primary bg-surface-raised")}>
           All countries
@@ -221,7 +221,7 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
                 ) : null}
                 <PressButton onClick={() => ask(`What food suits the ${wine.name} ${wine.vintage}?`)}
                   className="inline-flex items-center gap-xs">
-                  <MessageCircle size={18} aria-hidden="true" />
+                  <MessageCircleQuestion size={18} aria-hidden="true" />
                   Ask
                 </PressButton>
               </div>

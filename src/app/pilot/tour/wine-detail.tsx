@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { GlassWater, MapPin, MessageCircle, Wine as WineIcon } from "lucide-react";
+import { MapPin, MessageCircleQuestion, Wine as WineIcon } from "lucide-react";
 import { Fact } from "@/components/detail-sections";
 import { StatusChip } from "@/components/status-chip";
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -125,12 +125,9 @@ export function WineDetail({ wine, wines, role, currentYear, size, openWine, ask
       <section aria-labelledby={`${headingId}-note`} className="flex flex-col gap-xs">
         <h3 id={`${headingId}-note`} className={subheading}>Tasting note</h3>
         <p className="text-body text-ink">{wine.note}</p>
-        <p className="flex items-start gap-xs text-body-sm text-ink">
-          <GlassWater size={16} aria-hidden="true" className="mt-3xs shrink-0 text-grey" />
-          <span>
-            <span className="text-grey">Pairs with </span>
-            {wine.pairing}
-          </span>
+        <p className="text-body-sm text-ink">
+          <span className="text-grey">Pairs with </span>
+          {wine.pairing}
         </p>
       </section>
 
@@ -151,7 +148,7 @@ export function WineDetail({ wine, wines, role, currentYear, size, openWine, ask
             onClick={() => ask(`What food suits the ${wine.name} ${wine.vintage}?`)}
             className="inline-flex items-center gap-xs"
           >
-            <MessageCircle size={18} aria-hidden="true" />
+            <MessageCircleQuestion size={18} aria-hidden="true" />
             Ask what to eat with it
           </PressButton>
         </div>
