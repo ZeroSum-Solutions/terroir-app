@@ -118,16 +118,28 @@ project's stack and removes its volumes. After a `pilot_commit_receipt` run the
 ledger keeps immutable rows, so run `supabase/tests/*.sql` right after a bootstrap.
 
 Live Vitest suites (`src/**/*-live.test.ts` that use the shared pilot fixture) and
-the pilot e2e files run only through `pnpm verify:phase <file>`. Under the lock it
-checks the candidate status, this project's containers and loopback ports, the
-migration history and that the database URL reaches this project's database
-container. It then resets places and venue-grant flags an interrupted run left
-switched inside the fixture's `f153a000` id block, and hands the suite the live
-variables with a one-run verification marker. The fixture refuses live variables
-without a marker that matches the runner's record
-([live-verification.mjs](../../scripts/local/live-verification.mjs)), so a suite
-started any other way fails before its first write. Live files run one at a time.
-Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
+the pilot e2e files run only through `pnpm verify:phase <file>`; `pnpm agent:viewer`
+makes the same checks before it provisions or removes the agent viewer
+([agent-mcp.md](agent-mcp.md)). Under the lock the runner checks the candidate status,
+that the database and API containers each publish exactly one binding,
+`127.0.0.1:58322` and `127.0.0.1:58321` (no IPv6, no wildcard, no other port), the
+migration history, and that the database URL reaches the same cluster as the
+database container. It then replays the undo journal under
+`~/.cache/terroir-rebuild/live-journal/` for that cluster and hands the suite the
+canonical IPv4 URLs with a one-run verification marker that names the cluster id,
+the network and both containers.
+
+The fixture refuses live variables without a marker that matches the runner's record
+([live-verification.mjs](../../scripts/local/live-verification.mjs)). Before every
+owner SQL statement it re-checks the record, the lock holder and the URLs, and each
+owner transaction first refuses a cluster whose `system_identifier` differs from the
+marker's. Before every Auth admin batch (create and cleanup) it also re-inspects both
+containers. A suite started any other way fails before its first write. Temporary
+grant flags, place switches and business grants are journaled row by row with their
+prior values before the change; the runner restores exactly those rows before the
+run and again before it releases the lock
+([live-journal.mjs](../../scripts/local/live-journal.mjs)). Live files run one at a
+time. Details and gate results: [STATUS.md](../plans/2026-11-22-ai-forward-build/STATUS.md).
 
 All catalog, prodshape and demo seeders remain unadmitted. Repairs to the direct
 SQL guards in [seed-lwin-catalog.sh](../../scripts/local/seed-lwin-catalog.sh),
