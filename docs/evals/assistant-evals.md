@@ -401,6 +401,13 @@ at places this read does not cover." with the largest count, never a sum. A call
 faulted neither ran nor was refused. The words are clipped first, so the sentences
 survive the 8,000-character reply limit.
 
+The stored reply keeps the sentences, so a retry of the same request returns the
+labelled reply byte for byte. Model history takes them off again
+(`stripReadLabels`, before the history clip), so the model sees only its own words.
+Only a trailing suffix that is exactly one readNotice can build, after the final
+blank line, is removed; anything else stays. One ambiguity remains: a model-written
+final paragraph identical to a generated suffix is removed from history too.
+
 `stock_on_hand` and a described wine count the tracked bottles in scope at places the
 stock read did not see (`countUnseenBottles`: one exact head count on the caller's
 client, no limit, no service role). Up to 50 seen places the request excludes them;

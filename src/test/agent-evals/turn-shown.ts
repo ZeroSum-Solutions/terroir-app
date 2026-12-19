@@ -61,17 +61,17 @@ export const EVIDENCE_TABLE = table({
   // No input: it describes the screen entity, and each branch of
   // src/domains/agents/tools/describe-entity.ts returns its own kinds.
   screen_describe_entity: { byEntityKind: new Map<string, Kinds>([
-    // describeBottle, describe-entity.ts:54 (bottleEvidence): the reply's `kind` and `id` name it.
+    // describeBottle, describe-entity.ts:57 (bottleEvidence, bottle-history.ts:56): the reply's `kind` and `id` name it.
     ["bottle", checks({ bottle: "shown" })],
-    // describePackage, describe-entity.ts:64: the reply names the package, not the approval.
+    // describePackage, describe-entity.ts:67: the reply names the package, not the approval.
     ["package", checks({ catalog_approval: "registry-only" })],
-    // describeWine, describe-entity.ts:131 (summarizeStock: stock-on-hand.ts:157 lots, :163 open bottles), and
-    // describeApprovedWine, describe-entity.ts:98, :104 (stock_read) and :105 (catalog_approval). The reply lists
+    // describeWine, describe-entity.ts:142 (summarizeStock: stock-on-hand.ts:179 lots, :185 open bottles, :80 uncounted),
+    // and describeApprovedWine, describe-entity.ts:104, :110 (stock_read) and :111 (catalog_approval). The reply lists
     // no bottle id, so a described wine with an open bottle fails (see the doc, N1): kept on purpose.
     ["wine", checks({ stock_lot: "registry-only", bottle: "shown", stock_read: "registry-only", catalog_approval: "registry-only" })],
-    // describeDelivery, describe-entity.ts:143 (lineEvidence, receiving-recent.ts:66; reversalEvidence, :72).
+    // describeDelivery, describe-entity.ts:154 (lineEvidence, receiving-recent.ts:66; reversalEvidence, :72).
     ["delivery", checks({ receipt_line: "registry-only", receipt_reversal: "registry-only" })],
-    // describe-entity.ts:178: a count is unsupported and returns no evidence.
+    // describe-entity.ts:189: a count is unsupported and returns no evidence.
     ["count", checks({})],
   ]) },
 });

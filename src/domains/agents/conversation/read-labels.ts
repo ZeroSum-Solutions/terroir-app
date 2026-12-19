@@ -93,3 +93,27 @@ export function withNotice(text: string, notice: string | null): string {
   const words = text.length > room ? text.slice(0, room).trimEnd() : text;
   return `${words}${BREAK}${notice}`;
 }
+
+const escaped = (sentence: string) => sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const STATE = escaped(READ_NOTICES.empty);
+const CUT = escaped(READ_NOTICES.cut);
+const COUNT = [
+  escaped(READ_NOTICES.notCounted),
+  escaped(uncountedNotice(1)),
+  escaped(uncountedNotice(2)).replace(/^2/, "(?:[2-9]|[1-9]\\d+)"),
+].join("|");
+/** Every suffix readNotice can build: no_read and refused alone (no read ran), else an optional empty, cut and count sentence in that order. */
+const SUFFIX = new RegExp(`${escaped(BREAK)}(?:${escaped(READ_NOTICES.no_read)}|${escaped(READ_NOTICES.refused)}|`
+  + `${STATE}(?: ${CUT})?(?: (?:${COUNT}))?|${CUT}(?: (?:${COUNT}))?|(?:${COUNT}))$`);
+
+/**
+ * A stored reply without the text withNotice added, for model history: the
+ * model should see its own words, not the server's sentences as its own. Only a
+ * trailing suffix that is exactly one readNotice could build, after the final
+ * break, is removed; anything else is returned unchanged. A model paragraph
+ * identical to such a suffix is removed too; that ambiguity is accepted.
+ */
+export function stripReadLabels(reply: string): string {
+  const found = SUFFIX.exec(reply);
+  return found === null ? reply : reply.slice(0, found.index);
+}

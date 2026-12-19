@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { REPLY_TEXT_LIMIT } from "./conversation-state";
 import { turnResultMessage } from "./messages";
 import type { TurnResult } from "./ports";
-import { MESSAGE_LIMIT, READ_NOTICES, readNotice, readStateOf, turnRead, uncountedNotice, withNotice, type TurnRead } from "./read-labels";
+import {
+  MESSAGE_LIMIT, READ_NOTICES, readNotice, readStateOf, stripReadLabels, turnRead, uncountedNotice, withNotice, type TurnRead,
+} from "./read-labels";
 
 const read = (overrides: Partial<TurnRead> = {}): TurnRead => ({ callId: "c1", tool: "stock_on_hand", read: "rows", truncated: false, ...overrides });
 type Answer = Extract<TurnResult, { kind: "answer" }>;
@@ -63,5 +65,72 @@ describe("read labels", () => {
   it("leaves an answer without labels as its words", () => {
     const bare: Answer = { kind: "answer", text: "Words only.", grounded: false, refusals: [], evidence: [], evidenceTrimmed: false };
     expect(turnResultMessage(bare)).toBe("Words only.");
+  });
+});
+
+/** Every distinct suffix turnResultMessage can add, built through readNotice itself. */
+function everyNotice(): string[] {
+  const notices = new Set<string>([readNotice(answer([]))!, readNotice(answer([], 1))!]);
+  for (const outcome of ["rows", "empty"] as const) {
+    for (const truncated of [false, true]) {
+      for (const uncounted of [undefined, null, 1, 2, 3, 9, 10, 12, 100, 4321]) {
+        const notice = readNotice(answer([read({ read: outcome, truncated, ...(uncounted === undefined ? {} : { uncounted }) })]));
+        if (notice !== null) notices.add(notice);
+      }
+    }
+  }
+  return [...notices];
+}
+
+describe("stripReadLabels", () => {
+  it("takes every suffix turnResultMessage can add back off, leaving exactly the words", () => {
+    const notices = everyNotice();
+    // no_read and refused, then rows or empty, cut or not, and no count, unknown or one of eight counts, less plain rows.
+    expect(notices).toHaveLength(2 + 2 * 2 * 10 - 1);
+    for (const text of ["Two bottles.", "", "First paragraph.\n\nSecond paragraph.", "Ends with a break.\n\n", "Line one.\nLine two."]) {
+      expect(stripReadLabels(turnResultMessage(answer([], 0, text)))).toBe(text);
+      for (const notice of notices) expect(stripReadLabels(withNotice(text, notice))).toBe(text);
+    }
+  });
+
+  it("returns the clipped words when the words were clipped to make room for the sentences", () => {
+    const words = "word ".repeat(3000);
+    for (const notice of everyNotice()) {
+      const clipped = words.slice(0, MESSAGE_LIMIT - 2 - notice.length).trimEnd();
+      expect(stripReadLabels(withNotice(words, notice))).toBe(clipped);
+    }
+  });
+
+  it("leaves a reply untouched unless it ends with exactly a generated suffix after a break", () => {
+    const { empty, cut, no_read, refused } = READ_NOTICES;
+    for (const reply of [
+      "Two bottles.",
+      "Two bottles.\n\nAsk again if you want the vintages.",
+      `Two bottles.\n\nThe lookup ran and found no matching`,
+      `Two bottles.\n\nSome records were left out`,
+      `Two bottles.\n\n${empty}\n\nMore words.`,
+      `Two bottles.\n\n${empty} Thanks.`,
+      `Two bottles.\n\n${empty}\n`,
+      `Two bottles.\n${empty}`,
+      `Two bottles. ${empty}`,
+      empty,
+      "Two bottles.\n\nThe lookup ran and found no matching record.",
+      "Two bottles.\n\n0 tracked bottles are at places this read does not cover.",
+      "Two bottles.\n\n1 tracked bottles are at places this read does not cover.",
+      "Two bottles.\n\n01 tracked bottles are at places this read does not cover.",
+      "Two bottles.\n\n2 tracked bottle is at a place this read does not cover.",
+      "Two bottles.\n\nThree tracked bottles are at places this read does not cover.",
+      `Two bottles.\n\n${cut} ${empty}`,
+      `Two bottles.\n\n${empty}  ${cut}`,
+      `Two bottles.\n\n${no_read} ${cut}`,
+      `Two bottles.\n\n${refused} ${empty}`,
+    ]) {
+      expect(stripReadLabels(reply)).toBe(reply);
+    }
+  });
+
+  it("takes off only the last suffix, so a words paragraph before it stays", () => {
+    const { empty } = READ_NOTICES;
+    expect(stripReadLabels(`Two bottles.\n\n${empty}\n\n${empty}`)).toBe(`Two bottles.\n\n${empty}`);
   });
 });
