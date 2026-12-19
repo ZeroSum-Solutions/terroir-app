@@ -27,7 +27,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { lockDirFor, pidAlive } from "../db/lock.mjs";
-import { assertOwnedStack, inspectContainer } from "../db/stack.mjs";
+import { assertOwnedStack, inspectStackObject } from "../db/stack.mjs";
 
 export const VERIFICATION_VARIABLE = "TERROIR_LIVE_VERIFICATION";
 export const RECORD_NAME = "live-verified.json";
@@ -165,10 +165,10 @@ export function issuedIdentity(record) {
  * @param {Record<string, string | undefined>} env
  * @param {Record<string, any>} captured
  * @param {{ alive?: (pid: number) => boolean, started?: (pid: number) => string | null,
- *   containers?: boolean, inspect?: (name: string) => any }} [options]
+ *   containers?: boolean, inspect?: (name: string, kind?: string) => any }} [options]
  */
 export function assertStillVerified(env, captured, {
-  alive = pidAlive, started = processStartTime, containers = false, inspect = inspectContainer,
+  alive = pidAlive, started = processStartTime, containers = false, inspect = inspectStackObject,
 } = {}) {
   const record = assertVerifiedLiveEnvironment(env, { alive, started });
   if (!record) throw refuse("the live variables are gone.");

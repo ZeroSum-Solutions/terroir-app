@@ -37,8 +37,13 @@ const CONTAINERS = Object.fromEntries(OWNED_ENDPOINTS.map(({ name, volume }) => 
 const OWNED = { networkId: NETWORK_ID, containers: CONTAINERS, started };
 
 /** docker inspect as the runner saw it, optionally with one container replaced or another data volume. */
-function inspectAs(replaced?: string, volume?: string) {
-  return (name: string) => {
+function inspectAs(replaced?: string, volume?: string, volumeAnswer?: Record<string, unknown> | null) {
+  return (name: string, kind = "container") => {
+    if (kind === "volume") {
+      return volumeAnswer !== undefined ? volumeAnswer : {
+        Name: name, Driver: "local", Options: null, Labels: { "com.supabase.cli.project": "terroir-rebuild-local" },
+      };
+    }
     const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name)!;
     return {
       Id: name === replaced ? "id-new" : `id-${name}`,
@@ -260,8 +265,16 @@ describe("assertStillVerified", () => {
     const elsewhere = inspectAs(undefined, "supabase_db_another-project");
     expect(() => assertStillVerified(env, captured(env), { ...live, containers: true, inspect: elsewhere }))
       .toThrow(/does not keep \/var\/lib\/postgresql\/data on the project's volume/);
-    const ipv6 = (name: string) => {
-      const container = inspectAs()(name);
+    // The same volume name, but a bind of another directory: no longer the CLI's volume.
+    const rebound = inspectAs(undefined, undefined, {
+      Name: "supabase_db_terroir-rebuild-local", Driver: "local", Options: { type: "none", o: "bind", device: "/srv/other-cluster" },
+      Labels: { "com.supabase.cli.project": "terroir-rebuild-local" },
+    });
+    expect(() => assertStillVerified(env, captured(env), { ...live, containers: true, inspect: rebound }))
+      .toThrow(/is not the local volume the Supabase CLI made for terroir-rebuild-local/);
+    const ipv6 = (name: string, kind?: string) => {
+      if (kind === "volume") return inspectAs()(name, kind);
+      const container = inspectAs()(name) as { NetworkSettings: { Ports: Record<string, unknown> } };
       const [port] = Object.keys(container.NetworkSettings.Ports);
       return { ...container, NetworkSettings: { ...container.NetworkSettings, Ports: { [port]: [{ HostIp: "::1", HostPort: "58321" }] } } };
     };
