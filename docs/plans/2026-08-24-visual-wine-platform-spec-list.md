@@ -83,6 +83,7 @@ THIS document first.
 | 0168 | `exact_count_slices.sql` | Candidate/local bounded exact count selectors, immutable cutoff snapshots, account bindings and complete reconciliation checks. | 0167 | [C10 counts](2026-10-14-next-ten.md) |
 | 0169 | `abandon_prepared_receiving_cost.sql` | Candidate/local forward repair: the owning actor may abandon a prepared private receiving-cost draft while no ledger operation uses its key, releasing the one-active-draft block. 0164 is unchanged. | 0164 | [C8 costs](2026-10-14-next-ten.md) |
 | 0170 | `agent_receiving_proposals.sql` | Candidate/local agent receiving proposals: propose, then a person confirms (receive.commit, receive.commit_prepared_cost), rejects or undoes through the real 0153 reversal; private rows, cost-gated read, venue and personal scope kinds. | 0164; 0169 | — |
+| 0171 | `agent_conversation_state.sql` | Candidate/local agent conversation state: owner-bound conversations and turns with an atomic admission table (admitted, replay, in progress, changed, skipped, stale), complete-once turns, owner-only reads under row-level security and forget that cascades to turns without touching proposals or stock. | 0170 | — |
 | 0148+ | reserved | Durable import staging IF VWP-D-04 chooses it; `wine_edition_formats` when barcode authority needs it; splat asset metadata if the spike passes | per decision | — |
 
 The October 14 next-ten contract allocated 0163–0168. These rows were reconciled

@@ -39,6 +39,101 @@ export type Database = {
         }
         Relationships: []
       }
+      agent_conversation_turns: {
+        Row: {
+          admitted_at: string
+          completed_at: string | null
+          conversation_id: string
+          created_at: string
+          person_text: string
+          proposal_id: string | null
+          reply_text: string | null
+          request_hash: string
+          result_kind: string | null
+          status: string
+          turn: number
+        }
+        Insert: {
+          admitted_at?: string
+          completed_at?: string | null
+          conversation_id: string
+          created_at?: string
+          person_text: string
+          proposal_id?: string | null
+          reply_text?: string | null
+          request_hash: string
+          result_kind?: string | null
+          status?: string
+          turn: number
+        }
+        Update: {
+          admitted_at?: string
+          completed_at?: string | null
+          conversation_id?: string
+          created_at?: string
+          person_text?: string
+          proposal_id?: string | null
+          reply_text?: string | null
+          request_hash?: string
+          result_kind?: string | null
+          status?: string
+          turn?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agent_conversation_turns_conversation_id_fkey"
+            columns: ["conversation_id"]
+            referencedRelation: "agent_conversations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      agent_conversations: {
+        Row: {
+          actor_id: string
+          auth_user_id: string
+          business_id: string
+          created_at: string
+          id: string
+          last_turn: number
+          start_key: string
+          venue_id: string
+        }
+        Insert: {
+          actor_id: string
+          auth_user_id: string
+          business_id: string
+          created_at?: string
+          id: string
+          last_turn?: number
+          start_key: string
+          venue_id: string
+        }
+        Update: {
+          actor_id?: string
+          auth_user_id?: string
+          business_id?: string
+          created_at?: string
+          id?: string
+          last_turn?: number
+          start_key?: string
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agent_conversations_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "agent_conversations_venue_id_business_id_fkey"
+            columns: ["venue_id", "business_id"]
+            referencedRelation: "venues"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
       agent_proposal_events: {
         Row: {
           actor_id: string
@@ -6161,6 +6256,40 @@ export type Database = {
           p_business_id: string
           p_digest: string
           p_id: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_agent_conversation_begin: {
+        Args: {
+          p_business_id: string
+          p_conversation_id: string
+          p_person_text: string
+          p_request_hash: string
+          p_start_key: string
+          p_turn: number
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_agent_conversation_complete: {
+        Args: {
+          p_business_id: string
+          p_conversation_id: string
+          p_proposal_id: string
+          p_reply_text: string
+          p_request_hash: string
+          p_result_kind: string
+          p_status: string
+          p_turn: number
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_agent_conversation_forget: {
+        Args: {
+          p_business_id: string
+          p_conversation_id: string
           p_venue_id: string
         }
         Returns: Json

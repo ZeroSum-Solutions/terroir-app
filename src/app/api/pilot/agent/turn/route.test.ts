@@ -4,6 +4,7 @@ import { executedResult, proposalView } from "@/domains/agents/proposal-view.tes
 import { deriveTurnIdentity, type TurnContext } from "@/domains/agents/conversation";
 import { APPROVAL, PACKAGE, fakeTools, scriptedModel } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { FAKE_ACTOR, FAKE_BUSINESS_A, FAKE_USER, FAKE_VENUE_A1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
+import { resetConversationStore } from "./conversation-store.test-helper";
 import { FIRST_TURN, ISSUED, placedContext } from "./turn-route.test-helper";
 
 const createClientMock = vi.hoisted(() => vi.fn());
@@ -12,6 +13,8 @@ const resolveAssistantMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock, createClientWithTransport: transportClientMock }));
 vi.mock("@/lib/supabase/config", () => ({ requireSupabasePublicConfig: () => ({ url: "http://127.0.0.1:58321", publishableKey: "test" }) }));
 vi.mock("./assistant", () => ({ resolveTurnAssistant: resolveAssistantMock }));
+vi.mock("@/adapters/agents/conversation-store", async (importOriginal) =>
+  (await import("./conversation-store.test-helper")).mockedStoreModule(importOriginal as never));
 
 import { POST } from "./route";
 import { POST as CONFIRM } from "../proposals/confirm/route";
@@ -29,6 +32,7 @@ let agent: { rpc: ReturnType<typeof vi.fn>; transport?: typeof fetch };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetConversationStore();
   resolveAssistantMock.mockReturnValue(null);
   person = fakeScopeClient();
   createClientMock.mockResolvedValue(person);
@@ -80,8 +84,7 @@ describe("POST /api/pilot/agent/turn", () => {
   });
 
   it("accepts the largest valid body within the read cap", async () => {
-    const wide = "\u20ac".repeat(1500);
-    const body = { ...ASK, message: "\u20ac".repeat(4000), history: Array.from({ length: 20 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", text: wide })) };
+    const body = { ...ASK, message: "\u20ac".repeat(4000) };
     expect((await POST(post("/turn", body))).status).toBe(503);
   });
 

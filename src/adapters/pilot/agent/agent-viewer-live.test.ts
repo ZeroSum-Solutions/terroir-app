@@ -5,13 +5,17 @@
 // legacy memberships. These tests call the database directly as that actor
 // through PostgREST, the way a leaked agent session could, and require every
 // stock-changing function, every table write, cost projections, and
-// cross-tenant reads to refuse it, with the stock ledger left unchanged.
+// cross-tenant reads to refuse it, with the stock ledger left unchanged. The
+// one write it may make is its own chat state through the three 0171
+// conversation functions (see ALLOWED_CONVERSATION_FUNCTIONS), and only for
+// its own conversation in its own venue.
 //
 // Runs only through `pnpm verify:phase <this file>`, which verifies the local
 // stack and hands over the live variables with its marker; live variables
 // handed over any other way fail the file at load (see
 // scripts/local/live-verification.mjs).
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -33,6 +37,74 @@ const PILOT_WRITERS = [
   "pilot_commit_prepared_receiving_cost", "pilot_commit_receipt", "pilot_commit_venue_place",
   "pilot_materialize_bottles", "pilot_read_receiving_cost_draft", "pilot_write_receiving_cost_draft",
 ] as const;
+
+/**
+ * The 0171 conversation functions, the only non-read-only pilot functions the
+ * agent viewer may execute. They write chat state only, for the caller's own
+ * conversation. The database has no marker that tells a machine actor from a
+ * person (0152 actors), and chat admission needs only catalog visibility
+ * (src/lib/pilot/scope-context.ts), so refusing the viewer here would also
+ * refuse every view-only person. Every name in PILOT_WRITERS stays refused.
+ */
+const ALLOWED_CONVERSATION_FUNCTIONS = [
+  "pilot_agent_conversation_begin", "pilot_agent_conversation_complete", "pilot_agent_conversation_forget",
+] as const;
+
+/** Located from this file through import.meta.url, which the live-suite admission scan accepts. */
+const CONVERSATION_MIGRATION = new URL("../../../../supabase/migrations/0171_agent_conversation_state.sql", import.meta.url);
+
+/** The public pilot functions a migration's text creates, sorted. */
+function createdPilotFunctions(sql: string): string[] {
+  return [...sql.matchAll(/create\s+(?:or\s+replace\s+)?(?:function|procedure)\s+public\.(pilot_\w+)\s*\(/gi)]
+    .map((match) => match[1].toLowerCase()).sort();
+}
+
+/**
+ * The exhaustive pin. Empty when the executable writer set is exactly the
+ * refused writers plus the allowance, the two lists do not overlap, and the
+ * allowance is exactly the functions the conversation migration creates.
+ */
+function writerPinProblems(executable: readonly string[], writers: readonly string[], allowed: readonly string[], migrationFunctions: readonly string[]): string[] {
+  const problems: string[] = [];
+  const union = [...new Set([...writers, ...allowed])].sort();
+  const actual = [...executable].sort();
+  if (JSON.stringify(actual) !== JSON.stringify(union)) problems.push(`executable ${actual.join(",")} is not writers plus allowance ${union.join(",")}`);
+  for (const name of allowed) if (writers.includes(name)) problems.push(`${name} is both refused and allowed`);
+  if (JSON.stringify([...allowed].sort()) !== JSON.stringify([...migrationFunctions].sort())) {
+    problems.push(`allowance ${[...allowed].sort().join(",")} is not the conversation functions ${[...migrationFunctions].sort().join(",")}`);
+  }
+  return problems;
+}
+
+describe("the agent viewer writer pin", () => {
+  const migrationFunctions = createdPilotFunctions(readFileSync(CONVERSATION_MIGRATION, "utf8"));
+  const executable = [...PILOT_WRITERS, ...ALLOWED_CONVERSATION_FUNCTIONS].sort();
+
+  test("the allowance is exactly the functions the conversation migration creates", () => {
+    expect(migrationFunctions).toEqual([...ALLOWED_CONVERSATION_FUNCTIONS].sort());
+    expect(writerPinProblems(executable, PILOT_WRITERS, ALLOWED_CONVERSATION_FUNCTIONS, migrationFunctions)).toEqual([]);
+  });
+
+  test("fails when one allowed name is dropped", () => {
+    for (const dropped of ALLOWED_CONVERSATION_FUNCTIONS) {
+      const allowed = ALLOWED_CONVERSATION_FUNCTIONS.filter((name) => name !== dropped);
+      expect(writerPinProblems(executable, PILOT_WRITERS, allowed, migrationFunctions), dropped).not.toEqual([]);
+    }
+  });
+
+  test("fails when one refused writer is moved into the allowance", () => {
+    for (const moved of PILOT_WRITERS) {
+      const writers = PILOT_WRITERS.filter((name) => name !== moved);
+      const allowed = [...ALLOWED_CONVERSATION_FUNCTIONS, moved];
+      expect(writerPinProblems(executable, writers, allowed, migrationFunctions), moved).not.toEqual([]);
+    }
+  });
+
+  test("fails when a new executable writer is neither refused nor allowed", () => {
+    const grown = [...executable, "pilot_new_writer"];
+    expect(writerPinProblems(grown, PILOT_WRITERS, ALLOWED_CONVERSATION_FUNCTIONS, migrationFunctions)).not.toEqual([]);
+  });
+});
 
 let fixture: PilotFreshFixture;
 let agent: SupabaseClient;
@@ -59,6 +131,18 @@ function mutableRowCounts(target: PilotFreshFixture = fixture): { ops: number; f
   `).map(Number);
   return { ops: ops ?? 0, facts: facts ?? 0, drafts: drafts ?? 0, proposals: proposals ?? 0, proposalEvents: proposalEvents ?? 0 };
 }
+
+/** Row count and a digest of every row's content, per table, for both fixture businesses. */
+function mutableRowSnapshot(target: PilotFreshFixture = fixture): Record<string, string> {
+  const businesses = `${sqlLiteral(target.ids.businesses.a)}, ${sqlLiteral(target.ids.businesses.b)}`;
+  const tables = ["stock_operations", "pilot_wine_fact_assertions", "pilot_receiving_cost_drafts", "agent_proposals", "agent_proposal_events"];
+  const rows = ownerQuery(tables.map((table) => `
+    select count(*)::text || ':' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '-')
+    from public.${table} t where t.owner_tenant_id in (${businesses})`).join("\n    union all\n"));
+  return Object.fromEntries(tables.map((table, index) => [table, rows[index] ?? ""]));
+}
+
+const hash = (n: number) => n.toString(16).padStart(64, "0");
 
 /** Arguments shaped well enough to get past each function's input checks. */
 function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknown> {
@@ -120,7 +204,9 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
       where n.nspname = 'public' and p.proname like 'pilot\\_%' and p.prokind in ('f', 'p') and p.provolatile = 'v'
         and has_function_privilege('authenticated', p.oid, 'EXECUTE')
       order by 1`);
-    expect(executable).toEqual([...PILOT_WRITERS].sort());
+    const migrationFunctions = createdPilotFunctions(readFileSync(CONVERSATION_MIGRATION, "utf8"));
+    expect(writerPinProblems(executable, PILOT_WRITERS, ALLOWED_CONVERSATION_FUNCTIONS, migrationFunctions)).toEqual([]);
+    expect(executable).toEqual([...PILOT_WRITERS, ...ALLOWED_CONVERSATION_FUNCTIONS].sort());
   });
 
   // stock_adjustments (0063) is the legacy restaurant-scoped table, outside the
@@ -308,5 +394,111 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     } finally {
       expect((await seeded.cleanup()).kind).toBe("retained");
     }
+  }, 30_000);
+
+  test("the agent can begin, complete and forget its own conversation, and no stock, fact, draft or proposal row changes", async () => {
+    const business = fixture.ids.businesses.a;
+    const venue = fixture.ids.venues.a1;
+    const before = mutableRowSnapshot();
+    const id = randomUUID();
+    const begin = (turn: number, startKey: string | null) => agent.rpc("pilot_agent_conversation_begin", {
+      p_business_id: business, p_venue_id: venue, p_conversation_id: id, p_start_key: startKey,
+      p_turn: turn, p_request_hash: hash(turn), p_person_text: `Synthetic agent question ${turn}`,
+    });
+
+    const first = await begin(1, randomUUID());
+    expect(first.error).toBeNull();
+    expect(first.data).toMatchObject({ outcome: "admitted", readmitted: false, conversationId: id, turn: 1, lastTurn: 1 });
+
+    const complete = await agent.rpc("pilot_agent_conversation_complete", {
+      p_business_id: business, p_venue_id: venue, p_conversation_id: id, p_turn: 1, p_request_hash: hash(1),
+      p_status: "answered", p_reply_text: "Synthetic agent reply 1", p_result_kind: "answer", p_proposal_id: null,
+    });
+    expect(complete.error).toBeNull();
+    expect(complete.data).toEqual({ conversationId: id, turn: 1, status: "answered" });
+
+    const second = await begin(2, null);
+    expect(second.error).toBeNull();
+    expect(second.data).toMatchObject({ outcome: "admitted", turn: 2, lastTurn: 2 });
+
+    const own = await agent.from("agent_conversations").select("id,last_turn").eq("id", id);
+    expect(own.error).toBeNull();
+    expect(own.data).toEqual([{ id, last_turn: 2 }]);
+
+    const forget = await agent.rpc("pilot_agent_conversation_forget", { p_business_id: business, p_venue_id: venue, p_conversation_id: id });
+    expect(forget.error).toBeNull();
+    expect(forget.data).toEqual({ forgotten: true });
+    expect(ownerQuery(`select count(*) from public.agent_conversations where id = ${sqlLiteral(id)}`)).toEqual(["0"]);
+    expect(ownerQuery(`select count(*) from public.agent_conversation_turns where conversation_id = ${sqlLiteral(id)}`)).toEqual(["0"]);
+    expect(mutableRowSnapshot()).toEqual(before);
+  }, 30_000);
+
+  test("the agent is refused for another actor's conversation, another venue and another business", async () => {
+    const business = fixture.ids.businesses.a;
+    const venue = fixture.ids.venues.a1;
+    const person = (await fixture.createJwtClient("a1")).client;
+    const theirs = randomUUID();
+    const started = await person.rpc("pilot_agent_conversation_begin", {
+      p_business_id: business, p_venue_id: venue, p_conversation_id: theirs, p_start_key: randomUUID(),
+      p_turn: 1, p_request_hash: hash(1), p_person_text: "Synthetic person question 1",
+    });
+    expect(started.error).toBeNull();
+    expect(started.data).toMatchObject({ outcome: "admitted", conversationId: theirs });
+    const theirRows = () => ownerQuery(`
+      select c.last_turn || ':' || t.turn || ':' || t.status || ':' || t.request_hash from public.agent_conversations c
+      join public.agent_conversation_turns t on t.conversation_id = c.id where c.id = ${sqlLiteral(theirs)} order by t.turn`);
+    const theirsBefore = theirRows();
+    expect(theirsBefore).toEqual([`1:1:pending:${hash(1)}`]);
+    const before = mutableRowSnapshot();
+
+    // Another actor's conversation in the agent's own venue: unavailable, and nothing of theirs changes.
+    for (const startKey of [randomUUID(), null]) {
+      const turn = startKey ? 1 : 2;
+      const begin = await agent.rpc("pilot_agent_conversation_begin", {
+        p_business_id: business, p_venue_id: venue, p_conversation_id: theirs, p_start_key: startKey,
+        p_turn: turn, p_request_hash: hash(turn), p_person_text: "Synthetic agent intrusion",
+      });
+      expect(begin.data ?? null).toBeNull();
+      expect(begin.error?.code).toBe("42501");
+      expect(begin.error?.message).toBe("AGENT_CONVERSATION_UNAVAILABLE");
+    }
+    const complete = await agent.rpc("pilot_agent_conversation_complete", {
+      p_business_id: business, p_venue_id: venue, p_conversation_id: theirs, p_turn: 1, p_request_hash: hash(1),
+      p_status: "answered", p_reply_text: "Synthetic agent intrusion", p_result_kind: "answer", p_proposal_id: null,
+    });
+    expect(complete.error?.code).toBe("42501");
+    expect(complete.error?.message).toBe("AGENT_CONVERSATION_UNAVAILABLE");
+    const forget = await agent.rpc("pilot_agent_conversation_forget", { p_business_id: business, p_venue_id: venue, p_conversation_id: theirs });
+    expect(forget.error).toBeNull();
+    expect(forget.data).toEqual({ forgotten: false });
+    const read = await agent.from("agent_conversations").select("id").eq("id", theirs);
+    expect(read.error).toBeNull();
+    expect(read.data).toEqual([]);
+    expect(theirRows()).toEqual(theirsBefore);
+
+    // Another venue of the same business, and a venue of another business: refused before any row is read or written.
+    const ownId = randomUUID();
+    for (const [otherBusiness, otherVenue] of [[business, fixture.ids.venues.a2], [fixture.ids.businesses.b, fixture.ids.venues.b1]]) {
+      const begin = await agent.rpc("pilot_agent_conversation_begin", {
+        p_business_id: otherBusiness, p_venue_id: otherVenue, p_conversation_id: ownId, p_start_key: randomUUID(),
+        p_turn: 1, p_request_hash: hash(1), p_person_text: "Synthetic agent question elsewhere",
+      });
+      expect(begin.error?.code, otherVenue).toBe("42501");
+      expect(begin.error?.message, otherVenue).toMatch(/_DENIED$/);
+      const completeElsewhere = await agent.rpc("pilot_agent_conversation_complete", {
+        p_business_id: otherBusiness, p_venue_id: otherVenue, p_conversation_id: theirs, p_turn: 1, p_request_hash: hash(1),
+        p_status: "answered", p_reply_text: "Synthetic agent intrusion", p_result_kind: "answer", p_proposal_id: null,
+      });
+      expect(completeElsewhere.error?.code, otherVenue).toBe("42501");
+      expect(completeElsewhere.error?.message, otherVenue).toMatch(/_DENIED$/);
+      const forgetElsewhere = await agent.rpc("pilot_agent_conversation_forget", {
+        p_business_id: otherBusiness, p_venue_id: otherVenue, p_conversation_id: theirs,
+      });
+      expect(forgetElsewhere.error?.code, otherVenue).toBe("42501");
+      expect(forgetElsewhere.error?.message, otherVenue).toMatch(/_DENIED$/);
+    }
+    expect(ownerQuery(`select count(*) from public.agent_conversations where auth_user_id = ${sqlLiteral(fixture.actors.agent.id)}`)).toEqual(["0"]);
+    expect(theirRows()).toEqual(theirsBefore);
+    expect(mutableRowSnapshot()).toEqual(before);
   }, 30_000);
 });

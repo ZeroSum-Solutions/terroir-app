@@ -4,6 +4,7 @@ import { proposalView } from "@/domains/agents/proposal-view.test-helper";
 import { deriveConversationId } from "@/domains/agents/conversation";
 import { APPROVAL, PACKAGE, fakeTools, scriptedModel } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
+import { resetConversationStore, type MemoryConversationStore } from "./conversation-store.test-helper";
 import { FIRST_TURN, ISSUED, OWNER, START_KEY, placedContext } from "./turn-route.test-helper";
 
 const createClientMock = vi.hoisted(() => vi.fn());
@@ -12,6 +13,8 @@ const resolveAssistantMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock, createClientWithTransport: transportClientMock }));
 vi.mock("@/lib/supabase/config", () => ({ requireSupabasePublicConfig: () => ({ url: "http://127.0.0.1:58321", publishableKey: "test" }) }));
 vi.mock("./assistant", () => ({ resolveTurnAssistant: resolveAssistantMock }));
+vi.mock("@/adapters/agents/conversation-store", async (importOriginal) =>
+  (await import("./conversation-store.test-helper")).mockedStoreModule(importOriginal as never));
 
 import { POST } from "./route";
 
@@ -24,6 +27,7 @@ const later = (conversationId: string, turn = 2) => ({ ...FIRST_TURN, startKey: 
 /** The propose RPC as the database replays it: one row per proposal id, the first one returned again. */
 let proposals: Map<string, unknown>;
 let build: ReturnType<typeof vi.fn>;
+let store: MemoryConversationStore;
 
 /** Each turn looks the wine up before it proposes: a proposal may name only a pair a tool returned in the same turn. */
 const LOOKUP = { kind: "tool", callId: "c1", name: "catalog.find", input: { query: "Sample Reserve" } };
@@ -35,6 +39,7 @@ function configure(script: unknown[] = [LOOKUP, { kind: "propose", intent: SIX }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  store = resetConversationStore();
   proposals = new Map();
   createClientMock.mockResolvedValue(fakeScopeClient());
   transportClientMock.mockResolvedValue({ rpc: vi.fn(async (_name: string, args: { p_id: string; p_business_id: string; p_venue_id: string; p_payload: { operationKey: string } }) => {
@@ -46,7 +51,7 @@ beforeEach(() => {
   configure();
 });
 
-describe("POST /api/pilot/agent/turn: derived, owner-bound conversations", () => {
+describe("POST /api/pilot/agent/turn: derived, owner-bound, stored conversations", () => {
   it("derives the conversation id on the first turn and returns it", async () => {
     const response = await POST(post(FIRST_TURN));
     expect(response.status).toBe(200);
@@ -54,21 +59,31 @@ describe("POST /api/pilot/agent/turn: derived, owner-bound conversations", () =>
     expect(build).toHaveBeenCalledWith(expect.objectContaining({ conversation: { id: ISSUED, turn: 1 } }));
   });
 
-  it("gives a retried first turn the same conversation and the same single proposal", async () => {
+  it("gives a retried first turn the same conversation and the stored proposal, without building again", async () => {
     const first = await (await POST(post(FIRST_TURN))).json();
     const retry = await (await POST(post(FIRST_TURN))).json();
     expect(retry.conversation).toEqual(first.conversation);
-    expect(retry.result.proposal.id).toBe(first.result.proposal.id);
+    expect(retry).toMatchObject({ replay: true, turn: { turn: 1, proposalId: first.result.proposal.id } });
+    expect(build).toHaveBeenCalledTimes(1);
     expect(proposals.size).toBe(1);
   });
 
-  it("replays a later turn to the same proposal, and gives the next turn its own", async () => {
+  it("replays a later turn to the stored proposal, and gives the next turn its own", async () => {
+    expect((await POST(post(FIRST_TURN))).status).toBe(200);
     const two = await (await POST(post(later(ISSUED, 2)))).json();
     const again = await (await POST(post(later(ISSUED.toUpperCase(), 2)))).json();
     const three = await (await POST(post(later(ISSUED, 3)))).json();
-    expect(again.result.proposal.id).toBe(two.result.proposal.id);
+    expect(again).toMatchObject({ replay: true, conversation: { id: ISSUED, turn: 2 }, turn: { proposalId: two.result.proposal.id } });
     expect(three.result.proposal.id).not.toBe(two.result.proposal.id);
-    expect(proposals.size).toBe(2);
+    expect(build).toHaveBeenCalledTimes(3);
+    expect(proposals.size).toBe(3);
+  });
+
+  it("refuses a later turn of a conversation that was never started", async () => {
+    const response = await POST(post(later(ISSUED, 2)));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ message: "This conversation is not available here. Start a new conversation." });
+    expect(build).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -82,6 +97,7 @@ describe("POST /api/pilot/agent/turn: derived, owner-bound conversations", () =>
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ message: "This conversation is not available here. Start a new conversation." });
     expect(build).not.toHaveBeenCalled();
+    expect(store.begin).not.toHaveBeenCalled();
     expect(transportClientMock).not.toHaveBeenCalled();
   });
 
@@ -95,5 +111,6 @@ describe("POST /api/pilot/agent/turn: derived, owner-bound conversations", () =>
     resolveAssistantMock.mockImplementation(() => ({ model: scriptedModel([{ kind: "say", text: "Hi." }]), tools: fakeTools(), buildContext: build }));
     expect((await POST(post(FIRST_TURN))).status).toBe(403);
     expect(transportClientMock).not.toHaveBeenCalled();
+    expect(store.held.get(ISSUED)!.turns.get(1)).toMatchObject({ status: "failed", replyText: null, resultKind: null });
   });
 });
