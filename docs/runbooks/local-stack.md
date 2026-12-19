@@ -143,9 +143,10 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
 - Live suites that live-suite admission refuses. What admission is: a drift guard. It
   reads source and refuses a suite written in the ordinary way that would reach the
   stack without the shared fixture: its own client, its own `fetch`, a package off the
-  list, a stray global. What it is not: a defence
-  against source written to evade it. Two review rounds found only evasive forms, so the
-  scan stays as it is and those forms are listed under "Limits of admission" below.
+  list, a stray global, an import of the stack or lock helpers. What it is not: a defence
+  against source written to evade it. A plainly written route that review finds is
+  refused (the stack-helper import below was one); an evasive form leaves the scan as it
+  is and is listed under "Limits of admission" below.
   What holds at run time, whatever admission let through: the verified one-run marker
   and the cluster identity check (`issueVerification` and `assertStillVerified` in
   [live-verification.mjs](../../scripts/local/live-verification.mjs), and the
@@ -187,23 +188,32 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     library; a `declare` does not count) must be on a list of plain globals. Such an
     unbound `globalThis` (or `global`, `window`, `self`) is refused unless it is written
     `globalThis.<listed global>`, an unbound `process` unless it is written
-    `process.env.NAME` or `process.env["NAME"]` (a read or an assignment), and
+    `process.env.NAME` or `process.env["NAME"]` (a read, an assignment or
+    `delete process.env.NAME`), and
     `import.meta` unless it is written `import.meta.url` (so `import.meta.glob` is
     refused). Identifiers in type positions are not checked against the list.
-    `fetch`, `eval`, `Function`, `constructor`, `createRequire`, `sendBeacon` and the like
-    are refused when they appear as a name or as a literal key in brackets, and Supabase
-    and service-role names in decoded strings and names.
+    A listed name (`fetch`, `eval`, `Function`, `constructor`, `createRequire`,
+    `sendBeacon` and the like) is refused as an identifier, or as a plain string literal
+    written directly inside the brackets of a member access (`x["constructor"]`); other
+    literal forms of the same key are not checked (see the limits below). Supabase and
+    service-role names are refused in decoded strings and names.
   - Local means a relative or `@/` specifier, resolved the way Vite could resolve it.
     Anything Vite could read differently is refused: a query or hash, no match or more
     than one (`twin.ts` beside `twin.mjs`, a file beside a directory index), a directory
     with a `package.json`, a file reached through a symbolic link, or a file the scan
     cannot read as code.
+  - No scanned module may import `scripts/db/stack.mjs` or `scripts/db/lock.mjs`
+    directly; the check is on the resolved path, whatever the specifier.
 
   Exempt by exact path, though their own local imports are still followed: the fixture's
-  transport (`pilot-fresh.ts`, `pilot-fresh-guarded.ts`, `pilot-fresh-env.ts`) and the
-  guard's identity readers (`scripts/db/stack.mjs`, `scripts/db/lock.mjs`,
-  `scripts/local/candidate-target.mjs`, `scripts/local/live-verification.mjs`), which
-  read the environment and the process by design.
+  transport (`pilot-fresh.ts`, `pilot-fresh-guarded.ts`, `pilot-fresh-env.ts`), the
+  target check (`scripts/local/candidate-target.mjs`), the verification record
+  (`scripts/local/live-verification.mjs`), and the stack and lock helpers
+  (`scripts/db/stack.mjs`, `scripts/db/lock.mjs`), which read the environment and the
+  process by design. `stack.mjs` is the stack tooling's own helper module: its `psql()`
+  and `sqlValue()` run any SQL as `postgres` in the database container, past the marker,
+  the cluster check and the undo journal. A live suite, or any module it imports, may not
+  import `stack.mjs` or `lock.mjs`; only the exempt verification record does.
 
   Vitest reads a positional path as a substring filter, so `a-live.test.ts` also selects
   `a-live.test.tsx` and `x/src/a-live.test.ts`. Before the lock the runner asks Vitest
@@ -226,6 +236,11 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     (`import g = globalThis.process`), whose entity name the scan does not check.
   - A suite that rewrites a scanned module on disk (for example with `node:fs`) before
     it imports it: the scan read the file before the run.
+  - A listed name written as a literal key in any other form: a destructured computed
+    key (`const { ["constructor"]: x } = f`), a parenthesised literal key
+    (`x[("constructor")]`), or a literal with a type assertion
+    (`x["constructor" as const]`). Only the plain literal directly inside member-access
+    brackets is refused.
   - Computed member access on an ordinary object (`(() => 0)["constr" + "uctor"]`): a
     key built at run time is not seen. The worker flag stops the code built from strings
     that it would lead to, but not every other computed member.
@@ -234,6 +249,10 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     called, so a suite that clears the marker and the live variables first also turns
     that refusal off, and can then hand the fixture its own guard and transport. The
     fixture's own marker and record checks run only when it is not handed a guard.
+  - A dependencies object whose getters return different values on each read:
+    `assertNoLiveInjection` reads each key once and the fixture reads it again, so such
+    an object can pass the injection check and still hand the fixture its own `guard`,
+    `runSql` or `runQuery`.
   - What a package on the allowlist does: admission reads the suite's source, not the
     package's.
   - A psql meta-command later in a line (`select 1; \! cmd`): the owner session refuses
@@ -324,6 +343,9 @@ scope rows stay. Leftovers accumulate, so on the local stack only, under the loc
    the witness name, changes nothing if either check fails, and confirms both are gone.
    Any other witness user and its `Pilot Fresh witness <hex>` restaurant can be deleted
    by that id and name once no other member is on the restaurant.
+   A recorded witness restaurant whose witness user was already removed by hand makes
+   `pnpm agent:viewer cleanup` fail with "was not removed" on every run until that
+   restaurant is removed by hand; nothing foreign is deleted.
 
 ### A stuck journal entry
 

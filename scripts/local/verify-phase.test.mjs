@@ -297,6 +297,51 @@ test("the repository's live suites: the shared-fixture ones run, the legacy ones
   }
 });
 
+test("a scanned module may not import the stack or lock helpers, which run SQL as postgres outside the fixture", () => {
+  // The PR #39 review's probes, read beside the real repository: the fixture, stack.mjs and lock.mjs are the files on disk.
+  const probes = {
+    "src/test/fixtures/zz-probe-psql-live.test.ts": `import { beforeAll, expect, test } from "vitest";
+import { createPilotFreshFixture } from "./pilot-fresh";
+import { psql, sqlValue } from "../../../scripts/db/stack.mjs";
+beforeAll(async () => { await createPilotFreshFixture(); });
+test("writes outside the fixture", () => {
+  psql(["-c", "update public.venues set name = 'Renamed' where id = '00000000-0000-0000-0000-000000000000'"]);
+  expect(sqlValue("select count(*) from public.restaurants")).toBe("1");
+});
+`,
+    "src/p/zz-probe-raw-live.test.ts": `import { test } from "vitest";
+import { psql } from "../../scripts/db/stack.mjs";
+test("no fixture", () => { psql(["-c", "update public.restaurants set name = 'reset'"]); });
+`,
+    "src/test/fixtures/zz-probe-lock-live.test.ts": `import { createPilotFreshFixture } from "./pilot-fresh";\nimport { take } from "./zz-probe-lock";\n`,
+    "src/test/fixtures/zz-probe-lock.ts": `import { acquireStackLock } from "../../../scripts/db/lock.mjs";\nexport const take = acquireStackLock;\n`,
+  };
+  const disk = admission.diskRepository();
+  const repo = {
+    read: (path) => (path in probes ? probes[path] : disk.read(path)),
+    exists: (path) => path in probes || disk.exists(path),
+    linked: (path) => !(path in probes) && disk.linked(path),
+  };
+  const refusal = (suite) => {
+    try {
+      assertGuardedLiveSuites([suite], repo.read, repo.exists, repo.linked);
+    } catch (error) {
+      return error.message;
+    }
+    return "admitted";
+  };
+  assert.match(refusal("src/test/fixtures/zz-probe-psql-live.test.ts"),
+    /REFUSING: .*zz-probe-psql-live\.test\.ts imports scripts\/db\/stack\.mjs directly/);
+  assert.match(refusal("src/p/zz-probe-raw-live.test.ts"), /REFUSING: .*zz-probe-raw-live\.test\.ts imports scripts\/db\/stack\.mjs directly/);
+  assert.match(refusal("src/test/fixtures/zz-probe-lock-live.test.ts"), /REFUSING: .*zz-probe-lock\.ts imports scripts\/db\/lock\.mjs directly/);
+  // Every live suite admitted today is still admitted: none reaches either helper except through the exempt verification record.
+  for (const suite of ["src/adapters/agents/context/agent-context-live.test.ts", "src/adapters/agents/context/agent-context-entities-live.test.ts",
+    "src/adapters/agents/tools/agent-tools-live.test.ts", "src/adapters/pilot/agent/agent-viewer-live.test.ts",
+    "src/lib/pilot/scope-context-bounds-live.test.ts", "src/test/fixtures/pilot-fresh-live.test.ts", "src/test/fixtures/live-journal-live.test.ts"]) {
+    assert.equal(refusal(suite), "admitted", suite);
+  }
+});
+
 
 // The PR #30 follow-up review's probes, kept as regressions (docs/runbooks/local-stack.md).
 const HIDDEN = { "src/p/hidden-net.ts": "export const send = (url: string) => globalThis.fetch(url);\n" };
@@ -432,7 +477,8 @@ test("the live paths must select exactly the admitted suites", async () => {
   assert.doesNotThrow(() => assertExactLiveSelection(["src/a-live.test.ts"], () => ["src/a-live.test.ts"]));
   assert.throws(() => assertExactLiveSelection(["src/a-live.test.ts"], () => ["src/a-live.test.ts", "src/a-live.test.tsx"]),
     /REFUSING: .*Vitest would also run: src\/a-live\.test\.tsx/);
-  // Against Vitest itself: a positional path is a substring filter.
+  // Against Vitest itself: a positional path is a substring filter. The files sit under src because the
+  // repository's own config includes only src/**; a root outside the repository would need a pnpm project of its own.
   const dir = mkdtempSync(join(REPO_ROOT, "src", "zz-live-selection-"));
   const rel = `src/${dir.split(/[\\/]/).pop()}`;
   try {

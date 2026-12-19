@@ -10,8 +10,10 @@
 // file or more than one (twin.ts beside twin.mjs, a file beside a directory
 // index), a directory with a package.json, a file reached through a symbolic
 // link, and a file the scan cannot read as code. A raw-text marker scan runs
-// first, over comments included. The guarded transport and the guard's own
-// identity readers are exempt by exact path; their local imports are still followed.
+// first, over comments included. The guarded transport, the stack and lock
+// helpers and the verification record are exempt by exact path; their local
+// imports are still followed. A scanned module may not import the stack or lock
+// helpers: they run any SQL as postgres outside the fixture.
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { posix, resolve, sep } from "node:path";
@@ -27,9 +29,8 @@ export const FIXTURE_ENTRIES = Object.freeze([
 
 /**
  * Not scanned: the verified transport (the fixture entry, its guarded clients and its
- * environment reader) and the guard's identity readers (the stack, the lock, the
- * target check and the verification record), which read the environment and the
- * process by design.
+ * environment reader), the stack and lock helpers, the target check and the
+ * verification record, which read the environment and the process by design.
  */
 export const EXEMPT_MODULES = Object.freeze([
   "src/test/fixtures/pilot-fresh.ts",
@@ -40,6 +41,13 @@ export const EXEMPT_MODULES = Object.freeze([
   "scripts/local/candidate-target.mjs",
   "scripts/local/live-verification.mjs",
 ]);
+
+/**
+ * The stack and lock helpers: `psql()` and `sqlValue()` run any SQL as postgres in the
+ * database container, past the marker, the cluster check and the undo journal. Only an
+ * exempt module may import them; a scanned one is refused by the resolved path.
+ */
+export const STACK_HELPERS = Object.freeze(["scripts/db/stack.mjs", "scripts/db/lock.mjs"]);
 
 const NET_MODULES = "(?:https?|http2|net|tls|dgram|undici)";
 export const FORBIDDEN_MARKERS = Object.freeze([
@@ -125,6 +133,9 @@ export function admissionProblems(suite, { read, exists, linked = () => false })
       if (resolved.problem) {
         reasons.push(`${path} imports ${specifier}, which ${resolved.problem}`);
         continue;
+      }
+      if (STACK_HELPERS.includes(resolved.path) && !EXEMPT_MODULES.includes(path)) {
+        reasons.push(`${path} imports ${resolved.path} directly, which runs SQL outside the shared fixture`);
       }
       if (path === suite && FIXTURE_ENTRIES.includes(resolved.path)) entry = true;
       queue.push(resolved.path);
