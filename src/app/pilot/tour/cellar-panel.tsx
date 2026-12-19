@@ -187,7 +187,7 @@ function Ledger({ wines, collector, currentYear, openWine }: {
   const rows = matches.filter((wine) => active.test(wine, currentYear)).sort(sortById(sort).compare);
   const sealed = rows.reduce((sum, wine) => sum + wine.bottles, 0);
   const summary = `${plural(rows.length, "wine")} · ${sealed} sealed`;
-  // Announced for the reader's own search and filter; a confirmed change is announced by its receipt.
+  // Announced for the reader's own search and filter; a confirmed change is announced by the change log.
   const announced = useKeyedAnnouncement(`${filter}\u0000${query}`, summary);
 
   function showAll() {

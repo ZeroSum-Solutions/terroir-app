@@ -134,4 +134,60 @@ describe("one announcement per confirmed change", () => {
     // Emptied, not repeated and not left holding a figure the screen no longer shows.
     expect(panel.textContent).toBe("");
   });
+
+  it("keeps the count panel quiet when the counted bin's stock changes from Wine details", async () => {
+    const root = await mount(<TourStudio currentYear={2026} />);
+    await click(root.querySelector('button[aria-label^="Switch role"]')!);
+    await click(buttonByText(dialog()!, /^Manager/)!);
+    const main = root.querySelector("main")!;
+    const panel = main.querySelector("[aria-live]:not([role='log'])")!;
+
+    const start = Number(quantity().value);
+    await type(quantity(), String(start + 1));
+    await choose(reason()!, "New delivery");
+    await click(buttonByText(main, /^Review count/)!);
+    await click(buttonByText(dialog()!, /^Confirm$/)!);
+
+    const log = watch(receiptRegion());
+    const heard = watch(panel);
+    await click(buttonByText(main, /^Wine details/)!);
+    await click(buttonByText(dialog()!, /^Serve a bottle/)!);
+    await click(buttonByText(dialog()!, /^Confirm$/)!);
+    expect(await log.stop()).toHaveLength(1);
+    expect((await heard.stop()).filter((text) => text !== "")).toEqual([]);
+  });
+
+  it("announces the end of a count once the last bin is marked", async () => {
+    const root = await mount(<TourStudio currentYear={2026} />);
+    await click(root.querySelector('button[aria-label^="Switch role"]')!);
+    await click(buttonByText(dialog()!, /^Manager/)!);
+    const main = root.querySelector("main")!;
+    const panel = main.querySelector("[aria-live]:not([role='log'])")!;
+
+    for (let guard = 0; guard < 50 && buttonByText(main, /^Count and next/); guard += 1) {
+      await click(buttonByText(main, /^Count and next/)!);
+    }
+    await click(buttonByText(main, /^Finish count/)!);
+    expect(main.textContent).toContain("Count complete");
+    expect(panel.textContent).toMatch(/^Bin \w+: Counted\. Count complete, (\d+) of \1 bins counted\.$/);
+  });
+
+  it("keeps the insights drill-down on its group when a confirmed change reorders the groups", async () => {
+    const root = await mount(<TourStudio currentYear={2026} />);
+    const main = root.querySelector("main")!;
+    await click(buttonByText(root.querySelector('nav[aria-label="Tour screens"]')!, /^Insights$/)!);
+    await click(buttonByText(main, /^Region$/)!);
+    await click(buttonByText(main, /^Value$/)!);
+    const heading = () => main.querySelector("#tour-insights-drill-title")?.textContent;
+    const before = heading();
+    const panel = main.querySelector("[aria-live]:not([role='log'])")!;
+
+    const log = watch(receiptRegion());
+    const heard = watch(panel);
+    await click(buttonByText(main, /^Drink the first to close/)!);
+    await click(buttonByText(dialog()!, /^Confirm$/)!);
+    expect(await log.stop()).toHaveLength(1);
+    expect((await heard.stop()).filter((text) => text !== "")).toEqual([]);
+    expect(heading()).toBe(before);
+  });
 });

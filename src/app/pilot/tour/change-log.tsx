@@ -30,13 +30,16 @@ export function ChangeLog({ items }: { items: LoggedChange[] }) {
   return (
     <section className="mt-lg flex flex-col gap-xs" aria-label="Confirmed changes">
       {items.length ? <h2 className="text-body-sm font-semibold text-ink">Confirmed in this tour</h2> : null}
-      <ol role="log" aria-live="polite" aria-relevant="additions" className="m-0 flex list-none flex-col gap-3xs p-0">
-        {items.map((item) => (
-          <li key={item.id} className="text-body-sm text-ink-soft">
-            {item.text}
-          </li>
-        ))}
-      </ol>
+      {/* The log role sits on a wrapper so the list keeps its own list semantics. */}
+      <div role="log" aria-live="polite" aria-relevant="additions">
+        <ol className="m-0 flex list-none flex-col gap-3xs p-0">
+          {items.map((item) => (
+            <li key={item.id} className="text-body-sm text-ink-soft">
+              {item.text}
+            </li>
+          ))}
+        </ol>
+      </div>
     </section>
   );
 }

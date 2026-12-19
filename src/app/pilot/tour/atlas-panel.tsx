@@ -86,7 +86,7 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
 
   const money = wine ? moneyFacts(wine, role) : [];
   const shown = country ? `${plural(shownBottles, "bottle")} from ${country}` : "All countries shown";
-  // Announced when the reader picks a country; a confirmed drink is announced by its receipt.
+  // Announced when the reader picks a country; a confirmed drink is announced by the change log.
   const announced = useKeyedAnnouncement(country ?? "", shown);
 
   return (

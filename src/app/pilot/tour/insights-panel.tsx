@@ -107,15 +107,21 @@ function Segmented<T extends string>({ id, label, options, value, onChange }: {
 export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, propose }: TourPanelProps) {
   const [lens, setLens] = useState<Lens>("window");
   const [chosen, setChosen] = useState<Measure>("bottles");
-  const [picked, setPicked] = useState<string | null>(null);
-
   const collector = role === "collector";
-  const measure: Measure = role === "staff" ? "bottles" : chosen;
+  const measureFor = (m: Measure): Measure => (role === "staff" ? "bottles" : m);
+  // The group at the top for a grouping and measure, taken when the reader makes that choice.
+  const topKey = (l: Lens, m: Measure) => insightsModel(wines, l, measureFor(m), collector, currentYear).groups[0]?.key ?? null;
+  // The drill-down shows a fixed group: the one the reader picked, or the top group at their last
+  // choice. A confirmed change that reorders the groups never swaps it for another group.
+  const [picked, setPicked] = useState<string | null>(() => topKey("window", "bottles"));
+  const [explicit, setExplicit] = useState(false);
+
+  const measure = measureFor(chosen);
   const model = insightsModel(wines, lens, measure, collector, currentYear);
   const selected = model.groups.find((g) => g.key === picked) ?? model.groups[0];
   const size = selected ? (measure === "bottles" ? selected.bottles : selected.value) : 0;
   const total = measure === "bottles" ? model.bottles : model.value;
-  // Announced for the reader's own choices; a confirmed change is announced by its receipt.
+  // Announced for the reader's own choices; a confirmed change is announced by the change log.
   const announced = useKeyedAnnouncement(`${lens}|${measure}|${selected?.key ?? ""}`,
     selected ? `${selected.label}: ${amountText(size, measure)}, ${pct(size, total)}% of the total.` : "");
 
@@ -165,11 +171,21 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
           value={lens}
           onChange={(next) => {
             setLens(next);
-            setPicked(null);
+            setExplicit(false);
+            setPicked(topKey(next, chosen));
           }}
         />
         {role === "staff" ? null : (
-          <Segmented id="tour-insights-measure" label="Measure" options={MEASURES} value={chosen} onChange={setChosen} />
+          <Segmented
+            id="tour-insights-measure"
+            label="Measure"
+            options={MEASURES}
+            value={chosen}
+            onChange={(next) => {
+              setChosen(next);
+              if (!explicit) setPicked(topKey(lens, next));
+            }}
+          />
         )}
       </div>
 
@@ -182,7 +198,10 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
             measure={measure}
             selected={selected.key}
             controls={DRILL_ID}
-            onPick={setPicked}
+            onPick={(key) => {
+              setPicked(key);
+              setExplicit(true);
+            }}
           />
         </section>
 

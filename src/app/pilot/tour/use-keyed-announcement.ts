@@ -8,10 +8,10 @@ import { useState } from "react";
  * confirmed elsewhere is announced once, by the change log, and not again by
  * every panel summary that happens to count it.
  *
- * When the summary's figures drift under the same key (a confirmed change or an
- * Undo), the region is emptied rather than left holding figures the screen no
+ * When the summary's figures drift under the same key (a change
+ * confirmed elsewhere), the region is emptied rather than left holding figures the screen no
  * longer shows. Emptying a polite region is not spoken, and it stays empty until
- * the key changes, so an Undo that restores the old figures is not spoken twice.
+ * the key changes, so figures that move back are not spoken a second time.
  */
 export function useKeyedAnnouncement(key: string, text: string): string {
   const [said, setSaid] = useState({ key, text, stale: false });

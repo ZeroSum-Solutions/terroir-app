@@ -13,7 +13,7 @@ const GLASS_ML = 150;
 const LOW_STOCK = 2;
 const SHOWN = 5;
 
-const COLOUR_LABEL: Record<TourColour, string> = { red: "Red", white: "White", rose: "Rose", sparkling: "Sparkling" };
+const COLOUR_LABEL: Record<TourColour, string> = { red: "Red", white: "White", rose: "Rosé", sparkling: "Sparkling" };
 const ROLE_LABEL: Record<TourRole, string> = { collector: "Collector", owner: "Owner", manager: "Manager", staff: "Staff" };
 const NAV: { screen: TourScreen; title: string }[] = [
   { screen: "cellar", title: "Cellar" },

@@ -53,7 +53,8 @@ function resultText(wine: TourWine, entries: CountEntries): string {
 export function countAnnouncement(wine: TourWine | undefined, entries: CountEntries, wines: TourWine[]): string {
   if (!wine) return "";
   const total = wines.filter((item) => isCounted(item, entries)).length;
-  return `Bin ${wine.bin}: ${resultText(wine, entries)}. ${total} of ${wines.length} bins counted.`;
+  const progress = total === wines.length ? `Count complete, ${total} of ${wines.length} bins counted.` : `${total} of ${wines.length} bins counted.`;
+  return `Bin ${wine.bin}: ${resultText(wine, entries)}. ${progress}`;
 }
 
 type Draft = { id: string; text: string };
@@ -61,15 +62,18 @@ type Draft = { id: string; text: string };
 export function CountPanel({ wines, propose, openWine, go, entries, setEntries }: CountPanelProps) {
   const [active, setActive] = useState(wines[0]?.id);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // Counts the reader's own matching-count submits, which the change log does not record.
+  const [marks, setMarks] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const editor = useRef<HTMLDivElement>(null);
   const reduced = useTerroirReducedMotion();
   const id = useId();
   const wine = wines.find((item) => item.id === active) ?? wines[0];
-  // One polite region for the whole panel. It speaks when the reader moves to a bin or types a
-  // count. A confirmed change is not repeated here: the change log announces that once.
+  // One polite region for the whole panel. It is keyed only on the reader's own actions here
+  // (moving to a bin, typing or stepping a count, marking a matching count), never on stock, so
+  // a change confirmed anywhere, including from Wine details, is announced once, by the change log.
   const typed = draft && draft.id === wine?.id ? draft.text : "";
-  const heard = `${wine?.id ?? ""}|${wine ? entryFor(wine, entries).value : ""}|${typed}`;
+  const heard = `${wine?.id ?? ""}|${typed}|${marks}`;
   const announced = useKeyedAnnouncement(heard, countAnnouncement(wine, entries, wines));
 
   if (!wine) {
@@ -152,6 +156,7 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries }
         return;
       }
       setEntries((prev) => ({ ...prev, [wine.id]: { ...entry, submitted: true } }));
+      setMarks((n) => n + 1);
     }
     if (next) jump(next, keyboard);
     else if (complete) go("cellar");
