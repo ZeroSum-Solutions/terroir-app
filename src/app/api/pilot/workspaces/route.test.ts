@@ -131,6 +131,14 @@ function workspaces(userId: string, grants: Row[]) {
       }
       const query = {
         eq: filter, is: filter,
+        order(column: string) {
+          rows = [...rows].sort((left, right) => String(left[column]).localeCompare(String(right[column])));
+          return query;
+        },
+        range(from: number, to: number) {
+          rows = rows.slice(from, to + 1);
+          return query;
+        },
         select(columns: string) {
           keys = columns.split(",");
           return query;

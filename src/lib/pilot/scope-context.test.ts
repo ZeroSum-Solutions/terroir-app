@@ -62,14 +62,16 @@ describe("authenticated pilot scope", () => {
       fake.from.mock.calls.findIndex(([name]) => name === table)
     ].value;
     const grantQuery = query("scope_grants");
+    // The first (here the only) page of each read also asks for the exact count.
     expect(grantQuery.select).toHaveBeenCalledWith(
       "actor_id,tenant_id,tenant_kind,scope_kind,venue_id,role_label,can_view_catalog,revoked_at",
+      { count: "exact" },
     );
     expect(grantQuery.eq).toHaveBeenCalledWith("tenant_kind", "business");
     expect(grantQuery.eq).toHaveBeenCalledWith("can_view_catalog", true);
     expect(grantQuery.is).toHaveBeenCalledWith("revoked_at", null);
     expect(query("tenants").eq).toHaveBeenCalledWith("kind", "business");
-    expect(query("venues").select).toHaveBeenCalledWith("id,name,business_id");
+    expect(query("venues").select).toHaveBeenCalledWith("id,name,business_id", { count: "exact" });
   });
 });
 
@@ -85,11 +87,12 @@ describe("business and venue selectors", () => {
     expect((await response({}, query)).status).toBe(400);
   });
 
-  it("accepts uppercase UUID syntax but matches the selected venue case-sensitively", async () => {
-    // The selector retains its original case during the context lookup.
+  it("accepts uppercase UUID syntax and matches the selected venue in lowercase", async () => {
+    // The selector is lowercased before the lookup: database ids are lowercase.
     expect(PILOT_UUID.safeParse(venueA2.toUpperCase()).success).toBe(true);
     const options = { grants: grants(wide), venues };
-    expect((await response(options, selector(FAKE_BUSINESS_A, venueA2.toUpperCase()))).status).toBe(403);
+    expect(await resolve(options, selector(FAKE_BUSINESS_A, venueA2.toUpperCase())))
+      .toMatchObject({ kind: "resolved", context: { venueId: venueA2 } });
   });
 });
 

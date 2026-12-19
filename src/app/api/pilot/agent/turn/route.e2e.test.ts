@@ -139,15 +139,20 @@ describe("POST /api/pilot/agent/turn over the real context resolver and read too
     expect(proposals.size).toBe(2);
   });
 
-  it("refuses a scope selected with uppercase ids (403) before any model runs: it fails closed", async () => {
-    // Today's behaviour, exactly: the pilot scope selection (src/lib/pilot/scope-context.ts, owned by PR #28)
-    // compares the query ids as sent, so an uppercase spelling of a granted venue is refused.
-    // FOLLOW-UP: once PR #28 canonicalizes scope selection, flip this to a 200 that answers for the canonical
-    // lowercase scope (body.scope equal to `here`, the same derived conversation id).
+  it("answers a scope selected with uppercase ids for the canonical lowercase scope", async () => {
+    // The pilot scope selection (src/lib/pilot/scope-context.ts) lowercases the query ids before it reads
+    // and compares, so an uppercase spelling of a granted venue is the same venue, the same conversation
+    // and the same proposal as its lowercase spelling.
+    const derived = await deriveConversationId(OWNER, START_KEY);
     const response = await POST(post(first(), `businessId=${IDS.business.toUpperCase()}&venueId=${IDS.venue.toUpperCase()}`));
-    expect(response.status).toBe(403);
-    expect(turn.models).toHaveLength(0);
-    expect(proposals.size).toBe(0);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.scope).toEqual(here);
+    expect(body.conversation).toEqual({ id: derived, turn: 1 });
+    expect(body.result).toMatchObject({ kind: "proposal", proposal: { status: "pending", summary: SIX_SUMMARY } });
+    const lower = await (await POST(post(first()))).json();
+    expect(lower.result.proposal.id).toBe(body.result.proposal.id);
+    expect(proposals.size).toBe(1);
   });
 
   it("refuses a person without can_view_catalog before any model runs: pilot access needs it", async () => {

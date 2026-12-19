@@ -2,16 +2,29 @@
 // no docker, no supabase — just env validation, identity-prefix disjointness
 // and port-binding checks. Live behavior belongs in pilot-fresh-live.test.ts
 // behind RUN_PILOT_FRESH_LIVE_TESTS=1.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   FRESH_CANDIDATE,
   FRESH_ID_PREFIX,
   RESERVED_ID_PREFIXES,
+  createPilotFreshFixture,
   freshId,
   isDisjointFromReserved,
   parseFreshRuntimeEnv,
 } from "./pilot-fresh";
+import { runOwnerSql } from "./pilot-fresh-sql";
+
+// Only the cleanup-path tests at the bottom use these doubles: GoTrue's admin
+// surface and the owner psql call. Nothing here reaches a network or a database.
+const gotrue = vi.hoisted(() => ({ createUser: vi.fn(), deleteUser: vi.fn() }));
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: () => ({ auth: { admin: gotrue } }),
+}));
+vi.mock("./pilot-fresh-sql", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./pilot-fresh-sql")>()),
+  runOwnerSql: vi.fn(),
+}));
 
 const VALID_ENV = {
   FRESH_CANDIDATE_API_URL: "http://127.0.0.1:58321",
@@ -266,5 +279,108 @@ describe("fresh port binding", () => {
     expect(() =>
       parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_API_URL: "http://127.0.0.1:58421" }),
     ).toThrow(/REFUSING/);
+  });
+});
+
+describe("fixture cleanup paths", () => {
+  const ownerSql = vi.mocked(runOwnerSql);
+  const userId = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  const sqlRuns = () => ownerSql.mock.calls.map(([, , sql]) => sql);
+  const isSignupCleanup = (sql: string) => sql.startsWith("CREATE TEMP TABLE pilot_fresh_signup_restaurants");
+
+  beforeEach(() => {
+    for (const [key, value] of Object.entries(VALID_ENV)) vi.stubEnv(key, value);
+    let created = 0;
+    gotrue.createUser.mockImplementation(async () => {
+      created += 1;
+      return { data: { user: { id: userId(created) } }, error: null };
+    });
+    gotrue.deleteUser.mockResolvedValue({ error: null });
+    ownerSql.mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetAllMocks();
+  });
+
+  it("removes every signup's restaurant rows in their own transaction before the scope rows and the users", async () => {
+    const fixture = await createPilotFreshFixture();
+    ownerSql.mockClear();
+    await expect(fixture.cleanup()).resolves.toEqual({ kind: "removed" });
+    const [signup, scope] = sqlRuns();
+    expect(sqlRuns()).toHaveLength(2);
+    expect(isSignupCleanup(signup)).toBe(true);
+    for (let n = 1; n <= 7; n += 1) expect(signup).toContain(`'${userId(n)}'::uuid`);
+    expect(signup).toContain(`'Pilot Fresh ${fixture.runId} a1Cost'`);
+    expect(scope).toContain("DELETE FROM public.scope_grants");
+    expect(gotrue.deleteUser).toHaveBeenCalledTimes(7);
+    expect(gotrue.createUser).toHaveBeenCalledWith(expect.objectContaining({
+      user_metadata: { restaurant_name: `Pilot Fresh ${fixture.runId} a1` },
+    }));
+  });
+
+  it("still removes the signup rows when the ledger is retained, and keeps the users", async () => {
+    const fixture = await createPilotFreshFixture();
+    ownerSql.mockClear();
+    ownerSql.mockImplementation((_url, _role, sql) => {
+      if (!isSignupCleanup(sql)) throw new Error("FRESH_LEDGER_RETAINED: rows stay: receipts=1");
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await expect(fixture.cleanup()).resolves.toMatchObject({ kind: "retained" });
+    expect(isSignupCleanup(sqlRuns()[0])).toBe(true);
+    expect(gotrue.deleteUser).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("attempts every Auth deletion and names each one that failed, thrown or returned", async () => {
+    const fixture = await createPilotFreshFixture();
+    gotrue.deleteUser
+      .mockResolvedValueOnce({ error: { message: "nope" } })
+      .mockRejectedValueOnce(new Error("socket"));
+    await expect(fixture.cleanup()).rejects.toThrow(/Auth user\(s\) "a1", "a1Cost"; details redacted/);
+    expect(gotrue.deleteUser).toHaveBeenCalledTimes(7);
+  });
+
+  it("keeps the users when their signup rows could not be removed, and says so", async () => {
+    const fixture = await createPilotFreshFixture();
+    ownerSql.mockImplementation((_url, _role, sql) => {
+      if (isSignupCleanup(sql)) throw new Error("FRESH_SIGNUP_CLEANUP_INCOMPLETE: 1 signup row(s)");
+    });
+    await expect(fixture.cleanup()).rejects.toThrow(/could not remove this run's signup rows/);
+    expect(gotrue.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("after a part-way setup failure, removes only the users created so far and their signup rows", async () => {
+    gotrue.createUser
+      .mockResolvedValueOnce({ data: { user: { id: userId(1) } }, error: null })
+      .mockResolvedValueOnce({ data: { user: { id: userId(2) } }, error: null })
+      .mockResolvedValueOnce({ data: { user: null }, error: { message: "boom" } });
+    await expect(createPilotFreshFixture()).rejects.toThrow(/^Fresh pilot fixture Auth creation failed; details redacted\.$/);
+    const [signup] = sqlRuns();
+    expect(sqlRuns()).toHaveLength(1);
+    expect(isSignupCleanup(signup)).toBe(true);
+    expect(signup).toContain(`'${userId(1)}'::uuid`);
+    expect(signup).toContain(`'${userId(2)}'::uuid`);
+    expect(signup).not.toContain(`'${userId(3)}'`);
+    expect(gotrue.deleteUser.mock.calls).toEqual([[userId(1)], [userId(2)]]);
+  });
+
+  it("after a failed provisioning transaction, cleans all seven signups and surfaces an Auth deletion error next to the setup error", async () => {
+    ownerSql.mockImplementationOnce(() => { throw new Error("provisioning failed"); });
+    gotrue.deleteUser.mockResolvedValueOnce({ error: { message: "nope" } });
+    const failure = createPilotFreshFixture();
+    await expect(failure).rejects.toThrow(
+      /^provisioning failed Cleanup after the failed setup also failed: Auth user\(s\) "a1" were not deleted\.$/,
+    );
+    expect(isSignupCleanup(sqlRuns()[1])).toBe(true);
+    expect(gotrue.deleteUser).toHaveBeenCalledTimes(7);
+  });
+
+  it("after a part-way setup failure, keeps the users when their signup rows could not be removed", async () => {
+    ownerSql
+      .mockImplementationOnce(() => { throw new Error("provisioning failed"); })
+      .mockImplementationOnce(() => { throw new Error("FRESH_SIGNUP_CLEANUP_INCOMPLETE"); });
+    await expect(createPilotFreshFixture()).rejects.toThrow(/signup rows were not removed \(FRESH_SIGNUP_CLEANUP_INCOMPLETE\)/);
+    expect(gotrue.deleteUser).not.toHaveBeenCalled();
   });
 });
