@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { resolve } from "node:path";
 import { parseCsv, availability, exceptionCounts, reviewedImportMatches } from "./ledger";
 import { factsSchema, scenario, MATRIX, bindSchema, driverVersion, driverReply, previewSchema, readbackSchema, sameBrowserContinuity } from "./contract";
 const id = (n: number) => `00000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
@@ -49,7 +50,7 @@ describe("actual browser evidence projections", () => {
 });
 
 describe("explicit browser SOURCE version", () => {
-  const root = "/Users/zero/projects/mishh-wt/terroir-next-ten-20261014/e2e/next-ten/";
+  const root = resolve(__dirname, "../..") + "/e2e/next-ten/"; // changed: the checkout root is derived, not a fixed machine path
   it("keeps v1 explicit and requires the fixed v2 config plus typed metadata", () => {
     expect(driverVersion(root + "playwright.config.ts", {})).toBe(1);
     expect(driverVersion(root + "playwright.v2.config.ts", { nextTenDriverVersion: 2 })).toBe(2);
@@ -62,7 +63,7 @@ describe("explicit browser SOURCE version", () => {
 });
 
 describe("strict browser v2 envelopes preserve v1 payloads", () => {
-  const root = "/Users/zero/projects/mishh-wt/terroir-next-ten-20261014/.tmp/";
+  const root = resolve(__dirname, "../..") + "/.tmp/"; // changed: the checkout root is derived, not a fixed machine path
   const ref = (nonce: string) => ({ path: root + "next-ten-20261014/admission-" + nonce.repeat(32) + "/admission.json", sha256: nonce.repeat(64) });
   const preview = { version: 1 as const, project: "terroir-next-ten-20261014" as const, app: "http://127.0.0.1:3130" as const,
     criterion: "C1" as const, matrix: "320-daylight" as const, caseId: id(1), challenge: id(2), runId: id(3),

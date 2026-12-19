@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { z } from "zod";
 import type { DriverObservation } from "./driver-invocation";
 export const APP = "http://127.0.0.1:3130";
@@ -42,13 +43,15 @@ export const readbackSchema = z.strictObject({ ...binding, after: factsSchema })
 export type Bound = z.infer<typeof bindSchema>;
 export const TAGS = "@keyboard @reduced-motion @overflow @hit-target @focus @recovery @long-identities @ledger";
 
-const BROWSER_ROOT = "/Users/zero/projects/mishh-wt/terroir-next-ten-20261014/e2e/next-ten/";
+// The checkout root is derived from this module location, never from the caller.
+const REPO_ROOT = resolve(__dirname, "../..");
+const BROWSER_ROOT = REPO_ROOT + "/e2e/next-ten/";
 export function driverVersion(configFile: string | undefined, metadata: Record<string, unknown>): 1 | 2 {
   if (configFile === BROWSER_ROOT + "playwright.config.ts" && metadata.nextTenDriverVersion === undefined) return 1;
   if (configFile === BROWSER_ROOT + "playwright.v2.config.ts" && metadata.nextTenDriverVersion === 2) return 2;
   throw new Error("Explicit owned browser SOURCE config required");
 }
-const ownedRoot = "/Users/zero/projects/mishh-wt/terroir-next-ten-20261014/.tmp/";
+const ownedRoot = REPO_ROOT + "/.tmp/";
 const admissionRef = z.strictObject({ path: z.string().regex(new RegExp("^" + ownedRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "next-ten-20261014/admission-[0-9a-f]{32}/admission\\.json$")), sha256: hash });
 const producerRef = z.strictObject({ path: z.string().regex(new RegExp("^" + ownedRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "next-ten-registry-authorities-v2/[0-9a-f]{32}\\.before\\.json$")), sha256: hash });
 const entryProjection = z.discriminatedUnion("action", [
