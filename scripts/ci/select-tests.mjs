@@ -181,7 +181,8 @@ export function commandsFor(gate, plan, args, root = ".") {
   // --passWithNoTests only covers this run, where an empty selection is normal.
   const commands = [[...COMMANDS.vitest, `--changed=${plan.base}`, "--passWithNoTests", ...args]];
   // Tests that read source files with fs always run: the graph cannot see them.
-  const fsTests = fsReadingTests(root, scope);
+  // The docs-reading run below already covers its roots: do not run those tests twice.
+  const fsTests = fsReadingTests(root, scope).filter(file => !(plan.docsRoots && inScope(file, DOCS_READING_ROOTS)));
   if (fsTests.length) commands.push([...COMMANDS.vitest, ...fsTests, ...flags]);
   if (plan.docsRoots) commands.push([...COMMANDS.vitest, ...DOCS_READING_ROOTS, ...flags]);
   return commands;

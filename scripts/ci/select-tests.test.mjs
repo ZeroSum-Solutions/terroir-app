@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,6 +79,12 @@ test("a docs change next to source modules keeps the related run and adds the do
   const noDocs = pr(["src/components/terroir-ui/stepper.tsx"]);
   assert.equal(noDocs.docsRoots, false);
   assert.ok(!commandsFor("vitest", noDocs, pilotArgs, repoRoot).some(command => command.includes(DOCS_READING_ROOTS[0])));
+  // The inventory tests read files with fs and sit under a docs-reading root: they run once, not twice.
+  const inventoryScope = ["src/lib/api-route-inventory", "src/components/terroir-ui"];
+  const both = commandsFor("vitest", pr(["docs/a.md", "src/lib/api-route-inventory/x.ts"], [], inventoryScope), [...inventoryScope], repoRoot);
+  const listed = both.filter(command => command.some(arg => arg.startsWith("src/lib/api-route-inventory/")));
+  assert.deepEqual(listed, [], "no explicit fs-reading run repeats the inventory tests");
+  assert.equal(both.filter(command => command.includes("src/lib/api-route-inventory")).length, 2, "the related run (scope arg) and the docs-roots run");
   // Anything a test may read with fs next to docs still selects the full list.
   assert.equal(pr(["docs/a.md", "supabase/migrations/0170_x.sql"]).vitest, "full");
 });
@@ -270,49 +276,82 @@ test("require fails when a named suite is missing", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-/** Files that mention "docs/" without reading it (an error message naming a runbook). */
-const NOT_READS = new Set(["src/adapters/pilot/agent/credentials-file.ts"]);
+/** Files that mention "docs/" without reading it: file -> the one line text that is exempt. */
+const NOT_READS = new Map([
+  ["src/adapters/pilot/agent/credentials-file.ts", "Create the local agent viewer first (docs/runbooks/agent-mcp.md)."],
+]);
 const TEST_FILE = /\.test\.(?:ts|tsx|mjs)$/u;
-const stripComments = (/** @type {string} */ text) =>
-  text.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/(^|[^:"'`\\])\/\/.*$/gmu, "$1");
+const REGEX_PREV = "(,=:[!&|?{};+-*%<>~^";
 
 /**
- * Drift guard. Test files under the given roots, and the relative modules they import,
- * that contain "docs/" outside a comment. Cannot see a path built from pieces.
+ * Removes comments and keeps every string, template and regex literal intact, so a
+ * "/*" inside a string, a glob or a line comment cannot swallow code that follows.
+ */
+function stripComments(/** @type {string} */ text) {
+  let out = "";
+  let prev = "";
+  for (let i = 0; i < text.length;) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (ch === "/" && next === "/") { while (i < text.length && text[i] !== "\n") i++; continue; }
+    if (ch === "/" && next === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end === -1 ? text.length : end + 2;
+      out += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== ch) { if (text[j] === "\\") j++; if (ch !== "`" && text[j] === "\n") break; j++; }
+      out += text.slice(i, j + 1); i = j + 1; prev = ch; continue;
+    }
+    if (ch === "/" && (prev === "" || REGEX_PREV.includes(prev))) {
+      let j = i + 1, inClass = false;
+      while (j < text.length && text[j] !== "\n" && (inClass || text[j] !== "/")) {
+        if (text[j] === "\\") j++; else if (text[j] === "[") inClass = true; else if (text[j] === "]") inClass = false;
+        j++;
+      }
+      out += text.slice(i, j + 1); i = j + 1; prev = "/"; continue;
+    }
+    out += ch; i++;
+    if (!/\s/u.test(ch)) prev = ch;
+  }
+  return out;
+}
+
+const IMPORT_SPEC = /(?:\bfrom|\bimport|\brequire|\bmock|\bimportActual|\bdoMock)\s*\(?\s*["']((?:\.{1,2}\/|@\/)[^"']+)["']/gu;
+
+/**
+ * Drift guard. Test files under the given roots, and the modules they import
+ * (relative, "@/" alias, side-effect and dynamic imports), that contain "docs/"
+ * outside a comment. It cannot see a path built from pieces, a file reached through
+ * a package import, or a script a test spawns.
  */
 function docsMentions(/** @type {string} */ root, /** @type {readonly string[]} */ roots) {
-  /** @type {string[][]} */
-  const queue = [];
-  for (const entry of roots) {
-    const absolute = join(root, entry);
-    if (!existsSync(absolute)) continue;
-    const listing = fsReadingTestsFiles(root, entry);
-    queue.push(...listing.map(file => [file]));
-  }
+  /** @type {string[]} */
+  const queue = roots.filter(entry => existsSync(join(root, entry)))
+    .flatMap(entry => readdirSync(join(root, entry), { recursive: true, encoding: "utf8" })
+      .map(name => `${entry.replace(/\/+$/u, "")}/${name}`)
+      .filter(file => TEST_FILE.test(file) && !file.includes("node_modules/")));
   const seen = new Set();
   const hits = [];
   while (queue.length) {
-    const [file] = /** @type {string[]} */ (queue.pop());
+    const file = /** @type {string} */ (queue.pop());
     if (seen.has(file)) continue;
     seen.add(file);
-    const text = stripComments(readFileSync(join(root, file), "utf8"));
+    let text = stripComments(readFileSync(join(root, file), "utf8"));
+    const exempt = NOT_READS.get(file);
+    if (exempt) text = text.split(exempt).join("");
     if (text.includes("docs/")) hits.push(file);
-    for (const match of text.matchAll(/(?:from|import\(|require\(|mock\()\s*["'](\.{1,2}\/[^"']+)["']/gu)) {
-      const target = normalize(join(dirname(file), match[1]));
+    for (const match of text.matchAll(IMPORT_SPEC)) {
+      const spec = match[1];
+      const target = spec.startsWith("@/") ? normalize(`src/${spec.slice(2)}`) : normalize(join(dirname(file), spec));
       const found = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx"].map(ext => target + ext)
-        .find(candidate => existsSync(join(root, candidate)) && /\.[a-z]+$/u.test(candidate));
-      if (found) queue.push([found]);
+        .find(candidate => /\.[a-z]+$/u.test(candidate) && existsSync(join(root, candidate)) && statSync(join(root, candidate)).isFile());
+      if (found) queue.push(found);
     }
   }
   return hits.sort();
-}
-function fsReadingTestsFiles(/** @type {string} */ root, /** @type {string} */ entry) {
-  const absolute = join(root, entry);
-  const names = readdirRecursive(absolute).map(name => `${entry.replace(/\/+$/u, "")}/${name}`);
-  return names.filter(file => TEST_FILE.test(file) && !file.includes("node_modules/"));
-}
-function readdirRecursive(/** @type {string} */ dir) {
-  return readdirSync(dir, { recursive: true, encoding: "utf8" });
 }
 
 test("drift guard: no test outside DOCS_READING_ROOTS mentions docs/; add its root to the list if one does", async () => {
@@ -323,22 +362,55 @@ test("drift guard: no test outside DOCS_READING_ROOTS mentions docs/; add its ro
   for (const docsRoot of DOCS_READING_ROOTS) assert.ok(roots.includes(docsRoot), `${docsRoot} is a selected vitest root`);
   assert.ok(docsMentions(repoRoot, DOCS_READING_ROOTS).length > 0, "the guard sees the inventory tests read docs/");
   const others = roots.filter((/** @type {string} */ root) => !DOCS_READING_ROOTS.includes(root));
-  const drifted = docsMentions(repoRoot, others).filter(file => !NOT_READS.has(file));
+  const drifted = docsMentions(repoRoot, others);
   assert.deepEqual(drifted, [], `these files mention docs/ outside DOCS_READING_ROOTS; add their root to the list: ${drifted.join(", ")}`);
 });
 
-test("drift guard fixtures: a join() read and an imported module both fail and name the file", () => {
+test("drift guard fixtures: join(), glob-and-comment lookalikes, side-effect, alias and imported reads all fail and name the file", () => {
   const dir = makeRepo({
-    "src/clean/ok.test.ts": '// reads docs/x.md in prose only\nimport { value } from "./helper";\n/* docs/y.md */\n',
+    "src/clean/ok.test.ts": '// reads docs/x.md in prose only\nimport { value } from "./helper";\n/* docs/y.md */\nexport const t = "src/lib/*.ts"; // ok\n',
     "src/clean/helper.ts": 'export const value = 1; // see docs/z.md\n',
     "src/direct/reads.test.ts": 'import { join } from "node:path";\nexport const p = join(process.cwd(), "docs/x.md");\n',
     "src/indirect/reads.test.ts": 'import { doc } from "./load";\n',
     "src/indirect/load.ts": 'export const doc = "docs/x.md";\n',
+    // B1: a "/*" inside a line comment, then a JSDoc closer, must not hide the read between them.
+    "src/glob/line.test.ts": '// Routes under /api/* are skipped.\nimport { join } from "node:path";\nexport const p = join(process.cwd(), "docs/x.md");\n/** Loads once. */\nexport const once = p;\n',
+    // B1: a glob string holding "/*" and "**/".
+    "src/glob/string.test.ts": 'export const a = "src/lib/auth/*.ts";\nexport const b = ["docs/x.md"];\nexport const c = "**/";\n',
+    "src/glob/glob.test.ts": 'import { globSync } from "node:fs";\nexport const files = globSync("docs/**/*.md");\n',
+    // B1: a "//" inside a string on the same line as the read.
+    "src/glob/slashes.test.ts": 'export const p = "a //" + readFileSync("docs/x.md");\n',
+    // W1: side-effect import and "@/" alias import.
+    "src/side/effect.test.ts": 'import "./zz-load";\n',
+    "src/side/zz-load.ts": 'export const doc = "docs/x.md";\n',
+    "src/alias/reads.test.ts": 'import { doc } from "@/lib/zz-alias-helper";\n',
+    "src/lib/zz-alias-helper.ts": 'export const doc = "docs/x.md";\n',
+    // N3: the exempt runbook string does not exempt a real read in the same file.
+    "src/adapters/pilot/agent/credentials-file.ts": 'throw new Error(`Create the local agent viewer first (docs/runbooks/agent-mcp.md).`);\n',
+    "src/adapters/pilot/agent/credentials-file.test.ts": 'import "./credentials-file";\n',
+    "src/exempt/more.test.ts": 'import "../adapters/pilot/agent/credentials-file";\n',
   }, {});
   try {
     assert.deepEqual(docsMentions(dir, ["src/clean"]), []);
     assert.deepEqual(docsMentions(dir, ["src/direct"]), ["src/direct/reads.test.ts"]);
     assert.deepEqual(docsMentions(dir, ["src/indirect"]), ["src/indirect/load.ts"]);
+    assert.deepEqual(docsMentions(dir, ["src/glob"]),
+      ["src/glob/glob.test.ts", "src/glob/line.test.ts", "src/glob/slashes.test.ts", "src/glob/string.test.ts"]);
+    assert.deepEqual(docsMentions(dir, ["src/side"]), ["src/side/zz-load.ts"]);
+    assert.deepEqual(docsMentions(dir, ["src/alias"]), ["src/lib/zz-alias-helper.ts"]);
     assert.deepEqual(docsMentions(dir, ["src/clean", "src/direct", "src/indirect"]), ["src/direct/reads.test.ts", "src/indirect/load.ts"]);
+    // The one exempt runbook string is ignored; any other docs/ text in that file is not.
+    assert.deepEqual(docsMentions(dir, ["src/exempt"]), []);
+    writeFileSync(join(dir, "src/adapters/pilot/agent/credentials-file.ts"),
+      'throw new Error(`Create the local agent viewer first (docs/runbooks/agent-mcp.md).`);\nexport const p = "docs/x.md";\n');
+    assert.deepEqual(docsMentions(dir, ["src/exempt"]), ["src/adapters/pilot/agent/credentials-file.ts"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("stripComments drops comments only and keeps code after a slash-star lookalike", () => {
+  assert.equal(stripComments("a /* x */ b // y\nc").replace(/\s+/gu, " "), "a b c");
+  assert.match(stripComments('// /api/*\nconst a = "docs/x.md";\n/** d */'), /docs\/x\.md/u);
+  assert.match(stripComments('const g = "src/**/*.ts"; const p = "docs/x.md";'), /docs\/x\.md/u);
+  assert.match(stripComments('const r = /"/; const p = "docs/x.md";'), /docs\/x\.md/u);
+  assert.doesNotMatch(stripComments("/* docs/x.md */ // docs/y.md"), /docs/u);
 });
