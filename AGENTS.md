@@ -57,16 +57,27 @@ These run in CI. Run the ones your change can affect before you push.
 
 One workflow runs: `.github/workflows/rebuild-source.yml`, one job on a GitHub-hosted runner.
 
-- `scripts/ci/select-tests.mjs` chooses the checks for a pull request from the changed paths.
-  Any prose change (a file under `docs/`, or Markdown outside `public/`, including a root
-  Markdown file) runs the full vitest list, whether the file is added, edited, deleted or
-  moved out; the prose itself is not linted, and source files in the same change are.
-  A change to source modules runs the related tests and lints the changed files.
-  The vitest scope is the whole `src` tree; `src/test/contracts` runs in its own step.
+- `scripts/ci/select-tests.mjs` chooses the source vitest run and the lint step from the event:
+  - Pull request: the diff against the merge base with `origin/main`.
+  - Push to `main`: the pushed range, from `--base=${{ github.event.before }}`. An all-zero,
+    missing or unknown base, or one that is not an ancestor of the pushed commit, runs every full list.
+  - Nightly (`schedule`, 07:23 UTC) and on demand (`workflow_dispatch`): every full list.
+- Within a scoped run, each changed path selects by class:
+  - Shared (every full list): `.github/workflows/rebuild-source.yml` and its template
+    `scripts/release/rebuild-ci.template.yml`, `scripts/ci/`, `scripts/local/candidate-env.sh`,
+    `scripts/local/candidate-target.mjs`, and the root files `package.json`, `pnpm-lock.yaml`,
+    `pnpm-workspace.yaml`, `tsconfig.json`, `vitest.config.ts`, `vitest.setup.ts`,
+    `vitest.global-setup.ts`, `eslint.config.mjs`, `next.config.ts`, `postcss.config.mjs`, `.node-version`.
+  - Source module (a `src/` or root module, `src/test/` helpers included): the tests that import it
+    (`vitest --changed`) plus every test that reads files with fs; the changed file is linted when it
+    is in the lint scope.
+  - Prose (a file under `docs/`, or Markdown outside `public/`) and any other root file: the same
+    related run plus every test that reads files with fs, never a full list. Prose is not linted.
+  - Anything else a test may read with fs (SQL, CSS, JSON, `public/`, `scripts/`, fixture data under
+    `src/`), or a deleted file that is not prose or a root file: the full vitest list.
+- The vitest scope is the whole `src` tree; `src/test/contracts` runs in its own step every time.
   The mandatory live-database suites listed in `scripts/ci/live-db-suites.txt` need the local
   database and are excluded from every CI vitest run; a contract test keeps that list complete.
-  A change to a shared root (`.github/`, `config/`, `src/test/`, `scripts/ci/`,
-  `package.json` and similar) runs everything. A push to `main` runs everything.
 - Type check, contract suites, the gates and the production build always run.
 - Do not add a second workflow, a paid runner label or a repository secret.
   Pin each action to a commit SHA.

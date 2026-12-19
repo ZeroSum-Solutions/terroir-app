@@ -9,11 +9,14 @@
 //   select-tests.mjs run lint   --event=E <scope paths> [--flag=value ...]
 //   select-tests.mjs require <paths>     fail when any named path is missing
 //
-// Options: --event=<name> is the workflow event, passed in explicitly because
-// candidate-env.sh clears GITHUB_*. Only "pull_request" may scope; any other
-// value or none selects every full list. --dry-run prints the commands.
-// Flags must be written --name=value so they cannot be read as paths.
-// The base is the merge base of HEAD and origin/main (full-history checkout).
+// Options: --event=<name> is the workflow event and --base=<sha> the commit a
+// push moved main from (github.event.before), both passed in explicitly
+// because candidate-env.sh clears GITHUB_*. "pull_request" scopes against the
+// merge base of HEAD and origin/main and ignores --base; "push" scopes against
+// --base, which must be a full non-zero commit id that is an ancestor of HEAD.
+// Any other event (schedule, workflow_dispatch) or none selects every full
+// list. --dry-run prints the commands. Flags must be written --name=value so
+// they cannot be read as paths; --event, --base and --dry-run are consumed here.
 // An unreadable base, diff or deleted-file list selects every full list.
 // The script writes nothing into the tree: the committed-source preflight
 // needs a clean status.
@@ -24,21 +27,31 @@ import { fileURLToPath } from "node:url";
 
 export const MAIN_REF = "origin/main";
 
-/** Exact files whose change can affect every check. Any of them selects the full lists. */
-export const SHARED_FILES = Object.freeze([
-  "scripts/release/rebuild-ci.template.yml",
-  "scripts/local/candidate-env.sh", "scripts/local/candidate-target.mjs",
-]);
 /**
- * Directories that select the full lists. Every root-level file that is not
- * Markdown is shared too (package.json, lockfile, tsconfig, eslint, vitest and
- * next config, anything those import from the root).
+ * Exact files whose change can affect every check's result: the workflow and
+ * its template, the command wrapper and target guard, and the root files that
+ * configure install, TypeScript, vitest, eslint, Next and PostCSS. Any of them
+ * selects the full lists.
  */
-export const SHARED_PREFIXES = Object.freeze([".github/", "config/", "src/test/", "scripts/ci/"]);
+export const SHARED_FILES = Object.freeze([
+  ".github/workflows/rebuild-source.yml", "scripts/release/rebuild-ci.template.yml",
+  "scripts/local/candidate-env.sh", "scripts/local/candidate-target.mjs",
+  "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json",
+  "vitest.config.ts", "vitest.setup.ts", "vitest.global-setup.ts",
+  "eslint.config.mjs", "next.config.ts", "postcss.config.mjs", ".node-version",
+]);
+/** Directories that select the full lists: the selector itself and its data. */
+export const SHARED_PREFIXES = Object.freeze(["scripts/ci/"]);
+/** Events that run every full list: the nightly schedule and the on-demand run. */
+export const FULL_EVENTS = Object.freeze(["schedule", "workflow_dispatch"]);
 const MODULE_PATTERN = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/u;
 const TEST_PATTERN = /\.test\.(?:ts|tsx)$/u;
-/** A test that reads files with fs is invisible to vitest's import graph. */
-const FS_READ_PATTERN = /node:fs|node:child_process|["']fs(?:\/promises)?["']|\breadFileSync\b|\breaddirSync\b|import\.meta\.glob/u;
+/**
+ * A test that reads files with fs is invisible to vitest's import graph. The
+ * last alternative is the one helper that reads a docs/ file for the tests that
+ * import it (src/test/fixtures/pilot.ts, imported as ./pilot or @/test/fixtures/pilot).
+ */
+const FS_READ_PATTERN = /node:fs|node:child_process|["']fs(?:\/promises)?["']|\breadFileSync\b|\breaddirSync\b|import\.meta\.glob|["'](?:\.\/|@\/test\/fixtures\/)pilot["']/u;
 
 /** Command prefixes the gated steps spawn (argv arrays, never a shell). */
 export const COMMANDS = Object.freeze({
@@ -48,19 +61,22 @@ export const COMMANDS = Object.freeze({
 
 /**
  * @param {string} path repository-relative path
- * @returns {"shared" | "docs" | "module" | "other"}
- *   shared: config, test roots and CI; docs: anything under docs/ and Markdown
- *   outside public/ (any such change selects the full vitest list);
- *   module: a src/ module that vitest's import graph can trace;
- *   other: anything a test may read with fs (SQL, CSS, JSON, public/, scripts/).
+ * @returns {"shared" | "docs" | "root" | "module" | "other"}
+ *   shared: SHARED_FILES and SHARED_PREFIXES (every full list);
+ *   docs: anything under docs/ and Markdown outside public/, and
+ *   root: any other root file that is not a module; both select the related
+ *   run plus every test that reads files with fs, never a full list;
+ *   module: a src/ or root module that vitest's import graph can trace
+ *   (src/test/ helpers included);
+ *   other: anything else a test may read with fs (SQL, CSS, JSON, public/,
+ *   scripts/, fixture data under src/): the full vitest list.
  */
 export function classifyFile(path) {
   const isMarkdown = path.endsWith(".md");
-  if (!path.includes("/")) return isMarkdown ? "docs" : "shared";
   if (SHARED_FILES.includes(path) || SHARED_PREFIXES.some(prefix => path.startsWith(prefix))) return "shared";
+  if (!path.includes("/")) return isMarkdown ? "docs" : MODULE_PATTERN.test(path) ? "module" : "root";
+  if (path.startsWith("docs/") || (isMarkdown && !path.startsWith("public/"))) return "docs";
   if (path.startsWith("src/")) return MODULE_PATTERN.test(path) ? "module" : "other";
-  if (path.startsWith("docs/")) return "docs";
-  if (isMarkdown && !path.startsWith("public/")) return "docs";
   return "other";
 }
 
@@ -81,28 +97,35 @@ export function selectChecks(diff, lintScope = null) {
   const full = (/** @type {string} */ reason) => ({
     base: diff.base, reason, vitest: "full", lint: "full", lintFiles: /** @type {string[]} */ ([]), categories: {},
   });
-  if (diff.event !== "pull_request") return full(`event ${diff.event ?? "(none)"} is not pull_request: run every full list`);
+  if (FULL_EVENTS.includes(diff.event ?? "")) return full(`event ${diff.event} runs the whole suite: run every full list`);
+  if (diff.event !== "pull_request" && diff.event !== "push") {
+    return full(`event ${diff.event ?? "(none)"} is not pull_request or push: run every full list`);
+  }
   if (!diff.base || diff.changed === null || diff.deleted === null) return full("base, diff or deleted-file list unavailable: run every full list");
   if (diff.changed.length === 0) return full("empty diff against the base: run every full list");
 
   /** @type {Record<string, string[]>} */
-  const categories = { shared: [], docs: [], module: [], other: [] };
+  const categories = { shared: [], docs: [], root: [], module: [], other: [] };
   for (const file of diff.changed) categories[classifyFile(file)].push(file);
   if (categories.shared.length) return { ...full(`shared root changed: ${categories.shared.join(", ")}`), categories };
 
-  const deletedCode = diff.deleted.filter(file => classifyFile(file) !== "docs");
+  const readOnly = (/** @type {string} */ file) => ["docs", "root"].includes(classifyFile(file));
+  const deletedCode = diff.deleted.filter(file => !readOnly(file));
   const deletedSet = new Set(diff.deleted);
-  // Prose may be read by a test with fs, and a deleted or renamed file is listed in
-  // diff.changed too, so every prose change selects the full vitest list.
-  const vitest = categories.docs.length || categories.other.length || deletedCode.length ? "full"
-    : categories.module.length ? "related" : "skip";
+  // Prose and plain root files are never imported: a test that depends on one reads
+  // it with fs, and the related selection always adds every fs-reading test. A
+  // deleted or renamed file is listed in diff.changed too, so its readers run.
+  const prose = [...categories.docs, ...categories.root];
+  const vitest = categories.other.length || deletedCode.length ? "full"
+    : categories.module.length || prose.length ? "related" : "skip";
   const lintFiles = diff.changed.filter(file =>
     MODULE_PATTERN.test(file) && !deletedSet.has(file) && (lintScope === null || inScope(file, lintScope)));
   return {
     base: diff.base,
     reason: vitest === "skip" ? "no vitest-relevant change"
-      : categories.docs.length ? `prose changed: run the full vitest list (${categories.docs.join(", ")})`
-        : vitest === "full" ? "files a test may read with fs changed: run the full vitest list" : "scoped to the changed files",
+      : vitest === "full" ? "files a test may read with fs changed: run the full vitest list"
+        : prose.length ? `prose or root files changed (${prose.join(", ")}): run the related tests and every test that reads files with fs`
+          : "scoped to the changed files",
     vitest, lint: lintFiles.length ? "changed" : "skip", lintFiles, categories,
   };
 }
@@ -119,18 +142,29 @@ const gitLines = (/** @type {string[]} */ args, /** @type {string} */ cwd) =>
 const gitPaths = (/** @type {string[]} */ args, /** @type {string} */ cwd) =>
   gitRun(args, cwd)?.split("\0").filter(Boolean) ?? null;
 
+const COMMIT_ID = /^[0-9a-f]{40}$/u;
+
 /**
- * Reads the diff of HEAD against its merge base with main.
+ * Reads the diff of HEAD against its base: the merge base with main for a pull
+ * request, the pushed-from commit for a push. Any other event reads nothing.
  * @param {string} cwd @param {string | null} event
  * @param {{ lines: typeof gitLines, paths: typeof gitPaths }} [git]
+ * @param {string | null} [before] push only: github.event.before
  * @returns {Diff}
  */
-export function readDiff(cwd, event, git = { lines: gitLines, paths: gitPaths }) {
+export function readDiff(cwd, event, git = { lines: gitLines, paths: gitPaths }, before = null) {
   const none = { event, base: null, changed: null, deleted: null };
-  if (event !== "pull_request") return none;
+  if (event !== "pull_request" && event !== "push") return none;
+  // A push base must be a full commit id, not all zeros (a created branch), that
+  // names a commit and is an ancestor of HEAD, so this diff and vitest's own
+  // `--changed` diff (base...HEAD) cover the same pushed range.
+  if (event === "push" && (!before || !COMMIT_ID.test(before) || /^0+$/u.test(before))) return none;
   const head = git.lines(["rev-parse", "HEAD"], cwd)?.[0] ?? null;
-  const base = git.lines(["merge-base", MAIN_REF, "HEAD"], cwd)?.[0] ?? null;
-  if (!head || !base || !/^[0-9a-f]{40}$/u.test(base)) return none;
+  const base = event === "push"
+    ? git.lines(["rev-parse", "--verify", "--quiet", `${before}^{commit}`], cwd)?.[0] ?? null
+    : git.lines(["merge-base", MAIN_REF, "HEAD"], cwd)?.[0] ?? null;
+  if (!head || !base || !COMMIT_ID.test(base)) return none;
+  if (event === "push" && (base !== before || git.lines(["merge-base", "--is-ancestor", base, "HEAD"], cwd) === null)) return none;
   const range = `${base}...${head}`;
   const changed = git.paths(["diff", "-z", "--name-only", "--no-renames", range], cwd);
   const deleted = git.paths(["diff", "-z", "--name-only", "--no-renames", "--diff-filter=D", range], cwd);
@@ -205,8 +239,9 @@ export function main(argv, cwd = process.cwd()) {
   const gate = action === "run" ? rest.shift() : undefined;
   const take = (/** @type {string} */ prefix) => rest.filter(arg => arg.startsWith(prefix)).map(arg => arg.slice(prefix.length)).at(-1) ?? null;
   const event = take("--event=");
+  const before = take("--base=");
   const dryRun = rest.includes("--dry-run");
-  const args = rest.filter(arg => !arg.startsWith("--event=") && arg !== "--dry-run");
+  const args = rest.filter(arg => !arg.startsWith("--event=") && !arg.startsWith("--base=") && arg !== "--dry-run");
   const scope = args.filter(arg => !arg.startsWith("-"));
 
   if (action === "require") {
@@ -215,7 +250,7 @@ export function main(argv, cwd = process.cwd()) {
     return missing.length || !scope.length ? 1 : 0;
   }
   if (action === "plan") {
-    console.log(JSON.stringify(selectChecks(readDiff(cwd, event), scope.length ? scope : null), null, 2));
+    console.log(JSON.stringify(selectChecks(readDiff(cwd, event, undefined, before), scope.length ? scope : null), null, 2));
     return 0;
   }
   if (action !== "run" || (gate !== "vitest" && gate !== "lint")) {
@@ -228,7 +263,7 @@ export function main(argv, cwd = process.cwd()) {
     for (const path of missing) console.error(`select-tests: scope path does not exist: ${path}`);
     return 1;
   }
-  const plan = selectChecks(readDiff(cwd, event), gate === "lint" ? scope : null);
+  const plan = selectChecks(readDiff(cwd, event, undefined, before), gate === "lint" ? scope : null);
   const commands = commandsFor(gate, plan, args, cwd);
   // plan.reason describes the vitest choice; the lint line states its own reason.
   const reason = gate === "vitest" || plan.lint === "full" ? plan.reason
