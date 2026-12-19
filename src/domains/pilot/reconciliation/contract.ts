@@ -43,8 +43,10 @@ const movementSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...row, kind: z.literal("transfer_in"), packageCount, receivedAt: instant.nullable() }),
   z.strictObject({ ...row, kind: z.literal("transfer_out"), packageCount }),
   // Required binding. The ID of the physical waste event this loss documents,
-  // or null for a standalone loss that no physical event records. A bound
-  // loss never deducts: its event does, exactly once.
+  // or, for a comp served as a glass, the pour that served it, or null for a
+  // standalone loss that no physical event records. A bound loss never deducts
+  // physically: its event does, exactly once. A comp bound to a pour deducts
+  // commercially, because a pour does not.
   z.strictObject({
     ...row, kind: z.enum(["waste", "breakage", "comp"]), quantityMl: wholeMl.min(1),
     physicalEventId: custodyId.nullable(),
@@ -120,6 +122,11 @@ const balanceSchema = z.strictObject({
   expectedMl: z.int(), countedMl: z.int().nonnegative(), varianceMl: z.int(),
   effects: z.array(effectSchema).max(30000),
   links: z.array(posLinkSchema.extend({ linkedAt: instant, reversed: z.boolean() })).max(10000),
+  // A package row gets at most one candidate per movement, event and hinted
+  // unmapped line of that package, two per observation, and one swap. Any
+  // input whose movements + events + hinted unmapped lines + 2 × observations
+  // per package is at most 40,000 therefore fits. A larger input that would
+  // exceed the cap is refused as inconsistent_result, never truncated.
   candidates: z.array(candidateSchema).max(40001), unexplainedMl: z.int(),
 }).refine(row => {
   const attributed = row.candidates.reduce((sum, item) => sum + BigInt(item.attributedMl), BigInt(0));

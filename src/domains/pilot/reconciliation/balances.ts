@@ -70,7 +70,10 @@ export function applyMovements(evidence: Evidence, rows: Rows, cited: Cited) {
       continue;
     }
     if ((kind === "waste" || kind === "breakage" || kind === "comp") && movement.physicalEventId) {
-      effect(row, id, kind, 0, 0, { documentsId: movement.physicalEventId });
+      // A waste event deducts both balances itself. A pour deducts only the
+      // physical one, so a comp bound to it is the glass's commercial use.
+      const poured = evidence.events.get(movement.physicalEventId)!.kind === "pour";
+      effect(row, id, kind, poured ? -movement.quantityMl : 0, 0, { documentsId: movement.physicalEventId });
       continue;
     }
     const delta = movementDelta(movement, volume);
@@ -139,9 +142,10 @@ function pairReturns(evidence: Evidence): Map<string, string> {
  * Void/refund statuses affect neither balance and cannot restore a sale.
  * Undo offsets a pour only physically, leaving even a reversed link's sale
  * intact. Physical waste and its undo affect both as documented losses.
+ * A comp bound to a pour debits commercial only, like a linked sale.
  */
 export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
-  const { input, window, events, observations } = evidence;
+  const { input, window, events, observations, comps } = evidence;
   const matched = new Map<string, ReconciliationInput["links"][number]>();
   for (const link of input.links) {
     if (!inWindow(window, link.linkedAt)) continue;
@@ -181,7 +185,10 @@ export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
     if (kind !== "pour" || !activeAtCutoff(evidence, id)) continue;
     const link = matched.get(id);
     const sale = link && observations.get(link.observationId)!;
-    if (!link) suggest(row, "unmatched_pour", -quantityMl, id);
+    // A comp recorded by cutoff explains its pour. One after cutoff is evidence only.
+    const comp = comps.get(id);
+    if (comp && !afterCutoff(window, comp.occurredAt)) cited.add(comp.id);
+    else if (!link) suggest(row, "unmatched_pour", -quantityMl, id);
     else if (sale && atOrBeforeOpening(window, sale.occurredAt)) {
       suggest(row, "sale_in_earlier_window", -quantityMl, id, sale.id, link.id);
     }
