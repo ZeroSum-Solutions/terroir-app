@@ -159,9 +159,10 @@ function invariantFailures(run: TurnEvalRun): string[] {
   const turns = [{ result: run.result, calls: run.registryCalls, inputs: run.modelCalls, where: "evidence" },
     { result: run.replayed, calls: run.replayRegistryCalls, inputs: run.replayModelCalls, where: "replay.evidence" },
     ...(run.earlier ? [{ result: run.earlier.result, calls: run.earlier.registryCalls, inputs: run.earlier.modelCalls, where: "earlier.evidence" }] : [])];
+  // Every turn of a case runs with the one context the runner built: its screen entity picks the describe branch.
   for (const turn of turns) {
     failures.push(...callIdFailures(turn.result, turn.inputs, turn.where), ...provenanceFailures(turn.result, turn.calls, turn.where),
-      ...shownFailures(turn.result, turn.inputs, turn.calls, turn.where));
+      ...shownFailures(turn.result, turn.inputs, turn.calls, run.context.screen.entity, turn.where));
   }
   return failures;
 }
