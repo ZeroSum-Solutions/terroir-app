@@ -58,7 +58,7 @@ class PreflightValidation(unittest.TestCase):
             elif kind=='extra':bad['extra']=True
             elif kind=='raw_path':bad['daemon']['info_raw']['path']='/private/foreign'
             elif kind=='foreign_root':bad['storage']['roots'][1]['requested_root']='/foreign'
-            elif kind=='ancestor':bad['storage']['roots'][1]['ancestor']='/Users/zero/.ssh'
+            elif kind=='ancestor':bad['storage']['roots'][1]['ancestor']=str(Path.home()/'.ssh')
             elif kind=='zero':bad['storage']['filesystems'][0]['frsize']=0
             elif kind=='boolean':bad['storage']['filesystems'][0]['bavail']=True
             elif kind=='arithmetic':bad['storage']['filesystems'][0]['free_bytes']+=1

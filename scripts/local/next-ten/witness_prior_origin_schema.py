@@ -76,7 +76,7 @@ def _row(value,*,role,expected,window):
         p.validate_record('ArtifactRef',value[key]);path=Path(value[key]['path'])
         # The exact attempt folder is joined to authenticated COMPLETE below.
         p.require(path.name==name and path.parent.parent==
-            Path('/Users/zero/Backups/terroir-next-ten-witness'),'PATH')
+            Path.home()/'.terroir-local/next-ten-witness-backups','PATH')
     for key in ('inputs_sha256','verification_sha256'):p.hex_value(value[key])
     before=environment(value['environment_before']);after=environment(value['environment_after'])
     p.require(before==after,'IDENTITY');absence(value['absent'])

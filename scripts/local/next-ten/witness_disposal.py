@@ -26,7 +26,7 @@ import witness_disposal_logs as logs
 SOURCE_FILES=('scripts/local/next-ten/witness_disposal.py','.gitignore',
  'scripts/local/next-ten/witness_parent_authority.py','scripts/local/next-ten/witness_disposal_stages.py',*state.SOURCE_FILES,
  *checkpoint.SOURCE_FILES,*archive.SOURCE_FILES,*io.SOURCE_FILES,*namespace.SOURCE_FILES)
-BACKUPS=Path('/Users/zero/Backups/terroir-next-ten-witness')
+BACKUPS=Path.home()/'.terroir-local/next-ten-witness-backups'
 WORK_ARCHIVES=f.ROOT/'.tmp/next-ten-witness-archives'
 SECONDS=900
 IGNORE_SHA256="05890c67faf775462cea44311e0c181776c597bdf70026052e6acefaab6401b7"

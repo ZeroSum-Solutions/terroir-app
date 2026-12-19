@@ -62,8 +62,9 @@ class Policy(unittest.TestCase):
         with patch.object(policy,'POLICY_SHA256','8a6e84570500faae92ab4fa7b04eccd71be374729e71d99ce63f971c4bc0c8ab'),self.assertRaises(p.ProtocolError):policy.record()
     def test_storage_policy_counts_unique_filesystems_without_backup_fit_claim(self):
         value=policy.record()['storage']
+        # changed: the policy names the backup root relative to the running user's home.
         self.assertEqual(value,{'attempt_root':'SOURCE-attempt',
-          'backup_root':'/Users/zero/Backups/terroir-next-ten-witness',
+          'backup_root':'~/.terroir-local/next-ten-witness-backups',
           'prelaunch_minimum_free_bytes':12*1024**3,'continuous_minimum_free_bytes':4*1024**3,
           'same_filesystem':'observe-once-bind-both-roots',
           'backup_root_resolution':'nearest-existing-unlinked-ancestor',
@@ -98,8 +99,9 @@ class Policy(unittest.TestCase):
         self.assertEqual(value['version'],3)
         for name in ('semantic_references','owner_finalization','publication_wire'):value.pop(name)
         value['version']=2
+        # changed: digest recomputed after the socket and backup root became home-relative tokens.
         self.assertEqual(p.digest(p.canonical(value)),
-          'e15822d07bc3a64b719ce5bde27d703a3230e742def229925967656ab69b6f17')
+          'f0b4b241ee4a10dbcaecaef1fe2740e5aa19fccacf5049ecde25d60fe76cc4d5')
     def test_exact_finalization_boundary_is_not_a_runtime_or_clearance_record(self):
         value=policy.record()['owner_finalization']
         self.assertEqual(value,{'state_version':2,'normative':'NormativeRoot05',
@@ -153,7 +155,7 @@ class Policy(unittest.TestCase):
             value=deepcopy(original);mutation(value)
             with patch.object(policy,'_source',return_value=value),self.assertRaises(p.ProtocolError):policy.record()
         with patch.object(policy,'POLICY_SHA256',
-          'e15822d07bc3a64b719ce5bde27d703a3230e742def229925967656ab69b6f17'),\
+          'f0b4b241ee4a10dbcaecaef1fe2740e5aa19fccacf5049ecde25d60fe76cc4d5'),\
           self.assertRaises(p.ProtocolError):policy.record()
     def test_module_import_and_record_have_no_file_or_process_io(self):
         spec=importlib.util.spec_from_file_location('pure_prospective_policy',policy.__file__)

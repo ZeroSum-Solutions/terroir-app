@@ -8,7 +8,7 @@ import unittest
 spec = importlib.util.spec_from_file_location('schema_preservation_under_test', Path(__file__).with_name('fixture_schema_preservation.py'))
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 # Nonsecret, reviewed source recipe. Never read its actual captures or GOAL.
-REFERENCE = Path('/Users/zero/Documents/Codex/2026-10-14/terroir-next-ten-20261014/work/schema-phase4')
+REFERENCE = Path.home() / '.terroir-local/next-ten-work/schema-phase4'
 
 
 class FullSchema(unittest.TestCase):

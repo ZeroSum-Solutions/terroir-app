@@ -27,7 +27,7 @@ CONFIG=b"vault.getkey_script = '"+n.PG_SCRIPT.encode()+b"'\n"
 def policy():
     cid=RESOURCES['db_container'];base='/var/lib/docker/containers/'+cid
     return {'version':1,'daemon':deepcopy(n.INFO),
-      'socket':{'path':'/Users/zero/.orbstack/run/docker.sock','device':1,'inode':2,'uid':501},'log_config':{'Type':'json-file','Config':{}},
+      'socket':{'path':str(Path.home()/'.orbstack/run/docker.sock'),'device':1,'inode':2,'uid':501},'log_config':{'Type':'json-file','Config':{}},
       'ipc_mode':'private','shm_size':67108864,'implicit_paths':{'HostsPath':base+'/hosts',
       'HostnamePath':base+'/hostname','ResolvConfPath':base+'/resolv.conf'},'special_members':[],
       'process':{'Cmd':['postgres','-c','config_file=/etc/postgresql/postgresql.conf'],'Entrypoint':['docker-entrypoint.sh']},

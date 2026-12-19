@@ -26,7 +26,7 @@ import witness_protocol as p
 import witness_root_daemon as daemon
 import witness_root_platform as platform
 
-COPIES=Path('/Users/zero/Inbox/notes/terroir-next-ten-completion-20261015/runtime-source/ready-legacy-test-inputs-01')
+COPIES=Path.home()/'.terroir-local/next-ten-completion/runtime-source/ready-legacy-test-inputs-01'
 MANIFEST_SHA='eaed7b3d8c9410ac96ff7690edcc7c35e3b28803b4e074b5eb6e281f8bc94a4b'
 FAKE_HOST=r'''import hashlib,json,os,pathlib,sys
 root=pathlib.Path(sys.argv[1]);kind=sys.argv[2]

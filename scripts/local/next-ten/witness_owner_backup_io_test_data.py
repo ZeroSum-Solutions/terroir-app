@@ -17,7 +17,7 @@ import witness_protocol as p
 @contextmanager
 def backup_namespace(fixture):
     source=disposal.BACKUPS;target=fixture.base/'.tmp/backup-model'
-    p.require(source==Path('/Users/zero/Backups/terroir-next-ten-witness'),'SOURCE')
+    p.require(source==Path.home()/'.terroir-local/next-ten-witness-backups','SOURCE')
     p.validate_root(target)
     def mapped(value):
         if not isinstance(value,(str,bytes,Path)):return value

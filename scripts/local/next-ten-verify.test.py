@@ -187,7 +187,7 @@ class ParserTests(unittest.TestCase):
 
     def test_node_actual_hooks_reject_unbound_esm_and_cjs_before_execution(self):
         preload=Path(c._node.__file__).resolve().parents[3]/'scripts/local/next-ten-node-test-audit.mjs'
-        environment={'HOME':'/Users/zero','PATH':'/usr/bin:/bin','LANG':'en_US.UTF-8','LC_ALL':'en_US.UTF-8'}
+        environment={'HOME':str(Path.home()),'PATH':'/usr/bin:/bin','LANG':'en_US.UTF-8','LC_ALL':'en_US.UTF-8'}
         with tempfile.TemporaryDirectory() as temporary:
             for suffix in ('.mjs','.cjs'):
                 file=Path(temporary)/('unbound'+suffix);file.write_text("throw new Error('UNBOUND_EXECUTED');\n")
@@ -495,7 +495,7 @@ class ContractTests(unittest.TestCase):
         launch_path = self.goal / 'reviews/C1.security.launch.json'; write(launch_path, launch)
         with patch.object(v.launch, 'config_constraints', return_value=[]):
             self.assertEqual(len(c.reviews('C1', SOURCE)), 4)
-            launch['argv'][0] = '/Users/zero/.nvm/versions/node/v24.18.0/bin/codex'; write(launch_path, launch)
+            launch['argv'][0] = '/tmp/terroir-fixture/bin/codex'; write(launch_path, launch)
             with self.assertRaises(c.Refusal): c.reviews('C1', SOURCE)
 
     def test_gpt_in_claude_envelope_and_stale_max_auth_are_rejected(self):

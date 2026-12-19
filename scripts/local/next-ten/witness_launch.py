@@ -36,7 +36,7 @@ def canonical_argv(root,*,broker):
 
 
 def clean_env():
-    return {'HOME':'/Users/zero','PATH':f.PATH,'LANG':'en_US.UTF-8','LC_ALL':'en_US.UTF-8',
+    return {'HOME':str(Path.home()),'PATH':f.PATH,'LANG':'en_US.UTF-8','LC_ALL':'en_US.UTF-8',
             'DO_NOT_TRACK':'1','NEXT_TELEMETRY_DISABLED':'1','__CF_USER_TEXT_ENCODING':'0x1F5:0x0:0x0'}
 
 
