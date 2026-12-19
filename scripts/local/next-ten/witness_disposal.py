@@ -26,7 +26,7 @@ import witness_disposal_logs as logs
 SOURCE_FILES=('scripts/local/next-ten/witness_disposal.py','.gitignore',
  'scripts/local/next-ten/witness_parent_authority.py','scripts/local/next-ten/witness_disposal_stages.py',*state.SOURCE_FILES,
  *checkpoint.SOURCE_FILES,*archive.SOURCE_FILES,*io.SOURCE_FILES,*namespace.SOURCE_FILES)
-BACKUPS=Path('/Users/zero/Backups/terroir-next-ten-witness')
+BACKUPS=Path.home()/'.terroir-local/next-ten-witness-backups'
 WORK_ARCHIVES=f.ROOT/'.tmp/next-ten-witness-archives'
 SECONDS=900
 IGNORE_SHA256="05890c67faf775462cea44311e0c181776c597bdf70026052e6acefaab6401b7"
@@ -127,7 +127,7 @@ def _mkdir(path,*,deadline=None):
 
 def _backup_folder(parent,*,deadline=None):
     if deadline is not None:return __import__('witness_disposal_staged_io').backup_folder(parent,deadline=deadline)
-    # Existing ~/Backups may be traversable, but may not be writable by other
+    # The existing backup container may be traversable, but not writable by other
     # users. Every new link is synced; the service/attempt leaves remain 0700.
     container=BACKUPS.parent
     if container.exists():

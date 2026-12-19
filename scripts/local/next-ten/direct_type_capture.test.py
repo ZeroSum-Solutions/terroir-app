@@ -48,7 +48,7 @@ def fake_docker(overrides=None):
         elif args[0]=='start':output=b'SOURCE_ONLY_GENERATED_BODY'
         elif args[0]=='wait':output=b'0\n'
         else:output=b''
-        return {'argv':['docker','--host','unix:///Users/zero/.orbstack/run/docker.sock',*args], 'actual_wait_exit':0,
+        return {'argv':['docker','--host','unix://'+str(Path.home()/'.orbstack/run/docker.sock'),*args], 'actual_wait_exit':0,
                 'group_absent':True,'failure':None,'stdout':output,'stderr':b''}
     kwargs=dict(types=types,before={'ids':{'containers':['e'*64]}},
         state={'identities':{'network':network}},image=image,env={},values=values,

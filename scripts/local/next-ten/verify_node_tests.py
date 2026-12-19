@@ -17,8 +17,12 @@ def _read_data():
     return raw
 
 _DATA=_read_data()
-_INPUTS=json.loads(_DATA)
-NODE='/Users/zero/.nvm/versions/node/v24.18.0/bin/node'
+NODE=str(Path.home()/'.nvm/versions/node/v24.18.0/bin/node')
+_REPO=str(Path(__file__).resolve().parents[3])
+def _expand(raw):  # the manifest names the checkout as <repo> and the Node binary as <node>
+    token=lambda value:json.dumps(value)[1:-1]
+    return json.loads(raw.decode('utf-8').replace('<repo>',token(_REPO)).replace('<node>',token(NODE)))
+_INPUTS=_expand(_DATA)
 SUITES=tuple('scripts/local/'+name for name in ('next-ten-bootstrap-app.test.mjs',
     'next-ten-bootstrap-policy.test.mjs','next-ten-bootstrap-lifecycle.test.mjs',
     'next-ten-adapter.test.mjs','next-ten-startup-default.test.mjs'))
@@ -38,7 +42,7 @@ def check_inputs(c,expected=None,*,deadline=None):
     raw=c.source_file(name,deadline=deadline)
     c.require(len(raw)<=65536 and c.digest(raw)==c.digest(_DATA)
         and (expected is None or expected.get(name)==c.digest(_DATA)),'stale loaded Node input JSON')
-    c.require(json.dumps(_INPUTS,sort_keys=True)==json.dumps(json.loads(_DATA),sort_keys=True) and CASES==tuple(_INPUTS['names']),'mutated loaded Node input cache')
+    c.require(json.dumps(_INPUTS,sort_keys=True)==json.dumps(_expand(_DATA),sort_keys=True) and CASES==tuple(_INPUTS['names']),'mutated loaded Node input cache')
     c.require(_INPUTS['node_sha256']==_INPUTS['runtime_pins'][NODE],'inconsistent Node binary pin')
     fixture=c.source_file('scripts/local/next-ten-bootstrap-fixtures/next.config.before-login.ts.txt',deadline=deadline)
     c.require(len(fixture)==2311 and c.digest(fixture)==_INPUTS['fixture_sha256'],'wrong fixed APP05 fixture')

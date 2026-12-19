@@ -41,12 +41,15 @@ class PreviewTargetTests(unittest.TestCase):
             with self.assertRaises(ValueError):a.environment()
 
     def test_optional_lookup_stays_private_and_bounded(self):
-        env={}
-        with patch.object(a.r,'command',return_value='SOURCE_ONLY_KEY\n') as command:a.enable_synthetic_jev(env)
+        env={};helper={'TERROIR_SECRET_HELPER':'/tmp/terroir-fixture/bin/secret-helper'}  # changed: helper from the environment
+        with patch.dict(a.os.environ,helper),patch.object(a.r,'command',return_value='SOURCE_ONLY_KEY\n') as command:a.enable_synthetic_jev(env)
         self.assertEqual(env,{'TYPESAFE_API_KEY':'SOURCE_ONLY_KEY'})
         self.assertEqual(command.call_args.kwargs['timeout'],20)
+        self.assertEqual(command.call_args.args[0][0],helper['TERROIR_SECRET_HELPER'])
         for value in ('','bad token','x'*8193):
-            with patch.object(a.r,'command',return_value=value),self.assertRaises(ValueError):a.enable_synthetic_jev({})
+            with patch.dict(a.os.environ,helper),patch.object(a.r,'command',return_value=value),self.assertRaises(ValueError):a.enable_synthetic_jev({})
+        with patch.dict(a.os.environ,{'TERROIR_SECRET_HELPER':''}),patch.object(a.r,'command') as command,self.assertRaises(ValueError):a.enable_synthetic_jev({})
+        command.assert_not_called()
 
     def test_real_lsof_descriptor_lines_are_structural_but_other_fields_refuse(self):
         child=Mock(pid=424242)

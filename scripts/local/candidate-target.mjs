@@ -140,12 +140,25 @@ export function assertCandidateConfig(root = REPO_ROOT) {
   }
 }
 
-export function assertNoRuntimeDotenv(root = REPO_ROOT) {
+// A folder listed and then removed or replaced before it is read (another process's
+// scratch folder) held no dotenv anything can load. Only that case is skipped; a
+// missing root and every other error still throw, so the guard fails closed.
+function listDirectory(directory, root, readDirectory) {
+  try {
+    return readDirectory(directory, { withFileTypes: true });
+  } catch (error) {
+    if (directory !== root && (error?.code === "ENOENT" || error?.code === "ENOTDIR")) return [];
+    throw error;
+  }
+}
+
+// readDirectory exists only so node:test can make a listed folder vanish deterministically.
+export function assertNoRuntimeDotenv(root = REPO_ROOT, readDirectory = readdirSync) {
   const pending = [root];
   const ignoredDirectories = new Set([".git", ".next", ".turbo", "coverage", "node_modules", "test-results"]);
   while (pending.length) {
     const directory = pending.pop();
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    for (const entry of listDirectory(directory, root, readDirectory)) {
       const isRuntimeDotenv = (entry.name === ".env" || entry.name.startsWith(".env.")) &&
         !entry.name.endsWith(".example");
       if (isRuntimeDotenv) {

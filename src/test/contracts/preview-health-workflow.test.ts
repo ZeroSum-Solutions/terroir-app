@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdtempSync,
@@ -10,6 +9,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+
+import { runBounded } from "../bounded-child";
 
 const temporaryDirectories: string[] = [];
 const headSha = "a".repeat(40);
@@ -135,8 +136,9 @@ function runPreviewHealth(
 
   const dashboardUrl =
     `https://railway.com/project/project-id?environmentId=${railwayEnvironmentId}`;
-  const result = spawnSync("bash", [scriptPath], {
-    encoding: "utf8",
+  // Bound for one run of the extracted workflow script (see src/test/bounded-child.ts):
+  // the slowest case took 1.7 s under a full local run; short runs get an 8 s floor for scheduling noise.
+  const result = runBounded("bash", [scriptPath], 8_000, {
     env: {
       ...process.env,
       PATH: `${binDirectory}:${process.env.PATH ?? ""}`,

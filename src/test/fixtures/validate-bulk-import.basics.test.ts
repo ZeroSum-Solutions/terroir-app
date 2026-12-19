@@ -3,10 +3,9 @@
 // Split out of validate-bulk-import.test.ts. See validate-bulk-import.helpers.ts
 // for the shared fixtures and CLI runners.
 
-import { spawnSync } from "node:child_process";
 import { writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   splitLogicalRecords,
   AmbiguousRecordSplitError,
@@ -20,11 +19,13 @@ import {
   CANONICAL_HEADER,
   validRow,
   RUNNER_SH,
+  RUNNER_BOUND_MS,
   runValidator,
   runGenerator,
   tmp,
   cleanupTempDirs,
 } from "./validate-bulk-import.helpers";
+import { runBounded } from "../bounded-child";
 
 afterAll(cleanupTempDirs);
 
@@ -518,8 +519,15 @@ describe("run-bulk-import-test.sh — default no-arg flow (fix item 4)", () => {
   // exit-status tracking (added when this WAS expected to fail) is kept —
   // it is strictly a superset of the original set-e-only behavior and still
   // prints the original PASS banner when, as here, all three genuinely pass.
+  //
+  // The runner generates three 20k-row fixtures and validates each, so it runs
+  // once for the block and both tests read that one bounded result.
+  let result: ReturnType<typeof runBounded>;
+  beforeAll(() => {
+    result = runBounded("bash", [RUNNER_SH], RUNNER_BOUND_MS, { cwd: process.cwd() });
+  }, 30_000);
+
   it("generates base + extras, validates both, and exits 0 with a final PASS line", () => {
-    const result = spawnSync("bash", [RUNNER_SH], { encoding: "utf8", cwd: process.cwd() });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("nv_literal:");
     expect(result.stdout).toContain("--- Barcode (EAN-13) ---");
@@ -527,7 +535,6 @@ describe("run-bulk-import-test.sh — default no-arg flow (fix item 4)", () => {
   }, 30_000);
 
   it("also generates + validates the --dirty variant, exercising poisoned-chunk isolation end to end (round-3 critic fix item 5, MEDIUM)", () => {
-    const result = spawnSync("bash", [RUNNER_SH], { encoding: "utf8", cwd: process.cwd() });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("fixtures/generated/dirty/partner-cellar-20k.csv");
     expect(result.stdout).toContain(

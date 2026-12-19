@@ -27,16 +27,25 @@ class SyntheticProviderTests(unittest.TestCase):
 
     def test_one_normal_bounded_lookup_into_private_env(self):
         env = {'NEXT_PUBLIC_SUPABASE_URL': a.p.API}
-        with patch.object(a.r, 'command', return_value='synthetic-token\n') as command:
+        helper = '/tmp/terroir-fixture/bin/secret-helper'  # changed: the helper path comes from the environment
+        with patch.dict(a.os.environ, {'TERROIR_SECRET_HELPER': helper}), \
+                patch.object(a.r, 'command', return_value='synthetic-token\n') as command:
             a.enable_synthetic_jev(env)
-        command.assert_called_once_with(['/Users/zero/bin/zsvault', 'get', 'typesafe_api_key', '--field', 'value'], timeout=20)
+        command.assert_called_once_with([helper, 'get', 'typesafe_api_key', '--field', 'value'], timeout=20)
         self.assertEqual(env['TYPESAFE_API_KEY'], 'synthetic-token')
         self.assertNotIn('NEXT_PUBLIC_TYPESAFE_API_KEY', env)
 
     def test_lookup_error_is_not_converted_to_provider_key(self):
         env = {}
-        with patch.object(a.r, 'command', side_effect=RuntimeError('bounded lookup failed')):
+        with patch.dict(a.os.environ, {'TERROIR_SECRET_HELPER': '/tmp/terroir-fixture/bin/secret-helper'}), \
+                patch.object(a.r, 'command', side_effect=RuntimeError('bounded lookup failed')):
             with self.assertRaises(RuntimeError): a.enable_synthetic_jev(env)
+        self.assertEqual(env, {})
+        # changed: without an absolute helper path the lookup refuses before any command runs.
+        for helper in ('', 'secret-helper'):
+            with patch.dict(a.os.environ, {'TERROIR_SECRET_HELPER': helper}), patch.object(a.r, 'command') as command:
+                with self.assertRaises(ValueError): a.enable_synthetic_jev(env)
+            command.assert_not_called()
         self.assertEqual(env, {})
 
     def test_malformed_token_never_enters_child_environment(self):

@@ -43,7 +43,7 @@ def tap_lines(count: int) -> bytes:
     return ("\n".join(rows) + "\n").encode()
 
 
-def auth_binding_document(review_path: str = "/Users/zero/reviews/c5-auth-review.md") -> dict:
+def auth_binding_document(review_path: str = "/tmp/terroir-fixture/reviews/c5-auth-review.md") -> dict:
     return {
         "review": {"path": review_path, "sha256": "a" * 64},
         "schema": c5c6.AUTH_BINDING_FILE_SCHEMA,
@@ -86,6 +86,33 @@ def journal_document(phase: str, next_step: int) -> dict:
         "revoked": False,
         "schema": c5c6.JOURNAL_SCHEMA,
         "source_sha256": {},
+    }
+
+
+def lock_observer_row() -> dict:
+    return {
+        "blocking_pids": [11],
+        "checks": {
+            "distinct_backends": True, "holder_transaction_open": True, "one_exact_holder": True,
+            "one_exact_waiter": True, "only_expected_blocker": True, "target_xmax_matches_holder": True,
+            "waiter_on_lock": True, "waiter_transactionid_matches_holder": True,
+        },
+        "holder": {"application_name": "c6-s2-holder", "pid": 11},
+        "scenario": "S2",
+        "target": {"kind": "tenant"},
+        "ungranted_locks": [{"locktype": "transactionid"}],
+        "waiter": {"application_name": "c6-s2-waiter", "pid": 12},
+    }
+
+
+def empty_admission() -> dict:
+    return {
+        key: None
+        for key in (
+            "action", "attempt", "bootstrap", "c7", "c8", "capacity", "contracts", "database", "deadline_epoch",
+            "lease", "limits", "native_tap", "network_state", "paths", "protected_resources", "receipts",
+            "recovery", "restore_resources", "schema", "source_sha256", "source_volumes", "tools", "verdict",
+        )
     }
 
 
@@ -234,38 +261,14 @@ class ObservationTests(unittest.TestCase):
             c5c6.validate_cleanup(raw)
 
     def test_lock_observer_requires_one_row_with_every_check_true(self):
-        row = {
-            "blocking_pids": [11],
-            "checks": {
-                "distinct_backends": True, "holder_transaction_open": True, "one_exact_holder": True,
-                "one_exact_waiter": True, "only_expected_blocker": True, "target_xmax_matches_holder": True,
-                "waiter_on_lock": True, "waiter_transactionid_matches_holder": True,
-            },
-            "holder": {"application_name": "c6-s2-holder", "pid": 11},
-            "scenario": "S2",
-            "target": {"kind": "tenant"},
-            "ungranted_locks": [{"locktype": "transactionid"}],
-            "waiter": {"application_name": "c6-s2-waiter", "pid": 12},
-        }
+        row = lock_observer_row()
         self.assertEqual(c5c6.validate_lock_observer(json.dumps(row).encode(), "S2", 11)["scenario"], "S2")
         row["checks"]["waiter_on_lock"] = False
         with self.assertRaisesRegex(ERR, "C6_LOCK_OBSERVER_INVALID"):
             c5c6.validate_lock_observer(json.dumps(row).encode(), "S2", 11)
 
     def test_lock_observer_rejects_a_second_row_or_a_foreign_holder_pid(self):
-        row = {
-            "blocking_pids": [11],
-            "checks": {
-                "distinct_backends": True, "holder_transaction_open": True, "one_exact_holder": True,
-                "one_exact_waiter": True, "only_expected_blocker": True, "target_xmax_matches_holder": True,
-                "waiter_on_lock": True, "waiter_transactionid_matches_holder": True,
-            },
-            "holder": {"application_name": "c6-s2-holder", "pid": 11},
-            "scenario": "S2",
-            "target": {"kind": "tenant"},
-            "ungranted_locks": [{"locktype": "transactionid"}],
-            "waiter": {"application_name": "c6-s2-waiter", "pid": 12},
-        }
+        row = lock_observer_row()
         encoded = json.dumps(row).encode()
         with self.assertRaisesRegex(ERR, "C6_LOCK_OBSERVER_INVALID"):
             c5c6.validate_lock_observer(encoded + b"\n" + encoded, "S2", 11)
@@ -539,14 +542,7 @@ class AdmissionTests(unittest.TestCase):
             c5c6.validate_admission("not-a-mapping", Path("/x/admission.json"), "a" * 64)
 
     def test_admission_identity_is_refused_before_any_live_binding_is_read(self):
-        value = {
-            key: None
-            for key in (
-                "action", "attempt", "bootstrap", "c7", "c8", "capacity", "contracts", "database", "deadline_epoch",
-                "lease", "limits", "native_tap", "network_state", "paths", "protected_resources", "receipts",
-                "recovery", "restore_resources", "schema", "source_sha256", "source_volumes", "tools", "verdict",
-            )
-        }
+        value = empty_admission()
         value.update({"schema": c5c6.ADMISSION_SCHEMA, "verdict": "PASS", "action": "pre-c7-c5", "attempt": "bad"})
         with self.assertRaisesRegex(ERR, "ADMISSION_IDENTITY_INVALID"):
             c5c6.validate_admission(value, Path("/x/admission.json"), "a" * 64)
@@ -556,14 +552,7 @@ class AdmissionTests(unittest.TestCase):
             c5c6.validate_admission(value, Path("/x/admission.json"), "a" * 64)
 
     def test_admission_action_must_equal_the_requested_command_line_action(self):
-        value = {
-            key: None
-            for key in (
-                "action", "attempt", "bootstrap", "c7", "c8", "capacity", "contracts", "database", "deadline_epoch",
-                "lease", "limits", "native_tap", "network_state", "paths", "protected_resources", "receipts",
-                "recovery", "restore_resources", "schema", "source_sha256", "source_volumes", "tools", "verdict",
-            )
-        }
+        value = empty_admission()
         value.update({
             "schema": c5c6.ADMISSION_SCHEMA, "verdict": "PASS", "action": "pre-c7-c5",
             "attempt": "fresh-db-20260908-pre-c7-c5-1", "deadline_epoch": int(time.time()) + 100000,
@@ -610,8 +599,8 @@ class CommandLineTests(unittest.TestCase):
     def test_relative_paths_unknown_actions_and_bad_hashes_are_refused(self):
         good = [
             "--action", "post-c7-c5-c6",
-            "--admission", "/Users/zero/.claude/goal-state/x/admission.json", "--admission-sha256", "a" * 64,
-            "--auth-binding", "/Users/zero/auth.json", "--auth-binding-sha256", "b" * 64,
+            "--admission", "/tmp/terroir-fixture/state/x/admission.json", "--admission-sha256", "a" * 64,
+            "--auth-binding", "/tmp/terroir-fixture/auth.json", "--auth-binding-sha256", "b" * 64,
         ]
         self.assertEqual(c5c6.main(good[:2] + ["--admission", "relative.json"] + good[4:]), 2)
         self.assertEqual(c5c6.main(good[:4] + ["--admission-sha256", "A" * 64] + good[6:]), 2)
@@ -939,8 +928,8 @@ class RefusalExitCodeTests(unittest.TestCase):
     def test_a_runtime_failure_still_exits_one_and_is_not_a_refusal(self):
         argv = [
             "--action", "pre-c7-c5",
-            "--admission", "/Users/zero/.claude/goal-state/x/admission.json", "--admission-sha256", "a" * 64,
-            "--auth-binding", "/Users/zero/auth.json", "--auth-binding-sha256", "b" * 64,
+            "--admission", "/tmp/terroir-fixture/state/x/admission.json", "--admission-sha256", "a" * 64,
+            "--auth-binding", "/tmp/terroir-fixture/auth.json", "--auth-binding-sha256", "b" * 64,
         ]
         for code, expected in (("RESTORE_STOP_UNRESOLVED", 1), ("FAILURE_CONTAINMENT_UNRESOLVED", 1), ("PATHS_INVALID", 2)):
             def failing(*_arguments, _code=code):
@@ -954,8 +943,8 @@ class RefusalExitCodeTests(unittest.TestCase):
     def test_a_non_idempotent_pending_c6_step_refusal_exits_two(self):
         argv = [
             "--action", "recover-post-c7-c5-c6",
-            "--admission", "/Users/zero/.claude/goal-state/x/admission.json", "--admission-sha256", "a" * 64,
-            "--auth-binding", "/Users/zero/auth.json", "--auth-binding-sha256", "b" * 64,
+            "--admission", "/tmp/terroir-fixture/state/x/admission.json", "--admission-sha256", "a" * 64,
+            "--auth-binding", "/tmp/terroir-fixture/auth.json", "--auth-binding-sha256", "b" * 64,
         ]
 
         def refusing(*_arguments):
@@ -1150,7 +1139,7 @@ class RecoveryAdmissionResultBindingTests(unittest.TestCase):
             "paths": {},
             "protected_resources": [{"canonical_sha256": "d" * 64, "kind": "container", "name": "protected"}],
             "receipts": {
-                "auth_fixture_review": {"path": "/Users/zero/reviews/c5-auth-review.md", "sha256": "b" * 64},
+                "auth_fixture_review": {"path": "/tmp/terroir-fixture/reviews/c5-auth-review.md", "sha256": "b" * 64},
                 "controller_source_review": {"path": str(c5c6.SOURCE_REVIEW_PATH), "sha256": "c" * 64},
             },
             "recovery": {

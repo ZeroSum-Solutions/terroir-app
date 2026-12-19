@@ -1,7 +1,9 @@
 // Pure VM + real Node HTTP parser on memory sockets. No Next or OS listeners.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, drain, VALID_WIRE } from './next-ten-bootstrap-test-helper.mjs';
+import { boot, drain, VALID_WIRE, vmTest } from './next-ten-bootstrap-test-helper.mjs';
+
+const bootTest = vmTest(test, assert, import.meta.url);
 
 function deferred() {
   let resolve, reject;
@@ -20,7 +22,7 @@ function pending(h) {
   assert.equal(h.watchdogs[0].cleared, false);
 }
 
-test('pending handler AND response drain before normal shutdown', async () => {
+bootTest('pending handler AND response drain before normal shutdown', async () => {
   const work = deferred();
   const h = await start({ handler: (_req, res) => work.promise.then(() => res.end('done')) });
   const socket = await h.send(VALID_WIRE, { keepOpen: true });
@@ -33,7 +35,7 @@ test('pending handler AND response drain before normal shutdown', async () => {
   assert.equal(h.responses[0].writableFinished, true);
 });
 
-test('completed response still waits for actual handler settlement', async () => {
+bootTest('completed response still waits for actual handler settlement', async () => {
   const work = deferred();
   const h = await start({ handler: (_req, res) => { res.end('done'); return work.promise; } });
   await h.send(VALID_WIRE, { keepOpen: true });
@@ -42,7 +44,7 @@ test('completed response still waits for actual handler settlement', async () =>
   work.resolve(); await drain(); assert.deepEqual(h.exitCalls, [0]);
 });
 
-test('completed handler still waits for actual response finish', async () => {
+bootTest('completed handler still waits for actual response finish', async () => {
   const h = await start({ handler: () => Promise.resolve() });
   await h.send(VALID_WIRE, { keepOpen: true });
   await h.signal('SIGTERM'); pending(h);
@@ -51,7 +53,7 @@ test('completed handler still waits for actual response finish', async () => {
   assert.deepEqual(h.exitCalls, [0]);
 });
 
-test('handler rejection during shutdown stays failure after a completed response', async () => {
+bootTest('handler rejection during shutdown stays failure after a completed response', async () => {
   const work = deferred();
   const h = await start({ handler: (_req, res) => { res.end('done'); return work.promise; } });
   await h.send(VALID_WIRE, { keepOpen: true });
@@ -61,7 +63,7 @@ test('handler rejection during shutdown stays failure after a completed response
   assert.equal(h.runtimeClosed, true);
 });
 
-test('handler rejection with unfinished response never succeeds', async () => {
+bootTest('handler rejection with unfinished response never succeeds', async () => {
   const work = deferred();
   const h = await start({ handler: () => work.promise });
   await h.send(VALID_WIRE, { keepOpen: true });
@@ -70,7 +72,7 @@ test('handler rejection with unfinished response never succeeds', async () => {
   assert.deepEqual(h.exitCalls, [70]);
 });
 
-test('unfinished work expires the single original 8s watchdog as failure', async () => {
+bootTest('unfinished work expires the single original 8s watchdog as failure', async () => {
   const work = deferred();
   const h = await start({ handler: () => work.promise });
   await h.send(VALID_WIRE, { keepOpen: true });
@@ -78,14 +80,14 @@ test('unfinished work expires the single original 8s watchdog as failure', async
   h.expireWatchdog(); assert.deepEqual(h.exitCalls, [70]);
 });
 
-test('completed handler with a never-finishing response also expires as failure', async () => {
+bootTest('completed handler with a never-finishing response also expires as failure', async () => {
   const h = await start({ handler: () => undefined });
   await h.send(VALID_WIRE, { keepOpen: true });
   await h.signal('SIGTERM'); pending(h);
   h.expireWatchdog(); assert.deepEqual(h.exitCalls, [70]);
 });
 
-test('premature response close or response error is sticky failure', async () => {
+bootTest('premature response close or response error is sticky failure', async () => {
   for (const event of ['close', 'error']) {
     const h = await start({ handler: () => undefined });
     await h.send(VALID_WIRE, { keepOpen: true });
@@ -95,7 +97,7 @@ test('premature response close or response error is sticky failure', async () =>
   }
 });
 
-test('final EPIPE callback cannot exit zero before the stream error event', async () => {
+bootTest('final EPIPE callback cannot exit zero before the stream error event', async () => {
   const h = await start({ controlOutput: true });
   await h.send(VALID_WIRE); await h.signal('SIGTERM');
   assert.equal(h.exitCode, undefined);
@@ -105,7 +107,7 @@ test('final EPIPE callback cannot exit zero before the stream error event', asyn
   assert.equal(watchdogHeld, true);
 });
 
-test('late stdout failure after final write callback overrides success', async () => {
+bootTest('late stdout failure after final write callback overrides success', async () => {
   const h = await start({ controlOutput: true });
   await h.send(VALID_WIRE); await h.signal('SIGTERM');
   h.finishOutput();
@@ -113,7 +115,7 @@ test('late stdout failure after final write callback overrides success', async (
   await drain(); assert.deepEqual(h.exitCalls, [70]);
 });
 
-test('backpressure requires both final write callback and drain, in either order', async () => {
+bootTest('backpressure requires both final write callback and drain, in either order', async () => {
   for (const callbackFirst of [true, false]) {
     const h = await start({ controlOutput: true, backpressure: true });
     await h.send(VALID_WIRE); await h.signal('SIGTERM');
@@ -126,7 +128,7 @@ test('backpressure requires both final write callback and drain, in either order
   }
 });
 
-test('late stream failure during backpressure and missing output completion never return zero', async () => {
+bootTest('late stream failure during backpressure and missing output completion never return zero', async () => {
   const h = await start({ controlOutput: true, backpressure: true });
   await h.send(VALID_WIRE); await h.signal('SIGTERM');
   h.finishOutput(); h.stdoutStream.emit('error', new Error('synthetic EPIPE'));
@@ -139,7 +141,7 @@ test('late stream failure during backpressure and missing output completion neve
   unknown.expireWatchdog(); assert.deepEqual(unknown.exitCalls, [70]);
 });
 
-test('stderr failure is nonrecursive and failure remains sticky through final output', async () => {
+bootTest('stderr failure is nonrecursive and failure remains sticky through final output', async () => {
   for (const options of [{ stderrThrow: true }, { stderrError: true }]) {
     const h = await start({ ...options, nextFailure: true, controlOutput: true });
     h.stderrStream.emit('error', new Error('synthetic stderr failure'));
@@ -148,7 +150,7 @@ test('stderr failure is nonrecursive and failure remains sticky through final ou
   }
 });
 
-test('completed GET and completed status output permit simulated signal exit zero', async () => {
+bootTest('completed GET and completed status output permit simulated signal exit zero', async () => {
   const h = await start({ controlOutput: true });
   await h.send(VALID_WIRE); await h.signal('SIGTERM');
   assert.equal(h.runtimeClosed, true); assert.equal(h.exitCode, undefined);
@@ -157,7 +159,7 @@ test('completed GET and completed status output permit simulated signal exit zer
   assert.equal(h.watchdogs[0].cleared, true);
 });
 
-test('all concurrently admitted requests drain, without dropping a pending member', async () => {
+bootTest('all concurrently admitted requests drain, without dropping a pending member', async () => {
   const requests = [deferred(), deferred()]; let index = 0;
   const h = await start({ handler: (_req, res) => requests[index++].promise.then(() => res.end('done')) });
   await h.send(VALID_WIRE, { keepOpen: true }); await h.send(VALID_WIRE, { keepOpen: true });
@@ -168,7 +170,7 @@ test('all concurrently admitted requests drain, without dropping a pending membe
   requests[1].resolve(); await drain(); assert.deepEqual(h.exitCalls, [0]);
 });
 
-test('synchronous final output failure, ready write failure and cleanup rejection cannot succeed', async () => {
+bootTest('synchronous final output failure, ready write failure and cleanup rejection cannot succeed', async () => {
   for (const options of [{ finalThrow: true }, { readyWriteError: true }, { closeFailure: true }]) {
     const h = await start(options);
     if (!options.readyWriteError) { await h.send(VALID_WIRE); await h.signal('SIGTERM'); }
@@ -176,7 +178,7 @@ test('synchronous final output failure, ready write failure and cleanup rejectio
   }
 });
 
-test('callback success without required drain remains unknown until the original deadline', async () => {
+bootTest('callback success without required drain remains unknown until the original deadline', async () => {
   const h = await start({ controlOutput: true, backpressure: true });
   await h.send(VALID_WIRE); await h.signal('SIGTERM');
   h.finishOutput(); await drain();
@@ -184,7 +186,7 @@ test('callback success without required drain remains unknown until the original
   h.expireWatchdog(); assert.deepEqual(h.exitCalls, [70]);
 });
 
-test('shutdown blocks a newly queued GET before any new dispatch', async () => {
+bootTest('shutdown blocks a newly queued GET before any new dispatch', async () => {
   const h = await start();
   const sending = h.send(VALID_WIRE, { keepOpen: true });
   await h.signal('SIGTERM'); await sending;
@@ -192,7 +194,7 @@ test('shutdown blocks a newly queued GET before any new dispatch', async () => {
   assert.deepEqual(h.exitCalls, [0]);
 });
 
-test('unexpected status stream closure before deferred exit is sticky failure', async () => {
+bootTest('unexpected status stream closure before deferred exit is sticky failure', async () => {
   for (const name of ['stdoutStream', 'stderrStream']) {
     const h = await start({ controlOutput: true });
     await h.send(VALID_WIRE); await h.signal('SIGTERM');

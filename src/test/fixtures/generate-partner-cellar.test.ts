@@ -4,12 +4,13 @@
 // exercises a scripts/*.mjs file the same way) so it runs under the
 // repo's normal `pnpm test`.
 
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+
+import { runBounded } from "../bounded-child";
 
 import {
   generateDataset,
@@ -27,9 +28,12 @@ import { mapHeader, validateRow } from "@/domains/import/row-validator";
 import { CANONICAL_HEADERS } from "@/domains/import/constants";
 
 const CLI = join(process.cwd(), "scripts", "fixtures", "generate-partner-cellar.mjs");
+// Bound for one generator run (see src/test/bounded-child.ts): the slowest took
+// 0.13 s under a full local run; short runs get an 8 s floor for scheduling noise.
+const CLI_BOUND_MS = 8_000;
 
 function runCli(args: string[]) {
-  const result = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
+  const result = runBounded(process.execPath, [CLI, ...args], CLI_BOUND_MS);
   if (result.status !== 0) {
     throw new Error(`generator CLI failed (status ${result.status}): ${result.stderr}`);
   }

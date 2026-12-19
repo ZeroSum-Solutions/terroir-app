@@ -29,7 +29,7 @@ import stat
 import time
 
 ROOT = Path(__file__).resolve().parents[3]
-GOAL = Path('/Users/zero/.claude/goal-state/terroir-next-ten-20261014')
+GOAL = Path.home() / '.terroir-local/next-ten'
 MANIFEST = GOAL / 'runtime-manifest.json'
 PROJECT = 'terroir-next-ten-20261014'
 API, APP = 'http://127.0.0.1:58621', 'http://127.0.0.1:3130'

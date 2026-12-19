@@ -46,6 +46,7 @@ export function fixture(which = 'successor') {
     'dist/server/app-render/work-async-storage.external.js': { workAsyncStorage: inertStore },
     'dist/server/lib/trace/tracer.js': { getTracer: () => ({
       withPropagatedContext: (_headers, fn) => fn(), trace: (_name, _opts, fn) => fn(),
+      isOpenTelemetryEnabled: () => false, hasActiveSpanContext: () => false, getTraceContextHeaders: () => ({}),
     }) },
     'dist/server/web/web-on-close.js': { CloseController: class { onClose() {} dispatchClose() {} } },
     'dist/server/web/get-edge-preview-props.js': { getEdgePreviewProps: () => ({}) },
@@ -94,7 +95,9 @@ export function fixture(which = 'successor') {
   }
   const configPath = which === 'successor' ? path.join(TREE, 'next.config.ts')
     : fileURLToPath(new URL('./next-ten-bootstrap-fixtures/next.config.before-login.ts.txt', import.meta.url));
-  assert.equal(JSON.parse(capture(path.join(NEXT, 'package.json'))).version, '16.2.12');
+  // changed: the installed Next must match the version the root package.json declares.
+  assert.equal(JSON.parse(capture(path.join(NEXT, 'package.json'))).version,
+    JSON.parse(capture(path.join(TREE, 'package.json'))).dependencies.next);
   const configText = capture(configPath);
   if (which === 'predecessor') {
     assert.equal(audit.inputs[configPath].sha256,
