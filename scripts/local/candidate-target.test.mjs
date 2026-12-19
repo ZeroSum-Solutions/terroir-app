@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -99,6 +99,74 @@ test("runtime dotenv files cannot restore provider credentials from nested proje
     rmSync(root, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });
   }
+});
+
+// Another test's scratch folder can be listed and then removed before the walk reads it.
+// The injected reader replays that race deterministically and records every read.
+function vanishingReader(root, vanished, error) {
+  const reads = [];
+  const reader = (directory, options) => {
+    reads.push(directory);
+    if (directory === vanished) {
+      if (error) throw error;
+      rmSync(vanished, { recursive: true, force: true });
+    }
+    // Sorted so the LIFO walk reads the later name first on every file system.
+    const entries = readdirSync(directory, options).sort((a, b) => a.name.localeCompare(b.name));
+    if (directory === root && !error) rmSync(vanished, { recursive: true, force: true });
+    return entries;
+  };
+  return { reader, reads };
+}
+const fsError = (code) => Object.assign(new Error(`${code}: synthetic`), { code });
+
+test("dotenv walk skips a folder that vanishes or becomes a file after it is listed", () => {
+  const root = mkdtempSync(join(tmpdir(), "terroir-dotenv-vanish-"));
+  try {
+    const vanished = join(root, "zz-scratch");
+    mkdirSync(join(vanished, "nested"), { recursive: true });
+    mkdirSync(join(root, "kept"));
+    const removed = vanishingReader(root, vanished);
+    assertNoRuntimeDotenv(root, removed.reader);
+    assert.ok(removed.reads.includes(vanished), "the listed folder was read after it was removed");
+    assert.ok(removed.reads.includes(join(root, "kept")));
+
+    mkdirSync(vanished);
+    const replaced = vanishingReader(root, vanished, fsError("ENOTDIR"));
+    assertNoRuntimeDotenv(root, replaced.reader);
+    assert.ok(replaced.reads.includes(vanished));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("dotenv walk still fails closed for a missing root, other read errors and a sibling dotenv", () => {
+  const root = mkdtempSync(join(tmpdir(), "terroir-dotenv-closed-"));
+  try {
+    const missing = join(root, "never-created");
+    const absentRoot = vanishingReader(missing, null);
+    assert.throws(() => assertNoRuntimeDotenv(missing, absentRoot.reader), (error) => error.code === "ENOENT");
+    assert.deepEqual(absentRoot.reads, [missing]);
+    const goneRoot = vanishingReader(root, root, fsError("ENOENT"));
+    assert.throws(() => assertNoRuntimeDotenv(root, goneRoot.reader), (error) => error.message === "ENOENT: synthetic");
+
+    const locked = join(root, "zz-locked");
+    mkdirSync(locked);
+    const denied = fsError("EACCES");
+    const deniedRead = vanishingReader(root, locked, denied);
+    assert.throws(() => assertNoRuntimeDotenv(root, deniedRead.reader), (error) => error === denied);
+    assert.ok(deniedRead.reads.includes(locked));
+    const ioError = fsError("EIO");
+    assert.throws(() => assertNoRuntimeDotenv(root, vanishingReader(root, locked, ioError).reader), (error) => error === ioError);
+    rmSync(locked, { recursive: true });
+
+    // The vanished folder sorts last, so the LIFO walk reads it before the sibling.
+    const vanished = join(root, "zz-scratch");
+    mkdirSync(vanished);
+    mkdirSync(join(root, "aa-sibling"));
+    writeFileSync(join(root, "aa-sibling", ".env.local"), "KEY=sentinel\n");
+    const sibling = vanishingReader(root, vanished);
+    assert.throws(() => assertNoRuntimeDotenv(root, sibling.reader), /REFUSING/);
+    assert.deepEqual(sibling.reads, [root, vanished, join(root, "aa-sibling")]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("clean command environment retains only CI presence and excludes provider credentials", () => {
