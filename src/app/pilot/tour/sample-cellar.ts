@@ -3,21 +3,34 @@ import type { TourColour, TourWine } from "./types";
 /**
  * Sample cellar for the guided tour.
  *
- * Every row here is invented sample data: the wine names, producers, stock
- * levels, costs, prices, notes and pairings are made up for the tour and do
- * not describe any real wine, producer or business. Drinking windows are set
- * relative to the year passed in, so the mix of wines past, closing, open and
- * still waiting stays the same whatever year the tour runs in.
+ * Every wine and producer name below is a coined word that names nothing
+ * real. Stock levels, costs, prices, notes and pairings are invented for the
+ * tour; grapes, regions and countries are real only as general facts.
+ * Drinking windows are offsets from the year passed in, so the mix of wines
+ * past, closing, open and still waiting is the same in any year.
  */
 
 export const SAMPLE_VENUE = "Sample venue";
 export const SAMPLE_COLLECTION = "Sample collection";
 
+/** The rack: four shelves of five bins. Some bins stay empty on purpose. */
+export const RACK_ROWS = ["A", "B", "C", "D"] as const;
+export const RACK_COLUMNS = ["1", "2", "3", "4", "5"] as const;
+export const RACK_BINS = RACK_ROWS.flatMap((row) => RACK_COLUMNS.map((column) => `${row}${column}`));
+
+/** Coined producer names. Tests check every wine uses one of these. */
+export const SAMPLE_PRODUCERS = [
+  "Orvelline", "Kasdrumo", "Quinbray", "Velmorrow", "Astrubel",
+  "Nokkaveld", "Pelzanne", "Druvasco", "Ilmarisk",
+] as const;
+
+type Producer = (typeof SAMPLE_PRODUCERS)[number];
+
 type Row = {
   bin: string;
   name: string;
-  producer: string;
-  /** Vintage as an offset from the current year. */
+  producer: Producer;
+  /** Years since the vintage. */
   age: number;
   region: string;
   country: string;
@@ -36,78 +49,51 @@ type Row = {
 };
 
 const ROWS: Row[] = [
-  { bin: "A01", name: "Hillside Red", producer: "Sample Estate Alder", age: 8,
-    region: "Rhone Valley", country: "France", grape: "Syrah", colour: "red",
-    bottles: 4, cost: 60, price: 140, glass: 20, remaining: 450, from: -4, until: 0,
-    note: "Red cherry and a little spice. Soft and ready now.", pairing: "Mushroom and lentil stew" },
-  { bin: "A02", name: "Coastal White No. 2", producer: "Sample Cellars North", age: 4,
-    region: "Wachau", country: "Austria", grape: "Gruner Veltliner", colour: "white",
-    bottles: 10, cost: 30, price: 80, glass: 15, remaining: 600, from: -2, until: 3,
-    note: "Bright citrus and cut grass. Serve well chilled.", pairing: "Pork schnitzel with lemon" },
-  { bin: "A03", name: "Chalk Cellar Brut", producer: "Sample House Linden", age: 10,
-    region: "Sussex", country: "United Kingdom", grape: "Chardonnay", colour: "sparkling",
-    bottles: 6, cost: 70, price: 170, glass: 30, remaining: 300, from: -4, until: 5,
-    note: "Fine bubbles, green apple and a toasty finish.", pairing: "Smoked salmon blinis" },
-  { bin: "A04", name: "Marl Slope Red", producer: "Sample Hill Vineyards", age: 8,
-    region: "Sicily", country: "Italy", grape: "Nero d'Avola", colour: "red",
-    bottles: 8, cost: 60, price: 150, glass: 0, remaining: 0, from: 2, until: 14,
-    note: "Firm and closed for now. Leave it to rest.", pairing: "Aubergine bake with basil" },
-  { bin: "A05", name: "Pale Garden Rose", producer: "Sample Bodega Birch", age: 2,
-    region: "Navarra", country: "Spain", grape: "Garnacha", colour: "rose",
-    bottles: 2, cost: 20, price: 60, glass: 12, remaining: 150, from: -1, until: 0,
-    note: "Dry and pale with red berries. Drink it young.", pairing: "Grilled sardines" },
-  { bin: "A06", name: "Gravel Bank Red", producer: "Sample Estate Rowan", age: 8,
-    region: "Okanagan Valley", country: "Canada", grape: "Merlot", colour: "red",
-    bottles: 4, cost: 60, price: 140, glass: 0, remaining: 0, from: 0, until: 12,
-    note: "Dark fruit and firm grip. Decant before serving.", pairing: "Venison with blackberries" },
-  { bin: "B01", name: "Sea Breeze White", producer: "Sample Island Estate", age: 3,
-    region: "Santorini", country: "Greece", grape: "Assyrtiko", colour: "white",
-    bottles: 9, cost: 20, price: 60, glass: 12, remaining: 0, from: -2, until: 1,
-    note: "Pear, lime and a salty edge. Chill briefly.", pairing: "Steamed clams with garlic" },
-  { bin: "B02", name: "Morning Cloud Pinot", producer: "Sample Ridge West", age: 5,
-    region: "Willamette Valley", country: "United States", grape: "Pinot Noir", colour: "red",
-    bottles: 11, cost: 40, price: 100, glass: 20, remaining: 0, from: -1, until: 4,
-    note: "Red plum and a hint of earth. Light and fresh.", pairing: "Salmon with a soy glaze" },
-  { bin: "B03", name: "Old Terrace Red", producer: "Sample Domaine Cedar", age: 14,
-    region: "Bekaa Valley", country: "Lebanon", grape: "Cinsault", colour: "red",
-    bottles: 3, cost: 35, price: 90, glass: 0, remaining: 0, from: -8, until: -2,
-    note: "Fading fruit and dried herbs. Use it soon.", pairing: "Lamb kofta with yoghurt" },
-  { bin: "B04", name: "Slate Step Pinot Gris", producer: "Sample Domaine Linde", age: 6,
-    region: "Alsace", country: "France", grape: "Pinot Gris", colour: "white",
-    bottles: 1, cost: 25, price: 70, glass: 14, remaining: 400, from: -3, until: 8,
-    note: "Off dry with lime and stone. Lively acidity.", pairing: "Duck breast with orange" },
-  { bin: "B05", name: "High Plain Carmenere", producer: "Sample Finca Alta", age: 5,
-    region: "Maipo Valley", country: "Chile", grape: "Carmenere", colour: "red",
-    bottles: 7, cost: 18, price: 55, glass: 11, remaining: 0, from: -2, until: 3,
-    note: "Plush black fruit and a soft finish.", pairing: "Bean and chorizo stew" },
-  { bin: "B06", name: "Valley Floor Pinot", producer: "Sample Cellars South", age: 7,
-    region: "Burgundy", country: "France", grape: "Pinot Noir", colour: "red",
-    bottles: 5, cost: 80, price: 190, glass: 0, remaining: 0, from: -1, until: 10,
-    note: "Ripe blackcurrant and oak. Big and polished.", pairing: "Chicken braised in red wine" },
-  { bin: "C01", name: "River Bend Primitivo", producer: "Sample Creek Estate", age: 9,
-    region: "Puglia", country: "Italy", grape: "Primitivo", colour: "red",
-    bottles: 2, cost: 30, price: 80, glass: 0, remaining: 0, from: -7, until: -1,
-    note: "Jammy fruit beginning to tire. Pour it soon.", pairing: "Barbecue pork ribs" },
-  { bin: "C02", name: "Slate Shore Verdejo", producer: "Sample Bodega Llano", age: 2,
-    region: "Rueda", country: "Spain", grape: "Verdejo", colour: "white",
-    bottles: 12, cost: 15, price: 48, glass: 10, remaining: 0, from: -1, until: 1,
-    note: "Passion fruit and fresh herbs. Crisp and simple.", pairing: "Green asparagus with lemon" },
-  { bin: "C03", name: "Mountain Rosado", producer: "Sample Bodega Sierra", age: 1,
-    region: "Languedoc", country: "France", grape: "Cinsault", colour: "rose",
-    bottles: 6, cost: 12, price: 40, glass: 9, remaining: 0, from: 0, until: 1,
-    note: "Strawberry and a dry finish. Best this year.", pairing: "Cured ham and olives" },
-  { bin: "C04", name: "Quiet Hill Sangiovese", producer: "Sample Podere Olmo", age: 4,
-    region: "Tuscany", country: "Italy", grape: "Sangiovese", colour: "red",
-    bottles: 6, cost: 35, price: 95, glass: 0, remaining: 0, from: 1, until: 10,
-    note: "Sour cherry and firm tannin. Needs another year.", pairing: "Tomato pasta with basil" },
-  { bin: "C05", name: "Sandstone Riesling", producer: "Sample Lake Vines", age: 3,
-    region: "Finger Lakes", country: "United States", grape: "Riesling", colour: "white",
-    bottles: 0, cost: 15, price: 45, glass: 10, remaining: 200, from: -2, until: 4,
-    note: "Honeyed apple with a clean finish.", pairing: "Thai green curry" },
-  { bin: "C06", name: "Valley Sparkling", producer: "Sample Sparkling House", age: 3,
-    region: "Penedes", country: "Spain", grape: "Macabeo", colour: "sparkling",
-    bottles: 4, cost: 20, price: 55, glass: 0, remaining: 0, from: 1, until: 3,
-    note: "Crisp bubbles still settling. Rest it a while.", pairing: "Fried snacks and soft cheese" },
+  { bin: "A1", name: "Brisolet", producer: "Orvelline", age: 7, region: "Douro", country: "Portugal",
+    grape: "Touriga Nacional", colour: "red", bottles: 5, cost: 38, price: 96, glass: 0, remaining: 0,
+    from: -3, until: 6, note: "Black plum and violets over a dusty, firm finish.", pairing: "Braised short rib" },
+  { bin: "A2", name: "Tamquill", producer: "Orvelline", age: 2, region: "Vinho Verde", country: "Portugal",
+    grape: "Alvarinho", colour: "white", bottles: 14, cost: 11, price: 34, glass: 9, remaining: 520,
+    from: -1, until: 1, note: "Lime peel, a faint prickle and a salty snap.", pairing: "Grilled octopus" },
+  { bin: "A4", name: "Zelquara", producer: "Kasdrumo", age: 4, region: "Mendoza", country: "Argentina",
+    grape: "Malbec", colour: "red", bottles: 9, cost: 19, price: 52, glass: 13, remaining: 0,
+    from: -2, until: 4, note: "Blackberry and cocoa, round and generous.", pairing: "Flank steak with green sauce" },
+  { bin: "A5", name: "Fennomar", producer: "Quinbray", age: 2, region: "Marlborough", country: "New Zealand",
+    grape: "Sauvignon Blanc", colour: "white", bottles: 2, cost: 14, price: 42, glass: 11, remaining: 300,
+    from: -1, until: 0, note: "Gooseberry and passion fruit with a green edge.", pairing: "Goat cheese tart" },
+  { bin: "B1", name: "Gristavel", producer: "Velmorrow", age: 12, region: "Rioja", country: "Spain",
+    grape: "Tempranillo", colour: "red", bottles: 3, cost: 44, price: 118, glass: 0, remaining: 0,
+    from: -6, until: -1, note: "Dried cherry and leather. The fruit is fading.", pairing: "Roast lamb shoulder" },
+  { bin: "B2", name: "Hovrelle", producer: "Velmorrow", age: 6, region: "Rioja", country: "Spain",
+    grape: "Viura", colour: "white", bottles: 1, cost: 26, price: 68, glass: 0, remaining: 0,
+    from: -2, until: 5, note: "Waxy lemon and toasted almond.", pairing: "Hake with saffron" },
+  { bin: "B3", name: "Lumbrisk", producer: "Astrubel", age: 6, region: "Champagne", country: "France",
+    grape: "Pinot Meunier", colour: "sparkling", bottles: 7, cost: 48, price: 125, glass: 22, remaining: 0,
+    from: -2, until: 7, note: "Brioche and red apple with a steady, fine bead.", pairing: "Fried chicken" },
+  { bin: "B5", name: "Vopsimeth", producer: "Nokkaveld", age: 3, region: "Stellenbosch", country: "South Africa",
+    grape: "Chenin Blanc", colour: "white", bottles: 0, cost: 16, price: 46, glass: 12, remaining: 380,
+    from: -2, until: 3, note: "Quince and honeycomb, lifted by bright acidity.", pairing: "Pork belly with apple" },
+  { bin: "C1", name: "Novracque", producer: "Pelzanne", age: 1, region: "Provence", country: "France",
+    grape: "Grenache", colour: "rose", bottles: 11, cost: 12, price: 38, glass: 10, remaining: 0,
+    from: 0, until: 1, note: "Watermelon and white pepper, dry and chalky.", pairing: "Tuna salad with olives" },
+  { bin: "C2", name: "Pexalune", producer: "Pelzanne", age: 3, region: "Provence", country: "France",
+    grape: "Mourvedre", colour: "red", bottles: 6, cost: 33, price: 88, glass: 0, remaining: 0,
+    from: 3, until: 12, note: "Savoury and tight today. Give it a few years.", pairing: "Duck confit" },
+  { bin: "C3", name: "Rendovir", producer: "Druvasco", age: 9, region: "Piedmont", country: "Italy",
+    grape: "Nebbiolo", colour: "red", bottles: 4, cost: 57, price: 150, glass: 0, remaining: 0,
+    from: -1, until: 9, note: "Rose petal and tar with grippy tannin.", pairing: "Truffle risotto" },
+  { bin: "C5", name: "Epplodrin", producer: "Druvasco", age: 4, region: "Veneto", country: "Italy",
+    grape: "Garganega", colour: "white", bottles: 8, cost: 15, price: 44, glass: 0, remaining: 0,
+    from: -3, until: -1, note: "Pear and almond, now losing its lift.", pairing: "Spring pea soup" },
+  { bin: "D1", name: "Yaskomel", producer: "Ilmarisk", age: 5, region: "Mosel", country: "Germany",
+    grape: "Riesling", colour: "white", bottles: 10, cost: 21, price: 58, glass: 14, remaining: 0,
+    from: -3, until: 10, note: "Green apple and slate with a touch of sweetness.", pairing: "Spiced pork dumplings" },
+  { bin: "D3", name: "Uskaret", producer: "Kasdrumo", age: 3, region: "Patagonia", country: "Argentina",
+    grape: "Pinot Noir", colour: "red", bottles: 2, cost: 24, price: 64, glass: 15, remaining: 0,
+    from: -1, until: 3, note: "Cranberry and wild herbs on a cool, lean frame.", pairing: "Mushroom tart" },
+  { bin: "D4", name: "Wyndrabel", producer: "Quinbray", age: 5, region: "Hawke's Bay", country: "New Zealand",
+    grape: "Syrah", colour: "red", bottles: 5, cost: 29, price: 79, glass: 0, remaining: 0,
+    from: 1, until: 8, note: "Peppery and closed, still knitting together.", pairing: "Venison sausages" },
 ];
 
 /** Returns a fresh copy of the sample cellar with windows anchored on `currentYear`. */

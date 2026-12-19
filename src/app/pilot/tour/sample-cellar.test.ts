@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SAMPLE_COLLECTION, SAMPLE_VENUE, sampleCellar } from "./sample-cellar";
+import { RACK_BINS, SAMPLE_COLLECTION, SAMPLE_PRODUCERS, SAMPLE_VENUE, sampleCellar } from "./sample-cellar";
 
 const YEAR = 2026;
 const bucket = (from: number, until: number, year: number) =>
@@ -8,17 +8,19 @@ const bucket = (from: number, until: number, year: number) =>
 describe("sample cellar", () => {
   const wines = sampleCellar(YEAR);
 
-  it("holds 18 wines in unique bins A01 to C06", () => {
-    expect(wines).toHaveLength(18);
-    expect(new Set(wines.map((w) => w.bin)).size).toBe(18);
-    const bins = ["A", "B", "C"].flatMap((row) => [1, 2, 3, 4, 5, 6].map((n) => `${row}0${n}`));
-    expect(wines.map((w) => w.bin)).toEqual(bins);
-    for (const wine of wines) expect(wine.id).toBe(wine.bin);
+  it("holds 15 wines in unique bins of a four by five rack, with some bins empty", () => {
+    expect(RACK_BINS).toHaveLength(20);
+    expect(wines).toHaveLength(15);
+    expect(new Set(wines.map((w) => w.bin)).size).toBe(15);
+    for (const wine of wines) {
+      expect(RACK_BINS, wine.bin).toContain(wine.bin);
+      expect(wine.id).toBe(wine.bin);
+    }
+    expect(wines.map((w) => w.bin)).toEqual(RACK_BINS.filter((bin) => wines.some((w) => w.bin === bin)));
   });
 
-  it("marks every producer as sample data and keeps the numbers sane", () => {
+  it("keeps the numbers sane", () => {
     for (const wine of wines) {
-      expect(wine.producer, wine.bin).toContain("Sample");
       expect(wine.cost, wine.bin).toBeLessThan(wine.price);
       expect(wine.glass === 0 || wine.glass > 0).toBe(true);
       expect(wine.from, wine.bin).toBeLessThanOrEqual(wine.until);
@@ -32,10 +34,15 @@ describe("sample cellar", () => {
     }
   });
 
-  it("keeps wine names clear of well-known label names", () => {
-    // A short denylist of real label stems that earlier invented names echoed.
-    const stems = /cloudy bay|cool bay|long ?ridge/i;
-    for (const wine of wines) expect(`${wine.name} ${wine.producer}`, wine.bin).not.toMatch(stems);
+  it("uses only the coined producer and wine names", () => {
+    const producers: readonly string[] = SAMPLE_PRODUCERS;
+    for (const wine of wines) {
+      expect(producers, wine.bin).toContain(wine.producer);
+      // A coined name is one made-up word, never a descriptive place phrase.
+      expect(wine.name, wine.bin).toMatch(/^[A-Z][a-z]+$/);
+      expect(producers, wine.bin).not.toContain(wine.name);
+    }
+    expect(new Set(wines.map((w) => w.name)).size).toBe(wines.length);
   });
 
   it("anchors vintages and windows on the year passed in", () => {

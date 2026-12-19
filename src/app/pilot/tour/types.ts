@@ -1,8 +1,9 @@
 import type { Dispatch, SetStateAction } from "react";
 
 /**
- * Shared contract for the sample cellar tour. Everything in the tour runs on
- * in-memory synthetic data: no request leaves the page and no stock changes.
+ * Shared contract for the sample cellar tour. The tour keeps its synthetic
+ * cellar in memory: its own code makes no request and changes no real stock.
+ * The pilot shell around it still makes its usual workspace request.
  */
 export type TourRole = "collector" | "owner" | "manager" | "staff";
 export type TourScreen = "cellar" | "atlas" | "insights" | "service" | "count" | "overview";

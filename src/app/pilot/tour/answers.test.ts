@@ -23,7 +23,7 @@ describe("suggested questions", () => {
 
 describe("answer", () => {
   it("never shows staff a cost or margin figure", () => {
-    for (const query of ["What is the margin?", "What is the cellar worth?", "cost"]) {
+    for (const query of ["What is the margin?", "What is the stock worth at cost?", "What did my cellar cost?"]) {
       const result = answer(query, wines, "staff", YEAR);
       expect(result.wines).toHaveLength(0);
       expect(`${result.lead} ${result.detail ?? ""}`).not.toContain("$");
@@ -36,36 +36,45 @@ describe("answer", () => {
     const cost = held.reduce((n, w) => n + w.bottles * w.cost, 0);
     const list = held.reduce((n, w) => n + w.bottles * w.price, 0);
     const margin = Math.round((100 * (list - cost)) / list);
-    expect(answer("margin", wines, "owner", YEAR).lead).toBe(`Blended margin is ${margin}% at list price.`);
+    expect(answer("margin", wines, "owner", YEAR).lead).toBe(`Sealed stock carries a ${margin}% margin at list price.`);
     expect(answer("cost", wines, "owner", YEAR).lead).toContain(usd.format(cost));
-    expect(answer("cost", wines, "owner", YEAR).wines[0].bottles * answer("cost", wines, "owner", YEAR).wines[0].cost)
-      .toBe(Math.max(...held.map((w) => w.bottles * w.cost)));
+    const top = answer("cost", wines, "owner", YEAR).wines[0];
+    expect(top.bottles * top.cost).toBe(Math.max(...held.map((w) => w.bottles * w.cost)));
   });
 
   it("falls back when the question is outside what the list knows", () => {
     const result = answer("zzqx vortex", wines, "manager", YEAR);
-    expect(result.lead).toBe("That one is outside what the list can answer.");
+    expect(result.lead).toBe("The sample list has no answer for that.");
     expect(result.wines).toHaveLength(0);
     expect(result.next).toBeUndefined();
   });
 
   it("answers a bin token with that bin", () => {
-    const result = answer("What is in b04?", wines, "manager", YEAR);
-    const w = byBin("B04");
+    const result = answer("What is in b5?", wines, "manager", YEAR);
+    const w = byBin("B5");
     expect(result.focus).toBe("bin");
     expect(result.wines).toEqual([w]);
-    expect(result.lead).toBe(`Bin B04 holds the ${label(w)}.`);
-    expect(result.detail).toContain(`${w.remaining} ml open`);
+    expect(result.lead).toBe(`The ${label(w)} sits in bin B5.`);
+    expect(result.detail).toContain(`an open one with ${w.remaining} ml`);
   });
 
   it("recognises an open bottle and a wine that is not ready yet", () => {
-    expect(answer("What pairs with duck?", wines, "staff", YEAR).lead).toContain("already open");
-    expect(answer("What pairs with aubergine bake?", wines, "collector", YEAR).lead).toContain("outside its window");
-    expect(answer("What pairs with clams?", wines, "owner", YEAR).lead).toBe(`Open the ${label(byBin("B01"))} from bin B01.`);
+    expect(answer("What can I pour with octopus?", wines, "staff", YEAR).lead).toContain("is open already");
+    expect(answer("Which bottle goes with duck?", wines, "collector", YEAR).lead).toContain("not in its drinking window");
+    expect(answer("Which bottle goes with lamb?", wines, "owner", YEAR).lead).toContain("not in its drinking window");
+    expect(answer("Which bottle goes with risotto?", wines, "owner", YEAR).lead).toBe(`Take the ${label(byBin("C3"))} from bin C3.`);
+  });
+
+  it("answers a food question about one named wine with its suggested match", () => {
+    const w = byBin("D4");
+    const result = answer(`What food suits the ${label(w)}?`, wines, "collector", YEAR);
+    expect(result.focus).toBe("pairing");
+    expect(result.wines).toEqual([w]);
+    expect(result.lead).toBe(`Try the ${label(w)} alongside venison sausages.`);
   });
 
   it("lists low stock with empty bins first", () => {
-    const result = answer("What is running low?", wines, "manager", YEAR);
+    const result = answer("Which wines are close to running out?", wines, "manager", YEAR);
     expect(result.wines.every((w) => w.bottles <= 2)).toBe(true);
     expect(result.wines[0].bottles).toBe(0);
     expect(result.next).toBe("count");
@@ -76,29 +85,29 @@ describe("answer", () => {
   });
 
   it("finds a wine by name and reports its bin", () => {
-    const w = byBin("C04");
-    const result = answer(`Where is the ${w.name}?`, wines, "staff", YEAR);
-    expect(result.lead).toBe(`The ${label(w)} is in bin C04.`);
+    const w = byBin("D3");
+    const result = answer(`Which bin holds the ${w.name}?`, wines, "staff", YEAR);
+    expect(result.lead).toBe(`Bin D3 holds the ${label(w)}.`);
   });
 
   it("counts the wines in their window for the year passed in", () => {
     const ready = wines.filter((w) => (w.bottles > 0 || w.remaining > 0) && w.from <= YEAR && YEAR <= w.until);
-    const result = answer("What is ready to drink now?", wines, "collector", YEAR);
+    const result = answer("What should I drink this year?", wines, "collector", YEAR);
     expect(result.focus).toBe("window");
     expect(result.wines).toHaveLength(ready.length);
-    expect(result.lead).toContain(`window in ${YEAR}`);
+    expect(result.lead).toBe(`${ready.length} wines are good to drink in ${YEAR}.`);
   });
 
   it("routes only to screens the role can reach", () => {
-    expect(answer("What is open by the glass?", wines, "staff", YEAR).next).toBe("service");
+    expect(answer("Which bottles are open for pouring?", wines, "staff", YEAR).next).toBe("service");
     expect(answer("margin", wines, "collector", YEAR).next).toBe("insights");
     expect(answer("margin", wines, "owner", YEAR).next).toBe("overview");
   });
 
   it("describes windows relative to the current year", () => {
-    expect(windowText(byBin("B03"), YEAR)).toBe(`Window closed in ${YEAR - 2}`);
-    expect(windowText(byBin("A04"), YEAR)).toBe(`Hold until ${YEAR + 2}`);
-    expect(windowText(byBin("A01"), YEAR)).toBe("Last year of its window");
-    expect(windowText(byBin("A02"), YEAR)).toBe(`Drink now through ${YEAR + 3}`);
+    expect(windowText(byBin("B1"), YEAR)).toBe(`Past its best since ${YEAR}`);
+    expect(windowText(byBin("C2"), YEAR)).toBe(`Rest it until ${YEAR + 3}`);
+    expect(windowText(byBin("A5"), YEAR)).toBe("Final year to drink it");
+    expect(windowText(byBin("A4"), YEAR)).toBe(`Good to drink until ${YEAR + 4}`);
   });
 });
