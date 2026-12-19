@@ -56,8 +56,8 @@ type CompleteGroup = z.infer<typeof completeGroupSchema>;
 export const STOCK_COVERAGE_SCOPE = "active_places";
 export const ACTIVE_PLACES_NOTE = "Figures cover stock at active places only: a bottle at a place that has been "
   + "switched off is not counted, and bottle_history may still show it. An empty answer means none at active "
-  + "places, never none at the venue. uncountedBottlesPossible means a tracked bottle in scope was found, or could "
-  + "not be ruled out, at a place this read cannot see; its absence does not prove that every place was counted.";
+  + "places, never none at the venue. uncountedBottlesPossible means a tracked bottle in scope may be at a place this "
+  + "read cannot see; its absence does not prove that every place was counted.";
 
 const outputSchema = z.strictObject({
   asOf: isoTime,

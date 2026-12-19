@@ -98,7 +98,7 @@ export const UNSEEN_CHECK_MAX_PLACES = 50;
  * and a partial figure mean before it answers. Descriptions are fixed text: no
  * record value (a producer, wine or place name) is ever written into one.
  */
-export const TRUNCATED_NOTE = "When a result says truncated, records were left out: never present its counts, "
+export const TRUNCATED_NOTE = "When a result says truncated, records may have been left out: never present its counts, "
   + "lists or totals as complete. A partial figure (one marked partial or AtLeast) is a lower bound over the "
   + "records read: never state it as the amount on hand.";
 

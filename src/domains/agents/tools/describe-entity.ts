@@ -75,8 +75,11 @@ async function describePackage(ports: ToolPorts, context: ToolContext, id: strin
  * so it is described from its approvals (one bounded read) and the empty stock
  * read. A wine with neither stays not found.
  */
-/** Said as a fact too, so a reader of the facts alone never takes the figures as the whole venue. */
-const UNSEEN_FACT = { label: "uncounted bottles", value: "a tracked bottle of this wine is at a place this read cannot see" };
+/**
+ * Said as a fact too, so a reader of the facts alone never takes the figures as
+ * the whole venue. "May be": one flag covers a bottle found and a check skipped.
+ */
+const UNSEEN_FACT = { label: "uncounted bottles", value: "a tracked bottle of this wine may be at a place this read cannot see" };
 const unseenParts = (unseen: boolean) => unseen ? { uncountedBottlesPossible: true as const } : {};
 
 async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: string, stockAsOf: string,
@@ -88,7 +91,7 @@ async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: 
   const approvals = rows.filter((row) => row.wineId === id);
   // An approval left out of a cut read, or a bottle at an unseen place, could be another vintage: then none is named.
   const title = wineTitle(approvals, !truncated && !unseen);
-  // A live bottle of this wine at a place the stock read cannot see means the wine exists here: never "not found".
+  // A tracked bottle of this wine may be at a place the stock read cannot see: then the wine is not called "not found".
   if (title === null && unseen) {
     return { data: { described: true, kind: "wine", id, title: "Wine name unavailable", coverageScope: STOCK_COVERAGE_SCOPE,
       uncountedBottlesPossible: true, facts: [{ label: "on hand at active places", value: "none" }, UNSEEN_FACT] },

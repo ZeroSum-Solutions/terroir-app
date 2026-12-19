@@ -68,7 +68,7 @@ describe("a bottle at an inactive place, across tools", () => {
       .run(context({ entity: { kind: "wine", id: wine.wineId } }), "screen_describe_entity", {});
     expect(data).toEqual({ described: true, kind: "wine", id: wine.wineId, title: "Wine name unavailable",
       coverageScope: "active_places", uncountedBottlesPossible: true, facts: [{ label: "on hand at active places", value: "none" },
-        { label: "uncounted bottles", value: "a tracked bottle of this wine is at a place this read cannot see" }] });
+        { label: "uncounted bottles", value: "a tracked bottle of this wine may be at a place this read cannot see" }] });
     expect(evidence).toEqual([expect.objectContaining({ kind: "stock_read", label: "No stock at active places for this wine" })]);
     expect(truncated).toBe(true);
   });
@@ -83,7 +83,7 @@ describe("a bottle at an inactive place, across tools", () => {
     const described = await reg.run(context({ entity: { kind: "wine", id: wine.wineId } }), "screen_describe_entity", {});
     expect(described.data).toMatchObject({ uncountedBottlesPossible: true,
       facts: expect.arrayContaining([{ label: "sealed packages at active places", value: 2 },
-        { label: "uncounted bottles", value: "a tracked bottle of this wine is at a place this read cannot see" }]) });
+        { label: "uncounted bottles", value: "a tracked bottle of this wine may be at a place this read cannot see" }]) });
     expect(described.truncated).toBe(true);
   });
 
@@ -119,5 +119,22 @@ describe("a bottle at an inactive place, across tools", () => {
     const fromApproval = await createReadToolRegistry(approved.ports)
       .run(context({ entity: { kind: "wine", id: wine.wineId } }), "screen_describe_entity", {});
     expect(fromApproval.data).toMatchObject({ described: true, title: "Producer 1 · Cuvee 1" });
+  });
+
+  it("says only that a bottle may be unseen when the check was skipped above the place ceiling", async () => {
+    // 51 closed bottles prove 51 places were seen, so the check is skipped: nothing proves an unseen bottle exists.
+    const closed = Array.from({ length: UNSEEN_CHECK_MAX_PLACES + 1 }, (_, i) => bottle(i + 1, i + 1, i + 1, "closed", 0, wine));
+    const certain = /\b(?:is|are) at a place|was found|\bexists? at\b|records were left out/i;
+    for (const catalog of [[], [catalogEntry(1)]]) {
+      const skipped = fakePorts({ stock: { lots: [], bottles: closed }, catalog });
+      const registry = createReadToolRegistry(skipped.ports);
+      const result = await registry.run(context({ entity: { kind: "wine", id: wine.wineId } }), "screen_describe_entity", {});
+      expect(skipped.calls.some((call) => call.port === "unseen")).toBe(false);
+      expect(result.data).toMatchObject({ described: true, uncountedBottlesPossible: true, facts: expect.arrayContaining([
+        { label: "uncounted bottles", value: "a tracked bottle of this wine may be at a place this read cannot see" }]) });
+      expect(result.truncated).toBe(true);
+      const descriptions = registry.list(context()).map((tool) => tool.description);
+      expect(JSON.stringify([result, descriptions])).not.toMatch(certain);
+    }
   });
 });
