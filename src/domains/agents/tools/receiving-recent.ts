@@ -47,8 +47,8 @@ const outputSchema = z.strictObject({
   totals: z.strictObject({ receipts: count, packagesReceived: count, reversedReceipts: count }).optional(),
   /**
    * How many shown receipts carry their full cost list: complete (all), partial
-   * (some), unavailable (none). Present only for a caller who may see cost and
-   * only when a receipt is shown, so a cost-hidden caller learns nothing about costs.
+   * (some), unavailable (none); complete for an empty window. Present only for a
+   * caller who may see cost, so a cost-hidden caller learns nothing about costs.
    */
   costCoverage: z.enum(["complete", "partial", "unavailable"]).optional(),
 });
@@ -156,7 +156,8 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
         packagesReceived: counted.reduce((sum, receipt) => sum + (receipt.packagesReceived ?? 0), 0),
         reversedReceipts: receipts.length - counted.length,
       };
-      const costCoverage = !context.limits.canSeeCost || receipts.length === 0 ? undefined
+      // An empty window has no cost left out, so a caller who may see cost always gets a coverage.
+      const costCoverage = !context.limits.canSeeCost ? undefined
         : costed === receipts.length ? "complete" as const : costed === 0 ? "unavailable" as const : "partial" as const;
       const truncated = linesCut || costsCut || (costCoverage !== undefined && costCoverage !== "complete");
       return { data: { asOf: observedAt, since, receipts, ...(totals ? { totals } : {}), ...(costCoverage ? { costCoverage } : {}) },

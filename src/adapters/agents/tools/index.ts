@@ -6,7 +6,7 @@ import { createStockReadPort } from "./stock-ports";
 
 export { BottleReadUnavailable } from "./bottle-port";
 export { CatalogReadUnavailable, ReceiptCostUnavailable } from "./receiving-ports";
-export { custodyScope, pilotScope } from "./stock-ports";
+export { custodyScope, pilotScope, UnseenBottleUnavailable } from "./stock-ports";
 
 /**
  * Ports for the read tools over the caller's OWN authenticated client. Never

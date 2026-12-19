@@ -83,6 +83,8 @@ export type FakeData = {
   /** Receipt reads after the first, in order: lets a test change the records between reads. */
   laterReceipts?: ReceiptLineRow[][];
   fail?: boolean;
+  /** What the unseen-bottle check answers: a live tracked bottle at a place the stock read cannot see. */
+  unseenBottle?: boolean;
 };
 
 /** In-memory ports that record every call. They do NOT filter by scope: the domain must. */
@@ -93,7 +95,10 @@ export function fakePorts(data: FakeData = {}) {
     if (data.fail) throw new Error("synthetic transport failure");
   };
   const ports: ToolPorts = {
-    stock: { async readStock(scope) { record("stock", scope); return { lots: [], bottles: [], observedAt: OBSERVED, ...data.stock }; } },
+    stock: {
+      async readStock(scope) { record("stock", scope); return { lots: [], bottles: [], observedAt: OBSERVED, ...data.stock }; },
+      async findUnseenBottle(scope, filter, seenLocationIds) { record("unseen", scope, filter, seenLocationIds); return data.unseenBottle ?? false; },
+    },
     bottles: { async readBottle(scope, bottleId) {
       record("bottles", scope, bottleId);
       return data.bottles?.find((row) => row.bottleId === bottleId) ?? null;

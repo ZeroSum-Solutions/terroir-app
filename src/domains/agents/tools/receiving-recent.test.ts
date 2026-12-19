@@ -102,6 +102,13 @@ describe("receiving_recent", () => {
     expect(truncated).toBe(false);
   });
 
+  it("gives a cost-visible caller complete cost coverage for an empty window, without a cost read", async () => {
+    const { data, truncated, calls } = await run({ days: 1 }, { canSeeCost: true });
+    expect(data).toMatchObject({ receipts: [], costCoverage: "complete" });
+    expect(truncated).toBe(false);
+    expect(calls.some((call) => call.port === "costs")).toBe(false);
+  });
+
   it("marks truncated when the cost read was cut, and gives no cost list to a receipt read part-way or not at all", async () => {
     // Two of the first receipt's three components fit: a list of two would look like its whole cost.
     const costs = [costRow(1, 1), costRow(2, 1), costRow(3, 1)];

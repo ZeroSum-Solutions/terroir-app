@@ -44,7 +44,7 @@ function stubClient(results: Record<string, Answer | Answer[]>) {
   };
   const client = { from(table: string) {
     const query: Record<string, unknown> = {};
-    for (const method of ["select", "eq", "in", "order", "limit"]) {
+    for (const method of ["select", "eq", "in", "not", "order", "limit"]) {
       query[method] = (...args: unknown[]) => { calls.push([table, method, ...args]); return query; };
     }
     query.then = (resolve: (value: unknown) => unknown) => Promise.resolve(answer(table)).then(resolve);
@@ -80,8 +80,25 @@ describe("agent tool ports over the pilot reads", () => {
     const context = { version: 1 as const, actor: { userId: id(10), memberId: id(11), role: "staff", capabilities: ["can_receive", "can_view_catalog"], grantRevision: "g" },
       place: { businessId: id(1), venueId: id(2), timezone: "UTC" }, screen: { route: "/pilot/stock" }, conversation: { id: "c", turn: 1 },
       limits: { maxToolCalls: 4, maxRows: 10, canSeeCost: false }, policyRevision: "p" };
-    const result = await createAgentReadToolRegistry(stubClient({}).client, now).run(context, "stock_on_hand", {});
+    const result = await createAgentReadToolRegistry(stubClient({ physical_bottles: { data: [], error: null } }).client, now)
+      .run(context, "stock_on_hand", {});
     expect(result.data).toMatchObject({ totalsAtActivePlaces: { sealedPackages: 4, openBottles: 0 } });
+    expect(result.data).not.toHaveProperty("uncountedBottlesPossible");
+  });
+
+  it("looks for one live tracked bottle at a place the stock read did not see, scoped to the venue and the wine", async () => {
+    const found = stubClient({ physical_bottles: { data: [{ id: id(599) }], error: null } });
+    expect(await createAgentToolPorts(found.client, now).stock.findUnseenBottle(scope, { wineId: id(101) }, [id(402), id(401)])).toBe(true);
+    expect(found.calls).toEqual([["physical_bottles", "select", "id"], ["physical_bottles", "eq", "owner_tenant_id", id(1)],
+      ["physical_bottles", "eq", "venue_id", id(2)], ["physical_bottles", "eq", "retired", false],
+      ["physical_bottles", "in", "status", ["sealed", "open"]], ["physical_bottles", "eq", "wine_id", id(101)],
+      ["physical_bottles", "not", "custody_location_id", "in", `(${id(401)},${id(402)})`], ["physical_bottles", "limit", 1]]);
+    const none = stubClient({ physical_bottles: { data: [], error: null } });
+    expect(await createAgentToolPorts(none.client, now).stock.findUnseenBottle(scope, {}, [])).toBe(false);
+    expect(none.calls.map((call) => call[1])).toEqual(["select", "eq", "eq", "eq", "in", "limit"]);
+    const failing = stubClient({ physical_bottles: { data: null, error: { message: "down" } } });
+    await expect(createAgentToolPorts(failing.client, now).stock.findUnseenBottle(scope, {}, [])).rejects.toThrow("unseen_bottle_unavailable");
+    await expect(createAgentToolPorts(none.client, now).stock.findUnseenBottle(scope, {}, ["not-a-uuid"])).rejects.toThrow();
   });
 
   it("maps receipt history and the catalog through the pilot scope", async () => {

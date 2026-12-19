@@ -48,6 +48,14 @@ export type StockSnapshot = { lots: StockLotRow[]; bottles: StockBottleRow[]; ob
 
 export interface StockReadPort {
   readStock(scope: ToolScope): Promise<StockSnapshot>;
+  /**
+   * Whether a live tracked bottle (sealed or open, not retired) of this venue,
+   * and of this wine when given, sits at a place outside `seenLocationIds`:
+   * one the stock read did not see, such as a place that was switched off.
+   * Reads at most one row. True proves such a bottle exists; false proves
+   * nothing about sealed packages without tracked bottles.
+   */
+  findUnseenBottle(scope: ToolScope, filter: { wineId?: string }, seenLocationIds: string[]): Promise<boolean>;
 }
 
 export type BottleEventKind = "open" | "pour" | "waste" | "close" | "undo" | "count" | "move";

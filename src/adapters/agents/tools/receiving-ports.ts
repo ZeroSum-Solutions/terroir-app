@@ -39,8 +39,8 @@ const catalogRowSchema = z.object({
 /**
  * A page asked for `limit + 1` rows with an exact count is whole only when it
  * holds `min(count, limit + 1)` rows. PostgREST can cap a response below the
- * requested limit without an error, so a short page is refused here rather
- * than read as "that is all there is".
+ * requested limit without an error, so a short page is never read as "that is
+ * all there is": the catalog read refuses it and the cost read marks it cut.
  */
 function pageIsWhole(rows: unknown[], count: number | null | undefined, limit: number): boolean {
   return typeof count === "number" && Number.isSafeInteger(count) && count >= 0

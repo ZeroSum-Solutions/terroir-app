@@ -1,9 +1,13 @@
 import type { CustodyScope } from "@/domains/custody/contract";
 import type { StockIdentity } from "@/domains/custody/stock-read";
 import type { PilotScope } from "@/domains/pilot/receiving";
+import { z } from "zod";
+
 import type { StockReadPort, ToolScope, WineIdentity } from "@/domains/agents/tools";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+
+const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).transform((id) => id.toLowerCase());
 
 /**
  * The one mapping from a tool scope to the pilot read scopes.
@@ -50,5 +54,28 @@ export function createStockReadPort(client: ReceivingDb, now: () => Date): Stock
         })),
       };
     },
+
+    /**
+     * One row at most from `physical_bottles`, whose read policy checks the
+     * business and venue but not the place, so it still sees a bottle at a
+     * place that was switched off. Live means not retired and sealed or open.
+     */
+    async findUnseenBottle(scope, filter, seenLocationIds) {
+      const seen = [...new Set(seenLocationIds.map((id) => uuid.parse(id)))].sort();
+      let query = client.from("physical_bottles").select("id").eq("owner_tenant_id", scope.businessId)
+        .eq("venue_id", scope.venueId).eq("retired", false).in("status", ["sealed", "open"]);
+      if (filter.wineId !== undefined) query = query.eq("wine_id", uuid.parse(filter.wineId));
+      if (seen.length > 0) query = query.not("custody_location_id", "in", `(${seen.join(",")})`);
+      const { data, error } = await query.limit(1);
+      if (error || !Array.isArray(data)) throw new UnseenBottleUnavailable("unseen_bottle_unavailable");
+      return data.length > 0;
+    },
   };
+}
+
+export class UnseenBottleUnavailable extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "UnseenBottleUnavailable";
+  }
 }

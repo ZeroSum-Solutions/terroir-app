@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { scopeOf } from "./context";
+import { scopeOf, type ToolScope } from "./context";
 import {
   isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, ToolRefusal, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
@@ -55,12 +55,15 @@ type CompleteGroup = z.infer<typeof completeGroupSchema>;
 export const STOCK_COVERAGE_SCOPE = "active_places";
 export const ACTIVE_PLACES_NOTE = "Figures cover stock at active places only: a bottle at a place that has been "
   + "switched off is not counted, and bottle_history may still show it. An empty answer means none at active "
-  + "places, never none at the venue.";
+  + "places, never none at the venue. uncountedBottlesPossible means a tracked bottle in scope was found at a place "
+  + "this read cannot see; its absence does not prove that every place was counted.";
 
 const outputSchema = z.strictObject({
   asOf: isoTime,
   /** Always "active_places": what the figures, and an empty answer, cover. */
   coverageScope: z.literal(STOCK_COVERAGE_SCOPE),
+  /** Present only when a live tracked bottle in scope sits at a place the stock read did not see. */
+  uncountedBottlesPossible: z.literal(true).optional(),
   groups: z.array(groupSchema),
   /** Present only when every group is shown in full: a partial total is never returned. */
   totalsAtActivePlaces: z.strictObject({ sealedPackages: count, openBottles: count, openRemainingMl: count, groups: count })
@@ -197,6 +200,31 @@ export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap
   };
 }
 
+/**
+ * Whether a live tracked bottle in scope sits at a place the snapshot did not
+ * see. A package is checked through its wine (from stock, else from the
+ * catalog), so another bottle size of that wine can raise it: it says
+ * "possible", never "known". One bounded read; a package with no wine found is
+ * not checked.
+ */
+export async function unseenBottlePossible(ports: ToolPorts, scope: ToolScope, snapshot: StockSnapshot,
+  filter: StockFilter): Promise<boolean> {
+  let wineId = filter.wineId?.toLowerCase();
+  if (wineId === undefined && filter.packageId !== undefined) {
+    const packageId = filter.packageId.toLowerCase();
+    wineId = [...snapshot.lots, ...snapshot.bottles].find((row) => row.identity.packageId === packageId)?.identity.wineId;
+    if (wineId === undefined) {
+      const entries = await ports.catalog.readPackage(scope, packageId);
+      assertScoped(scope, entries);
+      wineId = entries.find((entry) => entry.packageId === packageId)?.wineId;
+      if (wineId === undefined) return false;
+    }
+  }
+  const seen = [...new Set(snapshot.bottles.filter((row) => wineId === undefined || row.identity.wineId === wineId)
+    .map((row) => row.locationId))].sort();
+  return ports.stock.findUnseenBottle(scope, wineId === undefined ? {} : { wineId }, seen);
+}
+
 export function stockOnHandTool(ports: ToolPorts): AgentTool<StockOnHandInput, StockOnHandOutput> {
   return {
     name: "stock_on_hand",
@@ -213,11 +241,13 @@ export function stockOnHandTool(ports: ToolPorts): AgentTool<StockOnHandInput, S
       const snapshot = await ports.stock.readStock(scope);
       assertScoped(scope, [...snapshot.lots, ...snapshot.bottles]);
       const summary = summarizeStock(snapshot, input, rowCap(context));
+      const unseen = await unseenBottlePossible(ports, scope, snapshot, input);
       return {
-        data: { asOf: snapshot.observedAt, coverageScope: STOCK_COVERAGE_SCOPE, groups: summary.groups,
+        data: { asOf: snapshot.observedAt, coverageScope: STOCK_COVERAGE_SCOPE,
+          ...(unseen ? { uncountedBottlesPossible: true as const } : {}), groups: summary.groups,
           ...(summary.totals ? { totalsAtActivePlaces: summary.totals } : {}) },
         evidence: summary.evidence,
-        truncated: summary.truncated,
+        truncated: summary.truncated || unseen,
       };
     },
   };

@@ -9,7 +9,7 @@ import { evidenceRef, receiptName, wineLabel, wineTitle } from "./labels";
 import { assertScoped, type ToolPorts } from "./ports";
 import { readReceiptsConsistently } from "./receipt-read";
 import { lineEvidence, reversalEvidence } from "./receiving-recent";
-import { ACTIVE_PLACES_NOTE, STOCK_COVERAGE_SCOPE, summarizeStock } from "./stock-on-hand";
+import { ACTIVE_PLACES_NOTE, STOCK_COVERAGE_SCOPE, summarizeStock, unseenBottlePossible } from "./stock-on-hand";
 
 /** Rows and refs one description may use. */
 const budgetOf = (context: ToolContext) => Math.min(rowCap(context), TOOL_EVIDENCE_CEILING);
@@ -26,7 +26,9 @@ const outputSchema = z.union([
     kind: z.enum(ENTITY_KINDS).optional(),
   }),
   // A wine or package description speaks about stock, and the stock reader sees active places only.
-  z.strictObject({ ...describedHead, kind: z.enum(["wine", "package"]), coverageScope: z.literal(STOCK_COVERAGE_SCOPE) }),
+  z.strictObject({ ...describedHead, kind: z.enum(["wine", "package"]), coverageScope: z.literal(STOCK_COVERAGE_SCOPE),
+    /** Present only when a live tracked bottle of this wine sits at a place the stock read did not see. */
+    uncountedBottlesPossible: z.literal(true).optional() }),
   z.strictObject({ ...describedHead, kind: z.enum(["bottle", "delivery"]) }),
 ]);
 export type DescribeEntityOutput = z.infer<typeof outputSchema>;
@@ -73,7 +75,12 @@ async function describePackage(ports: ToolPorts, context: ToolContext, id: strin
  * so it is described from its approvals (one bounded read) and the empty stock
  * read. A wine with neither stays not found.
  */
-async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: string, stockAsOf: string): Promise<Result> {
+/** Said as a fact too, so a reader of the facts alone never takes the figures as the whole venue. */
+const UNSEEN_FACT = { label: "uncounted bottles", value: "a tracked bottle of this wine is at a place this read cannot see" };
+const unseenParts = (unseen: boolean) => unseen ? { uncountedBottlesPossible: true as const } : {};
+
+async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: string, stockAsOf: string,
+  unseen: boolean): Promise<Result> {
   const scope = scopeOf(context);
   // One ref is the empty stock read; at least one approval is always read, so a small budget still finds the wine.
   const { rows, truncated } = await ports.catalog.readWine(scope, id, Math.max(1, budgetOf(context) - 1));
@@ -87,11 +94,12 @@ async function describeApprovedWine(ports: ToolPorts, context: ToolContext, id: 
     evidenceRef("stock_read", scope.venueId, `no stock of ${title} at active places of this venue`, stockAsOf),
     ...approvals.map((row) => evidenceRef("catalog_approval", row.approvalId, `approved · ${wineLabel(row)}`, asOf)),
   ];
-  return { data: { described: true, kind: "wine", id, title, coverageScope: STOCK_COVERAGE_SCOPE, facts: [
+  return { data: { described: true, kind: "wine", id, title, coverageScope: STOCK_COVERAGE_SCOPE, ...unseenParts(unseen), facts: [
     { label: "on hand at active places", value: "none" },
     { label: "approved at this venue", value: "yes" },
     ...(truncated ? [] : [{ label: "approved packages", value: approvals.length }]),
-  ] }, evidence, truncated };
+    ...(unseen ? [UNSEEN_FACT] : []),
+  ] }, evidence, truncated: truncated || unseen };
 }
 
 async function describeWine(ports: ToolPorts, context: ToolContext, id: string): Promise<Result> {
@@ -100,15 +108,16 @@ async function describeWine(ports: ToolPorts, context: ToolContext, id: string):
   assertScoped(scope, [...snapshot.lots, ...snapshot.bottles]);
   const summary = summarizeStock(snapshot, { wineId: id }, rowCap(context));
   const title = wineTitle(summary.identities, !summary.truncated);
-  if (title === null) return describeApprovedWine(ports, context, id, snapshot.observedAt);
+  const unseen = await unseenBottlePossible(ports, scope, snapshot, { wineId: id });
+  if (title === null) return describeApprovedWine(ports, context, id, snapshot.observedAt, unseen);
   // A group is a package at a place, so a 750 ml and a magnum on one rack are one place.
   const facts = summary.totals ? [
     { label: "sealed packages at active places", value: summary.totals.sealedPackages },
     { label: "open bottles at active places", value: summary.totals.openBottles },
     { label: "active places", value: new Set(summary.groups.map((group) => group.locationId)).size },
   ] : [{ label: "on hand at active places", value: "too many records to total here; use stock_on_hand" }];
-  return { data: { described: true, kind: "wine", id, title, coverageScope: STOCK_COVERAGE_SCOPE, facts },
-    evidence: summary.evidence, truncated: summary.truncated };
+  return { data: { described: true, kind: "wine", id, title, coverageScope: STOCK_COVERAGE_SCOPE, ...unseenParts(unseen),
+    facts: [...facts, ...(unseen ? [UNSEEN_FACT] : [])] }, evidence: summary.evidence, truncated: summary.truncated || unseen };
 }
 
 async function describeDelivery(ports: ToolPorts, context: ToolContext, id: string): Promise<Result> {
