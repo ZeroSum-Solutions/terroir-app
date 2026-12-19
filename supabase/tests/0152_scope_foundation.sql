@@ -187,9 +187,15 @@ SELECT ok(
      'tenants_subtype_integrity_ct','businesses_subtype_integrity_ct','personal_contexts_subtype_integrity_ct')),
   'subtype triggers are initially deferred'
 );
-SELECT is((SELECT count(*)::integer FROM public.tenants), 3, 'fixture has three complete tenants');
-SELECT is((SELECT count(*)::integer FROM public.businesses), 2, 'fixture has two businesses');
-SELECT is((SELECT count(*)::integer FROM public.personal_contexts), 1, 'fixture has one personal context');
+-- Scope: only the fixture's tenant ids, which this transaction inserted; no database code creates tenants.
+-- Proves each fixture tenant committed its subtype row past the deferred subtype triggers.
+SELECT is((SELECT count(*)::integer FROM public.tenants t WHERE t.id IN ('14000000-0000-0000-0000-000000000001','14000000-0000-0000-0000-000000000002','14000000-0000-0000-0000-000000000003')
+  AND (EXISTS (SELECT 1 FROM public.businesses b WHERE b.id = t.id)
+    OR EXISTS (SELECT 1 FROM public.personal_contexts p WHERE p.id = t.id))), 3, 'fixture has three complete tenants');
+-- Proves exactly two of the fixture's tenants are businesses.
+SELECT is((SELECT count(*)::integer FROM public.businesses WHERE id IN ('14000000-0000-0000-0000-000000000001','14000000-0000-0000-0000-000000000002','14000000-0000-0000-0000-000000000003')), 2, 'fixture has two businesses');
+-- Proves exactly one of the fixture's tenants is a personal context.
+SELECT is((SELECT count(*)::integer FROM public.personal_contexts WHERE id IN ('14000000-0000-0000-0000-000000000001','14000000-0000-0000-0000-000000000002','14000000-0000-0000-0000-000000000003')), 1, 'fixture has one personal context');
 SELECT is(
   (SELECT count(*)::integer FROM public.scope_grants
    WHERE actor_id = '12000000-0000-0000-0000-000000000001'),

@@ -60,9 +60,13 @@ set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 select throws_ok($$select pg_temp.stock_call(1,pg_temp.stock_command('receive',1,'{"cost_minor":"0","currency":"USD"}'))$$,'42501','STOCK_PERMISSION_DENIED','revoked cost permission denies replay');
 reset role;
-select is((select count(*) from public.stock_operations),5::bigint,'failures and replays create no successful operation');
-select ok(not exists(select 1 from public.stock_postings group by movement_id,lot_id,unit_kind having sum(quantity_delta::numeric)<>0),'all movements conserve each lot');
-select ok(not exists(select 1 from public.stock_balances b where b.quantity<>(select sum(p.quantity_delta::numeric) from public.stock_postings p where p.lot_id=b.lot_id and p.account_id=b.account_id)),'balances exactly project immutable postings');
+-- Scope for the next three: the fixture's business tenants, inserted by this transaction, so other runs' committed ledger rows never count.
+-- Proves only this suite's five successful commands wrote operations; failures and replays wrote none.
+select is((select count(*) from public.stock_operations where owner_tenant_id in ('f1534000-0000-4000-8000-000000000001','f1534000-0000-4000-8000-000000000002')),5::bigint,'failures and replays create no successful operation');
+-- Proves every movement this suite made conserves each lot.
+select ok(not exists(select 1 from public.stock_postings where owner_tenant_id in ('f1534000-0000-4000-8000-000000000001','f1534000-0000-4000-8000-000000000002') group by movement_id,lot_id,unit_kind having sum(quantity_delta::numeric)<>0),'all movements conserve each lot');
+-- Proves every balance this suite produced equals the sum of its immutable postings.
+select ok(not exists(select 1 from public.stock_balances b where b.owner_tenant_id in ('f1534000-0000-4000-8000-000000000001','f1534000-0000-4000-8000-000000000002') and b.quantity<>(select sum(p.quantity_delta::numeric) from public.stock_postings p where p.lot_id=b.lot_id and p.account_id=b.account_id)),'balances exactly project immutable postings');
 select throws_ok($$update public.stock_postings set quantity_delta=quantity_delta+1$$,'23514','STOCK_HISTORY_IMMUTABLE','postings cannot be edited');
 select throws_ok($$delete from public.stock_operations$$,'23514','STOCK_HISTORY_IMMUTABLE','successful operation history cannot be deleted');
 -- Corruption probes are transaction-local test triggers, never production failpoints.
@@ -94,12 +98,13 @@ select throws_ok($$select pg_temp.stock_call(6,pg_temp.stock_command('replace',1
 select set_config('stock_test.corruption','',true);
 drop trigger stock_test_corrupt_operation on public.stock_operations;
 drop trigger stock_test_corrupt_receipt on public.receipts;
+-- Proves the deferred drift check rejects a zero phantom balance on one of this suite's own lots (not the stack's lowest lot id).
 select throws_ok($$
  insert into public.stock_accounts(id,owner_tenant_id,custody_location_id,kind,unit_kind)
  select 'f153a000-0000-4000-8000-000000000001',tenant_id,id,'quarantine','package' from public.custody_locations
  where tenant_id='f1534000-0000-4000-8000-000000000001' and venue_id='f1535000-0000-4000-8000-000000000001';
  insert into public.stock_balances(owner_tenant_id,lot_id,account_id,unit_kind,quantity,posting_version,updated_at)
- select owner_tenant_id,id,'f153a000-0000-4000-8000-000000000001','package',0,1,now() from public.stock_lots order by id limit 1;
+ select owner_tenant_id,id,'f153a000-0000-4000-8000-000000000001','package',0,1,now() from public.stock_lots where owner_tenant_id='f1534000-0000-4000-8000-000000000001' order by id limit 1;
  set constraints all immediate;
 $$,'23514','STOCK_BALANCE_DRIFT','zero phantom balance with no postings rejected at deferred boundary');
 select throws_ok($$insert into public.custody_locations(tenant_id,kind,name) values('f1534000-0000-4000-8000-000000000001','venue','Invalid venue-less root')$$,'23514',null,'venue root requires venue');
