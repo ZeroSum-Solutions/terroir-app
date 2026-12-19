@@ -236,7 +236,7 @@ test("each kept shared file selects every full list", () => {
 
 test("each narrowed root file selects the related run: a module through vitest's graph, any other file with the fs-reading run", () => {
   for (const file of ["components.json", "railway.toml", "railway.worker.toml", ".gitignore", ".gitleaks.toml",
-    ".railwayignore", ".env.example", ".env.local.example", "app_spec.txt", "claude-progress.txt"]) {
+    ".railwayignore", ".env.example", ".env.local.example", "app_spec.txt"]) {
     assert.equal(classifyFile(file), "root", file);
     const plan = pr([file]);
     assert.equal(plan.vitest, "related", file);
