@@ -128,6 +128,19 @@ describe("POST /api/pilot/agent/turn", () => {
     expect(transportClientMock).not.toHaveBeenCalled();
   });
 
+  it("serializes a tool-backed answer with its evidence groups and the trimmed flag", async () => {
+    resolveAssistantMock.mockReturnValue({ model: scriptedModel([{ kind: "tool", callId: "c1", name: "catalog.find", input: {} },
+      { kind: "say", text: "Six bottles of Sample Reserve 2019 are on the open delivery." }]), tools: fakeTools(), buildContext: async () => placed() });
+    const response = await POST(post("/turn", ASK));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.result).toEqual({ kind: "answer", text: "Six bottles of Sample Reserve 2019 are on the open delivery.", evidenceTrimmed: false,
+      evidence: [{ callId: "c1", tool: "catalog.find", observed: 1, dropped: 0, trimmed: false,
+        refs: [{ kind: "package", id: PACKAGE, label: "Sample Reserve 2019, 750 ml", asOf: "2026-12-01T10:00:00Z" }] }] });
+    expect(body.message).toBe("Six bottles of Sample Reserve 2019 are on the open delivery.");
+    expect(transportClientMock).not.toHaveBeenCalled();
+  });
+
   it("refuses a proposal for a person without the receiving capability", async () => {
     resolveAssistantMock.mockReturnValue({ model: scriptedModel([{ kind: "propose", intent: SIX }]), tools: fakeTools(),
       buildContext: async () => ({ ...placed(), actor: { ...placed().actor, capabilities: [] } }) });
