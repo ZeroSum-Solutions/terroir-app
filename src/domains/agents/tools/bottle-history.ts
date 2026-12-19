@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { scopeOf } from "./context";
 import {
-  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
+  isoTime, rowCap, STOCK_ADVISORY_NOTE, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type BottleRecord, type ToolPorts } from "./ports";
@@ -76,7 +76,7 @@ export function bottleHistoryTool(ports: ToolPorts): AgentTool<BottleHistoryInpu
     description: "Where one tracked bottle is, how much is left, and what happened to it (opened, poured, wasted, "
       + "moved, counted, closed), from the bottle's own ledger events at this venue. placeUnavailable means the "
       + "bottle's place could not be read: never name a place for it. A null wine means its name could not be read: "
-      + "the wine is still the one named by wineId. " + TRUNCATED_NOTE,
+      + "the wine is still the one named by wineId. " + STOCK_ADVISORY_NOTE + " " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],

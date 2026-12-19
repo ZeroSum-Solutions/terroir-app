@@ -44,6 +44,12 @@ export type StockBottleRow = Scoped & {
   identity: WineIdentity;
 };
 
+/**
+ * One read of the venue's stock, taken once per turn. ADVISORY: it is never a
+ * precondition for a quantity, because confirming a receiving proposal
+ * rechecks the catalog and the proposal's basis, not these balances (see
+ * STOCK_ADVISORY_NOTE in ./contract.ts).
+ */
 export type StockSnapshot = { lots: StockLotRow[]; bottles: StockBottleRow[]; observedAt: string };
 
 export interface StockReadPort {

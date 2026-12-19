@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { scopeOf, type ToolScope } from "./context";
 import {
-  isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, ToolRefusal, toolUuid, TRUNCATED_NOTE, UNSEEN_CHECK_MAX_PLACES,
+  isoTime, rowCap, STOCK_ADVISORY_NOTE, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, ToolRefusal, toolUuid, TRUNCATED_NOTE, UNSEEN_CHECK_MAX_PLACES,
   type AgentTool, type EvidenceRef,
 } from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
@@ -235,7 +235,7 @@ export function stockOnHandTool(ports: ToolPorts): AgentTool<StockOnHandInput, S
     description: "What is in stock at this venue right now, by wine and place: sealed packages and open bottles, "
       + "counted from the stock ledger. Filter by packageId or wineId, or leave both out for the whole venue. "
       + "A group with coverage partial has more records than one answer can cite: its AtLeast figures are lower "
-      + "bounds, so never state one as the amount on hand. " + ACTIVE_PLACES_NOTE + " " + TRUNCATED_NOTE,
+      + "bounds, so never state one as the amount on hand. " + ACTIVE_PLACES_NOTE + " " + STOCK_ADVISORY_NOTE + " " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],

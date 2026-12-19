@@ -44,6 +44,11 @@ describe("tool registry", () => {
       expect(tool.description).toMatch(/never .*amount on hand/i);
     }
     expect(description("stock_on_hand")).toMatch(/coverage partial/);
+    // Stock observations are advisory: no confirmation rechecks a balance, so no stock figure is a precondition.
+    for (const name of ["stock_on_hand", "bottle_history", "screen_describe_entity"]) {
+      expect(description(name)).toMatch(/advisory/);
+      expect(description(name)).toMatch(/never .*precondition/i);
+    }
     for (const name of ["stock_on_hand", "screen_describe_entity"]) {
       expect(description(name)).toMatch(/active places only/);
       expect(description(name)).toMatch(/switched off is not counted.*bottle_history/);
