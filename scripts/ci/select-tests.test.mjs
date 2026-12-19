@@ -308,10 +308,15 @@ test("import following works on the real tree: a test reaches fs only through an
   assert.ok(!/node:fs/u.test(text), "the helper reader does not read files itself");
   assert.ok(selector.localImports(repoRoot, helperDocReader, text).includes("src/test/fixtures/pilot.ts"));
   assert.ok(selector.reaches(repoRoot, helperDocReader, (/** @type {string} */ source) => /node:fs/u.test(source)));
-  // The guard scan on the real tree equals the list, and no tracked src test has an unresolvable specifier.
+  // The guard scan on the real tree equals the list, and every tracked src test with an unresolvable
+  // specifier (outside the live suites) is in the fs-reading run.
   assert.deepEqual(guardedLiveSuites(), liveDbSuites(repoRoot));
-  const unknown = trackedSrcTests().filter(file => selector.moduleSpecifiers(readFileSync(join(repoRoot, file), "utf8")).unresolvable);
-  assert.deepEqual(unknown, []);
+  const live = new Set(liveDbSuites(repoRoot));
+  const selected = new Set(fsReadingTests(repoRoot, ["src"]));
+  for (const file of trackedSrcTests()) {
+    if (live.has(file) || !selector.moduleSpecifiers(readFileSync(join(repoRoot, file), "utf8")).unresolvable) continue;
+    assert.ok(selected.has(file), `${file} names a module with a template expression but is not in the fs-reading run`);
+  }
 });
 
 test("the fs scan follows a template import of the pilot fixture and always runs an expression import", () => {
