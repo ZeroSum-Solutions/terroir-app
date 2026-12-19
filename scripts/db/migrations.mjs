@@ -9,13 +9,28 @@ const FILE = /^(\d{4})_([a-z0-9_]+)\.sql$/;
 // PREPARE TRANSACTION needs here) would split a file from its history row, which
 // share one `psql -1` transaction.
 const TRANSACTION_HEADS = new Set(["abort", "begin", "commit", "end", "prepare", "release", "rollback", "savepoint", "start"]);
-const IDENT_START = /[\p{L}_]/u;
-const IDENT_PART = /[\p{L}\p{N}_$]/u;
-const TAG_PART = /[\p{L}\p{N}_]/u;
+// psql's and the server's lexer classes (psqlscan.l, scan.l): every byte at or above
+// 0x80 is an identifier character, and only these six are blanks. Indexing is by
+// UTF-16 unit, and every unit of a non-ASCII character is at or above U+0080.
+const IDENT_START = /[A-Za-z_\u0080-\uffff]/;
+const IDENT_PART = /[A-Za-z_\u0080-\uffff0-9$]/;
+const TAG_PART = /[A-Za-z_\u0080-\uffff0-9]/;
+const BLANK = /[ \t\n\r\f\v]/;
 
-function quotedEnd(sql, i, quote, backslashEscapes) {
+/**
+ * Index just past a quoted span that opens at `i`. `escapes` reads a backslash as
+ * escaping the next character (E'' strings). In a string without escapes, `diverge`
+ * is told about every quote that follows an odd run of backslashes: the one place
+ * where the reading with standard_conforming_strings off (escapes in every '' string)
+ * ends the string elsewhere.
+ */
+function quotedEnd(sql, i, quote, escapes, diverge) {
+  let backslashes = 0;
   for (let j = i + 1; j < sql.length; j += 1) {
-    if (backslashEscapes && sql[j] === "\\") { j += 1; continue; }
+    if (escapes && sql[j] === "\\") { j += 1; continue; }
+    if (sql[j] === "\\") { backslashes += 1; continue; }
+    if (sql[j] === quote && backslashes % 2 === 1) diverge?.(j);
+    backslashes = 0;
     if (sql[j] !== quote) continue;
     if (sql[j + 1] !== quote) return j + 1;
     j += 1;
@@ -33,9 +48,12 @@ function blockCommentEnd(sql, i) {
   throw new Error("unterminated block comment");
 }
 
-/** Index just past a dollar-quoted body that opens at `i`, or -1 when `$` opens none ($1, x$y). */
+/**
+ * Index just past a dollar-quoted body that opens at `i`, or -1 when `$` opens none
+ * ($1, a lone $). The scanner reaches a `$` only at a token start (an identifier,
+ * x$y included, is consumed whole), so `1$$` opens a quote here as it does in psql.
+ */
 function dollarQuoteEnd(sql, i) {
-  if (IDENT_PART.test(sql[i - 1] ?? " ")) return -1;
   let j = i + 1;
   if (sql[j] !== "$") {
     if (!IDENT_START.test(sql[j] ?? "")) return -1;
@@ -49,19 +67,11 @@ function dollarQuoteEnd(sql, i) {
 }
 
 /**
- * What in a SQL file would break the one transaction `psql -1` runs it in, as
- * "line N: <keyword or meta-command>" entries (empty when none). A small lexer
- * skips -- and nested block comments, '' strings (backslash escapes only in E''),
- * quoted identifiers and dollar-quoted bodies, then reports (a) every top-level
- * statement whose first keyword is in TRANSACTION_HEADS and (b) every backslash
- * outside those spans: psql reads an unquoted backslash anywhere as a meta-command
- * (\q, \i, \!), and no SQL token holds one. PL/pgSQL BEGIN/END sits in a quoted
- * body and is never reported. A SQL-standard BEGIN ATOMIC body is reported
- * (fails closed); no migration uses one. Throws on an unterminated span.
- * @param {string} sql
- * @returns {string[]}
+ * One reading of the file. `plainEscapes` is how a plain '' (or N'') string reads:
+ * false with standard_conforming_strings on, true with it off. E'' always takes
+ * backslash escapes; B'', X'' and U&'' never do.
  */
-export function transactionControlIn(sql) {
+function scan(sql, plainEscapes, diverge) {
   const found = [];
   const lineAt = (index) => sql.slice(0, index).split("\n").length;
   let head = null;
@@ -70,12 +80,17 @@ export function transactionControlIn(sql) {
     if (TRANSACTION_HEADS.has(head)) found.push(`line ${lineAt(headAt)}: ${head}`);
     head = null;
   };
+  const string = (at, prefix) => {
+    const plain = prefix === "" || prefix === "n";
+    const escapes = prefix === "e" || (plainEscapes && plain);
+    return quotedEnd(sql, at, "'", escapes, plain && diverge ? (j) => diverge(lineAt(j)) : undefined);
+  };
   for (let i = 0; i < sql.length;) {
     const ch = sql[i];
     // A line comment ends at LF or CR, as in the PostgreSQL and psql lexers.
     if (ch === "-" && sql[i + 1] === "-") { while (i < sql.length && sql[i] !== "\n" && sql[i] !== "\r") i += 1; continue; }
     if (ch === "/" && sql[i + 1] === "*") { i = blockCommentEnd(sql, i); continue; }
-    if (/\s/.test(ch)) { i += 1; continue; }
+    if (BLANK.test(ch)) { i += 1; continue; }
     if (ch === ";") { endStatement(); i += 1; continue; }
     if (ch === "\\") {
       found.push(`line ${lineAt(i)}: psql meta-command ${/^\\\S*/.exec(sql.slice(i))[0]}`);
@@ -83,16 +98,18 @@ export function transactionControlIn(sql) {
       continue;
     }
     if (head === null) { head = ""; headAt = i; }
-    if (IDENT_START.test(ch) && !IDENT_PART.test(sql[i - 1] ?? " ")) {
+    if (IDENT_START.test(ch)) {
       let j = i;
       while (j < sql.length && IDENT_PART.test(sql[j])) j += 1;
       const word = sql.slice(i, j).toLowerCase();
       if (headAt === i) head = word;
-      // E'...' takes backslash escapes; the other prefixes (B, X, N, U&) do not.
-      i = sql[j] === "'" ? quotedEnd(sql, j, "'", word === "e") : j;
+      if (sql[j] === "'") i = string(j, ["e", "n", "b", "x"].includes(word) ? word : "");
+      else if (word === "u" && sql[j] === "&" && sql[j + 1] === "'") i = string(j + 1, "u&");
+      else i = j;
       continue;
     }
-    if (ch === "'" || ch === '"') { i = quotedEnd(sql, i, ch, false); continue; }
+    if (ch === "'") { i = string(i, ""); continue; }
+    if (ch === '"') { i = quotedEnd(sql, i, ch, false); continue; }
     if (ch === "$") {
       const end = dollarQuoteEnd(sql, i);
       if (end !== -1) { i = end; continue; }
@@ -101,6 +118,39 @@ export function transactionControlIn(sql) {
   }
   endStatement();
   return found;
+}
+
+const lineNumber = (entry) => Number(/^line (\d+)/.exec(entry)[1]);
+
+/**
+ * What in a SQL file would break the one transaction `psql -1` runs it in, as
+ * "line N: <what>" entries (empty when none). A small lexer that follows psql's
+ * token rules skips -- and nested block comments, '' strings, quoted identifiers
+ * and dollar-quoted bodies, then reports (a) every top-level statement whose first
+ * keyword is in TRANSACTION_HEADS and (b) every backslash outside those spans: psql
+ * reads an unquoted backslash anywhere as a meta-command (\q, \i, \!), and no SQL
+ * token holds one. PL/pgSQL BEGIN/END sits in a quoted body and is never reported. A
+ * SQL-standard BEGIN ATOMIC body is reported (fails closed); no migration uses one.
+ *
+ * A plain '' string reads differently when standard_conforming_strings is off
+ * (backslash escapes, as in E''). The verdict must not depend on that setting, which
+ * a file, a role or a database can change: (c) a quote after an odd run of
+ * backslashes in a plain string, the only place the two readings part, is reported,
+ * with what the escape reading finds. Throws on an unterminated span.
+ * @param {string} sql
+ * @returns {string[]}
+ */
+export function transactionControlIn(sql) {
+  const diverging = [];
+  const found = scan(sql, false, (line) => diverging.push(`line ${line}: a quote after a backslash in a '' string (read differently with standard_conforming_strings off)`));
+  // With no such quote the two readings are the same. With one, the file is refused
+  // already; the escape reading adds what it would run (and may not end at all).
+  let offReading = [];
+  if (diverging.length) {
+    try { offReading = scan(sql, true); } catch { /* refused by the diverging entry */ }
+  }
+  const all = [...new Set([...found, ...diverging, ...offReading])];
+  return all.sort((left, right) => lineNumber(left) - lineNumber(right));
 }
 
 /**

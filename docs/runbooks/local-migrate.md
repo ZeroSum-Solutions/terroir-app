@@ -38,11 +38,14 @@ network, container ownership with exactly one binding each, and the cluster behi
 the canonical database URL. Every statement goes to the database container that was
 inspected, pinned by its id. The lock is released on every exit.
 
-Before the lock, for every run:
+Before the lock, for every run, after the preflight (a clean environment and the
+candidate config):
 
 - Every forward file in `supabase/migrations/` is a regular file with a valid name,
   and none holds transaction control or a psql meta-command (see below).
-- `supabase/migrations/down` is a real directory, not a symlink or a file.
+- `supabase/migrations/down`, when it exists, is a real directory, not a symlink or a
+  file. A missing down directory passes this check; the down-file check under the
+  lock then names the missing down file.
 
 Apply:
 
@@ -51,8 +54,10 @@ Apply:
 - At most three may be pending. A stack further behind is told to rebuild
   (`pnpm db:bootstrap`) before any down file is checked.
 - Each pending migration needs a paired down file in `supabase/migrations/down/`
-  that is a regular file (not a symlink, opened without following one) with at
-  least one statement, no transaction control and no psql meta-command.
+  that is a regular file (not a symlink, a directory or a FIFO; it is opened without
+  following a symlink and without waiting on a FIFO) with at least one statement, no
+  transaction control and no psql meta-command. A down file that cannot be opened is
+  refused with its error code (for example `EACCES`).
 - Each file runs in one `psql -1` transaction with its history row. Afterwards the
   history must match the whole checkout.
 - With nothing pending it prints `nothing to apply` and exits 0.
@@ -70,8 +75,8 @@ Revert `<version>`:
 
 Each file runs in one `psql -1` transaction with its history row, so a file must not
 open, end or split that transaction, and must not hand psql a command of its own. A
-small lexer skips `--` and nested `/* */` comments, `''` strings (backslash escapes
-only in `E''` strings), quoted identifiers and dollar-quoted bodies (`$$...$$`,
+small lexer that follows psql's token rules skips `--` and nested `/* */` comments,
+`''` strings, quoted identifiers and dollar-quoted bodies (`$$...$$`,
 `$tag$...$tag$`), and then refuses:
 
 - a top-level statement whose first keyword is `begin`, `start`, `commit`, `end`,
@@ -79,7 +84,23 @@ only in `E''` strings), quoted identifiers and dollar-quoted bodies (`$$...$$`,
   `commit prepared` and `rollback prepared`), wherever it sits on a line, so
   `select 1; commit;` is refused;
 - a backslash anywhere outside those spans, which psql reads as a meta-command
-  (`\q`, `\i other.sql`, `\! cmd`).
+  (`\q`, `\i other.sql`, `\! cmd`);
+- a quote that follows an odd run of backslashes inside a plain `''` or `N''`
+  string, such as `'a\'`.
+
+The token rules are psql's. Every character outside ASCII is an identifier
+character, so `×$$`, a word that ends in a combining accent before `$$`, and a word
+followed by a no-break space and `$$` are identifiers, not dollar quotes. Only space, tab, line
+feed, carriage return, form feed and vertical tab are blanks. A digit does not start
+an identifier, so in `1$$` the `$$` opens a dollar quote. `E''` strings always take
+backslash escapes; `B''`, `X''` and `U&''` strings never do.
+
+A plain `''` string takes backslash escapes only while `standard_conforming_strings`
+is off. That setting can be changed by the file itself, a role or a database, so the
+verdict must not depend on it. The two readings of a file differ only at a quote that
+follows an odd run of backslashes in a plain string. Such a quote is refused, and the
+refusal also lists what the escape reading would run. With the setting on (the
+default), `select 'a\';` is a whole statement. With it off, the string runs on.
 
 PL/pgSQL `BEGIN` and `END` inside a dollar-quoted body are not refused. A SQL-standard
 `BEGIN ATOMIC` function body is refused (it fails closed); no migration uses one. A
@@ -94,10 +115,13 @@ versions is not available here. No forward file is refused.
 
 ## Refusals, and checks after a write
 
-These refuse before anything is written: no database statement, no journal file and
-no journal line.
+These refuse before anything is written: no database write, no new journal file and
+no journal line. The checks under the lock do run read queries (the candidate and
+cluster checks and the history query).
 
-- Any argument other than the four forms (before the lock).
+- Any argument other than the four forms (before the preflight and the lock).
+- The preflight: a clean process environment and the candidate config (before the
+  lock).
 - A forward file or down directory check above (before the lock).
 - The candidate, network, container and cluster checks (under the lock).
 - A history that is not an exact prefix (apply) or not the whole checkout (revert),
@@ -106,8 +130,9 @@ no journal line.
 
 A dry run stops after these and writes nothing.
 
-On a real run the journal file is created (empty) just before the first database
-write. These failures come after a write:
+On a real run the journal file is opened just before the first database write: it
+is created when it does not exist yet, and an existing journal is appended to. These
+failures come after a write:
 
 - **A file fails in the middle of an apply.** That file's transaction rolls back
   (unless the connection dropped after the commit: check `schema_migrations`). The

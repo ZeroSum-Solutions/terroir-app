@@ -75,17 +75,21 @@ export function assertDownDirectory(directory) {
   if (!stat.isDirectory()) throw new Error("REFUSING: supabase/migrations/down is not a real directory (a symlink or a file); nothing was written.");
 }
 
-/** The file's text, opened without following a symlink (O_NOFOLLOW), and only when it is a regular file. */
+/**
+ * The file's text, opened without following a symlink (O_NOFOLLOW) and without
+ * waiting for a writer (O_NONBLOCK: a FIFO would otherwise block the open), and only
+ * when it is a regular file. `refuse(reason)` builds the refusal; null means missing.
+ */
 function readRegularFile(file, refuse) {
   let fd;
   try {
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if (error.code === "ENOENT") return null;
-    throw refuse();
+    throw refuse(error.code === "ELOOP" ? "is not a regular file (a symlink)" : `could not be opened (${error.code ?? error.message})`);
   }
   try {
-    if (!fstatSync(fd).isFile()) throw refuse();
+    if (!fstatSync(fd).isFile()) throw refuse("is not a regular file (a directory, FIFO or other special file)");
     return readFileSync(fd, "utf8");
   } finally {
     closeSync(fd);
@@ -101,7 +105,7 @@ function readRegularFile(file, refuse) {
 export function readDownFile(directory, migration) {
   assertDownDirectory(directory);
   const file = resolve(directory, "down", `${label(migration)}.down.sql`);
-  const sql = readRegularFile(file, () => new Error(`REFUSING: the down file of ${label(migration)} is not a regular file (a symlink or directory).`));
+  const sql = readRegularFile(file, (reason) => new Error(`REFUSING: the down file of ${label(migration)} ${reason}; nothing was written.`));
   if (sql === null) throw new Error(`REFUSING: migration ${label(migration)} has no paired down file supabase/migrations/down/${label(migration)}.down.sql.`);
   let control;
   try { control = transactionControlIn(sql); } catch (error) { throw new Error(`REFUSING: the down file of ${label(migration)} could not be scanned: ${error.message}.`); }
