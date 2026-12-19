@@ -1,0 +1,164 @@
+import { z } from "zod";
+
+import { adapterCopy, snapshotTurnContext } from "./context";
+import { TOOL_EVIDENCE_CEILING, evidenceCollector } from "./evidence";
+import { jsonSnapshot } from "./json-value";
+import { proposeFromTurn } from "./propose-step";
+import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
+
+/**
+ * One conversation turn: the user's message in, model steps and read-only tool
+ * calls in the middle, and one plain answer or at most one receiving proposal
+ * out. The assistant never writes stock; a proposal waits for a person.
+ *
+ * Fail-closed rules:
+ * - The context is validated, canonicalised and frozen once. Scope, identity
+ *   and capabilities come from that snapshot for the whole turn; the model and
+ *   the tools each get a throwaway copy, so they cannot move the turn's place.
+ * - Every model step is read once, shallowly, from its own data properties
+ *   inside a guard (a throwing getter or proxy is a malformed step, never an
+ *   escape), then validated. A malformed step, an unknown tool, a tool
+ *   error or a tool input or output that is not plain JSON data is fed back to
+ *   the model once as a tool message; the second fault of any kind in the same
+ *   turn fails it.
+ * - Tool input, tool output and a proposal intent are each copied once into a
+ *   plain JSON snapshot (`jsonSnapshot`). Validation, the transcript, the tool
+ *   call and the writer all use that one snapshot, never the original value.
+ *   A missing, undefined or null tool input is `{}` for both the transcript
+ *   and the tool, so the tool's own schema decides whether it needs fields.
+ *   A snapshot over its node, size or array-length budget is a fault.
+ * - Every `tool` step counts toward `limits.maxToolCalls` (clamped to a hard
+ *   ceiling); one more fails the turn.
+ * - A `say` step is an answer, whatever its text says. Only a `propose` step can
+ *   reach the writer, and it ends the turn.
+ */
+export const TOOL_CALL_CEILING = 16;
+export const FAULT_BUDGET = 1;
+const MAX_TEXT = 8000;
+
+/** Bounds on each evidence reference; a result with a longer field is a tool fault. */
+export const EVIDENCE_FIELD_LIMITS = { kind: 64, id: 256, label: 512, asOf: 64 } as const;
+const evidenceSchema = z.object({
+  kind: z.string().min(1).max(EVIDENCE_FIELD_LIMITS.kind), id: z.string().min(1).max(EVIDENCE_FIELD_LIMITS.id),
+  label: z.string().max(EVIDENCE_FIELD_LIMITS.label), asOf: z.string().max(EVIDENCE_FIELD_LIMITS.asOf),
+});
+
+const modelStepSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("say"), text: z.string().trim().min(1).max(MAX_TEXT) }),
+  z.strictObject({ kind: z.literal("tool"), callId: z.string().min(1).max(128), name: z.string().min(1).max(128), input: z.unknown().optional() }),
+  z.strictObject({ kind: z.literal("propose"), intent: z.unknown() }),
+]);
+
+const toolSpecsSchema = z.array(z.object({ name: z.string().min(1).max(128), description: z.string().max(4000), inputJsonSchema: z.unknown() })).max(64);
+
+const toolOutputSchema = z.object({ data: z.unknown().refine((value) => value !== undefined), evidence: z.array(evidenceSchema).max(TOOL_EVIDENCE_CEILING), truncated: z.boolean() });
+
+function capOf(maxToolCalls: number): number {
+  return Math.min(Math.max(0, Math.floor(maxToolCalls)), TOOL_CALL_CEILING);
+}
+
+/**
+ * The model step's own enumerable data properties, read once inside a guard,
+ * or null. An undefined property counts as absent. Accessors, symbol keys, a
+ * `__proto__` key and objects that are not plain are refused.
+ */
+function readStep(raw: unknown): Record<string, unknown> | null {
+  try {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    const prototype: unknown = Object.getPrototypeOf(raw);
+    if (prototype !== Object.prototype && prototype !== null) return null;
+    const keys = Reflect.ownKeys(raw);
+    if (keys.length > 8) return null;
+    const step: Record<string, unknown> = {};
+    for (const key of keys) {
+      if (typeof key !== "string" || key === "__proto__") return null;
+      const descriptor = Reflect.getOwnPropertyDescriptor(raw, key);
+      if (!descriptor || !("value" in descriptor)) return null;
+      if (descriptor.enumerable && descriptor.value !== undefined) step[key] = descriptor.value;
+    }
+    return step;
+  } catch {
+    return null;
+  }
+}
+
+function listTools(input: TurnInput, context: Parameters<typeof adapterCopy>[0]): ModelToolSpec[] | null {
+  try {
+    const parsed = toolSpecsSchema.safeParse(input.tools.list(adapterCopy(context)));
+    return parsed.success ? (structuredClone(parsed.data) as ModelToolSpec[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function runTurn(input: TurnInput): Promise<TurnResult> {
+  const context = snapshotTurnContext(input.context);
+  if (!context) return { kind: "failed", reason: "context_invalid" };
+  const specs = listTools(input, context);
+  if (!specs) return { kind: "failed", reason: "tools_unavailable" };
+  const known = new Set(specs.map((spec) => spec.name));
+  const cap = capOf(context.limits.maxToolCalls);
+  const messages: ModelMessage[] = [...input.history.map(({ role, text }) => ({ role, text })), { role: "user", text: input.message }];
+  const evidence = evidenceCollector();
+  let toolCalls = 0;
+  let faults = 0;
+
+  /** Feeds one fault back to the model, or fails the turn on the second. */
+  const fault = (reason: TurnFailure, callId?: string): TurnResult | null => {
+    faults += 1;
+    if (faults > FAULT_BUDGET) return { kind: "failed", reason };
+    const text = JSON.stringify({ error: reason });
+    messages.push(callId === undefined ? { role: "tool", text } : { role: "tool", text, callId });
+    return null;
+  };
+
+  // Each pass returns, spends a tool call or spends a fault, so this bound is never the binding one.
+  for (let pass = 0; pass <= cap + FAULT_BUDGET + 1; pass += 1) {
+    let raw: unknown;
+    try {
+      raw = await input.model.next({ context: adapterCopy(context), messages: messages.map((message) => ({ ...message })), tools: structuredClone(specs) });
+    } catch {
+      return { kind: "failed", reason: "model_unavailable" };
+    }
+    const read = readStep(raw);
+    const parsed = read ? modelStepSchema.safeParse(read) : null;
+    if (!parsed?.success) {
+      const stop = fault("invalid_step");
+      if (stop) return stop;
+      continue;
+    }
+    const step = parsed.data;
+    if (step.kind === "say") return { kind: "answer", text: step.text, ...evidence.result() };
+    if (step.kind === "propose") {
+      const intent = jsonSnapshot(step.intent);
+      return intent ? proposeFromTurn(context, intent.value, input.writer) : { kind: "refused", reason: "intent_invalid" };
+    }
+
+    if (toolCalls >= cap) return { kind: "failed", reason: "tool_call_limit" };
+    toolCalls += 1;
+    // A missing or null input is {}; an input that is not plain JSON data, or is over budget, is a fault.
+    const toolInput = jsonSnapshot(step.input ?? {});
+    messages.push({ role: "assistant", text: JSON.stringify({ tool: step.name, input: toolInput ? toolInput.value : null }), callId: step.callId });
+    if (toolInput === null || !known.has(step.name)) {
+      const stop = fault(toolInput === null ? "invalid_step" : "unknown_tool", step.callId);
+      if (stop) return stop;
+      continue;
+    }
+    let result: { text: string; evidence: EvidenceRef[] } | null = null;
+    try {
+      const raw = jsonSnapshot(await input.tools.run(adapterCopy(context), step.name, structuredClone(toolInput.value)));
+      const output = raw ? toolOutputSchema.parse(raw.value) : null;
+      if (output) result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence };
+    } catch {
+      result = null;
+    }
+    if (!result) {
+      const stop = fault("tool_error", step.callId);
+      if (stop) return stop;
+      continue;
+    }
+    evidence.add(step.callId, step.name, result.evidence);
+    messages.push({ role: "tool", text: result.text, callId: step.callId });
+  }
+  return { kind: "failed", reason: "step_limit" };
+}
