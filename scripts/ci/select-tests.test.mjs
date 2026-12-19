@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as selector from "./select-tests.mjs";
 import { classifyFile, commandsFor, fsReadingTests, liveDbSuites, readDiff, selectChecks } from "./select-tests.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -87,6 +88,10 @@ test("a docs-only change selects the related run and the fs-reading run, and no 
   }
   // Deleted: the path stays in the changed list as well as the deleted list; a reader of it fails in the fs run.
   assert.equal(pr(["docs/old.md"], ["docs/old.md"]).vitest, "related");
+  // Renamed out of docs/, as readDiff reports it (--no-renames): the source is changed and deleted, the destination
+  // changed. Prose to prose stays related; prose moved to a path a test may read selects the full list.
+  assert.equal(pr(["docs/moved.md", "notes/moved.md"], ["docs/moved.md"]).vitest, "related");
+  assert.equal(pr(["docs/moved.json", "src/test/fixtures/moved.json"], ["docs/moved.json"]).vitest, "full");
 });
 
 test("a docs change runs every test that reads docs with fs in its own source", () => {
@@ -110,6 +115,24 @@ function localImports(/** @type {string} */ file) {
     const found = from && EXTENSIONS.map(ext => from + ext).find(path => existsSync(path) && statSync(path).isFile());
     return found ? [relative(repoRoot, found)] : [];
   });
+}
+
+/** Src tests whose own text or any local module they import (at any depth) holds the mandatory live-database guard. */
+function guardedLiveSuites() {
+  const guardText = ["MANDATORY", "live-DB suite"].join(" ");
+  return readdirSync(join(repoRoot, "src"), { recursive: true, encoding: "utf8" }).map(entry => `src/${entry}`)
+    .filter(file => /\.test\.tsx?$/u.test(file))
+    .filter(file => {
+      const seen = new Set([file]);
+      const pending = [file];
+      while (pending.length) {
+        const next = /** @type {string} */ (pending.pop());
+        if (!/\.(?:m?[jt]sx?)$/u.test(next)) continue;
+        if (readFileSync(join(repoRoot, next), "utf8").includes(guardText)) return true;
+        for (const dep of localImports(next)) if (!seen.has(dep)) { seen.add(dep); pending.push(dep); }
+      }
+      return false;
+    }).sort();
 }
 
 test("every src test outside the contracts that reads prose, directly or through a module it imports, is in the fs-reading run", () => {
@@ -139,22 +162,37 @@ test("every src test outside the contracts that reads prose, directly or through
 
 test("real git: an added, modified, deleted and renamed-out prose file each select the related run, not the full list", () => {
   const onMain = { "docs/keep.md": "a\n", "docs/gone.md": "b\n", "docs/moved.md": "c\n", "src/a/m.ts": "export {};\n" };
+  // The rename lands on prose outside docs/, which alone selects the related run: only the source path in
+  // diff.changed shows that the rename was read without rename detection.
+  /** @type {Record<string, [Record<string, string>, string[], string[], string[]]>} name: branch files, removed, changed, deleted */
   const cases = {
-    added: [{ "docs/added.md": "x\n" }, []],
-    modified: [{ "docs/keep.md": "changed\n" }, []],
-    deleted: [{}, ["docs/gone.md"]],
-    renamed: [{ "src/a/moved.md": "c\n" }, ["docs/moved.md"]],
+    added: [{ "docs/added.md": "x\n" }, [], ["docs/added.md"], []],
+    modified: [{ "docs/keep.md": "changed\n" }, [], ["docs/keep.md"], []],
+    deleted: [{}, ["docs/gone.md"], ["docs/gone.md"], ["docs/gone.md"]],
+    renamed: [{ "notes/moved.md": "c\n" }, ["docs/moved.md"], ["docs/moved.md", "notes/moved.md"], ["docs/moved.md"]],
   };
-  for (const [name, [onBranch, remove]] of Object.entries(cases)) {
+  for (const [name, [onBranch, remove, changed, deleted]] of Object.entries(cases)) {
     const dir = makeRepo(onMain, onBranch, remove);
     try {
       const diff = readDiff(dir, "pull_request");
+      assert.deepEqual([...(diff.changed ?? [])].sort(), changed, name);
+      assert.deepEqual(diff.deleted, deleted, name);
       const plan = selectChecks(diff, lintScope);
       assert.equal(plan.vitest, "related", `${name}: ${diff.changed}`);
       assert.ok(!commandsFor("vitest", plan, pilotArgs, dir).some(isFullList), name);
       assert.deepEqual(commandsFor("lint", plan, lintScope), [], name);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+test("real git: a rename keeps its source path, so a fixture moved into docs/ still selects the full list", () => {
+  const dir = makeRepo({ "src/test/fixtures/data.json": "{}\n" }, { "docs/data.json": "{}\n" }, ["src/test/fixtures/data.json"]);
+  try {
+    const diff = readDiff(dir, "pull_request");
+    assert.deepEqual([...(diff.changed ?? [])].sort(), ["docs/data.json", "src/test/fixtures/data.json"]);
+    assert.deepEqual(diff.deleted, ["src/test/fixtures/data.json"]);
+    assert.equal(selectChecks(diff, lintScope).vitest, "full");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("prose next to a source module selects the related run and still lints the source file", () => {
@@ -218,6 +256,25 @@ test("the fs scan finds tests that read files and ignores the rest", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("the fs scan finds every import that resolves to src/test/fixtures/pilot, and no other ./pilot", () => {
+  const dir = makeRepo({
+    "src/test/fixtures/pilot.ts": 'import { readFileSync } from "node:fs";\n',
+    "src/test/fixtures/same-dir.test.ts": 'import { createPilotFixture } from "./pilot";\n',
+    "src/test/fixtures/sub/up-one.test.ts": 'import { createPilotFixture } from "../pilot";\n',
+    "src/test/other/sibling.test.ts": 'import { createPilotFixture } from "../fixtures/pilot";\n',
+    "src/lib/far/away.test.tsx": 'import { createPilotFixture } from "../../test/fixtures/pilot.ts";\n',
+    "src/lib/alias.test.ts": "import { createPilotFixture } from '@/test/fixtures/pilot';\n",
+    "src/lib/lazy.test.ts": 'const m = await import("../test/fixtures/pilot");\n',
+    "src/a/pilot.ts": "export const local = 1;\n",
+    "src/a/own-pilot.test.ts": 'import { local } from "./pilot";\n',
+    "src/a/pilot-like.test.ts": 'import { x } from "../test/fixtures/pilot-scope-client";\n',
+  }, {});
+  try {
+    assert.deepEqual(fsReadingTests(dir, ["src"]), ["src/lib/alias.test.ts", "src/lib/far/away.test.tsx", "src/lib/lazy.test.ts",
+      "src/test/fixtures/same-dir.test.ts", "src/test/fixtures/sub/up-one.test.ts", "src/test/other/sibling.test.ts"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("each kept shared file selects every full list", () => {
   for (const file of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "vitest.config.ts",
     "vitest.setup.ts", "vitest.global-setup.ts", "eslint.config.mjs", "next.config.ts", "postcss.config.mjs", ".node-version",
@@ -234,9 +291,15 @@ test("each kept shared file selects every full list", () => {
   assert.equal(classifyFile("README.md"), "docs");
 });
 
-test("each narrowed root file selects the related run: a module through vitest's graph, any other file with the fs-reading run", () => {
-  for (const file of ["components.json", "railway.toml", "railway.worker.toml", ".gitignore", ".gitleaks.toml",
-    ".railwayignore", ".env.example", ".env.local.example", "app_spec.txt"]) {
+/** Every root file in the current tree, from git. */
+const trackedRootFiles = () => execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf8" })
+  .split("\0").filter(file => file && !file.includes("/"));
+/** The known plain root files: data and deploy files no install, tool or test configuration reads. */
+const plainRoot = ["app_spec.txt", "claude-progress.txt", "components.json", "railway.toml", "railway.worker.toml"];
+
+test("a known plain root file selects the related run, with the fs-reading run carrying its readers", () => {
+  assert.deepEqual([...(selector.PLAIN_ROOT_FILES ?? [])].sort(), plainRoot);
+  for (const file of plainRoot) {
     assert.equal(classifyFile(file), "root", file);
     const plan = pr([file]);
     assert.equal(plan.vitest, "related", file);
@@ -245,17 +308,37 @@ test("each narrowed root file selects the related run: a module through vitest's
   }
   // app_spec.txt is read with fs by the feature-ledger verifier test: the fs-reading run carries it.
   assert.ok(fsRun(["app_spec.txt"]).includes("src/lib/feature-ledger/verify-feature-ledger.test.ts"));
-  for (const file of ["instrumentation.ts", "instrumentation-client.ts", "playwright.config.ts",
-    "sentry.server.config.ts", "sentry.edge.config.ts"]) {
-    assert.equal(classifyFile(file), "module", file);
-    const plan = pr([file]);
-    assert.equal(plan.vitest, "related", file);
-    assert.deepEqual(commandsFor("vitest", plan, srcArgs, repoRoot)[0], relatedSrc(base), file);
-  }
   // .github/ and config/ are no longer shared prefixes: only the workflow file is.
   for (const file of ["config/eslint-rules.mjs", ".github/CODEOWNERS"]) {
     assert.notEqual(classifyFile(file), "shared", file);
     assert.notEqual(pr([file]).lint, "full", file);
+  }
+});
+
+test("any other root file fails closed: a dotfile, a config or rc file, a root module or a new name selects every full list", () => {
+  for (const file of [".npmrc", ".nvmrc", "foo.config.mjs", "vite.config.ts", ".prettierrc", ".eslintrc.json", "biome.json",
+    ".gitignore", ".gitleaks.toml", ".railwayignore", ".env.example", ".env.local.example",
+    "instrumentation.ts", "instrumentation-client.ts", "playwright.config.ts", "sentry.server.config.ts",
+    "sentry.edge.config.ts", "LICENSE", "Makefile"]) {
+    assert.equal(classifyFile(file), "shared", file);
+    const plan = pr(["docs/a.md", file]);
+    assert.equal(plan.vitest, "full", file);
+    assert.equal(plan.lint, "full", file);
+    assert.deepEqual(commandsFor("vitest", plan, srcArgs, repoRoot), [["pnpm", "exec", "vitest", "run", ...srcArgs, ...liveExcludes]], file);
+  }
+  // Every root file in the tree is prose, a known plain file or a full-list file: nothing else is narrowed.
+  for (const file of trackedRootFiles()) {
+    const expected = file.endsWith(".md") ? "docs" : plainRoot.includes(file) ? "root" : "shared";
+    assert.equal(classifyFile(file), expected, file);
+  }
+});
+
+test("no change selects the vitest skip: every changed path runs at least the related tests", () => {
+  const samples = ["docs/a.md", "README.md", "railway.toml", "src/a/m.ts", "supabase/x.sql", "package.json", ".npmrc"];
+  for (let mask = 1; mask < 1 << samples.length; mask++) {
+    const changed = samples.filter((_, index) => mask & (1 << index));
+    assert.notEqual(pr(changed).vitest, "skip", changed.join(" "));
+    assert.notEqual(pr(changed, changed).vitest, "skip", `deleted ${changed.join(" ")}`);
   }
 });
 
@@ -553,7 +636,9 @@ test("the whole-src scope passes its exclude flag to the related run and to the 
 
 test("the mandatory live-database suites are excluded on the full, related and fs-reading runs", () => {
   const live = liveDbSuites(repoRoot);
-  assert.equal(live.length, 20);
+  // The list file is the only place to change: it equals the src tests that reach the guard, directly or through imports.
+  assert.ok(live.length > 0);
+  assert.deepEqual(live, guardedLiveSuites());
   const args = ["src", "--exclude=src/test/contracts/**", "--maxWorkers=2"];
   // A pull request that touches a live suite itself (a module change selects the related run).
   const plan = pr([live[0], "src/app/layout.tsx"]);

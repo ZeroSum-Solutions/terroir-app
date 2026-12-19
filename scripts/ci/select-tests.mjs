@@ -22,7 +22,7 @@
 // needs a clean status.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const MAIN_REF = "origin/main";
@@ -40,18 +40,34 @@ export const SHARED_FILES = Object.freeze([
   "vitest.config.ts", "vitest.setup.ts", "vitest.global-setup.ts",
   "eslint.config.mjs", "next.config.ts", "postcss.config.mjs", ".node-version",
 ]);
+/**
+ * The known plain root files: data and deploy files that no install, tool or
+ * test configuration reads. A change to one selects the related run plus every
+ * fs-reading test. Root Markdown is prose. Any other root file (a dotfile, a
+ * *.config.* or rc file, a root module, any new name) fails closed and selects
+ * every full list, because it may change how install or a tool behaves.
+ */
+export const PLAIN_ROOT_FILES = Object.freeze([
+  "app_spec.txt", "claude-progress.txt", "components.json", "railway.toml", "railway.worker.toml",
+]);
 /** Directories that select the full lists: the selector itself and its data. */
 export const SHARED_PREFIXES = Object.freeze(["scripts/ci/"]);
 /** Events that run every full list: the nightly schedule and the on-demand run. */
 export const FULL_EVENTS = Object.freeze(["schedule", "workflow_dispatch"]);
 const MODULE_PATTERN = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/u;
 const TEST_PATTERN = /\.test\.(?:ts|tsx)$/u;
-/**
- * A test that reads files with fs is invisible to vitest's import graph. The
- * last alternative is the one helper that reads a docs/ file for the tests that
- * import it (src/test/fixtures/pilot.ts, imported as ./pilot or @/test/fixtures/pilot).
- */
-const FS_READ_PATTERN = /node:fs|node:child_process|["']fs(?:\/promises)?["']|\breadFileSync\b|\breaddirSync\b|import\.meta\.glob|["'](?:\.\/|@\/test\/fixtures\/)pilot["']/u;
+/** A test that reads files with fs is invisible to vitest's import graph. */
+const FS_READ_PATTERN = /node:fs|node:child_process|["']fs(?:\/promises)?["']|\breadFileSync\b|\breaddirSync\b|import\.meta\.glob/u;
+/** The one helper that reads a docs/ file for the tests that import it. */
+const PILOT_FIXTURE = "src/test/fixtures/pilot";
+/** Quoted relative or @/ specifiers whose last segment is pilot, with an optional module extension. */
+const PILOT_SPEC = /["']((?:\.{1,2}\/|@\/)(?:[^"'\n]*\/)?pilot)(?:\.[cm]?[jt]sx?)?["']/gu;
+
+/** @param {string} file repository-relative test path @param {string} text its source */
+function importsPilotFixture(file, text) {
+  return [...text.matchAll(PILOT_SPEC)].some(([, spec]) =>
+    (spec.startsWith("@/") ? posix.join("src", spec.slice(2)) : posix.join(posix.dirname(file), spec)) === PILOT_FIXTURE);
+}
 
 /** Command prefixes the gated steps spawn (argv arrays, never a shell). */
 export const COMMANDS = Object.freeze({
@@ -62,11 +78,13 @@ export const COMMANDS = Object.freeze({
 /**
  * @param {string} path repository-relative path
  * @returns {"shared" | "docs" | "root" | "module" | "other"}
- *   shared: SHARED_FILES and SHARED_PREFIXES (every full list);
- *   docs: anything under docs/ and Markdown outside public/, and
- *   root: any other root file that is not a module; both select the related
- *   run plus every test that reads files with fs, never a full list;
- *   module: a src/ or root module that vitest's import graph can trace
+ *   shared: SHARED_FILES, SHARED_PREFIXES and every root file that is neither
+ *   prose nor in PLAIN_ROOT_FILES (every full list);
+ *   docs: anything under docs/ and Markdown outside public/ (root Markdown
+ *   that is not a dotfile included), and
+ *   root: PLAIN_ROOT_FILES; both select the related run plus every test that
+ *   reads files with fs, never a full list;
+ *   module: a src/ module that vitest's import graph can trace
  *   (src/test/ helpers included);
  *   other: anything else a test may read with fs (SQL, CSS, JSON, public/,
  *   scripts/, fixture data under src/): the full vitest list.
@@ -74,7 +92,10 @@ export const COMMANDS = Object.freeze({
 export function classifyFile(path) {
   const isMarkdown = path.endsWith(".md");
   if (SHARED_FILES.includes(path) || SHARED_PREFIXES.some(prefix => path.startsWith(prefix))) return "shared";
-  if (!path.includes("/")) return isMarkdown ? "docs" : MODULE_PATTERN.test(path) ? "module" : "root";
+  if (!path.includes("/")) {
+    if (isMarkdown && !path.startsWith(".")) return "docs";
+    return PLAIN_ROOT_FILES.includes(path) ? "root" : "shared";
+  }
   if (path.startsWith("docs/") || (isMarkdown && !path.startsWith("public/"))) return "docs";
   if (path.startsWith("src/")) return MODULE_PATTERN.test(path) ? "module" : "other";
   return "other";
@@ -107,7 +128,7 @@ export function selectChecks(diff, lintScope = null) {
   /** @type {Record<string, string[]>} */
   const categories = { shared: [], docs: [], root: [], module: [], other: [] };
   for (const file of diff.changed) categories[classifyFile(file)].push(file);
-  if (categories.shared.length) return { ...full(`shared root changed: ${categories.shared.join(", ")}`), categories };
+  if (categories.shared.length) return { ...full(`shared or unlisted root file changed: ${categories.shared.join(", ")}`), categories };
 
   const readOnly = (/** @type {string} */ file) => ["docs", "root"].includes(classifyFile(file));
   const deletedCode = diff.deleted.filter(file => !readOnly(file));
@@ -115,17 +136,16 @@ export function selectChecks(diff, lintScope = null) {
   // Prose and plain root files are never imported: a test that depends on one reads
   // it with fs, and the related selection always adds every fs-reading test. A
   // deleted or renamed file is listed in diff.changed too, so its readers run.
+  // Every changed file is now docs, root, module or other, so vitest never skips.
   const prose = [...categories.docs, ...categories.root];
-  const vitest = categories.other.length || deletedCode.length ? "full"
-    : categories.module.length || prose.length ? "related" : "skip";
+  const vitest = categories.other.length || deletedCode.length ? "full" : "related";
   const lintFiles = diff.changed.filter(file =>
     MODULE_PATTERN.test(file) && !deletedSet.has(file) && (lintScope === null || inScope(file, lintScope)));
   return {
     base: diff.base,
-    reason: vitest === "skip" ? "no vitest-relevant change"
-      : vitest === "full" ? "files a test may read with fs changed: run the full vitest list"
-        : prose.length ? `prose or root files changed (${prose.join(", ")}): run the related tests and every test that reads files with fs`
-          : "scoped to the changed files",
+    reason: vitest === "full" ? "files a test may read with fs changed: run the full vitest list"
+      : prose.length ? `prose or root files changed (${prose.join(", ")}): run the related tests and every test that reads files with fs`
+        : "scoped to the changed files",
     vitest, lint: lintFiles.length ? "changed" : "skip", lintFiles, categories,
   };
 }
@@ -195,7 +215,10 @@ export function liveDbSuites(root = ".") {
 /** Test files in the scope that read files with fs, so --changed cannot see what they depend on. */
 export function fsReadingTests(root = ".", /** @type {readonly string[]} */ scopePaths = []) {
   return [...new Set(scopePaths.flatMap(path => testFilesUnder(root, path)))].sort()
-    .filter(file => FS_READ_PATTERN.test(readFileSync(join(root, file), "utf8")));
+    .filter(file => {
+      const text = readFileSync(join(root, file), "utf8");
+      return FS_READ_PATTERN.test(text) || importsPilotFixture(file, text);
+    });
 }
 
 /**
