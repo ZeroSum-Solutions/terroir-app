@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ENTITY_KINDS, scopeOf, UUID_PATTERN, type EntityKind, type ToolContext } from "./context";
 import { rowCap, TOOL_CAPABILITIES, type AgentTool, type EvidenceRef, type ToolResult } from "./contract";
 import { bottleEvidence } from "./bottle-history";
-import { wineLabel } from "./labels";
+import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type ToolPorts } from "./ports";
 import { summarizeStock } from "./stock-on-hand";
 
@@ -53,7 +53,7 @@ async function describePackage(ports: ToolPorts, context: ToolContext, id: strin
   const entry = entries.find((row) => row.packageId === id);
   if (!entry) return missing("package");
   const asOf = ports.now().toISOString();
-  const evidence: EvidenceRef[] = [{ kind: "catalog_approval", id: entry.approvalId, label: `approved · ${wineLabel(entry)}`, asOf }];
+  const evidence: EvidenceRef[] = [evidenceRef("catalog_approval", entry.approvalId, `approved · ${wineLabel(entry)}`, asOf)];
   return { data: { described: true, kind: "package", id, title: wineLabel(entry), facts: [
     { label: "package kind", value: entry.packageKind },
     { label: "volume ml", value: entry.volumeMl },
@@ -88,8 +88,8 @@ async function describeDelivery(ports: ToolPorts, context: ToolContext, id: stri
   if (!head) return missing("delivery");
   const shown = lines.slice(0, rowCap(context));
   const truncated = shown.length < lines.length;
-  const evidence: EvidenceRef[] = shown.map((row) => ({ kind: "receipt_line", id: `${row.receiptId}:${row.packageId}`,
-    label: `${row.packageCount} received · ${wineLabel(row)}${row.reversed ? " · reversed" : ""}`, asOf: row.receivedAt }));
+  const evidence: EvidenceRef[] = shown.map((row) => evidenceRef("receipt_line", `${row.receiptId}:${row.packageId}`,
+    `${row.packageCount} received · ${wineLabel(row)}${row.reversed ? " · reversed" : ""}`, row.receivedAt));
   const facts = [
     { label: "received at", value: head.receivedAt },
     { label: "reversed", value: head.reversed ? "yes" : "no" },

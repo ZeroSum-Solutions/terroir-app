@@ -50,6 +50,12 @@ describe("bottle_history", () => {
     expect(evidence).toEqual([]);
   });
 
+  it("answers a bottle with no events, citing the bottle", async () => {
+    const { data, evidence } = await run({ bottleId: id(501) }, [bottleRecord({ events: [] })]);
+    expect(data).toMatchObject({ found: true, events: [], totals: { events: 0, pouredMl: 0, wastedMl: 0 } });
+    expect(evidence).toEqual([expect.objectContaining({ kind: "bottle" })]);
+  });
+
   it("shows a retired bottle with no place", async () => {
     const { data } = await run({ bottleId: id(501) }, [bottleRecord({ retired: true, status: "closed", remainingMl: 0, place: null, identity: null })]);
     if (!data.found) throw new Error("expected found");

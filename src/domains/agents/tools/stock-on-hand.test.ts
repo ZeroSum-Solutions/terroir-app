@@ -78,6 +78,17 @@ describe("stock_on_hand", () => {
     expect(error).toMatchObject({ code: "scope_mismatch" });
   });
 
+  it("answers no stock with an empty list, not a refusal", async () => {
+    const cases: [FakeData["stock"], object][] = [[{}, {}], [{ lots: [lot(1, 1, 3)] }, { packageId: identity(7).packageId }], [{ lots: [lot(1, 1, 0)] }, {}]];
+    for (const [stock, input] of cases) {
+      const { data, evidence, truncated } = await run(stock, input);
+      expect(data.groups).toEqual([]);
+      expect(data.totals).toBeUndefined();
+      expect(evidence).toEqual([]);
+      expect(truncated).toBe(false);
+    }
+  });
+
   it("never names cost", async () => {
     const { data } = await run({ lots: [lot(1, 1, 3)] });
     expect(JSON.stringify(data)).not.toMatch(/cost|price|amount|currency/i);

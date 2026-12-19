@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { scopeOf } from "./context";
 import { rowCap, TOOL_CAPABILITIES, ToolRefusal, toolUuid, isoTime, type AgentTool, type EvidenceRef } from "./contract";
-import { wineLabel } from "./labels";
+import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type StockSnapshot, type ToolPorts, type WineIdentity } from "./ports";
 
 const inputSchema = z.strictObject({
@@ -81,23 +81,24 @@ export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap
     if (lot.packageCount === 0 || !matches(lot.identity)) continue;
     const target = group(lot.identity, lot.locationId, lot.locationLabel);
     target.sealedPackages += lot.packageCount;
-    cite(target, { kind: "stock_lot", id: slot(lot.lotId, lot.locationId),
-      label: `${lot.packageCount} sealed · ${target.wine} · ${lot.locationLabel}`, asOf: snapshot.observedAt });
+    cite(target, evidenceRef("stock_lot", slot(lot.lotId, lot.locationId),
+      `${lot.packageCount} sealed · ${target.wine} · ${lot.locationLabel}`, snapshot.observedAt));
   }
   for (const bottle of active) {
     if (bottle.status !== "open" || !matches(bottle.identity)) continue;
     const target = group(bottle.identity, bottle.locationId, bottle.locationLabel);
     target.openBottles += 1;
     target.openRemainingMl += bottle.remainingMl;
-    cite(target, { kind: "bottle", id: bottle.bottleId,
-      label: `open, ${bottle.remainingMl} of ${bottle.capacityMl} ml · ${target.wine} · ${bottle.locationLabel}`, asOf: snapshot.observedAt });
+    cite(target, evidenceRef("bottle", bottle.bottleId,
+      `open, ${bottle.remainingMl} of ${bottle.capacityMl} ml · ${target.wine} · ${bottle.locationLabel}`, snapshot.observedAt));
   }
 
   const sorted = [...groups.values()].sort((a, b) => a.wine.localeCompare(b.wine) || a.place.localeCompare(b.place)
     || a.packageId.localeCompare(b.packageId) || a.locationId.localeCompare(b.locationId));
   const shown = sorted.slice(0, cap);
   const truncated = sorted.length > shown.length;
-  const totals = truncated ? undefined : {
+  // An empty answer is a list with nothing in it, not a zero total without evidence.
+  const totals = truncated || shown.length === 0 ? undefined : {
     sealedPackages: shown.reduce((sum, row) => sum + row.sealedPackages, 0),
     openBottles: shown.reduce((sum, row) => sum + row.openBottles, 0),
     openRemainingMl: shown.reduce((sum, row) => sum + row.openRemainingMl, 0),

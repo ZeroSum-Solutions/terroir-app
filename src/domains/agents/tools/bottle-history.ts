@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { scopeOf } from "./context";
 import { isoTime, rowCap, TOOL_CAPABILITIES, toolUuid, type AgentTool, type EvidenceRef } from "./contract";
-import { wineLabel } from "./labels";
+import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type BottleRecord, type ToolPorts } from "./ports";
 
 const inputSchema = z.strictObject({ bottleId: toolUuid.describe("The tracked bottle to look up.") });
@@ -46,9 +46,9 @@ export type BottleHistoryOutput = z.infer<typeof outputSchema>;
 
 export function bottleEvidence(record: BottleRecord): EvidenceRef {
   const wine = record.identity ? wineLabel(record.identity) : "wine unknown";
-  return { kind: "bottle", id: record.bottleId,
-    label: `${record.status}, ${record.remainingMl} of ${record.capacityMl} ml · ${wine}${record.place ? ` · ${record.place.label}` : ""}`,
-    asOf: record.observedAt };
+  return evidenceRef("bottle", record.bottleId,
+    `${record.status}, ${record.remainingMl} of ${record.capacityMl} ml · ${wine}${record.place ? ` · ${record.place.label}` : ""}`,
+    record.observedAt);
 }
 
 function totals(record: BottleRecord) {
@@ -81,10 +81,8 @@ export function bottleHistoryTool(ports: ToolPorts): AgentTool<BottleHistoryInpu
       const shown = record.events.slice(-cap);
       const truncated = shown.length < record.events.length;
       const wine = record.identity ? wineLabel(record.identity) : null;
-      const evidence: EvidenceRef[] = [bottleEvidence(record), ...shown.map((event) => ({
-        kind: "bottle_event", id: event.eventId,
-        label: `${event.kind}: ${event.beforeMl} → ${event.afterMl} ml${wine ? ` · ${wine}` : ""}`, asOf: event.occurredAt,
-      }))];
+      const evidence: EvidenceRef[] = [bottleEvidence(record), ...shown.map((event) => evidenceRef("bottle_event", event.eventId,
+        `${event.kind}: ${event.beforeMl} → ${event.afterMl} ml${wine ? ` · ${wine}` : ""}`, event.occurredAt))];
       return {
         data: {
           found: true,

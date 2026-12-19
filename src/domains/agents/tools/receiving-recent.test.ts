@@ -49,7 +49,8 @@ describe("receiving_recent", () => {
 
   it("shows recorded cost components with the right, unsummed, unresolved as null", async () => {
     const { data, evidence, calls } = await run({}, { canSeeCost: true });
-    expect(calls.find((call) => call.port === "costs")?.args.slice(1)).toEqual([[id(603), id(602), id(601)], 50]);
+    // Four line rows are shown, so cost components get the remaining 46 of the 50-row budget.
+    expect(calls.find((call) => call.port === "costs")?.args.slice(1)).toEqual([[id(603), id(602), id(601)], 46]);
     const byId = new Map(data.receipts.map((row) => [row.receiptId, row]));
     expect(byId.get(id(601))?.costs).toEqual([{ costId: id(701), component: "product", basis: "line_total", amountMinor: "12345", currency: "EUR" }]);
     expect(byId.get(id(602))?.costs).toEqual([expect.objectContaining({ amountMinor: null })]);
@@ -73,11 +74,50 @@ describe("receiving_recent", () => {
     expect(evidence).toHaveLength(2);
   });
 
-  it("marks truncated when the cost read was cut", async () => {
-    const costs = Array.from({ length: 3 }, (_, n) => costRow(n + 1, 1));
-    const { truncated, data } = await run({}, { canSeeCost: true, maxRows: 2, data: { costs, receipts: [receipts[0]] } });
+  it("spends one row budget across receipts, newest first, and cuts where it runs out", async () => {
+    const many = [1, 2, 3].flatMap((receipt) => [1, 2, 3].map((wine) =>
+      receiptLine(receipt, wine, 2, `2026-06-0${receipt}T10:00:00.000Z`)));
+    const { data, truncated, evidence } = await run({}, { maxRows: 5, data: { receipts: many } });
     expect(truncated).toBe(true);
-    expect(data.receipts[0].costs).toHaveLength(2);
+    expect(data.receipts.map((row) => [row.receiptId, row.lines.length])).toEqual([[id(603), 3], [id(602), 2]]);
+    expect(data.receipts[0].packagesReceived).toBe(6);
+    expect(data.receipts[1].packagesReceived).toBeUndefined();
+    expect(data.totals).toBeUndefined();
+    expect(data.receipts.reduce((sum, row) => sum + row.lines.length, 0)).toBeLessThanOrEqual(5);
+    expect(evidence).toHaveLength(5);
+  });
+
+  it("answers an empty window with an empty list, not a refusal", async () => {
+    const { data, evidence, truncated } = await run({ days: 1 });
+    expect(data.receipts).toEqual([]);
+    expect(data.totals).toBeUndefined();
+    expect(evidence).toEqual([]);
+    expect(truncated).toBe(false);
+  });
+
+  it("marks truncated when the cost read was cut, and leaves unread receipts without a cost list", async () => {
+    const costs = [costRow(1, 1), costRow(2, 1), costRow(3, 1)];
+    const two = [receipts[0], receipts[2]];
+    const { truncated, data } = await run({}, { canSeeCost: true, maxRows: 4, data: { costs, receipts: two } });
+    expect(truncated).toBe(true);
+    const byId = new Map(data.receipts.map((row) => [row.receiptId, row]));
+    expect(byId.get(id(601))?.costs).toHaveLength(2);
+    expect(byId.get(id(602))).not.toHaveProperty("costs");
+    // The line totals are complete, so they stay.
+    expect(data.totals).toEqual({ receipts: 2, packagesReceived: 9, reversedReceipts: 0 });
+  });
+
+  it("skips the cost read when lines used the whole budget", async () => {
+    const { truncated, data, calls } = await run({}, { canSeeCost: true, maxRows: 4 });
+    expect(truncated).toBe(true);
+    for (const receipt of data.receipts) expect(receipt).not.toHaveProperty("costs");
+    expect(calls.map((call) => call.port)).toEqual(["receiving"]);
+  });
+
+  it("clips a long evidence label instead of failing the output check", async () => {
+    const long = receiptLine(1, 1, 6, "2026-06-01T10:00:00.000Z", { wineName: "W".repeat(1000) });
+    const { evidence } = await run({}, { data: { receipts: [long] } });
+    expect(evidence[0].label.length).toBe(500);
   });
 
   it("refuses a foreign receipt or cost row", async () => {
