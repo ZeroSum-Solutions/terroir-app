@@ -9,7 +9,9 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")
 const context = { businessId: id(1), businessName: "Venue owner", venueId: id(2), venueName: "North", role: "staff" };
 const grant = { actor_id: id(4), tenant_id: id(1), tenant_kind: "business", scope_kind: "venue", venue_id: id(2), revoked_at: null, can_receive: false, can_correct: false, can_service: true, can_count: false, can_manage_collection: false };
 const grantResult = { data: [grant] as Record<string, unknown>[], error: null as null | { code: string } };
-const from = vi.fn(() => ({ select: () => ({ eq: () => ({ is: () => Promise.resolve(grantResult) }) }) }));
+const active = vi.fn(() => Promise.resolve(grantResult));
+const actorFilter = vi.fn(() => ({ is: active }));
+const from = vi.fn(() => ({ select: () => ({ eq: actorFilter }) }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -26,6 +28,21 @@ describe("authenticated workspace projection", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("vary")).toBe("Cookie");
     expect(await response.json()).toEqual({ contexts: [{ kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "North", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } }] });
+  });
+
+  it("requests only unrevoked grants for the ledger actor", async () => {
+    const response = await GET(new Request("http://localhost/api/pilot/workspaces"));
+    expect(response.status).toBe(200);
+    expect(from).toHaveBeenCalledWith("scope_grants");
+    expect(actorFilter).toHaveBeenCalledWith("actor_id", id(4));
+    expect(active).toHaveBeenCalledWith("revoked_at", null);
+  });
+
+  it("rejects a different ledger actor even when the auth user stays the same", async () => {
+    mocks.business.mockResolvedValue({ kind: "resolved", actorUserId: id(3), actorId: id(8), context });
+    const response = await GET(new Request("http://localhost/api/pilot/workspaces"));
+    expect(response.status).toBe(401);
+    expect(from).not.toHaveBeenCalled();
   });
 
   it("does not borrow a foreign venue or revoked grant's count capability", async () => {
@@ -72,5 +89,160 @@ describe("authenticated workspace projection", () => {
     mocks.personal.mockResolvedValue({ kind: "response", response: Response.json({ message: "Sign in" }, { status: 401 }) });
     expect((await GET(new Request("http://localhost/api/pilot/workspaces"))).status).toBe(401);
     expect(mocks.business).not.toHaveBeenCalled();
+  });
+});
+
+const memberA = { id: id(4), auth_user_id: id(3), disabled_at: null };
+const memberB = { id: id(8), auth_user_id: id(7), disabled_at: null };
+const businessGrant = { ...grant, role_label: "staff", can_view_catalog: true, can_service: false };
+const personalGrant = {
+  ...businessGrant, tenant_id: id(5), tenant_kind: "personal", scope_kind: "personal",
+  venue_id: null, can_manage_collection: true,
+};
+const noFlags = { receive: false, correct: false, service: false, count: false, collection: false };
+type Row = Record<string, unknown>;
+
+// Exercise both real context readers. Only the authenticated actor's grants are visible
+// to the client. The route's separate post-query actor check is exercised above.
+function workspaces(userId: string, grants: Row[]) {
+  const actors = [memberA, memberB];
+  const actor = actors.find((row) => row.auth_user_id === userId);
+  const tables: Record<string, Row[]> = {
+    actors,
+    scope_grants: grants.filter((row) => row.actor_id === actor?.id),
+    tenants: [
+      { id: id(1), name: "Business A", kind: "business" },
+      { id: id(5), name: "Collection A", kind: "personal" },
+    ],
+    venues: [
+      { id: id(2), name: "Venue A", business_id: id(1) },
+      { id: id(6), name: "Venue B", business_id: id(1) },
+    ],
+    personal_contexts: [{ id: id(5), owner_actor_id: memberA.id }],
+  };
+  mocks.create.mockResolvedValueOnce({
+    auth: { getUser: async () => ({ data: { user: { id: userId } }, error: null }) },
+    from(table: string) {
+      let rows = tables[table];
+      let keys: string[];
+      function filter(column: string, value: unknown) {
+        rows = rows.filter((row) => row[column] === value);
+        return query;
+      }
+      const query = {
+        eq: filter, is: filter,
+        order(column: string) {
+          rows = [...rows].sort((left, right) => String(left[column]).localeCompare(String(right[column])));
+          return query;
+        },
+        range(from: number, to: number) {
+          rows = rows.slice(from, to + 1);
+          return query;
+        },
+        select(columns: string) {
+          keys = columns.split(",");
+          return query;
+        },
+        then(resolve: (result: unknown) => unknown) {
+          const data = rows.map((row) => Object.fromEntries(keys.map((key) => [key, row[key]])));
+          return Promise.resolve({ data, error: null }).then(resolve);
+        },
+      };
+      return query;
+    },
+  });
+  return GET(new Request("http://localhost/api/pilot/workspaces"));
+}
+
+describe("workspace authority from signed-in scope readers", () => {
+  beforeEach(async () => {
+    const personal = await vi.importActual<typeof import("@/lib/pilot/collection-scope")>("@/lib/pilot/collection-scope");
+    const business = await vi.importActual<typeof import("@/lib/pilot/scope-context")>("@/lib/pilot/scope-context");
+    mocks.personal.mockImplementation(personal.listPersonalContexts);
+    mocks.business.mockImplementation(business.resolvePilotScope);
+  });
+
+  it("returns 403 for a signed-in user without an enabled actor", async () => {
+    expect((await workspaces(id(99), [businessGrant])).status).toBe(403);
+  });
+
+  it("returns 200 with no contexts for an enabled actor with no grants", async () => {
+    // The listing consumes a business 403 and still publishes the personal list.
+    const response = await workspaces(memberA.auth_user_id, []);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ contexts: [] });
+  });
+
+  it("returns only the exact venue and gives an owner no implicit flags", async () => {
+    const response = await workspaces(memberA.auth_user_id, [{ ...businessGrant, role_label: "owner" }]);
+    expect(response.status).toBe(200);
+    expect((await response.json()).contexts).toEqual([
+      expect.objectContaining({ kind: "business", tenantId: id(1), venueId: id(2), capabilities: noFlags }),
+    ]);
+  });
+
+  it("combines each flag across covering rows only at the matching venue", async () => {
+    const response = await workspaces(memberA.auth_user_id, [
+      { ...businessGrant, scope_kind: "business_all", venue_id: null, can_receive: true, can_count: true },
+      { ...businessGrant, can_service: true, can_correct: true },
+    ]);
+    expect(response.status).toBe(200);
+    const broad = { ...noFlags, receive: true, count: true };
+    expect((await response.json()).contexts).toEqual([
+      expect.objectContaining({ venueId: id(2), capabilities: { ...broad, service: true, correct: true } }),
+      expect.objectContaining({ venueId: id(6), capabilities: broad }),
+    ]);
+  });
+
+  it("includes a non-catalog row's flags when another grant makes the venue visible", async () => {
+    // The second grant read tests coverage without checking can_view_catalog again.
+    const response = await workspaces(memberA.auth_user_id, [
+      { ...businessGrant, scope_kind: "business_all", venue_id: null, can_view_catalog: false, can_count: true },
+      businessGrant,
+    ]);
+    expect(response.status).toBe(200);
+    expect((await response.json()).contexts).toEqual([
+      expect.objectContaining({ venueId: id(2), capabilities: { ...noFlags, count: true } }),
+    ]);
+  });
+
+  it("keeps the two members' flags separate at the same business and venue", async () => {
+    const rows = [
+      { ...businessGrant, can_receive: true, can_correct: true },
+      { ...businessGrant, actor_id: memberB.id, can_service: true, can_count: true },
+    ];
+    const a = await workspaces(memberA.auth_user_id, rows);
+    const b = await workspaces(memberB.auth_user_id, rows);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    const venue = { kind: "business", tenantId: id(1), venueId: id(2) };
+    expect((await a.json()).contexts).toEqual([
+      expect.objectContaining({ ...venue, capabilities: { ...noFlags, receive: true, correct: true } }),
+    ]);
+    expect((await b.json()).contexts).toEqual([
+      expect.objectContaining({ ...venue, capabilities: { ...noFlags, service: true, count: true } }),
+    ]);
+  });
+
+  it("includes an owned personal context alongside the business with separate capabilities", async () => {
+    const response = await workspaces(memberA.auth_user_id, [{ ...businessGrant, can_service: true }, personalGrant]);
+    expect(response.status).toBe(200);
+    expect((await response.json()).contexts).toEqual([
+      expect.objectContaining({ kind: "business", venueId: id(2), capabilities: { ...noFlags, service: true } }),
+      expect.objectContaining({
+        kind: "personal", tenantId: id(5), venueId: null, capabilities: { ...noFlags, collection: true },
+      }),
+    ]);
+  });
+
+  it("omits an owned personal context without collection management", async () => {
+    const response = await workspaces(memberA.auth_user_id, [{ ...personalGrant, can_manage_collection: false }]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ contexts: [] });
+  });
+
+  it("omits an unowned personal context even with a collection grant", async () => {
+    const response = await workspaces(memberB.auth_user_id, [{ ...personalGrant, actor_id: memberB.id }]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ contexts: [] });
   });
 });

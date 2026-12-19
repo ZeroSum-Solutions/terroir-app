@@ -2,18 +2,15 @@ import { z } from "zod";
 
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 
+import { readAllPages } from "./scope-context-read";
+
 /**
  * Business/venue context resolution for the pilot routes.
  *
- * This is the same resolution `src/app/api/pilot/catalog/route.ts` performs,
- * in the same order and with the same envelopes, so every pilot surface denies
- * and asks identically. Query parameters never grant authority by themselves:
- * each relation is read as the authenticated user and canonical RLS decides
- * what a grant, a business or a venue is.
- *
- * The client is untyped (`ReceivingDb`) because `scope_grants`, `tenants` and
- * `venues` arrived in 0152 and are absent from the checked-in
- * `src/types/database.ts`, which must not be hand-edited.
+ * Query parameters never grant authority by themselves: each relation is read
+ * as the authenticated user and canonical RLS decides what a grant, a business
+ * or a venue is. Every read is paged (`./scope-context-read`) and, with a
+ * selection, scoped to the selected business and venue.
  */
 
 export const NO_STORE = {
@@ -104,7 +101,14 @@ function requestedContext(request: Request):
     businessId: businessIds[0],
     venueId: venueIds[0],
   });
-  return parsed.success ? { kind: "selected", ...parsed.data } : { kind: "invalid" };
+  if (!parsed.success) return { kind: "invalid" };
+  // PILOT_UUID accepts either case; database ids are lowercase, and the
+  // selection is compared and queried as such.
+  return {
+    kind: "selected",
+    businessId: parsed.data.businessId.toLowerCase(),
+    venueId: parsed.data.venueId.toLowerCase(),
+  };
 }
 
 /** A resolvable context together with the actors.id of the grant that carries it. */
@@ -170,34 +174,53 @@ export async function resolvePilotScope(
     return { kind: "response", response: pilotJson("Select a valid business and venue.", 400) };
   }
 
-  const [grantResult, businessResult, venueResult] = await Promise.all([
-    client.from("scope_grants")
-      .select(
+  // A selection scopes every read to its business (and venue), so the answer
+  // does not depend on how many other places the member can see. Without one,
+  // every page is read before choosing between 403, one context and 409.
+  const selected = selection.kind === "selected" ? selection : null;
+  // The first page of each read also asks for the exact count (see readAllPages).
+  const select = (table: string, columns: string, countRows: boolean) =>
+    countRows
+      ? client.from(table).select(columns, { count: "exact" })
+      : client.from(table).select(columns);
+  const [grants, businesses, venues] = await Promise.all([
+    readAllPages((from, to, countRows) => {
+      let query = select(
+        "scope_grants",
         "actor_id,tenant_id,tenant_kind,scope_kind,venue_id,role_label,can_view_catalog,revoked_at",
-      )
-      .eq("tenant_kind", "business").eq("can_view_catalog", true).is("revoked_at", null),
-    client.from("tenants").select("id,name").eq("kind", "business"),
-    client.from("venues").select("id,name,business_id"),
+        countRows,
+      ).eq("tenant_kind", "business").eq("can_view_catalog", true).is("revoked_at", null);
+      // Both covering kinds (the exact venue and business_all) live under the business.
+      if (selected) query = query.eq("tenant_id", selected.businessId);
+      return query.order("id").range(from, to);
+    }, grantRowSchema),
+    readAllPages((from, to, countRows) => {
+      let query = select("tenants", "id,name", countRows).eq("kind", "business");
+      if (selected) query = query.eq("id", selected.businessId);
+      return query.order("id").range(from, to);
+    }, businessRowSchema),
+    readAllPages((from, to, countRows) => {
+      let query = select("venues", "id,name,business_id", countRows);
+      if (selected) query = query.eq("id", selected.venueId).eq("business_id", selected.businessId);
+      return query.order("id").range(from, to);
+    }, venueRowSchema),
   ]);
-  const parsedGrants = z.array(grantRowSchema).safeParse(grantResult.data);
-  const parsedBusinesses = z.array(businessRowSchema).safeParse(businessResult.data);
-  const parsedVenues = z.array(venueRowSchema).safeParse(venueResult.data);
-  if (grantResult.error || businessResult.error || venueResult.error
-    || !parsedGrants.success || !parsedBusinesses.success || !parsedVenues.success) {
+  if (!grants.ok || !businesses.ok || !venues.ok) {
     console.error("[pilot/scope] context resolution failed", {
-      grants: grantResult.error?.code ?? (parsedGrants.success ? "ok" : "shape"),
-      businesses: businessResult.error?.code ?? (parsedBusinesses.success ? "ok" : "shape"),
-      venues: venueResult.error?.code ?? (parsedVenues.success ? "ok" : "shape"),
+      grants: grants.ok ? "ok" : grants.reason,
+      businesses: businesses.ok ? "ok" : businesses.reason,
+      venues: venues.ok ? "ok" : venues.reason,
     });
     return { kind: "response", response: pilotJson("Pilot data is temporarily unavailable.", 503) };
   }
 
-  const contexts = resolveContexts(parsedGrants.data, parsedBusinesses.data, parsedVenues.data);
+  const contexts = resolveContexts(grants.rows, businesses.rows, venues.rows);
   if (contexts.length === 0) {
     return { kind: "response", response: pilotJson("Pilot access is not assigned.", 403) };
   }
 
   if (selection.kind === "selected") {
+    // Kept although the reads are scoped: the pair must still match exactly.
     const resolved = contexts.find((candidate) =>
       candidate.context.businessId === selection.businessId
       && candidate.context.venueId === selection.venueId);
