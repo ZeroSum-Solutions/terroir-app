@@ -25,14 +25,22 @@ import type { TurnFailure } from "./ports";
 
 export type ToolCallRefusal = { callId: string; tool: string; code: ToolRefusalCode };
 
-export const AUTHORIZATION_REFUSALS: Readonly<Partial<Record<ToolRefusalCode, string>>> = {
+/** The codes that mean "not for this person here". Keys are checked; the type keeps exactly these. */
+export const AUTHORIZATION_REFUSALS = {
   forbidden: "This lookup is not assigned to the person here. Say so; never report it as empty.",
   cost_hidden: "Costs are not visible to the person here. Answer without costs and say they are hidden.",
   scope_mismatch: "A record from another venue was refused. Say the lookup could not be completed here.",
   invalid_context: "This lookup cannot run for the person here. Say so; never report it as empty.",
-};
+} as const satisfies Partial<Record<ToolRefusalCode, string>>;
 
-const FAULTS: Readonly<Record<Exclude<ToolRefusalCode, keyof typeof AUTHORIZATION_REFUSALS>, TurnFailure>> = {
+type AuthorizationRefusal = keyof typeof AUTHORIZATION_REFUSALS;
+
+/**
+ * Every other code, mapped exhaustively: a new `ToolRefusalCode` fails to
+ * compile until it is placed here or above, so it can never silently become a
+ * generic fault.
+ */
+const FAULTS: Readonly<Record<Exclude<ToolRefusalCode, AuthorizationRefusal>, TurnFailure>> = {
   unknown_tool: "unknown_tool",
   invalid_input: "invalid_step",
   invalid_output: "tool_error",
@@ -49,7 +57,8 @@ export type ToolErrorOutcome =
 export function classifyToolError(error: unknown): ToolErrorOutcome {
   if (!(error instanceof ToolRefusal)) return { kind: "fault", reason: "tool_error" };
   const code = error.code;
-  const message = Object.hasOwn(AUTHORIZATION_REFUSALS, code) ? AUTHORIZATION_REFUSALS[code] : undefined;
-  if (message !== undefined) return { kind: "refused", code, message };
+  if (Object.hasOwn(AUTHORIZATION_REFUSALS, code)) {
+    return { kind: "refused", code, message: AUTHORIZATION_REFUSALS[code as AuthorizationRefusal] };
+  }
   return Object.hasOwn(FAULTS, code) ? { kind: "fault", reason: FAULTS[code as keyof typeof FAULTS], code } : { kind: "fault", reason: "tool_error" };
 }
