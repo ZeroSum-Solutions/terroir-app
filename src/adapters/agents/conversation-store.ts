@@ -1,13 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
-import { ProposalError } from "@/domains/agents";
+// Leaf modules only, not the agents or conversation barrels: the store live suite
+// runs through the live-suite admission scan, which walks every local import.
 import {
   ConversationRefusal, HISTORY_TURN_LIMIT,
   type BeginResult, type ConversationRefusalCode, type ConversationScope, type ConversationStore, type StoredConversation, type StoredTurn,
-} from "@/domains/agents/conversation";
-
-import { mapProposalError } from "./proposal-rpc";
+} from "@/domains/agents/conversation/conversation-state";
+import { PROPOSAL_ERROR_CODES, ProposalError, type ProposalErrorCode } from "@/domains/agents/proposal";
 
 /** A transport or projection fault from the conversation store: never a refusal. */
 export class ConversationStoreFault extends Error {
@@ -20,6 +20,9 @@ export class ConversationStoreFault extends Error {
 type RpcError = { code?: string | null; message?: string | null };
 /** The person's own session client: every call runs as them, under row-level security. */
 export type ConversationStoreClient = Pick<SupabaseClient, "rpc" | "from">;
+
+/** 0170's refusal codes (0171 raises its scope ones), mapped as the proposal adapter maps them. */
+const PROPOSAL_CODES = new Set<string>(PROPOSAL_ERROR_CODES);
 
 const REFUSALS: Readonly<Record<string, ConversationRefusalCode>> = {
   AGENT_CONVERSATION_UNAVAILABLE: "unavailable",
@@ -36,8 +39,8 @@ export function mapConversationError(error: RpcError): Error {
   const message = (error.message ?? "").trim();
   const refusal = REFUSALS[message];
   if (refusal) return new ConversationRefusal(refusal, { cause: error });
-  const mapped = mapProposalError(error);
-  return mapped instanceof ProposalError ? mapped : new ConversationStoreFault("conversation_unavailable", { cause: error });
+  if (PROPOSAL_CODES.has(message)) return new ProposalError(message as ProposalErrorCode, { cause: error });
+  return new ConversationStoreFault("conversation_unavailable", { cause: error });
 }
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).transform((value) => value.toLowerCase());

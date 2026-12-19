@@ -18,8 +18,8 @@ import { randomUUID } from "node:crypto";
 
 import { describe, expect, test } from "vitest";
 
-import { ProposalError } from "@/domains/agents";
-import { ConversationRefusal, type BeginTurn, type ConversationScope } from "@/domains/agents/conversation";
+import { ConversationRefusal, type BeginTurn, type ConversationScope } from "@/domains/agents/conversation/conversation-state";
+import { ProposalError } from "@/domains/agents/proposal";
 import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 
 import { runLive, signIn, withLedgerFixture } from "./context/live.test-helper";
