@@ -98,7 +98,8 @@ const validReason = (reason: unknown) => typeof reason === "string" && reason ==
  * - a stale basis on confirm (catalog edits, a withdrawn approval, 239 and 305),
  *   except that a recorded or changed prepared draft is stale here too;
  * - other failures inside the delegated writers (313-318, 365) and their exact
- *   codes; only the operation-key conflict above is modelled;
+ *   codes; only the operation-key conflicts are modelled (a confirm whose key
+ *   is already recorded becomes `failed` with STOCK_OPERATION_CONFLICT);
  * - moved, sold or opened bottles and prior reversals (`undo_eligible`, 356-363);
  * - real stock operation keys outside these proposals, transactions and locking.
  */
@@ -222,9 +223,17 @@ export function memoryProposals(initial: readonly string[] | FakePerson = ["can_
         row.view = proposalView({ ...row.view, status: "stale", decidedAt: "2026-12-01T10:01:00Z", events: event(row, "stale") });
         return present(row);
       }
+      // The receive is a stock operation: a key already recorded at this place (an undo may have spent it) conflicts
+      // in 0153 (565-569), and 0170 (313-318) records that refusal as a failed proposal. Stock does not move.
+      const operation = `${row.view.businessId}/${row.view.venueId}/${row.view.operationKey}`;
+      if (operations.has(operation)) {
+        row.view = proposalView({ ...row.view, status: "failed", failureCode: "STOCK_OPERATION_CONFLICT", decidedAt: "2026-12-01T10:01:00Z",
+          events: event(row, "failed") });
+        return present(row);
+      }
       stock.bottles += Number(row.view.summary.packageCount);
       if (own) own.state = "recorded";
-      operations.add(`${row.view.businessId}/${row.view.venueId}/${row.view.operationKey}`);
+      operations.add(operation);
       row.view = proposalView({ ...row.view, status: "executed", undoEligible: true, decidedAt: "2026-12-01T10:01:00Z",
         result: executedResult(), events: event(row, "executed") });
       return present(row);
