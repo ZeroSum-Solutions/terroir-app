@@ -188,14 +188,15 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     library; a `declare` does not count) must be on a list of plain globals. Such an
     unbound `globalThis` (or `global`, `window`, `self`) is refused unless it is written
     `globalThis.<listed global>`, an unbound `process` unless it is written
-    `process.env.NAME` or `process.env["NAME"]` (a read, an assignment or
-    `delete process.env.NAME`), and
+    `process.env.NAME` or `process.env["NAME"]` (a read, an assignment or a `delete`,
+    such as `delete process.env.NAME`), and
     `import.meta` unless it is written `import.meta.url` (so `import.meta.glob` is
     refused). Identifiers in type positions are not checked against the list.
     A listed name (`fetch`, `eval`, `Function`, `constructor`, `createRequire`,
     `sendBeacon` and the like) is refused as an identifier, or as a plain string literal
-    written directly inside the brackets of a member access (`x["constructor"]`); other
-    literal forms of the same key are not checked (see the limits below). Supabase and
+    (quoted, or a backtick literal with no substitution) written directly inside the
+    brackets of a member access (`x["constructor"]`, `x?.["constructor"]`); a literal key
+    anywhere else is not checked for these names (see the limits below). Supabase and
     service-role names are refused in decoded strings and names.
   - Local means a relative or `@/` specifier, resolved the way Vite could resolve it.
     Anything Vite could read differently is refused: a query or hash, no match or more
@@ -236,11 +237,12 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     (`import g = globalThis.process`), whose entity name the scan does not check.
   - A suite that rewrites a scanned module on disk (for example with `node:fs`) before
     it imports it: the scan read the file before the run.
-  - A listed name written as a literal key in any other form: a destructured computed
-    key (`const { ["constructor"]: x } = f`), a parenthesised literal key
-    (`x[("constructor")]`), or a literal with a type assertion
-    (`x["constructor" as const]`). Only the plain literal directly inside member-access
-    brackets is refused.
+  - A listed name as a literal key that is not a plain literal directly inside
+    member-access brackets, for example a destructured computed key
+    (`const { ["constructor"]: x } = f`), a destructured quoted key
+    (`const { "constructor": x } = f`), a parenthesised literal key
+    (`x[("constructor")]`) or a literal with a type assertion
+    (`x["constructor" as const]`).
   - Computed member access on an ordinary object (`(() => 0)["constr" + "uctor"]`): a
     key built at run time is not seen. The worker flag stops the code built from strings
     that it would lead to, but not every other computed member.
