@@ -44,6 +44,9 @@ export const LISTINGS: Record<string, (data: Row) => Listing> = {
  */
 export const DESCRIBED_BOTTLE_PENDING = "described-bottle evidence is pending (not scored yet)";
 
+/** What the scorer does not score yet, named in every report; each one fails closed. */
+export const PENDING = ["describe a bottle from the screen: described-bottle evidence is pending and fails closed"] as const;
+
 function parsed(text: string): Row | null {
   try { return row(JSON.parse(text)); } catch { return null; }
 }

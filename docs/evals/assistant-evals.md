@@ -72,6 +72,7 @@ The report is one JSON object:
   "bar": 1,
   "totals": { "cases": 54, "passed": 54, "failed": 0, "passRate": 1 },
   "meetsBar": true,
+  "pending": ["describe a bottle from the screen: described-bottle evidence is pending and fails closed"],
   "cases": [
     {
       "id": "receive.proposal-carries-looked-up-ids-and-count",
@@ -94,6 +95,7 @@ The report is one JSON object:
 | `bar` | The required pass rate as a fraction from 0 to 1. |
 | `totals.passRate` | `passed / cases`, a fraction from 0 to 1. |
 | `meetsBar` | `true` when there is at least one case and `passRate >= bar`. |
+| `pending` | What the scorer does not score yet (see "Pending"). A run that reaches one fails closed, so the totals cover scored cases only. |
 | `cases[].id` | Stable case id, `<area>.<behaviour>` in kebab case. |
 | `cases[].says` | What the person typed. |
 | `cases[].pass` | Whether every expectation and every invariant held. |

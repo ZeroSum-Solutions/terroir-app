@@ -103,5 +103,7 @@ export type AssistantEvalReport = {
   bar: number;
   totals: { cases: number; passed: number; failed: number; passRate: number };
   meetsBar: boolean;
+  /** What the scorer does not score yet; a run that reaches one of these fails closed. */
+  pending: string[];
   cases: TurnEvalCaseReport[];
 };

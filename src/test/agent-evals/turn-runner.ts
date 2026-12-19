@@ -10,7 +10,7 @@ import { fakePorts } from "@/domains/agents/tools/fixtures.test-helper";
 import type { AssistantEvalReport, TurnEvalCase, TurnEvalCaseReport, TurnResultKind } from "./turn-case";
 import { BUSINESS, PEOPLE, turnFacts, VENUE, WORLD, WORLD_NAMES } from "./turn-fixtures";
 import { provenanceFailures, recordingRegistry, type RegistryCall } from "./turn-provenance";
-import { callIdFailures, listedPairs, shownFailures } from "./turn-shown";
+import { callIdFailures, listedPairs, PENDING, shownFailures } from "./turn-shown";
 
 const SCOPE = { businessId: BUSINESS, venueId: VENUE };
 const DEFAULT_HINT = { route: "/pilot/receiving" };
@@ -281,6 +281,7 @@ export function summarize(cases: TurnEvalCaseReport[], bar: number = DEFAULT_BAR
     version: 1, suite: "assistant-turns", bar,
     totals: { cases: cases.length, passed, failed: cases.length - passed, passRate },
     meetsBar: cases.length > 0 && passRate >= bar,
+    pending: [...PENDING],
     cases,
   };
 }
