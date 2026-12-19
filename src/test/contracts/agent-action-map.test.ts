@@ -65,6 +65,15 @@ describe("render", () => {
 
   it("computes the header, escapes pipes and holds every section", () => {
     const text = make([row(), row({ method: "DELETE", assistantCanPropose: true, kinds: ["receive.commit"] })]);
+    expect(text.split("\n").filter((l) => l.startsWith("#"))).toEqual([
+      "# Pilot action map",
+      "## What counts as a write",
+      "## The \"assistant can propose\" column",
+      "## Write actions",
+      "## Outside the map",
+      "## Not covered",
+      "## Files that name a proposal transport marker",
+    ]);
     expect(text).toContain("Assistant can propose: 1 of 2 write actions.");
     expect(text).toContain("| A \\| B | `src/app/api/pilot/x/route.ts` | POST | stock, money | f | none | no |  |  |");
     expect(text).toContain("| yes | `receive.commit` |");

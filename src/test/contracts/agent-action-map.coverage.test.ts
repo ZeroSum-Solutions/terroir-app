@@ -185,4 +185,42 @@ describe("the method column of a rowed route file is checked against the shared 
     const file = "src/app/zz/route.tsx";
     expect(routeMethodFailures(probe({ [file]: POST }), [rowFor(file, "POST")])).toEqual([`route inventory does not read the rowed file: ${file}`]);
   });
+
+  it("checks a write route file rowed only as a server action", () => {
+    const file = "src/app/api/pilot/zz-sa/route.ts";
+    const root = probe({ [file]: `"use server";\n${POST}` });
+    expect(routeMethodFailures(root, [rowFor(file, "server action")])).toEqual([`write method has no row: POST ${file}`]);
+    expect(routeMethodFailures(root, [rowFor(file, "POST"), rowFor(file, "server action")])).toEqual([]);
+    const tsx = "src/app/zz-sa/route.tsx";
+    expect(routeMethodFailures(probe({ [tsx]: `"use server";\n${POST}` }), [rowFor(tsx, "server action")]))
+      .toEqual([`route inventory does not read the rowed file: ${tsx}`]);
+  });
+});
+
+describe("a file that is both a write route file and a server action file needs both kinds of row", () => {
+  const file = "src/app/api/pilot/zz-both/route.ts";
+  const text = `"use server";\n${POST}export async function DELETE() { return new Response(null); }\n`;
+  const files = () => discoverWriteFiles(probe({ [file]: text }));
+
+  it("is found as both", () => {
+    expect(files()).toEqual([{ file, route: true, serverAction: true }]);
+  });
+
+  it("passes with a row for each write method and a server action row", () => {
+    const rows = [rowFor(file, "POST"), rowFor(file, "DELETE"), rowFor(file, "server action")];
+    expect(coverageFailures(files(), rows, [])).toEqual([]);
+    expect(routeMethodFailures(probe({ [file]: text }), rows)).toEqual([]);
+  });
+
+  it("fails when it is rowed only as a server action", () => {
+    expect(coverageFailures(files(), [rowFor(file, "server action")], [])).toEqual([`route write file has no method row: ${file}`]);
+  });
+
+  it("fails when it is rowed only by its methods", () => {
+    expect(coverageFailures(files(), [rowFor(file, "POST"), rowFor(file, "DELETE")], [])).toEqual([`server action file has no server action row: ${file}`]);
+  });
+
+  it("still reports a wholly unrowed file once, as unclassified", () => {
+    expect(coverageFailures(files(), [], [])).toEqual([`unclassified write file: ${file}`]);
+  });
 });
