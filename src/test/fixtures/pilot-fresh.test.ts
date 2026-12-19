@@ -47,14 +47,14 @@ describe("parseFreshRuntimeEnv", () => {
     });
   });
 
-  it("accepts the localhost equivalent of the loopback API/DB hosts", () => {
-    expect(() =>
-      parseFreshRuntimeEnv({
-        ...VALID_ENV,
-        FRESH_CANDIDATE_API_URL: "http://localhost:58321",
-        FRESH_CANDIDATE_DB_URL: "postgresql://postgres:postgres@localhost:58322/postgres",
-      }),
-    ).not.toThrow();
+  it("refuses localhost, IPv6 and https forms of the API and database hosts", () => {
+    for (const apiUrl of ["http://localhost:58321", "http://[::1]:58321", "https://127.0.0.1:58321"]) {
+      expect(() => parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_API_URL: apiUrl }), apiUrl).toThrow(/REFUSING/);
+    }
+    for (const host of ["localhost", "[::1]"]) {
+      const dbUrl = `postgresql://postgres:postgres@${host}:58322/postgres`;
+      expect(() => parseFreshRuntimeEnv({ ...VALID_ENV, FRESH_CANDIDATE_DB_URL: dbUrl }), dbUrl).toThrow(/REFUSING/);
+    }
   });
 
   it("accepts a non-default owner role/database name when the URL matches them", () => {

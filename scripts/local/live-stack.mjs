@@ -1,10 +1,14 @@
-// Runner-side checks before `pnpm verify:phase` hands a live suite its variables.
-// Called only after the stack lock is held and the candidate status, container
-// ownership and migration history have been checked (see verify-phase.mjs main).
+// Runner-side checks before a live suite (or the agent viewer command) gets its
+// variables. Called only while the stack lock is held (see verify-phase.mjs main and
+// agent-viewer.mjs).
 import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 
-import { psql, redact } from "../db/stack.mjs";
-import { FIXTURE_ID_BLOCK, issueVerification, liveRepairSql, parseRepairCounts } from "./live-verification.mjs";
+import { forwardMigrations } from "../db/migrations.mjs";
+import { assertHistoryMatches, assertOwnedStack, candidateStatus, psql, redact, requireNetworkId } from "../db/stack.mjs";
+import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
+import { replayJournal } from "./live-journal.mjs";
+import { issueVerification } from "./live-verification.mjs";
 
 const IDENTITY = "select system_identifier from pg_control_system()";
 
@@ -34,27 +38,57 @@ function urlSystemIdentifier(dbUrl) {
 const STACK_READERS = Object.freeze({
   container: containerSystemIdentifier,
   url: urlSystemIdentifier,
-  repair: (sql) => psql(["-At", "-f", "-"], sql),
+  replay: (sql) => psql(["-At", "-f", "-"], sql),
 });
 
+/** Replays the undo journal for this cluster and logs what it put back. */
+export function recoverLiveJournal({ home, systemIdentifier, log = console.log, run = STACK_READERS.replay, when }) {
+  const result = replayJournal({ home, systemIdentifier, run });
+  const kinds = Object.entries(result.kinds).map(([kind, count]) => `${count} ${kind}`).join(", ") || "nothing";
+  log(`verify:phase live: journal ${when}: restored ${result.replayed} recorded change(s) (${kinds}) on cluster ${systemIdentifier}`);
+  if (result.otherCluster > 0) {
+    log(`verify:phase live: journal ${when}: left ${result.otherCluster} entry(ies) recorded on another cluster untouched`);
+  }
+  return result;
+}
+
 /**
- * Confirms the database URL reaches the project's container, repairs what an
- * interrupted live run left switched, and issues the marker. Returns the marker.
- * Nothing is repaired and no marker is issued unless both cluster reads agree.
- * @param {{ API_URL: string, DB_URL: string }} status
+ * Confirms the canonical database URL reaches the project's container, replays the
+ * undo journal of an interrupted run on that cluster and issues the marker bound to
+ * the URLs, the cluster, the network and the containers. Returns the marker and the
+ * cluster id. Nothing is replayed and no marker is issued unless both reads agree.
+ * @param {{ networkId: string, containers: Record<string, { id: string, startedAt: string }> }} owned
  */
-export function verifyLiveTarget(status, {
+export function verifyLiveTarget(owned, {
   log = console.log, home = process.env.HOME ?? "", read = STACK_READERS, issue = issueVerification,
 } = {}) {
   const inside = read.container();
-  const through = read.url(status.DB_URL);
+  const through = read.url(CANDIDATE.db);
   if (!/^\d+$/.test(inside) || inside !== through) {
     throw new Error("REFUSING: the database URL reaches another cluster than the project's database container.");
   }
-  log(`verify:phase live: cluster ${inside} behind the database URL is the project's database container`);
-  const repaired = parseRepairCounts(read.repair(liveRepairSql(FIXTURE_ID_BLOCK)));
-  log(`verify:phase live: recovery reactivated ${repaired.places} place(s) and reset ${repaired.grants} venue grant(s) in the ${FIXTURE_ID_BLOCK} fixture block`);
-  const marker = issue({ home, apiUrl: status.API_URL, dbUrl: status.DB_URL, systemIdentifier: inside });
+  log(`verify:phase live: cluster ${inside} behind ${new URL(CANDIDATE.db).host} is the project's database container`);
+  recoverLiveJournal({ home, systemIdentifier: inside, log, run: read.replay, when: "before the run" });
+  const marker = issue({
+    home, apiUrl: CANDIDATE.api, dbUrl: CANDIDATE.db, systemIdentifier: inside,
+    networkId: owned.networkId, containers: owned.containers,
+  });
   log(`verify:phase live: verification marker issued under the stack lock held by pid ${process.pid}`);
-  return marker;
+  return { marker, systemIdentifier: inside };
+}
+
+/**
+ * The checks every stack-bound run makes after taking the lock: candidate status,
+ * container ownership with exact bindings, and the migration history.
+ */
+export function checkOwnedStack(log = console.log) {
+  const status = candidateStatus();
+  log(`verify:phase stack: candidate status ${status.API_URL} and database port ${new URL(status.DB_URL).port}`);
+  const networkId = requireNetworkId();
+  const containers = assertOwnedStack(networkId);
+  log(`verify:phase stack: ${CANDIDATE.project} containers each publish one binding, 127.0.0.1:58321 and 127.0.0.1:58322`);
+  const migrations = forwardMigrations(resolve(REPO_ROOT, "supabase/migrations"));
+  assertHistoryMatches(migrations);
+  log(`verify:phase stack: schema_migrations checked against the ${migrations.length} migration files of this checkout`);
+  return { status, networkId, containers };
 }

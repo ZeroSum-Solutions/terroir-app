@@ -12,8 +12,8 @@
 //
 // ADMINISTRATIVE ACCESS: the fixture's administrative client only provisions and
 // cleans up the synthetic Auth users. Owner SQL only arranges synthetic rows
-// (capability flags, switching one synthetic place off and on again) and reads
-// back ids. Records come from the real authenticated commands, and every port
+// (capability flags, switching one synthetic place off and on again, both
+// recorded in the undo journal first) and reads back ids. Records come from the real authenticated commands, and every port
 // read runs on a signed-in client: never an administrative one.
 import { randomUUID } from "node:crypto";
 
@@ -24,7 +24,9 @@ import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
-import { actorIdOf, ownerQuery, ownerSql, raiseGrantFlags, runLive, signIn, withLedgerFixture } from "../context/live.test-helper";
+import {
+  actorIdOf, ownerQuery, raiseGrantFlags, runLive, signIn, switchPlaceOff, withLedgerFixture,
+} from "../context/live.test-helper";
 import { createAgentToolPorts } from "./index";
 
 /** 2^53 + 1: a JavaScript number would round it, so only a text cast keeps it exact. */
@@ -110,15 +112,12 @@ describe.skipIf(!runLive).sequential("agent read-tool ports (live)", () => {
       expect(await ports().stock.findUnseenBottle(costScope, { wineId: randomUUID() }, [])).toBe(false);
 
       // A place switched off drops out of the stock views, and the unseen check still finds its bottle.
-      ownerSql(`update public.custody_locations set active = false where id = ${sqlLiteral(place)};`);
-      try {
-        const dark = await ports().stock.readStock(costScope);
-        expect(dark.bottles.some((row) => row.bottleId === bottleId.toLowerCase())).toBe(false);
-        expect(dark.lots.some((row) => row.locationId === place)).toBe(false);
-        expect(await ports().stock.findUnseenBottle(costScope, wineFilter, [])).toBe(true);
-      } finally {
-        ownerSql(`update public.custody_locations set active = true where id = ${sqlLiteral(place)};`);
-      }
+      const switchBack = switchPlaceOff(place);
+      const dark = await ports().stock.readStock(costScope);
+      expect(dark.bottles.some((row) => row.bottleId === bottleId.toLowerCase())).toBe(false);
+      expect(dark.lots.some((row) => row.locationId === place)).toBe(false);
+      expect(await ports().stock.findUnseenBottle(costScope, wineFilter, [])).toBe(true);
+      switchBack();
 
       // A signed-in person with no grant sees nothing of this venue through any port.
       const outsider = await signIn(seeded, "noGrant");

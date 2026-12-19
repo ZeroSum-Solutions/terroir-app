@@ -3,28 +3,34 @@
 // `pnpm verify:phase` is the only runner that may hand a suite the live variables
 // (RUN_PILOT_FRESH_LIVE_TESTS and FRESH_CANDIDATE_*). Before it does, it holds the
 // host-wide stack lock and has checked the candidate status, the project's containers
-// and loopback ports, the migration history and the cluster reached through the
-// database URL. It then writes a record with a random marker into the held lock
-// directory and passes the marker to the suite alone.
+// and their one 127.0.0.1 binding each, the migration history and the cluster reached
+// through the database URL. It then writes a record into the held lock directory: a
+// random marker, the URLs, the cluster id, the network and each container's identity.
+// It passes the marker to the suite alone.
 //
-// The suite side (`assertVerifiedLiveEnvironment`, called by the shared fixture before
-// any write) refuses unless the marker matches that record, the lock is still held by
-// the runner that wrote it, that runner is alive and the URLs it was handed are the
-// ones the runner checked. A suite given the variables any other way fails; it never
-// skips into writes. The record is removed with the lock when the runner exits.
+// The suite side checks that record again before every owner statement and every Auth
+// administrative batch (`assertStillVerified`): the marker matches, the lock is still
+// held by the live runner that wrote it, the URLs are the verified ones and the cluster
+// id has not changed since the suite first read it. Before an administrative batch it
+// also inspects the two containers again and requires the same ids and start times.
+// Every owner statement additionally runs `clusterGuardSql` inside its own
+// transaction, so a statement that reaches any other cluster raises before it changes
+// anything. The record is removed with the lock when the runner exits.
 //
-// This module only reads and writes files under $HOME/.cache/terroir-rebuild; it
-// never connects to a database.
+// This module reads and writes files under $HOME/.cache/terroir-rebuild and, for the
+// container check, runs `docker inspect`; it never connects to a database.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { lockDirFor, pidAlive } from "../db/lock.mjs";
+import { assertOwnedStack, inspectContainer } from "../db/stack.mjs";
 
 export const VERIFICATION_VARIABLE = "TERROIR_LIVE_VERIFICATION";
 export const RECORD_NAME = "live-verified.json";
 /** The shared fixture's synthetic id block (FRESH_ID_PREFIX in src/test/fixtures/pilot-fresh-env.ts). */
 export const FIXTURE_ID_BLOCK = "f153a000";
+const CLUSTER_ID = /^\d{1,20}$/;
 const LIVE_FLAG = "RUN_PILOT_FRESH_LIVE_TESTS";
 const NONCE = /^[0-9a-f]{64}$/;
 
@@ -48,15 +54,36 @@ function refuse(reason) {
 }
 
 /**
- * Runner side: write the record into the lock this pid holds and return the marker.
- * @param {{ home: string, pid?: number, apiUrl: string, dbUrl: string, systemIdentifier: string }} input
+ * The statement every owner transaction runs first: it raises unless the session
+ * is connected to the cluster the runner verified.
+ * @param {string} systemIdentifier
  */
-export function issueVerification({ home, pid = process.pid, apiUrl, dbUrl, systemIdentifier }) {
+export function clusterGuardSql(systemIdentifier) {
+  if (!CLUSTER_ID.test(systemIdentifier ?? "")) throw new Error("REFUSING: the verified cluster id must be a number.");
+  return `DO $cluster_guard$
+BEGIN
+  IF (SELECT system_identifier::text FROM pg_control_system()) <> '${systemIdentifier}' THEN
+    RAISE EXCEPTION 'CLUSTER_MISMATCH: this session is not connected to the verified cluster';
+  END IF;
+END
+$cluster_guard$;`;
+}
+
+/**
+ * Runner side: write the record into the lock this pid holds and return the marker.
+ * @param {{ home: string, pid?: number, apiUrl: string, dbUrl: string, systemIdentifier: string,
+ *   networkId: string, containers: Record<string, { id: string, startedAt: string }> }} input
+ */
+export function issueVerification({ home, pid = process.pid, apiUrl, dbUrl, systemIdentifier, networkId, containers }) {
   const dir = lockDirFor(home);
   const owner = readRecord(join(dir, "owner.json"));
   if (!owner || owner.pid !== pid) throw new Error(`REFUSING: pid ${pid} does not hold the stack lock at ${dir}.`);
+  if (!CLUSTER_ID.test(systemIdentifier ?? "")) throw new Error("REFUSING: the verified cluster id must be a number.");
+  if (typeof networkId !== "string" || !networkId || !containers || typeof containers !== "object") {
+    throw new Error("REFUSING: a verification record needs the network and container identity.");
+  }
   const nonce = randomBytes(32).toString("hex");
-  const record = { nonce, pid, apiUrl, dbUrl, systemIdentifier, issuedAt: new Date().toISOString() };
+  const record = { nonce, pid, apiUrl, dbUrl, systemIdentifier, networkId, containers, issuedAt: new Date().toISOString() };
   const staged = join(dir, `${RECORD_NAME}.${pid}.tmp`);
   writeFileSync(staged, `${JSON.stringify(record)}\n`, { mode: 0o600 });
   renameSync(staged, join(dir, RECORD_NAME));
@@ -64,8 +91,8 @@ export function issueVerification({ home, pid = process.pid, apiUrl, dbUrl, syst
 }
 
 /**
- * Suite side. Returns false for an ordinary run (no live variables) and true for a
- * verified live run; throws for anything else.
+ * Suite side. Returns false for an ordinary run (no live variables) and the runner's
+ * record for a verified live run; throws for anything else.
  * @param {Record<string, string | undefined>} env
  * @param {{ alive?: (pid: number) => boolean }} [options]
  */
@@ -87,36 +114,38 @@ export function assertVerifiedLiveEnvironment(env, { alive = pidAlive } = {}) {
   if (env.FRESH_CANDIDATE_API_URL !== record.apiUrl || env.FRESH_CANDIDATE_DB_URL !== record.dbUrl) {
     throw refuse("the API or database URL handed to this suite is not the ones the runner verified.");
   }
-  return true;
+  if (!CLUSTER_ID.test(record.systemIdentifier ?? "")) throw refuse("the verification record has no cluster id.");
+  return record;
 }
 
 /**
- * Recovery after an interrupted run. The agent live suites switch one place off and
- * add can_service/can_count to one venue grant, and restore both in `finally`; a
- * killed worker skips `finally`. Provisioning never creates an inactive place or a
- * venue grant with either flag, so any such row inside the fixture's id block is a
- * leftover. This puts those rows back; it changes nothing outside the block.
- * @param {string} prefix the fixture's eight-hex-digit id block
+ * Suite side, before each owner statement or administrative batch. `captured` is
+ * the record the suite read first; any later change of marker, lock holder, runner,
+ * URLs or cluster refuses. With `containers`, the two containers must still be the
+ * ones the runner inspected (same ids and start times, one 127.0.0.1 binding each).
+ * @param {Record<string, string | undefined>} env
+ * @param {{ nonce: string, systemIdentifier: string }} captured
+ * @param {{ alive?: (pid: number) => boolean, containers?: boolean, inspect?: (name: string) => any }} [options]
  */
-export function liveRepairSql(prefix) {
-  if (!/^[0-9a-f]{8}$/.test(prefix)) throw new Error("REFUSING: the repair prefix must be one eight-hex-digit id block.");
-  const block = `'${prefix}-%'`;
-  return `with places as (
-  update public.custody_locations set active = true
-  where active = false and venue_id::text like ${block}
-  returning id
-), grants as (
-  update public.scope_grants set can_service = false, can_count = false
-  where scope_kind = 'venue' and id::text like ${block} and (can_service or can_count)
-  returning id
-)
-select (select count(*) from places) || '|' || (select count(*) from grants);
-`;
-}
-
-/** @param {string} output */
-export function parseRepairCounts(output) {
-  const match = /^(\d+)\|(\d+)$/.exec(output.trim());
-  if (!match) throw new Error(`live repair returned an unexpected result: ${JSON.stringify(output.slice(0, 80))}`);
-  return { places: Number(match[1]), grants: Number(match[2]) };
+export function assertStillVerified(env, captured, { alive = pidAlive, containers = false, inspect = inspectContainer } = {}) {
+  const record = assertVerifiedLiveEnvironment(env, { alive });
+  if (!record) throw refuse("the live variables are gone.");
+  if (record.nonce !== captured.nonce || record.systemIdentifier !== captured.systemIdentifier) {
+    throw refuse("the verification record changed after this suite started.");
+  }
+  if (containers) {
+    let seen;
+    try {
+      seen = assertOwnedStack(record.networkId, inspect);
+    } catch (error) {
+      throw refuse(`the project's containers no longer pass the ownership check (${error.message})`);
+    }
+    for (const [name, expected] of Object.entries(record.containers ?? {})) {
+      if (seen[name]?.id !== expected?.id || seen[name]?.startedAt !== expected?.startedAt) {
+        throw refuse(`${name} is not the container the runner verified.`);
+      }
+    }
+    if (Object.keys(seen).some((name) => !record.containers?.[name])) throw refuse("the verification record lacks a container identity.");
+  }
+  return record;
 }

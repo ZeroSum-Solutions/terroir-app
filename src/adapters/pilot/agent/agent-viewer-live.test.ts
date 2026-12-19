@@ -17,7 +17,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
-import { liveRunRequested, loadFreshRuntimeEnv } from "@/test/fixtures/pilot-fresh-env";
+import { liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor, type VerifiedRuntime } from "@/test/fixtures/pilot-fresh-env";
 import { runOwnerQuery, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
 const runLive = liveRunRequested();
@@ -38,9 +38,10 @@ let fixture: PilotFreshFixture;
 let agent: SupabaseClient;
 let a1Cost: SupabaseClient;
 
+let firstRuntime: VerifiedRuntime | undefined;
 function ownerQuery(sql: string): string[] {
-  const runtime = loadFreshRuntimeEnv();
-  return runOwnerQuery(runtime.dbUrl, runtime.dbOwnerRole, sql);
+  firstRuntime ??= loadFreshRuntimeEnv();
+  return runOwnerQuery(ownerTargetFor(firstRuntime), sql);
 }
 
 function mutableRowCounts(target: PilotFreshFixture = fixture): { ops: number; facts: number; drafts: number; proposals: number; proposalEvents: number } {

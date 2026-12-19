@@ -6,7 +6,7 @@
 
 import { createHash } from "node:crypto";
 
-import { assertVerifiedLiveEnvironment } from "../../../scripts/local/live-verification.mjs";
+import { assertStillVerified, assertVerifiedLiveEnvironment } from "../../../scripts/local/live-verification.mjs";
 
 // PLAN.md (2026-11-22) Phase 0: the fresh profile is the one local stack that
 // `pnpm db:bootstrap` builds from empty (every migration, 0152/0153 included),
@@ -58,14 +58,27 @@ export type FreshRuntime = {
   serviceRoleKey: string;
 };
 
+/** The runner's record as this suite first read it: later checks compare against it. */
+export type Verification = { nonce: string; systemIdentifier: string };
+export type VerifiedRuntime = FreshRuntime & { verification: Verification };
+/** Where an owner statement may run: the verified URL, owner role and cluster. */
+export type OwnerTarget = { dbUrl: string; ownerRole: string; systemIdentifier: string };
+/** Injection points for the guard tests; production calls pass nothing. */
+export type GuardOptions = {
+  env?: Record<string, string | undefined>;
+  alive?: (pid: number) => boolean;
+  inspect?: (name: string) => unknown;
+};
+
 export type PilotFreshActorName =
   | "a1" | "a1Cost" | "a2" | "b1" | "revoked" | "noGrant" | "agent";
 
 export type Actor = { id: string; email: string; password: string };
 
-const API_URL_PATTERN = new RegExp(
-  `^https?://(?:127\\.0\\.0\\.1|localhost):${FRESH_CANDIDATE.apiPort}$`,
-);
+// The canonical IPv4 loopback address only: "localhost" can resolve to ::1,
+// where another process may listen on the same port number.
+const LOOPBACK_HOST = "127.0.0.1";
+const API_URL = `http://${LOOPBACK_HOST}:${FRESH_CANDIDATE.apiPort}`;
 
 /**
  * Parses a Postgres connection string strictly enough to check host, port,
@@ -107,22 +120,21 @@ export function parseFreshRuntimeEnv(
   const dbName = env.FRESH_CANDIDATE_DB_NAME as string;
   const publishableKey = env.FRESH_CANDIDATE_PUBLISHABLE_KEY as string;
   const serviceRoleKey = env.FRESH_CANDIDATE_SERVICE_ROLE_KEY as string;
-  if (!API_URL_PATTERN.test(apiUrl)) {
+  if (apiUrl !== API_URL) {
     throw new Error(
-      `REFUSING: FRESH_CANDIDATE_API_URL must be the exact fresh profile API on loopback port ${FRESH_CANDIDATE.apiPort}.`,
+      `REFUSING: FRESH_CANDIDATE_API_URL must be the exact fresh profile API on 127.0.0.1 port ${FRESH_CANDIDATE.apiPort}.`,
     );
   }
   const parsedDbUrl = parseDbUrl(dbUrl);
-  const loopbackHosts = new Set(["127.0.0.1", "localhost"]);
   if (
     !parsedDbUrl ||
-    !loopbackHosts.has(parsedDbUrl.host) ||
+    parsedDbUrl.host !== LOOPBACK_HOST ||
     parsedDbUrl.port !== String(FRESH_CANDIDATE.dbPort) ||
     parsedDbUrl.user !== dbOwnerRole ||
     parsedDbUrl.database !== dbName
   ) {
     throw new Error(
-      `REFUSING: FRESH_CANDIDATE_DB_URL must be a loopback Postgres connection string on port ${FRESH_CANDIDATE.dbPort} authenticating as FRESH_CANDIDATE_DB_OWNER_ROLE against FRESH_CANDIDATE_DB_NAME.`,
+      `REFUSING: FRESH_CANDIDATE_DB_URL must be a Postgres connection string to 127.0.0.1 on port ${FRESH_CANDIDATE.dbPort} authenticating as FRESH_CANDIDATE_DB_OWNER_ROLE against FRESH_CANDIDATE_DB_NAME.`,
     );
   }
   if (!publishableKey || !serviceRoleKey) {
@@ -141,24 +153,51 @@ export function liveRunRequested(
   env: Record<string, string | undefined> = process.env,
   options?: { alive?: (pid: number) => boolean },
 ): boolean {
-  return assertVerifiedLiveEnvironment(env, options) && env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
+  return Boolean(assertVerifiedLiveEnvironment(env, options)) && env.RUN_PILOT_FRESH_LIVE_TESTS === "1";
 }
 
 /**
  * Reads and validates the live environment. Fails closed if unset/invalid, and
- * refuses unless `pnpm verify:phase` verified this stack for this run.
+ * refuses unless `pnpm verify:phase` verified this stack for this run. The
+ * result carries the runner's marker and cluster id for every later check.
  */
-export function loadFreshRuntimeEnv(): FreshRuntime {
-  if (!assertVerifiedLiveEnvironment(process.env)) {
+export function loadFreshRuntimeEnv(options: GuardOptions = {}): VerifiedRuntime {
+  const env = options.env ?? process.env;
+  const record = assertVerifiedLiveEnvironment(env, options.alive ? { alive: options.alive } : undefined);
+  if (!record) {
     throw new Error("REFUSING: the fresh pilot fixture needs the live environment from pnpm verify:phase.");
   }
-  return parseFreshRuntimeEnv({
-    FRESH_CANDIDATE_API_URL: process.env.FRESH_CANDIDATE_API_URL,
-    FRESH_CANDIDATE_DB_URL: process.env.FRESH_CANDIDATE_DB_URL,
-    FRESH_CANDIDATE_DB_OWNER_ROLE: process.env.FRESH_CANDIDATE_DB_OWNER_ROLE,
-    FRESH_CANDIDATE_DB_NAME: process.env.FRESH_CANDIDATE_DB_NAME,
-    FRESH_CANDIDATE_PUBLISHABLE_KEY: process.env.FRESH_CANDIDATE_PUBLISHABLE_KEY,
-    FRESH_CANDIDATE_SERVICE_ROLE_KEY: process.env.FRESH_CANDIDATE_SERVICE_ROLE_KEY,
+  const runtime = parseFreshRuntimeEnv({
+    FRESH_CANDIDATE_API_URL: env.FRESH_CANDIDATE_API_URL,
+    FRESH_CANDIDATE_DB_URL: env.FRESH_CANDIDATE_DB_URL,
+    FRESH_CANDIDATE_DB_OWNER_ROLE: env.FRESH_CANDIDATE_DB_OWNER_ROLE,
+    FRESH_CANDIDATE_DB_NAME: env.FRESH_CANDIDATE_DB_NAME,
+    FRESH_CANDIDATE_PUBLISHABLE_KEY: env.FRESH_CANDIDATE_PUBLISHABLE_KEY,
+    FRESH_CANDIDATE_SERVICE_ROLE_KEY: env.FRESH_CANDIDATE_SERVICE_ROLE_KEY,
+  });
+  return { ...runtime, verification: { nonce: record.nonce, systemIdentifier: record.systemIdentifier } };
+}
+
+/**
+ * Checks the runner's record again (marker, live lock holder, URLs, unchanged
+ * cluster id) and returns where an owner statement may run. Call it right
+ * before each statement; the statement itself checks the cluster again.
+ */
+export function ownerTargetFor(runtime: VerifiedRuntime, options: GuardOptions = {}): OwnerTarget {
+  assertStillVerified(options.env ?? process.env, runtime.verification, { ...(options.alive ? { alive: options.alive } : {}) });
+  return { dbUrl: runtime.dbUrl, ownerRole: runtime.dbOwnerRole, systemIdentifier: runtime.verification.systemIdentifier };
+}
+
+/**
+ * Before each Auth administrative batch: the same record checks, plus both
+ * containers must still be the ones the runner inspected. This is a check made
+ * just before the HTTP calls, not a transaction around them.
+ */
+export function assertAdminStillVerified(runtime: VerifiedRuntime, options: GuardOptions = {}): void {
+  assertStillVerified(options.env ?? process.env, runtime.verification, {
+    containers: true,
+    ...(options.alive ? { alive: options.alive } : {}),
+    ...(options.inspect ? { inspect: options.inspect } : {}),
   });
 }
 

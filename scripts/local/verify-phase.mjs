@@ -27,10 +27,9 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { acquireStackLock } from "../db/lock.mjs";
-import { forwardMigrations } from "../db/migrations.mjs";
-import { assertHistoryMatches, assertOwnedStack, candidateStatus, psql, requireNetworkId } from "../db/stack.mjs";
+import { psql } from "../db/stack.mjs";
 import { CANDIDATE, REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "./candidate-target.mjs";
-import { verifyLiveTarget } from "./live-stack.mjs";
+import { checkOwnedStack, recoverLiveJournal, verifyLiveTarget } from "./live-stack.mjs";
 import { VERIFICATION_VARIABLE } from "./live-verification.mjs";
 
 const SQL_ROOT = "supabase/tests";
@@ -231,8 +230,12 @@ function runSql(paths) {
 
 const LIVE_KEY = /^(FRESH_CANDIDATE_|RUN_PILOT_FRESH_LIVE_TESTS$|TERROIR_LIVE_VERIFICATION$)/;
 
+/**
+ * The environment a live suite gets. The URLs are always the canonical 127.0.0.1
+ * candidate endpoints the runner verified, never whatever form the status printed.
+ */
 export function e2eEnvironment(status, base = process.env, marker) {
-  const db = new URL(status.DB_URL);
+  const db = new URL(CANDIDATE.db);
   const inherited = Object.fromEntries(Object.entries(base).filter(([key]) => !LIVE_KEY.test(key)));
   return {
     ...inherited,
@@ -240,8 +243,8 @@ export function e2eEnvironment(status, base = process.env, marker) {
     RUN_PILOT_FRESH_LIVE_TESTS: "1",
     FAIL_ON_SKIPPED_TESTS: "1",
     NEXT_PUBLIC_SUPABASE_URL: CANDIDATE.api,
-    FRESH_CANDIDATE_API_URL: status.API_URL,
-    FRESH_CANDIDATE_DB_URL: status.DB_URL,
+    FRESH_CANDIDATE_API_URL: CANDIDATE.api,
+    FRESH_CANDIDATE_DB_URL: CANDIDATE.db,
     FRESH_CANDIDATE_DB_OWNER_ROLE: decodeURIComponent(db.username),
     FRESH_CANDIDATE_DB_NAME: db.pathname.replace(/^\//, ""),
     FRESH_CANDIDATE_PUBLISHABLE_KEY: status.PUBLISHABLE_KEY,
@@ -292,17 +295,19 @@ export function main(argv = process.argv.slice(2)) {
     if (groups.unit.length) results.push({ runner: "vitest", ...runVitest(groups.unit, out) });
     if (needsStack) {
       console.log(`verify:phase stack: lock held by pid ${process.pid}`);
-      const status = candidateStatus();
-      console.log(`verify:phase stack: candidate status ${status.API_URL} and database port ${new URL(status.DB_URL).port}`);
-      assertOwnedStack(requireNetworkId());
-      console.log(`verify:phase stack: ${CANDIDATE.project} containers own loopback ports 58321 and 58322`);
-      const migrations = forwardMigrations(resolve(REPO_ROOT, "supabase/migrations"));
-      assertHistoryMatches(migrations);
-      console.log(`verify:phase stack: schema_migrations checked against the ${migrations.length} migration files of this checkout`);
-      const marker = needsLive ? verifyLiveTarget(status) : undefined;
-      if (groups.sql.length) results.push({ runner: "sql", ...runSql(groups.sql) });
-      if (groups.live.length) results.push({ runner: "vitest-live", ...runLiveVitest(groups.live, status, marker, out) });
-      if (groups.e2e.length) results.push({ runner: "playwright", ...runPlaywright(groups.e2e, groups.projects, status, marker, out) });
+      const owned = checkOwnedStack();
+      const { status } = owned;
+      const live = needsLive ? verifyLiveTarget(owned) : undefined;
+      const marker = live?.marker;
+      try {
+        if (groups.sql.length) results.push({ runner: "sql", ...runSql(groups.sql) });
+        if (groups.live.length) results.push({ runner: "vitest-live", ...runLiveVitest(groups.live, status, marker, out) });
+        if (groups.e2e.length) results.push({ runner: "playwright", ...runPlaywright(groups.e2e, groups.projects, status, marker, out) });
+      } finally {
+        // A suite restores what it switched; a killed worker cannot. Put back what its
+        // journal recorded on this cluster before the lock is released.
+        if (live) recoverLiveJournal({ home: process.env.HOME ?? "", systemIdentifier: live.systemIdentifier, when: "after the run" });
+      }
     }
     for (const result of results) {
       console.log(`verify:phase ${result.runner}: passed ${result.passed} skipped ${result.skipped} failed ${result.failed}${result.note ? ` (${result.note})` : ""}`);

@@ -17,9 +17,8 @@
 // provisions and cleans up the synthetic Auth users; owner SQL only arranges
 // and undoes synthetic rows. Every context is resolved with an ordinary
 // signed-in client: no administrative client is ever in the context path.
-// Every mutation is undone in a `finally` or removed by the fixture cleanup.
-import { randomUUID } from "node:crypto";
-
+// Every mutation is undone in a `finally`, in a journaled `onTestFinished`
+// restore (the extra business grant) or by the fixture cleanup.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { privateCacheKey } from "@/domains/agents/context";
@@ -122,7 +121,7 @@ describe.skipIf(!runLive).sequential("agent context against the live schema, RLS
     // wider business-wide grant too; nothing else in this suite uses it.
     const business = fixture.ids.businesses.a;
     insertBusinessGrant(fixture, {
-      id: randomUUID(), actor: "agent", businessId: business, role: "owner", viewCost: true, canCount: true, grantedBy: "a1Cost",
+      actor: "agent", businessId: business, role: "owner", viewCost: true, canCount: true, grantedBy: "a1Cost",
     });
     const client = await signIn(fixture, "agent");
 

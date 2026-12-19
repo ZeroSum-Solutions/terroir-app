@@ -9,7 +9,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { freshId, type Actor, type PilotFreshActorName } from "./pilot-fresh-env";
+import { clusterGuardSql } from "../../../scripts/local/live-verification.mjs";
+
+import { freshId, type Actor, type OwnerTarget, type PilotFreshActorName } from "./pilot-fresh-env";
+
+export type { OwnerTarget };
 
 export const sqlLiteral = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
@@ -57,105 +61,77 @@ export function psqlConnectionEnv(dbUrl: string): NodeJS.ProcessEnv {
 }
 
 /**
- * Runs `sqlBody` as the owner role behind FRESH_CANDIDATE_DB_URL, inside the
- * SAME psql session/transaction as an owner-role assertion — not a separate
- * invocation that could authenticate as a different session than the one
- * that performs the writes. The generated script is:
+ * The script for one owner statement batch: a single transaction that first
+ * refuses another cluster (clusterGuardSql, compared with the id the runner
+ * verified) and another role, and only then runs the caller's SQL:
  *
  *   \set ON_ERROR_STOP on
- *   BEGIN;
- *   DO $owner_guard$ ... RAISE EXCEPTION ... END $owner_guard$;
- *   <sqlBody>
+ *   BEGIN;                      (BEGIN READ ONLY; for a query)
+ *   DO $cluster_guard$ ... $cluster_guard$;
+ *   DO $owner_guard$ ... $owner_guard$;
+ *   <body>
  *   COMMIT;
  *
- * so if `current_user` doesn't match `ownerRole` the DO block raises before
- * any caller-supplied statement runs, and the whole thing rolls back
- * together on any later error (ON_ERROR_STOP + one transaction). The
- * expected owner role is embedded as a JS-escaped SQL string literal
- * (sqlLiteral) rather than via psql `-v`/`:'var'` substitution, whose
- * interpolation inside a dollar-quoted DO body is easy to get subtly wrong;
- * `ownerRole` only ever originates from the already-validated
- * FRESH_CANDIDATE_DB_OWNER_ROLE env var, never from row data.
- *
- * This is the ONLY authorized write path for the canonical scope/catalog
- * tables — see the module header. Never pass service-role or anon
- * credentials here. On any psql failure, the thrown error carries psql's
- * stderr (best-effort redacted of the connection string/password —
- * substring matching, not a general secret scanner, so treat it as a
- * diagnostic aid, not a guarantee — and truncated to a safe length) instead
- * of a generic message.
+ * ON_ERROR_STOP plus the one transaction roll everything back on any error. The
+ * expected values are embedded as SQL literals, not psql variables, whose
+ * interpolation inside a dollar-quoted DO body is easy to get wrong. The bodies
+ * this fixture builds contain no BEGIN/COMMIT of their own.
  */
-export function runOwnerSql(dbUrl: string, ownerRole: string, sqlBody: string): void {
-  const script = `
+export function ownerScript(target: OwnerTarget, body: string, mode: "write" | "read" = "write"): string {
+  return `
 \\set ON_ERROR_STOP on
-BEGIN;
+${mode === "read" ? "BEGIN READ ONLY;" : "BEGIN;"}
+
+${clusterGuardSql(target.systemIdentifier)}
 
 DO $owner_guard$
 BEGIN
-  IF current_user <> ${sqlLiteral(ownerRole)} THEN
+  IF current_user <> ${sqlLiteral(target.ownerRole)} THEN
     RAISE EXCEPTION 'OWNER_ROLE_MISMATCH: %', current_user;
   END IF;
 END
 $owner_guard$;
 
-${sqlBody}
+${body}
 
 COMMIT;
 `.trim();
+}
 
+/** Runs psql on one script file with the connection in PG* variables, never argv. */
+function runScript(target: OwnerTarget, script: string, what: string, readOutput: boolean): string {
   const dir = mkdtempSync(join(tmpdir(), "pilot-fresh-"));
-  const file = join(dir, "provision.sql");
+  const file = join(dir, "owner.sql");
   try {
     writeFileSync(file, script, "utf8");
-    execFileSync("psql", ["-X", "-q", "-f", file], {
-      env: psqlConnectionEnv(dbUrl),
-      stdio: ["ignore", "ignore", "pipe"],
-    });
+    return execFileSync("psql", ["-X", "-q", ...(readOutput ? ["-At"] : []), "-f", file], {
+      env: psqlConnectionEnv(target.dbUrl),
+      encoding: "utf8",
+      stdio: ["ignore", readOutput ? "pipe" : "ignore", "pipe"],
+    }) ?? "";
   } catch (error) {
-    throw new Error(
-      `Fresh pilot fixture owner-role provisioning failed: ${commandErrorDetail(error, dbUrl)}`,
-    );
+    throw new Error(`Fresh pilot fixture owner-role ${what} failed: ${commandErrorDetail(error, target.dbUrl)}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 /**
- * Runs a single read-only SQL query as the verified owner role, keeping
- * connection credentials out of argv and redacting any diagnostic output.
+ * Runs `sqlBody` as the owner role on the verified cluster, in one transaction
+ * behind the cluster and role guards (ownerScript). This is the ONLY authorized
+ * write path for the canonical scope/catalog tables — see the module header.
+ * Never pass service-role or anon credentials here. A failure carries psql's
+ * stderr, best-effort redacted of the connection string and password and
+ * truncated, as a diagnostic aid rather than a guarantee.
  */
-export function runOwnerQuery(dbUrl: string, ownerRole: string, sqlQuery: string): string[] {
-  const script = `
-\\set ON_ERROR_STOP on
-BEGIN READ ONLY;
-DO $owner_guard$
-BEGIN
-  IF current_user <> ${sqlLiteral(ownerRole)} THEN
-    RAISE EXCEPTION 'OWNER_ROLE_MISMATCH: %', current_user;
-  END IF;
-END
-$owner_guard$;
-${sqlQuery.trim().replace(/;$/, "")};
-COMMIT;
-`.trim();
+export function runOwnerSql(target: OwnerTarget, sqlBody: string): void {
+  runScript(target, ownerScript(target, sqlBody), "provisioning", false);
+}
 
-  const dir = mkdtempSync(join(tmpdir(), "pilot-fresh-q-"));
-  const file = join(dir, "query.sql");
-  try {
-    writeFileSync(file, script, "utf8");
-    const output = execFileSync("psql", ["-X", "-q", "-At", "-f", file], {
-      env: psqlConnectionEnv(dbUrl),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return output.split("\n").filter(Boolean);
-  } catch (error) {
-    throw new Error(
-      `Fresh pilot fixture owner-role query failed: ${commandErrorDetail(error, dbUrl)}`,
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+/** Runs one read-only query as the owner role on the verified cluster. */
+export function runOwnerQuery(target: OwnerTarget, sqlQuery: string): string[] {
+  const output = runScript(target, ownerScript(target, `${sqlQuery.trim().replace(/;$/, "")};`, "read"), "query", true);
+  return output.split("\n").filter(Boolean);
 }
 
 /** `source_system` for every synthetic catalog row this fixture writes. */

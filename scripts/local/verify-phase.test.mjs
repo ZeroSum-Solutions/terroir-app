@@ -158,3 +158,12 @@ test("the live environment carries the runner's marker and drops inherited live 
   assert.equal(env.FRESH_CANDIDATE_EXTRA, undefined);
   assert.equal(env.FRESH_CANDIDATE_DB_URL, status.DB_URL);
 });
+
+test("the live environment always hands over the canonical 127.0.0.1 endpoints", () => {
+  const env = e2eEnvironment({
+    API_URL: "http://127.0.0.1:58321", DB_URL: "postgres://postgres:postgres@127.0.0.1:58322/postgres",
+    PUBLISHABLE_KEY: "pk", SERVICE_ROLE_KEY: "sk",
+  }, { HOME: "/h" }, "d".repeat(64));
+  assert.equal(env.FRESH_CANDIDATE_API_URL, "http://127.0.0.1:58321");
+  assert.equal(env.FRESH_CANDIDATE_DB_URL, "postgresql://postgres:postgres@127.0.0.1:58322/postgres");
+});

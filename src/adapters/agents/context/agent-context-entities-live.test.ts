@@ -21,7 +21,8 @@
 // The records come from ledger commands, which 0153's history triggers keep
 // forever, so this suite uses its own fixture whose cleanup must answer
 // `retained`. The command payloads follow the migrations (0153 receipt, 0155
-// materialize, 0156 begin count) and have not yet been run against a stack.
+// materialize, 0156 begin count); the suite runs against the local stack only
+// through `pnpm verify:phase`.
 import { randomUUID } from "node:crypto";
 
 import { describe, expect, test } from "vitest";
@@ -80,8 +81,8 @@ describe.skipIf(!runLive).sequential("agent context entity visibility and tenant
 
       // The same actor also operates in A2 and in business B, through grants
       // that stay active for every assertion below.
-      insertBusinessGrant(seeded, { id: randomUUID(), actor: "a1Cost", businessId: businessA, role: "staff", grantedBy: "a1Cost" });
-      insertBusinessGrant(seeded, { id: randomUUID(), actor: "a1Cost", businessId: businessB, role: "staff", grantedBy: "b1" });
+      insertBusinessGrant(seeded, { actor: "a1Cost", businessId: businessA, role: "staff", grantedBy: "a1Cost" });
+      insertBusinessGrant(seeded, { actor: "a1Cost", businessId: businessB, role: "staff", grantedBy: "b1" });
 
       const entities: AgentEntity[] = [
         { kind: "bottle", id: bottleId },

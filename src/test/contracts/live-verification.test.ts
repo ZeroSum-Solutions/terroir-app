@@ -1,31 +1,51 @@
 // The live-suite guard, with no database: every refusal path and the one
 // accepted shape. The guard lives in scripts/local/live-verification.mjs; the
 // fixture (src/test/fixtures/pilot-fresh-env.ts) and the agent live helper call
-// it before any synthetic row is written.
+// it before every owner statement and every Auth administrative batch.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { acquireStackLock, lockDirFor } from "../../scripts/db/lock.mjs";
+import { acquireStackLock, lockDirFor } from "../../../scripts/db/lock.mjs";
+import { OWNED_ENDPOINTS } from "../../../scripts/db/stack.mjs";
 import {
   FIXTURE_ID_BLOCK,
   RECORD_NAME,
   VERIFICATION_VARIABLE,
+  assertStillVerified,
   assertVerifiedLiveEnvironment,
+  clusterGuardSql,
   handedLiveVariables,
   issueVerification,
-  liveRepairSql,
-  parseRepairCounts,
-} from "../../scripts/local/live-verification.mjs";
-
-import { FRESH_ID_PREFIX, liveRunRequested, loadFreshRuntimeEnv } from "./fixtures/pilot-fresh-env";
+} from "../../../scripts/local/live-verification.mjs";
+import { FRESH_ID_PREFIX, liveRunRequested, loadFreshRuntimeEnv } from "../fixtures/pilot-fresh-env";
 
 const API = "http://127.0.0.1:58321";
 const DB = "postgresql://postgres:postgres@127.0.0.1:58322/postgres";
 const RUNNER = 424242;
+const CLUSTER = "7400000000000000001";
+const NETWORK_ID = "net-1";
 const alive = (pid: number) => pid === RUNNER;
+const CONTAINERS = Object.fromEntries(OWNED_ENDPOINTS.map(({ name }) => [name, { id: `id-${name}`, startedAt: "2026-12-19T00:00:00Z" }]));
+const OWNED = { networkId: NETWORK_ID, containers: CONTAINERS };
+
+/** docker inspect as the runner saw it, optionally with one container replaced. */
+function inspectAs(replaced?: string) {
+  return (name: string) => {
+    const endpoint = OWNED_ENDPOINTS.find((candidate) => candidate.name === name)!;
+    return {
+      Id: name === replaced ? "id-new" : `id-${name}`,
+      Config: { Labels: { "com.supabase.cli.project": "terroir-rebuild-local" } },
+      State: { Running: true, Paused: false, StartedAt: "2026-12-19T00:00:00Z" },
+      NetworkSettings: {
+        Networks: { "terroir-rebuild-local-loopback": { NetworkID: NETWORK_ID } },
+        Ports: { [endpoint.port]: [{ HostIp: "127.0.0.1", HostPort: endpoint.hostPort }] },
+      },
+    };
+  };
+}
 
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), "live-verification-")); });
@@ -34,7 +54,7 @@ afterEach(() => { rmSync(home, { recursive: true, force: true }); });
 /** Takes the lock as the runner pid and issues a record, exactly as the runner does. */
 function verifiedRun(overrides: Partial<{ apiUrl: string; dbUrl: string }> = {}) {
   acquireStackLock({ home, command: "verify:phase test", worktree: "/repo", pid: RUNNER, signals: false });
-  const nonce = issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "7400000000000000001", ...overrides });
+  const nonce = issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: CLUSTER, ...OWNED, ...overrides });
   return {
     HOME: home, RUN_PILOT_FRESH_LIVE_TESTS: "1",
     FRESH_CANDIDATE_API_URL: API, FRESH_CANDIDATE_DB_URL: DB, [VERIFICATION_VARIABLE]: nonce,
@@ -59,8 +79,11 @@ describe("assertVerifiedLiveEnvironment", () => {
     expect(assertVerifiedLiveEnvironment({ HOME: "/nonexistent" }, { alive })).toBe(false);
   });
 
-  it("accepts only the env the runner verified, while the runner holds the lock", () => {
-    expect(assertVerifiedLiveEnvironment(verifiedRun(), { alive })).toBe(true);
+  it("accepts only the env the runner verified, while the runner holds the lock, and returns its record", () => {
+    const env = verifiedRun();
+    expect(assertVerifiedLiveEnvironment(env, { alive })).toMatchObject({
+      nonce: env[VERIFICATION_VARIABLE], systemIdentifier: CLUSTER, networkId: NETWORK_ID, containers: CONTAINERS,
+    });
   });
 
   it("refuses live variables handed over without the marker", () => {
@@ -118,49 +141,88 @@ describe("assertVerifiedLiveEnvironment", () => {
 
 describe("issueVerification", () => {
   it("refuses to issue unless this pid holds the lock", () => {
-    expect(() => issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1" })).toThrow(/does not hold the stack lock/);
+    expect(() => issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1", ...OWNED })).toThrow(/does not hold the stack lock/);
     acquireStackLock({ home, command: "db:bootstrap", worktree: "/repo", pid: RUNNER + 1, signals: false });
-    expect(() => issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1" })).toThrow(/does not hold the stack lock/);
+    expect(() => issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1", ...OWNED })).toThrow(/does not hold the stack lock/);
   });
 
   it("issues a fresh 256-bit marker each time", () => {
     acquireStackLock({ home, command: "verify:phase", worktree: "/repo", pid: RUNNER, signals: false });
-    const first = issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1" });
-    const second = issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1" });
+    const first = issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1", ...OWNED });
+    const second = issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1", ...OWNED });
     expect(first).toMatch(/^[0-9a-f]{64}$/);
     expect(second).not.toBe(first);
   });
 
   it("refuses an unusable HOME", () => {
-    expect(() => issueVerification({ home: "relative", pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1" })).toThrow(/absolute path/);
+    expect(() => issueVerification({ home: "relative", pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1", ...OWNED })).toThrow(/absolute path/);
   });
 });
 
-describe("liveRepairSql", () => {
-  it("restores only switched-off places and service/count flags on venue grants inside the fixture's id block", () => {
-    const sql = liveRepairSql("f153a000");
-    expect(sql).toContain("update public.custody_locations set active = true");
-    expect(sql).toContain("venue_id::text like 'f153a000-%'");
-    expect(sql).toContain("update public.scope_grants set can_service = false, can_count = false");
-    expect(sql).toContain("scope_kind = 'venue' and id::text like 'f153a000-%'");
-    expect(sql).not.toMatch(/delete|truncate|drop/i);
+describe("issueVerification input", () => {
+  it("refuses a cluster id that is not a number and a record without container identity", () => {
+    acquireStackLock({ home, command: "verify:phase", worktree: "/repo", pid: RUNNER, signals: false });
+    for (const bad of ["", "abc", "1'; drop table x; --", "1 2"]) {
+      expect(() => issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: bad, ...OWNED }), bad).toThrow(/REFUSING/);
+    }
+    expect(() => issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "1", networkId: "", containers: CONTAINERS }))
+      .toThrow(/container identity/);
+  });
+});
+
+describe("clusterGuardSql", () => {
+  it("raises inside the transaction unless the session's cluster is the verified one", () => {
+    const sql = clusterGuardSql(CLUSTER);
+    expect(sql).toContain("FROM pg_control_system()");
+    expect(sql).toContain(`<> '${CLUSTER}' THEN`);
+    expect(sql).toContain("RAISE EXCEPTION 'CLUSTER_MISMATCH");
   });
 
-  it("targets the fixture's own id block", () => {
+  it("refuses anything but a number, so nothing else reaches the SQL", () => {
+    for (const bad of ["", "7400' or true --", "-1", "1.5", " 1"]) expect(() => clusterGuardSql(bad), bad).toThrow(/REFUSING/);
+  });
+
+  it("the fixture's id block is the one the guard modules name", () => {
     expect(FIXTURE_ID_BLOCK).toBe(FRESH_ID_PREFIX);
   });
+});
 
-  it("refuses any prefix that is not one eight-hex-digit block", () => {
-    for (const bad of ["", "f153a00", "f153a000%", "f153a000' or true --", "F153A000", "%"]) {
-      expect(() => liveRepairSql(bad), bad).toThrow(/REFUSING/);
-    }
+describe("assertStillVerified", () => {
+  const captured = (env: Record<string, string>) => ({ nonce: env[VERIFICATION_VARIABLE], systemIdentifier: CLUSTER });
+
+  it("passes while the record, lock, runner and containers are unchanged", () => {
+    const env = verifiedRun();
+    expect(assertStillVerified(env, captured(env), { alive, containers: true, inspect: inspectAs() })).toMatchObject({ systemIdentifier: CLUSTER });
   });
 
-  it("reads the two repaired counts and refuses anything else", () => {
-    expect(parseRepairCounts("0|0")).toEqual({ places: 0, grants: 0 });
-    expect(parseRepairCounts("2|1\n")).toEqual({ places: 2, grants: 1 });
-    expect(() => parseRepairCounts("")).toThrow(/unexpected/);
-    expect(() => parseRepairCounts("1")).toThrow(/unexpected/);
+  it("refuses when the runner re-issued its record after the suite started (identity changed after issuance)", () => {
+    const env = verifiedRun();
+    const first = captured(env);
+    const nonce = issueVerification({ home, pid: RUNNER, apiUrl: API, dbUrl: DB, systemIdentifier: "7400000000000000002", ...OWNED });
+    expect(() => assertStillVerified({ ...env, [VERIFICATION_VARIABLE]: nonce }, first, { alive })).toThrow(/record changed after this suite started/);
+    expect(() => assertStillVerified(env, first, { alive })).toThrow(/does not match/);
+  });
+
+  it("refuses once the lock is gone, before anything is written", () => {
+    const env = verifiedRun();
+    rmSync(lockDirFor(home), { recursive: true, force: true });
+    expect(() => assertStillVerified(env, captured(env), { alive })).toThrow(/no verification record under a held stack lock/);
+  });
+
+  it("refuses an administrative batch when a container was replaced or lost its binding", () => {
+    const env = verifiedRun();
+    const [db, kong] = OWNED_ENDPOINTS.map(({ name }) => name);
+    for (const replaced of [db, kong]) {
+      expect(() => assertStillVerified(env, captured(env), { alive, containers: true, inspect: inspectAs(replaced) }))
+        .toThrow(/is not the container the runner verified/);
+    }
+    const ipv6 = (name: string) => {
+      const container = inspectAs()(name);
+      const [port] = Object.keys(container.NetworkSettings.Ports);
+      return { ...container, NetworkSettings: { ...container.NetworkSettings, Ports: { [port]: [{ HostIp: "::1", HostPort: "58321" }] } } };
+    };
+    expect(() => assertStillVerified(env, captured(env), { alive, containers: true, inspect: ipv6 }))
+      .toThrow(/no longer pass the ownership check/);
   });
 });
 
