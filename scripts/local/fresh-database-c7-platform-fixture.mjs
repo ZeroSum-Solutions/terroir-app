@@ -74,7 +74,7 @@ function validatePassword(value) {
   return value;
 }
 
-function validateSourceReceipt(value) {
+function validateSourceReceipt(value, specs = OBJECT_SPECS) {
   const receipt = exactKeys(value, ["api_url", "deleted_signup_restaurant_ids", "objects", "restaurant_id", "schema", "users"], "SOURCE_RECEIPT_INVALID");
   if (receipt.schema !== RESULT_SCHEMA || receipt.api_url !== API_URL || receipt.restaurant_id !== RESTAURANT_ID) {
     throw new FixtureError("SOURCE_RECEIPT_INVALID");
@@ -96,11 +96,11 @@ function validateSourceReceipt(value) {
   }
   receipt.deleted_signup_restaurant_ids.forEach((id) => exactUuid(id, "SOURCE_RECEIPT_INVALID"));
   if (new Set(receipt.deleted_signup_restaurant_ids).size !== USER_SPECS.length) throw new FixtureError("SOURCE_RECEIPT_INVALID");
-  validateObjectManifest(receipt.objects, "SOURCE_RECEIPT_INVALID");
+  validateObjectManifest(receipt.objects, "SOURCE_RECEIPT_INVALID", specs);
   return receipt;
 }
 
-export function parseInput(raw) {
+export function parseInput(raw, objectSpecs = OBJECT_SPECS) {
   if (!Buffer.isBuffer(raw) || raw.length === 0 || raw.length > MAX_STDIN_BYTES) {
     throw new FixtureError("INPUT_INVALID");
   }
@@ -125,7 +125,7 @@ export function parseInput(raw) {
     }
   } else {
     if (value.passwords !== null) throw new FixtureError("INPUT_PASSWORDS_INVALID");
-    validateSourceReceipt(value.source_receipt);
+    validateSourceReceipt(value.source_receipt, objectSpecs);
   }
   return value;
 }
@@ -294,10 +294,10 @@ async function exactFixtureBytes(spec) {
   return bytes;
 }
 
-async function verifyBuckets(client) {
+async function verifyBuckets(client, specs) {
   const buckets = await required(client.storage.listBuckets(), "BUCKET_LIST_FAILED");
   const actual = [...buckets].sort((a, b) => a.name.localeCompare(b.name));
-  const expected = [...OBJECT_SPECS].sort((a, b) => a.bucket.localeCompare(b.bucket));
+  const expected = [...specs].sort((a, b) => a.bucket.localeCompare(b.bucket));
   if (actual.length !== expected.length || actual.some((bucket, index) => bucket.id !== expected[index].bucket || bucket.name !== expected[index].bucket || bucket.public !== expected[index].bucketPublic)) {
     throw new FixtureError("BUCKET_SET_INVALID");
   }
@@ -339,11 +339,11 @@ async function verifyObject(client, spec) {
   };
 }
 
-function validateObjectManifest(value, code = "OBJECT_MANIFEST_INVALID") {
-  if (!Array.isArray(value) || value.length !== OBJECT_SPECS.length) throw new FixtureError(code);
+function validateObjectManifest(value, code = "OBJECT_MANIFEST_INVALID", specs = OBJECT_SPECS) {
+  if (!Array.isArray(value) || value.length !== specs.length) throw new FixtureError(code);
   value.forEach((item, index) => {
     exactKeys(item, ["bucket", "cache_control", "content_type", "path", "sha256", "size"], code);
-    const spec = OBJECT_SPECS[index];
+    const spec = specs[index];
     if (item.bucket !== spec.bucket || item.cache_control !== CACHE_CONTROL_HEADER || item.content_type !== "image/jpeg" || item.path !== spec.path || item.sha256 !== spec.sha256 || item.size !== spec.size) {
       throw new FixtureError(code);
     }
@@ -351,11 +351,11 @@ function validateObjectManifest(value, code = "OBJECT_MANIFEST_INVALID") {
   return value;
 }
 
-async function createObjects(client) {
-  for (const spec of OBJECT_SPECS) {
+async function createObjects(client, specs) {
+  for (const spec of specs) {
     if ((await listObjects(client, spec.bucket)).length !== 0) throw new FixtureError("OBJECTS_NOT_EMPTY");
   }
-  for (const spec of OBJECT_SPECS) {
+  for (const spec of specs) {
     const bytes = await exactFixtureBytes(spec);
     await required(
       client.storage.from(spec.bucket).upload(spec.path, bytes, { cacheControl: CACHE_CONTROL, contentType: "image/jpeg", upsert: false }),
@@ -364,9 +364,9 @@ async function createObjects(client) {
   }
 }
 
-async function verifyObjects(client, expected) {
+async function verifyObjects(client, specs, expected) {
   const manifest = [];
-  for (const spec of OBJECT_SPECS) {
+  for (const spec of specs) {
     const paths = await listObjects(client, spec.bucket);
     if (paths.length !== 1 || paths[0] !== spec.path) {
       throw new FixtureError("OBJECT_COUNT_INVALID");
@@ -377,24 +377,25 @@ async function verifyObjects(client, expected) {
   return manifest;
 }
 
-export async function runPlatformFixture(input, { client } = {}) {
-  const parsed = Buffer.isBuffer(input) ? parseInput(input) : parseInput(Buffer.from(JSON.stringify(input)));
+// objectSpecs exists for the offline unit test only; every real run uses the frozen OBJECT_SPECS.
+export async function runPlatformFixture(input, { client, objectSpecs = OBJECT_SPECS } = {}) {
+  const parsed = parseInput(Buffer.isBuffer(input) ? input : Buffer.from(JSON.stringify(input)), objectSpecs);
   const supabase = client ?? createClient(API_URL, parsed.service_role_key, {
     auth: { autoRefreshToken: false, detectSessionInUrl: false, persistSession: false },
   });
-  await verifyBuckets(supabase);
+  await verifyBuckets(supabase, objectSpecs);
 
   if (parsed.action === "source-create") {
     if ((await listAllUsers(supabase)).length !== 0) throw new FixtureError("AUTH_NOT_EMPTY");
-    for (const spec of OBJECT_SPECS) {
+    for (const spec of objectSpecs) {
       if ((await listObjects(supabase, spec.bucket)).length !== 0) throw new FixtureError("OBJECTS_NOT_EMPTY");
     }
     const created = await createUsers(supabase, parsed.passwords);
     await createRestaurant(supabase, created.users);
     const users = await verifyUsersAndMemberships(supabase, created.users);
     await verifyDebrisAbsent(supabase, created.debris, users);
-    await createObjects(supabase);
-    const objects = await verifyObjects(supabase);
+    await createObjects(supabase, objectSpecs);
+    const objects = await verifyObjects(supabase, objectSpecs);
     return {
       api_url: API_URL,
       deleted_signup_restaurant_ids: created.debris,
@@ -405,10 +406,10 @@ export async function runPlatformFixture(input, { client } = {}) {
     };
   }
 
-  const source = validateSourceReceipt(parsed.source_receipt);
+  const source = validateSourceReceipt(parsed.source_receipt, objectSpecs);
   const users = await verifyUsersAndMemberships(supabase, source.users);
   await verifyDebrisAbsent(supabase, source.deleted_signup_restaurant_ids, users);
-  const objects = await verifyObjects(supabase, source.objects);
+  const objects = await verifyObjects(supabase, objectSpecs, source.objects);
   return {
     api_url: API_URL,
     deleted_signup_restaurant_ids: source.deleted_signup_restaurant_ids,
