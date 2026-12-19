@@ -4,15 +4,19 @@
 // cannot fire while it runs: a child that stalls pins the worker until the CI job
 // is cancelled. runBounded() always passes a timeout and SIGKILL, and turns a
 // timeout, a kill or an output overflow (ENOBUFS) into a thrown Error that names
-// the command, the bound or the limit, and the first lines of stderr. Otherwise it returns the plain spawnSync result, so
-// status, stdout and stderr assertions read it as before.
+// the command, the bound or the limit, and the first lines of stderr. Otherwise
+// it returns the plain spawnSync result, so status, stdout and stderr assertions
+// read it as before.
 //
 // SIGKILL reaches the direct child only. Node closes the stdio pipes when it
 // kills the child, so the call returns on time, but a grandchild (a process a
 // shell script started) keeps running until it finishes on its own.
 //
-// src/test/contracts/bounded-child.test.ts keeps every other src module from
-// importing the synchronous child APIs directly.
+// The runtime guard (src/test/child-guard.ts, installed by vitest.setup.ts)
+// refuses any synchronous child without a timeout; runBounded() always passes
+// one, so its calls go through the guard unchanged.
+// src/test/contracts/bounded-child.test.ts is a lint that keeps other src
+// modules from importing the synchronous child APIs in the plain forms.
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from "node:child_process";
 
 export type BoundedChildOptions = Omit<SpawnSyncOptionsWithStringEncoding, "encoding" | "timeout" | "killSignal">;

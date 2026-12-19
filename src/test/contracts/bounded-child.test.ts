@@ -2,8 +2,12 @@
 //
 // A synchronous child process blocks the vitest worker's event loop, so the test
 // timeout cannot fire while it runs: one stalled child pins the worker until the
-// CI job is cancelled. Every synchronous child in src goes through the bounded
-// helper, which kills it at a required bound and throws a named error.
+// CI job is cancelled. The boundary is the runtime guard (src/test/child-guard.ts,
+// installed first by vitest.setup.ts; see contracts/child-guard.test.ts): any
+// synchronous child without a positive whole-number timeout throws before it
+// starts. The text scan below is only a fast lint for the plain import forms, so
+// that src code reaches for runBounded(); it cannot see an escaped or computed
+// module name, and it does not need to.
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -13,6 +17,7 @@ const HELPER = "src/test/bounded-child.ts";
 /** Modules allowed to import the synchronous child APIs directly, with the reason. */
 const EXCEPTIONS: Record<string, string> = {
   [HELPER]: "the bounded helper itself",
+  "src/test/child-guard.ts": "the runtime guard itself: it wraps the synchronous APIs on the module object",
   "src/test/fixtures/pilot.ts": "live-only fixture: runs only against the local stack, never in CI",
   "src/test/fixtures/pilot-fresh-sql.ts": "live-only fixture: runs only against the local stack, never in CI",
 };
