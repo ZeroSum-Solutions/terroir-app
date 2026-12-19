@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -117,22 +117,26 @@ function localImports(/** @type {string} */ file) {
   });
 }
 
+/** Tracked src test files that exist in the worktree: another process's untracked scratch files never count. */
+function trackedSrcTests() {
+  return execFileSync("git", ["--literal-pathspecs", "ls-files", "-z", "--", "src"], { cwd: repoRoot, encoding: "utf8" })
+    .split("\0").filter(file => /\.test\.tsx?$/u.test(file) && existsSync(join(repoRoot, file)));
+}
+
 /** Src tests whose own text or any local module they import (at any depth) holds the mandatory live-database guard. */
 function guardedLiveSuites() {
   const guardText = ["MANDATORY", "live-DB suite"].join(" ");
-  return readdirSync(join(repoRoot, "src"), { recursive: true, encoding: "utf8" }).map(entry => `src/${entry}`)
-    .filter(file => /\.test\.tsx?$/u.test(file))
-    .filter(file => {
-      const seen = new Set([file]);
-      const pending = [file];
-      while (pending.length) {
-        const next = /** @type {string} */ (pending.pop());
-        if (!/\.(?:m?[jt]sx?)$/u.test(next)) continue;
-        if (readFileSync(join(repoRoot, next), "utf8").includes(guardText)) return true;
-        for (const dep of localImports(next)) if (!seen.has(dep)) { seen.add(dep); pending.push(dep); }
-      }
-      return false;
-    }).sort();
+  return trackedSrcTests().filter(file => {
+    const seen = new Set([file]);
+    const pending = [file];
+    while (pending.length) {
+      const next = /** @type {string} */ (pending.pop());
+      if (!/\.(?:m?[jt]sx?)$/u.test(next)) continue;
+      if (readFileSync(join(repoRoot, next), "utf8").includes(guardText)) return true;
+      for (const dep of localImports(next)) if (!seen.has(dep)) { seen.add(dep); pending.push(dep); }
+    }
+    return false;
+  }).sort();
 }
 
 test("every src test outside the contracts that reads prose, directly or through a module it imports, is in the fs-reading run", () => {
@@ -141,8 +145,7 @@ test("every src test outside the contracts that reads prose, directly or through
     const text = readFileSync(join(repoRoot, file), "utf8");
     return /node:fs|["']fs(?:\/promises)?["']/u.test(text) && /(?:["'`/])docs(?:["'`/])|\.md["'`]/u.test(text);
   };
-  const tests = readdirSync(join(repoRoot, "src"), { recursive: true, encoding: "utf8" }).map(entry => `src/${entry}`)
-    .filter(file => /\.test\.tsx?$/u.test(file) && !file.startsWith("src/test/contracts/"));
+  const tests = trackedSrcTests().filter(file => !file.startsWith("src/test/contracts/"));
   const readers = tests.filter(file => {
     const seen = new Set([file]);
     const pending = [file];
