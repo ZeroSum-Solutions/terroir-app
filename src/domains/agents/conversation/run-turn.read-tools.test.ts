@@ -139,8 +139,9 @@ describe("runTurn over the real read tools", () => {
       expect(reply.truncated).toBe(true);
       expect((reply.data as { groups: unknown[] }).groups).toHaveLength(TOOL_ROW_CEILING);
     }
-    // Worst-case labels make each reply about 440 KB: inside the snapshot cap, far past a model context. Sizing a
-    // transcript budget is left to the change that connects a real model (see the PR's deferrals).
+    // Worst-case labels make each reply about 440,000 UTF-16 code units of JSON (string length, not bytes): inside
+    // the 2,000,000-code-unit snapshot cap (MAX_SIZE), far past a model context. Sizing a transcript budget is left
+    // to the change that connects a real model (see the PR's deferrals).
     for (const message of model.seen.at(-1)!.filter((entry) => entry.role === "tool")) {
       expect(message.text.length).toBeGreaterThan(400_000);
       expect(message.text.length).toBeLessThan(MAX_SIZE);
