@@ -37,12 +37,19 @@ describe("catalog_search", () => {
   it("finds a wine by the words a person uses, whatever the case, accents or word order", () => {
     expect(searchCatalog(catalog, "clos rougeard")).toMatchObject({ match: "exact" });
     expect(names(searchCatalog(catalog, "ROUGEARD clos").rows)).toEqual(names([rougeard, rougeardMagnum]));
-    expect(searchCatalog(catalog, "the Clos Rougeard 2019 750ml")).toEqual({ match: "exact", rows: [rougeard] });
-    expect(searchCatalog(catalog, "rougeard magnum")).toEqual({ match: "exact", rows: [rougeardMagnum] });
-    expect(searchCatalog(catalog, "rougeard 75cl")).toEqual({ match: "exact", rows: [rougeard] });
-    expect(searchCatalog(catalog, "epernay reserve")).toEqual({ match: "exact", rows: [champagne] });
-    expect(searchCatalog(catalog, "brut NV")).toEqual({ match: "exact", rows: [champagne] });
-    expect(searchCatalog(catalog, "brut non-vintage")).toEqual({ match: "exact", rows: [champagne] });
+    expect(searchCatalog(catalog, "Clos Rougeard 2019 750ml")).toEqual({ match: "exact", rows: [rougeard] });
+    expect(searchCatalog(catalog, "Foucault Clos Rougeard 75cl 2019")).toEqual({ match: "exact", rows: [rougeard] });
+    // Part of the name is a candidate, never exact: the typed words must be the name, one for one.
+    expect(searchCatalog(catalog, "rougeard magnum")).toEqual({ match: "close", rows: [rougeardMagnum] });
+    expect(searchCatalog(catalog, "rougeard 75cl")).toEqual({ match: "close", rows: [rougeard] });
+    expect(searchCatalog(catalog, "epernay reserve")).toEqual({ match: "close", rows: [champagne] });
+    expect(searchCatalog(catalog, "brut NV")).toEqual({ match: "close", rows: [champagne] });
+    expect(searchCatalog(catalog, "brut non-vintage")).toEqual({ match: "close", rows: [champagne] });
+    expect(searchCatalog(catalog, "Brut Réserve non-vintage")).toEqual({ match: "exact", rows: [champagne] });
+    // A filler word is never dropped: left over, it makes the match partial, never another wine.
+    const filler = searchCatalog(catalog, "the Clos Rougeard 2019 750ml");
+    expect(filler.match).toBe("partial");
+    expect(names(filler.rows)).toEqual(names([rougeard, rougeardMagnum]));
     expect(searchCatalog(catalog, "foucault").rows).toHaveLength(3);
   });
 
@@ -71,8 +78,10 @@ describe("catalog_search", () => {
     // A size said without its unit could be a number in a name: found, but never waved through.
     expect(searchCatalog(catalog, "ruogeard 2019 750")).toEqual({ match: "partial", rows: [rougeard] });
     expect(searchCatalog(catalog, "poyuex")).toEqual({ match: "close", rows: [poyeux] });
-    // An exact match is never widened by a slip elsewhere in the catalog.
-    expect(searchCatalog([rougeard, catalogEntry(5, { wineName: "Clos Rougeart" })], "rougeard")).toEqual({ match: "exact", rows: [rougeard] });
+    // An exact match is never widened by a slip elsewhere in the catalog; part of a name is close, with the slip beside it.
+    const rougeart = catalogEntry(5, { wineName: "Clos Rougeart" });
+    expect(searchCatalog([rougeard, rougeart], "clos rougeard")).toEqual({ match: "exact", rows: [rougeard] });
+    expect(searchCatalog([rougeard, rougeart], "rougeard")).toEqual({ match: "close", rows: [rougeard, rougeart] });
     // A short word never slips: "clo" begins a word, "cls" is nothing.
     expect(searchCatalog(catalog, "cls")).toEqual({ match: "none", rows: [] });
   });

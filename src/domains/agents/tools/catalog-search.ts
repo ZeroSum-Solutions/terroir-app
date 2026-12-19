@@ -1,11 +1,15 @@
 import { z } from "zod";
 
+import { fitRow, type Fit, type RowWords } from "./catalog-fit";
+import { FILLER, LIST_WORDS, readQuery, searchWords, type Reading } from "./catalog-query";
 import { scopeOf } from "./context";
 import {
   isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type CatalogEntryRow, type ToolPorts } from "./ports";
+
+export { searchWords };
 
 const QUERY_MAX = 200;
 const inputSchema = z.strictObject({
@@ -28,11 +32,9 @@ const wineSchema = z.strictObject({
 const outputSchema = z.strictObject({
   asOf: isoTime,
   /**
-   * How the query matched: all (no query); exact (every name word is a whole
-   * word of the producer or wine name, and every vintage, size or package
-   * given certainly agrees); close (the same, but a word only begins a name
-   * word or is a spelling slip away); partial (some word or detail did not
-   * match or reads two ways, or the query named no wine); none.
+   * How the query matched (see `searchCatalog`): all (no query); exact (the
+   * words are the wine's name, one for one, and every detail given agrees,
+   * and no other wine fits any reading of the query); close; partial; none.
    */
   match: z.enum(["all", "exact", "close", "partial", "none"]),
   wines: z.array(wineSchema),
@@ -43,271 +45,112 @@ const outputSchema = z.strictObject({
 });
 export type CatalogSearchOutput = z.infer<typeof outputSchema>;
 
-/**
- * Words of a name or a query: Latin accents folded (marks of other scripts
- * tell words apart and stay), lower case, a grouped thousand joined
- * ("1,500" is 1500), letters and digits split apart ("750ml" reads as "750"
- * and "ml"), everything else a gap. The receiving lookup normalizes much the
- * same way; it lives outside this boundary, so the rule is restated here
- * rather than imported.
- */
-export function searchWords(text: string): string[] {
-  return text.normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFC").toLowerCase()
-    .replace(/(?<![\p{N},.])(\p{N}{1,2}),(\p{N}{3})(?![\p{N},.])/gu, "$1$2")
-    .replace(/(\p{N})(\p{L})/gu, "$1 $2").replace(/(\p{L})(\p{N})/gu, "$1 $2")
-    .split(/[^\p{L}\p{N}\p{M}]+/u).filter((word) => word.length > 0);
-}
-
-/**
- * Words that usually say nothing about which wine. They are not required of a
- * name, but they are not forgotten either: when a wine's name does hold them
- * ("Plan A"), leaving them out must not make another wine an exact match.
- */
-const FILLER = new Set(["the", "a", "an", "of", "some", "wine", "wines"]);
-/** Filler that asks for the list itself: "the wines" lists everything, "a" does not. */
-const LIST_WORDS = new Set(["wine", "wines"]);
-const SIZE_UNITS: Record<string, number> = { ml: 1, cl: 10 };
-const KIND_WORDS: Record<string, string> = { bottle: "bottle", bottles: "bottle", keg: "keg", kegs: "keg" };
-const MAGNUM_WORDS = new Set(["magnum", "magnums"]);
-const MAGNUM_ML = 1500;
-/** Numbers a person is likely to mean as a size in ml even without saying "ml". */
-const USUAL_SIZES = new Set(["187", "200", "250", "330", "375", "500", "620", "700", "720", "750", "1000", "1500", "3000", "4500", "5000", "6000", "9000"]);
-
-const isNumber = (word: string) => /^\p{N}+$/u.test(word);
-/** The vintage years the schema allows. */
-const isYear = (word: string) => /^\d{4}$/.test(word) && Number(word) >= 1800 && Number(word) <= 2200;
-
-/**
- * What a query asks for. Name words are matched against the producer and wine
- * name only. A size, a vintage or a package kind is a detail checked against
- * its own field, so "2000" can never pass as a vintage because the package
- * holds 2000 ml.
- */
-type Wanted = {
-  names: string[];
-  fillers: string[];
-  volumes: number[];
-  years: string[];
-  nonVintage: boolean;
-  kinds: string[];
-  /** Numbers that are neither a year nor a stated size: a name number ("No. 5") or a bare size ("750"). */
-  numbers: string[];
-};
-
-function readQuery(words: readonly string[]): Wanted {
-  const wanted: Wanted = { names: [], fillers: [], volumes: [], years: [], nonVintage: false, kinds: [], numbers: [] };
-  for (let index = 0; index < words.length; index += 1) {
-    const word = words[index];
-    const next = words[index + 1];
-    if (isNumber(word) && next !== undefined && Object.hasOwn(SIZE_UNITS, next)) {
-      wanted.volumes.push(Number(word) * SIZE_UNITS[next]);
-      index += 1;
-    } else if (isNumber(word)) (isYear(word) ? wanted.years : wanted.numbers).push(word);
-    else if (word === "nv") wanted.nonVintage = true;
-    else if (word === "non" && next === "vintage") {
-      wanted.nonVintage = true;
-      index += 1;
-    } else if (MAGNUM_WORDS.has(word)) {
-      // A magnum is a 1500 ml bottle, never 1500 ml of something else.
-      wanted.volumes.push(MAGNUM_ML);
-      wanted.kinds.push("bottle");
-    } else if (Object.hasOwn(KIND_WORDS, word)) wanted.kinds.push(KIND_WORDS[word]);
-    else if (Object.hasOwn(SIZE_UNITS, word)) continue;
-    else (FILLER.has(word) ? wanted.fillers : wanted.names).push(word);
-  }
-  return wanted;
-}
-
-/** Edits between two words, a swap of neighbours counted once; stops caring past `limit`. */
-function editDistance(a: string, b: string, limit: number): number {
-  if (Math.abs(a.length - b.length) > limit) return limit + 1;
-  let twoBack: number[] = [];
-  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i += 1) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j += 1) {
-      const substitution = a[i - 1] === b[j - 1] ? 0 : 1;
-      let best = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + substitution);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) best = Math.min(best, twoBack[j - 2] + 1);
-      current.push(best);
-    }
-    twoBack = previous;
-    previous = current;
-  }
-  return previous[b.length];
-}
-
-/** A spelling slip is allowed only in a word long enough to stay recognisable. */
-const slipAllowance = (word: string) => (word.length < 4 ? 0 : word.length < 8 ? 1 : 2);
-
-const whole = (queryWord: string, nameWord: string) => queryWord === nameWord;
-
-/** The whole word, the start of it (three letters or more), or a spelling slip away from it. */
-function loose(queryWord: string, nameWord: string): boolean {
-  if (queryWord === nameWord) return true;
-  if (isNumber(nameWord)) return false;
-  if (queryWord.length >= 3 && nameWord.startsWith(queryWord)) return true;
-  const allowance = slipAllowance(queryWord);
-  return allowance > 0 && editDistance(queryWord, nameWord, allowance) <= allowance;
-}
-
-/**
- * How many query words can each take a name word of their own. One name word
- * serves one query word, so "blanc de blancs" does not match a name that says
- * "blancs" once. `fits[q][n]` says whether query word q may take name word n.
- */
-function paired(fits: readonly (readonly boolean[])[], nameCount: number): number {
-  const owner = new Array<number>(nameCount).fill(-1);
-  const place = (queryIndex: number, tried: boolean[]): boolean => {
-    for (let nameIndex = 0; nameIndex < nameCount; nameIndex += 1) {
-      if (tried[nameIndex] || !fits[queryIndex][nameIndex]) continue;
-      tried[nameIndex] = true;
-      if (owner[nameIndex] === -1 || place(owner[nameIndex], tried)) {
-        owner[nameIndex] = queryIndex;
-        return true;
-      }
-    }
-    return false;
-  };
-  let placed = 0;
-  for (let queryIndex = 0; queryIndex < fits.length; queryIndex += 1) {
-    if (place(queryIndex, new Array<boolean>(nameCount).fill(false))) placed += 1;
-  }
-  return placed;
-}
-
-/** `paired` over words, each distinct query word compared with the name once. */
-function pairedWords(queryWords: readonly string[], names: readonly string[], fits: (queryWord: string, nameWord: string) => boolean): number {
-  const known = new Map<string, boolean[]>();
-  const row = (word: string) => {
-    let found = known.get(word);
-    if (!found) known.set(word, found = names.map((name) => fits(word, name)));
-    return found;
-  };
-  return paired(queryWords.map(row), names.length);
-}
-
-const detailsAsked = (wanted: Wanted) =>
-  wanted.volumes.length + wanted.years.length + (wanted.nonVintage ? 1 : 0) + wanted.kinds.length + wanted.numbers.length;
-
-/**
- * How a row stands against the details the query gave, each against its own
- * field. `sure` counts the details that certainly agree; `maybe` adds the ones
- * that agree only under one reading:
- *
- * - a year that is not the row's vintage but is a number in its name
- *   ("Cuvée 2000"), unless the query also gave the row's real vintage;
- * - a bare number that is the row's size but was not said with a unit, or
- *   that is a number in the name but reads like a size the row does not have
- *   (unless the query also gave the row's real size).
- *
- * Only a row where every detail is sure can be an exact or close match.
- */
-function detailsMet(wanted: Wanted, row: CatalogEntryRow, names: readonly string[]): { sure: number; maybe: number } {
-  const vintage = row.vintageKind === "year" && row.vintageYear !== null ? String(row.vintageYear) : null;
-  const volume = String(row.volumeMl);
-  const nonVintageAgrees = wanted.nonVintage && row.vintageKind === "non_vintage";
-  const vintageGiven = nonVintageAgrees || (vintage !== null && wanted.years.includes(vintage));
-  const sizeGiven = wanted.volumes.includes(row.volumeMl);
-  let sure = wanted.volumes.filter((wantedVolume) => wantedVolume === row.volumeMl).length
-    + wanted.kinds.filter((kind) => kind === row.packageKind).length + (nonVintageAgrees ? 1 : 0);
-  let maybe = 0;
-  for (const year of wanted.years) {
-    if (year === vintage || (vintageGiven && names.includes(year))) sure += 1;
-    else if (names.includes(year)) maybe += 1;
-  }
-  for (const number of wanted.numbers) {
-    const inName = names.includes(number);
-    if (inName && (!USUAL_SIZES.has(number) || number === volume || sizeGiven)) sure += 1;
-    else if (inName || number === volume) maybe += 1;
-  }
-  return { sure, maybe: sure + maybe };
-}
-
-/** A word long enough, or in a script compact enough, to point at a wine by itself. */
-const carries = (word: string) => word.length >= 3 || !/^[a-z]+$/.test(word);
-
-const sameWords = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((word, index) => word === b[index]);
-
 type Match = "all" | "exact" | "close" | "partial" | "none";
 type Found = { match: Match; rows: CatalogEntryRow[] };
 
+/** A row against every reading of the query: the best it reaches, sure or only under a guessed reading. */
+type Scored = {
+  row: CatalogEntryRow; words: RowWords; identity: string;
+  exact: boolean; rivalExact: boolean; close: boolean; rivalClose: boolean; named: boolean; candidate: boolean; agreement: number;
+};
+
+function score(row: CatalogEntryRow, readings: readonly Reading[]): Scored {
+  const words: RowWords = { wine: searchWords(row.wineName), full: searchWords(`${row.producerName} ${row.wineName}`) };
+  const scored: Scored = { row, words, identity: words.full.join(" "), exact: false, rivalExact: false, close: false, rivalClose: false,
+    named: false, candidate: false, agreement: 0 };
+  for (const reading of readings) {
+    const fit: Fit = fitRow(reading, row, words);
+    if (reading.ambiguous) {
+      scored.rivalExact ||= fit.exact;
+      scored.rivalClose ||= fit.close;
+    } else {
+      scored.exact ||= fit.exact;
+      scored.close ||= fit.close;
+    }
+    scored.named ||= fit.named;
+    scored.candidate ||= fit.candidate;
+    scored.agreement = Math.max(scored.agreement, fit.agreement);
+  }
+  return scored;
+}
+
+const rowsOf = (entries: readonly Scored[]) => entries.map((entry) => entry.row);
+const identities = (entries: readonly Scored[]) => new Set(entries.map((entry) => entry.identity));
+/** The rows in any of the groups, once each, in catalog order. */
+function pick(scored: readonly Scored[], ...groups: (readonly Scored[])[]): CatalogEntryRow[] {
+  const chosen = new Set<Scored>();
+  for (const group of groups) for (const entry of group) chosen.add(entry);
+  return rowsOf(scored.filter((entry) => chosen.has(entry)));
+}
+const listed = (rows: CatalogEntryRow[]): Found => (rows.length > 0 ? { match: "partial", rows } : { match: "none", rows: [] });
+
+/** The most agreeing rows that a meaningful word points at. */
+function best(scored: readonly Scored[]): Scored[] {
+  const pointed = scored.filter((entry) => entry.candidate);
+  const most = pointed.reduce((top, entry) => Math.max(top, entry.agreement), 0);
+  return pointed.filter((entry) => entry.agreement === most);
+}
+
 /**
- * The rows a query names, best kind of match only.
+ * A query with no meaningful name word: a wine called exactly that ("A"),
+ * else the rows agreeing with every detail (plus a wine whose name holds the
+ * detail-shaped words, "2000" for "Cuvée 2000"), else the list when the query
+ * is empty or asks for the wines.
+ */
+function withoutNames(rows: readonly CatalogEntryRow[], readings: readonly Reading[], empty: boolean): Found {
+  const [first] = readings;
+  const scored = rows.map((row) => score(row, readings));
+  const exact = scored.filter((entry) => entry.exact);
+  const rivals = scored.filter((entry) => entry.rivalExact && !entry.exact);
+  if (exact.length > 0 && rivals.length === 0 && identities(exact).size === 1) return { match: "exact", rows: rowsOf(exact) };
+  const equal = scored.filter((entry) => fitRow(first, entry.row, entry.words).equal);
+  const literal = pick(scored, exact, rivals, equal);
+  if (literal.length > 0) return { match: "partial", rows: literal };
+  if (first.details.length > 0) {
+    return listed(rowsOf(scored.filter((entry) => entry.close || entry.rivalClose || (!first.clash && first.details.every((detail) => detail.agrees(entry.row))))));
+  }
+  return empty || first.names.some((word) => LIST_WORDS.has(word)) ? { match: "all", rows: [...rows] } : { match: "none", rows: [] };
+}
+
+/**
+ * The rows a query names. Exact means equality, not a subset:
  *
- * - exact: every name word is a whole word of the producer or wine name, each
- *   on a name word of its own, and every detail given (vintage, size, package)
- *   certainly agrees with the row. Leaving out a filler word never makes a row
- *   exact while another wine's name holds every word the person typed.
- * - close: the same, with words allowed to begin a name word or to be a
- *   spelling slip away. Details never slip.
- * - partial: at least one name word points at the row; the rows agreeing with
- *   the most words and details. A package word, a vintage or a size alone
- *   never makes a wine a candidate next to a name. A query of details only
- *   ("2019", "magnum") names no wine, so the rows agreeing with all of them
- *   are partial too.
- * - A query with no naming word lists everything only when it is empty or
- *   asks for the wines.
+ * - exact: under a sure reading of the query, the typed name words are, one
+ *   for one, the wine-name words or the producer-plus-wine-name words; each
+ *   vintage, size or package word claims its own field once and agrees;
+ *   nothing typed is left over; and no other wine fits any reading, even a
+ *   guessed one ("Madeira 1890": the name, or the 1890 vintage). Several
+ *   packages of one wine can be exact together; two wines never are.
+ * - close: every typed word takes a name word of its own, loosely (the start
+ *   of a word or a spelling slip), every detail agrees, no wine fits only
+ *   under a guessed reading, and no wine named in full is left out.
+ * - partial: the close and named rows, the rivals, and the rows agreeing with
+ *   the most words and details. A detail alone never makes a wine a candidate
+ *   next to a name.
+ * - A query with no meaningful name word goes to `withoutNames`.
+ *
+ * Filler ("the", "a", "of", "wine") is never dropped. A filler word that is
+ * not a word of the name is left over, so the row cannot be exact or close; a
+ * filler word never makes a row a candidate and never counts as agreement.
+ * Filler can therefore only demote a match, never pick a different wine.
  */
 export function searchCatalog(rows: readonly CatalogEntryRow[], query: string | undefined): Found {
-  const words = searchWords(query ?? "");
-  const wanted = readQuery(words);
-  const asked = detailsAsked(wanted);
-  const rowsOf = (entries: readonly { row: CatalogEntryRow }[]) => entries.map((entry) => entry.row);
-  const named = rows.map((row) => {
-    const names = searchWords(`${row.producerName} ${row.wineName}`);
-    return { row, names, details: detailsMet(wanted, row, names) };
-  });
-
-  if (wanted.names.length === 0) {
-    // Only filler: a wine may be called exactly that ("A").
-    const literal = wanted.fillers.length === 0 ? []
-      : named.filter((entry) => sameWords(wanted.fillers, entry.names) || sameWords(wanted.fillers, searchWords(entry.row.wineName)));
-    if (literal.length > 0) {
-      const agreeing = literal.filter((entry) => entry.details.sure === asked);
-      return agreeing.length > 0 ? { match: "exact", rows: rowsOf(agreeing) } : { match: "partial", rows: rowsOf(literal) };
-    }
-    if (asked > 0) {
-      const agreeing = named.filter((entry) => entry.details.maybe === asked);
-      return agreeing.length > 0 ? { match: "partial", rows: rowsOf(agreeing) } : { match: "none", rows: [] };
-    }
-    return words.length === 0 || wanted.fillers.some((word) => LIST_WORDS.has(word)) ? { match: "all", rows: [...rows] } : { match: "none", rows: [] };
-  }
-
-  const typed = [...wanted.names, ...wanted.fillers];
-  const scored = named.map(({ row, names, details }) => {
-    const matched = pairedWords(wanted.names, names, loose);
-    const sure = details.sure === asked;
-    const everyName = pairedWords(wanted.names, names, whole) === wanted.names.length;
-    return {
-      row,
-      // Every word the person typed, filler included, is a word of this name.
-      everyTyped: wanted.fillers.length > 0 && everyName && pairedWords(typed, names, whole) === typed.length,
-      exact: sure && everyName,
-      // Names the wine in full, and every detail agrees under one reading only ("Madeira 1890": the name or the vintage).
-      rival: !sure && everyName && details.maybe === asked,
-      close: sure && matched === wanted.names.length,
-      candidate: wanted.names.some((word) => carries(word) && names.some((name) => loose(word, name))),
-      agreement: matched + details.maybe,
-    };
-  });
-  const literal = scored.filter((entry) => entry.everyTyped);
-  const rivals = scored.some((entry) => entry.rival);
-  const exactLiteral = literal.filter((entry) => entry.exact);
-  if (exactLiteral.length > 0 && !rivals) return { match: "exact", rows: rowsOf(exactLiteral) };
+  const { readings, empty } = readQuery(query ?? "");
+  if (!readings[0].names.some((word) => !FILLER.has(word))) return withoutNames(rows, readings, empty);
+  const scored = rows.map((row) => score(row, readings));
+  const named = scored.filter((entry) => entry.named);
   const exact = scored.filter((entry) => entry.exact);
-  if (exact.length > 0) {
-    // Another wine holds every typed word but disagrees on a detail, or fits under another reading: the person may have meant that one.
-    return literal.length > exactLiteral.length || rivals
-      ? { match: "partial", rows: rowsOf(scored.filter((entry) => entry.exact || entry.everyTyped || entry.rival)) }
-      : { match: "exact", rows: rowsOf(exact) };
+  const rivals = scored.filter((entry) => entry.rivalExact && !entry.exact);
+  if (exact.length > 0 || rivals.length > 0) {
+    return rivals.length === 0 && identities(exact).size === 1 ? { match: "exact", rows: rowsOf(exact) } : listed(pick(scored, exact, rivals, named));
   }
   const close = scored.filter((entry) => entry.close);
-  if (close.length > 0) return { match: "close", rows: rowsOf(close) };
-  const partial = scored.filter((entry) => entry.candidate);
-  if (partial.length === 0) return { match: "none", rows: [] };
-  const most = partial.reduce((best, entry) => Math.max(best, entry.agreement), 0);
-  return { match: "partial", rows: rowsOf(partial.filter((entry) => entry.agreement === most)) };
+  const rivalClose = scored.filter((entry) => entry.rivalClose && !entry.close);
+  const closeIdentities = identities(close);
+  if (close.length > 0 && rivalClose.length === 0 && named.every((entry) => closeIdentities.has(entry.identity))) {
+    return { match: "close", rows: rowsOf(close) };
+  }
+  return listed(pick(scored, close, rivalClose, named, best(scored)));
 }
 
 export function catalogSearchTool(ports: ToolPorts): AgentTool<CatalogSearchInput, CatalogSearchOutput> {

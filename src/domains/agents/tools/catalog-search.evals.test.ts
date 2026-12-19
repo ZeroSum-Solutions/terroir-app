@@ -63,13 +63,13 @@ const CASES: { says: string; match: string; wines: Name[]; among?: Name[] }[] = 
   { says: "Clos Rougeard 2019 750ml", match: "exact", wines: ["rougeard19"] },
   { says: "clos rougeard 2019 magnum", match: "exact", wines: ["rougeard19Magnum"] },
   { says: "les poyeux", match: "exact", wines: ["poyeux"] },
-  { says: "épernay brut nv", match: "exact", wines: ["brut"] },
   { says: "blanc de blancs", match: "exact", wines: ["blancDeBlancs"] },
   { says: "甲州 2019", match: "exact", wines: ["koshu"] },
   // The name is right but more than one package fits: the model must ask.
   { says: "clos rougeard", match: "exact", wines: ["rougeard19", "rougeard19Magnum", "rougeard18"] },
-  { says: "rougeard 2019", match: "exact", wines: ["rougeard19", "rougeard19Magnum"] },
-  // Spelling slips and half-typed words: found, but only close.
+  // Part of the name, or a slip: found, but only close. Exact means the typed name words are the name, one for one.
+  { says: "épernay brut nv", match: "close", wines: ["brut"] },
+  { says: "rougeard 2019", match: "close", wines: ["rougeard19", "rougeard19Magnum"] },
   { says: "clos rugeard 2018", match: "close", wines: ["rougeard18"] },
   { says: "poyuex", match: "close", wines: ["poyeux"] },
   { says: "rosé", match: "close", wines: ["rosemary"] },
