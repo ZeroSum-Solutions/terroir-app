@@ -11,9 +11,10 @@ from pathlib import Path
 import uuid
 
 CODEX = '/opt/homebrew/bin/codex'
-CLAUDE = '/Users/zero/.local/bin/claude'
-CLAUDE_REAL = '/Users/zero/.local/share/claude/versions/2.1.296'
-NODE = '/Users/zero/.nvm/versions/node/v24.18.0/bin/node'
+HOME = str(Path.home())  # bound once at import; a later environment change never reaches the child
+CLAUDE = str(Path(HOME) / '.local/bin/claude')
+CLAUDE_REAL = str(Path(HOME) / '.local/share/claude/versions/2.1.296')
+NODE = str(Path(HOME) / '.nvm/versions/node/v24.18.0/bin/node')
 LAUNCHER = '/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js'
 PACKAGE = '/opt/homebrew/lib/node_modules/@openai/codex/package.json'
 PLATFORM = '/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64'
@@ -42,7 +43,7 @@ def install(contract):
 
 
 def environment():
-    return {'HOME': '/Users/zero', 'PATH': str(Path(NODE).parent) + ':/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+    return {'HOME': HOME, 'PATH': str(Path(NODE).parent) + ':/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
             'LANG': 'en_US.UTF-8', 'TERM': 'dumb', 'TMPDIR': '/tmp', 'DO_NOT_TRACK': '1', 'NEXT_TELEMETRY_DISABLED': '1'}
 
 
@@ -85,7 +86,7 @@ def config_constraints(provider):
     paths = []
     if provider == 'codex':
         for parent in [c.ROOT, *c.ROOT.parents]:
-            if parent == Path('/Users/zero'): break  # user config is explicitly ignored
+            if parent == Path(HOME): break  # user config is explicitly ignored
             paths.append(parent / '.codex/config.toml')
         paths += [Path('/etc/codex/config.toml'), Path('/etc/codex/requirements.toml'),
                   Path('/Library/Application Support/Codex/managed_config.toml'),

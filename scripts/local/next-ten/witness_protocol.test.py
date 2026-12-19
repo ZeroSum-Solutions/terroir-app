@@ -14,6 +14,7 @@ from unittest.mock import patch
 PATH = Path(__file__).with_name('witness_protocol.py')
 spec = importlib.util.spec_from_file_location('witness_protocol_tested', PATH)
 p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
+GOAL = Path.home() / '.terroir-local/next-ten'  # the private goal folder the witness roots must stay outside
 
 
 def source(): return {'revision': 'a' * 40, 'tree_sha256': 'b' * 64, 'committed': True, 'revision_role': 'exact-committed-source'}
@@ -139,10 +140,10 @@ class Protocol(unittest.TestCase):
     def test_legacy_goal_and_paths_with_dotdot_nul_or_url_are_not_artifacts(self):
         for value in ('https://foreign/input', '/new/../old/input', '/new/\x00input'):
             with self.assertRaises(p.ProtocolError): p.validate_record('ArtifactRef', {'path': value, 'sha256': 'a' * 64})
-        with self.assertRaises(p.ProtocolError): p.validate_root(Path('/Users/zero/.claude/goal-state/terroir-next-ten-20261014/attempts/new'))
+        with self.assertRaises(p.ProtocolError): p.validate_root(GOAL / 'attempts/new')
 
     def test_double_slash_anchor_refused_before_any_artifact_io(self):
-        for value in ('//new-attempt/input.json', '//Users/zero/.claude/goal-state/terroir-next-ten-20261014/input.json'):
+        for value in ('//new-attempt/input.json', '/' + str(GOAL / 'input.json')):
             with self.subTest(value=value), self.assertRaises(p.ProtocolError):
                 p.validate_record('ArtifactRef', {'path': value, 'sha256': 'a' * 64})
         with tempfile.TemporaryDirectory() as tmp:
@@ -154,7 +155,7 @@ class Protocol(unittest.TestCase):
             self.assertFalse((root / 'manifest.json').exists())
         # The forbidden real goal path must be rejected lexically, with no stat.
         with patch.object(Path, 'lstat', side_effect=AssertionError('forbidden path IO')):
-            with self.assertRaises(p.ProtocolError): p.validate_root(Path('//Users/zero/.claude/goal-state/terroir-next-ten-20261014'))
+            with self.assertRaises(p.ProtocolError): p.validate_root(Path('/' + str(GOAL)))
 
     def test_import_does_not_read_artifacts_environment_or_launch_processes(self):
         import subprocess

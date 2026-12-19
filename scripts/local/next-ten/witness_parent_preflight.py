@@ -10,9 +10,9 @@ import witness_profile as f
 import witness_protocol as p
 
 SOURCE_FILES=('scripts/local/next-ten/witness_parent_preflight.py',*policy.SOURCE_FILES)
-BACKUP_ROOT=Path('/Users/zero/Backups/terroir-next-ten-witness')
+BACKUP_ROOT=Path.home()/'.terroir-local/next-ten-witness-backups'
 MAX_RAW=1024*1024
-STORAGE=dict(attempt_root='SOURCE-attempt',backup_root=str(BACKUP_ROOT),
+STORAGE=dict(attempt_root='SOURCE-attempt',backup_root='~/.terroir-local/next-ten-witness-backups',
     prelaunch_minimum_free_bytes=12*1024**3,continuous_minimum_free_bytes=4*1024**3,
     same_filesystem='observe-once-bind-both-roots',
     backup_root_resolution='nearest-existing-unlinked-ancestor',claim='headroom-only-not-backup-fit')

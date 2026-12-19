@@ -42,7 +42,7 @@ class Shutdown(unittest.TestCase):
     def test_exact_owned_stop_keeps_identity_and_protection(self):
         self.assertEqual(self.validate(self.value),self.value)
         self.assertEqual(shutdown.stop_argv(RESOURCES)[1:3],
-          ('--host','unix:///Users/zero/.orbstack/run/docker.sock'))
+          ('--host','unix://'+str(Path.home()/'.orbstack/run/docker.sock')))
         self.assertNotIn('rm',shutdown.stop_argv(RESOURCES))
 
     def test_foreign_inspect_identity_scope_and_public_bind_refuse(self):

@@ -30,7 +30,7 @@ def example():
     rows=[]
     for i,role in enumerate(schema.ROLES):
         row=roles[role];old=store.paths(__import__('pathlib').Path(row['ref']['path']).parent)[1]
-        folder=__import__('pathlib').Path('/Users/zero/Backups/terroir-next-ten-witness')/('d'*32)
+        folder=__import__('pathlib').Path.home()/'.terroir-local/next-ten-witness-backups'/('d'*32)
         env=dict.fromkeys(schema.ENVIRONMENT,'e'*64)
         rows.append(dict(version=1,role=role,witness=row['ref'],source=row['source'],epoch=row['epoch'],
             before=ref(old['before']),published=ref(old['published']),clearance=ref(old['clearance']),

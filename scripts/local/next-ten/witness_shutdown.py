@@ -21,12 +21,12 @@ def now(): return datetime.now(timezone.utc).isoformat()
 
 def stop_argv(resources):
     resources = p.validate_record('ResourceIds', resources)
-    return (DOCKER, '--host', 'unix:///Users/zero/.orbstack/run/docker.sock',
+    return (DOCKER, '--host', 'unix://' + str(Path.home()/'.orbstack/run/docker.sock'),
             'stop', '--time', '30', resources['db_container'])
 
 
 def stop_env():
-    return {'HOME':'/Users/zero', 'PATH':profile.PATH, 'LANG':'en_US.UTF-8',
+    return {'HOME':str(Path.home()), 'PATH':profile.PATH, 'LANG':'en_US.UTF-8',
             'LC_ALL':'en_US.UTF-8', 'DO_NOT_TRACK':'1'}
 
 

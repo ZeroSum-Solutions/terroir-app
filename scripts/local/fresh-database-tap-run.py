@@ -65,7 +65,7 @@ PROCESS_TERM_SECONDS = 10
 MAX_CAPTURE_BYTES = 4 * 1024 * 1024
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
-ADAPTER_SHA256 = "288e9002a7898cd46eaa35dc7c701bcc6f5e9198c8d5f9f2c5f90fe1ed082dd3"
+ADAPTER_SHA256 = "a3413c4c5b2a8b9ec1f91460878a1185e4c8fc9876fcf000a8640e356abba8f6"
 PACK_MANIFEST_SHA256 = "feb072d23c266faafcc8ab6d8726ab24ddd661b330be742ee2bb6f0478172e37"
 TEST_SPECS = (
     ("0152-scope-foundation-82.sql", "fdce9778f480989b26fa1e6402a5109d37687d5a908ec854841acc154c6ea329", 82),
@@ -155,6 +155,13 @@ def exact_hash(value: Any, code: str) -> str:
     return value
 
 
+def strict_json(raw: bytes, code: str) -> Any:
+    try:
+        return json.loads(raw.decode("utf-8", "strict"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise TapError(code) from error
+
+
 def exact_owned_directory(path: Path, maximum_mode: int, code: str) -> None:
     base.exact_directory(path, code)
     info = path.stat()
@@ -178,10 +185,7 @@ def validate_test_pack(admission: dict[str, Any]) -> None:
         raise TapError("TEST_PACK_INVALID")
     exact_owned_directory(PACK_DIR, 0o700, "TEST_PACK_INVALID")
     manifest_raw = exact_file(PACK_MANIFEST_PATH, PACK_MANIFEST_SHA256, "TEST_PACK_INVALID", 0o600)
-    try:
-        manifest = json.loads(manifest_raw.decode("utf-8", "strict"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise TapError("TEST_PACK_INVALID") from error
+    manifest = strict_json(manifest_raw, "TEST_PACK_INVALID")
     expected_names = [name for name, _, _ in TEST_SPECS]
     if (
         not isinstance(manifest, dict)
@@ -217,10 +221,7 @@ def validate_source_review(admission: dict[str, Any]) -> None:
     review_path = Path(receipt["path"])
     review_hash = exact_hash(receipt["sha256"], "SOURCE_REVIEW_INVALID")
     raw = exact_file(review_path, review_hash, "SOURCE_REVIEW_INVALID", 0o600)
-    try:
-        review = json.loads(raw.decode("utf-8", "strict"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise TapError("SOURCE_REVIEW_INVALID") from error
+    review = strict_json(raw, "SOURCE_REVIEW_INVALID")
     expected = {
         "adapter_sha256": ADAPTER_SHA256,
         "bootstrap_runner_sha256": admission["source_sha256"]["bootstrap_runner"],
@@ -257,10 +258,7 @@ def validate_bootstrap(admission: dict[str, Any]) -> dict[str, Any]:
     exact_owned_directory(private_dir, 0o700, "BOOTSTRAP_BINDING_INVALID")
     result_hash = exact_hash(bootstrap["result_sha256"], "BOOTSTRAP_BINDING_INVALID")
     raw = exact_file(result_path, result_hash, "BOOTSTRAP_BINDING_INVALID", 0o600)
-    try:
-        result = json.loads(raw.decode("utf-8", "strict"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise TapError("BOOTSTRAP_BINDING_INVALID") from error
+    result = strict_json(raw, "BOOTSTRAP_BINDING_INVALID")
     status_hash = exact_hash(result.get("status_sha256"), "BOOTSTRAP_BINDING_INVALID")
     status_raw = exact_file(status_path, status_hash, "BOOTSTRAP_BINDING_INVALID", 0o600)
     if (
@@ -1205,10 +1203,7 @@ def read_cleanup_marker(admission: dict[str, Any]) -> tuple[dict[str, Any], tupl
     if admission["mode"] != "recover" or not isinstance(expected_hash, str):
         raise TapError("CLEANUP_MARKER_INVALID")
     raw = exact_file(path, expected_hash, "CLEANUP_MARKER_INVALID", 0o600)
-    try:
-        marker = json.loads(raw.decode("utf-8", "strict"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise TapError("CLEANUP_MARKER_INVALID") from error
+    marker = strict_json(raw, "CLEANUP_MARKER_INVALID")
     expected_keys = (
         "attempt",
         "bootstrap_result_sha256",
@@ -1286,10 +1281,7 @@ def process_marker_gate(admission: dict[str, Any]) -> None:
     if not path_present(path):
         return
     marker_identity(path, "PROCESS_MARKER_INVALID")
-    try:
-        marker = json.loads(base.read_regular_bytes(path, "PROCESS_MARKER_INVALID").decode("utf-8", "strict"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise TapError("PROCESS_MARKER_INVALID") from error
+    marker = strict_json(base.read_regular_bytes(path, "PROCESS_MARKER_INVALID"), "PROCESS_MARKER_INVALID")
     base.exact_keys(marker, ("attempt", "controller_pid", "pgid", "schema", "source_sha256", "state"), "PROCESS_MARKER_INVALID")
     marker_attempt = marker["attempt"]
     if (
@@ -1313,10 +1305,7 @@ def process_marker_gate(admission: dict[str, Any]) -> None:
 
 def read_admission(path: Path, expected_sha256: str) -> dict[str, Any]:
     raw = exact_file(path, expected_sha256, "ADMISSION_FILE_INVALID", 0o600)
-    try:
-        value = json.loads(raw.decode("utf-8", "strict"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise TapError("ADMISSION_FILE_INVALID") from error
+    value = strict_json(raw, "ADMISSION_FILE_INVALID")
     return validate_admission(value)
 
 

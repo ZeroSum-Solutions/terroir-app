@@ -15,7 +15,7 @@ import witness_ready_graph_test_data as data
 import witness_ready_types_test_data as typed
 import witness_ready_completion_test_data as completed
 
-COPIES=Path('/Users/zero/Inbox/notes/terroir-next-ten-completion-20261015/runtime-source/ready-legacy-test-inputs-01')
+COPIES=Path.home()/'.terroir-local/next-ten-completion/runtime-source/ready-legacy-test-inputs-01'
 MANIFEST='eaed7b3d8c9410ac96ff7690edcc7c35e3b28803b4e074b5eb6e281f8bc94a4b'
 
 

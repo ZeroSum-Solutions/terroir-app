@@ -32,7 +32,9 @@ LIMIT=16*1024*1024
 
 
 def enable_synthetic_jev(env):
-    token=r.command(['/Users/zero/bin/zsvault','get','typesafe_api_key','--field','value'],timeout=20).strip()
+    helper=os.environ.get('TERROIR_SECRET_HELPER','')  # credential helper executable, set by the owner
+    if not os.path.isabs(helper):raise ValueError('TERROIR_SECRET_HELPER must name the credential helper by absolute path')
+    token=r.command([helper,'get','typesafe_api_key','--field','value'],timeout=20).strip()
     if not token or len(token)>8192 or any(c.isspace() for c in token):
         raise ValueError('TypeSafe credential lookup refused; value withheld')
     env['TYPESAFE_API_KEY']=token

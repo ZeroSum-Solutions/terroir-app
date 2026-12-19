@@ -31,7 +31,7 @@ SERVICES = ('auth', 'db', 'inbucket', 'kong', 'rest', 'storage')
 SUPABASE = '/opt/homebrew/bin/supabase'
 SUPABASE_HASH = 'b7be23f4e211b75c00a3df5fcd1f96f3905983c74ff3189bfc69ad5b0f7132c4'
 DOCKER_CONTEXT = 'orbstack'
-DOCKER_ENDPOINT = 'unix:///Users/zero/.orbstack/run/docker.sock'
+DOCKER_ENDPOINT = 'unix://' + str(Path.home() / '.orbstack/run/docker.sock')
 EXCLUDE = 'edge-runtime,imgproxy,logflare,postgres-meta,realtime,studio,supavisor,vector'
 
 def safe_diagnostic(kind, code, out, err):

@@ -113,7 +113,7 @@ class FixedParent(unittest.TestCase):
             self.assertLessEqual(leaf_deadline-time.monotonic(),30)
             self.assertEqual(argv,[c4.shutdown.DOCKER,'context','show' if name=='context-show' else 'inspect'])
             return (b'orbstack\n' if name=='context-show' else
-                b'[{"Endpoints":{"docker":{"Host":"unix:///Users/zero/.orbstack/run/docker.sock"}}}]'),{},dict(path=name,sha256='a'*64)
+                ('[{"Endpoints":{"docker":{"Host":"unix://'+str(Path.home()/'.orbstack/run/docker.sock')+'"}}}]').encode()),{},dict(path=name,sha256='a'*64)
         with patch.object(c4,'_run',side_effect=read) as run:
             result,refs=c4.context(self.value)
         self.assertEqual(run.call_count,2);self.assertEqual(result['name'],'orbstack');self.assertEqual(len(refs),2)

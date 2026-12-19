@@ -16,7 +16,7 @@ class FixedPostflightProcess(unittest.TestCase):
         self.transport=process._transport()
         self.deadline=time.monotonic()+30.0
         self.cwd=Path(process.__file__).resolve().parents[3]
-        self.env={'HOME':'/Users/zero','PATH':'/usr/bin:/bin'}
+        self.env={'HOME':str(Path.home()),'PATH':'/usr/bin:/bin'}
         self.child=Mock(pid=999999,returncode=0,poll=Mock(return_value=0),
                         communicate=Mock(return_value=('modeled output','')))
 

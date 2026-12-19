@@ -27,7 +27,7 @@ def docker(args, *, env, deadline):
     """Private bounded pipes; only this file's fixed lifecycle calls this helper."""
     cap.budget(deadline)
     # Private HOME deliberately has no saved Docker contexts or credentials.
-    argv = ['docker','--host','unix:///Users/zero/.orbstack/run/docker.sock',*args]
+    argv = ['docker','--host','unix://'+os.path.expanduser('~/.orbstack/run/docker.sock'),*args]
     started = time.time_ns()
     child = None
     selector = selectors.DefaultSelector()

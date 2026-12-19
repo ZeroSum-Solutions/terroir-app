@@ -5,14 +5,32 @@ import dgram from 'node:dgram';
 import { EventEmitter } from 'node:events';
 import { Duplex } from 'node:stream';
 import { readFileSync } from 'node:fs';
-import { SourceTextModule, SyntheticModule, createContext } from 'node:vm';
-import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { homedir } from 'node:os';
+import vm from 'node:vm';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PROFILE, FIXED_ENV } from './next-ten-bootstrap-app.mjs';
 
 // A bug in this fixture must never turn a unit run into a real listener/client.
 Server.prototype.listen = () => { throw new Error('real listen forbidden in unit run'); };
 Socket.prototype.connect = () => { throw new Error('real connect forbidden in unit run'); };
 dgram.Socket.prototype.bind = () => { throw new Error('real UDP bind forbidden in unit run'); };
+// vm.SourceTextModule exists only under --experimental-vm-modules. A plain `node --test`
+// run reruns the calling file once with that flag instead of failing on the missing API.
+export function vmTest(test, assert, fileUrl) {
+  if (typeof vm.SourceTextModule === 'function') return test;
+  test('reruns this file with --experimental-vm-modules', () => {
+    const file = fileURLToPath(fileUrl);
+    // A nested runner that inherits the parent's test context runs nothing and exits 0.
+    const { NODE_TEST_CONTEXT: _parent, ...env } = process.env;
+    const result = spawnSync(process.execPath, ['--experimental-vm-modules', '--test', '--test-reporter=tap', file],
+      { encoding: 'utf8', timeout: 60000, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const count = (name) => Number((new RegExp(`^# ${name} (\\d+)$`, 'm').exec(result.stdout) ?? [])[1]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.ok(count('pass') > 0 && count('fail') === 0, result.stdout + result.stderr);
+  });
+  return () => {};
+}
 export const VALID_WIRE = 'GET /login HTTP/1.1\r\nHost: 127.0.0.1:3130\r\n\r\n';
 export const drain = async () => { for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
 
@@ -102,7 +120,7 @@ export async function boot(options = {}) {
     } },
     'node:net': { Server: NetServer },
     'node:crypto': { createHash: () => ({ update() { return this; }, digest: () => options.wrongHash ? '0'.repeat(64) : PROFILE.nodeSha256 }) },
-    'node:fs': fs, 'node:url': { pathToFileURL },
+    'node:fs': fs, 'node:url': { fileURLToPath, pathToFileURL }, 'node:os': { homedir },
     'node:module': { createRequire: () => (name) => {
       if (name === 'next/package.json') return { version: '16.2.12' };
       if (name !== 'next') throw new Error('unexpected dependency');
@@ -133,13 +151,13 @@ export async function boot(options = {}) {
     if (live.length !== 1 || live[0].ms !== 8000) throw new Error('missing/renewed shutdown watchdog');
     live[0].callback();
   };
-  const context = createContext({ process: proc, Buffer, ...timers, setImmediate });
+  const context = vm.createContext({ process: proc, Buffer, ...timers, setImmediate });
   const source = readFileSync(options.source ?? new URL('./next-ten-bootstrap-app.mjs', import.meta.url), 'utf8');
-  const evaluatedModule = new SourceTextModule(source, { context, initializeImportMeta(meta) { meta.url = pathToFileURL(proc.argv[1]).href; } });
+  const evaluatedModule = new vm.SourceTextModule(source, { context, initializeImportMeta(meta) { meta.url = pathToFileURL(proc.argv[1]).href; } });
   await evaluatedModule.link((name) => {
     const exports = modules[name];
     if (!exports) throw new Error(`unexpected import ${name}`);
-    return new SyntheticModule(Object.keys(exports), function () {
+    return new vm.SyntheticModule(Object.keys(exports), function () {
       for (const [key, value] of Object.entries(exports)) this.setExport(key, value);
     }, { context });
   });

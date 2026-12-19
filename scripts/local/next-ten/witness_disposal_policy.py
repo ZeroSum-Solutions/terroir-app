@@ -2,7 +2,7 @@
 import witness_protocol as p
 
 SOURCE_FILES=('scripts/local/next-ten/witness_disposal_policy.py',*p.SOURCE_FILES)
-POLICY_SHA256='063eae97842c7e49e205a986d5a0f2a9e128bcf2459ec90920e12341ad2f2692'
+POLICY_SHA256='3d2724c74b859c107b2162deebe9e154e699f8d1b305b702e732df6c5137bb45'
 
 
 def _source():
@@ -42,7 +42,7 @@ def _source():
         'client_api':'1.51','GitCommit':'8af9fe3','OS':'linux','Architecture':'arm64',
         'Driver':'overlayfs','DockerRootDir':'/var/lib/docker',
         'DriverStatus':[['driver-type','io.containerd.snapshotter.v1']],
-        'socket':'/Users/zero/.orbstack/run/docker.sock'},
+        'socket':'~/.orbstack/run/docker.sock'},
       'mounts':{
         'named_volume':{'destination':'/var/lib/postgresql/data','driver':'local','scope':'local','rw':True},
         'daemon_managed_files':['/etc/hosts','/etc/hostname','/etc/resolv.conf'],
@@ -68,7 +68,7 @@ def _source():
         'setting_rows_per_kind':{'db_role':128,'target_db_function':256},'array_stored_bytes':16384,'entries_per_array':64,
         'entry_bytes':4096,'total_array_bytes':2097152},
       'storage':{'attempt_root':'SOURCE-attempt',
-        'backup_root':'/Users/zero/Backups/terroir-next-ten-witness',
+        'backup_root':'~/.terroir-local/next-ten-witness-backups',
         'prelaunch_minimum_free_bytes':12884901888,
         'continuous_minimum_free_bytes':4294967296,
         'same_filesystem':'observe-once-bind-both-roots',

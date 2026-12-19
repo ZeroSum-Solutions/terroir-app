@@ -17,7 +17,7 @@ import witness_docker_transport as transport
 import witness_shutdown as shutdown
 
 SOURCE_FILES=('scripts/local/next-ten/witness_root_daemon.py',)
-SOCKET=Path('/Users/zero/.orbstack/run/docker.sock')
+SOCKET=Path.home()/'.orbstack/run/docker.sock'
 VERSION={'Version':f.DAEMON_VERSION,'ApiVersion':f.DAEMON_API_VERSION,
  'MinAPIVersion':f.DAEMON_MIN_API,'GitCommit':f.DAEMON_COMMIT,'Os':f.DAEMON_OS,'Arch':f.DAEMON_ARCH}
 NETWORK_CREATE={'Name':f.NETWORK,'Driver':'bridge','Internal':True,'CheckDuplicate':True,

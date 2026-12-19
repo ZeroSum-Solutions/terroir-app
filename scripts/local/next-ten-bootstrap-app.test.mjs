@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { PROFILE, FIXED_ENV, inspectWire, admissible, validateEnvironment } from './next-ten-bootstrap-app.mjs';
-import { boot, drain, VALID_WIRE } from './next-ten-bootstrap-test-helper.mjs';
+import { boot, drain, VALID_WIRE, vmTest } from './next-ten-bootstrap-test-helper.mjs';
+
+const bootTest = vmTest(test, assert, import.meta.url);
 
 const env = () => ({ ...FIXED_ENV, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'synthetic-public',
   SUPABASE_SERVICE_ROLE_KEY: 'synthetic-private', ACTIVE_RESTAURANT_COOKIE_SECRET: 'a'.repeat(64) });
@@ -14,6 +16,7 @@ const req = () => ({ method: 'GET', url: '/login', httpVersion: '1.1', rawTraile
   socket: { localAddress: '127.0.0.1', localPort: 3130, remoteAddress: '127.0.0.1' } });
 
 test('the binary pin matches observed local bytes and version', () => {
+  // changed: PROFILE.node is now the running binary, so identity rests on the version, size and SHA-256 below.
   assert.equal(process.execPath, PROFILE.node);
   assert.equal(process.version, PROFILE.nodeVersion);
   const bytes = readFileSync(PROFILE.node);
@@ -72,7 +75,7 @@ test('parsed-request gate independently refuses normalized headers, methods and 
   }
 });
 
-test('real in-memory HTTP parser: only admitted GET reaches simulated Next, with close semantics', async () => {
+bootTest('real in-memory HTTP parser: only admitted GET reaches simulated Next, with close semantics', async () => {
   const h = await boot();
   assert.equal(h.listenCalls.length, 1);
   assert.deepEqual(h.listenCalls[0], { host: '127.0.0.1', port: 3130, exclusive: true });
@@ -91,7 +94,7 @@ test('real in-memory HTTP parser: only admitted GET reaches simulated Next, with
   assert.match(h.stdout, /NEXT_TEN_BOOTSTRAP_CLOSED_V1\n$/);
 });
 
-test('real in-memory HTTP parser rejects every hostile request before simulated Next', async () => {
+bootTest('real in-memory HTTP parser rejects every hostile request before simulated Next', async () => {
   const h = await boot();
   for (const input of badWires) {
     await h.send(input);
@@ -101,7 +104,7 @@ test('real in-memory HTTP parser rejects every hostile request before simulated 
   assert.equal(h.exitCode, 0);
 });
 
-test('split headers work; trailing data, body, pipelining and interrupted headers never dispatch', async () => {
+bootTest('split headers work; trailing data, body, pipelining and interrupted headers never dispatch', async () => {
   const h = await boot();
   await h.send([VALID_WIRE.slice(0, 10), VALID_WIRE.slice(10)], { between: false });
   assert.equal(h.dispatches.length, 1);
@@ -114,7 +117,7 @@ test('split headers work; trailing data, body, pipelining and interrupted header
   await h.signal('SIGHUP');
 });
 
-test('startup failure, hooks and missing build never listen; signals close the lifecycle fixture', async () => {
+bootTest('startup failure, hooks and missing build never listen; signals close the lifecycle fixture', async () => {
   for (const options of [{ missingBuild: true }, { nextFailure: true }, { wrongHash: true },
     { ambientKey: true }, { dotenv: true }, { instrumentation: true }, { prepareFailure: true }]) {
     const h = await boot(options);
@@ -133,7 +136,7 @@ test('startup failure, hooks and missing build never listen; signals close the l
   assert.equal(h.runtimeClosed, true);
 });
 
-test('side-listener and alternate listen tuple are refused without binding', async () => {
+bootTest('side-listener and alternate listen tuple are refused without binding', async () => {
   const h = await boot();
   assert.throws(() => h.server.listen({ host: '127.0.0.1', port: 3130, exclusive: true }));
   assert.throws(() => new h.NetServer().listen({ host: '127.0.0.1', port: 9999 }));

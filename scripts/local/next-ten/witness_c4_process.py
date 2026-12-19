@@ -210,8 +210,8 @@ def context(value):
     raw,_,inspect_ref=_run(value,'context-inspect',[shutdown.DOCKER,'context','inspect'],b'',leaf_deadline=end)
     try:inspect=json.loads(raw,object_pairs_hook=p._pairs,parse_constant=p._nonfinite)
     except (ValueError,UnicodeError,RecursionError):raise p.ProtocolError('JSON_INVALID') from None
-    p.require(inspect[0]['Endpoints']['docker']['Host']=='unix:///Users/zero/.orbstack/run/docker.sock','IDENTITY')
-    custody.validate(value);return dict(name='orbstack',endpoint='unix:///Users/zero/.orbstack/run/docker.sock'),(show_ref,inspect_ref)
+    p.require(inspect[0]['Endpoints']['docker']['Host']=='unix://'+str(Path.home()/'.orbstack/run/docker.sock'),'IDENTITY')
+    custody.validate(value);return dict(name='orbstack',endpoint='unix://'+str(Path.home()/'.orbstack/run/docker.sock')),(show_ref,inspect_ref)
 
 
 def observe(value):

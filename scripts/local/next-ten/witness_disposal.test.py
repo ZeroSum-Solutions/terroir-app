@@ -129,7 +129,7 @@ def projection(info):
 class FakeDaemon:
     def __init__(self,root):
         self.root=root;self.info=stopped_info();self.policy=model.policy();r=model.RESOURCES
-        self.identity=('/Users/zero/.orbstack/run/docker.sock',1,2,501)
+        self.identity=(str(Path.home()/'.orbstack/run/docker.sock'),1,2,501)
         self.volume={'Name':d.f.VOLUME,'Driver':'local','Scope':'local',
           'Mountpoint':'/var/lib/docker/volumes/'+d.f.VOLUME+'/_data','CreatedAt':'2026-10-15T01:00:00Z',
           'Labels':{**dict(d.f.LABELS),state.CREATION_LABEL:'a'*64},'Options':None}
