@@ -280,6 +280,8 @@ test("the guard scan follows every module form", () => {
     "src/c/template-require.test.ts": "require(`@/test/live-wrapper`);\n",
     "src/c/template-static.test.ts": "import { requireDb } from `../test/live-guard`;\n",
     "src/c/template-mock.test.ts": "vi.mock(`../test/live-guard`);\n",
+    "src/c/optional-mock.test.ts": 'vi?.mock("../test/live-guard");\n',
+    "src/c/plain-require.test.ts": 'require("@/test/live-wrapper");\n',
   };
   const unreached = {
     // An expression template is not resolvable: never counted as guarded, so the exclusion list never grows by guess.
@@ -345,6 +347,18 @@ test("the guard is reached through a comment-prefixed vi.mock and a nested-gener
     for (const file of ["comment", "line-comment", "generic", "braces"]) {
       assert.equal(selector.reaches(dir, `src/c/${file}.test.ts`, (/** @type {string} */ text) => text.includes(guardText)), true, file);
     }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("type arguments nested deeper than the pattern follows put the test in the fs-reading run", () => {
+  // The safe direction: the specifier is not followed, so the test always runs instead of being skipped.
+  const dir = makeRepo({
+    "src/a/deep.test.ts": 'await vi.importActual<(cb: (n: number) => void) => void>("./deep");\n',
+    "src/a/deep.ts": "export const deep = 1;\n",
+    "src/a/pure.test.ts": 'await vi.importActual<{ a: string }>("./deep");\n',
+  }, {});
+  try {
+    assert.deepEqual(fsReadingTests(dir, ["src"]), ["src/a/deep.test.ts"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
