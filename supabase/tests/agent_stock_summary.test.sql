@@ -54,7 +54,7 @@ begin
  perform pg_temp.as_actor(i);
  v_result:=public.pilot_materialize_bottles(tenant,venue,pg_temp.uid('f1748000',n),
   jsonb_build_object('version',1,'lotId',(select id from s5_ids where name=lot_name)));
- insert into s5_ids select lot_name||'-'||ordinality,bottle::uuid from jsonb_array_elements_text(v_result->'bottleIds') with ordinality bottle;
+ insert into s5_ids select lot_name||'-'||t.n,t.bottle::uuid from jsonb_array_elements_text(v_result->'bottleIds') with ordinality as t(bottle,n);
 end $$;
 -- One service command on a named bottle as actor i, built from the bottle's current state.
 create function pg_temp.service(i integer,tenant uuid,venue uuid,n integer,bottle_name text,k text,extra jsonb default '{}')
