@@ -20591,7 +20591,8 @@ begin
     'status',g.status,'custody_location_id',g.custody_location_id,'location_label',c.name,
     'identity_snapshot',rl.identity_snapshot) as payload
   from grouped g
-  join public.physical_bottles rep on rep.id=g.first_id::uuid
+  -- One indexed lookup per group: as a plain join the planner may scan every bottle and run the row policy on each.
+  join lateral (select r.* from public.physical_bottles r where r.id=g.first_id::uuid limit 1) rep on true
   join public.stock_lots l on l.id=g.lot_id
   join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
   join public.receipt_lines rl on rl.id=d.receipt_line_id
