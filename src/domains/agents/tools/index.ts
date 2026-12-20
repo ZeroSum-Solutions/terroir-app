@@ -10,6 +10,10 @@ export * from "./contract";
 export { scopeOf, toolContextSchema, ENTITY_KINDS, type EntityKind, type ToolContext, type ToolScope } from "./context";
 export type * from "./ports";
 export { createToolRegistry, type AnyAgentTool } from "./registry";
+export {
+  COUNT_PROPOSAL_TOOL, COUNT_TOOL_CAPABILITIES, countProposalTool,
+  type CountedItem, type CountProposalDeps, type CountProposalInput, type CountProposalOutput, type CountProposalPort, type ProposeTool,
+} from "./count-proposal";
 export { bottleHistoryTool, catalogSearchTool, describeEntityTool, receivingRecentTool, stockOnHandTool };
 
 /** The read tools, over the given ports. */

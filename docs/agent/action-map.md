@@ -65,10 +65,10 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Sign out | `src/app/api/pilot/session/route.ts` | DELETE | permissions | Supabase `createClient` | `/pilot` | no |  | Clears the session cookie. |
 | Run an assistant turn | `src/app/api/pilot/agent/turn/route.ts` | POST | other | `createProposalOnlyWriter` | none on main | yes | `receive.commit`, `receive.commit_prepared_cost` | Creates at most one proposal row through the propose-only writer. No stock change. |
 | Forget a conversation | `src/app/api/pilot/agent/conversations/[id]/route.ts` | DELETE | other | `createConversationStore` (`pilot_agent_conversation_forget`) | none on main | no |  | Person action; deletes the caller's own conversation and its turns. Proposals and stock are untouched. |
-| Create a proposal | `src/app/api/pilot/agent/proposals/route.ts` | POST | other | `proposeReceiving`, `createProposalDesk` | none on main | yes | `receive.commit`, `receive.commit_prepared_cost` | Creates one proposal row through the propose-only writer. No stock change. |
-| Confirm a proposal | `src/app/api/pilot/agent/proposals/confirm/route.ts` | POST | stock, money | `createProposalDesk` | `/pilot/today` | no |  | Person action; executes a receiving proposal. |
-| Reject a proposal | `src/app/api/pilot/agent/proposals/reject/route.ts` | POST | other | `createProposalDesk` | `/pilot/today` | no |  | Person action; sets proposal state. |
-| Undo a proposal | `src/app/api/pilot/agent/proposals/undo/route.ts` | POST | stock | `createProposalDesk` | `/pilot/today` | no |  | Person action; undoes an executed receiving proposal. |
+| Create a proposal | `src/app/api/pilot/agent/proposals/route.ts` | POST | other | `proposeReceiving`, `proposeCount`, `createProposalDesk` | none on main | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |
+| Confirm a proposal | `src/app/api/pilot/agent/proposals/confirm/route.ts` | POST | stock, money | `createAnyProposalDesk` | `/pilot/today` | no |  | Person action; executes a receiving proposal, or a count proposal through the exact count writers. |
+| Reject a proposal | `src/app/api/pilot/agent/proposals/reject/route.ts` | POST | other | `createAnyProposalDesk` | `/pilot/today` | no |  | Person action; sets proposal state. |
+| Undo a proposal | `src/app/api/pilot/agent/proposals/undo/route.ts` | POST | stock | `createAnyProposalDesk` | `/pilot/today` | no |  | Person action; undoes an executed receiving proposal, or a count proposal through a compensating exact count. |
 
 ## Outside the map
 

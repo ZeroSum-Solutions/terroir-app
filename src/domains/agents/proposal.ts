@@ -72,7 +72,28 @@ export const proposalViewSchema = z.strictObject({
 });
 export type ProposalView = z.infer<typeof proposalViewSchema>;
 
-export const proposalListSchema = z.array(proposalViewSchema).max(100);
+const RECEIVING_KIND_SET = new Set<string>(PROPOSAL_KINDS);
+const kindOf = (value: unknown): unknown => (value !== null && typeof value === "object" ? (value as { kind?: unknown }).kind : undefined);
+
+const isReceivingRow = (row: unknown) => RECEIVING_KIND_SET.has(kindOf(row) as string);
+
+/**
+ * The receiving list (`pilot_agent_list_proposals`). A row of a kind this
+ * schema does not know (a count, or a kind a later migration adds) is skipped,
+ * not a reason to refuse the whole list; a receiving row must still parse
+ * strictly. `parseReceivingList` reports how many were skipped.
+ */
+export const proposalListSchema = z.preprocess(
+  (raw) => (Array.isArray(raw) ? raw.filter(isReceivingRow) : raw),
+  z.array(proposalViewSchema).max(100),
+);
+
+/** The receiving list with the number of rows it skipped. Throws on a malformed receiving row. */
+export function parseReceivingList(raw: unknown): { proposals: ProposalView[]; skipped: number } {
+  const rows = z.array(z.unknown()).max(100).parse(raw);
+  const proposals = proposalListSchema.parse(rows);
+  return { proposals, skipped: rows.length - proposals.length };
+}
 
 /** Read only through the cost-gated path: creator with a private cost grant. */
 export const proposalCostSchema = z.strictObject({
@@ -99,6 +120,10 @@ export const PROPOSAL_ERROR_CODES = [
   "AGENT_PROPOSAL_ALREADY_UNDONE",
   "AGENT_PROPOSAL_NOT_EXECUTED",
   "AGENT_PROPOSAL_SCOPE_UNSUPPORTED",
+  "AGENT_COUNT_ITEM_UNAVAILABLE",
+  "AGENT_COUNT_BASIS_CHANGED",
+  "AGENT_COUNT_UNDO_UNAVAILABLE",
+  "AGENT_COUNT_NOT_EXECUTED",
 ] as const;
 export type ProposalErrorCode = (typeof PROPOSAL_ERROR_CODES)[number];
 
@@ -129,7 +154,16 @@ const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   STOCK_LOCATION_UNAVAILABLE: "The receiving location for this venue is not available.",
   STOCK_ACCOUNT_UNAVAILABLE: "The stock account for this venue is not available.",
   STOCK_REVERSAL_UNAVAILABLE: "Bottles from this receipt were already used or moved, so it cannot be undone.",
+  AGENT_COUNT_ITEM_UNAVAILABLE: "One of these items cannot be counted here now. Read the stock again and propose a new count.",
+  AGENT_COUNT_BASIS_CHANGED: "The stock changed since this count was proposed. Propose a new count.",
+  AGENT_COUNT_UNDO_UNAVAILABLE: "These items were counted or moved after this count, so it cannot be undone.",
+  AGENT_COUNT_NOT_EXECUTED: "Only a confirmed count can be undone.",
 };
+
+/** Message for a code, exported so the HTTP layer shows the same sentence. */
+export function proposalRefusalMessage(code: ProposalErrorCode): string | undefined {
+  return FAILURE_MESSAGES[code];
+}
 
 /** Plain sentence for a stored or returned proposal refusal code. */
 export function proposalFailureMessage(code: string): string {
@@ -143,3 +177,147 @@ export const undoSchema = decisionSchema.extend({ undoKey: agentId, reason: reas
 export type Decision = z.infer<typeof decisionSchema>;
 export type Rejection = z.infer<typeof rejectionSchema>;
 export type UndoRequest = z.infer<typeof undoSchema>;
+
+/* ---------- Exact-count proposals (migration 0172) ---------- */
+
+/** Venue scope only; only the agent proposes; can_count decides, can_view_catalog sees. */
+export const COUNT_PROPOSAL_KIND = "count.commit" as const;
+export const ALL_PROPOSAL_KINDS = [...PROPOSAL_KINDS, COUNT_PROPOSAL_KIND] as const;
+export type AnyProposalKind = (typeof ALL_PROPOSAL_KINDS)[number];
+
+const count = (max: number) => z.number().int().min(0).max(max);
+const COUNT_MAX_ML = 999_999_999;
+const COUNT_MAX_PACKAGES = 1000;
+
+/** What the agent proposes: the counted quantity per item. The database freezes the basis. */
+export const countItemSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("bottle"), bottleId: agentId, countedRemainingMl: count(COUNT_MAX_ML) }),
+  z.strictObject({ kind: z.literal("sealed"), lotId: agentId, custodyLocationId: agentId, countedPackages: count(COUNT_MAX_PACKAGES) }),
+]);
+export type CountItem = z.infer<typeof countItemSchema>;
+
+const itemKey = (item: CountItem) => (item.kind === "bottle" ? `b:${item.bottleId.toLowerCase()}`
+  : `s:${item.lotId.toLowerCase()}/${item.custodyLocationId.toLowerCase()}`);
+
+export const countIntentSchema = z.strictObject({
+  kind: z.literal(COUNT_PROPOSAL_KIND),
+  proposalId: agentId,
+  operationKey: agentId,
+  items: z.array(countItemSchema).min(1).max(100)
+    .refine((items) => new Set(items.map(itemKey)).size === items.length, "each item once"),
+});
+export type CountIntent = z.infer<typeof countIntentSchema>;
+
+/** The begin and commit a count (or its compensating undo) ran as. */
+const countResultSchema = z.strictObject({
+  sessionId: agentId,
+  cutoff: z.string(),
+  beginOperationKey: agentId,
+  commitOperationKey: agentId,
+});
+
+/** `agent_internal.count_view(p, false)`: the list row, without the per-item basis. */
+export const countProposalSummarySchema = proposalViewSchema.omit({ kind: true, summary: true, result: true, undoResult: true }).extend({
+  kind: z.literal(COUNT_PROPOSAL_KIND),
+  result: countResultSchema.nullable(),
+  undoResult: countResultSchema.nullable(),
+  summary: z.strictObject({
+    itemCount: z.number().int().min(1).max(100),
+    bottleCount: z.number().int().min(0).max(100),
+    sealedCount: z.number().int().min(0).max(100),
+    venueName: z.string().nullable(),
+    /** True when an undo would put sealed packages back as NEW bottle rows (the counted-away ones stay retired). */
+    undoRestoresWithNewBottles: z.boolean(),
+  }),
+});
+export type CountProposalSummary = z.infer<typeof countProposalSummarySchema>;
+
+/** The frozen basis per item, as the proposal was bound: what was expected and what was counted. */
+export const countBasisItemSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("bottle"), bottleId: agentId, lotId: agentId, wineName: z.string().nullable(), locationLabel: z.string().nullable(),
+    capturedCapacityMl: count(COUNT_MAX_ML), expectedRemainingMl: count(COUNT_MAX_ML), countedRemainingMl: count(COUNT_MAX_ML),
+    stateVersion: z.number().int().min(0),
+  }),
+  z.strictObject({
+    kind: z.literal("sealed"), lotId: agentId, custodyLocationId: agentId, wineName: z.string().nullable(), locationLabel: z.string().nullable(),
+    expectedPackages: count(COUNT_MAX_PACKAGES), countedPackages: count(COUNT_MAX_PACKAGES), postingVersion: z.number().int().min(0),
+  }),
+]);
+
+/** `pilot_agent_view_proposal` and every count decision: the summary plus the frozen basis. */
+export const countProposalViewSchema = countProposalSummarySchema.extend({ items: z.array(countBasisItemSchema).min(1).max(100) });
+export type CountProposalView = z.infer<typeof countProposalViewSchema>;
+
+/** Any proposal a decision or the single view returns, told apart by kind. */
+export const anyProposalViewSchema = z.union([proposalViewSchema, countProposalViewSchema]);
+export type AnyProposalView = z.infer<typeof anyProposalViewSchema>;
+export type AnyProposalSummary = ProposalView | CountProposalSummary;
+
+const LIST_ROW: Record<AnyProposalKind, z.ZodType<AnyProposalSummary>> = {
+  "receive.commit": proposalViewSchema,
+  "receive.commit_prepared_cost": proposalViewSchema,
+  "count.commit": countProposalSummarySchema,
+};
+
+/**
+ * Reads a list by kind (`pilot_agent_list_proposals_by_kind`): keeps the rows
+ * of the asked kinds, each parsed strictly, and counts the rest as skipped.
+ * Throws on a malformed row of an asked kind.
+ */
+export function parseProposalList(raw: unknown, kinds: readonly AnyProposalKind[]): { proposals: AnyProposalSummary[]; skipped: number } {
+  const rows = z.array(z.unknown()).max(100).parse(raw);
+  const asked = new Set<unknown>(kinds);
+  const proposals: AnyProposalSummary[] = [];
+  for (const row of rows) {
+    const kind = kindOf(row);
+    if (asked.has(kind)) proposals.push(LIST_ROW[kind as AnyProposalKind].parse(row));
+  }
+  return { proposals, skipped: rows.length - proposals.length };
+}
+
+/** The role name a count proposal is recorded under. */
+export const COUNT_ROLE = "count_agent";
+
+type Scope = { businessId: string; venueId: string };
+
+/** The count half of the propose-only writer: one count proposal, nothing else. */
+export interface CountProposalWriter {
+  proposeCount(scope: Scope, intent: CountIntent, agentRole: string): Promise<CountProposalView>;
+}
+
+/** Person reads and decisions over every kind. Never handed to role code. */
+export interface AnyProposalDesk {
+  listByKind(scope: Scope, kinds: readonly AnyProposalKind[]): Promise<{ proposals: AnyProposalSummary[]; skipped: number }>;
+  view(scope: Scope, proposalId: string): Promise<AnyProposalView>;
+  confirm(scope: Scope, decision: Decision): Promise<AnyProposalView>;
+  reject(scope: Scope, decision: Rejection): Promise<AnyProposalView>;
+  undo(scope: Scope, request: UndoRequest): Promise<AnyProposalView>;
+}
+
+/** Validates a count intent and proposes it as the count role. Nothing here changes stock. */
+export async function proposeCount(writer: CountProposalWriter, scope: Scope, raw: unknown): Promise<CountProposalView> {
+  const parsed = countIntentSchema.safeParse(raw);
+  if (!parsed.success) throw new ProposalError("STOCK_COMMAND_INVALID", { cause: parsed.error });
+  return writer.proposeCount(scope, parsed.data, COUNT_ROLE);
+}
+
+/**
+ * The count tool's writer port (`CountProposalPort` in ./tools/count-proposal),
+ * over the propose-only writer. The item-unavailable refusal becomes a result;
+ * every other refusal or fault throws as it does for any proposal.
+ */
+export function countProposalPort(writer: CountProposalWriter) {
+  return {
+    async propose(scope: Scope, request: { proposalId: string; operationKey: string; items: CountItem[] }) {
+      try {
+        const view = await proposeCount(writer, scope, { kind: COUNT_PROPOSAL_KIND, ...request });
+        return { ok: true as const, proposal: { proposalId: view.id, status: view.status, itemCount: view.summary.itemCount,
+          undoRestoresWithNewBottles: view.summary.undoRestoresWithNewBottles } };
+      } catch (error) {
+        if (isProposalError(error) && error.code === "AGENT_COUNT_ITEM_UNAVAILABLE") return { ok: false as const, reason: "item_unavailable" as const };
+        throw error;
+      }
+    },
+  };
+}

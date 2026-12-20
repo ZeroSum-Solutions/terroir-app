@@ -38,10 +38,18 @@ select ok(not has_table_privilege('service_role','public.agent_proposals','SELEC
 select ok(not has_function_privilege('anon','public.pilot_agent_confirm(uuid,uuid,uuid,text)','EXECUTE') and not has_function_privilege('service_role','public.pilot_agent_confirm(uuid,uuid,uuid,text)','EXECUTE'),'field grants: anon and service_role cannot confirm');
 select is((select count(*)::integer from pg_policies where schemaname='public' and tablename in ('agent_proposals','agent_proposal_events')),2,'policies: one scope read policy per table');
 
--- Lock order: each writer takes 0164's grant gate (lock_venue_authority -> lock_receiving_authority) before its first row lock.
-select ok((select bool_and(strpos(p.prosrc,'lock_venue_authority')>0 and strpos(p.prosrc,'lock_venue_authority')<strpos(p.prosrc,'for update'))
+-- Lock order: each writer, and each internal count writer a wrapper dispatches to, takes 0164's grant gate
+-- (lock_venue_authority -> lock_receiving_authority, then tenant and venue) before its first row lock, and the
+-- count writers reach the 0168 writers (grant gate, grants, then stock) only after that.
+select ok((select bool_and(strpos(p.prosrc,'lock_venue_authority')>0 and strpos(p.prosrc,'lock_venue_authority')<strpos(p.prosrc,'for update')
+  and (strpos(p.prosrc,'pilot_begin_count')=0 or (strpos(p.prosrc,'for update')<strpos(p.prosrc,'pilot_begin_count')
+   and strpos(p.prosrc,'pilot_begin_count')<strpos(p.prosrc,'pilot_commit_count'))))
+ and (select strpos(prosrc,'lock_receiving_authority')>0 and strpos(prosrc,'lock_receiving_authority')<strpos(prosrc,'public.tenants')
+  from pg_proc where oid='agent_internal.lock_venue_authority(uuid,uuid)'::regprocedure)
  from pg_proc p where p.oid in ('public.pilot_agent_propose(uuid,uuid,uuid,text,jsonb,text,text)'::regprocedure,'public.pilot_agent_confirm(uuid,uuid,uuid,text)'::regprocedure,
- 'public.pilot_agent_reject(uuid,uuid,uuid,text,text)'::regprocedure,'public.pilot_agent_undo(uuid,uuid,uuid,text,uuid,text)'::regprocedure)),'lock order: grant gate precedes every proposal row lock');
+ 'public.pilot_agent_reject(uuid,uuid,uuid,text,text)'::regprocedure,'public.pilot_agent_undo(uuid,uuid,uuid,text,uuid,text)'::regprocedure,
+ 'agent_internal.count_propose(uuid,uuid,uuid,jsonb,text,text)'::regprocedure,'agent_internal.count_confirm(uuid,uuid,uuid,text)'::regprocedure,
+ 'agent_internal.count_reject(uuid,uuid,uuid,text,text)'::regprocedure,'agent_internal.count_undo(uuid,uuid,uuid,text,uuid,text)'::regprocedure)),'lock order: grant gate precedes every proposal row lock');
 select ok((select strpos(prosrc,'grant_membership_gate(false)')>0 and strpos(prosrc,'grant_membership_gate(false)')<strpos(prosrc,'for share')
  from pg_proc where oid='stock_internal.lock_receiving_authority(uuid,uuid)'::regprocedure),'lock order: the shared gate precedes actor SHARE and grant UPDATE');
 
