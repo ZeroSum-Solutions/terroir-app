@@ -58,7 +58,7 @@ a shared file such as `package.json`) runs them all. CI does not run
 A run with no cases never meets the bar.
 
 The last line names what the pass rate covers and what is pending, for example
-`assistant evals: 65/65 scored cases passed (100.0%), bar 100.0%: met; pending: none.`
+`assistant evals: 68/68 scored cases passed (100.0%), bar 100.0%: met; pending: none.`
 
 ## Report
 
@@ -69,7 +69,7 @@ The report is one JSON object:
   "version": 1,
   "suite": "assistant-turns",
   "bar": 1,
-  "totals": { "cases": 65, "passed": 65, "failed": 0, "passRate": 1 },
+  "totals": { "cases": 68, "passed": 68, "failed": 0, "passRate": 1 },
   "meetsBar": true,
   "pending": [],
   "cases": [
@@ -285,7 +285,7 @@ REGISTRY-ONLY like the other references a describe reply never lists: a lot is
 never the described entity, and the reply's totals rest on them the way the
 `catalog_search` counts rest on its venue read.
 
-## Cases (65)
+## Cases (68)
 
 Receiving, `turn-receiving.cases.ts` (16):
 
