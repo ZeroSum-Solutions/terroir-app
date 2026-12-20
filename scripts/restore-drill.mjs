@@ -89,13 +89,19 @@ export const RESTORE_STEP_TIMEOUT_MS = 5 * 60 * 1000;
 export const RESTORE_LONG_STEP_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function run(command, args, options = {}) {
+  // Node reads an object in the argument list as the options, without this bound: refuse anything but an array.
+  if (!Array.isArray(args)) throw new Error(`run() refuses ${command} arguments that are not an array`);
   const spawnOptions = {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
-    timeout: RESTORE_STEP_TIMEOUT_MS,
-    killSignal: "SIGKILL",
     ...options,
+    timeout: options.timeout ?? RESTORE_STEP_TIMEOUT_MS,
+    killSignal: "SIGKILL",
   };
+  // An importer can pass any timeout: refuse one the child guard's ceiling (the long bound) does not allow.
+  if (!Number.isInteger(spawnOptions.timeout) || spawnOptions.timeout < 1 || spawnOptions.timeout > RESTORE_LONG_STEP_TIMEOUT_MS) {
+    throw new Error(`run() refuses timeout ${String(spawnOptions.timeout)}: a step needs a whole number of ms from 1 to ${RESTORE_LONG_STEP_TIMEOUT_MS}`);
+  }
   const result = spawnSync(command, args, spawnOptions);
   const stderr = (result.stderr || "").trim();
   if (result.error?.code === "ETIMEDOUT") {
@@ -200,16 +206,6 @@ export function waitForPostgres(
   });
 }
 
-// The Supabase Postgres image bootstraps a handful of its own event
-// triggers (PostgREST schema-cache reload, pg_graphql/pg_cron/pg_net access
-// hooks) that are not part of the dump's own object graph. `pg_restore
-// --clean` computes its DROP order from the archive alone, so it can try to
-// drop a function these image-bootstrapped triggers still depend on before
-// dropping the trigger itself. Clearing them first — while leaving any
-// triggers that truly belong to an installed extension alone, since those
-// must be dropped (or left) as a unit with the extension — gives the dump's
-// own CREATE statements a clean slate to restore the production definitions
-// into.
 /** Stops the scratch container; its exit is ignored, and its bound keeps cleanup from hanging. */
 export function stopScratchContainer(container) {
   spawnSync("docker", ["stop", "-t", "5", container], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
@@ -229,6 +225,16 @@ export function restoreDump({ containerName, password }, step = run) {
   { timeout: RESTORE_LONG_STEP_TIMEOUT_MS });
 }
 
+// The Supabase Postgres image bootstraps a handful of its own event
+// triggers (PostgREST schema-cache reload, pg_graphql/pg_cron/pg_net access
+// hooks) that are not part of the dump's own object graph. `pg_restore
+// --clean` computes its DROP order from the archive alone, so it can try to
+// drop a function these image-bootstrapped triggers still depend on before
+// dropping the trigger itself. Clearing them first — while leaving any
+// triggers that truly belong to an installed extension alone, since those
+// must be dropped (or left) as a unit with the extension — gives the dump's
+// own CREATE statements a clean slate to restore the production definitions
+// into.
 function dropNonExtensionEventTriggers(container, password) {
   run("docker", [
     "exec",

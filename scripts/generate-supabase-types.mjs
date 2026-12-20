@@ -95,7 +95,7 @@ async function generateBody() {
       assertCleanProcessEnvironment();
       assertCandidateDbUrl(CANDIDATE.db);
     }
-    const result = runLocalGenerator(localArgs);
+    const result = runLocalGenerator(localGeneratorArgs(process.argv.slice(2)));
     if (result.status !== 0) {
       process.stderr.write(
         candidate
