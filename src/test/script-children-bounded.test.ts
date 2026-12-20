@@ -277,6 +277,14 @@ process.exit(3);
     expect(started()).toEqual(["supabase gen types typescript --local --schema public"]);
   });
 
+  it("generate-supabase-types runLocalGenerator() refuses arguments that are not an array before any child starts", () => {
+    const loose = exported<(args: unknown) => Spawned>(typesGenerator, "runLocalGenerator");
+    for (const args of [{ timeout: 10 ** 12 }, { cwd: "/" }, "gen", undefined]) {
+      expect(() => loose(args), String(args)).toThrow(/^runLocalGenerator\(\) refuses supabase arguments that are not an array$/);
+    }
+    expect(started()).toEqual([]);
+  });
+
   it("db/types assertPinnedImage() inspects the pinned image under the guard before it refuses", () => {
     // It turns any failure into the refusal, the guard's included: the started log is the evidence.
     const assertPinnedImage = exported<() => void>(dbTypes, "assertPinnedImage");
@@ -654,6 +662,15 @@ function helper(flag) { return ${child}; }
     const nested = `${forward}function outer(list) { spawnSync("y", list, ${B}); return run("sh", list); }\nfunction main() { outer(["a"]); }\n`;
     expect(problems(nested, ["run", "outer"])).toBe("");
     expect(problems(`${nested}function other() { return outer({}); }\n`, ["run", "outer"])).toMatch(/line 7: outer\(\) passes an argument list/);
+  });
+
+  it("refuses a declared call whose name is declared again: the later binding is what runs (round-4 W2)", () => {
+    const forward = `${head}const SHORT = 5_000;\nfunction run(cmd, args, env) { return spawnSync(cmd, args, { env, timeout: SHORT, killSignal: "SIGKILL" }); }\n`;
+    const redeclared = [
+      'function list() { return ["a"]; } var list = () => ({ input: "x" }); function main() { run("sh", list()); }\n',
+      'function list() { return ["a"]; } function list() { return { input: "x" }; } function main() { run("sh", list()); }\n',
+    ];
+    for (const body of redeclared) expect(problems(forward + body, ["run"]), body).toMatch(/line 5: run\(\) passes an argument list the scan cannot read/);
   });
 
   it("refuses a data: import and a local import the program cannot resolve, and a timeout taken from one", () => {
