@@ -220,7 +220,7 @@ describe.skipIf(!runLive).sequential("agent catalog search in the database (live
           ...ownerQuery(`select name from public.pilot_producers where canonical_key like ${sqlLiteral(`${tag}-fp%`)} order by canonical_key limit 500`),
         ])];
         const sqlKeys = ownerQuery(`select coalesce(catalog_search_internal.name_sure(n)::text,'') || '|' ||
-          array_to_string(array(select distinct k from unnest(catalog_search_internal.name_keys(n)) k order by k collate "C"),' ')
+          array_to_string(array(select d.k from (select distinct k from unnest(catalog_search_internal.name_keys(n)) k) d order by d.k collate "C"),' ')
           from unnest(array[${names.map(sqlLiteral).join(",")}]::text[]) with ordinality as t(n,o) order by o`);
         expect(sqlKeys.length).toBe(names.length);
         const mismatched = names.filter((name, i) => {
