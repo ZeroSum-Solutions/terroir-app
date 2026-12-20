@@ -391,6 +391,23 @@ for (const [name, [sql, pattern]] of Object.entries(HEADS_REFUSED)) {
   });
 }
 
+// Where psql opens a span the earlier reading did not, and nothing closes it, the heads
+// refuse an unterminated span: a tag may start with any non-ASCII character, a dollar quote
+// opens after a digit or another dollar quote, and E'' after a lone $ takes escapes.
+const HEADS_UNTERMINATED = {
+  "a tag that starts with a non-ASCII digit": ["select $\u0663$;", /unterminated dollar quote \$\u0663\$/],
+  "a tag that starts with a no-break space": ["select \"q\"$\u00a0$;", /unterminated dollar quote/],
+  "a dollar quote right after a digit": ["select 1$$;", /unterminated dollar quote \$\$/],
+  "a dollar quote right after a dollar quote": ["select $$a$$$$;", /unterminated dollar quote \$\$/],
+  "an E string right after a dollar sign": ["select $e'\\';", /unterminated string/],
+};
+
+for (const [name, [sql, pattern]] of Object.entries(HEADS_UNTERMINATED)) {
+  test(`the statement heads refuse an unterminated span after ${name}`, () => {
+    assert.throws(() => topLevelStatementHeads(sql), pattern);
+  });
+}
+
 test("the statement heads read ordinary non-ASCII text and backslashes as before", () => {
   assert.deepEqual(topLevelStatementHeads("select caf\u00e9 from t; -- \u00d7\n(select '\u2014');\ncreate t\u00e9 \u2014 x; \\echo\nlock t;"), ["select", "", "create", ""]);
   assert.deepEqual(topLevelStatementHeads("\ufeffdo $b\u00e9$ begin lock; end $b\u00e9$; e'x'"), ["do", "e"]);

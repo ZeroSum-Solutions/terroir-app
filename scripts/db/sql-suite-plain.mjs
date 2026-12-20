@@ -44,12 +44,12 @@ const SPAN_KIND = { string: "string", identifier: "identifier", comment: "block-
  * quoted identifiers and dollar-quoted bodies, as the shared scanner (sql-lexer.mjs) finds them.
  * An identifier or number is one token; an unquoted backslash starts a meta-command to the end of
  * the line; variable interpolation is refused. The token rules below must open each span exactly
- * where the scanner does: a place where they part (a `--` comment that a carriage return ends, a
- * number ending in a dot before E'') is refused rather than read one way.
+ * where the scanner does: a place where they part (a `--` comment that a carriage return ends) is
+ * refused rather than read one way.
  * @returns {{ keyword: string, control: boolean, meta: boolean, text: string }[]}
  */
 export function sqlStatements(text) {
-  const { spans, unterminated } = lexSql(text, { bom: false });
+  const { spans, unterminated } = lexSql(text, { bom: false, dotJunk: true });
   const quoted = spans.filter((span) => span.kind !== "word");
   const out = []; let words = [], start = -1, i = 0, next = 0;
   const at = (pattern) => { pattern.lastIndex = i; return pattern.exec(text)?.[0] ?? ""; };

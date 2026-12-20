@@ -87,13 +87,16 @@ function dollarTag(sql, i) {
  * it as an identifier character instead (text that is not the start of a file).
  * `meta: false` reads a backslash as a code character instead of a meta-command
  * (a reading that only asks for statement heads; psql itself always reads meta).
+ * `dotJunk: true` also reads a word right after a digit and a dot as number junk
+ * (`1.e'x'` holds a plain string, as psql 15 and later read it); without it that word
+ * is a prefix, the reading the migration check keeps (see the local-migrate runbook).
  *
  * Returns { spans, unterminated }: at an unterminated span the scan stops, and
  * `unterminated` is the UnterminatedSpan (null when every span ends).
  * @param {string} sql
- * @param {{ plainEscapes?: boolean, diverge?: (index: number) => void, bom?: boolean, meta?: boolean }} [options]
+ * @param {{ plainEscapes?: boolean, diverge?: (index: number) => void, bom?: boolean, meta?: boolean, dotJunk?: boolean }} [options]
  */
-export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = true } = {}) {
+export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = true, dotJunk = false } = {}) {
   const spans = [];
   const push = (span) => { spans.push(span); return span.end; };
   const string = (at, prefix, prefixAt) => {
@@ -123,7 +126,8 @@ export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = 
         const word = sql.slice(i, j).toLowerCase();
         push({ kind: "word", start: i, end: j, text: word });
         // After a digit the word is number junk (1e'x' is 1e, then a plain string), not a prefix.
-        const prefix = /[0-9]/.test(sql[i - 1] ?? "") ? "" : word;
+        const junk = /[0-9]/.test(sql[i - 1] ?? "") || (dotJunk && sql[i - 1] === "." && /[0-9]/.test(sql[i - 2] ?? ""));
+        const prefix = junk ? "" : word;
         if (sql[j] === "'") i = string(j, ["e", "n", "b", "x"].includes(prefix) ? prefix : "", i);
         else if (prefix === "u" && sql[j] === "&" && sql[j + 1] === "'") i = string(j + 1, "u&", i);
         else i = j;

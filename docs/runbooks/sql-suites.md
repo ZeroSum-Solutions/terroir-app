@@ -86,9 +86,8 @@ refuses the suite (includes inlined) if it:
   outside comments, strings and dollar-quoted bodies), such as `\c`, `\gexec` or
   `\set AUTOCOMMIT on`,
 - contains a number the check reads differently from psql: a `$` right after a number or a
-  parameter (`1$a$`, `1_$a$`, `$1$a$`), an exponent sign with no digit after it (`1e-`,
-  `1e+x`), or a string right after a number that ends in `.e` (`1.e'x'`, which psql reads
-  as number junk and a plain string). psql reads `1e-` as one token, so in `1e--\!` the `--` is not a comment, and it
+  parameter (`1$a$`, `1_$a$`, `$1$a$`), or an exponent sign with no digit after it (`1e-`,
+  `1e+x`). psql reads `1e-` as one token, so in `1e--\!` the `--` is not a comment, and it
   reads `1_$a$` as one token, so no dollar-quoted body opens there. Write a space between a
   number and a dollar quote,
 - uses psql variable interpolation (`:name`, `:'name'`, `:"name"`), which the check does not follow,
