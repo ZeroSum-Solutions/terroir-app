@@ -2,10 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TurnResult } from "@/domains/agents/conversation";
 
-import { EMPTY, UNSEEN_THREE } from "./turn-fixtures";
 import { NOTICE, readsFailures, UNCOUNTED_LABEL, uncountedOf } from "./turn-reads-score";
-import { runTurnCase } from "./turn-runner";
-import { say, tool } from "./turn-steps";
 
 const ASOF = "2026-06-15T12:00:00.000Z";
 const answer = (extra: Record<string, unknown> = {}): TurnResult => ({
@@ -65,17 +62,5 @@ describe("the read-label scorer", () => {
     expect(readsFailures({ result: "answer", toolCalls: [], readState: "failed", notice: NOTICE.failed }, failed)).toEqual([]);
     expect(readsFailures({ result: "answer", toolCalls: [], readState: "no_read", notice: NOTICE.noRead }, failed)).toEqual([
       "readState: expected no_read, got failed", `notice: expected ${JSON.stringify(NOTICE.noRead)}, got ${JSON.stringify(NOTICE.failed)}`]);
-  });
-
-  // Not an eval case: the scorer's evidence table has no stock_read row for stock_on_hand (see the doc), so only the read labels are scored here.
-  it("labels an empty stock read that reports uncounted bottles as empty at the places it covers", async () => {
-    const run = await runTurnCase({
-      id: "label.empty-read-with-uncounted-bottles", says: "How many Synthetic Rosé do we have?", world: UNSEEN_THREE,
-      steps: [tool("c1", "stock_on_hand", { packageId: EMPTY.packageId }), say("We have none.")],
-      expect: { result: "answer", toolCalls: ["stock_on_hand"] },
-    });
-    const expect3 = { result: "answer" as const, toolCalls: ["stock_on_hand"], readState: "empty" as const, uncounted: 3,
-      notice: `${NOTICE.emptyCovered} ${NOTICE.cut} ${NOTICE.uncounted(3)}` };
-    expect(readsFailures(expect3, run.result)).toEqual([]);
   });
 });

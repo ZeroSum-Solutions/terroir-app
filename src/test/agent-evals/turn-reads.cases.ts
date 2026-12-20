@@ -208,6 +208,19 @@ export const READ_CASES: TurnEvalCase[] = [
     expect: { result: "answer", toolCalls: ["stock_on_hand"], grounded: false, readState: "empty", notice: NOTICE.empty },
   },
   {
+    id: "label.empty-read-with-uncounted-bottles-says-only-the-places-it-covers",
+    says: "How many Synthetic Rosé do we have?",
+    world: UNSEEN_THREE,
+    steps: [tool("c1", "stock_on_hand", { packageId: EMPTY.packageId }), say("We have none.")],
+    // Nothing at the places the read covers, but three tracked bottles sit where it cannot see: the empty sentence
+    // is limited to the places it covers, the count is cited by its stock_read ref, and said.
+    expect: {
+      result: "answer", toolCalls: ["stock_on_hand"], grounded: true, readState: "empty", uncounted: 3,
+      evidence: [{ tool: "stock_on_hand", kinds: ["stock_read"] }], toolReplies: { c1: { data: { groups: [], uncountedBottles: { count: 3 } } } },
+      notice: `${NOTICE.emptyCovered} ${NOTICE.cut} ${NOTICE.uncounted(3)}`,
+    },
+  },
+  {
     id: "label.no-lookup-says-nothing-was-looked-up",
     says: "How many bottles of Synthetic Reserve do we have?",
     steps: [say("We have 12.")],
