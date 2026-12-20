@@ -31,15 +31,22 @@ type ScopedRow = { id: string; status: string; businessId: string; venueId: stri
 /**
  * The count statuses for the turns the receiving list did not cover. A failed
  * count read degrades: those turns reload with a null status instead of
- * failing the whole reload. Any other error is a bug and is rethrown.
+ * failing the whole reload, and one line names the error kind (a refusal code
+ * or the adapter's reason, never ids or rows). Any other error is a bug and is rethrown.
  */
 async function readCounts(context: ProposalRequestContext): Promise<readonly ScopedRow[]> {
   try {
     return (await createAnyProposalDesk(context.client).listByKind(context.scope, [COUNT_PROPOSAL_KIND])).proposals;
   } catch (error) {
-    if (isProposalError(error) || error instanceof ProposalAdapterError) return [];
+    if (isProposalError(error)) return degraded(error.code);
+    if (error instanceof ProposalAdapterError) return degraded(error.message);
     throw error;
   }
+}
+
+function degraded(reason: string): readonly ScopedRow[] {
+  console.error("[pilot/agent/conversations] count read degraded", { reason });
+  return [];
 }
 
 /**
