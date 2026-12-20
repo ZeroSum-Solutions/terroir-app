@@ -217,10 +217,18 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
   // The argument-list slot is allow-list only: Node reads an object there as the options and drops the real ones.
   const objectArgs = "passes an argument list the scan cannot read (only an array literal, the helper's own list parameter "
     + "or a call of a declared function): Node would read an object there as the options";
-  /** A call of a function declaration, by its bare name, that is never written. Its result is the declared blind spot. */
+  const binds = (id: ts.Identifier) => (ts.isVariableDeclaration(id.parent) || ts.isFunctionDeclaration(id.parent) || ts.isClassDeclaration(id.parent)
+    || ts.isParameter(id.parent) || ts.isBindingElement(id.parent) || ts.isFunctionExpression(id.parent) || ts.isClassExpression(id.parent)
+    || ts.isImportSpecifier(id.parent) || ts.isImportClause(id.parent) || ts.isNamespaceImport(id.parent)) && id.parent.name === id;
+  /** A call, by its bare name, of a function declaration that is never written and is the only binding of that name
+   * in the module (a later `var` or `function` of the same name replaces it). Its result is the declared blind spot. */
   const declaredCall = (expression: ts.Expression): boolean => {
     if (!ts.isCallExpression(expression) || !ts.isIdentifier(expression.expression)) return false;
-    const declaration = targetDeclaration(checker, expression.expression);
+    const symbol = symbolAt(checker, expression.expression);
+    const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    const declaration = target?.declarations?.length === 1 ? target.declarations[0] : undefined;
+    const name = expression.expression.text;
+    if (identifiers.some(id => id.text === name && binds(id) && id.parent !== declaration && id.parent !== symbol?.declarations?.[0])) return false;
     return !!declaration && ts.isFunctionDeclaration(declaration)
       && !identifiers.some(id => isWritten(id) && targetDeclaration(checker, id) === declaration);
   };

@@ -656,6 +656,15 @@ function helper(flag) { return ${child}; }
     expect(problems(`${nested}function other() { return outer({}); }\n`, ["run", "outer"])).toMatch(/line 7: outer\(\) passes an argument list/);
   });
 
+  it("refuses a declared call whose name is declared again: the later binding is what runs (round-4 W2)", () => {
+    const forward = `${head}const SHORT = 5_000;\nfunction run(cmd, args, env) { return spawnSync(cmd, args, { env, timeout: SHORT, killSignal: "SIGKILL" }); }\n`;
+    const redeclared = [
+      'function list() { return ["a"]; } var list = () => ({ input: "x" }); function main() { run("sh", list()); }\n',
+      'function list() { return ["a"]; } function list() { return { input: "x" }; } function main() { run("sh", list()); }\n',
+    ];
+    for (const body of redeclared) expect(problems(forward + body, ["run"]), body).toMatch(/line 5: run\(\) passes an argument list the scan cannot read/);
+  });
+
   it("refuses a data: import and a local import the program cannot resolve, and a timeout taken from one", () => {
     const imports: Array<[string, RegExp]> = [
       ['import "data:text/javascript,1";\n', /line 4: an import of a data: module/],
