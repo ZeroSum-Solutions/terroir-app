@@ -78,6 +78,11 @@ export function legacyColumns(key: string, rows: readonly LegacyRow[]): string[]
   }
   const keys = rows.map((row) => legacyValue(row[key]));
   if (new Set(keys).size !== keys.length) throw new Error(`REFUSING: the key column ${key} repeats a value.`);
+  // Cleanup writes the keys into its guard blocks; a key carrying the quote tag would make
+  // that cleanup refuse after the row was written, so it is refused here, before any write.
+  if (keys.some((value) => value.includes(GUARD_TAG))) {
+    throw new Error(`REFUSING: a value of the key column ${key} carries the helper's guard quote tag; nothing was written.`);
+  }
   return columns;
 }
 

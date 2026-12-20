@@ -9,6 +9,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const sent: { mode: "read" | "write"; sql: string }[] = [];
 /** The fake catalog and data: answers to the reads the helper builds. */
 const catalog = { unique: "unique|1", fks: ["fks|0"], held: "held|0", refCount: "0", leftover: "0" };
+/** The fake grants scopeOf reads in the owner session, and what the fake signed-in client sees. */
+const grants = { businessIds: ["b-1", "b-2"], venueIds: ["v-1"] };
+const seen: Record<string, string[]> = { restaurants: ["r-1"], businesses: ["b-1", "b-2"], venues: ["v-1"] };
 
 vi.mock("./pilot-fresh-env", () => ({
   loadFreshRuntimeEnv: () => ({}),
@@ -23,6 +26,8 @@ vi.mock("./pilot-fresh-sql", async (orig) => ({
     if (sql.startsWith("SELECT 'unique|'")) return catalog.unique ? [catalog.unique] : [];
     if (sql.startsWith("SELECT 'fk|'")) return catalog.fks;
     if (sql.startsWith("SELECT 'held|'")) return [catalog.held];
+    if (sql.startsWith("SELECT DISTINCT g.tenant_id")) return grants.businessIds;
+    if (sql.startsWith("SELECT DISTINCT g.venue_id")) return grants.venueIds;
     const labels = [...sql.matchAll(/^SELECT '((?:tracked|ref)\|[^']*)'/gm)].map((m) => m[1]);
     if (labels.length > 0) {
       // The recount starts with a tracked line; the pre-cleanup reference read has only ref lines.
@@ -38,8 +43,11 @@ import { buildLegacyInsertSql } from "./legacy-live-sql";
 import { legacyScopeMismatch, sameIds } from "./legacy-live-scope";
 
 const fixtureCleanup = vi.fn(async () => ({ kind: "removed" as const, detail: "" }));
+/** A signed-in client that reads `seen` for each scope table. */
+const fakeClient = { from: (table: string) => ({ select: () => Promise.resolve({ data: (seen[table] ?? []).map((id) => ({ id })), error: null }) }) };
 const fixture = () => Promise.resolve({
-  record: () => ({ ids: { actorRowIds: {} }, signupRestaurantIds: {} }),
+  record: () => ({ ids: { actorRowIds: { a1: "actor-a1" } }, signupRestaurantIds: { a1: "r-1" } }),
+  createJwtClient: async () => ({ client: fakeClient, accessToken: "token" }),
   cleanup: fixtureCleanup,
 } as never);
 const writes = () => sent.filter((entry) => entry.mode === "write").map((entry) => entry.sql);
@@ -47,6 +55,8 @@ const writes = () => sent.filter((entry) => entry.mode === "write").map((entry) 
 beforeEach(() => {
   sent.length = 0;
   Object.assign(catalog, { unique: "unique|1", fks: ["fks|0"], held: "held|0", refCount: "0", leftover: "0" });
+  Object.assign(grants, { businessIds: ["b-1", "b-2"], venueIds: ["v-1"] });
+  Object.assign(seen, { restaurants: ["r-1"], businesses: ["b-1", "b-2"], venues: ["v-1"] });
   fixtureCleanup.mockClear();
 });
 
@@ -97,6 +107,40 @@ describe("insert", () => {
     catalog.fks = ["fk|public|xwines_vintages|wine_id|wine_id"]; // the count line is missing
     expect(() => live.insert("xwines_catalog", "wine_id", [{ wine_id: 1, name: "x" }])).toThrow(/incomplete/);
     expect(writes()).toEqual([]);
+  });
+
+  it("refuses a key value that carries the guard's quote tag before any read or write", async () => {
+    const live = await openLegacyLive(fixture);
+    expect(() => live.insert("xwines_catalog", "name", [{ name: "a$legacy_live_guard$b", wine_id: 1 }])).toThrow(/guard quote tag/);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("signIn checks the client's scope id for id", () => {
+  it("hands out the client when it sees exactly the granted ids", async () => {
+    const live = await openLegacyLive(fixture);
+    await expect(live.signIn("a1")).resolves.toMatchObject({
+      actor: "a1", restaurantId: "r-1", businessIds: ["b-1", "b-2"], venueIds: ["v-1"], accessToken: "token",
+    });
+  });
+
+  it("refuses a client that sees as many ids as it was granted but a different one", async () => {
+    const live = await openLegacyLive(fixture);
+    seen.businesses = ["b-1", "b-3"];
+    await expect(live.signIn("a1")).rejects.toThrow(
+      'REFUSING: the signed-in client for "a1" does not see exactly its scope (businesses seen [b-1, b-3], granted [b-1, b-2]).',
+    );
+    seen.businesses = ["b-1", "b-2"];
+    seen.restaurants = ["r-9"];
+    await expect(live.signIn("a1")).rejects.toThrow(/restaurants seen \[r-9\], granted \[r-1\]/);
+  });
+
+  it("refuses a client that sees fewer or more ids than it was granted", async () => {
+    const live = await openLegacyLive(fixture);
+    seen.venues = [];
+    await expect(live.signIn("a1")).rejects.toThrow(/venues seen \[\], granted \[v-1\]/);
+    seen.venues = ["v-1", "v-2"];
+    await expect(live.signIn("a1")).rejects.toThrow(/venues seen \[v-1, v-2\], granted \[v-1\]/);
   });
 });
 
