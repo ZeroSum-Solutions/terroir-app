@@ -242,7 +242,9 @@ export function selectChecks(diff, lintScope = null) {
 
 /** @param {string[]} args @param {string} cwd */
 function gitRun(args, cwd) {
-  const result = spawnSync("git", ["-c", "core.quotepath=false", ...args], { cwd, encoding: "utf8", shell: false });
+  // A git query answers in seconds; a timeout is a failed read (null), which selects every full list.
+  const result = spawnSync("git", ["-c", "core.quotepath=false", ...args],
+    { cwd, encoding: "utf8", shell: false, timeout: 60_000, killSignal: "SIGKILL" });
   return result.error || result.status !== 0 ? null : result.stdout;
 }
 /** One value per line (rev-parse, merge-base). */
