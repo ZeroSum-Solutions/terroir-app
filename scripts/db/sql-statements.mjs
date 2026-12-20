@@ -9,6 +9,15 @@ const NAME_START = /[\p{L}_]/u;
 const NAME_PART = /[\p{L}\p{N}_$]/u;
 const TAG_PART_UNICODE = /[\p{L}\p{N}_]/u;
 
+/** Whether the Unicode-class reading opens a dollar quote at the `$` at `at` (tested per UTF-16 unit). */
+function unicodeTagAt(sql, at) {
+  let j = at + 1;
+  if (sql[j] === "$") return true;
+  if (!NAME_START.test(sql[j] ?? "")) return false;
+  while (j < sql.length && TAG_PART_UNICODE.test(sql[j])) j += 1;
+  return sql[j] === "$";
+}
+
 /**
  * Why the heads refuse a shape where a Unicode-class reading (\s blanks, \p{L} and \p{N}
  * names, no dollar quote right after a name character) would part from psql's classes,
@@ -25,15 +34,6 @@ const TAG_PART_UNICODE = /[\p{L}\p{N}_]/u;
  * A backslash is read as a code character here: transactionControlIn refuses a psql
  * meta-command before the heads are asked for.
  */
-/** Whether the Unicode-class reading opens a dollar quote at the `$` at `at` (tested per UTF-16 unit). */
-function unicodeTagAt(sql, at) {
-  let j = at + 1;
-  if (sql[j] === "$") return true;
-  if (!NAME_START.test(sql[j] ?? "")) return false;
-  while (j < sql.length && TAG_PART_UNICODE.test(sql[j])) j += 1;
-  return sql[j] === "$";
-}
-
 function classProblem(sql, span, isHead) {
   if (span.kind === "word") {
     const units = sql.slice(span.start, span.end).split("");
