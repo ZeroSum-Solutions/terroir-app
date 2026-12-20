@@ -37,6 +37,15 @@ const catalogRowSchema = z.object({
   country_code: z.string().nullable(),
 });
 
+const entryOf = (row: z.infer<typeof catalogRowSchema>): CatalogEntryRow => ({
+  businessId: row.business_id, venueId: row.venue_id, approvalId: row.approval_id, packageId: row.package_id,
+  packageKind: row.package_kind, countryCode: row.country_code, wineId: row.wine_id, producerName: row.producer_name,
+  wineName: row.wine_name, vintageKind: row.vintage_kind, vintageYear: row.vintage_year, volumeMl: row.volume_ml,
+});
+const candidatesSchema = z.object({
+  approved: z.number().int().min(0), more: z.boolean(), rows: z.array(catalogRowSchema),
+});
+
 /**
  * A page asked for `limit + 1` rows with an exact count is whole only when it
  * holds `min(count, limit + 1)` rows. PostgREST can cap a response below the
@@ -75,6 +84,29 @@ export function createCatalogReadPort(client: ReceivingDb): CatalogReadPort {
     async listApproved(scope) {
       return (await readApprovedCatalog(client, pilotScope(scope))).map(entry);
     },
+    /**
+     * ONE call to `pilot_agent_catalog_candidates` (migration 0173), which
+     * checks the caller's catalog access itself. A payload that does not parse,
+     * claims more rows than `limit` or returns a foreign row is refused.
+     */
+    async searchCandidates(scope, words, limit) {
+      const { data, error } = await client.rpc("pilot_agent_catalog_candidates", {
+        p_business_id: scope.businessId, p_venue_id: scope.venueId, p_words: [...words], p_limit: limit,
+      });
+      if (error) throw new CatalogReadUnavailable("catalog_search_unavailable");
+      const parsed = candidatesSchema.safeParse(data);
+      if (!parsed.success) throw new CatalogReadUnavailable("catalog_search_unreadable");
+      const { approved, more, rows } = parsed.data;
+      if (more) {
+        if (rows.length > 0) throw new CatalogReadUnavailable("catalog_search_unreadable");
+        return null;
+      }
+      if (rows.length > limit || rows.length > approved) throw new CatalogReadUnavailable("catalog_search_unreadable");
+      if (rows.some((row) => row.business_id !== scope.businessId.toLowerCase() || row.venue_id !== scope.venueId.toLowerCase())) {
+        throw new CatalogReadUnavailable("catalog_search_scope_mismatch");
+      }
+      return { rows: rows.map(entryOf), approvedPackages: approved };
+    },
     async readWine(scope, wineId, limit) {
       const wanted = uuid.parse(wineId);
       const { data, error, count } = await client.from("pilot_v1_approved_catalog").select(CATALOG_COLUMNS, { count: "exact" })
@@ -85,11 +117,7 @@ export function createCatalogReadPort(client: ReceivingDb): CatalogReadPort {
       if (!parsed.success) throw new CatalogReadUnavailable("catalog_wine_unreadable");
       if (!pageIsWhole(parsed.data, count, limit)) throw new CatalogReadUnavailable("catalog_wine_incomplete");
       if (parsed.data.some((row) => row.wine_id !== wanted)) throw new CatalogReadUnavailable("catalog_wine_mismatch");
-      const rows = parsed.data.slice(0, limit).map((row) => ({
-        businessId: row.business_id, venueId: row.venue_id, approvalId: row.approval_id, packageId: row.package_id,
-        packageKind: row.package_kind, countryCode: row.country_code, wineId: row.wine_id, producerName: row.producer_name,
-        wineName: row.wine_name, vintageKind: row.vintage_kind, vintageYear: row.vintage_year, volumeMl: row.volume_ml,
-      }));
+      const rows = parsed.data.slice(0, limit).map(entryOf);
       return { rows, truncated: parsed.data.length > limit };
     },
   };

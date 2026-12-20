@@ -4,12 +4,12 @@ import {
   carries, covers, fieldChecks, fittingFor, formsOf, orderByFit, pairedFitting, rivals, vintageOf, type Fitting, type Forms,
 } from "./catalog-fit";
 import { FILLER, QUERY_MAX, searchWords } from "./catalog-query";
-import { scopeOf } from "./context";
+import { scopeOf, type ToolScope } from "./context";
 import {
   isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
-import { assertScoped, type CatalogEntryRow, type ToolPorts } from "./ports";
+import { assertScoped, type CatalogCandidates, type CatalogEntryRow, type ToolPorts } from "./ports";
 
 export { searchWords };
 
@@ -138,6 +138,40 @@ function candidates(rows: readonly CatalogEntryRow[], scored: readonly Scored[],
   return fallback();
 }
 
+/** The most candidate rows the database search hands back; past it, the whole venue list is read instead. */
+export const CANDIDATE_LIMIT = 2_000;
+/** The most query words the database search is asked about; a longer query reads the whole list. */
+export const SEARCH_WORDS_MAX = 32;
+
+/**
+ * Whether the database search can stand in for the whole list: at least one
+ * word (with none, every row may match, and "all" needs the whole list), not
+ * too many, and no character outside the Basic Multilingual Plane, so a word
+ * has as many characters in the database as in JavaScript (where the slip
+ * allowance and the word starts count UTF-16 units).
+ */
+export function searchable(words: readonly string[]): boolean {
+  return words.length > 0 && words.length <= SEARCH_WORDS_MAX && words.every((word) => !/[\uD800-\uDFFF]/.test(word));
+}
+
+/**
+ * The rows the matcher runs over. The database search returns a superset of
+ * the rows the matcher keeps; every decision (rivals, close rows, best fit)
+ * looks only at rows that share a loose word with the query or whose wine name
+ * has no word, all of which the superset holds, and `orderByFit` is a total
+ * order, so the answer is the same as over the whole list. No words, no
+ * database search, or too many candidates: the whole list.
+ */
+async function readPool(ports: ToolPorts, scope: ToolScope, query: string | undefined): Promise<CatalogCandidates> {
+  const words = searchWords(query ?? "");
+  if (ports.catalog.searchCandidates && searchable(words)) {
+    const found = await ports.catalog.searchCandidates(scope, words, CANDIDATE_LIMIT);
+    if (found !== null) return found;
+  }
+  const rows = await ports.catalog.listApproved(scope);
+  return { rows, approvedPackages: rows.length };
+}
+
 export function catalogSearchTool(ports: ToolPorts): AgentTool<CatalogSearchInput, CatalogSearchOutput> {
   return {
     name: "catalog_search",
@@ -167,22 +201,22 @@ export function catalogSearchTool(ports: ToolPorts): AgentTool<CatalogSearchInpu
     effect: "read",
     async run(context, input) {
       const scope = scopeOf(context);
-      const approved = await ports.catalog.listApproved(scope);
-      assertScoped(scope, approved);
+      const pool = await readPool(ports, scope, input.query);
+      assertScoped(scope, pool.rows);
       const asOf = ports.now().toISOString();
-      const found = searchCatalog(approved, input);
+      const found = searchCatalog(pool.rows, input);
       // Best fit first, then the cut: a row cap only ever leaves out rows that fit no better than those shown.
       const { query, ...fields } = input;
       const ordered = orderByFit(found.rows, query ?? "", fields);
       // One ref is the catalog read itself, so "nothing matched" is still an answer from the records.
       const shown = ordered.slice(0, Math.min(rowCap(context), TOOL_EVIDENCE_CEILING - 1));
       const evidence: EvidenceRef[] = [
-        evidenceRef("catalog_read", scope.venueId, `approved catalog read · ${approved.length} approved`, asOf),
+        evidenceRef("catalog_read", scope.venueId, `approved catalog read · ${pool.approvedPackages} approved`, asOf),
         ...shown.map((row) => evidenceRef("catalog_approval", row.approvalId, `approved · ${wineLabel(row)}`, asOf)),
       ];
       return {
         data: {
-          asOf, match: found.match, matched: ordered.length, approvedPackages: approved.length,
+          asOf, match: found.match, matched: ordered.length, approvedPackages: pool.approvedPackages,
           wines: shown.map((row) => ({ approvalId: row.approvalId, packageId: row.packageId, wineId: row.wineId,
             wine: wineLabel(row), packageKind: row.packageKind, volumeMl: row.volumeMl, vintage: vintageOf(row) })),
         },

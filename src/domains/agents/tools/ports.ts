@@ -175,12 +175,24 @@ export interface CatalogReadPort {
   /** At most `limit` approvals of one wine at this venue; `truncated` when more exist. */
   readWine(scope: ToolScope, wineId: string, limit: number): Promise<{ rows: CatalogEntryRow[]; truncated: boolean }>;
   /**
-   * Every approval at this venue, the whole list: a name search cannot be
-   * expressed as a database filter, so the tool matches over all of it and
-   * cuts what it shows. A read that cannot be completed throws.
+   * Every approval at this venue, the whole list. The tool matches over it when
+   * there is no name word to search for, or when `searchCandidates` is missing
+   * or finds too many. A read that cannot be completed throws.
    */
   listApproved(scope: ToolScope): Promise<CatalogEntryRow[]>;
+  /**
+   * Approvals at this venue the name matcher could keep for these query words
+   * (`searchWords` output), found in the database: a superset, never fewer,
+   * so the matcher run over them gives the same answer as over every row
+   * (migration 0173). `approvedPackages` is the venue's whole approved count.
+   * `null` when more than `limit` rows are candidates. Optional: a port
+   * without it is read in full.
+   */
+  searchCandidates?(scope: ToolScope, words: readonly string[], limit: number): Promise<CatalogCandidates | null>;
 }
+
+/** The rows `searchCandidates` found, and how many approvals the venue has in all. */
+export type CatalogCandidates = { rows: CatalogEntryRow[]; approvedPackages: number };
 
 export type ToolPorts = {
   stock: StockReadPort;
