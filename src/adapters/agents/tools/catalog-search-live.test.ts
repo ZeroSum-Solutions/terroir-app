@@ -44,6 +44,8 @@ import { actorIdOf, ownerQuery, ownerSql, runLive, signIn, withLedgerFixture } f
 import { createAgentToolPorts } from "./index";
 
 const FILLER = 50_000;
+/** One clock for both sides of the comparison: only the catalog read differs. */
+const NOW = new Date("2026-06-01T12:00:00.000Z");
 const PRODUCERS = 5_000;
 
 /** The eval queries, plus filler-name queries with a slip and a word so common it passes the candidate limit. */
@@ -232,7 +234,7 @@ describe.skipIf(!runLive).sequential("agent catalog search in the database (live
         expect(mismatched).toEqual([]);
 
         // Every query: the same tool output from the database search as from the whole list.
-        const tool = (port: CatalogReadPort, input: LookupInput) => createReadToolRegistry({ ...createAgentToolPorts(client as unknown as ReceivingDb), catalog: port })
+        const tool = (port: CatalogReadPort, input: LookupInput) => createReadToolRegistry({ ...createAgentToolPorts(client as unknown as ReceivingDb), catalog: port, now: () => NOW })
           .run(context({ maxRows: 1000, place: { businessId: business, venueId: a1 } }), "catalog_search", input);
         const timings: number[] = [];
         const toolTimings: number[] = [];
