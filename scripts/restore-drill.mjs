@@ -81,10 +81,19 @@ function requireEnv(name) {
   return value;
 }
 
-function run(command, args, options = {}) {
+// No drill duration is recorded (docs/RESTORE-DRILL.md); the one recorded drill restored a
+// dump whose largest table holds about 211,000 rows. Local steps (decrypt, untar, copy,
+// one psql statement) get five minutes. Starting the container (it may pull the image)
+// and pg_restore get fifteen, the child guard's ceiling. A step past its bound is killed.
+export const RESTORE_STEP_TIMEOUT_MS = 5 * 60 * 1000;
+export const RESTORE_LONG_STEP_TIMEOUT_MS = 15 * 60 * 1000;
+
+export function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
+    timeout: RESTORE_STEP_TIMEOUT_MS,
+    killSignal: "SIGKILL",
     ...options,
   });
   if (result.status !== 0) {
@@ -297,14 +306,7 @@ async function main() {
   try {
     const payloadFile = join(workDir, "payload.tar");
     console.log("Decrypting artifact with the offline age identity...");
-    run("age", [
-      "--decrypt",
-      "--identity",
-      identityFile,
-      "--output",
-      payloadFile,
-      encryptedFile,
-    ]);
+    run("age", ["--decrypt", "--identity", identityFile, "--output", payloadFile, encryptedFile]);
 
     run("tar", ["-C", workDir, "-xf", payloadFile]);
     const dumpFile = findOne(workDir, ".dump");
@@ -325,43 +327,17 @@ async function main() {
     const port = await getFreePort();
     containerName = `terroir-restore-drill-${process.pid}`;
     const password = randomBytes(24).toString("hex");
-    run("docker", [
-      "run",
-      "-d",
-      "--rm",
-      "--name",
-      containerName,
-      "-e",
-      `POSTGRES_PASSWORD=${password}`,
-      "-p",
-      `127.0.0.1:${port}:5432`,
-      dockerImage,
-    ]);
+    run("docker", ["run", "-d", "--rm", "--name", containerName, "-e", `POSTGRES_PASSWORD=${password}`,
+      "-p", `127.0.0.1:${port}:5432`, dockerImage], { timeout: RESTORE_LONG_STEP_TIMEOUT_MS });
     await waitForPostgres(containerName);
     dropNonExtensionEventTriggers(containerName, password);
 
     console.log("Restoring dump into the scratch database...");
     run("docker", ["cp", dumpFile, `${containerName}:/tmp/restore.dump`]);
-    run(
-      "docker",
-      [
-        "exec",
-        "-e",
-        `PGPASSWORD=${password}`,
-        containerName,
-        "pg_restore",
-        "--username",
-        "supabase_admin",
-        "--dbname",
-        "postgres",
-        "--clean",
-        "--if-exists",
-        "--no-owner",
-        "--no-privileges",
-        "--exit-on-error",
-        "/tmp/restore.dump",
-      ],
-    );
+    run("docker", ["exec", "-e", `PGPASSWORD=${password}`, containerName, "pg_restore",
+      "--username", "supabase_admin", "--dbname", "postgres", "--clean", "--if-exists",
+      "--no-owner", "--no-privileges", "--exit-on-error", "/tmp/restore.dump"],
+    { timeout: RESTORE_LONG_STEP_TIMEOUT_MS });
 
     const serviceFile = join(workDir, "restore.pg_service.conf");
     writeFileSync(

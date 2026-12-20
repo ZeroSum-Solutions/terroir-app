@@ -293,6 +293,7 @@ function runVitestFiles(root, candidateRows) {
       cwd: root,
       encoding: "utf8",
       timeout: TEST_TIMEOUT_MS,
+      killSignal: "SIGKILL",
     },
   );
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
@@ -360,6 +361,7 @@ function runPlaywrightList(root, candidateRows) {
       cwd: root,
       encoding: "utf8",
       timeout: TEST_TIMEOUT_MS,
+      killSignal: "SIGKILL",
     },
   );
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();

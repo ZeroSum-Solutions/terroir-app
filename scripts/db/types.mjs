@@ -35,7 +35,7 @@ export function generatorArgs() {
     PGMETA_IMAGE_ID, "node", "dist/server/server.js"];
 }
 
-function assertPinnedImage() {
+export function assertPinnedImage() {
   let id = "";
   try {
     id = execFileSync("docker", ["image", "inspect", PGMETA_IMAGE_ID, "--format", "{{.Id}}"],
