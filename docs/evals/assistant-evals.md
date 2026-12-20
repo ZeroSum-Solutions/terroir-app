@@ -254,8 +254,12 @@ only for a described wine.
 `stock_on_hand` returns its `stock_read` reference only when it reports uncounted
 tracked bottles (`stock-on-hand.ts:288`). The table cannot see the reply, so the kind is
 listed for the tool as REGISTRY-ONLY: a cite passes only when that call's registry
-record holds the same reference, so citing it from a read that reported no uncounted
-bottles fails with "cites stock_read …, which that stock_on_hand call did not return".
+record holds the same reference ("cites stock_read …, which that stock_on_hand call
+did not return" otherwise). The read-label scorer (`turn-reads-score.ts`) adds the
+condition the table cannot hold: a `stock_on_hand` group that cites `stock_read` fails
+with "uncounted: <call> cites stock_read, but that stock_on_hand read reported no
+uncounted bottles" unless the read of the same call reported a count, so a product
+that attached the reference to a plain read fails too.
 No other tool's row changed: `stock_read` is listed only for `stock_on_hand` and a
 described wine (`turn-stock-read.test.ts`). An empty stock read that reports uncounted
 bottles is the eval case `label.empty-read-with-uncounted-bottles-says-only-the-places-it-covers`.

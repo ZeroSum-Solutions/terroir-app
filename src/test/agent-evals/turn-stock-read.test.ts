@@ -14,7 +14,8 @@ import { say, tool } from "./turn-steps";
  * `stock_on_hand` returns a `stock_read` ref only when it reports uncounted
  * bottles (stock-on-hand.ts:288). The scorer's table accepts the kind for that
  * tool as registry-only, so a cite passes only when the call's own registry
- * record holds that ref; every other tool's row is unchanged.
+ * record holds that ref, and the read-label scorer also needs that call's read
+ * to report the count; every other tool's row is unchanged.
  */
 type Answer = Extract<TurnResult, { kind: "answer" }>;
 const answerOf = (run: TurnEvalRun): Answer => {
@@ -32,6 +33,15 @@ function citedExtra(run: TurnEvalRun, kind: string, id: string): TurnEvalRun {
   const ref = { kind, id, label: UNCOUNTED_LABEL, asOf: first.refs[0].asOf };
   return { ...run, result: { ...answer, evidence: [{ ...first, refs: [...first.refs, ref] }, ...rest] } };
 }
+
+/** A product change that adds a ref to call `c1`'s result: the registry record and the answer both carry it. */
+function returnedExtra(run: TurnEvalRun, kind: string, id: string): TurnEvalRun {
+  const cited = citedExtra(run, kind, id);
+  const asOf = answerOf(cited).evidence[0].refs.at(-1)!.asOf;
+  return { ...cited, registryCalls: run.registryCalls.map((call) => (call.callId === "c1" ? { ...call, refs: [...call.refs!, { kind, id, asOf }] } : call)) };
+}
+
+const NO_COUNT = "uncounted: c1 cites stock_read, but that stock_on_hand read reported no uncounted bottles";
 
 /** A product change that renames a ref kind: the registry returns it under the new name, so the record and the answer both carry it. */
 function kindRenamed(run: TurnEvalRun, from: string, to: string): TurnEvalRun {
@@ -56,8 +66,15 @@ describe("stock_read in the scorer's evidence table", () => {
     const run = await runTurnCase(plain);
     expect(scoreTurnCase(bare(plain), run)).toEqual([]);
     const failures = scoreTurnCase(bare(plain), citedExtra(run, "stock_read", "v:uncounted"));
-    // The kind is listed, so the registry leg refuses it: this call returned no such ref.
-    expect(failures).toEqual(["evidence.c1: cites stock_read v:uncounted, which that stock_on_hand call did not return"]);
+    // The registry leg refuses it (this call returned no such ref), and so does the uncounted rule (the read reported no count).
+    expect(failures).toEqual([NO_COUNT, "evidence.c1: cites stock_read v:uncounted, which that stock_on_hand call did not return"]);
+  });
+
+  it("refuses a stock_read ref the call returned without reporting uncounted bottles", async () => {
+    const plain = caseById("stock.on-hand-answer-carries-evidence");
+    const forged = returnedExtra(await runTurnCase(plain), "stock_read", "v:uncounted");
+    // The record and the answer both carry the ref, as if the product attached it to a plain read: only the count rule holds it.
+    expect(scoreTurnCase(bare(plain), forged)).toEqual([NO_COUNT]);
   });
 
   it("still refuses stock_read from every other tool that does not return it", async () => {
