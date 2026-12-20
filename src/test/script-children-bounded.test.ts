@@ -18,6 +18,8 @@
 // before it starts unless it carries a positive timeout of at most
 // MAX_CHILD_TIMEOUT_MS and kills with SIGKILL, so a started child was bounded.
 // This file imports no child API itself (contracts/bounded-child.test.ts).
+// The last block pins each CLI script's main() to these helpers: a static scan
+// (script-children-scan.ts) refuses any synchronous child outside them.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,6 +37,7 @@ import * as typesDrift from "../../scripts/check-types-drift.mjs";
 import * as typesGenerator from "../../scripts/generate-supabase-types.mjs";
 import * as dbTypes from "../../scripts/db/types.mjs";
 import { MAX_CHILD_TIMEOUT_MS, UnboundedChildProcessError } from "./child-guard";
+import { scanScriptChildren } from "./script-children-scan";
 
 const {
   NETWORK, candidateStatus, ensureNetwork, inspectContainer, inspectNetwork, inspectStackObject, projectVolumes,
@@ -345,5 +348,63 @@ describe("restore-drill: the readiness probe, cleanup and long steps", () => {
     fake("docker", "exec /bin/sleep 30");
     const bare = outcome(() => run("docker", ["exec", "fake"], { timeout: 300 }));
     expect(String((bare as Error).message)).toBe("docker exec timed out after 300 ms and was killed");
+  });
+});
+
+/** The only functions in each CLI script that may start a synchronous child: the helpers above drive each one. */
+const BOUNDED_HELPERS: Record<string, string[]> = {
+  "scripts/check-types-drift.mjs": ["spawnGenerator"],
+  "scripts/db/types.mjs": ["assertPinnedImage", "runGenerator"],
+  "scripts/generate-supabase-types.mjs": ["runLocalGenerator"],
+  "scripts/local/live-verification.mjs": ["processStartTime"],
+  "scripts/local/verify-phase.mjs": ["run"],
+  "scripts/restore-drill.mjs": ["run", "stopScratchContainer", "waitForPostgres"],
+  "scripts/run-vwp-evals.mjs": ["runPlaywrightList", "runVitestFiles"],
+};
+
+describe("each CLI script's main() reaches a synchronous child only through its bounded helpers", () => {
+  const known = { DOCKER_QUERY_TIMEOUT_MS: stack.DOCKER_QUERY_TIMEOUT_MS as number };
+  const scan = (text: string, helpers: string[]) => scanScriptChildren(text, helpers, MAX_CHILD_TIMEOUT_MS, known);
+
+  for (const [script, helpers] of Object.entries(BOUNDED_HELPERS)) {
+    it(`${script}: every synchronous child sits in ${helpers.join(", ")} with a timeout and SIGKILL`, () => {
+      const { calls, problems } = scan(readFileSync(script, "utf8"), helpers);
+      expect(problems).toEqual([]);
+      // Each named helper still holds a child, so the table cannot drift from the script.
+      expect([...new Set(calls.map(call => call.helper))].sort()).toEqual(helpers);
+    });
+  }
+
+  it("refuses a raw call in main() or at the top level, an unbounded option and an unparsed reach", () => {
+    const head = `import { spawnSync, execFileSync } from "node:${["child", "process"].join("_")}";\nconst LONG = 20 * 60 * 1000;\n`;
+    const helper = 'function helper() { return spawnSync("x", [], { timeout: 5_000, killSignal: "SIGKILL" }); }\n';
+    const cases: Array<[string, RegExp]> = [
+      ['function main() { spawnSync("x", []); }\n', /line 4: spawnSync in main is outside the bounded helpers/],
+      ['execFileSync("x", [], { timeout: 1, killSignal: "SIGKILL" });\n', /in the top level is outside/],
+      ['function helper2() {}\nconst run = spawnSync;\n', /used other than as a direct call/],
+    ];
+    for (const [body, refusal] of cases) {
+      expect(scan(head + helper + body, ["helper"]).problems.join("\n")).toMatch(refusal);
+    }
+    const bounds: Array<[string, RegExp]> = [
+      ["{ timeout: LONG, killSignal: \"SIGKILL\" }", /timeout \(LONG\) that does not resolve/],
+      ["{ timeout: 5_000 }", /no killSignal "SIGKILL"/],
+      ["{ killSignal: \"SIGKILL\" }", /has no timeout/],
+      ["opts", /passes no options object/],
+    ];
+    for (const [options, refusal] of bounds) {
+      const text = `${head}function helper(opts) { return spawnSync("x", [], ${options}); }\n`;
+      expect(scan(text, ["helper"]).problems.join("\n")).toMatch(refusal);
+    }
+    const aliased = head.replace("execFileSync }", "execFileSync as exec }");
+    expect(scan(aliased + helper, ["helper"]).problems.join("\n")).toMatch(/imports "execFileSync as exec"/);
+    const required = `${head}const cp = require("node:${["child", "process"].join("_")}");\n${helper}`;
+    expect(scan(required, ["helper"]).problems.join("\n")).toMatch(/exactly one plain named import/);
+  });
+
+  it("does not count a name in a comment, a string, a template or a regular expression", () => {
+    const head = `import { spawnSync } from "node:${["child", "process"].join("_")}";\n`;
+    const text = `${head}// spawnSync("x")\nconst a = "spawnSync(";\nconst b = \`spawnSync(\${a}\`;\nconst c = /spawnSync\\(/u;\n`;
+    expect(scan(text, ["helper"])).toEqual({ calls: [], problems: [] });
   });
 });

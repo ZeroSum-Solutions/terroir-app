@@ -200,16 +200,6 @@ export function waitForPostgres(
   });
 }
 
-// The Supabase Postgres image bootstraps a handful of its own event
-// triggers (PostgREST schema-cache reload, pg_graphql/pg_cron/pg_net access
-// hooks) that are not part of the dump's own object graph. `pg_restore
-// --clean` computes its DROP order from the archive alone, so it can try to
-// drop a function these image-bootstrapped triggers still depend on before
-// dropping the trigger itself. Clearing them first — while leaving any
-// triggers that truly belong to an installed extension alone, since those
-// must be dropped (or left) as a unit with the extension — gives the dump's
-// own CREATE statements a clean slate to restore the production definitions
-// into.
 /** Stops the scratch container; its exit is ignored, and its bound keeps cleanup from hanging. */
 export function stopScratchContainer(container) {
   spawnSync("docker", ["stop", "-t", "5", container], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
@@ -229,6 +219,16 @@ export function restoreDump({ containerName, password }, step = run) {
   { timeout: RESTORE_LONG_STEP_TIMEOUT_MS });
 }
 
+// The Supabase Postgres image bootstraps a handful of its own event
+// triggers (PostgREST schema-cache reload, pg_graphql/pg_cron/pg_net access
+// hooks) that are not part of the dump's own object graph. `pg_restore
+// --clean` computes its DROP order from the archive alone, so it can try to
+// drop a function these image-bootstrapped triggers still depend on before
+// dropping the trigger itself. Clearing them first — while leaving any
+// triggers that truly belong to an installed extension alone, since those
+// must be dropped (or left) as a unit with the extension — gives the dump's
+// own CREATE statements a clean slate to restore the production definitions
+// into.
 function dropNonExtensionEventTriggers(container, password) {
   run("docker", [
     "exec",
