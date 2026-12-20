@@ -83,13 +83,13 @@ begin
 end $seed$;`);
 }
 
-/** Opens `opened` sealed bottles, then closes the first `closed` of them, through the real service command. */
+/** Opens `opened` sealed bottles, then pours out and closes the first `closed` of them, through the real service command. */
 function openAndClose(seeded: PilotFreshFixture, opened: number, closed: number): void {
   const business = sqlLiteral(seeded.ids.businesses.a);
   const venue = sqlLiteral(seeded.ids.venues.a1);
   const actor = sqlLiteral(actorIdOf(seeded, "a1Cost"));
   asPerson(seeded, `do $service$
-declare v_ids uuid[]; v_kind text; v_command jsonb;
+declare v_ids uuid[]; v_kind text; v_command jsonb; v_pour jsonb;
 begin
  select array_agg(id order by id) into v_ids from (select b.id from public.physical_bottles b
   where b.owner_tenant_id = ${business}::uuid and b.venue_id = ${venue}::uuid and not b.retired and b.status = 'sealed'
@@ -102,6 +102,13 @@ begin
    || case when v_kind = 'open' then '{"preservationMethod":"none"}'::jsonb else '{}'::jsonb end into v_command
   from public.pilot_stock_bottles s
   where s.bottle_id = v_ids[case when v_kind = 'open' then i else i - array_length(v_ids, 1) end];
+  if v_kind = 'close' then
+   -- A bottle closes only once it is empty: pour out what is left first, then close at the new version.
+   v_pour := v_command || jsonb_build_object('operationKey', gen_random_uuid(), 'kind', 'pour', 'amountMl', v_command->'expectedRemainingMl');
+   perform public.pilot_commit_physical_service(${business}::uuid, ${venue}::uuid, (v_pour->>'operationKey')::uuid, v_pour);
+   select v_command || jsonb_build_object('expectedVersion', s.state_version, 'expectedRemainingMl', s.remaining_ml) into v_command
+   from public.pilot_stock_bottles s where s.bottle_id = (v_command->>'bottleId')::uuid;
+  end if;
   perform public.pilot_commit_physical_service(${business}::uuid, ${venue}::uuid, (v_command->>'operationKey')::uuid, v_command);
  end loop;
 end $service$;`);

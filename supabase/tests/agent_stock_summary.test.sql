@@ -86,12 +86,13 @@ select ok(to_regclass('public.physical_bottles_summary_idx') is not null and to_
  'the grouped and open bottle indexes exist');
 
 set local role authenticated;
--- Venue A1: lot one (375 ml) with three bottles: one open, one opened and closed, one sealed. Lot two (750 ml) is
+-- Venue A1: lot one (375 ml) with three bottles: one open, one opened, poured out and closed, one sealed. Lot two (750 ml) is
 -- sealed packages only. Venue A2 (actor 5): one lot of two bottles. Venue B1 (actor 6): one lot of two bottles.
 select pg_temp.receive(1,pg_temp.biz_a(),pg_temp.a1(),1,'f1537400-0000-4000-8000-000000000001','f1537300-0000-4000-8000-000000000001',3,'one');
 select pg_temp.materialize(1,pg_temp.biz_a(),pg_temp.a1(),2,'one');
 select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),3,'one-1','open','{"preservationMethod":"none"}');
 select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),4,'one-2','open','{"preservationMethod":"none"}');
+select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),90,'one-2','pour','{"amountMl":375}');
 select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),5,'one-2','close');
 select pg_temp.receive(1,pg_temp.biz_a(),pg_temp.a1(),6,'f1537400-0000-4000-8000-000000000002','f1537300-0000-4000-8000-000000000002',2,'two');
 select pg_temp.receive(5,pg_temp.biz_a(),pg_temp.a2(),7,'f1747400-0000-4000-8000-000000000002','f1537300-0000-4000-8000-000000000002',2,'far');
