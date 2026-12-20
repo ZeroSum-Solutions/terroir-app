@@ -1,6 +1,6 @@
 import { createConversationStore } from "@/adapters/agents/conversation-store";
-import { createAnyProposalDesk, createProposalDesk } from "@/adapters/agents/proposal-rpc";
-import { agentId } from "@/domains/agents";
+import { ProposalAdapterError, createAnyProposalDesk, createProposalDesk } from "@/adapters/agents/proposal-rpc";
+import { agentId, isProposalError } from "@/domains/agents";
 import { RELOAD_TURN_LIMIT, canonicalId, verifyConversationId } from "@/domains/agents/conversation";
 import { COUNT_PROPOSAL_KIND } from "@/domains/agents/proposal";
 import { proposalJson, withProposalScope, type ProposalRequestContext } from "@/lib/pilot/agent-proposal-http";
@@ -25,11 +25,29 @@ async function ownedId(params: Params, context: ProposalRequestContext): Promise
   return await verifyConversationId(owner, id) ? id : null;
 }
 
+/** A proposal row's own scope; the venue is null for a business-wide row. */
+type ScopedRow = { id: string; status: string; businessId: string; venueId: string | null };
+
+/**
+ * The count statuses for the turns the receiving list did not cover. A failed
+ * count read degrades: those turns reload with a null status instead of
+ * failing the whole reload. Any other error is a bug and is rethrown.
+ */
+async function readCounts(context: ProposalRequestContext): Promise<readonly ScopedRow[]> {
+  try {
+    return (await createAnyProposalDesk(context.client).listByKind(context.scope, [COUNT_PROPOSAL_KIND])).proposals;
+  } catch (error) {
+    if (isProposalError(error) || error instanceof ProposalAdapterError) return [];
+    throw error;
+  }
+}
+
 /**
  * Reload: the caller's conversation in the selected venue, its newest turns
  * oldest first, each with the current status of the proposal it made (a
- * receive or an exact count). Only
- * the owner can read it; anything else is 404 with the same sentence.
+ * receive or an exact count). Only the owner can read it; anything else is
+ * 404 with the same sentence. A proposal row is attached only when its own
+ * business and venue are the request's scope, whatever the database returned.
  */
 export async function GET(request: Request, { params }: { params: Params }): Promise<Response> {
   return withProposalScope(request, async (context) => {
@@ -44,7 +62,11 @@ export async function GET(request: Request, { params }: { params: Params }): Pro
     if (!stored) return pilotJson(CONVERSATION_UNAVAILABLE, 404);
     const wanted = new Set(stored.turns.flatMap((turn) => (turn.proposalId ? [turn.proposalId] : [])));
     const statuses = new Map<string, string>();
-    const keep = (proposal: { id: string; status: string }) => {
+    const businessId = canonicalId(context.scope.businessId);
+    const venueId = canonicalId(context.scope.venueId);
+    const keep = (proposal: ScopedRow) => {
+      if (canonicalId(proposal.businessId) !== businessId) return;
+      if (proposal.venueId === null || canonicalId(proposal.venueId) !== venueId) return;
       if (wanted.has(proposal.id) && !statuses.has(proposal.id)) statuses.set(proposal.id, proposal.status);
     };
     if (wanted.size > 0) {
@@ -53,8 +75,7 @@ export async function GET(request: Request, { params }: { params: Params }): Pro
     // The receiving list holds receives only. A turn's proposal it did not list may be an exact count (0172):
     // read counts by kind on the same session and scope, kept apart so counts never crowd receives out of either list.
     if ([...wanted].some((proposalId) => !statuses.has(proposalId))) {
-      const counts = await createAnyProposalDesk(context.client).listByKind(context.scope, [COUNT_PROPOSAL_KIND]);
-      for (const proposal of counts.proposals) keep(proposal);
+      for (const proposal of await readCounts(context)) keep(proposal);
     }
     return proposalJson({
       scope: context.scope,
