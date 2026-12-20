@@ -5,6 +5,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 
 import { REPO_ROOT } from "../local/candidate-target.mjs";
 import { inlineIncludes } from "../local/verify-phase.mjs";
+import { BLANK, lexSql } from "./sql-lexer.mjs";
 
 /**
  * The first lines of every forward suite. They keep any other way of sending the file safe: with
@@ -34,33 +35,23 @@ const CONTROL_BYTE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 // Anything that would change how psql reads the rest of the file, or write from a second session.
 const UNFOLLOWABLE = /standard_conforming_strings|client_encoding|\bset\s+(?:session\s+|local\s+)?names\b|\bdblink|\bpostgres_fdw\b|\bcopy\b[^;]*\bprogram\b/i;
 
-function closingQuote(text, from, quote, backslashEscapes) {
-  for (let i = from + 1; i < text.length; i += 1) {
-    if (backslashEscapes && text[i] === "\\") { i += 1; continue; }
-    if (text[i] !== quote) continue;
-    if (text[i + 1] === quote) { i += 1; continue; }
-    return i + 1;
-  }
-  throw new Error(`unterminated ${quote === "'" ? "quoted string" : "quoted identifier"}`);
-}
-
-function closingComment(text, from) {
-  let depth = 0;
-  for (let i = from; i < text.length - 1; i += 1) {
-    if (text[i] === "/" && text[i + 1] === "*") { depth += 1; i += 1; }
-    else if (text[i] === "*" && text[i + 1] === "/") { depth -= 1; i += 1; if (depth === 0) return i + 1; }
-  }
-  throw new Error("unterminated block comment");
-}
+// Unterminated span messages, as the preflight reports them.
+const UNTERMINATED = { string: "quoted string", identifier: "quoted identifier", comment: "block comment" };
+const SPAN_KIND = { string: "string", identifier: "identifier", comment: "block-comment", dollar: "dollar" };
 
 /**
  * Splits ordinarily written psql input into statements at every `;` outside comments, strings,
- * quoted identifiers and dollar-quoted bodies. An identifier or number is one token; an unquoted
- * backslash starts a meta-command to the end of the line; variable interpolation is refused.
+ * quoted identifiers and dollar-quoted bodies, as the shared scanner (sql-lexer.mjs) finds them.
+ * An identifier or number is one token; an unquoted backslash starts a meta-command to the end of
+ * the line; variable interpolation is refused. The token rules below must open each span exactly
+ * where the scanner does: a place where they part (a `--` comment that a carriage return ends, a
+ * number ending in a dot before E'') is refused rather than read one way.
  * @returns {{ keyword: string, control: boolean, meta: boolean, text: string }[]}
  */
 export function sqlStatements(text) {
-  const out = []; let words = [], start = -1, i = 0;
+  const { spans, unterminated } = lexSql(text, { bom: false });
+  const quoted = spans.filter((span) => span.kind !== "word");
+  const out = []; let words = [], start = -1, i = 0, next = 0;
   const at = (pattern) => { pattern.lastIndex = i; return pattern.exec(text)?.[0] ?? ""; };
   const flush = (end) => {
     if (words.length) {
@@ -70,33 +61,44 @@ export function sqlStatements(text) {
     }
     words = []; start = -1;
   };
+  const lost = () => new Error(`a token psql may read differently from this check: ${text.slice(i, i + 40)}`);
+  // The end of the span the scanner opened at `from`, which must be of `kind` (and escapes, for a string).
+  const take = (from, kind, escapes) => {
+    const span = quoted[next];
+    if (!span && unterminated?.start === from && SPAN_KIND[unterminated.kind] === kind) {
+      throw new Error(unterminated.kind === "dollar" ? `unterminated dollar-quoted body ${unterminated.tag.slice(0, 40)}` : `unterminated ${UNTERMINATED[unterminated.kind]}`);
+    }
+    if (span?.start !== from || span.kind !== kind || (escapes !== undefined && span.escapes !== escapes)) throw lost();
+    next += 1;
+    return span.end;
+  };
   while (i < text.length) {
+    const pending = quoted[next] ?? unterminated;
+    if (pending && pending.start < i) throw lost();
     const c = text[i];
-    if (c === "-" && text[i + 1] === "-") { const eol = text.indexOf("\n", i); i = eol < 0 ? text.length : eol; continue; }
-    if (c === "/" && text[i + 1] === "*") { i = closingComment(text, i); continue; }
+    if (c === "-" && text[i + 1] === "-") {
+      i = take(i, "line-comment");
+      if (text[i] === "\r") throw new Error(`a carriage return ends a -- comment: ${text.slice(Math.max(0, i - 40), i)}`);
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "*") { i = take(i, "block-comment"); continue; }
     if (c === ";") { flush(i + 1); i += 1; continue; }
     if (c === "\\") {
       flush(i);
-      const eol = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
+      const eol = take(i, "meta");
       out.push({ keyword: "\\", control: false, meta: true, text: text.slice(i, eol).trim() });
       i = eol; continue;
     }
-    if (start < 0 && !/[ \t\n\r\f\v]/.test(c)) start = i; // psql's whitespace is ASCII only
-    if (c === "'" || ((c === "e" || c === "E") && text[i + 1] === "'")) {
-      i = c === "'" ? closingQuote(text, i, "'", false) : closingQuote(text, i + 1, "'", true);
-      continue;
-    }
-    if (c === '"') { i = closingQuote(text, i, '"', false); continue; }
+    if (start < 0 && !BLANK.test(c)) start = i; // psql's whitespace is ASCII only
+    if (c === "'") { i = take(i, "string", false); continue; }
+    if ((c === "e" || c === "E") && text[i + 1] === "'") { i = take(i + 1, "string", true); continue; }
+    if (c === '"') { i = take(i, "identifier"); continue; }
     if (c === ":" && text[i + 1] === ":") { i += 2; continue; }
     if (c === ":" && /[A-Za-z_'"{\u0080-\uffff]/.test(text[i + 1] ?? "")) {
       throw new Error(`psql variable interpolation: ${text.slice(i, i + 40)}`);
     }
-    const delim = c === "$" ? at(DOLLAR_DELIM) : "";
-    if (delim) {
-      const close = text.indexOf(delim, i + delim.length);
-      if (close < 0) throw new Error(`unterminated dollar-quoted body ${delim.slice(0, 40)}`);
-      i = close + delim.length; continue;
-    }
+    if (c === "$" && at(DOLLAR_DELIM)) { i = take(i, "dollar"); continue; }
+    if (pending?.start === i) throw lost();
     const number = at(PARAM) || at(NUMBER);
     if (number) {
       i += number.length;
@@ -108,6 +110,7 @@ export function sqlStatements(text) {
     if (word) { words.push(word.toLowerCase()); i += word.length; continue; }
     i += 1;
   }
+  if (next < quoted.length || unterminated) throw lost();
   flush(text.length);
   return out;
 }

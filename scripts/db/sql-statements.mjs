@@ -1,99 +1,64 @@
-// A small PostgreSQL lexical scan: the first keyword of each top-level statement.
-// It skips quoted strings, quoted identifiers, dollar-quoted bodies and comments
-// (including nested block comments), following PostgreSQL 17 §4.1. It does not
-// parse SQL; it only finds statement boundaries well enough to ask what each
-// top-level statement starts with.
+// The first keyword of each top-level statement, read through the shared scanner
+// (sql-lexer.mjs) with psql's character classes. It does not parse SQL; it only finds
+// statement boundaries well enough to ask what each top-level statement starts with.
+import { BLANK, lexSql, lineAt } from "./sql-lexer.mjs";
 
-const IDENT_START = /[\p{L}_]/u;
-const IDENT_PART = /[\p{L}\p{N}_$]/u;
-const TAG_PART = /[\p{L}\p{N}_]/u;
+const LETTER = /\p{L}/u;
 
-/** Index just past the end of a dollar-quote opening tag at `i`, or -1. */
-function dollarTagEnd(sql, i) {
-  let j = i + 1;
-  if (sql[j] === "$") return j + 1;
-  if (!IDENT_START.test(sql[j] ?? "")) return -1;
-  while (j < sql.length && TAG_PART.test(sql[j])) j += 1;
-  return sql[j] === "$" ? j + 1 : -1;
-}
-
-function skipQuoted(sql, i, quote, backslashEscapes) {
-  let j = i + 1;
-  while (j < sql.length) {
-    if (backslashEscapes && sql[j] === "\\") { j += 2; continue; }
-    if (sql[j] === quote) {
-      if (sql[j + 1] === quote) { j += 2; continue; }
-      return j + 1;
-    }
-    j += 1;
+/**
+ * Why the scan refuses a shape where a Unicode-class reading (\s blanks, \p{L} and
+ * \p{N} names, no dollar quote right after a name character) would part from psql's
+ * classes, or null. Every such shape is refused rather than read one way:
+ * - a non-ASCII code unit that is not a letter, in code or in a dollar-quote tag
+ *   (a no-break space, U+2028, a combining mark, a symbol, a non-ASCII digit):
+ *   psql reads it as part of a name;
+ * - a dollar quote that opens right after a digit or a `$`;
+ * - an E'' string whose prefix follows a `$`;
+ * - a psql meta-command (an unquoted backslash).
+ */
+function classProblem(sql, span) {
+  const text = span.kind === "dollar" ? span.tag : span.kind === "word" ? sql.slice(span.start, span.end) : null;
+  if (text !== null) {
+    const odd = text.split("").find((unit) => unit >= "\u0080" && !LETTER.test(unit));
+    if (odd !== undefined) return `a non-ASCII character that is not a letter (U+${odd.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}) in a name or a dollar-quote tag`;
   }
-  throw new Error(`unterminated ${quote === "'" ? "string" : "quoted identifier"}`);
-}
-
-function skipBlockComment(sql, i) {
-  let depth = 0;
-  let j = i;
-  while (j < sql.length) {
-    if (sql.startsWith("/*", j)) { depth += 1; j += 2; continue; }
-    if (sql.startsWith("*/", j)) { depth -= 1; j += 2; if (depth === 0) return j; continue; }
-    j += 1;
-  }
-  throw new Error("unterminated block comment");
+  if (span.kind === "dollar" && /[0-9$]/.test(sql[span.start - 1] ?? "")) return "a dollar quote right after a digit or a dollar sign";
+  if (span.kind === "string" && span.prefix === "e" && sql[span.prefixAt - 1] === "$") return "an E'' string right after a dollar sign";
+  if (span.kind === "meta") return "a psql meta-command";
+  return null;
 }
 
 /**
- * The lower-cased first keyword of every top-level statement, in order.
+ * The lower-cased first keyword of every top-level statement, in order. A statement
+ * that starts with anything but a word has the head "" (kept before a `;`, dropped at
+ * the end of the text). Throws on an unterminated span and on a shape classProblem
+ * names, with its line.
  * @param {string} sql
  * @returns {string[]}
  */
 export function topLevelStatementHeads(sql) {
+  const { spans, unterminated } = lexSql(sql);
   const heads = [];
   let head = null;
-  let i = 0;
-  while (i < sql.length) {
-    const ch = sql[i];
-    if (ch === "-" && sql[i + 1] === "-") {
-      while (i < sql.length && sql[i] !== "\n" && sql[i] !== "\r") i += 1;
+  let next = 0;
+  for (let i = sql[0] === "\ufeff" ? 1 : 0; i < sql.length;) {
+    const span = spans[next]?.start === i ? spans[next++] : null;
+    if (span) {
+      const problem = classProblem(sql, span);
+      if (problem) throw new Error(`line ${lineAt(sql, i)}: ${problem}`);
+      if (span.kind !== "line-comment" && span.kind !== "block-comment") head ??= span.kind === "word" ? span.text : "";
+      i = span.end;
       continue;
     }
-    if (ch === "/" && sql[i + 1] === "*") { i = skipBlockComment(sql, i); continue; }
+    if (unterminated?.start === i) break;
+    const ch = sql[i];
     if (ch === ";") {
       if (head !== null) heads.push(head);
       head = null;
-      i += 1;
-      continue;
-    }
-    if (/\s/.test(ch)) { i += 1; continue; }
-    const startsWord = IDENT_START.test(ch) && !IDENT_PART.test(sql[i - 1] ?? " ");
-    if (startsWord) {
-      let j = i;
-      while (j < sql.length && IDENT_PART.test(sql[j])) j += 1;
-      const word = sql.slice(i, j);
-      // E'...' strings take backslash escapes; other prefixes (U&, B, X, N) do not.
-      if (sql[j] === "'" ) {
-        head ??= word.toLowerCase();
-        i = skipQuoted(sql, j, "'", /^e$/i.test(word));
-        continue;
-      }
-      head ??= word.toLowerCase();
-      i = j;
-      continue;
-    }
-    head ??= "";
-    if (ch === "'") { i = skipQuoted(sql, i, "'", false); continue; }
-    if (ch === '"') { i = skipQuoted(sql, i, '"', false); continue; }
-    if (ch === "$" && !IDENT_PART.test(sql[i - 1] ?? " ")) {
-      const end = dollarTagEnd(sql, i);
-      if (end !== -1) {
-        const tag = sql.slice(i, end);
-        const close = sql.indexOf(tag, end);
-        if (close === -1) throw new Error(`unterminated dollar quote ${tag}`);
-        i = close + tag.length;
-        continue;
-      }
-    }
+    } else if (!BLANK.test(ch)) head ??= "";
     i += 1;
   }
+  if (unterminated) throw new Error(unterminated.message);
   if (head !== null && head !== "") heads.push(head);
   return heads;
 }
