@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as selector from "./select-tests.mjs";
 import { classifyFile, commandsFor, fsReadingTests, liveDbSuites, readDiff, selectChecks } from "./select-tests.mjs";
@@ -104,60 +104,24 @@ test("a docs change runs the test that reads docs through src/test/fixtures/pilo
   assert.ok(fsReadingTests(repoRoot, ["src/test/fixtures"]).includes(helperDocReader));
 });
 
-/** Local imports of a repository file: relative paths and the @/ alias, resolved to repository paths. */
-const IMPORT = /\bfrom\s*["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)|\bimport\s+["']([^"']+)["']|\bvi\.mock\(\s*["']([^"']+)["']/gu;
-const EXTENSIONS = ["", ".ts", ".tsx", ".mts", ".js", ".mjs", ".jsx", "/index.ts", "/index.tsx", "/index.js"];
-function localImports(/** @type {string} */ file) {
-  return [...readFileSync(join(repoRoot, file), "utf8").matchAll(IMPORT)].flatMap(match => {
-    const spec = (match[1] ?? match[2] ?? match[3] ?? match[4]).replace(/\?.*$/u, "");
-    const from = spec.startsWith("@/") ? join(repoRoot, "src", spec.slice(2))
-      : spec.startsWith(".") ? resolve(repoRoot, dirname(file), spec) : null;
-    const found = from && EXTENSIONS.map(ext => from + ext).find(path => existsSync(path) && statSync(path).isFile());
-    return found ? [relative(repoRoot, found)] : [];
-  });
+/** Tracked src test files that exist in the tree: another process's untracked scratch files never count. */
+function trackedSrcTests(root = repoRoot) {
+  return execFileSync("git", ["--literal-pathspecs", "ls-files", "-z", "--", "src"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter(file => /\.test\.tsx?$/u.test(file) && existsSync(join(root, file)));
 }
 
-/** Tracked src test files that exist in the worktree: another process's untracked scratch files never count. */
-function trackedSrcTests() {
-  return execFileSync("git", ["--literal-pathspecs", "ls-files", "-z", "--", "src"], { cwd: repoRoot, encoding: "utf8" })
-    .split("\0").filter(file => /\.test\.tsx?$/u.test(file) && existsSync(join(repoRoot, file)));
-}
-
+const guardText = ["MANDATORY", "live-DB suite"].join(" ");
 /** Src tests whose own text or any local module they import (at any depth) holds the mandatory live-database guard. */
-function guardedLiveSuites() {
-  const guardText = ["MANDATORY", "live-DB suite"].join(" ");
-  return trackedSrcTests().filter(file => {
-    const seen = new Set([file]);
-    const pending = [file];
-    while (pending.length) {
-      const next = /** @type {string} */ (pending.pop());
-      if (!/\.(?:m?[jt]sx?)$/u.test(next)) continue;
-      if (readFileSync(join(repoRoot, next), "utf8").includes(guardText)) return true;
-      for (const dep of localImports(next)) if (!seen.has(dep)) { seen.add(dep); pending.push(dep); }
-    }
-    return false;
-  }).sort();
+function guardedLiveSuites(root = repoRoot) {
+  return trackedSrcTests(root).filter(file => selector.reaches(root, file, text => text.includes(guardText))).sort();
 }
 
 test("every src test outside the contracts that reads prose, directly or through a module it imports, is in the fs-reading run", () => {
   // Reads files with fs and names a docs path (a "docs" segment) or a Markdown file.
-  const readsProse = (/** @type {string} */ file) => {
-    const text = readFileSync(join(repoRoot, file), "utf8");
-    return /node:fs|["']fs(?:\/promises)?["']/u.test(text) && /(?:["'`/])docs(?:["'`/])|\.md["'`]/u.test(text);
-  };
+  const readsProse = (/** @type {string} */ text) =>
+    /node:fs|["']fs(?:\/promises)?["']/u.test(text) && /(?:["'`/])docs(?:["'`/])|\.md["'`]/u.test(text);
   const tests = trackedSrcTests().filter(file => !file.startsWith("src/test/contracts/"));
-  const readers = tests.filter(file => {
-    const seen = new Set([file]);
-    const pending = [file];
-    while (pending.length) {
-      const next = /** @type {string} */ (pending.pop());
-      if (/\.(?:m?[jt]sx?)$/u.test(next) && readsProse(next)) return true;
-      for (const dep of /\.(?:m?[jt]sx?)$/u.test(next) ? localImports(next) : []) {
-        if (!seen.has(dep)) { seen.add(dep); pending.push(dep); }
-      }
-    }
-    return false;
-  });
+  const readers = tests.filter(file => selector.reaches(repoRoot, file, readsProse));
   for (const file of [...directDocReaders, helperDocReader]) assert.ok(readers.includes(file), `trace finds ${file}`);
   const selected = new Set(fsReadingTests(repoRoot, ["src"]));
   for (const file of readers) assert.ok(selected.has(file), `${file} reads prose but the fs-reading run misses it`);
@@ -278,6 +242,150 @@ test("the fs scan finds every import that resolves to src/test/fixtures/pilot, a
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("module specifiers: every import, require and vi module form, string or expression-free template", () => {
+  const text = [
+    'import a from "./static";', "import './side';", "export * from '@/re/export';", "import x from `./template-static`;",
+    'await import("./dynamic");', "await import(`./template-dynamic`);", 'require("./req");', "require(`@/template-req`);",
+    'vi.mock("./mock");', "vi.mock(`./template-mock`, () => ({}));", "vi.doMock('./do-mock');", "vi . mock(\n  './spaced'\n);",
+    'await vi.importActual<typeof import("./typed")>("./actual");', "await vi.importActual<\n  typeof import('./t2')\n>(`./actual-2`);",
+    'await vi.importMock("./import-mock");', 'vi.mock("./m", async importActual => importActual("./bare-actual"));',
+    'const s = "./plain-string"; obj.require("./method"); myimportActual("./suffix"); x.import("./member");',
+  ].join("\n");
+  assert.deepEqual(selector.moduleSpecifiers(text), {
+    specifiers: ["./static", "./side", "@/re/export", "./template-static", "./dynamic", "./template-dynamic", "./req",
+      "@/template-req", "./mock", "./template-mock", "./do-mock", "./spaced", "./actual", "./actual-2", "./import-mock",
+      "./m", "./bare-actual"],
+    unresolvable: false,
+  });
+  // A template with an expression names no module the scan can resolve: it is left out and flagged.
+  for (const form of ["import(`./${name}`)", "require(`@/x/${a}.ts`)", "vi.mock(`../${dir}/pilot`)",
+    "vi.doMock(`./${x}`)", "vi.importActual(`${base}/m`)", "vi.importMock(`./${m}`)", "importActual(`./${m}`)"]) {
+    assert.deepEqual(selector.moduleSpecifiers(`await ${form};`), { specifiers: [], unresolvable: true }, form);
+  }
+  assert.equal(selector.moduleSpecifiers("const s = `./${x}`; log(`${a}`);").unresolvable, false);
+});
+
+test("the guard scan follows every module form, and matches the contract fixture's result", () => {
+  // The first eight files rebuild the fixture of src/test/contracts/live-db-suites-excluded.test.ts, whose
+  // expected result is its first four test files; the rest reach the guard only through one newer form.
+  const guard = `export function requireDb() { throw new Error("${guardText}: refusing"); }\n`;
+  const contractFixture = {
+    "src/test/live-guard.ts": guard, "src/test/live-wrapper.ts": 'export { requireDb } from "./live-guard";\n',
+    "src/a/literal.test.ts": `throw new Error("${guardText}");\n`,
+    "src/a/relative.test.ts": 'import { requireDb } from "../test/live-guard";\nrequireDb();\n',
+    "src/a/alias.test.tsx": 'import "@/test/live-guard";\n',
+    "src/b/deep.test.ts": 'import { requireDb } from "@/test/live-wrapper";\nrequireDb();\n',
+    "src/b/pure.test.ts": 'import { x } from "./x";\n', "src/b/x.ts": "export const x = 1;\n",
+  };
+  const contractResult = ["src/a/alias.test.tsx", "src/a/literal.test.ts", "src/a/relative.test.ts", "src/b/deep.test.ts"];
+  const forms = {
+    "src/c/mock.test.ts": 'vi.mock("../test/live-guard");\n',
+    "src/c/do-mock.test.ts": "vi.doMock('@/test/live-wrapper', () => ({}));\n",
+    "src/c/actual.test.ts": 'await vi.importActual<\n  typeof import("vitest")\n>("../test/live-guard");\n',
+    "src/c/import-mock.test.ts": 'await vi.importMock("@/test/live-guard");\n',
+    "src/c/bare-actual.test.ts": 'vi.mock("vitest", async importActual => importActual("../test/live-guard"));\n',
+    "src/c/template-dynamic.test.ts": "await import(`../test/live-guard`);\n",
+    "src/c/template-require.test.ts": "require(`@/test/live-wrapper`);\n",
+    "src/c/template-static.test.ts": "import { requireDb } from `../test/live-guard`;\n",
+    "src/c/template-mock.test.ts": "vi.mock(`../test/live-guard`);\n",
+  };
+  const unreached = {
+    // An expression template is not resolvable: never counted as guarded, so the exclusion list never grows by guess.
+    "src/d/expression.test.ts": "const name = 'live-guard';\nawait import(`../test/${name}`);\n",
+    "src/d/not-a-module.test.ts": 'const s = "../test/live-guard"; x.require("../test/live-guard"); myimportActual("../test/live-guard");\n',
+  };
+  const dir = makeRepo({ ...contractFixture, ...forms, ...unreached }, {});
+  try {
+    const found = guardedLiveSuites(dir);
+    assert.deepEqual(found.filter(file => !file.startsWith("src/c/")), contractResult);
+    assert.deepEqual(found.filter(file => file.startsWith("src/c/")), Object.keys(forms).sort());
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("import following works on the real tree: a test reaches fs only through an imported helper", () => {
+  // Every listed live suite holds the guard in its own text, so the list comparison alone never takes a hop.
+  const text = readFileSync(join(repoRoot, helperDocReader), "utf8");
+  assert.ok(!/node:fs/u.test(text), "the helper reader does not read files itself");
+  assert.ok(selector.localImports(repoRoot, helperDocReader, text).includes("src/test/fixtures/pilot.ts"));
+  assert.ok(selector.reaches(repoRoot, helperDocReader, (/** @type {string} */ source) => /node:fs/u.test(source)));
+  // The guard scan on the real tree equals the list, and every tracked src test with an unresolvable
+  // specifier (outside the live suites) is in the fs-reading run.
+  assert.deepEqual(guardedLiveSuites(), liveDbSuites(repoRoot));
+  const live = new Set(liveDbSuites(repoRoot));
+  const selected = new Set(fsReadingTests(repoRoot, ["src"]));
+  for (const file of trackedSrcTests()) {
+    if (live.has(file) || !selector.moduleSpecifiers(readFileSync(join(repoRoot, file), "utf8")).unresolvable) continue;
+    assert.ok(selected.has(file), `${file} names a module with a template expression but is not in the fs-reading run`);
+  }
+});
+
+test("the fs scan follows a template import of the pilot fixture and always runs an expression import", () => {
+  const dir = makeRepo({
+    "src/test/fixtures/pilot.ts": 'import { readFileSync } from "node:fs";\n',
+    "src/lib/template.test.ts": "const m = await import(`../test/fixtures/pilot`);\n",
+    "src/lib/template-alias.test.ts": "vi.mock(`@/test/fixtures/pilot.ts`, () => ({}));\n",
+    "src/lib/template-static.test.ts": "import { createPilotFixture } from `../test/fixtures/pilot`;\n",
+    "src/lib/expression.test.ts": "const m = await vi.importActual(`./${name}`);\n",
+    "src/a/pilot.ts": "export const local = 1;\n",
+    "src/a/own-pilot.test.ts": "const m = await import(`./pilot`);\n",
+    "src/a/pure.test.ts": "const s = `./${x}`;\n",
+  }, {});
+  try {
+    assert.deepEqual(fsReadingTests(dir, ["src"]), ["src/lib/expression.test.ts", "src/lib/template-alias.test.ts",
+      "src/lib/template-static.test.ts", "src/lib/template.test.ts"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an expression-template import() with a leading comment is in the fs-reading run", () => {
+  const dir = makeRepo({ "src/a/vite-ignore.test.ts": "const m = await import(/* @vite-ignore */ `./${name}`);\n" }, {});
+  try {
+    assert.deepEqual(fsReadingTests(dir, ["src"]), ["src/a/vite-ignore.test.ts"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the guard is reached through a comment-prefixed vi.mock and a nested-generic vi.importActual", () => {
+  const dir = makeRepo({
+    "src/test/live-guard.ts": `throw new Error("${guardText}");\n`,
+    "src/c/comment.test.ts": 'vi.mock(/* hoisted */ "../test/live-guard");\n',
+    "src/c/line-comment.test.ts": "vi.doMock( // the real module\n  '../test/live-guard');\n",
+    "src/c/generic.test.ts": 'await vi.importActual<Record<string, Map<string, number>>>("../test/live-guard");\n',
+    "src/c/braces.test.ts": 'await vi.importActual<{ a: string; b: number }>("../test/live-guard");\n',
+  }, {});
+  try {
+    for (const file of ["comment", "line-comment", "generic", "braces"]) {
+      assert.equal(selector.reaches(dir, `src/c/${file}.test.ts`, (/** @type {string} */ text) => text.includes(guardText)), true, file);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a specifier the scan cannot resolve marks the text unresolvable; a literal or no argument does not", () => {
+  const unresolvable = [
+    "import(/* @vite-ignore */ `./${name}`)", "vi.mock(/* c */ `../${dir}/m`)",
+    "vi.importActual<Record<string, Map<string, number>>>(`./${a}`)", "vi.importActual<{ a: string; b: number }>(`./${x}`)",
+    // Type arguments deeper than the pattern follows: never silently dropped, always unresolvable.
+    'vi.importActual<(cb: (n: number) => void) => void>("./deep")',
+    "const p = `./${x}`; await import(p)", 'import("./" + x)', "require(`./a` + x)", "vi?.mock(p)", "vi.doMock(path, () => ({}))",
+  ];
+  for (const form of unresolvable) assert.deepEqual(selector.moduleSpecifiers(`${form};`), { specifiers: [], unresolvable: true }, form);
+  const resolvable = {
+    'vi.mock(/* hoisted */ "./c")': ["./c"], "import(\n  // why\n  './l')": ["./l"], 'vi?.mock("./q")': ["./q"],
+    'vi.importActual<Record<string, Map<string, number>>>("./a")': ["./a"], 'vi.importActual<{ a: string; b: number }>("./b")': ["./b"],
+    'vi.mock(import("./v"))': ["./v"], "importActual()": [], "x.import(p); myrequire(p); obj.require(q)": [],
+    'vi.mock("./f", async importActual => ({ ...(await importActual<typeof import("./f")>()) }))': ["./f", "./f"],
+  };
+  for (const [form, specifiers] of Object.entries(resolvable)) {
+    assert.deepEqual(selector.moduleSpecifiers(`${form};`), { specifiers, unresolvable: false }, form);
+  }
+});
+
+test("a root Markdown file whose name starts with a dot is a root dotfile: every full list", () => {
+  for (const file of [".notes.md", ".github.md"]) {
+    assert.equal(classifyFile(file), "shared", file);
+    assert.equal(pr([file]).vitest, "full", file);
+  }
+  for (const file of ["README.md", "docs/.hidden.md", "e2e/.notes.md"]) assert.equal(classifyFile(file), "docs", file);
+});
+
 test("each kept shared file selects every full list", () => {
   for (const file of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "vitest.config.ts",
     "vitest.setup.ts", "vitest.global-setup.ts", "eslint.config.mjs", "next.config.ts", "postcss.config.mjs", ".node-version",
@@ -331,7 +439,7 @@ test("any other root file fails closed: a dotfile, a config or rc file, a root m
   }
   // Every root file in the tree is prose, a known plain file or a full-list file: nothing else is narrowed.
   for (const file of trackedRootFiles()) {
-    const expected = file.endsWith(".md") ? "docs" : plainRoot.includes(file) ? "root" : "shared";
+    const expected = file.endsWith(".md") && !file.startsWith(".") ? "docs" : plainRoot.includes(file) ? "root" : "shared";
     assert.equal(classifyFile(file), expected, file);
   }
 });
