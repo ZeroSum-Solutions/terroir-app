@@ -26,8 +26,10 @@ export function splitActionMap(text: string): Readonly<{ fixed: string[]; data: 
   return { fixed, data };
 }
 
-const SUBJECT = /\b(rows?|exclusions?|excluded|outside the map)\b/i;
-const EFFECT = /\b(clear|clears|cleared|cover|covers|covered)\b/i;
+// Each side matches every word built on its stem (clears, clearing, clearance, covering, coverage; excludes, excluding),
+// not a list of forms. A word that only contains a stem (recover, discover, unclear) does not start at it and is not matched.
+const SUBJECT = /\b(rows?\b|exclu\w*|outside the map\b)/i;
+const EFFECT = /\b(clear|cover)\w*/i;
 
 /**
  * A drift guard over ordinary wording, not a proof: a line of data outside the Clearing cases table and the Not covered
@@ -38,4 +40,24 @@ export function clearingWordingHits(data: readonly DataLine[]): string[] {
     .filter((d) => !(d.section === "Clearing cases" && d.kind === "row") && d.section !== "Not covered")
     .map((d) => d.line)
     .filter((line) => SUBJECT.test(line) && EFFECT.test(line));
+}
+
+/** The number of data lines in each section, by kind, keyed "section/kind". */
+export function dataLineCounts(data: readonly DataLine[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const d of data) counts[`${d.section}/${d.kind}`] = (counts[`${d.section}/${d.kind}`] ?? 0) + 1;
+  return counts;
+}
+
+/**
+ * The path of every string under `value` that holds a carriage return or a line feed. A line break inside a data string
+ * splits one sentence over two rendered lines, so each half meets the word guard alone.
+ */
+export function lineBreakStrings(value: unknown, at = "data"): string[] {
+  if (typeof value === "string") return /[\r\n]/.test(value) ? [at] : [];
+  if (Array.isArray(value)) return value.flatMap((v, i) => lineBreakStrings(v, `${at}[${i}]`));
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value).flatMap(([k, v]) => [...lineBreakStrings(k, `${at} key ${JSON.stringify(k)}`), ...lineBreakStrings(v, `${at}.${k}`)]);
+  }
+  return [];
 }
