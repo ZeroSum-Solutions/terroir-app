@@ -5,7 +5,7 @@ import path from "node:path";
 // it checks the method column of rowed route files and the file-exact exclusions, which it reads when they are `route.ts` under src/app/api.
 import { discoverRouteOperations } from "../../../scripts/generate-api-route-inventory.mjs";
 
-import { PROPOSAL_KINDS } from "@/domains/agents/proposal";
+import { ALL_PROPOSAL_KINDS, PROPOSAL_KINDS } from "@/domains/agents/proposal";
 
 import type { ActionRow, OutsideEntry, TransportUser } from "./agent-action-map.data";
 
@@ -153,14 +153,19 @@ export function discoverTransportFiles(root: string): string[] {
   });
 }
 
-/** The yes column: kinds present exactly on yes rows, each once per row, and every kind named by a yes row, compared as typed values. */
+/**
+ * The yes column: kinds present exactly on yes rows, each once per row, and every kind in `allKinds` named by a yes row,
+ * compared as typed values. A named kind must be one the proposal domain accepts (`ALL_PROPOSAL_KINDS`, read from the
+ * domain, or `allKinds`). Pass `ALL_PROPOSAL_KINDS` to require the map to show exactly the kinds the domain accepts.
+ */
 export function checkKinds(rows: readonly ActionRow[], allKinds: readonly string[] = PROPOSAL_KINDS): string[] {
   const failures: string[] = [];
+  const accepted = new Set<string>([...ALL_PROPOSAL_KINDS, ...allKinds]);
   for (const r of rows) {
     const k = keyOf(r);
     if (r.assistantCanPropose && r.kinds.length === 0) failures.push(`yes row has no kinds: ${k}`);
     if (!r.assistantCanPropose && r.kinds.length > 0) failures.push(`no row has kinds: ${k}`);
-    for (const kind of r.kinds) if (!allKinds.includes(kind)) failures.push(`unknown kind ${String(kind)}: ${k}`);
+    for (const kind of r.kinds) if (!accepted.has(kind)) failures.push(`unknown kind ${String(kind)}: ${k}`);
     for (const kind of new Set(r.kinds)) if (r.kinds.filter((x) => x === kind).length > 1) failures.push(`kind named twice on one row: ${kind}: ${k}`);
   }
   for (const kind of allKinds) {

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { ProposalWriter } from "@/domains/agents";
+import type { CountProposalWriter, ProposalWriter } from "@/domains/agents";
 import { requireSupabasePublicConfig } from "@/lib/supabase/config";
 import { createClientWithTransport } from "@/lib/supabase/server";
 
@@ -40,8 +40,8 @@ export function proposalOnlyFetch(supabaseUrl: string, base: typeof fetch = fetc
   };
 }
 
-/** The writer role code receives. Built per request from the caller's cookies. */
-export async function createProposalOnlyWriter(): Promise<ProposalWriter> {
+/** The writer role code receives (receiving drafts and counts). Built per request from the caller's cookies. */
+export async function createProposalOnlyWriter(): Promise<ProposalWriter & CountProposalWriter> {
   const config = requireSupabasePublicConfig();
   const client = await createClientWithTransport(proposalOnlyFetch(config.url));
   return createProposalWriter(client as unknown as SupabaseClient);
