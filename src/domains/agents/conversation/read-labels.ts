@@ -19,13 +19,24 @@ export type TurnRead = {
 };
 
 /**
- * - `no_read`: no call ran and none was refused.
- * - `refused`: no call ran, and at least one was refused for access.
- * - `empty`: calls ran, and every one stated it found nothing.
+ * - `no_read`: no read returned, no call was refused and no lookup failed.
+ * - `refused`: no read returned, and at least one call was refused for access.
+ * - `failed`: no read returned, no call was refused, and at least one lookup
+ *   failed (see `ReadLabels.lookupFaults`).
+ * - `empty`: reads returned, and every one stated it found nothing.
  * - `rows`: anything else.
- * A call that faulted neither ran nor was refused.
+ * A model step the turn could not use (a malformed step, bad tool input, an
+ * unknown tool name) is not a lookup: it is none of these.
  */
-export type ReadState = "no_read" | "refused" | "empty" | "rows";
+export type ReadState = "no_read" | "refused" | "failed" | "empty" | "rows";
+
+/**
+ * What readNotice reads from an answer. `lookupFaults` counts the tool calls
+ * in the turn that ran a known tool on valid input and faulted: the tool threw
+ * (a timeout included) or returned a result that is not valid. `runTurn` sets
+ * it only when it is above zero.
+ */
+export type ReadLabels = { readState?: ReadState; reads?: readonly TurnRead[]; lookupFaults?: number };
 
 /** The one shape a read reports uncounted bottles in: `uncountedBottles` at the top of its data. */
 const uncountedData = z.object({
@@ -40,8 +51,9 @@ export function turnRead(callId: string, tool: string, output: { data: unknown; 
   };
 }
 
-export function readStateOf(reads: readonly TurnRead[], refusals: number): ReadState {
-  if (reads.length === 0) return refusals > 0 ? "refused" : "no_read";
+/** The state of a turn's reads. With no read returned: refused, then failed, then no_read. */
+export function readStateOf(reads: readonly TurnRead[], refusals: number, lookupFaults: number): ReadState {
+  if (reads.length === 0) return refusals > 0 ? "refused" : lookupFaults > 0 ? "failed" : "no_read";
   return reads.every((entry) => entry.read === "empty") ? "empty" : "rows";
 }
 
@@ -49,7 +61,11 @@ export function readStateOf(reads: readonly TurnRead[], refusals: number): ReadS
 export const READ_NOTICES = {
   no_read: "Nothing was looked up for this answer.",
   refused: "The lookup was not allowed, so nothing was read.",
+  failed: "A lookup failed, so nothing was read.",
   empty: "The lookup ran and found no matching records.",
+  /** The empty sentence when a read reported tracked bottles at places it does not cover: a count sentence always follows. */
+  emptyCovered: "The lookup ran and found no matching records at the places it covers.",
+  otherFailed: "Another lookup failed, so this answer may leave things out.",
   cut: "Some records were left out of this read.",
   notCounted: "Tracked bottles at places this read does not cover could not be counted.",
 } as const;
@@ -59,23 +75,43 @@ export function uncountedNotice(count: number): string {
     : `${count} tracked bottles are at places this read does not cover.`;
 }
 
+/** The count sentence when reads report different counts: the largest is a floor, never the amount. Always 2 or more. */
+export function atLeastNotice(count: number): string {
+  return `At least ${count} tracked bottles are at places these reads do not cover.`;
+}
+
+/** The uncounted sentence, or null: unknown when any read could not count, else the largest count, said as a floor when the reads disagree. */
+function countNotice(counts: readonly (number | null)[]): string | null {
+  if (counts.length === 0) return null;
+  if (counts.some((count) => count === null)) return READ_NOTICES.notCounted;
+  const largest = Math.max(...(counts as number[]));
+  return counts.every((count) => count === largest) ? uncountedNotice(largest) : atLeastNotice(largest);
+}
+
 /**
  * The fixed text added after an answer's words, or null. The state sentence
- * first (plain rows add none), then one sentence when any read was cut, then
- * one for uncounted bottles: unknown when any read could not count them, else
- * the largest count, never a sum, since two reads of one wine see the same
- * bottles. A read cut because of uncounted bottles is still a cut read, so both
- * sentences are said. An answer without labels gets no text.
+ * first (plain rows add none; an empty read that reported uncounted bottles
+ * says it found nothing at the places it covers), then one sentence when a
+ * read returned and another lookup failed, then one when any read was cut,
+ * then one for uncounted bottles: unknown when any read could not count them,
+ * else the largest count, never a sum, since two reads of one wine see the
+ * same bottles; when the reads disagree, the largest is said as "at least". A
+ * read cut because of uncounted bottles is still a cut read, so both sentences
+ * are said. With no read returned (no_read, refused, failed) only the state
+ * sentence is said. An answer without labels gets no text.
  */
-export function readNotice(answer: { readState?: ReadState; reads?: readonly TurnRead[] }): string | null {
-  if (answer.readState === undefined) return null;
+export function readNotice(answer: ReadLabels): string | null {
+  const state = answer.readState;
+  if (state === undefined) return null;
   const reads = answer.reads ?? [];
+  const counted = reads.filter((entry) => entry.uncounted !== undefined).map((entry) => entry.uncounted as number | null);
+  if (state !== "rows" && state !== "empty") return READ_NOTICES[state];
   const sentences: string[] = [];
-  if (answer.readState !== "rows") sentences.push(READ_NOTICES[answer.readState]);
+  if (state === "empty") sentences.push(counted.length > 0 ? READ_NOTICES.emptyCovered : READ_NOTICES.empty);
+  if ((answer.lookupFaults ?? 0) > 0) sentences.push(READ_NOTICES.otherFailed);
   if (reads.some((entry) => entry.truncated)) sentences.push(READ_NOTICES.cut);
-  const counts = reads.filter((entry) => entry.uncounted !== undefined).map((entry) => entry.uncounted);
-  if (counts.some((count) => count === null)) sentences.push(READ_NOTICES.notCounted);
-  else if (counts.length > 0) sentences.push(uncountedNotice(Math.max(...(counts as number[]))));
+  const count = countNotice(counted);
+  if (count !== null) sentences.push(count);
   return sentences.length === 0 ? null : sentences.join(" ");
 }
 
@@ -83,28 +119,48 @@ export function readNotice(answer: { readState?: ReadState; reads?: readonly Tur
 export const MESSAGE_LIMIT = 8000;
 const BREAK = "\n\n";
 
+/** The first `room` UTF-16 units of `text`, one fewer when the cut would leave a high surrogate without its pair. */
+function clipUnits(text: string, room: number): string {
+  if (text.length <= room) return text;
+  const end = Math.max(0, room);
+  const last = end > 0 ? text.charCodeAt(end - 1) : 0;
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end);
+}
+
 /**
  * The answer's words, then the added text. The words are clipped first, so the
- * added text always survives the message limit.
+ * added text always survives the message limit; a clip never splits a
+ * character in two.
  */
 export function withNotice(text: string, notice: string | null): string {
   if (notice === null) return text;
   const room = MESSAGE_LIMIT - BREAK.length - notice.length;
-  const words = text.length > room ? text.slice(0, room).trimEnd() : text;
+  const words = text.length > room ? clipUnits(text, room).trimEnd() : text;
   return `${words}${BREAK}${notice}`;
 }
 
 const escaped = (sentence: string) => sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const STATE = escaped(READ_NOTICES.empty);
+const optional = (pattern: string) => `(?: ${pattern})?`;
+/** A count of 2 or more, written without a leading zero. */
+const TWO_OR_MORE = "(?:[2-9]|[1-9]\\d+)";
+const OTHER = escaped(READ_NOTICES.otherFailed);
 const CUT = escaped(READ_NOTICES.cut);
-const COUNT = [
-  escaped(READ_NOTICES.notCounted),
-  escaped(uncountedNotice(1)),
-  escaped(uncountedNotice(2)).replace(/^2/, "(?:[2-9]|[1-9]\\d+)"),
-].join("|");
-/** Every suffix readNotice can build: no_read and refused alone (no read ran), else an optional empty, cut and count sentence in that order. */
-const SUFFIX = new RegExp(`${escaped(BREAK)}(?:${escaped(READ_NOTICES.no_read)}|${escaped(READ_NOTICES.refused)}|`
-  + `${STATE}(?: ${CUT})?(?: (?:${COUNT}))?|${CUT}(?: (?:${COUNT}))?|(?:${COUNT}))$`);
+const SAME_COUNT = [escaped(READ_NOTICES.notCounted), escaped(uncountedNotice(1)), escaped(uncountedNotice(2)).replace(/^2/, TWO_OR_MORE)];
+const COUNT = `(?:${[...SAME_COUNT, escaped(atLeastNotice(2)).replace(/^At least 2/, `At least ${TWO_OR_MORE}`)].join("|")})`;
+/** The one shape the first wording of these labels built that this one no longer does: plain empty, an optional cut, then a count. */
+const LEGACY_EMPTY = `${escaped(READ_NOTICES.empty)}${optional(CUT)} (?:${SAME_COUNT.join("|")})`;
+/**
+ * Every suffix readNotice can build: no_read, refused or failed alone (no read
+ * returned); else plain empty with an optional other-failed and cut sentence;
+ * else empty at the places it covers with the same, then a count sentence it
+ * always has; else (rows) at least one of other-failed, cut and count, in that
+ * order. Replies stored under the first wording, where a plain empty sentence
+ * could take a count, are still taken off (LEGACY_EMPTY).
+ */
+const SUFFIX = new RegExp(`${escaped(BREAK)}(?:${escaped(READ_NOTICES.no_read)}|${escaped(READ_NOTICES.refused)}|${escaped(READ_NOTICES.failed)}`
+  + `|${escaped(READ_NOTICES.empty)}${optional(OTHER)}${optional(CUT)}`
+  + `|${escaped(READ_NOTICES.emptyCovered)}${optional(OTHER)}${optional(CUT)} ${COUNT}`
+  + `|${OTHER}${optional(CUT)}${optional(COUNT)}|${CUT}${optional(COUNT)}|${COUNT}|${LEGACY_EMPTY})$`);
 
 /**
  * A stored reply without the text withNotice added, for model history: the

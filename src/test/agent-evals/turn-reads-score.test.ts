@@ -52,4 +52,15 @@ describe("the read-label scorer", () => {
     expect(NOTICE.uncounted(1)).toBe("1 tracked bottle is at a place this read does not cover.");
     expect(NOTICE.uncounted(3)).toBe("3 tracked bottles are at places this read does not cover.");
   });
+
+  it("writes the count reads disagree on as a floor over these reads", () => {
+    expect(NOTICE.atLeast(5)).toBe("At least 5 tracked bottles are at places these reads do not cover.");
+  });
+
+  it("scores a failed lookup by its own label and sentence, never as nothing looked up", () => {
+    const failed = answer({ reads: [], readState: "failed" });
+    expect(readsFailures({ result: "answer", toolCalls: [], readState: "failed", notice: NOTICE.failed }, failed)).toEqual([]);
+    expect(readsFailures({ result: "answer", toolCalls: [], readState: "no_read", notice: NOTICE.noRead }, failed)).toEqual([
+      "readState: expected no_read, got failed", `notice: expected ${JSON.stringify(NOTICE.noRead)}, got ${JSON.stringify(NOTICE.failed)}`]);
+  });
 });
