@@ -24,8 +24,11 @@
 //   these two (check-types-drift spawnGenerator).
 // - The argument list (spawnSync, execFileSync) is never an object literal, a
 //   condition with one, or a name initialised to one: Node would read it as the
-//   options. A helper that takes the list from a parameter never writes it, and is
-//   checked like a helper whose caller sets the timeout (below).
+//   options. A helper parameter appears in the list only as the whole list (never
+//   written) or as an element of an array literal; a helper that takes the whole
+//   list from a parameter is checked like a helper whose caller sets the timeout
+//   (below). Unlike the rest of the scan, this check is a deny-list: any other
+//   expression there (a call's result, a module variable) is accepted.
 // - The timeout is a numeric literal or an arithmetic expression of numeric
 //   literals in 1..ceiling, or names a module top-level `const` with such an
 //   initializer. A helper may let its caller set it: a parameter whose default is
@@ -33,11 +36,12 @@
 //   default or `{}`. Inside that helper the parameter is never written; the
 //   options parameter is only read (`param.name`, not called as a method) or
 //   spread into a literal.
-// - A helper whose timeout is fixed inside it may be used as a value: every caller
-//   gets that bound. A helper whose caller can set it appears only as the callee
-//   of a direct call or as a parameter default (`step = run`, also inside a
-//   destructured parameter), whose binding in turn appears only as a callee. Each
-//   such call omits the timeout or passes one of the accepted values above
+// - A helper whose timeout is fixed inside it, and that takes no argument list from
+//   a parameter, may be used as a value: every caller gets that bound. Any other
+//   helper appears only as the callee of a direct call or as a parameter default
+//   (`step = run`, also inside a destructured parameter), whose binding in turn
+//   appears only as a callee. Each such call passes no object (as above) where the
+//   helper forwards a list, and omits the timeout or passes one of the accepted values above
 //   (`undefined` written out is refused). Options a caller passes are an object
 //   literal without a spread, a computed key, an accessor, a `__proto__` key or a
 //   shorthand timeout. A local or a parameter that only shares a helper's name
@@ -54,10 +58,11 @@
 // a child module or a property name built at run time (a computed require,
 // createRequire or import() specifier, `globalThis[name]`), process.binding, a
 // worker started from text (`new Worker(code, { eval: true })`), an argument list
-// that is a plain object only at run time (a call's result), a
-// child started by another module the script imports, and a caller in another
+// that is a plain object only at run time (a call's result, a variable reassigned
+// after its initialiser, a list that reaches a helper through another function's
+// parameter), a child started by another module the script imports, and a caller in another
 // module that imports an exported helper (restore-drill run() checks its own
-// timeout at run time for that reason).
+// timeout and argument list at run time for that reason).
 import ts from "typescript";
 
 import {
@@ -208,6 +213,12 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
     if (!expression || depth > 8) return false;
     if (ts.isParenthesizedExpression(expression)) return objectish(expression.expression, depth + 1);
     if (ts.isConditionalExpression(expression)) return objectish(expression.whenTrue, depth + 1) || objectish(expression.whenFalse, depth + 1);
+    if (ts.isBinaryExpression(expression)) {
+      const kind = expression.operatorToken.kind;
+      if (kind === ts.SyntaxKind.CommaToken) return objectish(expression.right, depth + 1);
+      const either = [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken];
+      return either.includes(kind) && (objectish(expression.left, depth + 1) || objectish(expression.right, depth + 1));
+    }
     if (ts.isObjectLiteralExpression(expression)) return true;
     const declaration = ts.isIdentifier(expression) ? targetDeclaration(checker, expression) : undefined;
     return !!declaration && (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration) || ts.isBindingElement(declaration))
@@ -216,7 +227,7 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
   const objectArgs = "passes an object where its arguments go (Node would read it as the options)";
 
   const callerBounds = new Map<ts.Node, CallerBound>();
-  const argsParams = new Map<ts.Node, number>(); // helper -> the parameter that feeds a child's argument list
+  const argsParams = new Map<ts.Node, Set<number>>(); // helper -> the parameters that feed a child's argument list
   const checkChildCall = (call: ts.CallExpression, name: string, node: ts.Node) => {
     let fn: ts.Node | undefined = node.parent;
     while (fn && !ts.isFunctionDeclaration(fn)) fn = fn.parent;
@@ -227,12 +238,23 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
     const declaration = fn as ts.FunctionDeclaration;
     const args = name === "execSync" ? undefined : call.arguments[1];
     if (objectish(args)) problems.push(`${where} ${objectArgs}`);
-    const argsDeclaration = args && ts.isIdentifier(args) ? targetDeclaration(checker, args) : undefined;
-    if (argsDeclaration && ts.isParameter(argsDeclaration) && argsDeclaration.parent === declaration) {
-      for (const use of referencesTo(argsDeclaration)) {
+    // A parameter feeds the list as the bare name, never written, or only as an element of an array literal.
+    const ownParameter = (id: ts.Identifier) => {
+      const target = targetDeclaration(checker, id);
+      return target && ts.isParameter(target) && target.parent === declaration ? target : undefined;
+    };
+    const loose = args ? nodes(args).filter((id): id is ts.Identifier => ts.isIdentifier(id) && !!ownParameter(id)
+      && !ts.findAncestor(id, up => ts.isArrayLiteralExpression(up) || (up === args ? "quit" : false))) : [];
+    for (const id of loose) {
+      const param = ownParameter(id) as ts.ParameterDeclaration;
+      if (id !== args) {
+        problems.push(`${where} builds its argument list from its parameter ${id.text} other than as the bare name or an array element`);
+        continue;
+      }
+      for (const use of referencesTo(param)) {
         if (isWritten(use)) problems.push(`line ${lineOf(use)}: ${helper} writes its arguments parameter (${use.text})`);
       }
-      argsParams.set(declaration, declaration.parameters.indexOf(argsDeclaration));
+      argsParams.set(declaration, (argsParams.get(declaration) ?? new Set()).add(declaration.parameters.indexOf(param)));
     }
     const options = optionsObject(call, name, declaration);
     if (typeof options === "string") return problems.push(`${where} ${options}`);
@@ -279,10 +301,10 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
   }
 
   // Pass 2: every use of a helper is a direct call or a parameter default; a caller-set timeout is checked at each call.
-  const checkArguments = (call: ts.CallExpression, callee: string, bound: CallerBound | undefined, argsAt: number | undefined) => {
+  const checkArguments = (call: ts.CallExpression, callee: string, bound: CallerBound | undefined, argsAt: Set<number> | undefined) => {
     const where = `line ${lineOf(call)}: ${callee}()`;
     if (call.arguments.some(ts.isSpreadElement)) return problems.push(`${where} spreads its arguments`);
-    if (argsAt !== undefined && objectish(call.arguments[argsAt])) problems.push(`${where} ${objectArgs}`);
+    if ([...argsAt ?? []].some(at => objectish(call.arguments[at]))) problems.push(`${where} ${objectArgs}`);
     if (!bound) return;
     const argument = call.arguments[bound.param];
     if (!argument) return;

@@ -89,6 +89,8 @@ export const RESTORE_STEP_TIMEOUT_MS = 5 * 60 * 1000;
 export const RESTORE_LONG_STEP_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function run(command, args, options = {}) {
+  // Node reads an object in the argument list as the options, without this bound: refuse anything but an array.
+  if (!Array.isArray(args)) throw new Error(`run() refuses ${command} arguments that are not an array`);
   const spawnOptions = {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,

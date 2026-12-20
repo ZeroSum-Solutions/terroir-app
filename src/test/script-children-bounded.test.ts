@@ -339,10 +339,15 @@ describe("restore-drill: the readiness probe, cleanup and long steps", () => {
     ]);
   });
 
-  it("run() refuses a timeout outside 1..900000 ms from an importer before any child starts", () => {
+  it("run() refuses a timeout outside 1..900000 ms, or arguments that are not an array, from an importer before any child starts", () => {
     const run = exported<(command: string, args: string[], options?: { timeout?: unknown }) => string>(restoreDrill, "run");
     for (const timeout of [0, -1, 1.5, 900_001, 10 ** 12, Infinity, Number.NaN, "5000"]) {
       expect(() => run("docker", ["cp"], { timeout }), String(timeout)).toThrow(/^run\(\) refuses timeout .*: a step needs a whole number of ms from 1 to 900000$/);
+    }
+    // Node reads an object in the argument list as the options: run() refuses it, so no unbounded child starts.
+    const loose = run as unknown as (command: string, args: unknown) => string;
+    for (const args of [{ timeout: 10 ** 12 }, { cwd: "/" }, "cp", undefined]) {
+      expect(() => loose("docker", args), String(args)).toThrow(/^run\(\) refuses docker arguments that are not an array$/);
     }
     expect(started()).toEqual([]);
   });
@@ -579,6 +584,12 @@ describe("each CLI script's main() reaches a synchronous child only through its 
       [`spawnSync("x", ({ cwd: "/" }), ${bounds})`, /passes an object where its arguments go/],
       [`spawnSync("x", flag ? [] : {}, ${bounds})`, /passes an object where its arguments go/],
       [`execFileSync("x", LIST, ${bounds})`, /passes an object where its arguments go/],
+      [`spawnSync("x", flag || {}, ${bounds})`, /passes an object where its arguments go/],
+      [`spawnSync("x", flag && {}, ${bounds})`, /passes an object where its arguments go/],
+      [`spawnSync("x", LIST ?? [], ${bounds})`, /passes an object where its arguments go/],
+      [`spawnSync("x", (0, {}), ${bounds})`, /passes an object where its arguments go/],
+      [`spawnSync("x", flag ?? [], ${bounds})`, /builds its argument list from its parameter flag other than as the bare name/],
+      [`spawnSync("x", ["a", flag], ${bounds})`, ""],
     ];
     for (const [child, refusal] of direct) {
       const source = `${head}const LIST = { cwd: "/" };
@@ -601,6 +612,10 @@ function helper(flag) { return ${child}; }
     }
     const defaulted = `${head}function run(cmd, args = {}) { return spawnSync(cmd, args, ${bounds}); }\n`;
     expect(problems(defaulted, ["run"])).toMatch(/passes an object where its arguments go/);
+    const two = `${head}function run(a, b) { spawnSync("x", a, ${bounds}); return execFileSync("y", b, ${bounds}); }\n`;
+    expect(problems(`${two}function main() { run(["a"], ["b"]); }\n`, ["run"])).toBe("");
+    expect(problems(`${two}function main() { run({}, ["b"]); }\n`, ["run"])).toMatch(/run\(\) passes an object where its arguments go/);
+    expect(problems(`${two}function main() { run(["a"], {}); }\n`, ["run"])).toMatch(/run\(\) passes an object where its arguments go/);
     const written = `${head}function run(cmd, args) { args = {}; return spawnSync(cmd, args, ${bounds}); }\n`;
     expect(problems(written, ["run"])).toMatch(/run writes its arguments parameter \(args\)/);
   });
