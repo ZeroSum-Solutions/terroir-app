@@ -219,9 +219,10 @@ describe.skipIf(!runLive).sequential("agent catalog search in the database (live
           ...ownerQuery(`select name from public.pilot_wines where canonical_key like ${sqlLiteral(`${tag}-fw%`)} order by canonical_key limit 2000`),
           ...ownerQuery(`select name from public.pilot_producers where canonical_key like ${sqlLiteral(`${tag}-fp%`)} order by canonical_key limit 500`),
         ])];
-        const sqlKeys = ownerQuery(`select coalesce(catalog_search_internal.name_sure(n)::text,'') || '|' ||
+        // In batches: one psql call's output stays well under its buffer.
+        const sqlKeys = Array.from({ length: Math.ceil(names.length / 200) }, (_, i) => names.slice(i * 200, i * 200 + 200)).flatMap((batch) => ownerQuery(`select coalesce(catalog_search_internal.name_sure(n)::text,'') || '|' ||
           array_to_string(array(select d.k from (select distinct k from unnest(catalog_search_internal.name_keys(n)) k) d order by d.k collate "C"),' ')
-          from unnest(array[${names.map(sqlLiteral).join(",")}]::text[]) with ordinality as t(n,o) order by o`);
+          from unnest(array[${batch.map(sqlLiteral).join(",")}]::text[]) with ordinality as t(n,o) order by o`));
         expect(sqlKeys.length).toBe(names.length);
         const mismatched = names.filter((name, i) => {
           const [sure, keys] = sqlKeys[i].split("|");
