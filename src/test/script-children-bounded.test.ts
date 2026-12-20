@@ -4,8 +4,9 @@
 // stack helpers in scripts/db/stack.mjs, and the exported entry points of the
 // other script modules src tests import (select-tests, live-selection,
 // agent-viewer, collect-database-evidence). The CLI-only children (verify-phase
-// and restore-drill run(), the types generators and the pinned-image check) are
-// driven through the small helpers those scripts export for this test.
+// and restore-drill run(), the restore-drill readiness probe, container start, restore
+// and stop, the types generators and the pinned-image check) are driven through the
+// small helpers those scripts export for this test.
 //
 // The live suites reach stack.mjs through src/test/live-db-target.ts and
 // scripts/local/live-verification.mjs. Without a timeout the guard refuses the
@@ -278,5 +279,71 @@ process.exit(3);
     const assertPinnedImage = exported<() => void>(dbTypes, "assertPinnedImage");
     expect(() => assertPinnedImage()).toThrow(/the pinned generator image is not cached/);
     expect(started()).toEqual([`docker image inspect ${dbTypes.PGMETA_IMAGE_ID} --format {{.Id}}`]);
+  });
+
+  it("db/types runGenerator() runs the pinned generator image under the guard", () => {
+    const runGenerator = exported<() => Spawned>(dbTypes, "runGenerator");
+    expect(outcome(() => expect(runGenerator().status).toBe(1))).toBeNull();
+    expect(started()).toHaveLength(1);
+    expect(started()[0]).toMatch(/^docker run --rm --pull never --network \S+ --memory 1g --cpus 1 /);
+  });
+});
+
+/** Awaits `action`; returns its rejection, failing when it is the guard's refusal. */
+async function settled(action: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await action();
+    return null;
+  } catch (error) {
+    expect(String((error as Error).message)).not.toMatch(GUARD_REFUSAL);
+    expect(error).not.toBeInstanceOf(UnboundedChildProcessError);
+    return error;
+  }
+}
+
+type Step = (command: string, args: string[], options?: { timeout?: number }) => string;
+type Scratch = { containerName: string; password: string; port: number; dockerImage: string };
+
+describe("restore-drill: the readiness probe, cleanup and long steps", () => {
+  it("waitForPostgres() runs pg_isready in the container under the guard", async () => {
+    fake("docker", "exit 0");
+    const waitForPostgres = exported<(container: string, options?: object) => Promise<void>>(restoreDrill, "waitForPostgres");
+    const options = { retries: 1, delayMs: 0, consecutiveRequired: 2 };
+    expect(await settled(() => waitForPostgres("fake-scratch", options))).toBeNull();
+    expect(started()).toEqual(["docker exec fake-scratch pg_isready -U postgres", "docker exec fake-scratch pg_isready -U postgres"]);
+  });
+
+  it("stopScratchContainer() runs docker stop under the guard and ignores its failure", () => {
+    const stopScratchContainer = exported<(container: string) => void>(restoreDrill, "stopScratchContainer");
+    expect(outcome(() => stopScratchContainer("fake-scratch"))).toBeNull();
+    expect(started()).toEqual(["docker stop -t 5 fake-scratch"]);
+  });
+
+  it("starts the container and runs pg_restore with the long bound, not the five-minute default", () => {
+    const scratch: Scratch = { containerName: "fake-scratch", password: "fake-password", port: 54999, dockerImage: "fake-image" };
+    const calls: Array<{ head: string; timeout: number | undefined }> = [];
+    const step: Step = (command, args, options) => {
+      calls.push({ head: `${command} ${args[0]} ${args.at(-1)}`, timeout: options?.timeout });
+      return "";
+    };
+    exported<(scratch: Scratch, step: Step) => string>(restoreDrill, "startScratchContainer")(scratch, step);
+    exported<(scratch: Scratch, step: Step) => string>(restoreDrill, "restoreDump")(scratch, step);
+    const long = exported<number>(restoreDrill, "RESTORE_LONG_STEP_TIMEOUT_MS");
+    expect(long).toBeGreaterThan(exported<number>(restoreDrill, "RESTORE_STEP_TIMEOUT_MS"));
+    expect(calls).toEqual([
+      { head: "docker run fake-image", timeout: long },
+      { head: "docker exec /tmp/restore.dump", timeout: long },
+    ]);
+  });
+
+  it("run() says a step timed out and was killed, with and without its stderr", () => {
+    const run = exported<Step>(restoreDrill, "run");
+    // A longer bound here: the fake must write its stderr before the kill, even on a loaded runner.
+    fake("docker", "echo partial-output >&2\nexec /bin/sleep 30");
+    const withStderr = outcome(() => run("docker", ["exec", "fake"], { timeout: 2_000 }));
+    expect(String((withStderr as Error).message)).toBe("docker exec timed out after 2000 ms and was killed: partial-output");
+    fake("docker", "exec /bin/sleep 30");
+    const bare = outcome(() => run("docker", ["exec", "fake"], { timeout: 300 }));
+    expect(String((bare as Error).message)).toBe("docker exec timed out after 300 ms and was killed");
   });
 });
