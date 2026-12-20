@@ -45,7 +45,7 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   (approvalId, packageId) pair a tool returned in this turn, not echoed from
  *   that call's own input; any other pair is refused
  *   (`intent_ids_not_looked_up`) before anything is written. An exact count
- *   may name only items a tool's output cited in this turn (`countItemsIn`),
+ *   may name only items a stock read (`COUNT_BASIS_TOOLS`) cited in this turn,
  *   under the same echo rule.
  * - Grounding: an answer is `grounded` only when at least one tool call in THIS
  *   turn returned evidence. Otherwise it carries `grounded: false`, whatever its
@@ -221,7 +221,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
           read: turnRead(step.callId, step.name, output) };
         const asked = JSON.stringify(toolInput.value).toLowerCase();
         pairsIn(output.data, asked, offered);
-        countItemsIn(output.data, asked, counted);
+        countItemsIn(step.name, output.data, asked, counted);
       }
     } catch {
       result = null;

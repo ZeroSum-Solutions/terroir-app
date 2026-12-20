@@ -1,7 +1,8 @@
 import { createConversationStore } from "@/adapters/agents/conversation-store";
-import { createProposalDesk } from "@/adapters/agents/proposal-rpc";
+import { createAnyProposalDesk, createProposalDesk } from "@/adapters/agents/proposal-rpc";
 import { agentId } from "@/domains/agents";
 import { RELOAD_TURN_LIMIT, canonicalId, verifyConversationId } from "@/domains/agents/conversation";
+import { COUNT_PROPOSAL_KIND } from "@/domains/agents/proposal";
 import { proposalJson, withProposalScope, type ProposalRequestContext } from "@/lib/pilot/agent-proposal-http";
 import { pilotJson } from "@/lib/pilot/scope-context";
 
@@ -26,7 +27,8 @@ async function ownedId(params: Params, context: ProposalRequestContext): Promise
 
 /**
  * Reload: the caller's conversation in the selected venue, its newest turns
- * oldest first, each with the current status of the proposal it made. Only
+ * oldest first, each with the current status of the proposal it made (a
+ * receive or an exact count). Only
  * the owner can read it; anything else is 404 with the same sentence.
  */
 export async function GET(request: Request, { params }: { params: Params }): Promise<Response> {
@@ -42,10 +44,17 @@ export async function GET(request: Request, { params }: { params: Params }): Pro
     if (!stored) return pilotJson(CONVERSATION_UNAVAILABLE, 404);
     const wanted = new Set(stored.turns.flatMap((turn) => (turn.proposalId ? [turn.proposalId] : [])));
     const statuses = new Map<string, string>();
+    const keep = (proposal: { id: string; status: string }) => {
+      if (wanted.has(proposal.id) && !statuses.has(proposal.id)) statuses.set(proposal.id, proposal.status);
+    };
     if (wanted.size > 0) {
-      for (const proposal of await createProposalDesk(context.client).list(context.scope)) {
-        if (wanted.has(proposal.id)) statuses.set(proposal.id, proposal.status);
-      }
+      for (const proposal of await createProposalDesk(context.client).list(context.scope)) keep(proposal);
+    }
+    // The receiving list holds receives only. A turn's proposal it did not list may be an exact count (0172):
+    // read counts by kind on the same session and scope, kept apart so counts never crowd receives out of either list.
+    if ([...wanted].some((proposalId) => !statuses.has(proposalId))) {
+      const counts = await createAnyProposalDesk(context.client).listByKind(context.scope, [COUNT_PROPOSAL_KIND]);
+      for (const proposal of counts.proposals) keep(proposal);
     }
     return proposalJson({
       scope: context.scope,

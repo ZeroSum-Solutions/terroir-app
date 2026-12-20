@@ -127,13 +127,14 @@ describe("runTurn: refusals reach no writer", () => {
     ["another business", { ...SIX, businessId: "10000000-0000-0000-0000-000000000002" }, "scope_mismatch"],
     ["a model-chosen proposal id", { ...SIX, proposalId: "a0000000-0000-0000-0000-000000000009" }, "intent_identity_supplied"],
     ["a model-chosen operation key", { ...SIX, operationKey: "60000000-0000-0000-0000-000000000009" }, "intent_identity_supplied"],
-    ["a non-receiving write", { kind: "count.commit", packageId: PACKAGE, counted: "6" }, "intent_invalid"],
+    ["a malformed count, as a count", { kind: "count.commit", packageId: PACKAGE, counted: "6" }, "intent_invalid"],
     ["a zero count", { ...SIX, packageCount: "0" }, "intent_invalid"],
     ["an extra field", { ...SIX, cost: "12.50" }, "intent_invalid"],
     ["a non-object", "receive 6", "intent_invalid"],
   ])("refuses %s", async (_label, intent, reason) => {
     const { run, store } = turn([{ kind: "propose", intent }]);
-    expect(await run).toEqual({ kind: "refused", reason });
+    const asCount = typeof intent === "object" && intent.kind === "count.commit" ? { proposalKind: "count.commit" } : {};
+    expect(await run).toEqual({ kind: "refused", reason, ...asCount });
     expect(store.calls).toEqual([]);
   });
 

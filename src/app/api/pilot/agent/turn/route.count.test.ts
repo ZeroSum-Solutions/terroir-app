@@ -33,10 +33,11 @@ const counter = (): TurnContext => {
   return { ...base, actor: { ...base.actor, capabilities: COUNTER }, screen: { route: "/pilot/count" } };
 };
 
-/** A stock read that cites one open bottle and one sealed lot at its place; its input names neither. */
+/** A stock read that cites one open bottle and one sealed lot at its place; its input names neither. Only the stock read is a count basis. */
+const STOCK_READ = { name: "stock_on_hand", description: "Synthetic stock read.", inputJsonSchema: { type: "object" } };
 const stockRead = () => toolsRunning(() => ({
-  data: { evidenceIds: [`bottle:${BOTTLE}`, `stock_lot:${LOT}@${PLACE}`] }, evidence: [], truncated: false }));
-const READ = { kind: "tool", callId: "c1", name: "catalog.find", input: {} };
+  data: { evidenceIds: [`bottle:${BOTTLE}`, `stock_lot:${LOT}@${PLACE}`] }, evidence: [], truncated: false }), () => [STOCK_READ]);
+const READ = { kind: "tool", callId: "c1", name: STOCK_READ.name, input: {} };
 const ITEMS = [{ kind: "bottle", bottleId: BOTTLE, countedRemainingMl: 400 }, { kind: "sealed", lotId: LOT, custodyLocationId: PLACE, countedPackages: 3 }];
 const COUNT = { kind: "propose", intent: { kind: "count.commit", items: ITEMS } };
 

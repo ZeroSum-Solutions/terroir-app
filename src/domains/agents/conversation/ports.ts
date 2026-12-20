@@ -1,6 +1,6 @@
 import type { AgentContext } from "../context/contract";
 import type { ModelMessage, ModelPort, ModelStep, ModelToolSpec } from "../model/port";
-import type { CountProposalView, CountProposalWriter, ProposalErrorCode, ProposalView } from "../proposal";
+import type { COUNT_PROPOSAL_KIND, CountProposalView, CountProposalWriter, ProposalErrorCode, ProposalView } from "../proposal";
 import type { ProposalWriter } from "../ports";
 import type { EvidenceRef, ToolRegistry } from "../tools/contract";
 import type { ReadState, TurnRead } from "./read-labels";
@@ -78,5 +78,12 @@ export type TurnResult =
     readState?: ReadState;
   }
   | { kind: "proposal"; proposal: ProposalView | CountProposalView; text: string }
-  | { kind: "refused"; reason: TurnRefusal }
+  | {
+    kind: "refused";
+    reason: TurnRefusal;
+    /** Set when an exact count was refused, so the sentence speaks of counting. Absent for a receive or an unknown kind. */
+    proposalKind?: typeof COUNT_PROPOSAL_KIND;
+    /** For a count's `capability_missing`: the grant columns the actor lacks, in `COUNT_CAPABILITIES` order. */
+    missingCapabilities?: string[];
+  }
   | { kind: "failed"; reason: TurnFailure };
