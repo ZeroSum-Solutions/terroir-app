@@ -232,6 +232,7 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
   // Pass 1: every use of a child binding is a direct call, checked in its helper.
   for (const id of identifiers) {
     if (ts.isImportSpecifier(id.parent) || ts.isImportClause(id.parent) || ts.isNamespaceImport(id.parent)) continue;
+    if (ts.isExportSpecifier(id.parent) && id.parent.propertyName && id.parent.name === id) continue; // one report per specifier
     const declaration = rawDeclaration(checker, id);
     if (!declaration || !childBindings.has(declaration)) continue;
     const imported = childBindings.get(declaration);
@@ -270,6 +271,7 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
     if (!value || !inRange(accepted(value))) problems.push(`${where} passes ${value ? unresolved(value) : "a timeout the scan cannot read"}`);
   };
   for (const id of identifiers) {
+    if (ts.isExportSpecifier(id.parent) && id.parent.propertyName && id.parent.name === id) continue; // one report per specifier
     const declaration = targetDeclaration(checker, id);
     const helper = declaration && helperDeclarations.get(declaration);
     if (!helper || (declaration as ts.FunctionDeclaration).name === id) continue;
