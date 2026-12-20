@@ -1,18 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
-import { deriveConversationId, RELOAD_TURN_LIMIT } from "@/domains/agents/conversation";
-import { countProposalSummary, proposalView } from "@/domains/agents/proposal-view.test-helper";
-import { FAKE_BUSINESS_A, FAKE_VENUE_A1, fakeScopeClient, type FakeResult } from "@/test/fixtures/pilot-scope-client";
+import { deriveConversationId, deriveTurnIdentity, RELOAD_TURN_LIMIT, type TurnContext } from "@/domains/agents/conversation";
+import { scriptedModel, toolsRunning } from "@/domains/agents/conversation/turn-fakes.test-helper";
+import { BOTTLE, LOT, PLACE, countProposalSummary, countProposalView, proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { FAKE_BUSINESS_A, FAKE_BUSINESS_B, FAKE_VENUE_A1, FAKE_VENUE_B1, fakeScopeClient, fakeVenueGrant, type FakeResult } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore, type MemoryConversationStore } from "../../turn/conversation-store.test-helper";
-import { ISSUED, OWNER, START_KEY } from "../../turn/turn-route.test-helper";
+import { FIRST_TURN, ISSUED, OWNER, START_KEY, placedContext } from "../../turn/turn-route.test-helper";
 
 const createClientMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock }));
+const transportClientMock = vi.hoisted(() => vi.fn());
+const resolveAssistantMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock, createClientWithTransport: transportClientMock }));
+vi.mock("../../turn/assistant", () => ({ resolveTurnAssistant: resolveAssistantMock }));
 vi.mock("@/lib/supabase/config", () => ({ requireSupabasePublicConfig: () => ({ url: "http://127.0.0.1:58321", publishableKey: "test" }) }));
 vi.mock("@/adapters/agents/conversation-store", async (importOriginal) =>
   (await import("../../turn/conversation-store.test-helper")).mockedStoreModule(importOriginal as never));
 
+import { POST } from "../../turn/route";
 import { DELETE, GET } from "./route";
 
 const SCOPE = { businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 };
@@ -36,14 +41,14 @@ function signIn(rpc: FakeResult | (() => Promise<FakeResult>) = { data: [proposa
 }
 
 /** A held conversation: turn n answered "Reply n.", turn 2 proposed PROPOSAL, turn 3 proposed one no longer listed. */
-function hold(count: number, scope = SCOPE) {
+function hold(count: number, scope = SCOPE, id = ISSUED) {
   const turns = new Map(Array.from({ length: count }, (_, index) => {
     const turn = index + 1;
     const proposalId = turn === 2 ? PROPOSAL : turn === 3 ? UNLISTED : null;
     return [turn, { turn, requestHash: "0".repeat(64), status: "answered" as const, admittedAt: 0, personText: `Message ${turn}.`,
       replyText: `Reply ${turn}.`, resultKind: proposalId ? "proposal" as const : "answer" as const, proposalId }];
   }));
-  store.held.set(ISSUED, { id: ISSUED, scope, startKey: START_KEY, lastTurn: count, turns });
+  store.held.set(id, { id, scope, startKey: START_KEY, lastTurn: count, turns });
 }
 
 beforeEach(() => {
@@ -91,6 +96,94 @@ describe("GET /api/pilot/agent/conversations/[id]: reload", () => {
     expect(body.turns.map((turn: { proposalStatus: string | null }) => turn.proposalStatus)).toEqual([null, "executed", "rejected"]);
     expect(person.rpcCalls.map((rpc) => rpc.name)).toEqual(["pilot_agent_list_proposals", "pilot_agent_list_proposals_by_kind"]);
     expect(person.rpcCalls[1].args).toEqual({ p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1, p_kinds: ["count.commit"] });
+  });
+
+  /** Answers the receiving read with `receiving` and the by-kind count read with `counts`. */
+  const lists = (receiving: FakeResult, counts: FakeResult) => signIn(async () =>
+    (person.rpcCalls.at(-1)?.name === "pilot_agent_list_proposals_by_kind" ? counts : receiving));
+  const statuses = async () => {
+    const response = await get();
+    expect(response.status).toBe(200);
+    return (await response.json()).turns.map((turn: { proposalStatus: string | null }) => turn.proposalStatus);
+  };
+
+  it.each([
+    ["another venue", { venueId: FAKE_VENUE_B1 }],
+    ["another business", { businessId: FAKE_BUSINESS_B }],
+    ["no venue", { venueId: null }],
+  ])("never attaches a count row for a stored turn's id that names %s", async (_label, foreign) => {
+    lists({ data: [], error: null }, { data: [countProposalSummary({ id: UNLISTED, status: "executed", ...foreign })], error: null });
+    hold(3);
+    expect(await statuses()).toEqual([null, null, null]);
+  });
+
+  it.each([
+    ["another venue", { venueId: FAKE_VENUE_B1 }],
+    ["another business", { businessId: FAKE_BUSINESS_B }],
+  ])("never attaches a receiving row for a stored turn's id that names %s", async (_label, foreign) => {
+    lists({ data: [proposalView({ id: PROPOSAL, status: "executed", ...foreign })], error: null }, { data: [], error: null });
+    hold(2);
+    expect(await statuses()).toEqual([null, null]);
+  });
+
+  it("compares scope ids case-insensitively, as the route canonicalises them", async () => {
+    // Hex letters, so the rows' uppercase ids differ from the scope's lowercase ones and only canonicalising matches them.
+    const business = "b0000000-0000-4000-8000-00000000000a";
+    const venue = "c0000000-0000-4000-8000-0000000000fe";
+    const upper = { businessId: business.toUpperCase(), venueId: venue.toUpperCase() };
+    expect(upper).not.toEqual({ businessId: business, venueId: venue });
+    const counts = { data: [countProposalSummary({ id: UNLISTED, status: "rejected", ...upper })], error: null };
+    const receiving = { data: [proposalView({ id: PROPOSAL, status: "executed", ...upper })], error: null };
+    person = fakeScopeClient({ user: { id: OWNER.userId },
+      rpc: async () => (person.rpcCalls.at(-1)?.name === "pilot_agent_list_proposals_by_kind" ? counts : receiving),
+      grants: { data: [fakeVenueGrant({ tenant_id: business, venue_id: venue })], error: null },
+      businesses: { data: [{ id: business, name: "Business C" }], error: null },
+      venues: { data: [{ id: venue, business_id: business, name: "Venue C1" }], error: null } });
+    createClientMock.mockResolvedValue(person);
+    const id = await deriveConversationId({ ...OWNER, businessId: business, venueId: venue }, START_KEY);
+    hold(3, { businessId: business, venueId: venue }, id);
+    const response = await get(id);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.scope).toEqual({ businessId: business, venueId: venue });
+    expect(body.turns.map((turn: { proposalStatus: string | null }) => turn.proposalStatus)).toEqual([null, "executed", "rejected"]);
+  });
+
+  it.each([
+    ["a database fault", { data: null, error: { code: "XX000", message: "internal" } }, "proposal_unavailable"],
+    ["a refusal", { data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } }, "STOCK_PERMISSION_DENIED"],
+    ["an unreadable list", { data: [{ kind: "count.commit", id: UNLISTED }], error: null }, "proposal_unreadable"],
+  ])("degrades to null statuses when only the count read fails with %s, logging only the error kind", async (_label, failure, reason) => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    lists({ data: [], error: null }, failure);
+    hold(2);
+    expect(await statuses()).toEqual([null, null]);
+    expect(person.rpcCalls.map((rpc) => rpc.name)).toEqual(["pilot_agent_list_proposals", "pilot_agent_list_proposals_by_kind"]);
+    expect(errors.mock.calls).toEqual([["[pilot/agent/conversations] count read degraded", { reason }]]);
+    errors.mockRestore();
+  });
+
+  it("logs nothing when the count read succeeds", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    lists({ data: [], error: null }, { data: [countProposalSummary({ id: UNLISTED, status: "rejected" })], error: null });
+    hold(3);
+    expect(await statuses()).toEqual([null, null, "rejected"]);
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  it("keeps the receiving list's status when the count read fails for another turn", async () => {
+    lists({ data: [proposalView({ id: PROPOSAL, status: "executed" })], error: null }, { data: null, error: { message: "internal" } });
+    hold(3);
+    expect(await statuses()).toEqual([null, "executed", null]);
+  });
+
+  it("still answers 503 when the receiving read fails, without reading counts", async () => {
+    lists({ data: null, error: { code: "XX000", message: "internal" } }, { data: [], error: null });
+    hold(2);
+    const response = await get();
+    expect(response.status).toBe(503);
+    expect(person.rpcCalls.map((rpc) => rpc.name)).toEqual(["pilot_agent_list_proposals"]);
   });
 
   it("keeps a receiving status from the receiving list even if a count row carries the same id", async () => {
@@ -146,6 +239,42 @@ describe("GET /api/pilot/agent/conversations/[id]: reload", () => {
   it("answers 503 when the store faults", async () => {
     store.read.mockRejectedValueOnce(new ConversationStoreFault("conversation_unavailable"));
     expect((await get()).status).toBe(503);
+  });
+});
+
+describe("a count turn, proposed through the turn route and reloaded", () => {
+  const STOCK_READ = { name: "stock_on_hand", description: "Synthetic stock read.", inputJsonSchema: { type: "object" } };
+  const ITEMS = [{ kind: "bottle", bottleId: BOTTLE, countedRemainingMl: 400 }, { kind: "sealed", lotId: LOT, custodyLocationId: PLACE, countedPackages: 3 }];
+  const counter = (): TurnContext => {
+    const base = placedContext();
+    return { ...base, actor: { ...base.actor, capabilities: ["can_count", "can_view_catalog"] }, screen: { route: "/pilot/count" } };
+  };
+
+  it("reloads the stored count wording with the status the by-kind read returns, through the real adapter and domain code", async () => {
+    type ProposeArgs = { p_id: string; p_business_id: string; p_venue_id: string; p_payload: { operationKey: string } };
+    const agent = { rpc: vi.fn(async (_name: string, args: ProposeArgs) => ({ error: null,
+      data: countProposalView({ id: args.p_id, businessId: args.p_business_id, venueId: args.p_venue_id, operationKey: args.p_payload.operationKey }) })) };
+    transportClientMock.mockResolvedValue(agent);
+    resolveAssistantMock.mockReturnValue({ buildContext: async () => counter(),
+      model: scriptedModel([{ kind: "tool", callId: "c1", name: STOCK_READ.name, input: {} }, { kind: "propose", intent: { kind: "count.commit", items: ITEMS } }]),
+      tools: toolsRunning(() => ({ data: { evidenceIds: [`bottle:${BOTTLE}`, `stock_lot:${LOT}@${PLACE}`] }, evidence: [], truncated: false }), () => [STOCK_READ]) });
+    const asked = await (await POST(new Request("http://127.0.0.1:3140/api/pilot/agent/turn", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...FIRST_TURN, message: "Count the reserve on the shelf." }) }))).json();
+    const { proposalId } = await deriveTurnIdentity(counter());
+    expect(asked.result).toMatchObject({ kind: "proposal", proposal: { kind: "count.commit", id: proposalId } });
+
+    signIn(async () => (person.rpcCalls.at(-1)?.name === "pilot_agent_list_proposals_by_kind"
+      ? { data: [proposalView({ id: PROPOSAL }), countProposalSummary({ id: proposalId, status: "executed" })], error: null }
+      : { data: [proposalView({ id: PROPOSAL })], error: null }));
+    const response = await get();
+    expect(response.status).toBe(200);
+    expect((await response.json()).turns).toEqual([{ turn: 1, status: "answered", personText: "Count the reserve on the shelf.",
+      replyText: "I proposed an exact count of 2 items (1 open bottle, 1 sealed lot). Nothing in stock changes until you confirm it.",
+      resultKind: "proposal", proposalId, proposalStatus: "executed" }]);
+    expect(person.rpcCalls).toEqual([
+      { name: "pilot_agent_list_proposals", args: { p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1 } },
+      { name: "pilot_agent_list_proposals_by_kind", args: { p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1, p_kinds: ["count.commit"] } },
+    ]);
   });
 });
 
