@@ -142,16 +142,24 @@ function candidates(rows: readonly CatalogEntryRow[], scored: readonly Scored[],
 export const CANDIDATE_LIMIT = 2_000;
 /** The most query words the database search is asked about; a longer query reads the whole list. */
 export const SEARCH_WORDS_MAX = 32;
+/**
+ * The longest word the database search accepts (migration 0173 refuses a longer
+ * one). Folding can lengthen a word past the query cap: one ligature becomes
+ * three letters, so such a query reads the whole list.
+ */
+export const SEARCH_WORD_MAX = 2_001;
 
 /**
  * Whether the database search can stand in for the whole list: at least one
  * word (with none, every row may match, and "all" needs the whole list), not
- * too many, and no character outside the Basic Multilingual Plane, so a word
- * has as many characters in the database as in JavaScript (where the slip
- * allowance and the word starts count UTF-16 units).
+ * too many, none longer than the database accepts, and no character outside
+ * the Basic Multilingual Plane, so a word has as many characters in the
+ * database as in JavaScript (where the slip allowance and the word starts
+ * count UTF-16 units).
  */
 export function searchable(words: readonly string[]): boolean {
-  return words.length > 0 && words.length <= SEARCH_WORDS_MAX && words.every((word) => !/[\uD800-\uDFFF]/.test(word));
+  return words.length > 0 && words.length <= SEARCH_WORDS_MAX
+    && words.every((word) => word.length <= SEARCH_WORD_MAX && !/[\uD800-\uDFFF]/.test(word));
 }
 
 /**
@@ -160,7 +168,7 @@ export function searchable(words: readonly string[]): boolean {
  * looks only at rows that share a loose word with the query or whose wine name
  * has no word, all of which the superset holds, and `orderByFit` is a total
  * order, so the answer is the same as over the whole list. No words, no
- * database search, or too many candidates: the whole list.
+ * database search, too many candidates or the search unavailable: the whole list.
  */
 async function readPool(ports: ToolPorts, scope: ToolScope, query: string | undefined): Promise<CatalogCandidates> {
   const words = searchWords(query ?? "");

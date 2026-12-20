@@ -185,8 +185,10 @@ export interface CatalogReadPort {
    * (`searchWords` output), found in the database: a superset, never fewer,
    * so the matcher run over them gives the same answer as over every row
    * (migration 0173). `approvedPackages` is the venue's whole approved count.
-   * `null` when more than `limit` rows are candidates. Optional: a port
-   * without it is read in full.
+   * `null` when more than `limit` rows are candidates, or when the search is
+   * unavailable (it timed out, or the database does not have it yet); a
+   * refusal of the caller's access throws. Optional: a port without it is
+   * read in full.
    */
   searchCandidates?(scope: ToolScope, words: readonly string[], limit: number): Promise<CatalogCandidates | null>;
 }

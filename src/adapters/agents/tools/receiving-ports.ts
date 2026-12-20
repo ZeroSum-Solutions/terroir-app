@@ -45,6 +45,13 @@ const entryOf = (row: z.infer<typeof catalogRowSchema>): CatalogEntryRow => ({
 const candidatesSchema = z.object({
   approved: z.number().int().min(0), more: z.boolean(), rows: z.array(catalogRowSchema),
 });
+/**
+ * The errors that say the search could not run, not that the caller may not
+ * read: a statement timeout, or code deployed before migration 0173 (function
+ * missing). The tool then reads the whole list, as it did before 0173. Every
+ * other error, a refusal of the caller's access (42501) included, still throws.
+ */
+const SEARCH_UNAVAILABLE = new Set(["57014", "42883", "PGRST202"]);
 
 /**
  * A page asked for `limit + 1` rows with an exact count is whole only when it
@@ -93,7 +100,10 @@ export function createCatalogReadPort(client: ReceivingDb): CatalogReadPort {
       const { data, error } = await client.rpc("pilot_agent_catalog_candidates", {
         p_business_id: scope.businessId, p_venue_id: scope.venueId, p_words: [...words], p_limit: limit,
       });
-      if (error) throw new CatalogReadUnavailable("catalog_search_unavailable");
+      if (error) {
+        if (SEARCH_UNAVAILABLE.has(String((error as { code?: unknown }).code))) return null;
+        throw new CatalogReadUnavailable("catalog_search_unavailable");
+      }
       const parsed = candidatesSchema.safeParse(data);
       if (!parsed.success) throw new CatalogReadUnavailable("catalog_search_unreadable");
       const { approved, more, rows } = parsed.data;

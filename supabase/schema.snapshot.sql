@@ -20494,3 +20494,5 @@ comment on function public.pilot_agent_catalog_candidates(uuid,uuid,text[],integ
  'Agent catalog search (0173): for a caller with the catalog capability at the venue, the venue''s approved count and a '
  'superset of the approved rows the in-memory catalog matcher could keep for these query words, or more=true and no '
  'rows when there are more than p_limit. 22023 invalid input, 42501 no catalog access.';
+
+notify pgrst,'reload schema';

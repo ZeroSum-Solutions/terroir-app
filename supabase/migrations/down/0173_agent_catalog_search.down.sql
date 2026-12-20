@@ -12,3 +12,5 @@ drop function catalog_search_internal.deletions(text,integer);
 drop function catalog_search_internal.name_sure(text);
 drop function catalog_search_internal.name_words(text);
 drop schema catalog_search_internal;
+
+notify pgrst,'reload schema';
