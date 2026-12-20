@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { wineDisplayName, wineTitle } from "./wine-display-name";
 
 describe("wineDisplayName", () => {
-  describe("BUG-01 — the exact strings Devin photographed", () => {
+  describe("BUG-01 — the exact strings the owner photographed", () => {
     it("drops the producer from the wine side-panel title", () => {
       // "Benoit Ente Benoit Ente, Puligny-Montrachet"
       expect(wineDisplayName("Benoit Ente", "Benoit Ente, Puligny-Montrachet"))
@@ -93,7 +93,7 @@ describe("wineDisplayName", () => {
 
 describe("wineTitle — BUG-02, the separator with no producer", () => {
   it("emits no leading comma when the producer is empty", () => {
-    // The exact string Devin photographed in the list builder.
+    // The exact string the owner photographed in the list builder.
     expect(wineTitle("", "Benjamin Leroux Vosne-Romanée", ", "))
       .toBe("Benjamin Leroux Vosne-Romanée");
   });

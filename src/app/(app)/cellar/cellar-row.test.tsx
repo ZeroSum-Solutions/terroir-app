@@ -111,7 +111,7 @@ describe("CellarRow", () => {
   it("BUG-01: renders the producer once when the name also starts with it", () => {
     // The shape migration 0137 leaves behind: `producer` recovered from
     // lwin_catalog, `name` still carrying it at the front. Rendering both
-    // verbatim is the "Benoit Ente Benoit Ente, Puligny-Montrachet" Devin
+    // verbatim is the "Benoit Ente Benoit Ente, Puligny-Montrachet" the owner
     // photographed. This row appears twice in the markup (mobile + desktop
     // layouts), so count occurrences rather than asserting on one.
     const markup = renderToStaticMarkup(

@@ -5,7 +5,7 @@ import { CellarGridView } from "./cellar-grid";
 import type { BinWine, GridData } from "./grid-types";
 
 /**
- * BUG-01 — the bin panel is the surface Devin photographed: it read
+ * BUG-01 — the bin panel is the surface the owner photographed: it read
  * "Puy Florent, Puy Florent, Merlot, Pays d'Oc". Nothing concatenates the
  * producer twice; a CSV import wrote the producer into `name` and migration
  * `0137` recovered it into its own column without touching `name`, so the row

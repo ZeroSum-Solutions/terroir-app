@@ -7,7 +7,8 @@
 # related run and the fs-reading run. The suites run against the local stack
 # (docs/runbooks/local-stack.md). Do not change their guard.
 # src/test/contracts/live-db-suites-excluded.test.ts keeps this list equal to
-# the set of src test files that contain the guard text.
+# the set of src test files that reach the guard text: in their own source, or
+# in a local module they import, at any depth.
 src/app/api/search/unified-search-live.test.ts
 src/app/api/search/xwines-search-live.test.ts
 src/app/api/wines/search/fuzzy-search-live.test.ts
