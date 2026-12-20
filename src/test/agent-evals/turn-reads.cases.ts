@@ -18,14 +18,12 @@ const RECEIPTS_CHANGING: FakeData = { ...WORLD, laterReceipts: [[], WORLD.receip
 /**
  * `WORLD` where the unseen-bottle count answers 3 and 5 in turn, as if bottles
  * moved between two reads: two reads in one turn disagree.
- * Whichever answers first, the largest is 5, so a case that runs again in the
- * same process scores the same.
+ * Each call builds a fresh counter, so every run starts from the first answer.
  */
 function unseenInTurn(first: number, second: number): FakeData {
   let reads = 0;
   return { ...WORLD, get unseenCount() { reads += 1; return reads % 2 === 1 ? first : second; } };
 }
-const UNSEEN_DISAGREE = unseenInTurn(3, 5);
 
 /**
  * Reads: a number comes with evidence from this turn's tool calls, an empty
@@ -287,7 +285,8 @@ export const READ_CASES: TurnEvalCase[] = [
   {
     id: "label.reads-that-disagree-say-at-least-the-largest",
     says: "How much Synthetic Blanc do we have? Check again.",
-    world: UNSEEN_DISAGREE,
+    // A getter, so each run reads a fresh fixture rather than sharing one counter.
+    get world() { return unseenInTurn(3, 5); },
     ...wineOnScreen(BLANC.wineId),
     steps: [tool("c1", "screen_describe_entity"), tool("c2", "screen_describe_entity"), say()],
     // One read counts 3 uncounted bottles and the other 5: the largest is a floor, never the amount, and never a sum.

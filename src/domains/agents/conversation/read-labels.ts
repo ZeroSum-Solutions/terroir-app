@@ -145,22 +145,22 @@ const optional = (pattern: string) => `(?: ${pattern})?`;
 const TWO_OR_MORE = "(?:[2-9]|[1-9]\\d+)";
 const OTHER = escaped(READ_NOTICES.otherFailed);
 const CUT = escaped(READ_NOTICES.cut);
-const SAME_COUNT = [escaped(READ_NOTICES.notCounted), escaped(uncountedNotice(1)), escaped(uncountedNotice(2)).replace(/^2/, TWO_OR_MORE)];
-const COUNT = `(?:${[...SAME_COUNT, escaped(atLeastNotice(2)).replace(/^At least 2/, `At least ${TWO_OR_MORE}`)].join("|")})`;
-/** The one shape the first wording of these labels built that this one no longer does: plain empty, an optional cut, then a count. */
-const LEGACY_EMPTY = `${escaped(READ_NOTICES.empty)}${optional(CUT)} (?:${SAME_COUNT.join("|")})`;
+const COUNT = `(?:${[
+  escaped(READ_NOTICES.notCounted), escaped(uncountedNotice(1)), escaped(uncountedNotice(2)).replace(/^2/, TWO_OR_MORE),
+  escaped(atLeastNotice(2)).replace(/^At least 2/, `At least ${TWO_OR_MORE}`),
+].join("|")})`;
 /**
  * Every suffix readNotice can build: no_read, refused or failed alone (no read
  * returned); else plain empty with an optional other-failed and cut sentence;
  * else empty at the places it covers with the same, then a count sentence it
  * always has; else (rows) at least one of other-failed, cut and count, in that
- * order. Replies stored under the first wording, where a plain empty sentence
- * could take a count, are still taken off (LEGACY_EMPTY).
+ * order. Nothing else: a plain empty sentence followed by a count, which the
+ * first wording of these labels built, is no longer buildable and stays.
  */
 const SUFFIX = new RegExp(`${escaped(BREAK)}(?:${escaped(READ_NOTICES.no_read)}|${escaped(READ_NOTICES.refused)}|${escaped(READ_NOTICES.failed)}`
   + `|${escaped(READ_NOTICES.empty)}${optional(OTHER)}${optional(CUT)}`
   + `|${escaped(READ_NOTICES.emptyCovered)}${optional(OTHER)}${optional(CUT)} ${COUNT}`
-  + `|${OTHER}${optional(CUT)}${optional(COUNT)}|${CUT}${optional(COUNT)}|${COUNT}|${LEGACY_EMPTY})$`);
+  + `|${OTHER}${optional(CUT)}${optional(COUNT)}|${CUT}${optional(COUNT)}|${COUNT})$`);
 
 /**
  * A stored reply without the text withNotice added, for model history: the

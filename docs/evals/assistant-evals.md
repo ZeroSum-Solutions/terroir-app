@@ -422,9 +422,9 @@ The stored reply keeps the sentences, so a retry of the same request returns the
 labelled reply byte for byte. Model history takes them off again
 (`stripReadLabels`, before the history clip), so the model sees only its own words.
 Only a trailing suffix that is exactly one readNotice can build, after the final
-blank line, is removed, and also a plain empty sentence, an optional cut sentence and
-a count that is not "at least", which replies stored before the covered empty
-sentence existed can end with; anything else stays. One ambiguity remains: a model-written
+blank line, is removed; anything else stays. A plain empty sentence followed by a
+count is no longer buildable, so a reply stored under the first wording that ends
+that way keeps its sentences in history. One ambiguity remains: a model-written
 final paragraph identical to a generated suffix is removed from history too.
 
 `stock_on_hand` and a described wine count the tracked bottles in scope at places the

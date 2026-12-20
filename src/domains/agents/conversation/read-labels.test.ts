@@ -253,11 +253,19 @@ describe("stripReadLabels", () => {
     }
   });
 
-  it("still takes off a suffix stored under the first wording, where a plain empty sentence took a count", () => {
-    const { cut, empty, notCounted } = READ_NOTICES;
-    for (const legacy of [`${empty} ${uncountedNotice(1)}`, `${empty} ${cut} ${uncountedNotice(3)}`, `${empty} ${notCounted}`,
-      `${empty} ${cut} ${notCounted}`, `${empty} ${cut} ${uncountedNotice(4321)}`]) {
-      for (const text of WORD_SHAPES) expect(stripReadLabels(`${text}\n\n${legacy}`)).toBe(text);
+  it("leaves a plain empty sentence followed by a count, which readNotice no longer builds", () => {
+    const { cut, empty, notCounted, otherFailed } = READ_NOTICES;
+    for (const uncounted of [null, 1, 3]) {
+      for (const truncated of [false, true]) {
+        const reads = [read({ read: "empty", truncated, uncounted })];
+        const notice = readNotice({ readState: readStateOf(reads, 0, 0), reads })!;
+        expect(notice === empty || notice.startsWith(`${empty} `)).toBe(false);
+      }
+    }
+    for (const suffix of [`${empty} ${uncountedNotice(1)}`, `${empty} ${uncountedNotice(3)}`, `${empty} ${notCounted}`,
+      `${empty} ${cut} ${uncountedNotice(1)}`, `${empty} ${cut} ${notCounted}`, `${empty} ${otherFailed} ${uncountedNotice(3)}`,
+      `${empty} ${atLeastNotice(3)}`]) {
+      for (const text of WORD_SHAPES) expect(stripReadLabels(`${text}\n\n${suffix}`)).toBe(`${text}\n\n${suffix}`);
     }
   });
 
