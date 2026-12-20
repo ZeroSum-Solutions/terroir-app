@@ -20,6 +20,7 @@ const refusedBySql = (words: readonly string[]) =>
 describe("catalog search limits", () => {
   it("are the limits the SQL function refuses past", () => {
     expect(SEARCH_WORD_MAX).toBe(sqlWordMax);
+    // The TypeScript word-count cap is meant to be lower than the SQL cap (32 against 64): at most equal is the safety bound.
     expect(SEARCH_WORDS_MAX).toBeLessThanOrEqual(sqlWordsMax);
   });
 

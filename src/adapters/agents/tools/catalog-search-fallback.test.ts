@@ -8,8 +8,9 @@ import { createCatalogReadPort } from "./receiving-ports";
 
 /**
  * The tool through the real catalog read port, over a client that answers the
- * search RPC as migration 0173 or PostgREST would. Where the search cannot
- * run, the answer is the whole-list answer; a refusal of access stays one.
+ * search RPC as migration 0173 or PostgREST would. Where the search does not
+ * exist yet, the answer is the whole-list answer; a refusal of access and a
+ * statement timeout stay refusals.
  */
 
 /** A client whose search RPC answers `answer` for these words; it reads no table. */
@@ -38,7 +39,7 @@ async function answers(query: string, answer: (words: string[]) => { data: unkno
   return { plain, viaSearch, searched: calls, lists };
 }
 
-describe("catalog_search through the real port: a search that cannot run reads the whole list", () => {
+describe("catalog_search through the real port: a search that does not exist yet reads the whole list", () => {
   it("a query that folds past the word limit is not sent to the database, and answers as the whole list does", async () => {
     // As the 0173 function: a word over its limit is refused (22023).
     const { plain, viaSearch, searched, lists } = await answers("\uFB03".repeat(QUERY_MAX), (words) =>
@@ -51,7 +52,6 @@ describe("catalog_search through the real port: a search that cannot run reads t
   });
 
   it.each([
-    ["a statement timeout", "57014"],
     ["a function the database does not have yet", "42883"],
     ["a function missing from the API schema cache", "PGRST202"],
   ])("%s answers as the whole list does", async (_, code) => {
@@ -64,6 +64,7 @@ describe("catalog_search through the real port: a search that cannot run reads t
 
   it.each([
     ["a refusal of the caller's catalog access", "42501"],
+    ["a statement timeout (the whole list would time out too)", "57014"],
     ["invalid input", "22023"],
     ["an error with no code", undefined],
   ])("%s stays a refusal and never reads the whole list", async (_, code) => {
