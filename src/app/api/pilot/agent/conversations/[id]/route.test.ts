@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
 import { deriveConversationId, deriveTurnIdentity, RELOAD_TURN_LIMIT, type TurnContext } from "@/domains/agents/conversation";
@@ -55,6 +55,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   store = resetConversationStore();
   signIn();
+});
+
+// clearAllMocks does not restore a spy: restore here so a failed assertion never leaves console.error silenced.
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("GET /api/pilot/agent/conversations/[id]: reload", () => {
@@ -160,7 +165,6 @@ describe("GET /api/pilot/agent/conversations/[id]: reload", () => {
     expect(await statuses()).toEqual([null, null]);
     expect(person.rpcCalls.map((rpc) => rpc.name)).toEqual(["pilot_agent_list_proposals", "pilot_agent_list_proposals_by_kind"]);
     expect(errors.mock.calls).toEqual([["[pilot/agent/conversations] count read degraded", { reason }]]);
-    errors.mockRestore();
   });
 
   it("logs nothing when the count read succeeds", async () => {
@@ -169,7 +173,6 @@ describe("GET /api/pilot/agent/conversations/[id]: reload", () => {
     hold(3);
     expect(await statuses()).toEqual([null, null, "rejected"]);
     expect(errors).not.toHaveBeenCalled();
-    errors.mockRestore();
   });
 
   it("keeps the receiving list's status when the count read fails for another turn", async () => {
