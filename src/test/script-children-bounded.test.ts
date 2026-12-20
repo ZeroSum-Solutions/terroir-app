@@ -26,6 +26,7 @@ import { CHECK_RUN_TIMEOUT_MS, main as selectTestsMain } from "../../scripts/ci/
 import * as stack from "../../scripts/db/stack.mjs";
 import { VIEWER_STEP_TIMEOUT_MS, runViewer } from "../../scripts/local/agent-viewer.mjs";
 import { vitestSelection } from "../../scripts/local/live-selection.mjs";
+import { main as verifyPhaseMain } from "../../scripts/local/verify-phase.mjs";
 import { MAX_CHILD_TIMEOUT_MS, UnboundedChildProcessError } from "./child-guard";
 
 const {
@@ -58,8 +59,9 @@ function outcome(action: () => unknown): unknown {
     action();
     return null;
   } catch (error) {
-    expect(error).not.toBeInstanceOf(UnboundedChildProcessError);
+    // The message first: a red run then prints the whole refusal and the call it names.
     expect(String((error as Error).message)).not.toMatch(GUARD_REFUSAL);
+    expect(error).not.toBeInstanceOf(UnboundedChildProcessError);
     return error;
   }
 }
@@ -173,6 +175,14 @@ describe("other script modules src tests import: their synchronous children unde
     expect(started()).toEqual(["pnpm exec tsx scripts/local/agent-viewer-fixture.ts provision"]);
   });
 
+  it("verify-phase main refuses a worker environment before its unbounded whole-run child can start", () => {
+    // run() in verify-phase.mjs spawns the whole verified run with no timeout (a bound at or
+    // below the guard's ceiling could kill a long live run). It is reachable only through main(),
+    // whose first check refuses any process environment but the wrapper's clean one: a worker never gets there.
+    expect(() => verifyPhaseMain(["src/fake-live.test.ts"])).toThrow(/clean process environment/);
+    expect(started()).toEqual([]);
+  });
+
   it("collect-database-evidence runs psql under the guard and throws its failure", async () => {
     let error: unknown = null;
     try {
@@ -180,6 +190,7 @@ describe("other script modules src tests import: their synchronous children unde
     } catch (caught) {
       error = caught;
     }
+    expect(String((error as Error).message)).not.toMatch(GUARD_REFUSAL);
     expect(error).not.toBeInstanceOf(UnboundedChildProcessError);
     expect(String((error as Error).message)).toMatch(/Database evidence query failed/);
     // The query text spans lines, so count the children by their recorded prefix: one psql, nothing else.
