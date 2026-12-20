@@ -60,7 +60,7 @@ function readRecord(path) {
 export function processStartTime(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   const result = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
-    encoding: "utf8", timeout: 5_000, env: { PATH: process.env.PATH, LC_ALL: "C" },
+    encoding: "utf8", timeout: 5_000, killSignal: "SIGKILL", env: { PATH: process.env.PATH, LC_ALL: "C" },
   });
   const value = result.status === 0 ? result.stdout.trim() : "";
   return value || null;

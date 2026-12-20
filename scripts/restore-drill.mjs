@@ -81,15 +81,30 @@ function requireEnv(name) {
   return value;
 }
 
-function run(command, args, options = {}) {
-  const result = spawnSync(command, args, {
+// No drill duration is recorded (docs/RESTORE-DRILL.md); the one recorded drill restored a
+// dump whose largest table holds about 211,000 rows. Local steps (decrypt, untar, copy,
+// one psql statement) get five minutes. Starting the container (it may pull the image)
+// and pg_restore get fifteen, the child guard's ceiling. A step past its bound is killed.
+export const RESTORE_STEP_TIMEOUT_MS = 5 * 60 * 1000;
+export const RESTORE_LONG_STEP_TIMEOUT_MS = 15 * 60 * 1000;
+
+export function run(command, args, options = {}) {
+  const spawnOptions = {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
+    timeout: RESTORE_STEP_TIMEOUT_MS,
+    killSignal: "SIGKILL",
     ...options,
-  });
+  };
+  const result = spawnSync(command, args, spawnOptions);
+  const stderr = (result.stderr || "").trim();
+  if (result.error?.code === "ETIMEDOUT") {
+    // A killed step names its timeout, so a slow pg_restore never reads like a restore error.
+    throw new Error(`${command} ${args[0] ?? ""} timed out after ${spawnOptions.timeout} ms and was killed${stderr ? `: ${stderr}` : ""}`);
+  }
   if (result.status !== 0) {
     throw new Error(
-      `${command} ${args[0] ?? ""} failed: ${(result.stderr || result.error?.message || "").trim()}`,
+      `${command} ${args[0] ?? ""} failed: ${(stderr || result.error?.message || "").trim()}`,
     );
   }
   return result.stdout;
@@ -156,7 +171,7 @@ function getFreePort() {
 // A single successful pg_isready can land inside that transient instance,
 // moments before it shuts down for the restart, so this requires several
 // consecutive successes before declaring the container actually ready.
-function waitForPostgres(
+export function waitForPostgres(
   container,
   { retries = 60, delayMs = 1000, consecutiveRequired = 4 } = {},
 ) {
@@ -195,6 +210,25 @@ function waitForPostgres(
 // must be dropped (or left) as a unit with the extension — gives the dump's
 // own CREATE statements a clean slate to restore the production definitions
 // into.
+/** Stops the scratch container; its exit is ignored, and its bound keeps cleanup from hanging. */
+export function stopScratchContainer(container) {
+  spawnSync("docker", ["stop", "-t", "5", container], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
+}
+
+/** Starts the scratch database; it may pull the image, so it gets the long bound. */
+export function startScratchContainer({ containerName, password, port, dockerImage }, step = run) {
+  return step("docker", ["run", "-d", "--rm", "--name", containerName, "-e", `POSTGRES_PASSWORD=${password}`,
+    "-p", `127.0.0.1:${port}:5432`, dockerImage], { timeout: RESTORE_LONG_STEP_TIMEOUT_MS });
+}
+
+/** Restores the copied dump with pg_restore under the long bound. */
+export function restoreDump({ containerName, password }, step = run) {
+  return step("docker", ["exec", "-e", `PGPASSWORD=${password}`, containerName, "pg_restore",
+    "--username", "supabase_admin", "--dbname", "postgres", "--clean", "--if-exists",
+    "--no-owner", "--no-privileges", "--exit-on-error", "/tmp/restore.dump"],
+  { timeout: RESTORE_LONG_STEP_TIMEOUT_MS });
+}
+
 function dropNonExtensionEventTriggers(container, password) {
   run("docker", [
     "exec",
@@ -279,7 +313,7 @@ async function main() {
 
   const cleanup = () => {
     if (containerName && !keepWorkDir) {
-      spawnSync("docker", ["stop", "-t", "5", containerName], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
+      stopScratchContainer(containerName);
     }
     if (!keepWorkDir) {
       rmSync(workDir, { recursive: true, force: true });
@@ -297,14 +331,7 @@ async function main() {
   try {
     const payloadFile = join(workDir, "payload.tar");
     console.log("Decrypting artifact with the offline age identity...");
-    run("age", [
-      "--decrypt",
-      "--identity",
-      identityFile,
-      "--output",
-      payloadFile,
-      encryptedFile,
-    ]);
+    run("age", ["--decrypt", "--identity", identityFile, "--output", payloadFile, encryptedFile]);
 
     run("tar", ["-C", workDir, "-xf", payloadFile]);
     const dumpFile = findOne(workDir, ".dump");
@@ -325,43 +352,13 @@ async function main() {
     const port = await getFreePort();
     containerName = `terroir-restore-drill-${process.pid}`;
     const password = randomBytes(24).toString("hex");
-    run("docker", [
-      "run",
-      "-d",
-      "--rm",
-      "--name",
-      containerName,
-      "-e",
-      `POSTGRES_PASSWORD=${password}`,
-      "-p",
-      `127.0.0.1:${port}:5432`,
-      dockerImage,
-    ]);
+    startScratchContainer({ containerName, password, port, dockerImage });
     await waitForPostgres(containerName);
     dropNonExtensionEventTriggers(containerName, password);
 
     console.log("Restoring dump into the scratch database...");
     run("docker", ["cp", dumpFile, `${containerName}:/tmp/restore.dump`]);
-    run(
-      "docker",
-      [
-        "exec",
-        "-e",
-        `PGPASSWORD=${password}`,
-        containerName,
-        "pg_restore",
-        "--username",
-        "supabase_admin",
-        "--dbname",
-        "postgres",
-        "--clean",
-        "--if-exists",
-        "--no-owner",
-        "--no-privileges",
-        "--exit-on-error",
-        "/tmp/restore.dump",
-      ],
-    );
+    restoreDump({ containerName, password });
 
     const serviceFile = join(workDir, "restore.pg_service.conf");
     writeFileSync(

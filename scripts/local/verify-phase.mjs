@@ -195,8 +195,15 @@ function readJson(file) {
   }
 }
 
-function run(cmd, args, env) {
-  const result = spawnSync(cmd, args, { cwd: REPO_ROOT, env, stdio: "inherit" });
+/**
+ * The bound on one whole runner child (a vitest, live vitest or Playwright run): fifteen
+ * minutes, the child guard's ceiling. Six live suites (27 tests) took 45 s on the local stack.
+ */
+export const RUN_TIMEOUT_MS = 15 * 60 * 1000;
+
+export function run(cmd, args, env, timeout = RUN_TIMEOUT_MS) {
+  const result = spawnSync(cmd, args, { cwd: REPO_ROOT, env, stdio: "inherit", timeout, killSignal: "SIGKILL" });
+  if (result.error?.code === "ETIMEDOUT") throw new Error(`interrupted: ${cmd} timed out after ${timeout} ms and was killed`);
   if (result.signal) throw new Error(`interrupted: ${cmd} was stopped by ${result.signal}`);
   return result.status ?? 1;
 }
