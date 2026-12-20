@@ -170,9 +170,12 @@ describe.skipIf(!runLive).sequential("agent catalog search in the database (live
         const tool = (port: CatalogReadPort, input: LookupInput) => createReadToolRegistry({ ...createAgentToolPorts(client as unknown as ReceivingDb), catalog: port })
           .run(context({ maxRows: 1000, place: { businessId: business, venueId: a1 } }), "catalog_search", input);
         const timings: number[] = [];
+        const toolTimings: number[] = [];
+        const fallbackTimings: number[] = [];
         let searched = 0, tooMany = 0;
         for (const input of QUERIES) {
           const words = searchWords(input.query ?? "");
+          let usedSearch = false;
           if (searchable(words)) {
             const started = Date.now();
             const found = await catalog.searchCandidates!(scope, words, CANDIDATE_LIMIT);
@@ -180,18 +183,25 @@ describe.skipIf(!runLive).sequential("agent catalog search in the database (live
             if (found === null) tooMany += 1;
             else {
               searched += 1;
+              usedSearch = true;
               expect(found.approvedPackages).toBe(whole.length);
             }
           }
+          const toolStarted = Date.now();
           const viaSearch = await tool(catalog, input);
+          (usedSearch ? toolTimings : fallbackTimings).push(Date.now() - toolStarted);
           const viaList = await tool(listOnly, input);
           expect({ input, result: viaSearch }).toEqual({ input, result: viaList });
         }
         expect(searched).toBeGreaterThanOrEqual(30);
         expect(tooMany).toBeGreaterThanOrEqual(1);
         const p95 = percentile(timings, 0.95);
-        console.log(`catalog search live: ${whole.length} approved, ${timings.length} searches (${searched} with rows, ${tooMany} over ${CANDIDATE_LIMIT}), p50 ${percentile(timings, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, max ${Math.max(...timings).toFixed(1)} ms`);
+        const toolP95 = percentile(toolTimings, 0.95);
+        const ms = (values: number[]) => `p50 ${percentile(values, 0.5)} ms, p95 ${percentile(values, 0.95)} ms, max ${Math.max(...values)} ms`;
+        console.log(`catalog search live: ${whole.length} approved, ${timings.length} searches (${searched} with rows, ${tooMany} over ${CANDIDATE_LIMIT})`);
+        console.log(`catalog search live: search call ${ms(timings)}; whole tool call through the search (${toolTimings.length}) ${ms(toolTimings)}; whole-list fallback (${fallbackTimings.length}) ${ms(fallbackTimings)}`);
         expect(p95).toBeLessThan(1000);
+        expect(toolP95).toBeLessThan(1000);
 
         // Another person's search: no grant at this venue, refused.
         const outsider = await signIn(seeded, "noGrant");
