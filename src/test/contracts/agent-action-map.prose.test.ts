@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { CLEARING_BASE, CLEARING_CASES, CLEARING_CONTENTS } from "./agent-action-map.clearing";
 import * as actionMapData from "./agent-action-map.data";
 import { actionRows, notCovered, outsideTheMap, proposalTransportUsers, scope } from "./agent-action-map.data";
-import { clearingWordingHits, dataLineCounts, lineBreakStrings, splitActionMap, type DataLine } from "./agent-action-map.prose";
+import { clearingWordingHits, dataLineCounts, expectedDataLines, lineBreakStrings, splitActionMap, type DataLine } from "./agent-action-map.prose";
 import { renderActionMap, type ActionMapData } from "./agent-action-map.render";
 
 const DOC = "docs/agent/action-map.md";
@@ -240,6 +240,56 @@ describe("each section renders exactly one data line per data entry", () => {
       expect(splitActionMap(text).fixed).toEqual(splitActionMap(base).fixed);
       expect(clearingWordingHits(splitActionMap(text).data)).toEqual([]);
       expect(dataLineCounts(splitActionMap(text).data)).not.toEqual(expectedCounts(SYNTHETIC));
+    }
+  });
+});
+
+describe("each data line is the text of its own entry, in order", () => {
+  it("holds for the render of the real data and the committed doc, in every section", () => {
+    expect(splitActionMap(real).data).toEqual(expectedDataLines(data));
+    expect(splitActionMap(committed).data).toEqual(expectedDataLines(data));
+  });
+
+  it("holds for a synthetic map with a clearing case in every cell form", () => {
+    const withCase: ActionMapData = { ...SYNTHETIC, clearingCases: CLEARING_CASES.filter((c) => c.expected.kind !== "passes" || c.outside.length > 0) };
+    expect(splitActionMap(renderActionMap(withCase)).data).toEqual(expectedDataLines(withCase));
+  });
+
+  // The probe from the review: the swap keeps the fixed pin, the counts and the word guard (Not covered is exempt from it).
+  it("fails when the renderer swaps a Not covered line for its own text", () => {
+    const base = renderActionMap(SYNTHETIC);
+    expect(base).toContain("- A synthetic limit.");
+    const text = base.replace("- A synthetic limit.", "- Every exclusion clears every file under it.");
+    expect(splitActionMap(text).fixed).toEqual(splitActionMap(base).fixed);
+    expect(dataLineCounts(splitActionMap(text).data)).toEqual(expectedCounts(SYNTHETIC));
+    expect(clearingWordingHits(splitActionMap(text).data)).toEqual([]);
+    expect(splitActionMap(text).data).not.toEqual(expectedDataLines(SYNTHETIC));
+  });
+
+  it("fails when the renderer reorders two lines of one section", () => {
+    const two: ActionMapData = { ...SYNTHETIC, notCovered: ["A first limit.", "A second limit."] };
+    const base = renderActionMap(two);
+    expect(splitActionMap(base).data).toEqual(expectedDataLines(two));
+    const text = base.replace("- A first limit.\n- A second limit.", "- A second limit.\n- A first limit.");
+    expect(text).not.toEqual(base);
+    expect(splitActionMap(text).fixed).toEqual(splitActionMap(base).fixed);
+    expect(dataLineCounts(splitActionMap(text).data)).toEqual(expectedCounts(two));
+    expect(splitActionMap(text).data).not.toEqual(expectedDataLines(two));
+  });
+
+  it("fails when one word of one line changes, in each section", () => {
+    const base = renderActionMap(SYNTHETIC);
+    for (const [from, to] of [
+      ["| a | `src/app/api/pilot/zz/route.ts` | POST |", "| b | `src/app/api/pilot/zz/route.ts` | POST |"],
+      ["- `src/zz/`: A synthetic reason.", "- `src/zz/`: A synthetic excuse."],
+      ["- a `POST` export: ", "- a `PUT` export: "],
+      ["- A synthetic limit.", "- A synthetic bound."],
+      ["- `src/zz.ts`: A synthetic reason.", "- `src/zz.ts`: A synthetic excuse."],
+    ]) {
+      expect(base).toContain(from);
+      const text = base.replace(from, to);
+      expect(dataLineCounts(splitActionMap(text).data)).toEqual(expectedCounts(SYNTHETIC));
+      expect(splitActionMap(text).data).not.toEqual(expectedDataLines(SYNTHETIC));
     }
   });
 });
