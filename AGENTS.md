@@ -75,7 +75,8 @@ One workflow runs: `.github/workflows/rebuild-source.yml`, one job on a GitHub-h
     (`vitest --changed`) plus every test that reads files with fs; the changed file is linted when it
     is in the lint scope. The fs-reading run also takes every test that imports the pilot fixture
     (quoted or template specifier), and every test whose import, `require` or `vi.mock`-style call
-    names its module with a template that has an expression: no scan can resolve that module.
+    names its module with something other than a plain literal (a template with an expression, a
+    concatenation, a variable): no scan can resolve that module.
   - Prose (a file under `docs/`, or Markdown outside `public/` except a root file whose name starts
     with a dot) and the known plain root files
     (`PLAIN_ROOT_FILES` in the selector): the same related run plus every test that reads files with fs,

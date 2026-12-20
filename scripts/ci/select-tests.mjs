@@ -76,24 +76,49 @@ function importsPilotFixture(file, text) {
     (spec.startsWith("@/") ? posix.join("src", spec.slice(2)) : posix.join(posix.dirname(file), spec)) === PILOT_FIXTURE);
 }
 
+/** Whitespace and comments, which may stand before a specifier: import(/* @vite-ignore *\/ `./${name}`). */
+const GAP = String.raw`(?:\s|/\*[\s\S]*?\*/|//[^\n]*(?:\n|$))*`;
+/** The callee of a call that names a module: vi.mock, vi.doMock, vi.importActual, vi.importMock (vi?. too),
+ * importActual, import and require. */
+const CALLEE = String.raw`(?:\bvi\s*\??\.\s*(?:mock|doMock|importActual|importMock)|(?<![\w$.])(?:importActual|import|require))\b\s*`;
 /**
- * Every form that names a module: `from` and side-effect `import`, import(), require(), and vi.mock,
- * vi.doMock, vi.importActual, vi.importMock and importActual calls (type arguments allowed before the
- * parenthesis), each with a quoted string or a template literal as the specifier (the first argument).
+ * A call to one of those callees, with type arguments of any angle depth before the parenthesis. A ; ends
+ * them outside braces, and parentheses and braces inside them balance one level deep (typeof import("./m"),
+ * () => void, { a: string; b: number }). Deeper type arguments fall to GENERIC_CALLEE below.
  */
-const MODULE_SPEC = new RegExp(String.raw`(?:\bfrom|(?<![\w$.])import(?=\s*["'\x60])|(?:\bvi\s*\.\s*(?:mock|doMock|importActual|importMock)|(?<![\w$.])(?:importActual|import|require))\b\s*(?:<(?:[^<>]|<[^<>]*>)*>)?\s*\()\s*(?:"([^"\n]*)"|'([^'\n]*)'|\x60([^\x60]*)\x60)`, "gu");
+const CALL = CALLEE + String.raw`(?:<(?:[^;(){}]|\([^()]*\)|\{[^{}]*\})*?>)?` + GAP + String.raw`\(`;
+/**
+ * Every form that names a module: `from` and side-effect `import`, and each call above, with a quoted
+ * string or a template literal as the specifier (the first argument).
+ */
+const MODULE_SPEC = new RegExp(String.raw`(?:\bfrom|(?<![\w$.])import(?=` + GAP + String.raw`["'\x60])|` + CALL + ")" + GAP
+  + String.raw`(?:"([^"\n]*)"|'([^'\n]*)'|\x60([^\x60]*)\x60)`, "gu");
+/** A call whose first argument is not a literal: a variable, a call or an expression. import(p) */
+const NON_LITERAL_CALL = new RegExp(CALL + GAP + String.raw`(?![\s/"'\x60)]|import\s*\()`, "gu");
+/** A call with no argument names no module: importActual<typeof import("./m")>() in a vi.mock factory. */
+const NO_ARGUMENT_CALL = new RegExp(CALL + GAP + String.raw`\)`, "gu");
+/** A callee with type arguments: when neither pattern above matches at its start, the call is unresolvable. */
+const GENERIC_CALLEE = new RegExp(CALLEE + "<", "gu");
+/** A literal specifier that is only the start of a concatenation: import("./" + name). */
+const CONCATENATED = new RegExp(GAP + String.raw`\+`, "uy");
 
 /**
- * The module specifiers a source text names. A template literal with an expression cannot be resolved:
- * it is left out of the list and marks the text unresolvable.
+ * The module specifiers a source text names. A specifier the scan cannot resolve (a template literal with
+ * an expression, a concatenation, or a first argument that is not a literal) is left out of the list and
+ * marks the text unresolvable.
  * @param {string} text @returns {{ specifiers: string[], unresolvable: boolean }}
  */
 export function moduleSpecifiers(text) {
   /** @type {string[]} */
   const specifiers = [];
-  let unresolvable = false;
-  for (const [, double, single, template] of text.matchAll(MODULE_SPEC)) {
-    if (template !== undefined && template.includes("${")) unresolvable = true;
+  const nonLiteral = [...text.matchAll(NON_LITERAL_CALL)];
+  const literal = [...text.matchAll(MODULE_SPEC)];
+  const starts = new Set([...nonLiteral, ...literal, ...text.matchAll(NO_ARGUMENT_CALL)].map(match => match.index));
+  let unresolvable = nonLiteral.length > 0 || [...text.matchAll(GENERIC_CALLEE)].some(match => !starts.has(match.index));
+  for (const match of literal) {
+    const [, double, single, template] = match;
+    CONCATENATED.lastIndex = (match.index ?? 0) + match[0].length;
+    if ((template !== undefined && template.includes("${")) || CONCATENATED.test(text)) unresolvable = true;
     else specifiers.push(double ?? single ?? template ?? "");
   }
   return { specifiers, unresolvable };
@@ -287,8 +312,9 @@ export function fsReadingTests(root = ".", /** @type {readonly string[]} */ scop
   return [...new Set(listed.flat())].sort()
     .filter(file => {
       const text = readFileSync(join(root, file), "utf8");
-      // A template specifier with an expression may name any module, a docs reader included, and
-      // vitest's graph cannot follow it either: such a test always runs (more tests, never fewer).
+      // An unresolvable specifier (a template with an expression, a concatenation, a variable) may name
+      // any module, a docs reader included, and vitest's graph cannot follow it either: such a test
+      // always runs (more tests, never fewer).
       return FS_READ_PATTERN.test(text) || importsPilotFixture(file, text) || moduleSpecifiers(text).unresolvable;
     });
 }

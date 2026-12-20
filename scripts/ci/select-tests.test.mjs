@@ -336,6 +336,48 @@ test("the fs scan follows a template import of the pilot fixture and always runs
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("an expression-template import() with a leading comment is in the fs-reading run", () => {
+  const dir = makeRepo({ "src/a/vite-ignore.test.ts": "const m = await import(/* @vite-ignore */ `./${name}`);\n" }, {});
+  try {
+    assert.deepEqual(fsReadingTests(dir, ["src"]), ["src/a/vite-ignore.test.ts"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the guard is reached through a comment-prefixed vi.mock and a nested-generic vi.importActual", () => {
+  const dir = makeRepo({
+    "src/test/live-guard.ts": `throw new Error("${guardText}");\n`,
+    "src/c/comment.test.ts": 'vi.mock(/* hoisted */ "../test/live-guard");\n',
+    "src/c/line-comment.test.ts": "vi.doMock( // the real module\n  '../test/live-guard');\n",
+    "src/c/generic.test.ts": 'await vi.importActual<Record<string, Map<string, number>>>("../test/live-guard");\n',
+    "src/c/braces.test.ts": 'await vi.importActual<{ a: string; b: number }>("../test/live-guard");\n',
+  }, {});
+  try {
+    for (const file of ["comment", "line-comment", "generic", "braces"]) {
+      assert.equal(selector.reaches(dir, `src/c/${file}.test.ts`, (/** @type {string} */ text) => text.includes(guardText)), true, file);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a specifier the scan cannot resolve marks the text unresolvable; a literal or no argument does not", () => {
+  const unresolvable = [
+    "import(/* @vite-ignore */ `./${name}`)", "vi.mock(/* c */ `../${dir}/m`)",
+    "vi.importActual<Record<string, Map<string, number>>>(`./${a}`)", "vi.importActual<{ a: string; b: number }>(`./${x}`)",
+    // Type arguments deeper than the pattern follows: never silently dropped, always unresolvable.
+    'vi.importActual<(cb: (n: number) => void) => void>("./deep")',
+    "const p = `./${x}`; await import(p)", 'import("./" + x)', "require(`./a` + x)", "vi?.mock(p)", "vi.doMock(path, () => ({}))",
+  ];
+  for (const form of unresolvable) assert.deepEqual(selector.moduleSpecifiers(`${form};`), { specifiers: [], unresolvable: true }, form);
+  const resolvable = {
+    'vi.mock(/* hoisted */ "./c")': ["./c"], "import(\n  // why\n  './l')": ["./l"], 'vi?.mock("./q")': ["./q"],
+    'vi.importActual<Record<string, Map<string, number>>>("./a")': ["./a"], 'vi.importActual<{ a: string; b: number }>("./b")': ["./b"],
+    'vi.mock(import("./v"))': ["./v"], "importActual()": [], "x.import(p); myrequire(p); obj.require(q)": [],
+    'vi.mock("./f", async importActual => ({ ...(await importActual<typeof import("./f")>()) }))': ["./f", "./f"],
+  };
+  for (const [form, specifiers] of Object.entries(resolvable)) {
+    assert.deepEqual(selector.moduleSpecifiers(`${form};`), { specifiers, unresolvable: false }, form);
+  }
+});
+
 test("a root Markdown file whose name starts with a dot is a root dotfile: every full list", () => {
   for (const file of [".notes.md", ".github.md"]) {
     assert.equal(classifyFile(file), "shared", file);
