@@ -3,7 +3,9 @@
 // carries a timeout the child guard accepts (src/test/child-guard.ts): the
 // stack helpers in scripts/db/stack.mjs, and the exported entry points of the
 // other script modules src tests import (select-tests, live-selection,
-// agent-viewer, collect-database-evidence).
+// agent-viewer, collect-database-evidence). The CLI-only children (verify-phase
+// and restore-drill run(), the types generators and the pinned-image check) are
+// driven through the small helpers those scripts export for this test.
 //
 // The live suites reach stack.mjs through src/test/live-db-target.ts and
 // scripts/local/live-verification.mjs. Without a timeout the guard refuses the
@@ -26,13 +28,18 @@ import { CHECK_RUN_TIMEOUT_MS, main as selectTestsMain } from "../../scripts/ci/
 import * as stack from "../../scripts/db/stack.mjs";
 import { VIEWER_STEP_TIMEOUT_MS, runViewer } from "../../scripts/local/agent-viewer.mjs";
 import { vitestSelection } from "../../scripts/local/live-selection.mjs";
-import { main as verifyPhaseMain } from "../../scripts/local/verify-phase.mjs";
+import * as verifyPhase from "../../scripts/local/verify-phase.mjs";
+import * as restoreDrill from "../../scripts/restore-drill.mjs";
+import * as typesDrift from "../../scripts/check-types-drift.mjs";
+import * as typesGenerator from "../../scripts/generate-supabase-types.mjs";
+import * as dbTypes from "../../scripts/db/types.mjs";
 import { MAX_CHILD_TIMEOUT_MS, UnboundedChildProcessError } from "./child-guard";
 
 const {
   NETWORK, candidateStatus, ensureNetwork, inspectContainer, inspectNetwork, inspectStackObject, projectVolumes,
   requireNetworkId,
 } = stack;
+const verifyPhaseMain = verifyPhase.main;
 const GUARD_REFUSAL = /needs an own enumerable timeout|UnboundedChildProcessError/;
 /** These children are short queries: a bound in seconds (at most a minute), not the guard's ceiling. */
 const QUERY_CEILING_MS = 60_000;
@@ -175,10 +182,9 @@ describe("other script modules src tests import: their synchronous children unde
     expect(started()).toEqual(["pnpm exec tsx scripts/local/agent-viewer-fixture.ts provision"]);
   });
 
-  it("verify-phase main refuses a worker environment before its unbounded whole-run child can start", () => {
-    // run() in verify-phase.mjs spawns the whole verified run with no timeout (a bound at or
-    // below the guard's ceiling could kill a long live run). It is reachable only through main(),
-    // whose first check refuses any process environment but the wrapper's clean one: a worker never gets there.
+  it("verify-phase main refuses a worker environment before its whole-run child can start", () => {
+    // main() first refuses any process environment but the wrapper's clean one, so a worker
+    // never reaches run(); the CLI-only block below drives run() itself.
     expect(() => verifyPhaseMain(["src/fake-live.test.ts"])).toThrow(/clean process environment/);
     expect(started()).toEqual([]);
   });
@@ -197,5 +203,80 @@ describe("other script modules src tests import: their synchronous children unde
     const text = started().join("\n");
     expect(text).toMatch(/^psql service=\S+ -X -A -t -q -v ON_ERROR_STOP=1 -c /);
     expect(text.match(/^(docker|supabase|git|pnpm|psql) /gm)).toEqual(["psql "]);
+  });
+});
+
+/** A helper a script exports for this test; undefined (and so a failure) when the script does not export it. */
+function exported<T>(module: object, name: string): T {
+  const value = (module as Record<string, unknown>)[name];
+  expect(typeof value, name).not.toBe("undefined");
+  return value as T;
+}
+
+type Run = (cmd: string, args: string[], env: NodeJS.ProcessEnv, timeout?: number) => number;
+type Spawned = { status: number | null };
+
+describe("CLI-only script children: each one starts under the child guard", () => {
+  it("bounds each long CLI child at or below the guard's ceiling", () => {
+    const bounds: Array<[object, string]> = [
+      [verifyPhase, "RUN_TIMEOUT_MS"], [restoreDrill, "RESTORE_STEP_TIMEOUT_MS"], [restoreDrill, "RESTORE_LONG_STEP_TIMEOUT_MS"],
+      [typesDrift, "GENERATOR_TIMEOUT_MS"], [typesGenerator, "LOCAL_GENERATOR_TIMEOUT_MS"],
+    ];
+    for (const [module, name] of bounds) {
+      const bound = exported<number>(module, name);
+      expect(Number.isInteger(bound) && bound > 0, name).toBe(true);
+      expect(bound, name).toBeLessThanOrEqual(MAX_CHILD_TIMEOUT_MS);
+    }
+    // The drift check waits for the generator it runs, so its bound is the longer one.
+    expect(exported<number>(typesDrift, "GENERATOR_TIMEOUT_MS"))
+      .toBeGreaterThan(exported<number>(typesGenerator, "LOCAL_GENERATOR_TIMEOUT_MS"));
+  });
+
+  it("verify-phase run() starts the whole verified run under the guard and returns its exit", () => {
+    const run = exported<Run>(verifyPhase, "run");
+    expect(outcome(() => expect(run("pnpm", ["exec", "vitest", "run"], process.env)).toBe(1))).toBeNull();
+    expect(started()).toEqual(["pnpm exec vitest run"]);
+  });
+
+  it("verify-phase run() kills a child that outlives its bound and says it timed out", () => {
+    fake("pnpm", "exec /bin/sleep 30");
+    const run = exported<Run>(verifyPhase, "run");
+    const error = outcome(() => run("pnpm", ["exec", "vitest", "run"], process.env, 300));
+    expect(String((error as Error).message)).toMatch(/^interrupted: pnpm timed out after 300 ms/);
+    expect(started()).toEqual(["pnpm exec vitest run"]);
+  });
+
+  it("restore-drill run() starts each step under the guard and throws its failure", () => {
+    const run = exported<(command: string, args: string[], options?: object) => string>(restoreDrill, "run");
+    const error = outcome(() => run("docker", ["cp", "fake.dump", "fake:/tmp/restore.dump"]));
+    expect(String((error as Error).message)).toMatch(/^docker cp failed: Error: No such object/);
+    expect(started()).toEqual(["docker cp fake.dump fake:/tmp/restore.dump"]);
+  });
+
+  it("check-types-drift spawnGenerator() starts the generator under the guard, plain and candidate", () => {
+    const script = join(dir, "fake-generator.mjs");
+    writeFileSync(script, `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(log)}, "generator " + process.argv.slice(2).join(" ") + "\\n");
+process.exit(3);
+`);
+    const spawnGenerator = exported<(flags: string[], script?: string) => Spawned>(typesDrift, "spawnGenerator");
+    for (const flags of [["--local"], ["--local", "--candidate"]]) {
+      expect(outcome(() => expect(spawnGenerator(flags, script).status).toBe(3))).toBeNull();
+    }
+    expect(started()).toEqual(["generator --local", "generator --local --candidate"]);
+  });
+
+  it("generate-supabase-types runLocalGenerator() runs supabase gen types under the guard", () => {
+    const runLocalGenerator = exported<(args: string[]) => Spawned>(typesGenerator, "runLocalGenerator");
+    const args = typesGenerator.localGeneratorArgs(["--local"]) as string[];
+    expect(outcome(() => expect(runLocalGenerator(args).status).toBe(1))).toBeNull();
+    expect(started()).toEqual(["supabase gen types typescript --local --schema public"]);
+  });
+
+  it("db/types assertPinnedImage() inspects the pinned image under the guard before it refuses", () => {
+    // It turns any failure into the refusal, the guard's included: the started log is the evidence.
+    const assertPinnedImage = exported<() => void>(dbTypes, "assertPinnedImage");
+    expect(() => assertPinnedImage()).toThrow(/the pinned generator image is not cached/);
+    expect(started()).toEqual([`docker image inspect ${dbTypes.PGMETA_IMAGE_ID} --format {{.Id}}`]);
   });
 });
