@@ -4,8 +4,13 @@
 # ("MANDATORY live-DB suite ... refusing to skip silently"). This repository's
 # CI has no database by design, so scripts/ci/select-tests.mjs adds one
 # --exclude flag per line to every vitest command it spawns: the full run, the
-# related run and the fs-reading run. The suites run against the local stack
-# (docs/runbooks/local-stack.md). Do not change their guard.
+# related run and the fs-reading run. None of them runs through
+# pnpm verify:phase either: live-suite admission refuses the -live files (they
+# name a Supabase client package and the service-role key), and the others get
+# neither the live runner nor the service-role key, so they skip. They are
+# withheld from CI and from verify:phase until they are ported to the shared
+# fixture; see "Prepared wrappers and disabled bootstrap" in
+# docs/runbooks/local-stack.md ("Refused today"). Do not change their guard.
 # src/test/contracts/live-db-suites-excluded.test.ts keeps this list equal to
 # the set of src test files that reach the guard text: in their own source, or
 # in a local module they import, at any depth.

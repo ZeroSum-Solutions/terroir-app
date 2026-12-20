@@ -1,9 +1,9 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { liveDbSuites, reaches } from "../../../scripts/ci/select-tests.mjs";
+import { LIVE_DB_LIST, liveDbSuites, reaches } from "../../../scripts/ci/select-tests.mjs";
 
 // Built in two parts so that this file never contains the guard text it searches for.
 const guardText = ["MANDATORY", "live-DB suite"].join(" ");
@@ -23,6 +23,10 @@ function guarded(root: string): string[] {
 }
 
 describe("mandatory live-database suites that CI does not run", () => {
+  it("keeps the list file, which the selector reads as empty when it is missing", () => {
+    expect(existsSync(join(process.cwd(), LIVE_DB_LIST)), `${LIVE_DB_LIST} is missing`).toBe(true);
+  });
+
   it("lists exactly the src test files that reach the mandatory guard", () => {
     const root = process.cwd();
     expect(liveDbSuites(root)).toEqual(guarded(root));
@@ -58,6 +62,8 @@ describe("mandatory live-database suites that CI does not run", () => {
       "src/c/template-mock.test.ts": "vi.mock(`../test/live-guard`);\n",
       "src/c/comment-import.test.ts": 'await import(/* @vite-ignore */ "../test/live-guard");\n',
       "src/c/line-comment-mock.test.ts": "vi.doMock( // the real module\n  '../test/live-guard');\n",
+      "src/c/optional-mock.test.ts": 'vi?.mock("../test/live-guard");\n',
+      "src/c/plain-require.test.ts": 'require("@/test/live-wrapper");\n',
     };
     const unreached: Record<string, string> = {
       "src/b/pure.test.ts": 'import { x } from "./x";\n',

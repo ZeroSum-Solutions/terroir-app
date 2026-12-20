@@ -9,18 +9,14 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
-  // P2 (docs/plans/2026-08-23-p2-identity-spine.md §5): the golden-vector
-  // contract test in src/domains/identity/normalize.test.ts dynamically
-  // imports P1's fixture generator directly from the sibling worktree
-  // terroir-vw-p1 (proving byte-for-byte agreement with the LIVE function,
-  // not a hand-copied snapshot of it). Vite's dev-server file-serving
-  // allowlist defaults to this project's own root and otherwise refuses
-  // to load files outside it — widen it to the shared parent directory so
-  // that one cross-worktree import resolves. Test/dev tooling only; never
-  // shipped.
+  // Vite's dev-server file-serving allowlist, kept at this project's root.
+  // The golden-vector contract test (src/domains/identity/normalize.unit.test.ts)
+  // dynamically imports the partner-cellar fixture generator, which now lives
+  // in this repository (scripts/fixtures/generate-partner-cellar.mjs), so no
+  // test needs a file outside the root. Test/dev tooling only; never shipped.
   server: {
     fs: {
-      allow: [path.resolve(__dirname, ".."), path.resolve(__dirname)],
+      allow: [path.resolve(__dirname)],
     },
   },
   test: {
@@ -45,12 +41,12 @@ export default defineConfig({
     )
       ? ["--no-experimental-webstorage"]
       : [],
-    // The full suite runs ~8 live-DB files in parallel against one local
-    // Supabase stack (P2 identity, P3 chunked import, the G1 containment
-    // suites); vitest's 5s default flaked roughly every other full run on
-    // whichever live test happened to lose the scheduling race. 30s is
-    // headroom, not permission to be slow — individual tests still finish
-    // in well under a second when the stack is idle.
+    // Headroom for the live-database suites, not permission to be slow.
+    // CI never runs them (scripts/ci/live-db-suites.txt excludes them), and
+    // verify:phase runs *-live.test.ts files one at a time, but a plain
+    // `vitest run` against the local stack still runs several live files in
+    // parallel on one Supabase stack, where vitest's 5s default flaked.
+    // Individual tests finish in well under a second on an idle stack.
     testTimeout: 30_000,
     hookTimeout: 30_000,
     // Coverage is opt-in (only computed when `vitest run --coverage` is

@@ -64,7 +64,7 @@ describe("live-DB skip banner", () => {
     expect(out).toContain("src/domains/import/import-hardening-live.test.ts");
 
     // And it must say how to fix it, or it is just noise.
-    expect(out).toContain("docs/runbooks/rebuild-release.md");
+    expect(out).toContain("docs/runbooks/local-stack.md");
     expect(out).not.toContain("skipped themselves");
     expect(out).not.toContain("CI runs them for real");
     expect(out).not.toContain("supabase:seed:local:apply");

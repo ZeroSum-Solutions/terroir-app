@@ -6298,6 +6298,10 @@ export type Database = {
         Args: { p_tenant_id: string; p_venue_id: string }
         Returns: Json
       }
+      pilot_agent_list_proposals_by_kind: {
+        Args: { p_kinds: string[]; p_tenant_id: string; p_venue_id: string }
+        Returns: Json
+      }
       pilot_agent_propose: {
         Args: {
           p_agent_role: string
@@ -6333,6 +6337,10 @@ export type Database = {
           p_undo_key: string
           p_venue_id: string
         }
+        Returns: Json
+      }
+      pilot_agent_view_proposal: {
+        Args: { p_business_id: string; p_id: string; p_venue_id: string }
         Returns: Json
       }
       pilot_assert_wine_facts: {
