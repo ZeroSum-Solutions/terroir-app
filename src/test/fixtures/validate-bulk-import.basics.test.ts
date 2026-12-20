@@ -20,6 +20,10 @@ import {
   validRow,
   RUNNER_SH,
   RUNNER_BOUND_MS,
+  VALIDATOR_BOUND_MS,
+  LARGE_VALIDATOR_BOUND_MS,
+  GENERATOR_BOUND_MS,
+  timeoutAbove,
   runValidator,
   runGenerator,
   tmp,
@@ -120,7 +124,7 @@ describe("validate-bulk-import.ts — multiline-record chunk-boundary regression
     expect(result.stdout).toContain("SpecialProducer|Special Reserve\nSecond Line|NV|750");
     expect(result.stdout).toContain("Chunks planned:    2");
     expect(result.stdout).toContain("=== RESULT: PASS ===");
-  }, 15_000);
+  }, timeoutAbove(VALIDATOR_BOUND_MS));
 });
 
 describe("validate-bulk-import.ts — nv_literal group (fix item 3)", () => {
@@ -135,7 +139,7 @@ describe("validate-bulk-import.ts — nv_literal group (fix item 3)", () => {
     // vintage text "NV" is a VALID row — the group is still tracked
     // separately so a regression back to rejection (or to silent numeric
     // coercion) is caught as a MISMATCH.
-    const result = runValidator(join(d, "partner-cellar-20k.csv"), join(d, "partner-cellar-20k.manifest.json"));
+    const result = runValidator(join(d, "partner-cellar-20k.csv"), join(d, "partner-cellar-20k.manifest.json"), LARGE_VALIDATOR_BOUND_MS);
     expect(result.status).toBe(0);
     const nvLiteralCount = manifest.nv_literal_rows.length;
     expect(nvLiteralCount).toBeGreaterThan(0);
@@ -145,7 +149,7 @@ describe("validate-bulk-import.ts — nv_literal group (fix item 3)", () => {
       `nv_literal: expected=${nvLiteralCount} seen=${nvLiteralCount} matched=${nvLiteralCount} (OK — expected-valid-under-current-importer)`,
     );
     expect(result.stdout).toContain("=== RESULT: PASS ===");
-  }, 20_000);
+  }, timeoutAbove(LARGE_VALIDATOR_BOUND_MS));
 });
 
 describe("validate-bulk-import.ts — per-record dirty attribution (fix item 5)", () => {
@@ -160,7 +164,7 @@ describe("validate-bulk-import.ts — per-record dirty attribution (fix item 5)"
     // after the clean ones) — see the chunk-emitter's verifyChunkBoundary()
     // note on why that does NOT get misattributed as a chunk-boundary
     // defect: it is a per-record content defect, independent of chunking.
-    const result = runValidator(join(d, "partner-cellar-20k.csv"), join(d, "partner-cellar-20k.manifest.json"));
+    const result = runValidator(join(d, "partner-cellar-20k.csv"), join(d, "partner-cellar-20k.manifest.json"), LARGE_VALIDATOR_BOUND_MS);
     expect(result.status).toBe(0);
 
     const byCategory: Record<string, number> = {};
@@ -190,7 +194,7 @@ describe("validate-bulk-import.ts — per-record dirty attribution (fix item 5)"
       );
     }
     expect(result.stdout).toContain("=== RESULT: PASS ===");
-  }, 20_000);
+  }, timeoutAbove(LARGE_VALIDATOR_BOUND_MS));
 });
 
 describe("validate-bulk-import.ts — --extras barcode/EAN-13 path (fix item 4)", () => {
@@ -207,13 +211,14 @@ describe("validate-bulk-import.ts — --extras barcode/EAN-13 path (fix item 4)"
     const result = runValidator(
       join(d, "partner-cellar-20k-extras.csv"),
       join(d, "partner-cellar-20k-extras.manifest.json"),
+      LARGE_VALIDATOR_BOUND_MS,
     );
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(new RegExp(`Rows with barcode:\\s+${manifest.barcode.rows_with_barcode}\\b`));
     expect(result.stdout).toMatch(new RegExp(`Valid check digits:\\s+${manifest.barcode.rows_with_barcode}\\b`));
     expect(result.stdout).not.toContain("Invalid check digits:");
     expect(result.stdout).toContain("=== RESULT: PASS ===");
-  }, 20_000);
+  }, timeoutAbove(LARGE_VALIDATOR_BOUND_MS));
 });
 
 describe("validate-bulk-import.ts — sha256 integrity check (fix item 2)", () => {
@@ -235,7 +240,7 @@ describe("validate-bulk-import.ts — sha256 integrity check (fix item 2)", () =
     expect(result.status).not.toBe(0);
     expect(result.stdout).toContain("MISMATCH");
     expect(result.stdout).toContain("=== RESULT: FAIL ===");
-  }, 15_000);
+  }, timeoutAbove(GENERATOR_BOUND_MS, VALIDATOR_BOUND_MS));
 });
 
 // ---------------------------------------------------------------------------
@@ -525,7 +530,7 @@ describe("run-bulk-import-test.sh — default no-arg flow (fix item 4)", () => {
   let result: ReturnType<typeof runBounded>;
   beforeAll(() => {
     result = runBounded("bash", [RUNNER_SH], RUNNER_BOUND_MS, { cwd: process.cwd() });
-  }, 30_000);
+  }, timeoutAbove(RUNNER_BOUND_MS));
 
   it("generates base + extras, validates both, and exits 0 with a final PASS line", () => {
     expect(result.status).toBe(0);
