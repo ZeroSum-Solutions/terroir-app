@@ -11,8 +11,8 @@ const testFile = /\.test\.(?:ts|tsx)$/u;
 
 /**
  * Src test files that carry the guard in their own text or in any local module they import, at any depth.
- * The import scan is the CI selector's own (scripts/ci/select-tests.mjs), so the list this contract requires
- * and the list the selector's tests require come from one scanner and cannot disagree.
+ * The import scan is the CI selector's own (scripts/ci/select-tests.mjs), so this contract and the selector's
+ * tests follow the same module forms. Files are listed from the tree here; the selector's tests list tracked files.
  */
 function guarded(root: string): string[] {
   return readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" })
