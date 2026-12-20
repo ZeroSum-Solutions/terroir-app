@@ -1,5 +1,6 @@
 import { proposalFailureMessage } from "../proposal";
 import type { TurnFailure, TurnRefusal, TurnResult } from "./ports";
+import { readNotice, withNotice } from "./read-labels";
 
 const REFUSALS: Partial<Record<TurnRefusal, string>> = {
   capability_missing: "Receiving is not assigned to you here, so I cannot propose it.",
@@ -21,10 +22,14 @@ const FAILURES: Record<TurnFailure, string> = {
   tools_unavailable: "The assistant is temporarily unavailable. Retry the same message.",
 };
 
-/** The plain sentence a person sees for a turn result. */
+/**
+ * The plain sentence a person sees for a turn result. An answer ends with the
+ * fixed text its reads earned (see read-labels.ts), after the model's words.
+ */
 export function turnResultMessage(result: TurnResult): string {
   switch (result.kind) {
     case "answer":
+      return withNotice(result.text, readNotice(result));
     case "proposal":
       return result.text;
     case "refused":

@@ -3,10 +3,12 @@
 // Live proof that scope resolution survives the Data API row cap. One synthetic
 // member gets more than 1,000 active catalog grants across synthetic businesses
 // and venues, signs in through the normal client, and resolves a selected venue
-// whose business, venue and grant ids sort last among the bulk rows. Raw reads of
-// the same member's grants pin the 1,000-row cap this fix exists for, show that
-// the selected grant lies past it in both the unordered and the id order, and
-// show that an exact count under row level security counts past the cap.
+// whose business, venue and grant ids sort last among the bulk rows, and a venue
+// whose grant an unordered read left out. Raw reads of the same member's grants pin
+// the 1,000-row cap this fix exists for: an unordered read leaves some visible grant
+// out (which one is not fixed: Postgres gives no row order without ORDER BY), an
+// id-ordered read leaves out the selected grant, and an exact count under row level
+// security counts past the cap.
 //
 // Runs only inside a verified run (pnpm verify:phase) with RUN_PILOT_FRESH_LIVE_TESTS=1,
 // like pilot-fresh-live.test.ts; see src/test/fixtures/pilot-fresh.ts. afterAll removes every row
@@ -102,6 +104,22 @@ function residualCounts(run: PilotFreshFixture, ids: Bulk | undefined): Record<s
   }));
 }
 
+/** Every grant id the member can see, read in id-ordered pages past the cap. */
+async function visibleGrantIds(): Promise<Set<string>> {
+  const read = await readAllPages(async (from, to, countRows) => {
+    const query = countRows
+      ? member.from("scope_grants").select("id", { count: "exact" })
+      : member.from("scope_grants").select("id");
+    return query.order("id").range(from, to);
+  }, z.object({ id: z.string() }));
+  if (!read.ok) throw new Error("the paged read of the member's grants failed");
+  const ids = new Set(read.rows.map((row) => row.id));
+  // The bulk grants and the fixture's own A1 grant, each once.
+  expect(ids.size).toBe(BULK + 1);
+  expect(bulk!.grants.every((id) => ids.has(id))).toBe(true);
+  return ids;
+}
+
 function request(businessId: string, venueId: string) {
   return new Request(`http://localhost/api/pilot/catalog?businessId=${businessId}&venueId=${venueId}`);
 }
@@ -146,15 +164,23 @@ describe.skipIf(!runLive)("scope resolution past the Data API row cap (live)", (
     expect(Number(codes)).toBe(6 * 7);
   });
 
-  test("an unpaged read is cut at 1,000 rows, and the selected grant is past them in either order", async () => {
+  test("an unpaged read is cut at 1,000 rows: unordered it leaves some visible grant out, by id it leaves the selected grant out", async () => {
     const target = bulk!.grants[BULK - 1];
+    const visible = await visibleGrantIds();
     const unordered = await member.from("scope_grants").select("id");
     const ordered = await member.from("scope_grants").select("id").order("id");
     expect(unordered.error).toBeNull();
     expect(ordered.error).toBeNull();
     expect(unordered.data).toHaveLength(CAP);
     expect(ordered.data).toHaveLength(CAP);
-    expect(unordered.data!.map((row) => row.id)).not.toContain(target);
+    // No ORDER BY: which rows come back is not fixed, so assert only what holds in any
+    // order. Every row is a distinct grant the member can see, and the rest are missing.
+    const returned = new Set(unordered.data!.map((row) => row.id));
+    expect(returned.size).toBe(CAP);
+    expect([...returned].every((id) => visible.has(id))).toBe(true);
+    expect([...visible].filter((id) => !returned.has(id))).toHaveLength(BULK + 1 - CAP);
+    // The fixture's own grant may be among the missing ones, so at least BULK - CAP bulk grants are.
+    expect(bulk!.grants.filter((id) => !returned.has(id)).length).toBeGreaterThanOrEqual(BULK - CAP);
     expect(ordered.data!.map((row) => row.id)).not.toContain(target);
     // Id order: every row returned sorts before the target, so it really is past the cap.
     expect(ordered.data!.every((row) => row.id < target)).toBe(true);
@@ -211,6 +237,28 @@ describe.skipIf(!runLive)("scope resolution past the Data API row cap (live)", (
     expect(await resolvePilotScope(request(business, venue), member)).toStrictEqual(expected);
     expect(await resolvePilotScope(request(business.toUpperCase(), venue.toUpperCase()), member))
       .toStrictEqual(expected);
+  });
+
+  test("a selected venue whose grant an unordered read left out resolves", async () => {
+    const ids = bulk!;
+    const unordered = await member.from("scope_grants").select("id");
+    expect(unordered.error).toBeNull();
+    expect(unordered.data).toHaveLength(CAP);
+    const returned = new Set(unordered.data!.map((row) => row.id));
+    // Prefer a grant other than the last one, which the test above already resolves.
+    const missing = ids.grants.map((id, i) => ({ id, i })).filter(({ id }) => !returned.has(id));
+    expect(missing.length).toBeGreaterThanOrEqual(BULK - CAP);
+    const { i } = missing.find((grant) => grant.i !== BULK - 1) ?? missing[0];
+    const expected = {
+      kind: "resolved",
+      actorUserId: fixture!.actors.a1.id,
+      actorId: freshId(fixture!.runId, "actor-a1"),
+      context: {
+        businessId: ids.businesses[i], businessName: `Q Bounds Business ${pad(i)} ${fixture!.runId}`,
+        venueId: ids.venues[i], venueName: `Q Bounds Venue ${pad(i)} ${fixture!.runId}`, role: "staff",
+      },
+    };
+    expect(await resolvePilotScope(request(ids.businesses[i], ids.venues[i]), member)).toStrictEqual(expected);
   });
 
   test("without a selection every context is offered past the cap, each one, in the documented order", async () => {

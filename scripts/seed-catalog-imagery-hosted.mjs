@@ -11,7 +11,7 @@
  *              name floor against that winery's cuvee.
  *   'producer' producer floor only — a real bottle from this house.
  * 'representative' is deliberately NOT written here: it says nothing about the
- * wine, and the point of this run is that Devin sees HIS wine.
+ * wine, and the point of this run is that the owner sees THEIR wine.
  */
 import { createClient } from "@supabase/supabase-js";
 import { config } from "dotenv";

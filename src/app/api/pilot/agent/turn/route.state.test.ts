@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
 import { ADMISSION_REFUSALS, ConversationRefusal, STALE_PENDING_MS, requestHash } from "@/domains/agents/conversation";
+import { READ_NOTICES } from "@/domains/agents/conversation/read-labels";
 import { APPROVAL, PACKAGE, fakeTools, scriptedModel } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { FAKE_BUSINESS_A, FAKE_VENUE_A1, fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore, type MemoryConversationStore } from "./conversation-store.test-helper";
@@ -139,6 +140,27 @@ describe("POST /api/pilot/agent/turn: model history comes from the store", () =>
       { role: "user", text: "Message 1." }, { role: "assistant", text: "Reply 1." },
       { role: "user", text: "Message 2." }, { role: "assistant", text: "Reply 2." },
       { role: "user", text: "Message 4." },
+    ]);
+  });
+
+  it("replays a labelled answer byte for byte, read sentence included", async () => {
+    const first = await (await POST(post({ ...FIRST_TURN, message: "Message 1." }))).json();
+    expect(first.message).toBe(`Noted.\n\n${READ_NOTICES.no_read}`);
+    expect(store.held.get(ISSUED)!.turns.get(1)!.replyText).toBe(first.message);
+    const replay = await (await POST(post({ ...FIRST_TURN, message: "Message 1." }))).json();
+    expect(replay.replay).toBe(true);
+    expect(replay.message).toBe(first.message);
+    expect(replay.turn.replyText).toBe(first.message);
+    expect(models[1].seen).toEqual([]);
+  });
+
+  it("gives the model only the words of a labelled earlier answer, while the store keeps the label", async () => {
+    await answered(1);
+    expect(store.held.get(ISSUED)!.turns.get(1)!.replyText).toBe(`Reply 1.\n\n${READ_NOTICES.no_read}`);
+    configure([{ kind: "say", text: "Reply 2." }]);
+    expect((await POST(post(next(2)))).status).toBe(200);
+    expect(models.at(-1)!.seen[0]).toEqual([
+      { role: "user", text: "Message 1." }, { role: "assistant", text: "Reply 1." }, { role: "user", text: "Message 2." },
     ]);
   });
 

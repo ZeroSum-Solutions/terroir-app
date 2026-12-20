@@ -147,7 +147,8 @@ describe("POST /api/pilot/agent/turn", () => {
     const body = await response.json();
     expect(body.result).toEqual({ kind: "answer", text: "Six bottles of Sample Reserve 2019 are on the open delivery.", grounded: true, refusals: [], evidenceTrimmed: false,
       evidence: [{ callId: "c1", tool: "catalog.find", observed: 1, dropped: 0, trimmed: false,
-        refs: [{ kind: "package", id: PACKAGE, label: "Sample Reserve 2019, 750 ml", asOf: "2026-12-01T10:00:00Z" }] }] });
+        refs: [{ kind: "package", id: PACKAGE, label: "Sample Reserve 2019, 750 ml", asOf: "2026-12-01T10:00:00Z" }] }],
+      reads: [{ callId: "c1", tool: "catalog.find", read: "rows", truncated: false }], readState: "rows" });
     expect(body.message).toBe("Six bottles of Sample Reserve 2019 are on the open delivery.");
     expect(transportClientMock).not.toHaveBeenCalled();
   });

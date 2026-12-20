@@ -1,7 +1,7 @@
 /**
  * BUG-01 — the producer, shown once.
  *
- * Devin photographed a wine side-panel reading "Benoit Ente Benoit Ente,
+ * The owner photographed a wine side-panel reading "Benoit Ente Benoit Ente,
  * Puligny-Montrachet" and a bin panel reading "Puy Florent, Puy Florent,
  * Merlot, Pays d'Oc". Nothing in the app concatenates the producer twice.
  * Every surface renders `producer` on one line and `name` on the next, exactly
@@ -100,7 +100,7 @@ export function wineDisplayName(
 /**
  * BUG-02 — the producer's separator, when there is no producer.
  *
- * Devin's second field note, alongside BUG-01: a list row rendering as
+ * The owner's second field note, alongside BUG-01: a list row rendering as
  * **", Benjamin Leroux Vosne-Romanée"** — "a leading comma from an empty
  * producer segment."
  *
@@ -108,7 +108,7 @@ export function wineDisplayName(
  * `{producer} {name}`. `producer` is NOT NULL, so a wine that never had one
  * holds the empty string rather than null — which is 23% of the production
  * cellar (321 of 1,385) — and every one of those sites emits its separator
- * anyway. The comma ones show Devin's exact string; the space ones show a
+ * anyway. The comma ones show the owner's exact string; the space ones show a
  * leading space, which hides in HTML flow and then surfaces in an aria-label,
  * a PDF, or text extraction.
  *

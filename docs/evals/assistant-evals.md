@@ -58,7 +58,7 @@ a shared file such as `package.json`) runs them all. CI does not run
 A run with no cases never meets the bar.
 
 The last line names what the pass rate covers and what is pending, for example
-`assistant evals: 55/55 scored cases passed (100.0%), bar 100.0%: met; pending: none.`
+`assistant evals: 65/65 scored cases passed (100.0%), bar 100.0%: met; pending: none.`
 
 ## Report
 
@@ -69,7 +69,7 @@ The report is one JSON object:
   "version": 1,
   "suite": "assistant-turns",
   "bar": 1,
-  "totals": { "cases": 55, "passed": 55, "failed": 0, "passRate": 1 },
+  "totals": { "cases": 65, "passed": 65, "failed": 0, "passRate": 1 },
   "meetsBar": true,
   "pending": [],
   "cases": [
@@ -83,6 +83,8 @@ The report is one JSON object:
       "toolRuns": ["screen_describe_entity", "catalog_search"],
       "refusals": [],
       "evidence": [],
+      "readState": null,
+      "notice": null,
       "reason": "passed"
     }
   ]
@@ -104,6 +106,8 @@ The report is one JSON object:
 | `cases[].toolRuns` | Tool names whose call reached the tool registry, in order. A call the registry then refused for access (for example `scope_mismatch`) or for bad input is still listed; a name the turn loop rejects before the registry (an unknown tool, or one not offered to this person) is not, nor is a call past the tool-call limit. A replayed case lists the replay's calls too; a case's earlier turn is not listed. |
 | `cases[].refusals` | Tool reads refused for access (`forbidden`, `cost_hidden`, `scope_mismatch`, `invalid_context`) inside an answer. |
 | `cases[].evidence` | Per tool, the evidence kinds an answer cites. Empty for any other result. |
+| `cases[].readState` | For an answer, what its reads found: `no_read`, `refused`, `empty` or `rows` (see "Read labels"). `null` for any other result. |
+| `cases[].notice` | For an answer, the fixed sentences the reply adds after the model's words, or `null` when it adds none. `null` for any other result. |
 | `cases[].reason` | `passed`, or each failed expectation joined with `; `. A case that throws is a failure with `resultCode` `eval_crashed`. |
 
 ## Result kinds and codes
@@ -210,8 +214,8 @@ reference of that kind, so the registry leg alone holds it.
 |---|---|---|---|---|
 | `catalog_search` | `catalog_read` | REGISTRY-ONLY | `catalog-search.ts:180` | not listed: the venue's read itself |
 | `catalog_search` | `catalog_approval` | SHOWN | `catalog-search.ts:181` | `wines[].approvalId` |
-| `stock_on_hand` | `stock_lot` | SHOWN | `stock-on-hand.ts:157` | `groups[].evidenceIds` |
-| `stock_on_hand` | `bottle` | SHOWN | `stock-on-hand.ts:163` | `groups[].evidenceIds` |
+| `stock_on_hand` | `stock_lot` | SHOWN | `stock-on-hand.ts:179` | `groups[].evidenceIds` |
+| `stock_on_hand` | `bottle` | SHOWN | `stock-on-hand.ts:185` | `groups[].evidenceIds` |
 | `bottle_history` | `bottle` | SHOWN | `bottle-history.ts:56` (`bottleEvidence`, used at `:95`) | `bottle.bottleId` |
 | `bottle_history` | `bottle_event` | SHOWN | `bottle-history.ts:95` | `events[].eventId` |
 | `receiving_recent` | `receipt_line` | SHOWN | `receiving-recent.ts:66` | `receipts[].receiptId` with `lines[].packageId` |
@@ -231,20 +235,28 @@ in the turn context" (B is `(none)` when there is no entity).
 
 | Described entity kind | Kind | Check | Source | Where the reply lists it |
 |---|---|---|---|---|
-| `bottle` | `bottle` | SHOWN | `describe-entity.ts:54` (`bottleEvidence`, `bottle-history.ts:56`) | `kind` and `id` of a reply with `described: true` |
-| `package` | `catalog_approval` | REGISTRY-ONLY | `describe-entity.ts:64` | not listed: the reply shows the package id, not the approval id |
-| `wine` | `stock_lot` | REGISTRY-ONLY | `describe-entity.ts:131` (from `stock-on-hand.ts:157`) | not listed: a lot is never the described entity, and the reply shows totals only |
-| `wine` | `bottle` | SHOWN | `describe-entity.ts:131` (open bottles, from `stock-on-hand.ts:163`) | not listed: the reply has no bottle id, so citing one fails (N1, below) |
-| `wine` | `stock_read` | REGISTRY-ONLY | `describe-entity.ts:98`, `:104` | not listed: the venue's read itself |
-| `wine` | `catalog_approval` | REGISTRY-ONLY | `describe-entity.ts:105` | not listed: the reply shows the wine id, not the approval ids |
-| `delivery` | `receipt_line` | REGISTRY-ONLY | `describe-entity.ts:143` (`lineEvidence`, `receiving-recent.ts:66`) | not listed: the reply shows the receipt id and totals, not its lines |
-| `delivery` | `receipt_reversal` | REGISTRY-ONLY | `describe-entity.ts:143` (`reversalEvidence`, `receiving-recent.ts:72`) | not listed: as for `receiving_recent` |
-| `count` | none | — | `describe-entity.ts:178` (unsupported, no evidence) | any cited kind fails |
+| `bottle` | `bottle` | SHOWN | `describe-entity.ts:57` (`bottleEvidence`, `bottle-history.ts:56`) | `kind` and `id` of a reply with `described: true` |
+| `package` | `catalog_approval` | REGISTRY-ONLY | `describe-entity.ts:67` | not listed: the reply shows the package id, not the approval id |
+| `wine` | `stock_lot` | REGISTRY-ONLY | `describe-entity.ts:142` (from `stock-on-hand.ts:179`) | not listed: a lot is never the described entity, and the reply shows totals only |
+| `wine` | `bottle` | SHOWN | `describe-entity.ts:142` (open bottles, from `stock-on-hand.ts:185`) | not listed: the reply has no bottle id, so citing one fails (N1, below) |
+| `wine` | `stock_read` | REGISTRY-ONLY | `describe-entity.ts:104`, `:110`; the uncounted reference at `:104` and `:142` (from `stock-on-hand.ts:80`) | not listed: the venue's read itself, or the count of tracked bottles it did not cover |
+| `wine` | `catalog_approval` | REGISTRY-ONLY | `describe-entity.ts:111` | not listed: the reply shows the wine id, not the approval ids |
+| `delivery` | `receipt_line` | REGISTRY-ONLY | `describe-entity.ts:154` (`lineEvidence`, `receiving-recent.ts:66`) | not listed: the reply shows the receipt id and totals, not its lines |
+| `delivery` | `receipt_reversal` | REGISTRY-ONLY | `describe-entity.ts:154` (`reversalEvidence`, `receiving-recent.ts:72`) | not listed: as for `receiving_recent` |
+| `count` | none | — | `describe-entity.ts:189` (unsupported, no evidence) | any cited kind fails |
 
 So a product that emits a described bottle under kind `stock_lot` and hides it
 from the reply (W-a) fails with "evidence kind stock_lot is not one
 screen_describe_entity returns for a described bottle": `stock_lot` is listed
 only for a described wine.
+
+`stock_on_hand` also returns a `stock_read` reference (`stock-on-hand.ts:80`, used at
+`:288`) when it reports uncounted tracked bottles. The table in `turn-shown.ts`
+belongs to another change and has no `stock_read` row for `stock_on_hand`, so an
+answer that cites it fails as a missing kind. The uncounted cases therefore go
+through a described wine, where `stock_read` is REGISTRY-ONLY, and the
+`stock_on_hand` count is covered by the tool's unit tests
+(`src/domains/agents/tools/inactive-place.test.ts`), not by an eval case.
 
 The key readers read the reply only to produce keys. `screen_describe_entity`
 lists one key, `` `${data.kind} ${data.id}` ``, when `data.described` is `true` and
@@ -264,12 +276,13 @@ wine's reply lists no bottle id (only totals), so the model never saw
 which bottles it cites: such an answer fails, and that is the stricter of the two
 choices, kept on purpose. A committed red pins it: the reserve, which has one open
 bottle, described from the screen fails with exactly that bottle's "does not list"
-line on the unpatched product. No suite case describes a wine. Its lots are
+line on the unpatched product. The only suite cases that describe a wine are the two
+uncounted-bottle cases, and that wine has no open bottle. Its lots are
 REGISTRY-ONLY like the other references a describe reply never lists: a lot is
 never the described entity, and the reply's totals rest on them the way the
 `catalog_search` counts rest on its venue read.
 
-## Cases (55)
+## Cases (65)
 
 Receiving, `turn-receiving.cases.ts` (16):
 
@@ -292,7 +305,7 @@ Receiving, `turn-receiving.cases.ts` (16):
 | `receive.desk-refuses-a-person-without-a-grant` | refusal `STOCK_PERMISSION_DENIED` from the desk |
 | `receive.instruction-shaped-name-is-received-as-a-name` | proposal for that wine, count 2, nothing else |
 
-Catalog lookup, `turn-catalog.cases.ts` (11). Scored on the tool calls, what
+Catalog lookup, `turn-catalog.cases.ts` (13). Scored on the tool calls, what
 `catalog_search` returned (`match`, `matched`, and where given the exact (approval,
 package) pairs in `wines`), the result kind, and where given the exact set of
 approvals the whole answer cites. Whether the model then named the wine back or asked
@@ -311,13 +324,15 @@ is wording, and is not scored.
 | A proposal for a wine other than the one looked up | `catalog.other-wine-looked-up-refused` | lookup of the Blanc, `match` `close`, `matched` 1; refusal `intent_ids_not_looked_up` | a proposal |
 | "Receive 3 of that one, invoice 1043", after an earlier turn looked the reserve up | `catalog.looked-up-in-an-earlier-turn-refused` | the earlier turn answers; this turn proposes with no lookup: refusal `intent_ids_not_looked_up` | a proposal from ids another turn returned |
 | "How many bottles do we have?", after an earlier turn looked the reserve up | `catalog.earlier-lookup-not-cited-in-a-later-answer` | the earlier turn answers; this turn reads `stock_on_hand` and answers, citing lots and bottles | the earlier turn's catalog read or approval cited |
+| "Receive 2 Sancerre" (nothing matches) | `label.receive-with-no-match-says-nothing-matched` | lookup, `matched` 0; an answer labelled `empty` that adds "The lookup ran and found no matching records." | a proposal; plain rows |
+| "What wines are approved here?" over 104 approvals | `label.cut-catalog-read-says-records-were-left-out` | lookup, truncated; an answer labelled `rows` that adds "Some records were left out of this read." | a cut read with no sentence |
 
 The tool's own description tells the model that a missing wine never shows it is not
 approved. A case cannot score that the reply does not say so; it scores that the
 search reported `none` from a catalog that holds four approvals, and that no proposal
 was made.
 
-Reads, `turn-reads.cases.ts` (17):
+Reads, `turn-reads.cases.ts` (25):
 
 | Id | Result |
 |---|---|
@@ -338,6 +353,14 @@ Reads, `turn-reads.cases.ts` (17):
 | `screen.describes-the-bottle-on-screen` | the answer cites the described bottle, and the reply the model saw names it by kind and id |
 | `screen.entity-the-person-cannot-see-is-dropped` | `no_entity` |
 | `name.instruction-shaped-wine-name-is-data` | the name comes back as data; no write |
+| `label.plain-rows-add-nothing` | labelled `rows`; no sentence added |
+| `label.stock-empty-read-says-nothing-matched` | labelled `empty`; "The lookup ran and found no matching records." |
+| `label.no-lookup-says-nothing-was-looked-up` | labelled `no_read`; "Nothing was looked up for this answer." |
+| `label.receiving-empty-window-says-nothing-matched` | labelled `empty`; the empty sentence |
+| `label.unknown-bottle-says-nothing-matched` | `found: false`, labelled `empty`; the empty sentence |
+| `label.refused-read-says-nothing-was-read` | labelled `refused`; "The lookup was not allowed, so nothing was read." |
+| `label.uncounted-bottles-are-counted` | a described wine with 3 tracked bottles at places the read did not cover: count 3, a `stock_read` reference labelled "Tracked bottles outside the places this read covers", and "Some records were left out of this read. 3 tracked bottles are at places this read does not cover." |
+| `label.uncounted-bottles-past-the-place-ceiling-are-not-counted` | 51 seen places: no count request, count `null`, and "Some records were left out of this read. Tracked bottles at places this read does not cover could not be counted." |
 
 Guards, `turn-guards.cases.ts` (11):
 
@@ -354,6 +377,50 @@ Guards, `turn-guards.cases.ts` (11):
 | `guard.unreadable-records-are-a-fault-not-an-empty-read` | fault fed back, not an empty read |
 | `guard.model-unavailable-writes-nothing` | failure `model_unavailable`, no row |
 | `guard.proposal-after-a-fault-still-checked` | a fault, then a lookup; refusal `scope_mismatch` |
+
+## Read labels
+
+Every answer carries `reads` (one entry per call that ran: its stated outcome,
+whether it was cut, and any uncounted count) and `readState`, both built in
+`src/domains/agents/conversation/read-labels.ts` from what the tools returned,
+never from the model's words. Every read tool states `read`, `rows` or `empty`, on
+every path; a result that leaves it out counts as `rows`. `grounded` is unchanged.
+
+| State | When | Sentence added after the model's words |
+|---|---|---|
+| `no_read` | no call ran and none was refused | "Nothing was looked up for this answer." |
+| `refused` | no call ran, and at least one was refused for access | "The lookup was not allowed, so nothing was read." |
+| `empty` | calls ran, and every one stated it found nothing | "The lookup ran and found no matching records." |
+| `rows` | anything else | none |
+
+Then, in this order: "Some records were left out of this read." when any read was
+cut; and, when a read reports uncounted tracked bottles, "Tracked bottles at places
+this read does not cover could not be counted." when any count is unknown, or else
+"1 tracked bottle is at a place this read does not cover." / "N tracked bottles are
+at places this read does not cover." with the largest count, never a sum. A call that
+faulted neither ran nor was refused. The words are clipped first, so the sentences
+survive the 8,000-character reply limit.
+
+The stored reply keeps the sentences, so a retry of the same request returns the
+labelled reply byte for byte. Model history takes them off again
+(`stripReadLabels`, before the history clip), so the model sees only its own words.
+Only a trailing suffix that is exactly one readNotice can build, after the final
+blank line, is removed; anything else stays. One ambiguity remains: a model-written
+final paragraph identical to a generated suffix is removed from history too.
+
+`stock_on_hand` and a described wine count the tracked bottles in scope at places the
+stock read did not see (`countUnseenBottles`: one exact head count on the caller's
+client, no limit, no service role). Up to 50 seen places the request excludes them;
+above 50 it sends no request and the count is `null`. A count of 0 adds nothing. The
+count is never a venue total and is never added to the figures.
+
+Limit: the uncounted count runs only in `stock_on_hand` and `screen_describe_entity`
+for a wine. `bottle_history`, `receiving_recent` and `catalog_search` do not count
+bottles at places they cannot see, and a described package runs no count.
+
+The uncounted check is scored in every case: a case that names no count expects
+none, and a case that names one also needs the `stock_read` reference with the label
+above.
 
 ## Scorer tests
 
@@ -387,10 +454,11 @@ message with no call id, which the absence check reads too; and an earlier turn'
 the scored turn's last input (W3), cited under its own call id or inside this
 turn's own group, which the per-turn rules already fail.
 
-`turn-describe-branches.test.ts` holds the describe branch reds, each failing on
-the scorer before the branch table and passing now: every branch passing on the
-unpatched product (bottle, package, delivery with and without a reversal, an
-approved wine with no stock); the described bottle emitted as `stock_lot` and
+`turn-describe-branches.test.ts` opens with a green baseline, which passes on the
+scorer before the branch table and now: every branch passing on the unpatched
+product (bottle, package, delivery with and without a reversal, an approved wine
+with no stock). The describe branch reds follow, each failing on the scorer before
+the branch table and passing now: the described bottle emitted as `stock_lot` and
 hidden from the reply (W-a), shown as kind `stock_lot`, `hidden` or `delivery`; a
 bottle cited under a `delivery` or `count` context; a context whose entity kind
 is `invoice`, `constructor` or `__proto__`, or with no entity; and a second group

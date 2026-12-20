@@ -20,7 +20,7 @@ describe("tool refusals are read by code", () => {
     "tells the model %s is a refusal, lists it in the answer and never calls the answer grounded", async (code) => {
       const { model, result } = go([LOOKUP, SAY], refusing(code));
       expect(await result).toEqual({ kind: "answer", text: SAY.text, grounded: false, evidence: [], evidenceTrimmed: false,
-        refusals: [{ callId: "call-1", tool: "catalog.find", code }] });
+        refusals: [{ callId: "call-1", tool: "catalog.find", code }], reads: [], readState: "refused" });
       const seen = lastToolMessage(model);
       expect(seen).toMatchObject({ refused: code });
       expect(seen.note).toMatch(/^[A-Z]/);

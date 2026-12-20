@@ -73,7 +73,21 @@ export type TurnEvalExpect = {
   portsNotCalled?: string[];
   /** No tool reply may carry a key matching this (default checked: none). */
   replyKeysExclude?: RegExp;
+  /** For an answer: what its reads add up to, as the turn labels it. */
+  readState?: ReadState;
+  /** For an answer: the fixed text the person sees after the model's words, exactly; null when none is added. */
+  notice?: string | null;
+  /**
+   * For an answer: tracked bottles at places a read did not cover, as the turn
+   * counted them (null when they could not be counted). Each such count must be
+   * cited by a `stock_read` ref with the fixed label. A case that leaves this
+   * out expects no uncounted bottles at all.
+   */
+  uncounted?: number | null;
 };
+
+/** How a turn labels its reads: none ran, only refused calls, every read empty, or some rows. */
+export type ReadState = "no_read" | "refused" | "empty" | "rows";
 
 /** One case as the report shows it. */
 export type TurnEvalCaseReport = {
@@ -92,6 +106,10 @@ export type TurnEvalCaseReport = {
   refusals: { tool: string; code: string }[];
   /** Evidence kinds the turn kept, per tool. */
   evidence: { tool: string; kinds: string[] }[];
+  /** For an answer: the turn's read label, or null. The runner always sets it. */
+  readState?: string | null;
+  /** For an answer: the fixed text added after the model's words, or null. The runner always sets it. */
+  notice?: string | null;
   /** "passed", or every missed expectation joined with "; ". */
   reason: string;
 };

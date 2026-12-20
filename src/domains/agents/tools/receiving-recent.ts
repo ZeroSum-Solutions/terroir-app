@@ -161,7 +161,7 @@ export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecent
         : costed === receipts.length ? "complete" as const : costed === 0 ? "unavailable" as const : "partial" as const;
       const truncated = linesCut || costsCut || (costCoverage !== undefined && costCoverage !== "complete");
       return { data: { asOf: observedAt, since, receipts, ...(totals ? { totals } : {}), ...(costCoverage ? { costCoverage } : {}) },
-        evidence, truncated };
+        evidence, truncated, read: receipts.length === 0 ? "empty" : "rows" };
     },
   };
 }

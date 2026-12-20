@@ -319,7 +319,7 @@ describe("what the page refuses to render", () => {
     // reaches the page only through a resolver, with its basis.
     const house = {
       ...aggregateHouseTaste([
-        { id: "n1", body: "", score: 90, tastedOn: null, createdAt: "2026-09-01", attributed: true, authorName: "Devin", descriptors: [] },
+        { id: "n1", body: "", score: 90, tastedOn: null, createdAt: "2026-09-01", attributed: true, authorName: "Avery", descriptors: [] },
         { id: "n2", body: "", score: 86, tastedOn: null, createdAt: "2026-09-01", attributed: true, authorName: "Sam", descriptors: [] },
       ]),
       notes: [],

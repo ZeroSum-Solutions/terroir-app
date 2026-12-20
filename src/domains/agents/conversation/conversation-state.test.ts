@@ -5,6 +5,7 @@ import {
   FAILED_TURN, HISTORY_TEXT_LIMIT, HISTORY_TURN_LIMIT, REPLY_TEXT_LIMIT, STALE_PENDING_MS, decideAdmission, historyFromTurns, requestHash,
   turnCompletion, type AdmissionInput, type StoredTurn,
 } from "./conversation-state";
+import { READ_NOTICES, uncountedNotice } from "./read-labels";
 
 const HASH = "a".repeat(64);
 const OTHER = "b".repeat(64);
@@ -84,6 +85,22 @@ describe("historyFromTurns", () => {
     expect(history.length).toBeLessThanOrEqual(20);
     expect(history[0]).toEqual({ role: "user", text: "question 21" });
     expect(history.at(-1)).toEqual({ role: "assistant", text: "answer 30" });
+  });
+
+  it("gives the model a labelled answer's words only, and leaves a reply that only looks labelled alone", () => {
+    const labelled = `answer 1\n\n${READ_NOTICES.empty} ${READ_NOTICES.cut} ${uncountedNotice(3)}`;
+    const lookalike = "answer 2\n\nThe lookup ran and found no matching wine.";
+    const history = historyFromTurns([turn(1, { replyText: labelled }), turn(2, { replyText: lookalike })], 3);
+    expect(history.filter((entry) => entry.role === "assistant").map((entry) => entry.text)).toEqual(["answer 1", lookalike]);
+  });
+
+  it("takes the label off before clipping, so a long answer keeps its words up to the limit", () => {
+    const words = "w".repeat(HISTORY_TEXT_LIMIT + 10);
+    const [, assistant] = historyFromTurns([turn(1, { replyText: `${words}\n\n${READ_NOTICES.no_read}` })], 2);
+    expect(assistant.text).toBe("w".repeat(HISTORY_TEXT_LIMIT));
+    const short = "w".repeat(HISTORY_TEXT_LIMIT - 5);
+    const [, kept] = historyFromTurns([turn(1, { replyText: `${short}\n\n${READ_NOTICES.no_read}` })], 2);
+    expect(kept.text).toBe(short);
   });
 
   it("clips each text to the former per-entry limit by code point", () => {

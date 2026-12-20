@@ -68,7 +68,7 @@ describe.skipIf(!hasLiveDb)("resolveReferenceProfile against a real database", {
       email: `reference-member-${run}@terroir.test`,
       password: "Reference-Test-123!",
       email_confirm: true,
-      user_metadata: { full_name: "Devin" },
+      user_metadata: { full_name: "Avery" },
     });
     if (mErr || !member) throw mErr ?? new Error("failed to create member");
     memberId = member.user.id;
@@ -206,7 +206,7 @@ describe.skipIf(!hasLiveDb)("resolveReferenceProfile against a real database", {
     expect(result.window!.value).toEqual({ start: 2025, end: 2035 });
     expect(result.window!.basis).toEqual({
       kind: "override",
-      by: "Devin",
+      by: "Avery",
       at: "2026-08-20T00:00:00.000Z",
     });
   });

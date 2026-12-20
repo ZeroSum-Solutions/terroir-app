@@ -6,7 +6,7 @@ import {
   type AgentTool, type EvidenceRef,
 } from "./contract";
 import { evidenceRef, wineLabel } from "./labels";
-import { assertScoped, type StockSnapshot, type ToolPorts, type WineIdentity } from "./ports";
+import { assertScoped, type StockSnapshot, type ToolPorts, type UnseenCount, type WineIdentity } from "./ports";
 
 const inputSchema = z.strictObject({
   packageId: toolUuid.optional().describe("Only this package (a wine in one bottle size)."),
@@ -56,15 +56,37 @@ type CompleteGroup = z.infer<typeof completeGroupSchema>;
 export const STOCK_COVERAGE_SCOPE = "active_places";
 export const ACTIVE_PLACES_NOTE = "Figures cover stock at active places only: a bottle at a place that has been "
   + "switched off is not counted, and bottle_history may still show it. An empty answer means none at active "
-  + "places, never none at the venue. uncountedBottlesPossible means a tracked bottle in scope may be at a place this "
-  + "read cannot see; its absence does not prove that every place was counted.";
+  + "places, never none at the venue. uncountedBottles.count is how many tracked bottles in scope this read cannot "
+  + "see at other places, never a venue total and never added to the figures; a null count means they could not be "
+  + "counted. Its absence does not prove that every place was counted.";
+
+/**
+ * Tracked bottles in scope at places the read did not see. Present only when
+ * the count is above zero, or null when it could not be counted.
+ */
+export const uncountedSchema = z.union([z.strictObject({ count: count.min(1) }), z.strictObject({ count: z.null() })]);
+export type UncountedBottles = z.infer<typeof uncountedSchema>;
+
+/** The fixed label of the ref that cites the count. */
+export const UNCOUNTED_LABEL = "Tracked bottles outside the places this read covers";
+
+/** The uncounted part of an answer, or null when the count found none. */
+export function uncountedOf(unseen: UnseenCount): UncountedBottles | null {
+  return unseen.count === 0 ? null : { count: unseen.count };
+}
+
+/** The ref that cites the count: one per read, apart from every stock record ref, as of the count's own request. */
+export function uncountedRef(ports: ToolPorts, scope: ToolScope, wineId: string | undefined): EvidenceRef {
+  return evidenceRef("stock_read", `${scope.venueId}:uncounted${wineId === undefined ? "" : `:${wineId.toLowerCase()}`}`,
+    UNCOUNTED_LABEL, ports.now().toISOString());
+}
 
 const outputSchema = z.strictObject({
   asOf: isoTime,
   /** Always "active_places": what the figures, and an empty answer, cover. */
   coverageScope: z.literal(STOCK_COVERAGE_SCOPE),
-  /** Present only when a live tracked bottle in scope sits, or may sit, at a place the stock read did not see. */
-  uncountedBottlesPossible: z.literal(true).optional(),
+  /** Present only when live tracked bottles in scope sit at places the stock read did not see, or could not be counted. */
+  uncountedBottles: uncountedSchema.optional(),
   groups: z.array(groupSchema),
   /** Present only when every group is shown in full: a partial total is never returned. */
   totalsAtActivePlaces: z.strictObject({ sealedPackages: count, openBottles: count, openRemainingMl: count, groups: count })
@@ -132,7 +154,7 @@ function checkConsistent(snapshot: StockSnapshot, slot: (lotId: string, location
  * bounds over only the records it cites, never an amount on hand. Anything left out sets `truncated`, and then
  * there are no totals.
  */
-export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap: number) {
+export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap: number, refCap: number = TOOL_EVIDENCE_CEILING) {
   const matches = (identity: WineIdentity) =>
     (filter.packageId === undefined || identity.packageId === filter.packageId.toLowerCase())
     && (filter.wineId === undefined || identity.wineId === filter.wineId.toLowerCase());
@@ -171,13 +193,13 @@ export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap
   let partial = false;
   for (const draft of sorted) {
     if (shown.length >= cap) break;
-    if (refs + draft.parts.length <= TOOL_EVIDENCE_CEILING) {
+    if (refs + draft.parts.length <= refCap) {
       shown.push(settle(draft, draft.parts));
       refs += draft.parts.length;
       continue;
     }
     if (shown.length === 0) {
-      shown.push(settle(draft, draft.parts.slice(0, TOOL_EVIDENCE_CEILING)));
+      shown.push(settle(draft, draft.parts.slice(0, refCap)));
       partial = true;
     }
     break;
@@ -202,15 +224,15 @@ export function summarizeStock(snapshot: StockSnapshot, filter: StockFilter, cap
 }
 
 /**
- * Whether a live tracked bottle in scope sits at a place the snapshot did not
- * see. A package is checked through its wine (from stock, else from the
- * catalog), so another bottle size of that wine can raise it: it says
- * "possible", never "known". One bounded read; a package with no wine found is
- * not checked. Above `UNSEEN_CHECK_MAX_PLACES` seen places the read is not sent
- * and the answer is "possible".
+ * How many live tracked bottles in scope sit at places the snapshot did not
+ * see. A package is counted through its wine (from stock, else from the
+ * catalog), so other bottle sizes of that wine are counted too. One exact count
+ * request; a package with no wine found is not counted. Above
+ * `UNSEEN_CHECK_MAX_PLACES` seen places the request is not sent and the count
+ * is null. The count is never taken from the snapshot: it is the port's alone.
  */
-export async function unseenBottlePossible(ports: ToolPorts, scope: ToolScope, snapshot: StockSnapshot,
-  filter: StockFilter): Promise<boolean> {
+export async function unseenBottleCount(ports: ToolPorts, scope: ToolScope, snapshot: StockSnapshot,
+  filter: StockFilter): Promise<{ count: UnseenCount; wineId: string | undefined }> {
   let wineId = filter.wineId?.toLowerCase();
   if (wineId === undefined && filter.packageId !== undefined) {
     const packageId = filter.packageId.toLowerCase();
@@ -219,14 +241,24 @@ export async function unseenBottlePossible(ports: ToolPorts, scope: ToolScope, s
       const entries = await ports.catalog.readPackage(scope, packageId);
       assertScoped(scope, entries);
       wineId = entries.find((entry) => entry.packageId === packageId)?.wineId;
-      if (wineId === undefined) return false;
+      if (wineId === undefined) return { count: { count: 0 }, wineId };
     }
   }
   const seen = [...new Set(snapshot.bottles.filter((row) => wineId === undefined || row.identity.wineId === wineId)
     .map((row) => row.locationId))].sort();
-  // Too many places for a short request: say less, never a clean absence.
-  if (seen.length > UNSEEN_CHECK_MAX_PLACES) return true;
-  return ports.stock.findUnseenBottle(scope, wineId === undefined ? {} : { wineId }, seen);
+  // Too many places for a short request: say they could not be counted, never a clean absence.
+  if (seen.length > UNSEEN_CHECK_MAX_PLACES) return { count: { count: null }, wineId };
+  return { count: await ports.stock.countUnseenBottles(scope, wineId === undefined ? {} : { wineId }, seen), wineId };
+}
+
+/**
+ * The stock summary with room for the uncounted ref: when the count is cited
+ * and the stock refs fill the ceiling, they are summarized again one fewer.
+ */
+export function makeRoom(summary: ReturnType<typeof summarizeStock>, snapshot: StockSnapshot, filter: StockFilter, cap: number,
+  uncounted: UncountedBottles | null): ReturnType<typeof summarizeStock> {
+  if (uncounted === null || summary.evidence.length < TOOL_EVIDENCE_CEILING) return summary;
+  return summarizeStock(snapshot, filter, cap, TOOL_EVIDENCE_CEILING - 1);
 }
 
 export function stockOnHandTool(ports: ToolPorts): AgentTool<StockOnHandInput, StockOnHandOutput> {
@@ -244,14 +276,18 @@ export function stockOnHandTool(ports: ToolPorts): AgentTool<StockOnHandInput, S
       const scope = scopeOf(context);
       const snapshot = await ports.stock.readStock(scope);
       assertScoped(scope, [...snapshot.lots, ...snapshot.bottles]);
-      const summary = summarizeStock(snapshot, input, rowCap(context));
-      const unseen = await unseenBottlePossible(ports, scope, snapshot, input);
+      // Summarized first, so a snapshot that saw two moments is refused before the count is sent.
+      const first = summarizeStock(snapshot, input, rowCap(context));
+      const unseen = await unseenBottleCount(ports, scope, snapshot, input);
+      const uncounted = uncountedOf(unseen.count);
+      const summary = makeRoom(first, snapshot, input, rowCap(context), uncounted);
       return {
         data: { asOf: snapshot.observedAt, coverageScope: STOCK_COVERAGE_SCOPE,
-          ...(unseen ? { uncountedBottlesPossible: true as const } : {}), groups: summary.groups,
+          ...(uncounted ? { uncountedBottles: uncounted } : {}), groups: summary.groups,
           ...(summary.totals ? { totalsAtActivePlaces: summary.totals } : {}) },
-        evidence: summary.evidence,
-        truncated: summary.truncated || unseen,
+        evidence: [...summary.evidence, ...(uncounted ? [uncountedRef(ports, scope, unseen.wineId)] : [])],
+        truncated: summary.truncated || uncounted !== null,
+        read: summary.groups.length === 0 ? "empty" : "rows",
       };
     },
   };

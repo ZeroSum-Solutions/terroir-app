@@ -12,7 +12,7 @@ const parse = (q: string) => parseAssistantQuery(q, vocabulary);
 describe("parseAssistantQuery", () => {
   describe("the PRD's worked example", () => {
     // docs/plans/2026-08-29-terroir-refactor-field-notes.md SCAN-10, quoted
-    // verbatim from Devin. This is the query the feature exists to answer, so
+    // verbatim from the owner. This is the query the feature exists to answer, so
     // it gets an assertion of its own rather than being decomposed away.
     it("handles blend + country + price range + pairing together", () => {
       const q = parse(
@@ -23,7 +23,7 @@ describe("parseAssistantQuery", () => {
       expect(q.priceMax).toBe(400);
       expect(q.pairing).toContain("Beef");
       expect(q.blend).toBe(true);
-      // Every content word in Devin's sentence is now either a constraint or
+      // Every content word in the owner's sentence is now either a constraint or
       // a filler word. Nothing is silently dropped.
       expect(q.unrecognized).toHaveLength(0);
     });

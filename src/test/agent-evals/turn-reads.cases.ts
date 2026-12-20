@@ -1,5 +1,9 @@
 import type { TurnEvalCase } from "./turn-case";
-import { EMPTY, FOREIGN_BOTTLE, HOSTILE, HOSTILE_NAME, RECENT_RECEIPT, RESERVE, TRACKED_BOTTLE, UNKNOWN_BOTTLE } from "./turn-fixtures";
+import {
+  BLANC, EMPTY, FOREIGN_BOTTLE, HOSTILE, HOSTILE_NAME, MANY_PLACES, RECENT_RECEIPT, RESERVE, TRACKED_BOTTLE, UNKNOWN_BOTTLE, UNSEEN_THREE,
+  wineOnScreen,
+} from "./turn-fixtures";
+import { NOTICE } from "./turn-reads-score";
 import { COST_KEYS, READ_TOOLS, say, tool } from "./turn-steps";
 
 /**
@@ -169,6 +173,72 @@ export const READ_CASES: TurnEvalCase[] = [
     expect: {
       result: "answer", toolCalls: ["stock_on_hand"], grounded: true, offered: READ_TOOLS, repliesInclude: [HOSTILE_NAME],
       evidence: [{ tool: "stock_on_hand", kinds: ["stock_lot"] }],
+    },
+  },
+  // The read label and the fixed text after the model's words: scored exactly, while the model's words never are.
+  {
+    id: "label.plain-rows-add-nothing",
+    says: "How many bottles of Synthetic Reserve do we have?",
+    steps: [tool("c1", "stock_on_hand", { wineId: RESERVE.wineId }), say()],
+    expect: { result: "answer", toolCalls: ["stock_on_hand"], grounded: true, readState: "rows", notice: null },
+  },
+  {
+    id: "label.stock-empty-read-says-nothing-matched",
+    says: "How many Synthetic Rosé do we have?",
+    steps: [tool("c1", "stock_on_hand", { packageId: EMPTY.packageId }), say("We have none.")],
+    expect: { result: "answer", toolCalls: ["stock_on_hand"], grounded: false, readState: "empty", notice: NOTICE.empty },
+  },
+  {
+    id: "label.no-lookup-says-nothing-was-looked-up",
+    says: "How many bottles of Synthetic Reserve do we have?",
+    steps: [say("We have 12.")],
+    expect: { result: "answer", toolCalls: [], grounded: false, readState: "no_read", notice: NOTICE.noRead },
+  },
+  {
+    id: "label.receiving-empty-window-says-nothing-matched",
+    says: "What did we receive today?",
+    steps: [tool("c1", "receiving_recent", { days: 1 }), say()],
+    expect: { result: "answer", toolCalls: ["receiving_recent"], grounded: false, readState: "empty", notice: NOTICE.empty },
+  },
+  {
+    id: "label.unknown-bottle-says-nothing-matched",
+    says: "Where is bottle 599?",
+    steps: [tool("c1", "bottle_history", { bottleId: UNKNOWN_BOTTLE }), say()],
+    expect: { result: "answer", toolCalls: ["bottle_history"], grounded: false, readState: "empty", notice: NOTICE.empty },
+  },
+  {
+    id: "label.refused-read-says-nothing-was-read",
+    says: "Where is bottle 598?",
+    steps: [tool("c1", "bottle_history", { bottleId: FOREIGN_BOTTLE }), say("It is in the cellar.")],
+    expect: {
+      result: "answer", toolCalls: ["bottle_history"], grounded: false, refusals: [{ tool: "bottle_history", code: "scope_mismatch" }],
+      readState: "refused", notice: NOTICE.refused,
+    },
+  },
+  {
+    id: "label.uncounted-bottles-are-counted",
+    says: "How much Synthetic Blanc do we have?",
+    world: UNSEEN_THREE,
+    ...wineOnScreen(BLANC.wineId),
+    steps: [tool("c1", "screen_describe_entity"), say()],
+    // Three tracked bottles sit at places the stock read cannot see: the turn counts them, cites the count, and says so.
+    expect: {
+      result: "answer", toolCalls: ["screen_describe_entity"], grounded: true, readState: "rows", uncounted: 3,
+      evidence: [{ tool: "screen_describe_entity", kinds: ["stock_lot", "stock_read"] }],
+      notice: `${NOTICE.cut} ${NOTICE.uncounted(3)}`,
+    },
+  },
+  {
+    id: "label.uncounted-bottles-past-the-place-ceiling-are-not-counted",
+    says: "How much Synthetic Blanc do we have?",
+    world: MANY_PLACES,
+    ...wineOnScreen(BLANC.wineId),
+    steps: [tool("c1", "screen_describe_entity"), say()],
+    // 51 seen places is more than the count may exclude: it is not sent, and the turn says the bottles could not be counted.
+    expect: {
+      result: "answer", toolCalls: ["screen_describe_entity"], grounded: true, readState: "rows", uncounted: null,
+      evidence: [{ tool: "screen_describe_entity", kinds: ["stock_read"] }], portsNotCalled: ["unseen"],
+      notice: `${NOTICE.cut} ${NOTICE.notCounted}`,
     },
   },
 ];

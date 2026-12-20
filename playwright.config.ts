@@ -12,7 +12,7 @@ function runCandidateGuard(mode: "config" | "clean" | "api"): void {
     execFileSync(
       process.execPath,
       ["scripts/local/candidate-target.mjs", mode],
-      { env: process.env, stdio: "ignore" },
+      { env: process.env, stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" },
     );
   } catch {
     throw new Error(`Candidate Playwright ${mode} guard failed.`);

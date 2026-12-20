@@ -147,7 +147,7 @@ function SearchResults({ matches }: { matches: Match[] }) {
  * defect /cellar had, with the evidence hidden the same way.
  *
  * The table keeps scrolling, deliberately. Six columns of bin data are DATA,
- * and Devin's rule is about buttons: the honest answer to "Capacity is off
+ * and the owner's rule is about buttons: the honest answer to "Capacity is off
  * screen" is a scroll, and forcing a data grid into cards to satisfy a rule
  * about control rows would be applying it where it does not reach. What the
  * rule does forbid is a CONTROL living behind that scroll — so the actions
