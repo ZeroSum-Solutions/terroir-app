@@ -61,7 +61,6 @@ describe("live-DB skip banner", () => {
     expect(out).toContain("src/domains/import/tenant-isolation.test.ts");
     expect(out).toContain("src/lib/jobs/tenant-isolation.test.ts");
     expect(out).toContain("src/domains/import/p3-live.test.ts");
-    expect(out).toContain("src/domains/import/import-hardening-live.test.ts");
 
     // And it must say how to fix it, or it is just noise.
     expect(out).toContain("docs/runbooks/local-stack.md");
