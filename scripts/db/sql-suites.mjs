@@ -34,7 +34,12 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0162_physical_conflict_transport.sql",
   "supabase/tests/agent_conversation_state.test.sql",
   "supabase/tests/agent_proposals.test.sql",
+  "supabase/tests/descriptor_families.test.sql",
+  "supabase/tests/identity_merge.test.sql",
   "supabase/tests/shared_runtime_behaviors.sql",
+  "supabase/tests/wine_profile_cellar_context.test.sql",
+  "supabase/tests/wine_profile_house_profile.test.sql",
+  "supabase/tests/wine_profile_reference_profile.test.sql",
 ];
 
 /**
