@@ -41,7 +41,7 @@ const INSTALLER = resolve(process.cwd(), "src/test/child-guard.ts");
 const SYNC_NAMES = ["spawnSync", "execSync", "execFileSync"] as const;
 const ROUTES = ["named", "namespace", "dynamic", "createRequire", "concatRequire", "escaped", "template"] as const;
 const BAD_TIMEOUTS = ["0", "-1", "NaN", "Infinity", "1.5", '"10000"'] as const;
-/** The ceiling the lead set: fifteen minutes, below the 25-minute CI job timeout. */
+/** The child timeout ceiling: fifteen minutes, below the 25-minute CI job timeout. */
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 /** Timeouts above the ceiling, as probe source; each must be refused before a child starts. */
 const ABOVE_CEILING = ["Number.MAX_SAFE_INTEGER", String(FIFTEEN_MINUTES_MS + 1), "Infinity"] as const;
@@ -206,7 +206,7 @@ describe("installChildGuard (src/test/child-guard.ts) in a fresh node process", 
     const expected = ABOVE_CEILING.flatMap(value => OVERLOADS.map(overload => `ceiling above ${value} ${overload}`));
     expect(outcomes.map(outcome => outcome.label)).toEqual(expected);
     expectRefused(outcomes);
-    for (const outcome of outcomes) expect(outcome.error?.message, outcome.label).toContain(`${MAX_CHILD_TIMEOUT_MS} ms`);
+    for (const outcome of outcomes) expect(outcome.error?.message, outcome.label).toContain(`above the ceiling of ${MAX_CHILD_TIMEOUT_MS} ms`);
   }, 60_000);
 
   it("passes a timeout of exactly the ceiling in every overload, and the child runs", () => {
