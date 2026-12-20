@@ -1,8 +1,9 @@
-import type { ProposalWriter, VenueScope } from "../ports";
-import { isProposalError, type ProposalView } from "../proposal";
+import type { VenueScope } from "../ports";
+import { COUNT_PROPOSAL_KIND, isProposalError, type ProposalView } from "../proposal";
 import { proposeReceiving, receivingIntentSchema, type ReceivingIntent } from "../receiving-role";
-import { canonicalId, deriveTurnIdentity } from "./ids";
-import type { TurnContext, TurnResult } from "./ports";
+import { canonicalId, deriveTurnIdentity, type TurnIdentity } from "./ids";
+import type { TurnContext, TurnInput, TurnResult } from "./ports";
+import { proposeCountFromTurn, type OfferedCountItem } from "./propose-count-step";
 
 /**
  * The capabilities `pilot_agent_propose` (0170) checks before it records a
@@ -36,14 +37,16 @@ type Prepared = { ok: true; intent: ReceivingIntent } | { ok: false; result: Tur
  */
 export type OfferedPair = { approvalId: string; packageId: string };
 
-const refused = (reason: Extract<TurnResult, { kind: "refused" }>["reason"]): Prepared => ({ ok: false, result: { kind: "refused", reason } });
+const refused = (reason: Extract<TurnResult, { kind: "refused" }>["reason"]) => ({ ok: false as const, result: { kind: "refused" as const, reason } });
+
+type Screened = { ok: true; fields: Record<string, unknown>; identity: TurnIdentity } | { ok: false; result: TurnResult };
 
 /**
- * Turns the model's proposed intent into a receiving intent the existing role
- * accepts, or refuses it. The model may not name the proposal, may not point it
- * at another place, and may not ask for anything but a receive.
+ * The checks every kind shares: the intent is a plain object, the model may
+ * not name the proposal or its operation, and any place it names must be the
+ * context's own. Scope keys are dropped; the turn derives the identity.
  */
-async function prepareIntent(context: Readonly<TurnContext>, raw: unknown, offered: readonly OfferedPair[]): Promise<Prepared> {
+async function screenIntent(context: Readonly<TurnContext>, raw: unknown): Promise<Screened> {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return refused("intent_invalid");
   const fields: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
   if (IDENTITY_KEYS.some((key) => key in fields)) return refused("intent_identity_supplied");
@@ -52,7 +55,14 @@ async function prepareIntent(context: Readonly<TurnContext>, raw: unknown, offer
     if (typeof fields[key] !== "string" || canonicalId(fields[key] as string) !== canonicalId(context.place[key])) return refused("scope_mismatch");
     delete fields[key];
   }
-  const identity = await deriveTurnIdentity(context);
+  return { ok: true, fields, identity: await deriveTurnIdentity(context) };
+}
+
+/**
+ * Turns screened fields into a receiving intent the existing role accepts, or
+ * refuses it. Anything but a receive (or the count kind, handled apart) is invalid.
+ */
+function prepareReceive(context: Readonly<TurnContext>, fields: Record<string, unknown>, identity: TurnIdentity, offered: readonly OfferedPair[]): Prepared {
   const candidate = fields.kind === "receive.commit"
     ? { ...fields, proposalId: identity.proposalId, operationKey: identity.operationKey }
     : { ...fields, proposalId: identity.proposalId };
@@ -86,11 +96,18 @@ export function proposalText(view: ProposalView): string {
   return `This turn already proposed receiving ${what}. That proposal is ${view.status}.`;
 }
 
-/** One proposal, then the turn ends. Scope comes only from the context. */
+/**
+ * One proposal, then the turn ends. Scope comes only from the context. A
+ * receive may name only `offered` pairs; an exact count only `counted` items.
+ */
 export async function proposeFromTurn(
-  context: Readonly<TurnContext>, raw: unknown, writer: ProposalWriter, offered: readonly OfferedPair[],
+  context: Readonly<TurnContext>, raw: unknown, writer: TurnInput["writer"], offered: readonly OfferedPair[],
+  counted: readonly OfferedCountItem[] = [],
 ): Promise<TurnResult> {
-  const prepared = await prepareIntent(context, raw, offered);
+  const screened = await screenIntent(context, raw);
+  if (!screened.ok) return screened.result;
+  if (screened.fields.kind === COUNT_PROPOSAL_KIND) return proposeCountFromTurn(context, screened.fields, screened.identity, writer, counted);
+  const prepared = prepareReceive(context, screened.fields, screened.identity, offered);
   if (!prepared.ok) return prepared.result;
   const scope: VenueScope = { businessId: canonicalId(context.place.businessId), venueId: canonicalId(context.place.venueId) };
   let view: ProposalView;

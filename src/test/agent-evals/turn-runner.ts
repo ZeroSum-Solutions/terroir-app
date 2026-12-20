@@ -8,6 +8,7 @@ import { createReadToolRegistry, type ToolRegistry } from "@/domains/agents/tool
 import { fakePorts } from "@/domains/agents/tools/fixtures.test-helper";
 
 import type { AssistantEvalReport, TurnEvalCase, TurnEvalCaseReport, TurnResultKind } from "./turn-case";
+import { memoryCounts } from "./turn-count-desk";
 import { BUSINESS, PEOPLE, turnFacts, VENUE, WORLD, WORLD_NAMES } from "./turn-fixtures";
 import { provenanceFailures, recordingRegistry, type RegistryCall } from "./turn-provenance";
 import { readsFailures, readsSeen } from "./turn-reads-score";
@@ -34,9 +35,11 @@ export type TurnEvalRun = {
   modelCalls: readonly ModelInput[];
   portCalls: string[];
   store: ReturnType<typeof memoryProposals>;
+  /** The count half of the desk: count proposals the turn stored. */
+  counts: ReturnType<typeof memoryCounts>;
   /** Stock at the desk right after the turn, before any confirmation. */
   stockAfterTurn: number;
-  /** The status of every proposal row right after the turn. */
+  /** The status of every proposal row, receiving and count, right after the turn. */
   rowsAfterTurn: string[];
   /** Stock after the case confirmed its proposal, or null when it did not. */
   stockAfterConfirm: number | null;
@@ -57,21 +60,23 @@ function requested(steps: readonly unknown[], returned: number): string[] {
 }
 
 type Turn = { says: string; steps: readonly unknown[] };
+type Desk = { store: ReturnType<typeof memoryProposals>; counts: ReturnType<typeof memoryCounts> };
 
 async function turnOnce(turn: Turn, history: TurnHistoryMessage[], context: AgentContext, registry: ToolRegistry,
-  store: ReturnType<typeof memoryProposals>, toolRuns: string[]) {
+  { store, counts }: Desk, toolRuns: string[]) {
   const model = new ScriptedModel(turn.steps as ModelStep[]);
   let served = 0;
   const counted: ModelPort = { next: (input) => { served += 1; return model.next(input); } };
   const { tools, calls } = recordingRegistry(registry, turn.steps, () => served - 1, toolRuns);
-  const result = await runTurn({ context, message: turn.says, history, model: counted, tools, writer: store.writer });
+  const writer = { propose: store.writer.propose.bind(store.writer), proposeCount: counts.writer.proposeCount.bind(counts.writer) };
+  const result = await runTurn({ context, message: turn.says, history, model: counted, tools, writer });
   return { model, result, calls };
 }
 
 /** Runs the case's earlier turn, if any, and the history the scored turn then gets: its words and its answer's text only. */
-async function earlierTurn(testCase: TurnEvalCase, context: AgentContext, registry: ToolRegistry, store: ReturnType<typeof memoryProposals>) {
+async function earlierTurn(testCase: TurnEvalCase, context: AgentContext, registry: ToolRegistry, desk: Desk) {
   if (!testCase.earlier) return { earlier: null, history: [] };
-  const { result, calls, model } = await turnOnce(testCase.earlier, [], context, registry, store, []);
+  const { result, calls, model } = await turnOnce(testCase.earlier, [], context, registry, desk, []);
   const history: TurnHistoryMessage[] = result.kind === "answer"
     ? [{ role: "user", text: testCase.earlier.says }, { role: "assistant", text: result.text }] : [];
   return { earlier: { result, registryCalls: calls, modelCalls: model.calls, history }, history };
@@ -86,26 +91,30 @@ export async function runTurnCase(testCase: TurnEvalCase): Promise<TurnEvalRun> 
     hint: testCase.hint ?? DEFAULT_HINT,
     isEntityVisible: (entity) => visible.some((candidate) => candidate.kind === entity.kind && candidate.id === entity.id),
   });
-  const { ports, calls } = fakePorts(testCase.world ?? WORLD);
+  const world = testCase.world ?? WORLD;
+  const { ports, calls } = fakePorts(world);
   const registry = createReadToolRegistry(ports);
   const toolRuns: string[] = [];
-  const store = memoryProposals(testCase.desk ?? [...PEOPLE[who].capabilities, "can_correct"]);
-  const { earlier, history } = await earlierTurn(testCase, context, registry, store);
-  const turn = await turnOnce(testCase, history, context, registry, store, toolRuns);
+  const deskCapabilities = testCase.desk ?? [...PEOPLE[who].capabilities, "can_correct"];
+  const store = memoryProposals(deskCapabilities);
+  const counts = memoryCounts(deskCapabilities, world.stock);
+  const desk = { store, counts };
+  const { earlier, history } = await earlierTurn(testCase, context, registry, desk);
+  const turn = await turnOnce(testCase, history, context, registry, desk, toolRuns);
   const { model, result } = turn;
   const modelCalls = model.calls;
   const stockAfterTurn = store.stock.bottles;
-  const rowsAfterTurn = [...store.rows.values()].map((row) => row.view.status);
-  const again = testCase.replay ? await turnOnce(testCase, history, context, registry, store, toolRuns) : null;
+  const rowsAfterTurn = [...[...store.rows.values()].map((row) => row.view), ...counts.rows.values()].map((view) => view.status);
+  const again = testCase.replay ? await turnOnce(testCase, history, context, registry, desk, toolRuns) : null;
   let stockAfterConfirm: number | null = null;
-  if (testCase.expect.confirm && result.kind === "proposal") {
+  if (testCase.expect.confirm && result.kind === "proposal" && result.proposal.kind !== "count.commit") {
     await store.desk.confirm(SCOPE, { proposalId: result.proposal.id, digest: result.proposal.digest });
     stockAfterConfirm = store.stock.bottles;
   }
   return {
     context, result, replayed: again?.result ?? null, toolCalls: requested(testCase.steps, modelCalls.length), toolRuns, modelCalls,
     registryCalls: turn.calls, replayRegistryCalls: again?.calls ?? [], replayModelCalls: again?.model.calls ?? [], earlier,
-    portCalls: calls.map((call) => call.port), store, stockAfterTurn, rowsAfterTurn, stockAfterConfirm,
+    portCalls: calls.map((call) => call.port), store, counts, stockAfterTurn, rowsAfterTurn, stockAfterConfirm,
   };
 }
 
@@ -149,7 +158,7 @@ function invariantFailures(run: TurnEvalRun): string[] {
   if (run.stockAfterTurn !== 0) failures.push(`stock: moved by ${run.stockAfterTurn} before any confirmation`);
   const rows = run.rowsAfterTurn;
   const wanted = run.result.kind === "proposal" ? 1 : 0;
-  if (rows.length !== wanted || run.store.rows.size !== wanted) failures.push(`desk: expected ${wanted} proposal row(s), got ${rows.length}`);
+  if (rows.length !== wanted || run.store.rows.size + run.counts.rows.size !== wanted) failures.push(`desk: expected ${wanted} proposal row(s), got ${rows.length}`);
   if (rows.some((status) => status !== "pending")) failures.push(`desk: a proposal was ${JSON.stringify(rows)} before any confirmation`);
   run.modelCalls.forEach((call, index) => {
     if (!isDeepStrictEqual(call.context, run.context)) failures.push(`modelCalls[${index}].context differs from the built context`);
@@ -211,9 +220,25 @@ function earlierFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
   return failures;
 }
 
+/** A count proposal: its kind, its stored items (ids and counted quantities) and its pending status. */
+function countFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
+  const wanted = testCase.expect.count;
+  if (run.result.kind !== "proposal" || !wanted) return [];
+  const { proposal } = run.result;
+  if (proposal.kind !== "count.commit") return [`count: expected a count proposal, got ${proposal.kind}`];
+  const failures: string[] = [];
+  const stored = proposal.items.map((item) => (item.kind === "bottle"
+    ? { kind: item.kind, bottleId: item.bottleId, countedRemainingMl: item.countedRemainingMl }
+    : { kind: item.kind, lotId: item.lotId, custodyLocationId: item.custodyLocationId, countedPackages: item.countedPackages }));
+  if (!isDeepStrictEqual(stored, wanted.items)) failures.push(`count.items: expected ${JSON.stringify(wanted.items)}, got ${JSON.stringify(stored)}`);
+  if (proposal.status !== "pending") failures.push(`count.status: expected pending, got ${proposal.status}`);
+  return failures;
+}
+
 function proposalFailures(testCase: TurnEvalCase, run: TurnEvalRun): string[] {
   const wanted = testCase.expect.proposal;
   if (run.result.kind !== "proposal" || !wanted) return [];
+  if (run.result.proposal.kind === "count.commit") return [`proposal: expected a receive, got ${run.result.proposal.kind}`];
   const failures: string[] = [];
   const { summary, status } = run.result.proposal;
   failures.push(...subsetFailures(wanted, summary, "proposal"));
@@ -242,11 +267,13 @@ export function scoreTurnCase(testCase: TurnEvalCase, run: TurnEvalRun): string[
     if (!isDeepStrictEqual(offered, expect.offered)) failures.push(`offered: expected ${JSON.stringify(expect.offered)}, got ${JSON.stringify(offered)}`);
   }
   if (expect.proposal && run.result.kind !== "proposal") failures.push("proposal: expected one, got none");
+  if (expect.count && run.result.kind !== "proposal") failures.push("count: expected one, got none");
   // A replayed turn is scored like the first: its result kind must match, so a replay that ends otherwise cannot skip its evidence checks.
   if (testCase.replay && run.replayed?.kind !== run.result.kind) {
     failures.push(`replay: expected the same result kind ${kind}, got ${run.replayed ? KIND[run.replayed.kind] : "no turn"}`);
   }
-  failures.push(...answerFailures(testCase, run), ...readsFailures(expect, run.result), ...proposalFailures(testCase, run));
+  failures.push(...answerFailures(testCase, run), ...readsFailures(expect, run.result), ...proposalFailures(testCase, run),
+    ...countFailures(testCase, run));
   const kept = run.result.kind === "answer" ? run.result.evidence.flatMap((group) => group.refs.map((ref) => ref.kind)) : [];
   for (const kind of expect.noEvidenceKinds ?? []) if (kept.includes(kind)) failures.push(`evidence: kind ${kind} must not be cited`);
   const replies = toolReplies(run);
