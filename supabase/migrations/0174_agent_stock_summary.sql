@@ -20,11 +20,13 @@
 -- balance, and its unretired open and closed bottles there equal its opened_packages balance. So:
 --   sealed bottles at (lot, place) = available_sealed quantity;
 --   closed bottles at (lot, place) = opened_packages quantity - open bottles at (lot, place).
--- Each group also needs its lowest bottle, found by one index lookup; a balance with no such bottle is a lot whose
--- bottles were never made, which has no group, as before. Two results would break the rule above, and the function
--- refuses both with 23514 rather than return a count it cannot vouch for: a group whose count is below one while a
--- bottle exists, and a positive count with no bottle for a lot that has bottles. The check holds at commit, so only
--- the writing transaction itself can see the deferred window; every other reader sees committed rows.
+-- The groups themselves are found from the bottles, by a loose index scan that touches one bottle per group: its
+-- lowest. Each group then needs both sides, and the function refuses with 23514 rather than return a count it cannot
+-- vouch for when one side is missing: a group of bottles whose balance row is missing or below one, or a positive
+-- balance with no bottle in a lot that has bottles. A balance with no bottle in a lot with none is a lot whose bottles
+-- were never made: no group, as before. What no read short of counting every bottle can see is a balance that is
+-- positive on both sides but wrong in size; the projection check refuses that at commit, so only the writing
+-- transaction itself, inside its deferred window, could read it. Every other reader sees committed rows.
 --
 -- Active places. Every row is limited to the venue's active places (custody_locations.active), as the bottle view
 -- and the balance read are; the balance side also names an active account, as the balance read does.
@@ -56,7 +58,7 @@ begin
   || '|3:[0-9a-f-]{36}:[0-9a-f-]{36}:(sealed|closed))$')) then
   raise exception using errcode='22023',message='STOCK_SUMMARY_INPUT_INVALID';
  end if;
- with places as materialized (
+ with recursive places as materialized (
   select c.id,c.name from public.custody_locations c
   where c.tenant_id=p_business_id and c.venue_id=p_venue_id and c.active
  ), bal as materialized (
@@ -115,21 +117,44 @@ begin
   from bal sb
   left join (select lot_id,custody_location_id,count(*) as bottles from open_b group by lot_id,custody_location_id) o
    on o.lot_id=sb.lot_id and o.custody_location_id=sb.place_id
- ), represented as materialized (
-  select x.*,rep.id as rep_id,rep.owner_tenant_id as rep_owner,rep.venue_id as rep_venue,rep.wine_id,
-   rep.captured_capacity_ml,rep.remaining_ml,rep.state_version,
-   rep.id is null and x.bottles<>0 and exists(select 1 from public.physical_bottles e
-    where e.owner_tenant_id=p_business_id and e.venue_id=p_venue_id and e.lot_id=x.lot_id) as unmatched
-  from counted x
-  -- The lowest bottle of the group, by one index lookup. Every compared value is already of the column's type: a
-  -- cast is not leakproof, so under row security it would run after the policy, on every bottle of the stack.
-  left join lateral (
-   select r.id,r.owner_tenant_id,r.venue_id,r.wine_id,r.captured_capacity_ml,r.remaining_ml,r.state_version
+ ), found(lot_id,place_id,status,id,owner_tenant_id,venue_id,wine_id,captured_capacity_ml,remaining_ml,state_version) as (
+  -- Every (lot, place, status) that holds a sealed or closed bottle, with its lowest bottle: a loose index scan, one
+  -- index probe per group. Every compared value is already of the column's type, and uuid and text comparison are
+  -- leakproof, so each probe is an index condition ahead of the row policy (a cast would not be: it would run after
+  -- the policy, on every bottle of the stack).
+  (select r.lot_id,r.custody_location_id,r.status,r.id,r.owner_tenant_id,r.venue_id,r.wine_id,r.captured_capacity_ml,
+    r.remaining_ml,r.state_version
    from public.physical_bottles r
-   where r.owner_tenant_id=p_business_id and r.venue_id=p_venue_id and r.lot_id=x.lot_id
-    and r.custody_location_id=x.place_id and r.status=x.status and not r.retired
-   order by r.id limit 1
-  ) rep on true
+   where r.owner_tenant_id=p_business_id and r.venue_id=p_venue_id and not r.retired and r.status='sealed'
+   order by r.lot_id,r.custody_location_id,r.status,r.id limit 1)
+  union all
+  (select r.lot_id,r.custody_location_id,r.status,r.id,r.owner_tenant_id,r.venue_id,r.wine_id,r.captured_capacity_ml,
+    r.remaining_ml,r.state_version
+   from public.physical_bottles r
+   where r.owner_tenant_id=p_business_id and r.venue_id=p_venue_id and not r.retired and r.status='closed'
+   order by r.lot_id,r.custody_location_id,r.status,r.id limit 1)
+  union all
+  select n.* from found f
+  cross join lateral (
+   select r.lot_id,r.custody_location_id,r.status,r.id,r.owner_tenant_id,r.venue_id,r.wine_id,r.captured_capacity_ml,
+    r.remaining_ml,r.state_version
+   from public.physical_bottles r
+   where r.owner_tenant_id=p_business_id and r.venue_id=p_venue_id and not r.retired and r.status=f.status
+    and (r.lot_id,r.custody_location_id) > (f.lot_id,f.place_id)
+   order by r.lot_id,r.custody_location_id,r.status,r.id limit 1
+  ) n
+ ), seen as materialized (
+  select f.* from found f join places p on p.id=f.place_id
+ ), represented as materialized (
+  -- Balances and bottles side by side. A group needs both; either one alone breaks the projection rule.
+  select coalesce(x.lot_id,f.lot_id) as lot_id,coalesce(x.place_id,f.place_id) as place_id,coalesce(x.status,f.status) as status,
+   x.place_name,x.posting_version,x.bottles,f.id as rep_id,f.owner_tenant_id as rep_owner,f.venue_id as rep_venue,f.wine_id,
+   f.captured_capacity_ml,f.remaining_ml,f.state_version,
+   (f.id is not null and (x.bottles is null or x.bottles<1))
+   or (f.id is null and x.bottles<>0 and (exists(select 1 from seen s where s.lot_id=x.lot_id)
+    or exists(select 1 from open_b o where o.lot_id=x.lot_id))) as unmatched
+  from counted x
+  full join seen f on f.lot_id=x.lot_id and f.place_id=x.place_id and f.status=x.status
  ), groups as (
   select ('3:'||g.lot_id::text||':'||g.place_id::text||':'||g.status) collate "C" as sort_key,
    g.bottles::text||'/'||g.posting_version::text||'/'||g.rep_id::text||':'||g.state_version::text as version,
@@ -140,14 +165,14 @@ begin
     'identity_snapshot',li.identity_snapshot) as payload
   from represented g
   join lotinfo li on li.lot_id=g.lot_id
-  where g.rep_id is not null
+  where g.rep_id is not null and not g.unmatched
  ), summary as materialized (
   select * from lots union all select * from opened union all select * from groups
  ), page as (
   select sort_key,payload from summary where p_after is null or sort_key > (p_after collate "C")
   order by sort_key limit p_limit + 1
  )
- select (select count(*) from represented where unmatched or (rep_id is not null and bottles<1)),
+ select (select count(*) from represented where unmatched),
   (select count(*) from summary),
   (select md5(coalesce(string_agg(sort_key||'='||version,'|' order by sort_key),'')) from summary),
   (select coalesce(jsonb_agg(payload || jsonb_build_object('key',sort_key) order by sort_key),'[]'::jsonb)

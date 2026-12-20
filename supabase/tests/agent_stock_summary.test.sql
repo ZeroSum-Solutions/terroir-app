@@ -258,6 +258,9 @@ select is((select string_agg(r->>'bottles',',' order by r->>'key') from jsonb_ar
  (select string_agg(n::text,',' order by k) from (select ('3:'||b.lot_id||':'||b.custody_location_id||':sealed') collate "C" as k,count(*) as n
   from public.physical_bottles b where b.lot_id=(select id from s5_ids where name='three') and b.status='sealed' and not b.retired group by 1) t),
  'parity: the moved lot counts its sealed bottles at each place');
+select is((select count(*)::integer from public.stock_balances sb join public.stock_accounts a on a.id=sb.account_id
+ where sb.lot_id=(select id from s5_ids where name='three') and a.custody_location_id='f1749000-0000-4000-8000-000000000001'
+  and a.kind='opened_packages'),0,'parity: the new room has no opened-packages balance row, and no closed group');
 -- A lot whose only bottle is open: its sealed balance is zero and it has no closed bottle, so it has no group.
 select pg_temp.receive(1,pg_temp.biz_a(),pg_temp.a1(),32,'f1537400-0000-4000-8000-000000000001','f1537300-0000-4000-8000-000000000001',1,'four');
 select pg_temp.materialize(1,pg_temp.biz_a(),pg_temp.a1(),33,'four');
@@ -267,15 +270,22 @@ select is((select count(*)::integer from jsonb_array_elements(pg_temp.summary(1,
  where r->>'kind'='group' and r->>'lot_id' in (select id::text from s5_ids where name in ('four','two'))),0,
  'parity: no group for a lot with no sealed or closed bottle, nor for a lot whose bottles were never made');
 -- Called as the owner. Within the writing transaction the projection check has not run yet. A balance that disagrees with the bottles is
--- refused, never returned: a count below one where a bottle exists, and a count with no bottle in a lot that has some.
+-- refused, never returned: a count below one where a bottle exists, a group whose balance row is missing, and a count
+-- with no bottle in a lot that has some.
 create function pg_temp.drift(k text) returns text language plpgsql as $$
 declare v_result text;
 begin
+ if k='missing' then
+  delete from public.stock_balances sb using public.stock_accounts a
+  where a.id=sb.account_id and sb.lot_id=(select id from s5_ids where name='three') and a.kind='available_sealed'
+   and a.custody_location_id='f1749000-0000-4000-8000-000000000001';
+ else
  update public.stock_balances sb set quantity=case k when 'low' then 0 else sb.quantity+1 end
  from public.stock_accounts a
  where a.id=sb.account_id and sb.lot_id=(select id from s5_ids where name=case k when 'low' then 'three' else 'four' end)
   and a.kind=case k when 'low' then 'available_sealed' else 'opened_packages' end
   and a.custody_location_id<>'f1749000-0000-4000-8000-000000000001';
+ end if;
  perform set_config('role','authenticated',true);
  begin
   perform pg_temp.summary(1,pg_temp.biz_a(),pg_temp.a1());
@@ -290,6 +300,7 @@ exception when sqlstate 'P0001' then
 end $$;
 reset role;
 select is(pg_temp.drift('low'),'STOCK_SUMMARY_PROJECTION_DRIFT','drift: a zero balance where sealed bottles exist is refused');
+select is(pg_temp.drift('missing'),'STOCK_SUMMARY_PROJECTION_DRIFT','drift: sealed bottles whose balance row is missing are refused');
 select is(pg_temp.drift('high'),'STOCK_SUMMARY_PROJECTION_DRIFT','drift: a closed count with no closed bottle in a lot that has bottles is refused');
 set local role authenticated;
 select ok(pg_temp.parity(),'drift: each check unwinds and parity holds again');
