@@ -212,15 +212,13 @@ describe("catalog_search: the longest literal name receiving accepts (W3 at 8f97
   });
 
   it("answers a full-length query against 300 wines with full-length names, in work that does not grow with the query", async () => {
-    const many = [...Array.from({ length: 300 }, (_, index) => catalogEntry(index + 1,
-      { producerName: literalName(1000, "pa", index * 300), wineName: literalName(1000, "wa", index * 300) })), long];
-    // The guard's own full-length searches are the ones checked, so no search runs only for its answer; two rounds
-    // of a pair are enough at this distance from the bound.
-    let found: Answer | undefined;
-    const ratio = await growth(() => search(many, { query: shortQuery }),
-      async () => { found = await search(many, { query: `${producerName} ${wineName}` }); }, 2);
-    expect(found?.wines[0].approvalId).toBe(long.approvalId);
-    expect(ratio).toBeLessThan(4);
+    const many = Array.from({ length: 300 }, (_, index) => catalogEntry(index + 1,
+      { producerName: literalName(1000, "pa", index * 300), wineName: literalName(1000, "wa", index * 300) }));
+    const found = await search([...many, long], { query: `${producerName} ${wineName}` });
+    expect(found.wines[0].approvalId).toBe(long.approvalId);
+    // Against the other wines alone neither query fits any wine, so both take the full fallback path. Two rounds of
+    // the pair are enough at this distance from the bound: five searches, not seven.
+    expect(await growth(() => search(many, { query: shortQuery }), () => search(many, { query: `${producerName} ${wineName}` }), 2)).toBeLessThan(4);
   });
 });
 
