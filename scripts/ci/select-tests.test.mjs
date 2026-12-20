@@ -265,19 +265,11 @@ test("module specifiers: every import, require and vi module form, string or exp
   assert.equal(selector.moduleSpecifiers("const s = `./${x}`; log(`${a}`);").unresolvable, false);
 });
 
-test("the guard scan follows every module form, and matches the contract fixture's result", () => {
-  // The first eight files rebuild the fixture of src/test/contracts/live-db-suites-excluded.test.ts, whose
-  // expected result is its first four test files; the rest reach the guard only through one newer form.
+test("the guard scan follows every module form", () => {
+  // The contract src/test/contracts/live-db-suites-excluded.test.ts imports this scan and holds the
+  // fixture for the list; here each test file reaches the guard only through one newer form.
   const guard = `export function requireDb() { throw new Error("${guardText}: refusing"); }\n`;
-  const contractFixture = {
-    "src/test/live-guard.ts": guard, "src/test/live-wrapper.ts": 'export { requireDb } from "./live-guard";\n',
-    "src/a/literal.test.ts": `throw new Error("${guardText}");\n`,
-    "src/a/relative.test.ts": 'import { requireDb } from "../test/live-guard";\nrequireDb();\n',
-    "src/a/alias.test.tsx": 'import "@/test/live-guard";\n',
-    "src/b/deep.test.ts": 'import { requireDb } from "@/test/live-wrapper";\nrequireDb();\n',
-    "src/b/pure.test.ts": 'import { x } from "./x";\n', "src/b/x.ts": "export const x = 1;\n",
-  };
-  const contractResult = ["src/a/alias.test.tsx", "src/a/literal.test.ts", "src/a/relative.test.ts", "src/b/deep.test.ts"];
+  const helpers = { "src/test/live-guard.ts": guard, "src/test/live-wrapper.ts": 'export { requireDb } from "./live-guard";\n' };
   const forms = {
     "src/c/mock.test.ts": 'vi.mock("../test/live-guard");\n',
     "src/c/do-mock.test.ts": "vi.doMock('@/test/live-wrapper', () => ({}));\n",
@@ -294,11 +286,9 @@ test("the guard scan follows every module form, and matches the contract fixture
     "src/d/expression.test.ts": "const name = 'live-guard';\nawait import(`../test/${name}`);\n",
     "src/d/not-a-module.test.ts": 'const s = "../test/live-guard"; x.require("../test/live-guard"); myimportActual("../test/live-guard");\n',
   };
-  const dir = makeRepo({ ...contractFixture, ...forms, ...unreached }, {});
+  const dir = makeRepo({ ...helpers, ...forms, ...unreached }, {});
   try {
-    const found = guardedLiveSuites(dir);
-    assert.deepEqual(found.filter(file => !file.startsWith("src/c/")), contractResult);
-    assert.deepEqual(found.filter(file => file.startsWith("src/c/")), Object.keys(forms).sort());
+    assert.deepEqual(guardedLiveSuites(dir), Object.keys(forms).sort());
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
