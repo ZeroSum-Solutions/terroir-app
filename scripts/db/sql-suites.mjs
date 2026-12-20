@@ -36,6 +36,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/agent_count_proposals.test.sql",
   "supabase/tests/agent_conversation_state.test.sql",
   "supabase/tests/agent_proposals.test.sql",
+  "supabase/tests/agent_stock_summary.test.sql",
   "supabase/tests/descriptor_families.test.sql",
   "supabase/tests/identity_merge.test.sql",
   "supabase/tests/shared_runtime_behaviors.sql",
@@ -73,6 +74,9 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0173_agent_catalog_search", up: "supabase/migrations/0173_agent_catalog_search.sql",
   down: "supabase/migrations/down/0173_agent_catalog_search.down.sql",
+}, {
+  name: "0174_agent_stock_summary", up: "supabase/migrations/0174_agent_stock_summary.sql",
+  down: "supabase/migrations/down/0174_agent_stock_summary.down.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */

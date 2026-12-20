@@ -42,7 +42,8 @@ function stubClient(results: Record<string, Answer | Answer[]>) {
     const n = served[table] = (served[table] ?? 0) + 1;
     return counted(result[Math.min(n, result.length) - 1]);
   };
-  const client = { from(table: string) {
+  // No stock summary function (before migration 0174): the stock port keeps the full read these tests pin.
+  const client = { rpc: async () => ({ data: null, error: { code: "PGRST202" } }), from(table: string) {
     const query: Record<string, unknown> = {};
     for (const method of ["select", "eq", "in", "not", "order", "limit"]) {
       query[method] = (...args: unknown[]) => { calls.push([table, method, ...args]); return query; };

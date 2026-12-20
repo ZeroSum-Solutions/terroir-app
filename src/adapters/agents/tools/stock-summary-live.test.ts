@@ -1,0 +1,217 @@
+// @vitest-environment node
+//
+// Live proof of the bounded stock summary (migration 0174) on the local
+// synthetic stack, through the real port over a signed-in client:
+//   - a small venue made through the real receive, materialize and service
+//     commands: the stock tools give the same answers from the summary as from
+//     the full bottle read;
+//   - the same venue grown to 50,000 synthetic bottles: the full read refuses
+//     (more than 10,000 bottles), the summary answers, and the 95th percentile of
+//     the agent stock read stays under one second.
+//
+// ENVIRONMENT: runs only through `pnpm verify:phase <this file>`, which holds the
+// stack lock, verifies the local stack and hands over RUN_PILOT_FRESH_LIVE_TESTS=1,
+// FRESH_CANDIDATE_* and its verification marker (see src/adapters/agents/context/live.test-helper.ts). Live
+// variables handed over any other way fail the file at load; with none the suite
+// is skipped, and a skip is not a pass.
+//
+// ADMINISTRATIVE ACCESS: owner SQL only switches to the signed-in person's role
+// and claims to run the real receive, materialize and service commands in bulk,
+// and reads back ids. The service grant it needs is raised through the undo
+// journal and restored when the test finishes. Every read runs on a signed-in
+// client: never an administrative one. Receipts commit, so the ledger keeps the
+// run's synthetic rows under its own ids (see withLedgerFixture).
+import { describe, expect, test } from "vitest";
+
+import { readStockSummary } from "@/adapters/pilot/stock-query/stock-summary";
+import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { createReadToolRegistry, ToolRefusal, type ToolContext, type ToolScope } from "@/domains/agents/tools";
+import { context, fakePorts } from "@/domains/agents/tools/fixtures.test-helper";
+import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
+import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
+
+import { actorIdOf, ownerQuery, ownerSql, raiseGrantFlags, runLive, signIn, withLedgerFixture } from "../context/live.test-helper";
+import { createStockReadPort, custodyScope } from "./stock-ports";
+
+const NOW = new Date("2026-06-15T12:00:00.000Z");
+const now = () => NOW;
+/** 50 lots of 1,000 bottles: the materialize command takes at most 1,000 packages per lot. */
+const LOTS = 50;
+const PER_LOT = 1_000;
+/** Open bottles in the large venue: more summary rows than one page of 500. */
+const OPENED = 600;
+const CLOSED = 40;
+const RUNS = 20;
+
+type Rpc = (name: string, args: Record<string, unknown>) => PromiseLike<unknown>;
+
+/** The signed-in client, but the summary function reports itself missing: the port takes the full read. */
+function fullReadClient(client: ReceivingDb): ReceivingDb {
+  const real = client as unknown as { from: unknown; rpc: Rpc };
+  return {
+    from: (real.from as (view: string) => unknown).bind(client),
+    rpc: (name: string, args: Record<string, unknown>) => name === "pilot_stock_summary"
+      ? Promise.resolve({ data: null, error: { code: "PGRST202", message: "missing" } })
+      : real.rpc.call(client, name, args),
+  } as unknown as ReceivingDb;
+}
+
+/** Runs `body` as the signed-in person: their role and claims, the real commands, one owner transaction. */
+function asPerson(seeded: PilotFreshFixture, body: string): void {
+  const claims = JSON.stringify({ sub: seeded.actors.a1Cost.id, role: "authenticated" });
+  ownerSql(`set local role authenticated;
+select set_config('request.jwt.claims', ${sqlLiteral(claims)}, true);
+${body}
+reset role;`);
+}
+
+/** Receives `lots` lots of `perLot` packages and materializes each into bottles. */
+function receiveAndMaterialize(seeded: PilotFreshFixture, lots: number, perLot: number): void {
+  const business = sqlLiteral(seeded.ids.businesses.a);
+  const venue = sqlLiteral(seeded.ids.venues.a1);
+  asPerson(seeded, `do $seed$
+declare v_receipt jsonb; v_lot uuid;
+begin
+ for i in 1..${lots} loop
+  v_receipt := public.pilot_commit_receipt(${business}::uuid, ${venue}::uuid, gen_random_uuid(), jsonb_build_object(
+   'version', 1, 'kind', 'receive', 'source_ref', 'stock summary live', 'approval_id', ${sqlLiteral(seeded.ids.catalog.approvalId)},
+   'package_id', ${sqlLiteral(seeded.ids.catalog.packageId)}, 'package_count', '${perLot}', 'cost', null));
+  select lot_id into v_lot from public.stock_cellar where receipt_id = (v_receipt->>'receipt_id')::uuid;
+  perform public.pilot_materialize_bottles(${business}::uuid, ${venue}::uuid, gen_random_uuid(),
+   jsonb_build_object('version', 1, 'lotId', v_lot));
+ end loop;
+end $seed$;`);
+}
+
+/** Opens `opened` sealed bottles, then closes the first `closed` of them, through the real service command. */
+function openAndClose(seeded: PilotFreshFixture, opened: number, closed: number): void {
+  const business = sqlLiteral(seeded.ids.businesses.a);
+  const venue = sqlLiteral(seeded.ids.venues.a1);
+  const actor = sqlLiteral(actorIdOf(seeded, "a1Cost"));
+  asPerson(seeded, `do $service$
+declare v_ids uuid[]; v_kind text; v_command jsonb;
+begin
+ select array_agg(id order by id) into v_ids from (select b.id from public.physical_bottles b
+  where b.owner_tenant_id = ${business}::uuid and b.venue_id = ${venue}::uuid and not b.retired and b.status = 'sealed'
+  order by b.id limit ${opened}) t;
+ for i in 1..coalesce(array_length(v_ids, 1), 0) + ${closed} loop
+  v_kind := case when i <= array_length(v_ids, 1) then 'open' else 'close' end;
+  select jsonb_build_object('version', 1, 'operationKey', gen_random_uuid(), 'actorId', ${actor}, 'tenantId', ${business},
+   'venueId', ${venue}, 'bottleId', s.bottle_id, 'lotId', s.lot_id, 'wineId', s.wine_id, 'capturedCapacityMl', s.captured_capacity_ml,
+   'expectedVersion', s.state_version, 'expectedRemainingMl', s.remaining_ml, 'expectedStatus', s.status, 'kind', v_kind)
+   || case when v_kind = 'open' then '{"preservationMethod":"none"}'::jsonb else '{}'::jsonb end into v_command
+  from public.pilot_stock_bottles s
+  where s.bottle_id = v_ids[case when v_kind = 'open' then i else i - array_length(v_ids, 1) end];
+  perform public.pilot_commit_physical_service(${business}::uuid, ${venue}::uuid, (v_command->>'operationKey')::uuid, v_command);
+ end loop;
+end $service$;`);
+}
+
+async function outcome(run: () => Promise<unknown>) {
+  try {
+    return { ok: await run() };
+  } catch (error) {
+    return { refused: error instanceof ToolRefusal ? error.code : (error as Error).message };
+  }
+}
+
+function percentile(values: number[], share: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.ceil(share * sorted.length) - 1)];
+}
+
+describe.skipIf(!runLive).sequential("agent stock summary in the database (live)", () => {
+  test("the same answers as the full read on a small venue; 50,000 bottles answered with p95 under a second", async () => {
+    await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
+      const business = seeded.ids.businesses.a;
+      const { a1 } = seeded.ids.venues;
+      const scope: ToolScope = { businessId: business, venueId: a1, actorId: actorIdOf(seeded, "a1Cost"), actorUserId: seeded.actors.a1Cost.id };
+      const base = context({ maxRows: 50, place: { businessId: business, venueId: a1 } });
+      const as = (ctx: ToolContext): ToolContext => ({ ...ctx, actor: { ...ctx.actor, userId: scope.actorUserId, memberId: scope.actorId } });
+      const client = await signIn(seeded, "a1Cost");
+      const db = client as unknown as ReceivingDb;
+      const fullDb = fullReadClient(db);
+      raiseGrantFlags(seeded, "a1Cost", a1, ["can_service"]);
+
+      // The small venue: three lots, one materialized, bottles open, closed and sealed.
+      receiveAndMaterialize(seeded, 1, 4);
+      markCommitted();
+      asPerson(seeded, `do $more$ begin
+ perform public.pilot_commit_receipt(${sqlLiteral(business)}::uuid, ${sqlLiteral(a1)}::uuid, gen_random_uuid(), jsonb_build_object(
+  'version', 1, 'kind', 'receive', 'source_ref', 'stock summary live', 'approval_id', ${sqlLiteral(seeded.ids.catalog.approvalId)},
+  'package_id', ${sqlLiteral(seeded.ids.catalog.packageId)}, 'package_count', '3', 'cost', null));
+end $more$;`);
+      openAndClose(seeded, 2, 1);
+
+      const answers = async (stockDb: ReceivingDb) => {
+        const registry = () => createReadToolRegistry({ ...fakePorts({}).ports, stock: createStockReadPort(stockDb, now), now });
+        const out: Record<string, unknown> = {};
+        for (const maxRows of [50, 3, 1]) {
+          for (const input of [{}, { wineId: seeded.ids.catalog.wineId }, { packageId: seeded.ids.catalog.packageId }]) {
+            out[`stock ${maxRows} ${JSON.stringify(input)}`] = await outcome(() => registry().run(as(context({ maxRows, place: base.place })), "stock_on_hand", input));
+          }
+        }
+        out.describe = await outcome(() => registry().run(as(context({ place: base.place, entity: { kind: "wine", id: seeded.ids.catalog.wineId } })), "screen_describe_entity", {}));
+        return out;
+      };
+      const small = await readStockSummary(db, custodyScope(scope), now);
+      expect(small).not.toBeNull();
+      expect(small!.bottles.filter((row) => row.bottle.status === "open")).toHaveLength(1);
+      const viaSummary = await answers(db);
+      const viaFull = await answers(fullDb);
+      expect(viaSummary).toEqual(viaFull);
+      expect(Object.values(viaSummary).filter((value) => "ok" in (value as object)).length).toBeGreaterThanOrEqual(9);
+
+      // The large venue: 50,000 more bottles, 600 opened and 40 of them closed again.
+      const seedStarted = Date.now();
+      for (let batch = 0; batch < LOTS / 10; batch++) receiveAndMaterialize(seeded, 10, PER_LOT);
+      openAndClose(seeded, OPENED, CLOSED);
+      ownerSql(`analyze public.physical_bottles, public.stock_lots, public.stock_balances;`);
+      console.log(`stock summary live: seeded ${LOTS * PER_LOT} bottles in ${Date.now() - seedStarted} ms`);
+      const [bottles] = ownerQuery(`select count(*) from public.physical_bottles
+        where owner_tenant_id = ${sqlLiteral(business)} and venue_id = ${sqlLiteral(a1)} and not retired`);
+      expect(Number(bottles)).toBeGreaterThanOrEqual(LOTS * PER_LOT);
+
+      // The full read refuses at this size (logged); the summary answers, over more than one page.
+      const fullStarted = Date.now();
+      const full = await outcome(() => createStockReadPort(fullDb, now).readStock(scope));
+      console.log(`stock summary live: full read ${JSON.stringify("refused" in full ? full : { ok: "answered" })} after ${Date.now() - fullStarted} ms`);
+      // Expected: stock_projection_too_large, or a statement timeout first; any refusal is the point.
+      expect("refused" in full).toBe(true);
+      let rpcCalls = 0;
+      const real = client as unknown as { from: (view: string) => unknown; rpc: Rpc };
+      const counting = { from: real.from.bind(client), rpc: (name: string, args: Record<string, unknown>) => {
+        rpcCalls += 1;
+        return real.rpc.call(client, name, args);
+      } } as unknown as ReceivingDb;
+      const large = await readStockSummary(counting, custodyScope(scope), now);
+      expect(large).not.toBeNull();
+      expect(rpcCalls).toBeGreaterThan(1);
+      expect(large!.bottles.filter((row) => row.bottle.status === "open")).toHaveLength(OPENED - CLOSED + 1);
+
+      // The agent stock read and the stock tool on the large venue: p95 under one second.
+      const reads: number[] = [];
+      const tools: number[] = [];
+      for (let run = 0; run < RUNS; run++) {
+        const started = Date.now();
+        await createStockReadPort(db, now).readStock(scope);
+        reads.push(Date.now() - started);
+        const toolStarted = Date.now();
+        const answer = await createReadToolRegistry({ ...fakePorts({}).ports, stock: createStockReadPort(db, now), now })
+          .run(as(base), "stock_on_hand", {});
+        tools.push(Date.now() - toolStarted);
+        expect(answer).toBeDefined();
+      }
+      const ms = (values: number[]) => `p50 ${percentile(values, 0.5)} ms, p95 ${percentile(values, 0.95)} ms, max ${Math.max(...values)} ms`;
+      console.log(`stock summary live: agent stock read (${RUNS}) ${ms(reads)}; stock_on_hand tool (${RUNS}) ${ms(tools)}`);
+      expect(percentile(reads, 0.95)).toBeLessThan(1000);
+      expect(percentile(tools, 0.95)).toBeLessThan(1000);
+
+      // A signed-in person with no grant at this venue is refused by the function's scope check or sees nothing.
+      const outsider = await signIn(seeded, "noGrant");
+      const theirs = await outcome(() => readStockSummary(outsider as unknown as ReceivingDb,
+        custodyScope({ ...scope, actorUserId: seeded.actors.noGrant.id }), now));
+      expect(JSON.stringify(theirs)).not.toContain(seeded.ids.catalog.wineId.toLowerCase());
+    });
+  }, 1_800_000);
+});

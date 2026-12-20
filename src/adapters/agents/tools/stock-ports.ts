@@ -6,6 +6,7 @@ import { z } from "zod";
 import { UNSEEN_CHECK_MAX_PLACES, type StockReadPort, type StockSnapshot, type ToolScope, type WineIdentity } from "@/domains/agents/tools";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { readStockSummary } from "@/adapters/pilot/stock-query/stock-summary";
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).transform((id) => id.toLowerCase());
 
@@ -33,16 +34,19 @@ export function wineIdentity(identity: StockIdentity): WineIdentity {
 }
 
 /**
- * Stock over the existing `readPhysicalStock`: the same repeated, consistency-checked
- * read the stock route serves, so a tool sees exactly what the stock screen sees.
+ * Stock for the agent tools from the bounded database summary
+ * (`readStockSummary`, migration 0174): balances and open bottles one per row,
+ * sealed and closed bottles counted per lot and place, in pages of at most 500
+ * rows. It is a SECURITY INVOKER function, so the caller's row policies decide
+ * what it sees, the same as the stock screen's `readPhysicalStock`. The tools
+ * give the same answers over it as over the full bottle list (see
+ * `assembleBottles`); only when the function is missing does the port fall
+ * back to `readPhysicalStock`, which the stock screen keeps using unchanged.
  *
- * That reader takes the whole venue: up to 10,000 bottles and 10,000 balances,
- * each read twice in 1,000-row pages (about 44 requests), and once more on a
- * mismatch. Its defaults are shared with the stock screen and stay as they are.
- * What this port bounds is how often it runs: a port is built per request, and
- * it reads each scope ONCE and hands every later tool call in the turn the same
- * snapshot, a failed read included. So a turn costs one venue read however many
- * stock calls the model makes, and every answer in the turn agrees on one moment.
+ * A port is built per request, and it reads each scope ONCE and hands every
+ * later tool call in the turn the same snapshot, a failed read included. So a
+ * turn costs one venue read however many stock calls the model makes, and
+ * every answer in the turn agrees on one moment.
  */
 export function createStockReadPort(client: ReceivingDb, now: () => Date): StockReadPort {
   const reads = new Map<string, Promise<StockSnapshot>>();
@@ -91,7 +95,8 @@ function freezeSnapshot(snapshot: StockSnapshot): StockSnapshot {
 }
 
 async function readStockOnce(client: ReceivingDb, scope: ToolScope, now: () => Date): Promise<StockSnapshot> {
-  const stock = await readPhysicalStock(client, custodyScope(scope), now);
+  const custody = custodyScope(scope);
+  const stock = await readStockSummary(client, custody, now) ?? await readPhysicalStock(client, custody, now);
   return freezeSnapshot({
     observedAt: stock.observation.completedAt,
     lots: stock.lots.map((lot) => ({
