@@ -32,7 +32,7 @@ const NOTE: HouseNote = {
   tastedOn: "2026-09-01",
   createdAt: "2026-09-02T10:00:00Z",
   attributed: true,
-  authorName: "Devin",
+  authorName: "Avery",
   descriptors: [{ slug: "oaky", label: "Oaky", family: "oak" }],
 };
 
@@ -45,7 +45,7 @@ describe("NoteList", () => {
   it("shows the note, its author and its score", async () => {
     const el = await render([NOTE]);
     expect(el.textContent).toContain("Tight now, should open up by spring.");
-    expect(el.textContent).toContain("Devin");
+    expect(el.textContent).toContain("Avery");
     expect(el.textContent).toContain("90");
   });
 

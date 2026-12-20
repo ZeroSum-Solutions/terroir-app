@@ -82,7 +82,7 @@ Do not weaken failed role/extension guards or reuse another project's database.
 
 ## Candidate CI
 
-Devin authorized whole source CI and reviewed merge on October 13, 2026.
+The product owner authorized whole source CI and reviewed merge on October 13, 2026.
 The sole active definition is `.github/workflows/rebuild-source.yml`, named
 `Rebuild source checks`. `scripts/release/rebuild-ci.template.yml` mirrors it.
 It runs for PRs targeting `main` and pushes to `main`. It uses GitHub-hosted Ubuntu, SHA-pinned actions, Node 24.18.0 and

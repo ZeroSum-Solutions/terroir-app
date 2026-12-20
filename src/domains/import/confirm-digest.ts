@@ -1,7 +1,7 @@
 // Digest construction and recognition for import confirms.
 //
 // Split out of batch-service.ts, which had grown to 3,478 lines against this
-// repo's own 800-line ceiling (docs: rules/devin-stack.md "Small files, small
+// repo's own 800-line ceiling (the owner's stack rules: "Small files, small
 // functions"). This cluster is the natural first seam: every function here is
 // PURE — no Supabase client, no IO, no shared mutable state — so it can be
 // read, tested and reasoned about without the confirm/apply/revert machinery

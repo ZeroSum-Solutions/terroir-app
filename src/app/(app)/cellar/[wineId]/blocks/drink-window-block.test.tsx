@@ -24,11 +24,11 @@ describe("DrinkWindowBlock", () => {
   it("names the person behind a house override", async () => {
     const el = await mount(
       <DrinkWindowBlock
-        window={{ value: { start: 2024, end: 2032 }, basis: { kind: "override", by: "Devin", at: "2026-08-20" } }}
+        window={{ value: { start: 2024, end: 2032 }, basis: { kind: "override", by: "Avery", at: "2026-08-20" } }}
         currentYear={2026}
       />,
     );
     expect(el.textContent).toMatch(/set by the house/i);
-    expect(el.textContent).toContain("Devin");
+    expect(el.textContent).toContain("Avery");
   });
 });

@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 /**
  * GLOBAL-01's escape valve: the control that replaces controls.
  *
- * Devin's rule — "if you cannot fit all the buttons horizontally in one frame,
+ * The owner's rule — "if you cannot fit all the buttons horizontally in one frame,
  * then there are too many buttons" — has exactly two honest answers when a row
  * does not fit: delete a control, or demote it. Deleting the only route to
  * /cellar/config or to a CSV export is not an option, so they demote here: one
