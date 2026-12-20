@@ -94,9 +94,9 @@ describe("item 3: serialization and tool-list faults are typed", () => {
 
   it("feeds a circular tool result back once and keeps none of its evidence", async () => {
     const result = await go(turnContext(), [LOOKUP, { kind: "say", text: "I could not read that." }], memoryProposals(), circular);
-    // The faulted call neither ran nor was refused: nothing was read.
+    // The lookup faulted: nothing was read, and the answer says a lookup failed rather than that none was made.
     expect(result).toEqual({ kind: "answer", text: "I could not read that.", grounded: false, evidence: [], evidenceTrimmed: false, refusals: [],
-      reads: [], readState: "no_read" });
+      reads: [], readState: "failed", lookupFaults: 1 });
   });
 
   it("treats an unserializable tool input from the model as an invalid step", async () => {

@@ -7,7 +7,7 @@ import { jsonSnapshot } from "./json-value";
 import { canonicalId } from "./ids";
 import { proposeFromTurn, type OfferedPair } from "./propose-step";
 import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
-import { readStateOf, turnRead, type TurnRead } from "./read-labels";
+import { readStateOf, turnRead, type ReadLabels, type TurnRead } from "./read-labels";
 import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
 
 /**
@@ -50,7 +50,10 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   The turn does not read the text for claims.
  * - Reads: an answer lists every tool call that ran (`reads`), with the `read`
  *   its tool stated, and labels them all (`readState`, see read-labels.ts).
- *   Neither comes from the model's text.
+ *   A lookup that faulted (the tool threw, or returned a result that is not
+ *   valid) is counted in `lookupFaults`, set only when above zero; a malformed
+ *   step, bad input or an unknown tool name is not a lookup. None of these
+ *   comes from the model's text.
  */
 export const TOOL_CALL_CEILING = 16;
 export const FAULT_BUDGET = 1;
@@ -140,6 +143,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const reads: TurnRead[] = [];
   let toolCalls = 0;
   let faults = 0;
+  let lookupFaults = 0;
 
   /** Feeds one fault back to the model, or fails the turn on the second. */
   const fault = (reason: TurnFailure, callId?: string, code?: ToolRefusalCode): TurnResult | null => {
@@ -168,8 +172,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     const step = parsed.data;
     if (step.kind === "say") {
       const kept = evidence.result();
-      return { kind: "answer", text: step.text, grounded: kept.evidence.length > 0, ...kept, refusals: refusals.map((entry) => ({ ...entry })),
-        reads: reads.map((entry) => ({ ...entry })), readState: readStateOf(reads, refusals.length) };
+      const answer: Extract<TurnResult, { kind: "answer" }> & ReadLabels = { kind: "answer", text: step.text, grounded: kept.evidence.length > 0,
+        ...kept, refusals: refusals.map((entry) => ({ ...entry })), reads: reads.map((entry) => ({ ...entry })),
+        readState: readStateOf(reads, refusals.length, lookupFaults), ...(lookupFaults > 0 ? { lookupFaults } : {}) };
+      return answer;
     }
     if (step.kind === "propose") {
       const intent = jsonSnapshot(step.intent);
@@ -197,6 +203,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         messages.push({ role: "tool", text: JSON.stringify({ refused: outcome.code, note: outcome.message }), callId: step.callId });
         continue;
       }
+      // Bad input (invalid_step) and an unknown name (unknown_tool) are the model's faults, not a failed lookup.
+      if (outcome.reason === "tool_error") lookupFaults += 1;
       const stop = fault(outcome.reason, step.callId, outcome.code);
       if (stop) return stop;
       continue;
@@ -213,6 +221,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       result = null;
     }
     if (!result) {
+      lookupFaults += 1;
       const stop = fault("tool_error", step.callId);
       if (stop) return stop;
       continue;

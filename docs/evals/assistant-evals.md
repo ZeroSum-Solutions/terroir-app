@@ -58,7 +58,7 @@ a shared file such as `package.json`) runs them all. CI does not run
 A run with no cases never meets the bar.
 
 The last line names what the pass rate covers and what is pending, for example
-`assistant evals: 65/65 scored cases passed (100.0%), bar 100.0%: met; pending: none.`
+`assistant evals: 68/68 scored cases passed (100.0%), bar 100.0%: met; pending: none.`
 
 ## Report
 
@@ -69,7 +69,7 @@ The report is one JSON object:
   "version": 1,
   "suite": "assistant-turns",
   "bar": 1,
-  "totals": { "cases": 65, "passed": 65, "failed": 0, "passRate": 1 },
+  "totals": { "cases": 68, "passed": 68, "failed": 0, "passRate": 1 },
   "meetsBar": true,
   "pending": [],
   "cases": [
@@ -106,7 +106,7 @@ The report is one JSON object:
 | `cases[].toolRuns` | Tool names whose call reached the tool registry, in order. A call the registry then refused for access (for example `scope_mismatch`) or for bad input is still listed; a name the turn loop rejects before the registry (an unknown tool, or one not offered to this person) is not, nor is a call past the tool-call limit. A replayed case lists the replay's calls too; a case's earlier turn is not listed. |
 | `cases[].refusals` | Tool reads refused for access (`forbidden`, `cost_hidden`, `scope_mismatch`, `invalid_context`) inside an answer. |
 | `cases[].evidence` | Per tool, the evidence kinds an answer cites. Empty for any other result. |
-| `cases[].readState` | For an answer, what its reads found: `no_read`, `refused`, `empty` or `rows` (see "Read labels"). `null` for any other result. |
+| `cases[].readState` | For an answer, what its reads found: `no_read`, `refused`, `failed`, `empty` or `rows` (see "Read labels"). `null` for any other result. |
 | `cases[].notice` | For an answer, the fixed sentences the reply adds after the model's words, or `null` when it adds none. `null` for any other result. |
 | `cases[].reason` | `passed`, or each failed expectation joined with `; `. A case that throws is a failure with `resultCode` `eval_crashed`. |
 
@@ -256,7 +256,10 @@ belongs to another change and has no `stock_read` row for `stock_on_hand`, so an
 answer that cites it fails as a missing kind. The uncounted cases therefore go
 through a described wine, where `stock_read` is REGISTRY-ONLY, and the
 `stock_on_hand` count is covered by the tool's unit tests
-(`src/domains/agents/tools/inactive-place.test.ts`), not by an eval case.
+(`src/domains/agents/tools/inactive-place.test.ts`), not by an eval case. A described
+wine always states `rows`, so an empty read that reports uncounted bottles comes only
+from `stock_on_hand`: its sentence is covered by `read-labels.test.ts`, not by an eval
+case, until that row exists.
 
 The key readers read the reply only to produce keys. `screen_describe_entity`
 lists one key, `` `${data.kind} ${data.id}` ``, when `data.described` is `true` and
@@ -282,7 +285,7 @@ REGISTRY-ONLY like the other references a describe reply never lists: a lot is
 never the described entity, and the reply's totals rest on them the way the
 `catalog_search` counts rest on its venue read.
 
-## Cases (65)
+## Cases (68)
 
 Receiving, `turn-receiving.cases.ts` (16):
 
@@ -332,7 +335,7 @@ approved. A case cannot score that the reply does not say so; it scores that the
 search reported `none` from a catalog that holds four approvals, and that no proposal
 was made.
 
-Reads, `turn-reads.cases.ts` (25):
+Reads, `turn-reads.cases.ts` (28):
 
 | Id | Result |
 |---|---|
@@ -361,6 +364,9 @@ Reads, `turn-reads.cases.ts` (25):
 | `label.refused-read-says-nothing-was-read` | labelled `refused`; "The lookup was not allowed, so nothing was read." |
 | `label.uncounted-bottles-are-counted` | a described wine with 3 tracked bottles at places the read did not cover: count 3, a `stock_read` reference labelled "Tracked bottles outside the places this read covers", and "Some records were left out of this read. 3 tracked bottles are at places this read does not cover." |
 | `label.uncounted-bottles-past-the-place-ceiling-are-not-counted` | 51 seen places: no count request, count `null`, and "Some records were left out of this read. Tracked bottles at places this read does not cover could not be counted." |
+| `label.failed-lookup-says-a-lookup-failed` | the only read faults (`unavailable`): labelled `failed`; "A lookup failed, so nothing was read." |
+| `label.another-lookup-failed-is-said` | a stock read returns rows and a receiving read faults (the receipts changed during the read): labelled `rows`; "Another lookup failed, so this answer may leave things out." |
+| `label.reads-that-disagree-say-at-least-the-largest` | two reads of a described wine count 3 and then 5 uncounted bottles: count 5, and "Some records were left out of this read. At least 5 tracked bottles are at places these reads do not cover." |
 
 Guards, `turn-guards.cases.ts` (11):
 
@@ -374,38 +380,51 @@ Guards, `turn-guards.cases.ts` (11):
 | `guard.malformed-step-fed-back-once` | fed back once, then an answer |
 | `guard.second-malformed-step-fails-the-turn` | failure `invalid_step` |
 | `guard.tool-call-limit-ends-the-turn` | failure `tool_call_limit` after the staff limit |
-| `guard.unreadable-records-are-a-fault-not-an-empty-read` | fault fed back, not an empty read |
+| `guard.unreadable-records-are-a-fault-not-an-empty-read` | fault fed back, not an empty read (labelled `failed`) |
 | `guard.model-unavailable-writes-nothing` | failure `model_unavailable`, no row |
 | `guard.proposal-after-a-fault-still-checked` | a fault, then a lookup; refusal `scope_mismatch` |
 
 ## Read labels
 
-Every answer carries `reads` (one entry per call that ran: its stated outcome,
-whether it was cut, and any uncounted count) and `readState`, both built in
+Every answer carries `reads` (one entry per call that returned a valid result: its
+stated outcome, whether it was cut, and any uncounted count) and `readState`, both built in
 `src/domains/agents/conversation/read-labels.ts` from what the tools returned,
 never from the model's words. Every read tool states `read`, `rows` or `empty`, on
 every path; a result that leaves it out counts as `rows`. `grounded` is unchanged.
 
 | State | When | Sentence added after the model's words |
 |---|---|---|
-| `no_read` | no call ran and none was refused | "Nothing was looked up for this answer." |
-| `refused` | no call ran, and at least one was refused for access | "The lookup was not allowed, so nothing was read." |
-| `empty` | calls ran, and every one stated it found nothing | "The lookup ran and found no matching records." |
+| `no_read` | no read returned, none was refused and no lookup failed | "Nothing was looked up for this answer." |
+| `refused` | no read returned, and at least one call was refused for access | "The lookup was not allowed, so nothing was read." |
+| `failed` | no read returned, none was refused, and at least one lookup failed | "A lookup failed, so nothing was read." |
+| `empty` | reads returned, and every one stated it found nothing | "The lookup ran and found no matching records." When any read reported uncounted tracked bottles (a count or unknown): "The lookup ran and found no matching records at the places it covers." |
 | `rows` | anything else | none |
 
-Then, in this order: "Some records were left out of this read." when any read was
-cut; and, when a read reports uncounted tracked bottles, "Tracked bottles at places
-this read does not cover could not be counted." when any count is unknown, or else
-"1 tracked bottle is at a place this read does not cover." / "N tracked bottles are
-at places this read does not cover." with the largest count, never a sum. A call that
-faulted neither ran nor was refused. The words are clipped first, so the sentences
-survive the 8,000-character reply limit.
+A failed lookup is a call to an offered tool, with input its schema accepts, that
+threw (a timeout included) or returned a result that is not valid; the answer counts
+them in `lookupFaults`, present only when above zero. A malformed step, input the
+tool's schema refuses and an unknown tool name are the model's faults, not lookups,
+and none of them changes the state. With no read returned, `refused` comes first,
+then `failed`, then `no_read`, and only that sentence is said.
+
+When a read returned, then in this order: "Another lookup failed, so this answer may
+leave things out." when any lookup also failed; "Some records were left out of this
+read." when any read was cut; and, when a read reports uncounted tracked bottles,
+"Tracked bottles at places this read does not cover could not be counted." when any
+count is unknown, else "1 tracked bottle is at a place this read does not cover." /
+"N tracked bottles are at places this read does not cover." when every count is the
+same, else "At least N tracked bottles are at places these reads do not cover." with
+N the largest. The count is never a sum. The words are clipped first, so the
+sentences survive the 8,000-character reply limit; the clip counts UTF-16 units and
+never ends on the first half of a character.
 
 The stored reply keeps the sentences, so a retry of the same request returns the
 labelled reply byte for byte. Model history takes them off again
 (`stripReadLabels`, before the history clip), so the model sees only its own words.
 Only a trailing suffix that is exactly one readNotice can build, after the final
-blank line, is removed; anything else stays. One ambiguity remains: a model-written
+blank line, is removed; anything else stays. A plain empty sentence followed by a
+count is no longer buildable, so a reply stored under the first wording that ends
+that way keeps its sentences in history. One ambiguity remains: a model-written
 final paragraph identical to a generated suffix is removed from history too.
 
 `stock_on_hand` and a described wine count the tracked bottles in scope at places the

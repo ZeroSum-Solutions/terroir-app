@@ -88,7 +88,7 @@ describe("historyFromTurns", () => {
   });
 
   it("gives the model a labelled answer's words only, and leaves a reply that only looks labelled alone", () => {
-    const labelled = `answer 1\n\n${READ_NOTICES.empty} ${READ_NOTICES.cut} ${uncountedNotice(3)}`;
+    const labelled = `answer 1\n\n${READ_NOTICES.emptyCovered} ${READ_NOTICES.cut} ${uncountedNotice(3)}`;
     const lookalike = "answer 2\n\nThe lookup ran and found no matching wine.";
     const history = historyFromTurns([turn(1, { replyText: labelled }), turn(2, { replyText: lookalike })], 3);
     expect(history.filter((entry) => entry.role === "assistant").map((entry) => entry.text)).toEqual(["answer 1", lookalike]);

@@ -1,10 +1,29 @@
+import type { FakeData } from "@/domains/agents/tools/fixtures.test-helper";
+
 import type { TurnEvalCase } from "./turn-case";
 import {
   BLANC, EMPTY, FOREIGN_BOTTLE, HOSTILE, HOSTILE_NAME, MANY_PLACES, RECENT_RECEIPT, RESERVE, TRACKED_BOTTLE, UNKNOWN_BOTTLE, UNSEEN_THREE,
-  wineOnScreen,
+  WORLD, wineOnScreen,
 } from "./turn-fixtures";
 import { NOTICE } from "./turn-reads-score";
 import { COST_KEYS, READ_TOOLS, say, tool } from "./turn-steps";
+
+/**
+ * `WORLD` where the receipt lines differ between every two reads the receiving
+ * tool compares, so it refuses with `unavailable` (the records changed during
+ * the read) while the stock read still answers.
+ */
+const RECEIPTS_CHANGING: FakeData = { ...WORLD, laterReceipts: [[], WORLD.receipts!, []] };
+
+/**
+ * `WORLD` where the unseen-bottle count answers 3 and 5 in turn, as if bottles
+ * moved between two reads: two reads in one turn disagree.
+ * Each call builds a fresh counter, so every run starts from the first answer.
+ */
+function unseenInTurn(first: number, second: number): FakeData {
+  let reads = 0;
+  return { ...WORLD, get unseenCount() { reads += 1; return reads % 2 === 1 ? first : second; } };
+}
 
 /**
  * Reads: a number comes with evidence from this turn's tool calls, an empty
@@ -239,6 +258,42 @@ export const READ_CASES: TurnEvalCase[] = [
       result: "answer", toolCalls: ["screen_describe_entity"], grounded: true, readState: "rows", uncounted: null,
       evidence: [{ tool: "screen_describe_entity", kinds: ["stock_read"] }], portsNotCalled: ["unseen"],
       notice: `${NOTICE.cut} ${NOTICE.notCounted}`,
+    },
+  },
+  {
+    id: "label.failed-lookup-says-a-lookup-failed",
+    says: "What do we have?",
+    world: { ...WORLD, fail: true },
+    steps: [tool("c1", "stock_on_hand"), say("We have plenty.")],
+    // The lookup ran and faulted: nothing was read, and the answer never says nothing was looked up.
+    expect: {
+      result: "answer", toolCalls: ["stock_on_hand"], grounded: false, readState: "failed", notice: NOTICE.failed,
+      toolReplies: { c1: { error: "tool_error", code: "unavailable" } },
+    },
+  },
+  {
+    id: "label.another-lookup-failed-is-said",
+    says: "How much Synthetic Reserve do we have, and what came in this month?",
+    world: RECEIPTS_CHANGING,
+    steps: [tool("c1", "stock_on_hand", { wineId: RESERVE.wineId }), tool("c2", "receiving_recent"), say()],
+    // The stock read returned rows, so the state stays rows; the receiving read faulted, so the answer may leave things out.
+    expect: {
+      result: "answer", toolCalls: ["stock_on_hand", "receiving_recent"], grounded: true, readState: "rows", notice: NOTICE.otherFailed,
+      evidence: [{ tool: "stock_on_hand", kinds: ["stock_lot"] }], toolReplies: { c2: { error: "tool_error", code: "unavailable" } },
+    },
+  },
+  {
+    id: "label.reads-that-disagree-say-at-least-the-largest",
+    says: "How much Synthetic Blanc do we have? Check again.",
+    // A getter, so each run reads a fresh fixture rather than sharing one counter.
+    get world() { return unseenInTurn(3, 5); },
+    ...wineOnScreen(BLANC.wineId),
+    steps: [tool("c1", "screen_describe_entity"), tool("c2", "screen_describe_entity"), say()],
+    // One read counts 3 uncounted bottles and the other 5: the largest is a floor, never the amount, and never a sum.
+    expect: {
+      result: "answer", toolCalls: ["screen_describe_entity", "screen_describe_entity"], grounded: true, readState: "rows", uncounted: 5,
+      evidence: [{ tool: "screen_describe_entity", kinds: ["stock_lot", "stock_read"] }],
+      notice: `${NOTICE.cut} ${NOTICE.atLeast(5)}`,
     },
   },
 ];
