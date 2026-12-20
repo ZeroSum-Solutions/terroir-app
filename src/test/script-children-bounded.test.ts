@@ -277,6 +277,14 @@ process.exit(3);
     expect(started()).toEqual(["supabase gen types typescript --local --schema public"]);
   });
 
+  it("generate-supabase-types runLocalGenerator() refuses arguments that are not an array before any child starts", () => {
+    const loose = exported<(args: unknown) => Spawned>(typesGenerator, "runLocalGenerator");
+    for (const args of [{ timeout: 10 ** 12 }, { cwd: "/" }, "gen", undefined]) {
+      expect(() => loose(args), String(args)).toThrow(/^runLocalGenerator\(\) refuses supabase arguments that are not an array$/);
+    }
+    expect(started()).toEqual([]);
+  });
+
   it("db/types assertPinnedImage() inspects the pinned image under the guard before it refuses", () => {
     // It turns any failure into the refusal, the guard's included: the started log is the evidence.
     const assertPinnedImage = exported<() => void>(dbTypes, "assertPinnedImage");

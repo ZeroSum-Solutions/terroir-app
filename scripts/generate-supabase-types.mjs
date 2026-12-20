@@ -77,6 +77,8 @@ export function localGeneratorArgs(argv) {
 export const LOCAL_GENERATOR_TIMEOUT_MS = 5 * 60 * 1000;
 
 export function runLocalGenerator(localArgs) {
+  // Node reads an object in the argument list as the options and drops the bounded ones: refuse it before any child starts.
+  if (!Array.isArray(localArgs)) throw new Error("runLocalGenerator() refuses supabase arguments that are not an array");
   return spawnSync("supabase", localArgs, { encoding: "utf8", timeout: LOCAL_GENERATOR_TIMEOUT_MS, killSignal: "SIGKILL" });
 }
 
