@@ -254,7 +254,7 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
     // Inside an array literal or a call's arguments, a parameter of the helper is only an array element.
     const ownParameter = (id: ts.Identifier) => {
       const target = targetDeclaration(checker, id);
-      return target && ts.isParameter(target) && target.parent === declaration;
+      return !!target && ts.isParameter(target) && target.parent === declaration;
     };
     const loose = args && !param ? nodes(args).filter((id): id is ts.Identifier => ts.isIdentifier(id) && ownParameter(id)
       && !ts.findAncestor(id, up => ts.isArrayLiteralExpression(up) || (up === args ? "quit" : false))) : [];
