@@ -4,7 +4,7 @@ import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
 import { deriveConversationId, deriveTurnIdentity, RELOAD_TURN_LIMIT, type TurnContext } from "@/domains/agents/conversation";
 import { scriptedModel, toolsRunning } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { BOTTLE, LOT, PLACE, countProposalSummary, countProposalView, proposalView } from "@/domains/agents/proposal-view.test-helper";
-import { FAKE_BUSINESS_A, FAKE_BUSINESS_B, FAKE_VENUE_A1, FAKE_VENUE_B1, fakeScopeClient, type FakeResult } from "@/test/fixtures/pilot-scope-client";
+import { FAKE_BUSINESS_A, FAKE_BUSINESS_B, FAKE_VENUE_A1, FAKE_VENUE_B1, fakeScopeClient, fakeVenueGrant, type FakeResult } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore, type MemoryConversationStore } from "../../turn/conversation-store.test-helper";
 import { FIRST_TURN, ISSUED, OWNER, START_KEY, placedContext } from "../../turn/turn-route.test-helper";
 
@@ -41,14 +41,14 @@ function signIn(rpc: FakeResult | (() => Promise<FakeResult>) = { data: [proposa
 }
 
 /** A held conversation: turn n answered "Reply n.", turn 2 proposed PROPOSAL, turn 3 proposed one no longer listed. */
-function hold(count: number, scope = SCOPE) {
+function hold(count: number, scope = SCOPE, id = ISSUED) {
   const turns = new Map(Array.from({ length: count }, (_, index) => {
     const turn = index + 1;
     const proposalId = turn === 2 ? PROPOSAL : turn === 3 ? UNLISTED : null;
     return [turn, { turn, requestHash: "0".repeat(64), status: "answered" as const, admittedAt: 0, personText: `Message ${turn}.`,
       replyText: `Reply ${turn}.`, resultKind: proposalId ? "proposal" as const : "answer" as const, proposalId }];
   }));
-  store.held.set(ISSUED, { id: ISSUED, scope, startKey: START_KEY, lastTurn: count, turns });
+  store.held.set(id, { id, scope, startKey: START_KEY, lastTurn: count, turns });
 }
 
 beforeEach(() => {
@@ -127,21 +127,49 @@ describe("GET /api/pilot/agent/conversations/[id]: reload", () => {
   });
 
   it("compares scope ids case-insensitively, as the route canonicalises them", async () => {
-    lists({ data: [proposalView({ id: PROPOSAL, status: "executed", venueId: FAKE_VENUE_A1.toUpperCase() })], error: null },
-      { data: [countProposalSummary({ id: UNLISTED, status: "rejected", businessId: FAKE_BUSINESS_A.toUpperCase() })], error: null });
-    hold(3);
-    expect(await statuses()).toEqual([null, "executed", "rejected"]);
+    // Hex letters, so the rows' uppercase ids differ from the scope's lowercase ones and only canonicalising matches them.
+    const business = "b0000000-0000-4000-8000-00000000000a";
+    const venue = "c0000000-0000-4000-8000-0000000000fe";
+    const upper = { businessId: business.toUpperCase(), venueId: venue.toUpperCase() };
+    expect(upper).not.toEqual({ businessId: business, venueId: venue });
+    const counts = { data: [countProposalSummary({ id: UNLISTED, status: "rejected", ...upper })], error: null };
+    const receiving = { data: [proposalView({ id: PROPOSAL, status: "executed", ...upper })], error: null };
+    person = fakeScopeClient({ user: { id: OWNER.userId },
+      rpc: async () => (person.rpcCalls.at(-1)?.name === "pilot_agent_list_proposals_by_kind" ? counts : receiving),
+      grants: { data: [fakeVenueGrant({ tenant_id: business, venue_id: venue })], error: null },
+      businesses: { data: [{ id: business, name: "Business C" }], error: null },
+      venues: { data: [{ id: venue, business_id: business, name: "Venue C1" }], error: null } });
+    createClientMock.mockResolvedValue(person);
+    const id = await deriveConversationId({ ...OWNER, businessId: business, venueId: venue }, START_KEY);
+    hold(3, { businessId: business, venueId: venue }, id);
+    const response = await get(id);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.scope).toEqual({ businessId: business, venueId: venue });
+    expect(body.turns.map((turn: { proposalStatus: string | null }) => turn.proposalStatus)).toEqual([null, "executed", "rejected"]);
   });
 
   it.each([
-    ["a database fault", { data: null, error: { code: "XX000", message: "internal" } }],
-    ["a refusal", { data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } }],
-    ["an unreadable list", { data: [{ kind: "count.commit", id: UNLISTED }], error: null }],
-  ])("degrades to null statuses when only the count read fails with %s", async (_label, failure) => {
+    ["a database fault", { data: null, error: { code: "XX000", message: "internal" } }, "proposal_unavailable"],
+    ["a refusal", { data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } }, "STOCK_PERMISSION_DENIED"],
+    ["an unreadable list", { data: [{ kind: "count.commit", id: UNLISTED }], error: null }, "proposal_unreadable"],
+  ])("degrades to null statuses when only the count read fails with %s, logging only the error kind", async (_label, failure, reason) => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     lists({ data: [], error: null }, failure);
     hold(2);
     expect(await statuses()).toEqual([null, null]);
     expect(person.rpcCalls.map((rpc) => rpc.name)).toEqual(["pilot_agent_list_proposals", "pilot_agent_list_proposals_by_kind"]);
+    expect(errors.mock.calls).toEqual([["[pilot/agent/conversations] count read degraded", { reason }]]);
+    errors.mockRestore();
+  });
+
+  it("logs nothing when the count read succeeds", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    lists({ data: [], error: null }, { data: [countProposalSummary({ id: UNLISTED, status: "rejected" })], error: null });
+    hold(3);
+    expect(await statuses()).toEqual([null, null, "rejected"]);
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 
   it("keeps the receiving list's status when the count read fails for another turn", async () => {
