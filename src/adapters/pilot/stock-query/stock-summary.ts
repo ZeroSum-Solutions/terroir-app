@@ -35,10 +35,10 @@ async function readPage(client: ReceivingDb, scope: CustodyScope, after: string 
   });
   if (error) {
     if (after === null && SUMMARY_MISSING.has(String((error as { code?: unknown }).code))) throw new SummaryMissing();
-    throw new Error("stock_read_unavailable");
+    throw new Error("stock_read_unavailable", { cause: error });
   }
   const parsed = pageSchema.safeParse(data);
-  if (!parsed.success) throw new Error("stock_read_unavailable");
+  if (!parsed.success) throw new Error("stock_read_unavailable", { cause: parsed.error });
   return parsed.data;
 }
 
