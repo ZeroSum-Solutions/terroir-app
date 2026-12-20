@@ -203,6 +203,98 @@ select is(pg_temp.field(pg_temp.summary(5,pg_temp.biz_a(),pg_temp.a2()),'kind'),
 reset role;
 update public.custody_locations set active=true where id=(select id from s5_ids where name='place') and venue_id=pg_temp.a1();
 
+-- Parity. Group counts come from the balances that the 0154 projection check ties to the bottles. After each kind of
+-- change, the groups must equal the bottles themselves, counted as the owner without row security: per lot, place and
+-- status, how many unretired sealed or closed bottles, and the lowest id among them.
+create function pg_temp.truth(tenant uuid,venue uuid) returns text language sql as $$
+ select coalesce(string_agg(lot_id||':'||custody_location_id||':'||status||'='||n||':'||first_id,',' order by lot_id,custody_location_id,status),'')
+ from (select b.lot_id::text collate "C" as lot_id,b.custody_location_id::text collate "C" as custody_location_id,b.status,
+  count(*) as n,min(b.id::text collate "C") as first_id
+  from public.physical_bottles b join public.custody_locations c on c.id=b.custody_location_id and c.active
+  where b.owner_tenant_id=tenant and b.venue_id=venue and not b.retired and b.status in ('sealed','closed')
+  group by 1,2,3) t $$;
+create function pg_temp.groups(s jsonb) returns text language sql immutable as $$
+ select coalesce(string_agg(r->>'lot_id'||':'||(r->>'custody_location_id')||':'||(r->>'status')||'='||(r->>'bottles')||':'||(r->>'bottle_id'),','
+  order by (r->>'lot_id') collate "C",(r->>'custody_location_id') collate "C",r->>'status'),'')
+ from jsonb_array_elements(s->'rows') r where r->>'kind'='group' $$;
+-- Called as authenticated: the summary under row security, the reference as the owner, then back to authenticated.
+create function pg_temp.parity() returns boolean language plpgsql as $$
+declare v_summary jsonb; v_truth text;
+begin
+ v_summary:=pg_temp.summary(1,pg_temp.biz_a(),pg_temp.a1());
+ perform set_config('role','none',true);
+ v_truth:=pg_temp.truth(pg_temp.biz_a(),pg_temp.a1());
+ perform set_config('role','authenticated',true);
+ return pg_temp.groups(v_summary)=v_truth and v_truth<>'';
+end $$;
+update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
+set local role authenticated;
+select pg_temp.receive(1,pg_temp.biz_a(),pg_temp.a1(),20,'f1537400-0000-4000-8000-000000000001','f1537300-0000-4000-8000-000000000001',6,'three');
+select pg_temp.materialize(1,pg_temp.biz_a(),pg_temp.a1(),21,'three');
+select ok(pg_temp.parity(),'parity: a newly made lot of six sealed bottles');
+select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),22,'three-1','open','{"preservationMethod":"none"}');
+select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),23,'three-1','pour','{"amountMl":100}');
+select ok(pg_temp.parity(),'parity: an opened, partly poured bottle');
+select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),24,'three-2','open','{"preservationMethod":"none"}');
+select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),25,'three-2','pour','{"amountMl":375}');
+select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),26,'three-2','close');
+select ok(pg_temp.parity(),'parity: a bottle poured out and closed (consumed)');
+select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),27,'three-3','open','{"preservationMethod":"none"}');
+select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),28,'three-3','waste','{"amountMl":375,"reason":"Synthetic spill"}');
+select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),29,'three-3','close');
+select ok(pg_temp.parity(),'parity: a bottle written off and closed (waste)');
+-- A sealed bottle moves to a new room: the lot now has sealed bottles at two places.
+select public.pilot_commit_venue_place(pg_temp.biz_a(),pg_temp.a1(),pg_temp.uid('f1748000',30),jsonb_build_object('version',1,'kind','create',
+ 'placeId','f1749000-0000-4000-8000-000000000001','parentId',(select c.id from public.custody_locations c where c.venue_id=pg_temp.a1() and c.kind='venue' and c.parent_location_id is null),
+ 'placeKind','room','name','Synthetic room'));
+select public.pilot_commit_venue_place(pg_temp.biz_a(),pg_temp.a1(),pg_temp.uid('f1748000',31),(select jsonb_build_object('version',1,'kind','move',
+ 'bottleId',s.bottle_id,'lotId',s.lot_id,'packageId',s.package_id,'wineId',s.wine_id,'capturedCapacityMl',s.captured_capacity_ml,
+ 'expectedVersion',s.state_version,'expectedRemainingMl',s.remaining_ml,'expectedStatus','sealed','expectedRetired',false,
+ 'sourcePlaceId',s.custody_location_id,'destinationPlaceId','f1749000-0000-4000-8000-000000000001','reason','Synthetic move',
+ 'confirmsSameBottlePresent',true) from public.pilot_stock_bottles s where s.bottle_id=(select id from s5_ids where name='three-4')));
+select ok(pg_temp.parity(),'parity: a sealed bottle moved to another place');
+select is((select string_agg(r->>'bottles',',' order by r->>'key') from jsonb_array_elements(pg_temp.summary(1,pg_temp.biz_a(),pg_temp.a1())->'rows') r
+ where r->>'kind'='group' and r->>'lot_id'=(select id::text from s5_ids where name='three') and r->>'status'='sealed'),
+ (select string_agg(n::text,',' order by k) from (select ('3:'||b.lot_id||':'||b.custody_location_id||':sealed') collate "C" as k,count(*) as n
+  from public.physical_bottles b where b.lot_id=(select id from s5_ids where name='three') and b.status='sealed' and not b.retired group by 1) t),
+ 'parity: the moved lot counts its sealed bottles at each place');
+-- A lot whose only bottle is open: its sealed balance is zero and it has no closed bottle, so it has no group.
+select pg_temp.receive(1,pg_temp.biz_a(),pg_temp.a1(),32,'f1537400-0000-4000-8000-000000000001','f1537300-0000-4000-8000-000000000001',1,'four');
+select pg_temp.materialize(1,pg_temp.biz_a(),pg_temp.a1(),33,'four');
+select pg_temp.service(1,pg_temp.biz_a(),pg_temp.a1(),34,'four-1','open','{"preservationMethod":"none"}');
+select ok(pg_temp.parity(),'parity: a lot with a zero sealed balance and no closed bottle');
+select is((select count(*)::integer from jsonb_array_elements(pg_temp.summary(1,pg_temp.biz_a(),pg_temp.a1())->'rows') r
+ where r->>'kind'='group' and r->>'lot_id' in (select id::text from s5_ids where name in ('four','two'))),0,
+ 'parity: no group for a lot with no sealed or closed bottle, nor for a lot whose bottles were never made');
+-- Called as the owner. Within the writing transaction the projection check has not run yet. A balance that disagrees with the bottles is
+-- refused, never returned: a count below one where a bottle exists, and a count with no bottle in a lot that has some.
+create function pg_temp.drift(k text) returns text language plpgsql as $$
+declare v_result text;
+begin
+ update public.stock_balances sb set quantity=case k when 'low' then 0 else sb.quantity+1 end
+ from public.stock_accounts a
+ where a.id=sb.account_id and sb.lot_id=(select id from s5_ids where name=case k when 'low' then 'three' else 'four' end)
+  and a.kind=case k when 'low' then 'available_sealed' else 'opened_packages' end
+  and a.custody_location_id<>'f1749000-0000-4000-8000-000000000001';
+ perform set_config('role','authenticated',true);
+ begin
+  perform pg_temp.summary(1,pg_temp.biz_a(),pg_temp.a1());
+  v_result:='returned';
+ exception when sqlstate '23514' then v_result:=sqlerrm;
+ end;
+ raise exception using errcode='P0001',message='S5_DRIFT_UNWIND',detail=v_result;
+exception when sqlstate 'P0001' then
+ get stacked diagnostics v_result = pg_exception_detail;
+ if sqlerrm <> 'S5_DRIFT_UNWIND' then raise; end if;
+ return v_result;
+end $$;
+reset role;
+select is(pg_temp.drift('low'),'STOCK_SUMMARY_PROJECTION_DRIFT','drift: a zero balance where sealed bottles exist is refused');
+select is(pg_temp.drift('high'),'STOCK_SUMMARY_PROJECTION_DRIFT','drift: a closed count with no closed bottle in a lot that has bottles is refused');
+set local role authenticated;
+select ok(pg_temp.parity(),'drift: each check unwinds and parity holds again');
+reset role;
+
 -- The down migration removes the function and its indexes and keeps every stock table and the bottle view.
 create function pg_temp.down_leaves() returns text language plpgsql as $$
 declare v_result text;

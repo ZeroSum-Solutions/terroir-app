@@ -35,12 +35,18 @@ import { createStockReadPort, custodyScope } from "./stock-ports";
 
 const NOW = new Date("2026-06-15T12:00:00.000Z");
 const now = () => NOW;
-/** 50 lots of 1,000 bottles: the materialize command takes at most 1,000 packages per lot. */
-const LOTS = 50;
-const PER_LOT = 1_000;
-/** Open bottles in the large venue: more summary rows than one page of 500. */
-const OPENED = 600;
-const CLOSED = 40;
+/**
+ * 200 lots of 250 bottles. The projection check of 0154 rescans a lot's bottles for every bottle written, so making a
+ * lot costs time in proportion to the square of its size: 250 per lot seeds 50,000 bottles in minutes, not an hour.
+ */
+const LOTS = 200;
+const PER_LOT = 250;
+/** Lots received and materialized per owner transaction; a batch slower than the budget stops the run early. */
+const BATCH = 20;
+const BATCH_BUDGET_MS = 120_000;
+/** Open bottles in the large venue, and how many of them are poured out and closed again. */
+const OPENED = 40;
+const CLOSED = 10;
 const RUNS = 20;
 
 type Rpc = (name: string, args: Record<string, unknown>) => PromiseLike<unknown>;
@@ -176,31 +182,35 @@ end $more$;`);
       expect(viaSummary).toEqual(viaFull);
       expect(Object.values(viaSummary).filter((value) => "ok" in (value as object)).length).toBeGreaterThanOrEqual(9);
 
-      // The large venue: 50,000 more bottles, 600 opened and 40 of them closed again.
+      // The large venue: 50,000 more bottles, 40 opened and 10 of them closed again.
       const seedStarted = Date.now();
-      for (let batch = 0; batch < LOTS / 10; batch++) receiveAndMaterialize(seeded, 10, PER_LOT);
+      for (let batch = 0; batch < LOTS / BATCH; batch++) {
+        const batchStarted = Date.now();
+        receiveAndMaterialize(seeded, BATCH, PER_LOT);
+        const took = Date.now() - batchStarted;
+        console.log(`stock summary live: batch ${batch + 1} of ${LOTS / BATCH} (${BATCH * PER_LOT} bottles) in ${took} ms`);
+        if (took > BATCH_BUDGET_MS) throw new Error(`seed batch took ${took} ms, over the ${BATCH_BUDGET_MS} ms budget`);
+      }
+      const serviceStarted = Date.now();
       openAndClose(seeded, OPENED, CLOSED);
+      console.log(`stock summary live: opened ${OPENED} and closed ${CLOSED} in ${Date.now() - serviceStarted} ms`);
       ownerSql(`analyze public.physical_bottles, public.stock_lots, public.stock_balances;`);
       console.log(`stock summary live: seeded ${LOTS * PER_LOT} bottles in ${Date.now() - seedStarted} ms`);
       const [bottles] = ownerQuery(`select count(*) from public.physical_bottles
         where owner_tenant_id = ${sqlLiteral(business)} and venue_id = ${sqlLiteral(a1)} and not retired`);
       expect(Number(bottles)).toBeGreaterThanOrEqual(LOTS * PER_LOT);
 
-      // The full read refuses at this size (logged); the summary answers, over more than one page.
+      // The full read refuses at this size (logged); the summary answers. Paging is proven by the pgTAP suite.
       const fullStarted = Date.now();
       const full = await outcome(() => createStockReadPort(fullDb, now).readStock(scope));
       console.log(`stock summary live: full read ${JSON.stringify("refused" in full ? full : { ok: "answered" })} after ${Date.now() - fullStarted} ms`);
       // Expected: stock_projection_too_large, or a statement timeout first; any refusal is the point.
       expect("refused" in full).toBe(true);
-      let rpcCalls = 0;
-      const real = client as unknown as { from: (view: string) => unknown; rpc: Rpc };
-      const counting = { from: real.from.bind(client), rpc: (name: string, args: Record<string, unknown>) => {
-        rpcCalls += 1;
-        return real.rpc.call(client, name, args);
-      } } as unknown as ReceivingDb;
-      const large = await summaryOf(counting, scope);
+      const large = await summaryOf(db, scope);
       expect(large).not.toBeNull();
-      expect(rpcCalls).toBeGreaterThan(1);
+      // Tracked bottles per lot, from the balance-derived groups: every bottle the two seeds made (4 + 50,000).
+      const perLot = new Map(large!.lots.map((lot) => [lot.lotId, lot.materializedCount]));
+      expect([...perLot.values()].reduce((sum, n) => sum + n, 0)).toBe(LOTS * PER_LOT + 4);
       expect(large!.bottles.filter((row) => row.bottle.status === "open")).toHaveLength(OPENED - CLOSED + 1);
 
       // The agent stock read and the stock tool on the large venue: p95 under one second.
