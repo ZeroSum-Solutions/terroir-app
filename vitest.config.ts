@@ -34,6 +34,11 @@ export default defineConfig({
     // MANDATORY cross-tenant/merge/chunked-import tests while the run
     // still reported green. Forked child processes each own their env.
     pool: "forks",
+    // Half the cores, not one fork per core. Local agents run several suites at
+    // once; on 2026-12-19 four full runs forked ~64 workers on a 16-core Mac and
+    // drove the load to 204. CI passes --maxWorkers=2 on the command line, which
+    // wins over this.
+    maxWorkers: "50%",
     // Node 25+ exposes Web Storage globally, shadowing Happy DOM's storage.
     // Older supported Node releases do not recognize the disabling flag.
     execArgv: process.allowedNodeEnvironmentFlags.has(
