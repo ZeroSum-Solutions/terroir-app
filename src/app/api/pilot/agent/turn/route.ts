@@ -1,6 +1,6 @@
 import { createConversationStore } from "@/adapters/agents/conversation-store";
 import { createProposalOnlyWriter } from "@/adapters/agents/proposal-only-client";
-import type { ProposalWriter, VenueScope } from "@/domains/agents";
+import type { CountProposalWriter, ProposalWriter, VenueScope } from "@/domains/agents";
 import {
   ADMISSION_REFUSALS, FAILED_TURN, canonicalId, historyFromTurns, requestHash, resolveConversationClaim, runTurn,
   snapshotTurnContext, turnCompletion, turnResultMessage, type BeginResult, type ConversationStore, type TurnContext,
@@ -15,9 +15,10 @@ import {
 import { resolveTurnAssistant } from "./assistant";
 import { turnRequestSchema, type TurnRequest } from "./turn-request";
 
-/** Built only when the turn proposes, on the person's session with a propose-only transport. */
-const lazyProposalOnlyWriter: ProposalWriter = {
+/** Built only when the turn proposes (a receipt or an exact count), on the person's session with a propose-only transport. */
+const lazyProposalOnlyWriter: ProposalWriter & CountProposalWriter = {
   propose: async (scope, draft) => (await createProposalOnlyWriter()).propose(scope, draft),
+  proposeCount: async (scope, intent, agentRole) => (await createProposalOnlyWriter()).proposeCount(scope, intent, agentRole),
 };
 
 type Expected = Readonly<{
@@ -56,7 +57,7 @@ async function begin(store: ConversationStore, scope: Readonly<VenueScope>, body
 
 /**
  * One assistant turn for the selected venue. The answer is text or at most one
- * receiving proposal; a person confirms, rejects or undoes it on the existing
+ * proposal (a receive or an exact count); a person confirms, rejects or undoes it on the existing
  * proposal routes. Nothing here changes stock.
  *
  * Conversations are derived and owner-bound (see conversation-id.ts), and the

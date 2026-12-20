@@ -185,6 +185,19 @@ export function candidateGeneratorEnvironment(environment) {
   );
 }
 
+/** Above the generator's own 5-minute bound on the CLI it runs (LOCAL_GENERATOR_TIMEOUT_MS). */
+export const GENERATOR_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** One generator run; `script` is a seam for the child-guard test. */
+export function spawnGenerator(generatorFlags, script = "scripts/generate-supabase-types.mjs") {
+  return spawnSync(process.execPath, [script, ...generatorFlags], {
+    stdio: ["ignore", "inherit", "inherit"],
+    timeout: GENERATOR_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+    ...(generatorFlags.includes("--candidate") ? { env: candidateGeneratorEnvironment(process.env) } : {}),
+  });
+}
+
 function main() {
   const committed = readFileSync(OUT, "utf8");
   let generatorFlags;
@@ -195,24 +208,7 @@ function main() {
     process.exit(1);
   }
 
-  const gen = runGeneratorWithRetry(() =>
-    spawnSync(
-      process.execPath,
-      [
-        "scripts/generate-supabase-types.mjs",
-        ...generatorFlags,
-      ],
-      {
-        stdio: ["ignore", "inherit", "inherit"],
-        // Above the generator's own 5-minute bound on the CLI it runs.
-        timeout: 10 * 60 * 1000,
-        killSignal: "SIGKILL",
-        ...(generatorFlags.includes("--candidate")
-          ? { env: candidateGeneratorEnvironment(process.env) }
-          : {}),
-      },
-    ),
-  );
+  const gen = runGeneratorWithRetry(() => spawnGenerator(generatorFlags));
   if (gen.status !== 0) {
     // Restore before exiting: a partial write must not be left behind.
     writeFileSync(OUT, committed);

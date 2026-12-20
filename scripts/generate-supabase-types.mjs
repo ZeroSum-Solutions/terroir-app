@@ -73,6 +73,13 @@ export function localGeneratorArgs(argv) {
   ];
 }
 
+/** The bound on one `supabase gen types` run (scripts/check-types-drift.mjs waits longer). */
+export const LOCAL_GENERATOR_TIMEOUT_MS = 5 * 60 * 1000;
+
+export function runLocalGenerator(localArgs) {
+  return spawnSync("supabase", localArgs, { encoding: "utf8", timeout: LOCAL_GENERATOR_TIMEOUT_MS, killSignal: "SIGKILL" });
+}
+
 async function generateBody() {
   const candidate = process.argv.includes("--candidate");
   let localArgs;
@@ -88,7 +95,7 @@ async function generateBody() {
       assertCleanProcessEnvironment();
       assertCandidateDbUrl(CANDIDATE.db);
     }
-    const result = spawnSync("supabase", localArgs, { encoding: "utf8", timeout: 5 * 60 * 1000, killSignal: "SIGKILL" });
+    const result = runLocalGenerator(localArgs);
     if (result.status !== 0) {
       process.stderr.write(
         candidate

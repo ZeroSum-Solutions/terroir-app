@@ -35,7 +35,12 @@ export function generatorArgs() {
     PGMETA_IMAGE_ID, "node", "dist/server/server.js"];
 }
 
-function assertPinnedImage() {
+/** Runs the pinned generator on the candidate network; five minutes, then it is killed. */
+export function runGenerator() {
+  return spawnSync("docker", generatorArgs(), { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60 * 1000, killSignal: "SIGKILL" });
+}
+
+export function assertPinnedImage() {
   let id = "";
   try {
     id = execFileSync("docker", ["image", "inspect", PGMETA_IMAGE_ID, "--format", "{{.Id}}"],
@@ -85,7 +90,7 @@ export function main(argv = process.argv.slice(2)) {
     assertPinnedImage();
     candidateStatus();
     assertOwnedStack(requireNetworkId());
-    const result = spawnSync("docker", generatorArgs(), { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60 * 1000, killSignal: "SIGKILL" });
+    const result = runGenerator();
     if (result.status !== 0 || !result.stdout.includes("export type Database")) {
       throw new Error(`Type generation failed (exit ${result.status ?? result.signal}); generator output redacted.`);
     }

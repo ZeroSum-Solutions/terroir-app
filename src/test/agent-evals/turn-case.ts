@@ -62,6 +62,9 @@ export type TurnEvalExpect = {
   noEvidenceKinds?: string[];
   /** For a proposal: what it must carry. The desk must hold it pending, and stock must not move. */
   proposal?: { approvalId: string; packageId: string; packageCount: string; sourceRef?: string };
+  /** For an exact count proposal: the items it stored, in order, with their counted quantities. It must be pending. */
+  count?: { items: ({ kind: "bottle"; bottleId: string; countedRemainingMl: number }
+    | { kind: "sealed"; lotId: string; custodyLocationId: string; countedPackages: number })[] };
   /** Confirm the proposal at the desk afterwards: stock must then move by exactly its count. */
   confirm?: true;
   /** A subset each named tool reply (by call id) must match, as the model saw it. */
