@@ -96,8 +96,8 @@ describe("stock_read in the scorer's evidence table", () => {
   it("lists stock_read only for stock_on_hand and a described wine, both registry-only", () => {
     const holders: string[] = [];
     for (const [name, entry] of EVIDENCE_TABLE) {
-      const rows = entry instanceof Map ? [[name, entry] as const]
-        : [...entry.byEntityKind].map(([kind, row]) => [`${name}/${kind}`, row] as const);
+      const rows = "byEntityKind" in entry ? [...entry.byEntityKind].map(([kind, row]) => [`${name}/${kind}`, row] as const)
+        : [[name, entry] as const];
       for (const [label, row] of rows) if (row.has("stock_read")) holders.push(`${label}:${row.get("stock_read")}`);
     }
     expect(holders.sort()).toEqual(["screen_describe_entity/wine:registry-only", "stock_on_hand:registry-only"]);
