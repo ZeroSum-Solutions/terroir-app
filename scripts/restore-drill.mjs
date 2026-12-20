@@ -169,7 +169,7 @@ function waitForPostgres(
         "pg_isready",
         "-U",
         "postgres",
-      ]);
+      ], { timeout: 10_000, killSignal: "SIGKILL" });
       consecutive = result.status === 0 ? consecutive + 1 : 0;
       if (consecutive >= consecutiveRequired) {
         resolve();
@@ -279,7 +279,7 @@ async function main() {
 
   const cleanup = () => {
     if (containerName && !keepWorkDir) {
-      spawnSync("docker", ["stop", "-t", "5", containerName], { stdio: "ignore" });
+      spawnSync("docker", ["stop", "-t", "5", containerName], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
     }
     if (!keepWorkDir) {
       rmSync(workDir, { recursive: true, force: true });

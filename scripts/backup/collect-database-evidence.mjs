@@ -51,7 +51,7 @@ function psql(sql) {
       "-c",
       snapshotSql(sql),
     ],
-    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: 10 * 60 * 1000, killSignal: "SIGKILL" },
   );
   if (result.status !== 0) {
     throw new Error(

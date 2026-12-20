@@ -10,6 +10,11 @@ import { CANDIDATE, REPO_ROOT, assertCandidateApiUrl, assertCandidateDbUrl } fro
 
 // A hung statement must not hold the stack lock forever.
 export const PSQL_TIMEOUT_MS = 10 * 60 * 1000;
+// A Docker object query or the network create answers in about a second; a stalled
+// daemon must not pin the caller. SIGKILL, because a child can catch SIGTERM.
+export const DOCKER_QUERY_TIMEOUT_MS = 30 * 1000;
+// `supabase status` asks Docker about every service container, so it gets more room.
+export const SUPABASE_STATUS_TIMEOUT_MS = 60 * 1000;
 export const NETWORK = "terroir-rebuild-local-loopback";
 export const DB_CONTAINER = `supabase_db_${CANDIDATE.project}`;
 // Services the bootstrap and the receiving proof do not use. Storage, Auth,
@@ -36,7 +41,8 @@ export function materializeWorkdir(home) {
 
 function readJson(command, args) {
   try {
-    return JSON.parse(execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+    return JSON.parse(execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+      timeout: SUPABASE_STATUS_TIMEOUT_MS, killSignal: "SIGKILL" }));
   } catch {
     return null;
   }
@@ -51,7 +57,7 @@ export function isMissingObject(stderr) {
 function dockerInspect(kind, name) {
   try {
     return JSON.parse(execFileSync("docker", [kind, "inspect", name],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }))?.[0] ?? null;
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: DOCKER_QUERY_TIMEOUT_MS, killSignal: "SIGKILL" }))?.[0] ?? null;
   } catch (error) {
     if (isMissingObject(String(error.stderr ?? ""))) return null;
     throw new Error(`REFUSING: docker ${kind} inspect ${name} failed, so its state is unknown: ${redact(String(error.stderr ?? error.message)).trim().slice(0, 300)}`);
@@ -78,7 +84,7 @@ export function inspectStackObject(name, kind = "container") {
   if (kind !== "volume") return inspectContainer(name);
   try {
     return JSON.parse(execFileSync("docker", ["inspect", "--type", "volume", name],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }))?.[0] ?? null;
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: DOCKER_QUERY_TIMEOUT_MS, killSignal: "SIGKILL" }))?.[0] ?? null;
   } catch (error) {
     if (isMissingObject(String(error.stderr ?? ""))) return null;
     throw new Error(`REFUSING: docker inspect --type volume ${name} failed, so its state is unknown: ${redact(String(error.stderr ?? error.message)).trim().slice(0, 300)}`);
@@ -112,7 +118,8 @@ export function projectVolumes() {
 }
 
 function listLines(command, args) {
-  return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+  return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+    timeout: DOCKER_QUERY_TIMEOUT_MS, killSignal: "SIGKILL" })
     .split("\n").map((line) => line.trim()).filter(Boolean);
 }
 
@@ -122,7 +129,8 @@ export function ensureNetwork() {
   if (!network) {
     execFileSync("docker", ["network", "create", "--driver", "bridge",
       "--opt", "com.docker.network.bridge.host_binding_ipv4=127.0.0.1",
-      "--label", `com.supabase.cli.project=${CANDIDATE.project}`, NETWORK], { stdio: "ignore" });
+      "--label", `com.supabase.cli.project=${CANDIDATE.project}`, NETWORK],
+    { stdio: "ignore", timeout: DOCKER_QUERY_TIMEOUT_MS, killSignal: "SIGKILL" });
     console.log(`network: created ${NETWORK} (loopback-only bindings)`);
     network = dockerInspect("network", NETWORK);
   }

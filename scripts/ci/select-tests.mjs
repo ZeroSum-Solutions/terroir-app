@@ -159,6 +159,13 @@ export function reaches(root, file, check) {
   return false;
 }
 
+/**
+ * The bound on each selected check run (the full vitest list or eslint): the child
+ * guard's fifteen-minute ceiling. The full list takes about three minutes in CI, and
+ * the job's own limit is 25 minutes. A run that reaches it is killed and fails the step.
+ */
+export const CHECK_RUN_TIMEOUT_MS = 900_000;
+
 /** Command prefixes the gated steps spawn (argv arrays, never a shell). */
 export const COMMANDS = Object.freeze({
   vitest: Object.freeze(["pnpm", "exec", "vitest", "run"]),
@@ -242,7 +249,9 @@ export function selectChecks(diff, lintScope = null) {
 
 /** @param {string[]} args @param {string} cwd */
 function gitRun(args, cwd) {
-  const result = spawnSync("git", ["-c", "core.quotepath=false", ...args], { cwd, encoding: "utf8", shell: false });
+  // A git query answers in seconds; a timeout is a failed read (null), which selects every full list.
+  const result = spawnSync("git", ["-c", "core.quotepath=false", ...args],
+    { cwd, encoding: "utf8", shell: false, timeout: 60_000, killSignal: "SIGKILL" });
   return result.error || result.status !== 0 ? null : result.stdout;
 }
 /** One value per line (rev-parse, merge-base). */
@@ -396,7 +405,8 @@ export function main(argv, cwd = process.cwd()) {
   for (const command of commands) {
     console.log(`select-tests: ${command.join(" ")}`);
     if (dryRun) continue;
-    const result = spawnSync(command[0], command.slice(1), { cwd, stdio: "inherit", shell: false });
+    const result = spawnSync(command[0], command.slice(1),
+      { cwd, stdio: "inherit", shell: false, timeout: CHECK_RUN_TIMEOUT_MS, killSignal: "SIGKILL" });
     if (result.error) {
       console.error(`select-tests: ${result.error.message}`);
       return 1;
