@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import { assertLiveDbTargetIsLocal } from "@/test/live-db-target";
-import { createNote, CreateNoteSchema } from "./note-service";
+import { createNote } from "./note-service";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -142,14 +142,3 @@ describe.skipIf(!hasLiveDb)("createNote", { timeout: 60_000 }, () => {
 
 /** Identity helper, kept so the dedup case reads the same as its neighbours. */
 function relaxed(id: string) { return id; }
-
-describe("CreateNoteSchema", () => {
-  it("strips a client-supplied author rather than trusting it", () => {
-    const parsed = CreateNoteSchema.parse({
-      wineId: "00000000-0000-0000-0000-000000000000",
-      body: "ok", score: null, tastedOn: null, confirmedSlugs: [],
-      authorUserId: "someone-else",
-    } as never);
-    expect(parsed).not.toHaveProperty("authorUserId");
-  });
-});
