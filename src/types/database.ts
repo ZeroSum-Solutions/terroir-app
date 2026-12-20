@@ -6504,6 +6504,15 @@ export type Database = {
         Args: { p_tenant_id: string; p_venue_id: string }
         Returns: boolean
       }
+      pilot_stock_summary: {
+        Args: {
+          p_after: string
+          p_business_id: string
+          p_limit: number
+          p_venue_id: string
+        }
+        Returns: Json
+      }
       pilot_write_receiving_cost_draft: {
         Args: {
           p_action: string
