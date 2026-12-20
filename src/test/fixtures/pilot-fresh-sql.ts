@@ -109,6 +109,8 @@ function runScript(target: OwnerTarget, script: string, what: string, readOutput
       env: psqlConnectionEnv(target.dbUrl),
       encoding: "utf8",
       stdio: ["ignore", readOutput ? "pipe" : "ignore", "pipe"],
+      timeout: 600_000,
+      killSignal: "SIGKILL",
     }) ?? "";
   } catch (error) {
     throw new Error(`Fresh pilot fixture owner-role ${what} failed: ${commandErrorDetail(error, target.dbUrl)}`);
