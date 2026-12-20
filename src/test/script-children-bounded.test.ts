@@ -1,12 +1,15 @@
 // @vitest-environment node
-// Every synchronous child in scripts/db/stack.mjs that a vitest worker reaches
-// carries a timeout the child guard accepts (src/test/child-guard.ts).
+// Every synchronous child in a scripts/** module that a vitest worker reaches
+// carries a timeout the child guard accepts (src/test/child-guard.ts): the
+// stack helpers in scripts/db/stack.mjs, and the exported entry points of the
+// other script modules src tests import (select-tests, live-selection,
+// agent-viewer, collect-database-evidence).
 //
 // The live suites reach stack.mjs through src/test/live-db-target.ts and
 // scripts/local/live-verification.mjs. Without a timeout the guard refuses the
 // first docker call, so every guarded live suite failed before its first test.
-// CI has no database and no Docker, so this test puts fake `docker` and
-// `supabase` executables first and alone on PATH: no real Docker is reached and
+// CI has no database and no Docker, so this test puts fake `docker`, `supabase`,
+// `git`, `pnpm` and `psql` executables first and alone on PATH: no real Docker is reached and
 // nothing is created. Each fake records its argv and answers like Docker does for
 // a missing object. A record proves the child started: the guard refuses a call
 // before it starts unless it carries a positive timeout of at most
@@ -18,7 +21,11 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { collectDatabaseEvidence } from "../../scripts/backup/collect-database-evidence.mjs";
+import { CHECK_RUN_TIMEOUT_MS, main as selectTestsMain } from "../../scripts/ci/select-tests.mjs";
 import * as stack from "../../scripts/db/stack.mjs";
+import { VIEWER_STEP_TIMEOUT_MS, runViewer } from "../../scripts/local/agent-viewer.mjs";
+import { vitestSelection } from "../../scripts/local/live-selection.mjs";
 import { MAX_CHILD_TIMEOUT_MS, UnboundedChildProcessError } from "./child-guard";
 
 const {
@@ -69,11 +76,15 @@ beforeEach(() => {
     "exit 1",
   ].join("\n"));
   fake("supabase", 'echo "fake: no stack" >&2\nexit 1');
+  fake("git", 'echo "fake: not a repository" >&2\nexit 128');
+  fake("pnpm", 'echo "fake: no pnpm" >&2\nexit 1');
+  fake("psql", 'echo "fake: no server" >&2\nexit 2');
   vi.stubEnv("PATH", dir);
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -121,5 +132,59 @@ describe("scripts/db/stack.mjs synchronous children under the child guard", () =
     const error = outcome(() => candidateStatus());
     expect(String((error as Error).message)).toMatch(/Candidate status unavailable or malformed/);
     expect(started()).toEqual(["supabase status -o json"]);
+  });
+});
+
+/** Silences a script's own console lines; the started log is the evidence. */
+function quiet(): void {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+}
+
+describe("other script modules src tests import: their synchronous children under the child guard", () => {
+  it("bounds each long check run at or below the guard's ceiling", () => {
+    expect(CHECK_RUN_TIMEOUT_MS).toBeLessThanOrEqual(MAX_CHILD_TIMEOUT_MS);
+    expect(VIEWER_STEP_TIMEOUT_MS).toBeLessThanOrEqual(MAX_CHILD_TIMEOUT_MS);
+  });
+
+  it("select-tests plan reads the diff with git under the guard (gitRun)", () => {
+    quiet();
+    expect(outcome(() => expect(selectTestsMain(["plan", "--event=pull_request"])).toBe(0))).toBeNull();
+    expect(started()[0]).toMatch(/^git -c core\.quotepath=false rev-parse HEAD$/);
+  });
+
+  it("select-tests run lint spawns the selected eslint under the guard and returns its exit", () => {
+    quiet();
+    expect(outcome(() => expect(selectTestsMain(["run", "lint", "--event=workflow_dispatch"])).toBe(1))).toBeNull();
+    expect(started()).toEqual(["pnpm exec eslint"]);
+  });
+
+  it("live-selection vitestSelection lists through pnpm under the guard and refuses its failure", () => {
+    const error = outcome(() => vitestSelection(["src/fake-live.test.ts"]));
+    expect(String((error as Error).message)).toMatch(/REFUSING: vitest could not list the files/);
+    expect(started()[0]).toMatch(/^pnpm exec vitest list --filesOnly --json=\S+ src\/fake-live\.test\.ts$/);
+  });
+
+  it("agent-viewer runViewer runs its default fixture step under the guard", () => {
+    const owned = { status: {} } as never;
+    const verify = (() => ({ marker: "fake-marker" })) as never;
+    const error = outcome(() => runViewer({ action: "provision", out: undefined, owned, verify }));
+    expect(String((error as Error).message)).toMatch(/agent:viewer provision failed \(exit 1\)/);
+    expect(started()).toEqual(["pnpm exec tsx scripts/local/agent-viewer-fixture.ts provision"]);
+  });
+
+  it("collect-database-evidence runs psql under the guard and throws its failure", async () => {
+    let error: unknown = null;
+    try {
+      await collectDatabaseEvidence();
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).not.toBeInstanceOf(UnboundedChildProcessError);
+    expect(String((error as Error).message)).toMatch(/Database evidence query failed/);
+    // The query text spans lines, so count the children by their recorded prefix: one psql, nothing else.
+    const text = started().join("\n");
+    expect(text).toMatch(/^psql service=\S+ -X -A -t -q -v ON_ERROR_STOP=1 -c /);
+    expect(text.match(/^(docker|supabase|git|pnpm|psql) /gm)).toEqual(["psql "]);
   });
 });
