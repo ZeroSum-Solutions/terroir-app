@@ -96,8 +96,9 @@ const ENVIRONMENT_TAG = /@(?:vitest|jest)-environment(-options)?/gi;
 const BUILT_IN_TAIL = new RegExp(`^[ \\t]+(?:${BUILT_IN_ENVIRONMENTS.join("|")})[ \\t]*(?:\\*/)?[ \\t]*$`);
 
 /**
- * Refuse each environment comment unless the rest of its line is exactly a built-in name, with
- * at most the end of a block comment after it; refuse every options comment, whose JSON Vitest
+ * Refuse each environment comment unless the rest of its line is a built-in name with at least one
+ * space or tab before it, then any spaces and tabs, at most one end of a block comment, and any
+ * spaces and tabs again (BUILT_IN_TAIL); refuse every options comment, whose JSON Vitest
  * hands to jsdom or happy-dom as constructor options (index.DC7d2Pf8.js:338-375, 434-445), which
  * can turn on script evaluation and loading: happy-dom's `settings.enableJavaScriptEvaluation`,
  * jsdom's `html` with `runScripts`.
@@ -115,6 +116,12 @@ export function environmentProblems(path, source) {
     const [, word, after] = /^\s*(\S*)([\s\S]*)$/.exec(tail);
     const name = word.replace(/\*\/$/, "") || '""';
     const more = after.trim().replace(/^\*\/\s*/, "") ? " followed by more text on the line" : "";
+    // A built-in name refused only for the characters around it, such as a no-break space, a form
+    // feed or no space at all, would pass with plain spaces: say that, not that it loads a module.
+    if (BUILT_IN_TAIL.test(` ${tail.replace(/\s+/g, " ")}`)) {
+      reasons.push(`${path} names test environment ${name}, but only spaces and tabs may surround a built-in name, with at least one before it`);
+      continue;
+    }
     reasons.push(`${path} names test environment ${name}${more}, which loads a module the walk does not read`);
   }
   return reasons;

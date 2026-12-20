@@ -347,15 +347,15 @@ test("source creates exact Auth, trigger cleanup, memberships, and two object by
   );
 }));
 
-test("source refuses pre-existing Auth or Storage state", async () => {
+test("source refuses pre-existing Auth or Storage state", () => withSyntheticSpecs(async (objectSpecs) => {
   const authClient = new FakeClient();
   authClient.users.push({ email: "unexpected@terroir.test", id: "a0000000-0000-4000-8000-000000000099", identities: [] });
-  await assert.rejects(runPlatformFixture(input("source-create"), { client: authClient }), /AUTH_NOT_EMPTY/);
+  await assert.rejects(runPlatformFixture(input("source-create"), { client: authClient, objectSpecs }), /AUTH_NOT_EMPTY/);
 
   const objectClient = new FakeClient();
   objectClient.objects.set("invoice-images/unexpected/file.jpg", { bytes: Buffer.from("x"), options: {} });
-  await assert.rejects(runPlatformFixture(input("source-create"), { client: objectClient }), /OBJECTS_NOT_EMPTY/);
-});
+  await assert.rejects(runPlatformFixture(input("source-create"), { client: objectClient, objectSpecs }), /OBJECTS_NOT_EMPTY/);
+}));
 
 test("SQL fixture has fixed source/restore modes, transactions, replays, denials, and projections", async () => {
   const sql = await readFile(new URL("../../supabase/fresh/fixtures/c7-recreation-restore.sql", import.meta.url), "utf8");
