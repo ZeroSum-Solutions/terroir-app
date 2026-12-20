@@ -48,20 +48,33 @@ export const VALIDATOR_CLI = join(process.cwd(), "scripts", "validate-bulk-impor
 export const GENERATOR_CLI = join(process.cwd(), "scripts", "fixtures", "generate-partner-cellar.mjs");
 export const RUNNER_SH = join(process.cwd(), "scripts", "run-bulk-import-test.sh");
 
-// Bounds for the synchronous CLI runs below (see src/test/bounded-child.ts). Under a
-// full local run of the src tree the slowest validator run took 1.2 s, the slowest
-// generator run 0.15 s and the runner 3.9 s. Short runs get an 8 s floor as headroom
-// for scheduling noise and cold starts, and three in one test still fit its 30 s
-// timeout. The runner gets 15 s, about 3x its estimated hosted CI time (this file
-// takes about 15 s there against 13 s locally), inside the 30 s beforeAll that
-// makes the call.
+// Bounds for the synchronous CLI runs below (see src/test/bounded-child.ts). Short
+// runs keep an 8 s bound: locally the slowest validator run takes 0.2 s and the
+// slowest generator run 0.1 s, and on the hosted runner the small validator runs take
+// 0.2-0.5 s. Three of those in one test still fit its 30 s timeout.
+//
+// The 20k-row runs stall on the hosted runner while other files run in parallel.
+// A 20k-row validator run takes 0.4-0.5 s locally and 0.8-1.2 s there, but one was
+// killed at 8 s. The runner (three generators and three 20k-row validator runs) takes
+// 2-3 s locally and an estimated 5 s there, but one was killed at 15 s. Those kills
+// only show the true time was longer, so the bounds sit well above them: 45 s for a
+// 20k-row validator run (over 5x the 8 s kill) and 90 s for the runner (6x the 15 s
+// kill). A real hang still fails far below the child guard's 900 s ceiling.
 export const VALIDATOR_BOUND_MS = 8_000;
+export const LARGE_VALIDATOR_BOUND_MS = 45_000;
 export const GENERATOR_BOUND_MS = 8_000;
-export const RUNNER_BOUND_MS = 15_000;
+export const RUNNER_BOUND_MS = 90_000;
 
-export function runValidator(csvPath: string, manifestPath?: string) {
+// A test or hook that starts children gets a timeout of their bounds plus this slack,
+// so a stalled child fails with its own bounded-child message, not vitest's timeout.
+export const TIMEOUT_SLACK_MS = 10_000;
+export function timeoutAbove(...boundsMs: number[]): number {
+  return boundsMs.reduce((sum, ms) => sum + ms, TIMEOUT_SLACK_MS);
+}
+
+export function runValidator(csvPath: string, manifestPath?: string, boundMs: number = VALIDATOR_BOUND_MS) {
   const args = manifestPath ? [VALIDATOR_CLI, csvPath, manifestPath] : [VALIDATOR_CLI, csvPath];
-  return runBounded(TSX, args, VALIDATOR_BOUND_MS);
+  return runBounded(TSX, args, boundMs);
 }
 
 export function runGenerator(args: string[]) {
