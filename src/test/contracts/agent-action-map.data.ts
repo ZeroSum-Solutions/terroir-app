@@ -1,4 +1,4 @@
-import type { ProposalKind } from "@/domains/agents/proposal";
+import { COUNT_PROPOSAL_KIND, type AnyProposalKind, type ProposalKind } from "@/domains/agents/proposal";
 
 /** The source of truth for docs/agent/action-map.md. The document is rendered from this file. */
 
@@ -13,8 +13,8 @@ export type ActionRow = Readonly<{
   domainFunction: string;
   pages: string;
   assistantCanPropose: boolean;
-  /** Typed from PROPOSAL_KINDS. Empty exactly when assistantCanPropose is false. */
-  kinds: readonly ProposalKind[];
+  /** Typed from ALL_PROPOSAL_KINDS, the kinds the proposal domain accepts. Empty exactly when assistantCanPropose is false. */
+  kinds: readonly AnyProposalKind[];
   note: string;
   /** A write route that is a read in effect. The doc's read-in-effect sentence is computed from this flag. */
   readInEffect?: true;
@@ -70,7 +70,8 @@ export const actionRows: readonly ActionRow[] = [
     domainFunction: "`createConversationStore` (`pilot_agent_conversation_forget`)", pages: "none on main", assistantCanPropose: false, kinds: [],
     note: "Person action; deletes the caller's own conversation and its turns. Proposals and stock are untouched." },
   { action: "Create a proposal", handler: "src/app/api/pilot/agent/proposals/route.ts", method: "POST", changes: ["other"],
-    domainFunction: "`proposeReceiving`, `proposeCount`, `createProposalDesk`", pages: "none on main", assistantCanPropose: true, kinds: ASSISTANT_BOTH,
+    domainFunction: "`proposeReceiving`, `proposeCount`, `createProposalDesk`", pages: "none on main", assistantCanPropose: true,
+    kinds: [...ASSISTANT_BOTH, COUNT_PROPOSAL_KIND],
     note: "Creates one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change." },
   { action: "Confirm a proposal", handler: "src/app/api/pilot/agent/proposals/confirm/route.ts", method: "POST", changes: ["stock", "money"],
     domainFunction: "`createAnyProposalDesk`", pages: "`/pilot/today`", assistantCanPropose: false, kinds: [],
