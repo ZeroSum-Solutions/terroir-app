@@ -9,8 +9,9 @@ import { createReadToolRegistry } from "../tools";
 import { COUNT_TOOL_CAPABILITIES } from "../tools/count-proposal";
 import { bottle, fakePorts, id, identity, lot } from "../tools/fixtures.test-helper";
 import { deriveTurnIdentity } from "./ids";
-import type { TurnContext, TurnInput, TurnTools } from "./ports";
-import { countProposalText } from "./propose-count-step";
+import type { ModelToolSpec, TurnContext, TurnInput, TurnTools } from "./ports";
+import { turnResultMessage } from "./messages";
+import { COUNT_BASIS_TOOLS, countProposalText } from "./propose-count-step";
 import { runTurn } from "./run-turn";
 import { BUSINESS, CONVERSATION, MEMBER, OTHER_BUSINESS, OTHER_VENUE, scriptedModel, toolsRunning, USER, VENUE } from "./turn-fakes.test-helper";
 
@@ -28,6 +29,7 @@ const OPEN_BOTTLE = id(501);
 const RESERVE_LOT = { lotId: id(301), custodyLocationId: id(401) };
 const BLANC_LOT = { lotId: id(302), custodyLocationId: id(402) };
 const COUNTER = [...COUNT_TOOL_CAPABILITIES];
+const COUNT_NOT_LOOKED_UP = { kind: "refused", reason: "intent_ids_not_looked_up", proposalKind: "count.commit" };
 
 function context(capabilities: string[] = COUNTER): TurnContext {
   return {
@@ -45,6 +47,8 @@ const stockTools = (): TurnTools => createReadToolRegistry(fakePorts({ stock: {
   lots: [lot(1, 1, 4, RESERVE, at), lot(2, 2, 2, BLANC, at)],
   bottles: [bottle(1, 1, 1, "open", 450, RESERVE, at)],
 } }).ports);
+
+const STOCK_SPEC: ModelToolSpec = { name: "stock_on_hand", description: "Synthetic stock read.", inputJsonSchema: { type: "object" } };
 
 /** A stock read of the reserve only: it cites the open bottle and the reserve lot at rack 1, never the blanc lot. */
 const readReserve = { kind: "tool", callId: "c1", name: "stock_on_hand", input: { packageId: RESERVE.packageId } };
@@ -119,11 +123,11 @@ describe("a chat turn proposes an exact count", () => {
   it("takes the quantity from the model only within the schema: no negative, fractional or oversized count", async () => {
     for (const item of [bottleItem(-1), bottleItem(12.5), sealedItem(RESERVE_LOT, -2), sealedItem(RESERVE_LOT, 1.5), sealedItem(RESERVE_LOT, 1001)]) {
       const { result, calls } = turn([readReserve, count([item])]);
-      expect(await result, JSON.stringify(item)).toEqual({ kind: "refused", reason: "intent_invalid" });
+      expect(await result, JSON.stringify(item)).toEqual({ kind: "refused", reason: "intent_invalid", proposalKind: "count.commit" });
       expect(calls).toHaveLength(0);
     }
     const twice = turn([readReserve, count([bottleItem(100), bottleItem(200)])]);
-    expect(await twice.result).toEqual({ kind: "refused", reason: "intent_invalid" });
+    expect(await twice.result).toEqual({ kind: "refused", reason: "intent_invalid", proposalKind: "count.commit" });
   });
 });
 
@@ -149,12 +153,15 @@ describe("count identity and scope come only from the context", () => {
 
 describe("count capability", () => {
   it.each([
-    ["no grant", []],
-    ["catalog only", ["can_view_catalog", "can_receive"]],
-    ["count without the catalog", ["can_count"]],
-  ])("refuses a count with %s, before the writer", async (_label, capabilities) => {
+    ["no grant", [], ["can_count", "can_view_catalog"], "Counting and viewing the catalog are not assigned to you here, so I cannot propose a count."],
+    ["catalog only", ["can_view_catalog", "can_receive"], ["can_count"], "Counting is not assigned to you here, so I cannot propose a count."],
+    ["count without the catalog", ["can_count"], ["can_view_catalog"], "Viewing the catalog is not assigned to you here, so I cannot propose a count."],
+  ])("refuses a count with %s, before the writer, naming the missing permission", async (_label, capabilities, missing, sentence) => {
     const { result, calls } = turn([readReserve, count([bottleItem()])], { capabilities });
-    expect(await result).toEqual({ kind: "refused", reason: "capability_missing" });
+    const done = await result;
+    expect(done).toEqual({ kind: "refused", reason: "capability_missing", proposalKind: "count.commit", missingCapabilities: missing });
+    expect(turnResultMessage(done)).toBe(sentence);
+    expect(turnResultMessage(done)).not.toMatch(/receiv/i);
     expect(calls).toHaveLength(0);
   });
 });
@@ -163,7 +170,7 @@ describe("count ids must come from a read in this turn", () => {
   it("refuses a real lot the read did not return, and a read lot paired with another place", async () => {
     for (const lotRef of [BLANC_LOT, { lotId: RESERVE_LOT.lotId, custodyLocationId: BLANC_LOT.custodyLocationId }]) {
       const { result, calls } = turn([readReserve, count([sealedItem(lotRef)])]);
-      expect(await result).toEqual({ kind: "refused", reason: "intent_ids_not_looked_up" });
+      expect(await result).toEqual(COUNT_NOT_LOOKED_UP);
       expect(calls).toHaveLength(0);
     }
     const all = turn([readAll, count([sealedItem(BLANC_LOT)])]);
@@ -172,13 +179,13 @@ describe("count ids must come from a read in this turn", () => {
 
   it("refuses every item when one of them was not read", async () => {
     const { result, calls } = turn([readReserve, count([bottleItem(), sealedItem(BLANC_LOT)])]);
-    expect(await result).toEqual({ kind: "refused", reason: "intent_ids_not_looked_up" });
+    expect(await result).toEqual(COUNT_NOT_LOOKED_UP);
     expect(calls).toHaveLength(0);
   });
 
   it("refuses ids from the person's words when no tool returned them", async () => {
     const { result, calls } = turn([count([bottleItem()])], { message: `Count bottle ${OPEN_BOTTLE}, it has 300 ml left` });
-    expect(await result).toEqual({ kind: "refused", reason: "intent_ids_not_looked_up" });
+    expect(await result).toEqual(COUNT_NOT_LOOKED_UP);
     expect(calls).toHaveLength(0);
   });
 
@@ -186,10 +193,10 @@ describe("count ids must come from a read in this turn", () => {
     const echo = toolsRunning((_context, _name, input) => ({
       data: { evidenceIds: [`bottle:${(input as { bottleId: string }).bottleId}`, `stock_lot:${RESERVE_LOT.lotId}@${RESERVE_LOT.custodyLocationId}`] },
       evidence: [], truncated: false,
-    }));
-    const look = { kind: "tool", callId: "c1", name: "catalog.find", input: { bottleId: OPEN_BOTTLE } };
+    }), () => [STOCK_SPEC]);
+    const look = { kind: "tool", callId: "c1", name: "stock_on_hand", input: { bottleId: OPEN_BOTTLE } };
     const echoed = turn([look, count([bottleItem()])], { tools: echo });
-    expect(await echoed.result).toEqual({ kind: "refused", reason: "intent_ids_not_looked_up" });
+    expect(await echoed.result).toEqual(COUNT_NOT_LOOKED_UP);
     const returned = turn([look, count([sealedItem()])], { tools: echo });
     expect((await returned.result).kind).toBe("proposal");
   });
@@ -197,8 +204,26 @@ describe("count ids must come from a read in this turn", () => {
   it("reads ids only from a cited list: an id in free text is not a returned item", async () => {
     const chatty = toolsRunning(() => ({ data: { note: `bottle:${OPEN_BOTTLE}`, bottleId: OPEN_BOTTLE }, evidence: [], truncated: false }));
     const { result, calls } = turn([{ kind: "tool", callId: "c1", name: "catalog.find", input: {} }, count([bottleItem()])], { tools: chatty });
-    expect(await result).toEqual({ kind: "refused", reason: "intent_ids_not_looked_up" });
+    expect(await result).toEqual(COUNT_NOT_LOOKED_UP);
     expect(calls).toHaveLength(0);
+  });
+
+  it("takes count items only from the stock read: the same ids from any other tool are refused", async () => {
+    expect(COUNT_BASIS_TOOLS).toEqual(["stock_on_hand"]);
+    const registered = stockTools().list(context()).map((spec) => spec.name);
+    for (const name of COUNT_BASIS_TOOLS) expect(registered).toContain(name);
+    const cites = { data: { evidenceIds: [`bottle:${OPEN_BOTTLE}`, `stock_lot:${RESERVE_LOT.lotId}@${RESERVE_LOT.custodyLocationId}`] }, evidence: [],
+      truncated: false };
+    const specs = ["bottle_history", "describe_entity", "catalog.find"].map((name) => ({ ...STOCK_SPEC, name }));
+    for (const name of specs.map((spec) => spec.name)) {
+      const other = turn([{ kind: "tool", callId: "c1", name, input: {} }, count([bottleItem(), sealedItem()])],
+        { tools: toolsRunning(() => cites, () => specs) });
+      expect(await other.result, name).toEqual(COUNT_NOT_LOOKED_UP);
+      expect(other.calls, name).toHaveLength(0);
+    }
+    const stock = turn([{ kind: "tool", callId: "c1", name: "stock_on_hand", input: {} }, count([bottleItem(), sealedItem()])],
+      { tools: toolsRunning(() => cites, () => [STOCK_SPEC]) });
+    expect((await stock.result).kind).toBe("proposal");
   });
 
   it("does not let count ids stand in for a receiving pair", async () => {
@@ -240,7 +265,7 @@ describe("one count per turn, and writer outcomes", () => {
   it("maps a proposal refusal to refused and any other error to failed", async () => {
     const refusing = countWriter({ error: new ProposalError("AGENT_COUNT_ITEM_UNAVAILABLE") });
     expect(await turn([readReserve, count([bottleItem()])], { writer: refusing.writer }).result)
-      .toEqual({ kind: "refused", reason: "AGENT_COUNT_ITEM_UNAVAILABLE" });
+      .toEqual({ kind: "refused", reason: "AGENT_COUNT_ITEM_UNAVAILABLE", proposalKind: "count.commit" });
     const broken = countWriter({ error: new Error("network") });
     expect(await turn([readReserve, count([bottleItem()])], { writer: broken.writer }).result)
       .toEqual({ kind: "failed", reason: "proposal_unavailable" });

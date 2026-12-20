@@ -57,7 +57,7 @@ async function begin(store: ConversationStore, scope: Readonly<VenueScope>, body
 
 /**
  * One assistant turn for the selected venue. The answer is text or at most one
- * receiving proposal; a person confirms, rejects or undoes it on the existing
+ * proposal (a receive or an exact count); a person confirms, rejects or undoes it on the existing
  * proposal routes. Nothing here changes stock.
  *
  * Conversations are derived and owner-bound (see conversation-id.ts), and the

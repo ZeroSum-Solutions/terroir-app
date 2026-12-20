@@ -33,16 +33,28 @@ const BOTTLE_REF = new RegExp(`^bottle:(${UUID})$`, "i");
 const LOT_REF = new RegExp(`^stock_lot:(${UUID})@(${UUID})$`, "i");
 
 /**
- * Every countable item a validated tool output cites in an `evidenceIds` list,
+ * The read tools whose output is a count's basis: the venue's stock read. An
+ * id another tool cites (a history, a description) is never a countable item,
+ * even in the same `bottle:` or `stock_lot:` form.
+ */
+export const COUNT_BASIS_TOOLS: readonly string[] = ["stock_on_hand"];
+
+/**
+ * Every countable item a validated output of a `COUNT_BASIS_TOOLS` read cites
+ * in an `evidenceIds` list,
  * the data the model is shown: `bottle:<bottleId>` (the stock read lists open
  * bottles only) and `stock_lot:<lotId>@<locationId>`, the lot and its place in
  * one string, so a lot is never paired with a place it was not read at. An
  * item with any id in the call's own input (`asked`, lower-case JSON text) is
  * skipped, as for receiving pairs.
  */
-export function countItemsIn(data: unknown, asked: string, into: OfferedCountItem[]): void {
+export function countItemsIn(tool: string, data: unknown, asked: string, into: OfferedCountItem[]): void {
+  if (COUNT_BASIS_TOOLS.includes(tool)) collectCountItems(data, asked, into);
+}
+
+function collectCountItems(data: unknown, asked: string, into: OfferedCountItem[]): void {
   if (Array.isArray(data)) {
-    for (const item of data) countItemsIn(item, asked, into);
+    for (const item of data) collectCountItems(item, asked, into);
     return;
   }
   if (typeof data !== "object" || data === null) return;
@@ -62,7 +74,7 @@ export function countItemsIn(data: unknown, asked: string, into: OfferedCountIte
       }
     }
   }
-  for (const value of Object.values(record)) countItemsIn(value, asked, into);
+  for (const value of Object.values(record)) collectCountItems(value, asked, into);
 }
 
 const keyOf = (item: OfferedCountItem | CountIntent["items"][number]) => (item.kind === "bottle" ? `b:${canonicalId(item.bottleId)}`
@@ -88,7 +100,11 @@ export function countProposalText(view: CountProposalView): string {
   return `This turn already proposed ${what}. That proposal is ${view.status}.`;
 }
 
-const refused = (reason: Extract<TurnResult, { kind: "refused" }>["reason"]): TurnResult => ({ kind: "refused", reason });
+type Refused = Extract<TurnResult, { kind: "refused" }>;
+/** Every refusal from this step is marked as a count, so the person reads count wording (messages.ts). */
+const refused = (reason: Refused["reason"], missingCapabilities?: string[]): Refused => ({
+  kind: "refused", reason, proposalKind: COUNT_PROPOSAL_KIND, ...(missingCapabilities ? { missingCapabilities } : {}),
+});
 const unavailable: TurnResult = { kind: "failed", reason: "proposal_unavailable" };
 
 /**
@@ -103,7 +119,8 @@ export async function proposeCountFromTurn(
   const parsed = countIntentSchema.safeParse({ ...fields, proposalId: identity.proposalId, operationKey: identity.operationKey });
   if (!parsed.success) return refused("intent_invalid");
   const held = new Set(context.actor.capabilities);
-  if (!COUNT_CAPABILITIES.every((capability) => held.has(capability))) return refused("capability_missing");
+  const missing = COUNT_CAPABILITIES.filter((capability) => !held.has(capability));
+  if (missing.length > 0) return refused("capability_missing", missing);
   // Every item must be one a tool returned in this turn: a real item the model never read is still refused.
   const read = new Set(offered.map(keyOf));
   if (!parsed.data.items.every((item) => read.has(keyOf(item)))) return refused("intent_ids_not_looked_up");
@@ -115,7 +132,7 @@ export async function proposeCountFromTurn(
   try {
     view = await proposeCount(writer as CountProposalWriter, scope, intent);
   } catch (error) {
-    if (isProposalError(error)) return { kind: "refused", reason: error.code };
+    if (isProposalError(error)) return refused(error.code);
     return unavailable;
   }
   if (view.kind !== COUNT_PROPOSAL_KIND || canonicalId(view.id) !== intent.proposalId || canonicalId(view.businessId) !== scope.businessId
