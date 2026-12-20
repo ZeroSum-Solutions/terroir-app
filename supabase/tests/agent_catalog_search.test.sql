@@ -145,6 +145,6 @@ exception when sqlstate 'P0001' then
  if sqlerrm <> 'B3_DOWN_UNWIND' then raise; end if;
  return v_result;
 end $$;
-select is(pg_temp.down_leaves(),'true,true,true,true,true','down: removes the function, the indexes and the schema; keeps the catalog and the view');
+select is(pg_temp.down_leaves(),'t,t,t,t,t','down: removes the function, the indexes and the schema; keeps the catalog and the view');
 select ok(to_regprocedure('public.pilot_agent_catalog_candidates(uuid,uuid,text[],integer)') is not null,'down: the check unwinds and 0173 is still in place');
 select * from finish();
