@@ -12,11 +12,15 @@ export const UNCOUNTED_LABEL = "Tracked bottles outside the places this read cov
 export const NOTICE = {
   noRead: "Nothing was looked up for this answer.",
   refused: "The lookup was not allowed, so nothing was read.",
+  failed: "A lookup failed, so nothing was read.",
   empty: "The lookup ran and found no matching records.",
+  emptyCovered: "The lookup ran and found no matching records at the places it covers.",
+  otherFailed: "Another lookup failed, so this answer may leave things out.",
   cut: "Some records were left out of this read.",
   notCounted: "Tracked bottles at places this read does not cover could not be counted.",
   uncounted: (count: number) => count === 1 ? "1 tracked bottle is at a place this read does not cover."
     : `${count} tracked bottles are at places this read does not cover.`,
+  atLeast: (count: number) => `At least ${count} tracked bottles are at places these reads do not cover.`,
 } as const;
 
 /** What a turn says about its reads, as the scorer sees it. Read loosely: a field the turn leaves out is null. */
