@@ -24,9 +24,6 @@
 -- Paging. Keyset: rows after p_after, at most p_limit (1 to 500, otherwise 22023: never cut down silently), next is
 -- the last key returned when more rows follow. Every page also carries the row total and a fingerprint of the WHOLE
 -- result (keys with posting and bottle state versions); a reader that sees two fingerprints saw two moments.
---
--- Plans. Every call is planned for its own business and venue (plan_cache_mode): a cached generic plan can scan every
--- tracked bottle on the stack and run the row policy on each.
 do $$begin
  if to_regclass('public.physical_bottles') is null or to_regclass('public.pilot_stock_bottles') is null
  or to_regclass('public.stock_balances') is null
@@ -39,7 +36,7 @@ create index physical_bottles_summary_idx on public.physical_bottles(owner_tenan
 create index physical_bottles_open_idx on public.physical_bottles(owner_tenant_id,venue_id,id) where not retired and status='open';
 
 create function public.pilot_stock_summary(p_business_id uuid,p_venue_id uuid,p_after text,p_limit integer)
-returns jsonb language plpgsql stable security invoker set search_path='' set plan_cache_mode='force_custom_plan' as $$
+returns jsonb language plpgsql stable security invoker set search_path='' as $$
 declare v_total bigint; v_fingerprint text; v_rows jsonb; v_found integer; v_next text;
 begin
  if p_business_id is null or p_venue_id is null or p_limit is null or p_limit < 1 or p_limit > 500
@@ -80,7 +77,7 @@ begin
   join public.custody_locations c on c.id=b.custody_location_id
   where b.owner_tenant_id=p_business_id and b.venue_id=p_venue_id and not b.retired and b.status='open'
  ), grouped as (
-  select b.lot_id,b.custody_location_id,b.status,count(*) as bottles,min(b.id::text) as first_id,
+  select b.lot_id,b.custody_location_id,b.status,count(*) as bottles,min(b.id::text collate "C")::uuid as first_id,
    sum(b.state_version)::text as versions
   from public.physical_bottles b
   where b.owner_tenant_id=p_business_id and b.venue_id=p_venue_id and not b.retired and b.status in ('sealed','closed')
@@ -94,8 +91,9 @@ begin
     'status',g.status,'custody_location_id',g.custody_location_id,'location_label',c.name,
     'identity_snapshot',rl.identity_snapshot) as payload
   from grouped g
-  -- One indexed lookup per group: as a plain join the planner may scan every bottle and run the row policy on each.
-  join lateral (select r.* from public.physical_bottles r where r.id=g.first_id::uuid limit 1) rep on true
+  -- One lookup by primary key per group. The key is already a uuid: a cast here is not leakproof, so under row
+  -- security it would run after the policy, on every bottle of the stack.
+  join lateral (select r.* from public.physical_bottles r where r.id=g.first_id limit 1) rep on true
   join public.stock_lots l on l.id=g.lot_id
   join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
   join public.receipt_lines rl on rl.id=d.receipt_line_id
