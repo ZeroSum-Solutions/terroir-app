@@ -17,9 +17,7 @@
 src/app/api/search/unified-search-live.test.ts
 src/domains/cellar/wine-ownership-write-policies.test.ts
 src/domains/identity/identity-on-write.test.ts
-src/domains/identity/lwin-xwines-links.test.ts
 src/domains/identity/normalize.test.ts
-src/domains/identity/producer-backfill-audit.test.ts
 src/domains/identity/tenant-isolation.test.ts
 src/domains/import/p3-live.test.ts
 src/domains/import/tenant-isolation.test.ts

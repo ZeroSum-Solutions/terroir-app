@@ -60,6 +60,15 @@ describe("identifiers and values", () => {
     expect(() => legacyColumns("wine_id", [rows[0], { ...rows[1], wine_id: 7 }])).toThrow(/repeats/);
     expect(() => legacyColumns("wine_id", [{ wine_id: 1, "Bad Column": 2 }])).toThrow(/REFUSING/);
   });
+
+  it("refuses a key value that carries the guard's quote tag when the insert is checked, not first at cleanup", () => {
+    const tagged = [{ code: "k$legacy_live_guard$1", name: "x" }];
+    expect(() => legacyColumns("code", tagged)).toThrow(/key column code carries the helper's guard quote tag/);
+    expect(() => buildLegacyInsertSql("xwines_catalog", "code", tagged)).toThrow(/guard quote tag/);
+    expect(() => buildLegacyHeldCountSql("xwines_catalog", "code", tagged)).toThrow(/guard quote tag/);
+    // Only the key goes into cleanup's guards: another column may carry the text.
+    expect(legacyColumns("code", [{ code: "k-1", name: "$legacy_live_guard$" }])).toEqual(["code", "name"]);
+  });
 });
 
 describe("the SQL the helper sends", () => {
