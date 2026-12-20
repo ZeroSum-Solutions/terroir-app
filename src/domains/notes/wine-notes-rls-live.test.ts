@@ -89,7 +89,15 @@ describe.skipIf(!runLive).sequential("wine_notes cross-tenant containment (live)
     if (nAErr || !nA) throw nAErr ?? new Error("failed to insert tenant A note");
     noteA = (nA as { id: string }).id;
 
-    live.insert("canonical_wines", "id", [{ id: canonicalId, producer: "Lane Four Notes Estate", cuvee: "Reference Probe 999999201" }]);
+    // Every volatile default is set to a literal, so a run stopped before its cleanup
+    // leaves an exact twin that the next run adopts instead of a row it must refuse.
+    live.insert("canonical_wines", "id", [{
+      id: canonicalId,
+      producer: "Lane Four Notes Estate",
+      cuvee: "Reference Probe 999999201",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    }]);
     // Sourced by the ingestion job in production; the owner session stands in for it.
     live.insert("wine_reference_notes", "id", [{
       id: referenceNoteId,

@@ -29,9 +29,9 @@
 // tenant B), each signed in through the shared fixture's ordinary JWT client. Each
 // tenant writes its own wine (and B its reason code) through its own client, which
 // RLS permits. Tenant B's rows are removed in afterAll by B deleting its own wine,
-// whose cascade takes them first: the reason code is ON DELETE RESTRICT from
-// stock_adjustments, so the signup restaurant could not go while they remained. The
-// fixture's cleanup then removes the signup restaurants. The legacy live helper
+// whose cascade takes the adjustments and close-outs first, so the reason code they
+// name (ON DELETE RESTRICT from both tables) is no longer referenced when the
+// fixture's cleanup removes the signup restaurants. The legacy live helper
 // (src/test/fixtures/legacy-live.ts) supplies the signed-in clients and checks their
 // scope; this suite inserts no owner rows.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
