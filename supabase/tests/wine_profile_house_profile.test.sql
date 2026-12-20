@@ -13,7 +13,7 @@ select plan(13);
 create function pg_temp.id(kind text, i integer) returns uuid language sql immutable as $$
  select (case kind when 'restaurant' then 'f7a30000' when 'user' then 'f7a31000' when 'wine' then 'f7a32000'
   when 'note' then 'f7a37000' end||'-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
--- The loader's select, by wine and restaurant: id, body, score and the descriptor embed flattened one row per descriptor.
+-- The loader's wine_notes filter, by wine and restaurant: one row per note, with its id and score.
 create function pg_temp.notes_of(r uuid, w uuid) returns table(id uuid, score smallint) language sql stable as $$
  select n.id, n.score from public.wine_notes n where n.wine_id = w and n.restaurant_id = r $$;
 

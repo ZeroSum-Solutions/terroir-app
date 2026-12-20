@@ -8,7 +8,7 @@
 \set AUTOCOMMIT off
 set local terroir.forward_suite = 'on';
 do $forward_suite$ begin if current_setting('terroir.forward_suite', true) is distinct from 'on' then raise exception 'FORWARD_SUITE_OUTSIDE_TRANSACTION'; end if; end $forward_suite$;
-select plan(32);
+select plan(34);
 
 -- Ids: f7a10000 restaurants, f7a11000 the owner, f7a12000 wines, f7a13000 canonical wines, f7a14000 variants.
 create function pg_temp.id(kind text, i integer) returns uuid language sql immutable as $$
@@ -16,25 +16,49 @@ create function pg_temp.id(kind text, i integer) returns uuid language sql immut
   when 'canonical' then 'f7a13000' when 'variant' then 'f7a14000' end||'-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid $$;
 create function pg_temp.as_owner() returns void language sql as $$
  select set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.id('user',1),'role','authenticated')::text,true) $$;
--- One row per FK-to-wines child table, each pointing at the given wine.
+-- One row per FK-to-wines child table, each pointing at the given wine. The id of every planted
+-- row is recorded in planted, so the assertions can follow each row by id, not only by count.
+create temporary table planted(wine uuid, tbl text, id text, primary key (tbl, id));
 create function pg_temp.plant(w uuid, tag text) returns void language plpgsql as $$
-declare r uuid := pg_temp.id('restaurant',1); list uuid; section uuid; reason uuid; batch uuid;
+declare r uuid := pg_temp.id('restaurant',1); list uuid; section uuid; reason uuid; batch uuid; row_id text;
 begin
-  insert into public.inventory_items (wine_id, restaurant_id, quantity, unit_cost) values (w, r, 1, 10);
-  insert into public.pour_events (wine_id, restaurant_id, ml_delta, kind) values (w, r, -50, 'pour');
-  insert into public.open_bottles (wine_id, restaurant_id, remaining_ml) values (w, r, 700);
+  insert into public.inventory_items (wine_id, restaurant_id, quantity, unit_cost) values (w, r, 1, 10) returning id::text into row_id;
+  insert into planted values (w, 'inventory_items', row_id);
+  insert into public.pour_events (wine_id, restaurant_id, ml_delta, kind) values (w, r, -50, 'pour') returning id::text into row_id;
+  insert into planted values (w, 'pour_events', row_id);
+  insert into public.open_bottles (wine_id, restaurant_id, remaining_ml) values (w, r, 700) returning id::text into row_id;
+  insert into planted values (w, 'open_bottles', row_id);
   insert into public.wine_lists (restaurant_id, name) values (r, 'Merge list '||tag) returning id into list;
   insert into public.wine_list_sections (wine_list_id, name) values (list, 'Reds') returning id into section;
-  insert into public.wine_list_items (section_id, wine_id, restaurant_id, position) values (section, w, r, 1);
-  insert into public.availability_events (wine_id, restaurant_id, direction) values (w, r, 'eightysixed');
-  insert into public.bottle_closeouts (restaurant_id, wine_id, preservation_method, theoretical_remaining_ml, actual_remaining_ml) values (r, w, 'none', 0, 0);
+  insert into public.wine_list_items (section_id, wine_id, restaurant_id, position) values (section, w, r, 1) returning id::text into row_id;
+  insert into planted values (w, 'wine_list_items', row_id);
+  insert into public.availability_events (wine_id, restaurant_id, direction) values (w, r, 'eightysixed') returning id::text into row_id;
+  insert into planted values (w, 'availability_events', row_id);
+  insert into public.bottle_closeouts (restaurant_id, wine_id, preservation_method, theoretical_remaining_ml, actual_remaining_ml) values (r, w, 'none', 0, 0) returning id::text into row_id;
+  insert into planted values (w, 'bottle_closeouts', row_id);
   insert into public.reason_codes (restaurant_id, code, label, category) values (r, 'MERGE_'||upper(tag), 'Merge comp '||tag, 'comp') returning id into reason;
-  insert into public.stock_adjustments (restaurant_id, wine_id, kind, bottles, reason_code_id, acting_user_id) values (r, w, 'comp', 1, reason, pg_temp.id('user',1));
-  insert into public.pricing_recommendations (restaurant_id, wine_id, class, rationale) values (r, w, 'hold', 'Merge test');
-  insert into public.cellar_health (restaurant_id, wine_id, segment, reason) values (r, w, 'healthy', 'Merge test');
+  insert into public.stock_adjustments (restaurant_id, wine_id, kind, bottles, reason_code_id, acting_user_id) values (r, w, 'comp', 1, reason, pg_temp.id('user',1)) returning id::text into row_id;
+  insert into planted values (w, 'stock_adjustments', row_id);
+  insert into public.pricing_recommendations (restaurant_id, wine_id, class, rationale) values (r, w, 'hold', 'Merge test') returning id::text into row_id;
+  insert into planted values (w, 'pricing_recommendations', row_id);
+  insert into public.cellar_health (restaurant_id, wine_id, segment, reason) values (r, w, 'healthy', 'Merge test') returning id::text into row_id;
+  insert into planted values (w, 'cellar_health', row_id);
   insert into public.import_batches (restaurant_id, filename, total_rows, content_sha256) values (r, 'merge-'||tag||'.csv', 1, repeat(md5(tag),2)) returning id into batch;
-  insert into public.import_batch_rows (batch_id, restaurant_id, row_number, raw, row_state, applied_wine_id) values (batch, r, 1, '{}', 'valid', w);
+  insert into public.import_batch_rows (batch_id, restaurant_id, row_number, raw, row_state, applied_wine_id) values (batch, r, 1, '{}', 'valid', w) returning id::text into row_id;
+  insert into planted values (w, 'import_batch_rows', row_id);
 end $$;
+-- The id of every row in each FK-to-wines child table that points at the given wine.
+create function pg_temp.child_ids(w uuid) returns table(tbl text, id text) language sql as $$
+ select 'inventory_items', id::text from public.inventory_items where wine_id = w
+ union all select 'pour_events', id::text from public.pour_events where wine_id = w
+ union all select 'open_bottles', id::text from public.open_bottles where wine_id = w
+ union all select 'wine_list_items', id::text from public.wine_list_items where wine_id = w
+ union all select 'availability_events', id::text from public.availability_events where wine_id = w
+ union all select 'bottle_closeouts', id::text from public.bottle_closeouts where wine_id = w
+ union all select 'stock_adjustments', id::text from public.stock_adjustments where wine_id = w
+ union all select 'pricing_recommendations', id::text from public.pricing_recommendations where wine_id = w
+ union all select 'cellar_health', id::text from public.cellar_health where wine_id = w
+ union all select 'import_batch_rows', id::text from public.import_batch_rows where applied_wine_id = w $$;
 -- Rows in each FK-to-wines child table that point at the given wine, keyed by the merge_wines result key.
 create function pg_temp.children(w uuid) returns table(key text, n bigint) language sql as $$
  select 'moved_inventory_items', count(*) from public.inventory_items where wine_id = w
@@ -99,6 +123,9 @@ select is((select n from pg_temp.children(pg_temp.id('wine',2)) where key = 'mov
 select is((select n from pg_temp.children(pg_temp.id('wine',2)) where key = 'moved_pricing_recommendations'), (select n from merge_before where key = 'moved_pricing_recommendations'), 'merge_wines: pricing_recommendations repointed to the target');
 select is((select n from pg_temp.children(pg_temp.id('wine',2)) where key = 'moved_cellar_health'), (select n from merge_before where key = 'moved_cellar_health'), 'merge_wines: cellar_health repointed to the target');
 select is((select n from pg_temp.children(pg_temp.id('wine',2)) where key = 'moved_import_batch_rows'), (select n from merge_before where key = 'moved_import_batch_rows'), 'merge_wines: import_batch_rows.applied_wine_id repointed to the target');
+select set_eq($$select tbl, id from pg_temp.child_ids(pg_temp.id('wine',2))$$,
+ $$select tbl, id from planted where wine = pg_temp.id('wine',1)$$,
+ 'merge_wines: every planted child row, by id, still exists and now points at the target');
 select is((select wine_variant_id from public.wines where id = pg_temp.id('wine',2)), pg_temp.id('variant',1), 'merge_wines: the target adopts the source variant it lacked');
 select is((select count(*)::int from merge_before b where (select (value->>b.key)::bigint from merge_results where key = 'wines') is distinct from b.n), 0,
  'merge_wines: the result reports exactly one moved row for each child table');
@@ -133,6 +160,9 @@ select is((select wine_variant_id from public.wines where id = pg_temp.id('wine'
 select is((select canonical_wine_id from public.wines where id = pg_temp.id('wine',5)), pg_temp.id('canonical',6), 'variant delete: the wine keeps its canonical_wine_id');
 select is((select count(*)::int from pg_temp.children(pg_temp.id('wine',5)) where n >= 1), 10,
  'variant delete: every inventory and audit child of the wine survives');
+select set_eq($$select tbl, id from pg_temp.child_ids(pg_temp.id('wine',5))$$,
+ $$select tbl, id from planted where wine = pg_temp.id('wine',5)$$,
+ 'variant delete: every planted child row, by id, still exists and still points at the wine');
 
 -- D1: restaurant teardown by the service role still completes with a populated wine_variant_id.
 set local role service_role;
