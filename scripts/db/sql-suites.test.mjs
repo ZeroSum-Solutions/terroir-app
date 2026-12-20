@@ -95,6 +95,23 @@ const HIDDEN_COMMIT = {
   "string after an identifier that ends in e": "select éE'\\';\ncommit;\nselect 'x';--'",
 };
 
+// psql ends a -- comment at a carriage return; the split refuses that rather than read past it.
+test("the statement split refuses a -- comment that a carriage return ends", () => {
+  assert.throws(() => sqlStatements("select 1; -- a\r'\ncommit; --'\n"), /a carriage return ends a -- comment/);
+});
+
+// psql 15 and later read 1.e as number junk, so a plain string follows and the commit is seen.
+test("the statement split reads a string after a number that ends in a dot as plain", () => {
+  assert.deepEqual(sqlStatements("select 1.e'\\'; commit; --';\n").map((s) => [s.keyword, s.control]), [["select", false], ["commit", true]]);
+  assert.deepEqual(sqlStatements("select 1..e'\\'; commit; --';\n").map((s) => s.keyword), ["select"]);
+});
+
+// The split's own number tokens decide where a word is number junk: 1e+5 then .e'' is an E'' string.
+test("the statement split reads a word after a number token as junk and nowhere else", () => {
+  assert.deepEqual(sqlStatements("select 1e+51.e'\\'; commit; --';\n").map((s) => s.keyword), ["select"]);
+  assert.deepEqual(sqlStatements("select x.1.e'\\'; commit; --';\n").map((s) => s.keyword), ["select", "commit"]);
+});
+
 for (const [name, body] of Object.entries(HIDDEN_COMMIT)) {
   test(`the preflight splits out the COMMIT (${name})`, () => {
     assert.deepEqual(sqlStatements(body).map((s) => s.keyword), ["select", "commit", "select"]);
