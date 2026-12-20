@@ -24,11 +24,11 @@
 //   these two (check-types-drift spawnGenerator).
 // - The argument list (spawnSync, execFileSync) is allow-list only, because Node
 //   reads an object there as the options and drops the real ones. It is exactly
-//   one of: (a) an array literal, whose elements may be anything except the
-//   helper's own parameter outside an array literal; (b) the bare name of the
-//   helper's own parameter, declared once, not a rest parameter, with no default
-//   or an array-literal default, and never written; (c) a call, by its bare
-//   name, of a function declaration that is never written. Everything else is
+//   one of: (a) an array literal, whose elements may be anything; (b) the bare
+//   name of the helper's own parameter, declared once, not a rest parameter, with
+//   no default or an array-literal default, and never written; (c) a call, by its
+//   bare name, of a function declaration that is never written, whose arguments
+//   hold a parameter of the helper only inside an array literal. Everything else is
 //   refused: a property access, `arguments[n]`, a local alias, an arrow or inner
 //   function's parameter, a const or let, `new`, a spread, a condition or logical
 //   expression, a template, a parenthesised expression and a method call such as
