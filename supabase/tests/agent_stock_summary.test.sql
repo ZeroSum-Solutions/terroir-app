@@ -78,6 +78,9 @@ create function pg_temp.field(s jsonb,f text) returns text language sql immutabl
 select ok(to_regprocedure('public.pilot_stock_summary(uuid,uuid,text,integer)') is not null,'0174 summary function exists');
 select ok(not (select prosecdef from pg_proc where oid='public.pilot_stock_summary(uuid,uuid,text,integer)'::regprocedure),
  'the summary runs as the caller (security invoker): row security applies');
+select ok((select proconfig from pg_proc where oid='public.pilot_stock_summary(uuid,uuid,text,integer)'::regprocedure)
+ @> array['plan_cache_mode=force_custom_plan'],
+ 'every call is planned for its own venue: no cached generic plan');
 select ok(has_function_privilege('authenticated','public.pilot_stock_summary(uuid,uuid,text,integer)','EXECUTE')
  and not has_function_privilege('anon','public.pilot_stock_summary(uuid,uuid,text,integer)','EXECUTE')
  and not has_function_privilege('service_role','public.pilot_stock_summary(uuid,uuid,text,integer)','EXECUTE'),

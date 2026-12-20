@@ -20538,6 +20538,9 @@ notify pgrst,'reload schema';
 -- Paging. Keyset: rows after p_after, at most p_limit (1 to 500, otherwise 22023: never cut down silently), next is
 -- the last key returned when more rows follow. Every page also carries the row total and a fingerprint of the WHOLE
 -- result (keys with posting versions and bottle state versions); a reader that sees two fingerprints saw two moments.
+--
+-- Plans. Every call is planned for its own business and venue (plan_cache_mode): a cached generic plan can scan every
+-- tracked bottle on the stack and run the row policy on each.
 do $$begin
  if to_regclass('public.physical_bottles') is null or to_regclass('public.pilot_stock_bottles') is null
  or to_regclass('public.stock_balances') is null
@@ -20550,7 +20553,7 @@ create index physical_bottles_summary_idx on public.physical_bottles(owner_tenan
 create index physical_bottles_open_idx on public.physical_bottles(owner_tenant_id,venue_id,id) where not retired and status='open';
 
 create function public.pilot_stock_summary(p_business_id uuid,p_venue_id uuid,p_after text,p_limit integer)
-returns jsonb language plpgsql stable security invoker set search_path='' as $$
+returns jsonb language plpgsql stable security invoker set search_path='' set plan_cache_mode='force_custom_plan' as $$
 declare v_total bigint; v_fingerprint text; v_rows jsonb; v_found integer; v_next text; v_drift bigint;
 begin
  if p_business_id is null or p_venue_id is null or p_limit is null or p_limit < 1 or p_limit > 500
