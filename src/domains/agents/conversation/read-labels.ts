@@ -141,8 +141,8 @@ export function withNotice(text: string, notice: string | null): string {
 
 const escaped = (sentence: string) => sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const optional = (pattern: string) => `(?: ${pattern})?`;
-/** A count of 2 or more, written without a leading zero. */
-const TWO_OR_MORE = "(?:[2-9]|[1-9]\\d+)";
+/** A count of 2 or more, written without a leading zero, at most as long as the largest safe integer (16 digits). */
+const TWO_OR_MORE = "(?:[2-9]|[1-9]\\d{1,15})";
 const OTHER = escaped(READ_NOTICES.otherFailed);
 const CUT = escaped(READ_NOTICES.cut);
 const COUNT = `(?:${[
@@ -167,9 +167,12 @@ const SUFFIX = new RegExp(`${escaped(BREAK)}(?:${escaped(READ_NOTICES.no_read)}|
  * model should see its own words, not the server's sentences as its own. Only a
  * trailing suffix that is exactly one readNotice could build, after the final
  * break, is removed; anything else is returned unchanged. A model paragraph
- * identical to such a suffix is removed too; that ambiguity is accepted.
+ * identical to such a suffix is removed too; that ambiguity is accepted. A
+ * count above Number.MAX_SAFE_INTEGER is never built, so a suffix with one stays.
  */
 export function stripReadLabels(reply: string): string {
   const found = SUFFIX.exec(reply);
-  return found === null ? reply : reply.slice(0, found.index);
+  // A count readNotice builds is a safe integer (turnRead drops any other), and the fixed sentences hold no digits.
+  const buildable = found !== null && (found[0].match(/\d+/g) ?? []).every((digits) => Number.isSafeInteger(Number(digits)));
+  return buildable ? reply.slice(0, found.index) : reply;
 }

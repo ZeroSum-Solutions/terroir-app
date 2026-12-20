@@ -55,7 +55,10 @@ const isBranches = (entry: Entry): entry is Branches => !(entry instanceof Map);
  */
 export const EVIDENCE_TABLE = table({
   catalog_search: checks({ catalog_read: "registry-only", catalog_approval: "shown" }),
-  stock_on_hand: checks({ stock_lot: "shown", bottle: "shown" }),
+  // stock_read: the uncounted-bottles ref (uncountedRef, stock-on-hand.ts:80), added only when the read reports
+  // uncountedBottles (stock-on-hand.ts:288). The reply lists no id for it, so it is registry-only: a cite passes
+  // only when this call's registry record holds that exact ref, so a read that reported no uncounted bottles fails it.
+  stock_on_hand: checks({ stock_lot: "shown", bottle: "shown", stock_read: "registry-only" }),
   bottle_history: checks({ bottle: "shown", bottle_event: "shown" }),
   receiving_recent: checks({ receipt_line: "shown", receipt_cost: "shown", receipt_reversal: "registry-only" }),
   // No input: it describes the screen entity, and each branch of

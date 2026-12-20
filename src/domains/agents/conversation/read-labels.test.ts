@@ -269,6 +269,28 @@ describe("stripReadLabels", () => {
     }
   });
 
+  it("takes off a count up to the largest safe integer, and leaves a digit run past it, which readNotice never builds", () => {
+    const { cut, emptyCovered } = READ_NOTICES;
+    const max = Number.MAX_SAFE_INTEGER;
+    expect(Object.values(READ_NOTICES).some((sentence) => /\d/.test(sentence))).toBe(false);
+    expect(turnRead("c1", "stock_on_hand", { data: { uncountedBottles: { count: max + 1 } }, truncated: true }).uncounted).toBeUndefined();
+    for (const reads of [[read({ truncated: true, uncounted: max })], [read({ uncounted: 2 }), read({ callId: "c2", uncounted: max })],
+      [read({ read: "empty", truncated: true, uncounted: max })]]) {
+      const notice = readNotice(answer(reads))!;
+      expect(notice).toContain(String(max));
+      for (const text of WORD_SHAPES) expect(stripReadLabels(withNotice(text, notice))).toBe(text);
+    }
+    for (const digits of [String(max + 1), "9999999999999999", "99999999999999999999", `1${"0".repeat(16)}`]) {
+      for (const suffix of [`${digits} tracked bottles are at places this read does not cover.`,
+        `At least ${digits} tracked bottles are at places these reads do not cover.`,
+        `${cut} ${digits} tracked bottles are at places this read does not cover.`,
+        `${emptyCovered} ${cut} At least ${digits} tracked bottles are at places these reads do not cover.`]) {
+        const reply = `Words.\n\n${suffix}`;
+        expect(stripReadLabels(reply), reply).toBe(reply);
+      }
+    }
+  });
+
   it("takes off only the last suffix, so a words paragraph before it stays", () => {
     const { empty, failed } = READ_NOTICES;
     expect(stripReadLabels(`Two bottles.\n\n${empty}\n\n${empty}`)).toBe(`Two bottles.\n\n${empty}`);
