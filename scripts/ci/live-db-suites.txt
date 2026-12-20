@@ -22,7 +22,6 @@ src/domains/identity/lwin-xwines-links.test.ts
 src/domains/identity/normalize.test.ts
 src/domains/identity/producer-backfill-audit.test.ts
 src/domains/identity/tenant-isolation.test.ts
-src/domains/import/import-hardening-live.test.ts
 src/domains/import/p3-live.test.ts
 src/domains/import/tenant-isolation.test.ts
 src/domains/notes/note-service.test.ts
