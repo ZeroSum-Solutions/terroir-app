@@ -190,7 +190,7 @@ export function summaryPage(venue: Venue, after: string | null, limit: number) {
   const found = entries.filter((e) => after === null || e.key > after).slice(0, limit + 1);
   const shown = found.slice(0, limit);
   return { rows: shown.map((e): Record<string, unknown> & { key: string } => ({ ...e.payload, key: e.key })), next: found.length > limit ? shown[shown.length - 1].key : null,
-    total: entries.length, fingerprint: createHash("md5").update(entries.map((e) => `${e.key}=${e.version}`).join("|")).digest("hex") };
+    total: entries.length, fingerprint: createHash("sha256").update(entries.map((e) => `${e.key}=${e.version}`).join("|")).digest("hex") };
 }
 
 export type ClientOptions = {
