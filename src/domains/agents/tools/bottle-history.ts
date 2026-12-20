@@ -84,7 +84,7 @@ export function bottleHistoryTool(ports: ToolPorts): AgentTool<BottleHistoryInpu
     async run(context, input) {
       const scope = scopeOf(context);
       const record = await ports.bottles.readBottle(scope, input.bottleId.toLowerCase());
-      if (record === null) return { data: { found: false, bottleId: input.bottleId }, evidence: [], truncated: false };
+      if (record === null) return { data: { found: false, bottleId: input.bottleId }, evidence: [], truncated: false, read: "empty" };
       assertScoped(scope, [record]);
       // One evidence ref is the bottle itself; the events share what is left.
       const cap = Math.min(rowCap(context), TOOL_EVIDENCE_CEILING - 1);
@@ -109,6 +109,7 @@ export function bottleHistoryTool(ports: ToolPorts): AgentTool<BottleHistoryInpu
         },
         evidence,
         truncated,
+        read: "rows",
       };
     },
   };

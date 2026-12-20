@@ -58,21 +58,26 @@ export function createStockReadPort(client: ReceivingDb, now: () => Date): Stock
     },
 
     /**
-     * One row at most from `physical_bottles`, whose read policy checks the
-     * business and venue but not the place, so it still sees a bottle at a
-     * place that was switched off. Live means not retired and sealed or open.
+     * One exact count from `physical_bottles`, no rows returned (`head`). Its
+     * read policy checks the business and venue but not the place, so it still
+     * counts a bottle at a place that was switched off. Live means not retired
+     * and sealed or open. The same scoped client as every other read: no
+     * service role and no RPC. The count is the server's, never a total minus
+     * the snapshot's rows.
      */
-    async findUnseenBottle(scope, filter, seenLocationIds) {
+    async countUnseenBottles(scope, filter, seenLocationIds) {
       const seen = [...new Set(seenLocationIds.map((id) => uuid.parse(id)))].sort();
-      // A longer exclusion list would make a long request: answer "possible" without sending it.
-      if (seen.length > UNSEEN_CHECK_MAX_PLACES) return true;
-      let query = client.from("physical_bottles").select("id").eq("owner_tenant_id", scope.businessId)
+      // A longer exclusion list would make a long request: say the bottles could not be counted, without sending it.
+      if (seen.length > UNSEEN_CHECK_MAX_PLACES) return { count: null };
+      let query = client.from("physical_bottles").select("id", { count: "exact", head: true }).eq("owner_tenant_id", scope.businessId)
         .eq("venue_id", scope.venueId).eq("retired", false).in("status", ["sealed", "open"]);
       if (filter.wineId !== undefined) query = query.eq("wine_id", uuid.parse(filter.wineId));
       if (seen.length > 0) query = query.not("custody_location_id", "in", `(${seen.join(",")})`);
-      const { data, error } = await query.limit(1);
-      if (error || !Array.isArray(data)) throw new UnseenBottleUnavailable("unseen_bottle_unavailable");
-      return data.length > 0;
+      const { count, error } = await query;
+      if (error || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+        throw new UnseenBottleUnavailable("unseen_bottle_unavailable");
+      }
+      return { count };
     },
   };
 }

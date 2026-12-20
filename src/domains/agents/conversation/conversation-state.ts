@@ -1,4 +1,5 @@
 import type { TurnHistoryMessage, TurnResult } from "./ports";
+import { stripReadLabels } from "./read-labels";
 
 /**
  * Conversation state the server keeps, as pure rules. Migration 0171 applies
@@ -109,7 +110,9 @@ const clip = (text: string, limit = HISTORY_TEXT_LIMIT) => {
  * Model history from stored turns, never from the request: answered turns
  * before `beforeTurn`, oldest first, the newest HISTORY_TURN_LIMIT of them, each
  * text clipped to HISTORY_TEXT_LIMIT code points. Pending and failed turns are
- * left out: the model only sees what a person was actually answered.
+ * left out: the model only sees what a person was actually answered. The stored
+ * reply keeps the server's read sentences (a retry returns it byte for byte);
+ * they are taken off before clipping, so the model sees only its own words.
  */
 export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: number): TurnHistoryMessage[] {
   const answered = turns.filter((turn) => turn.status === "answered" && turn.turn < beforeTurn && turn.replyText !== null)
@@ -117,7 +120,7 @@ export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: numbe
     .slice(-HISTORY_TURN_LIMIT);
   return answered.flatMap((turn) => [
     { role: "user" as const, text: clip(turn.personText) },
-    { role: "assistant" as const, text: clip(turn.replyText!) },
+    { role: "assistant" as const, text: clip(stripReadLabels(turn.replyText!)) },
   ]);
 }
 

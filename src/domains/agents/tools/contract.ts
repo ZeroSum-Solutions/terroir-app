@@ -18,7 +18,15 @@ export const evidenceRefSchema = z.strictObject({
   asOf: z.string().max(64).datetime({ offset: true }),
 });
 
-export type ToolResult<O> = { data: O; evidence: EvidenceRef[]; truncated: boolean };
+/**
+ * What a read that ran found: `rows`, or `empty` when it matched no record.
+ * Every read tool states it on every path; the turn never infers it from data,
+ * and a result that leaves it out is never taken as empty.
+ */
+export type ReadOutcome = "rows" | "empty";
+export const readOutcomeSchema = z.enum(["rows", "empty"]);
+
+export type ToolResult<O> = { data: O; evidence: EvidenceRef[]; truncated: boolean; read?: ReadOutcome };
 
 export type AgentTool<I, O> = {
   name: string;
@@ -88,9 +96,9 @@ export const TOOL_ROW_CEILING = 200;
 export const TOOL_EVIDENCE_CEILING = 200;
 
 /**
- * The most seen places the unseen-bottle check sends as an exclusion list. Each
- * uuid is 37 characters, so 50 keep the request near 2 KB. Above it the check
- * is not sent and the answer says uncounted bottles are possible.
+ * The most seen places the unseen-bottle count sends as an exclusion list. Each
+ * uuid is 37 characters, so 50 keep the request near 2 KB. Above it the count
+ * is not sent and the answer says the tracked bottles could not be counted.
  */
 export const UNSEEN_CHECK_MAX_PLACES = 50;
 

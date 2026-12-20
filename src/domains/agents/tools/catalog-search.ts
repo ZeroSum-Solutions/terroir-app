@@ -188,6 +188,8 @@ export function catalogSearchTool(ports: ToolPorts): AgentTool<CatalogSearchInpu
         },
         evidence,
         truncated: shown.length < ordered.length,
+        // The catalog read is always cited, so `empty` is stated here: nothing approved fit the words.
+        read: ordered.length === 0 ? "empty" : "rows",
       };
     },
   };

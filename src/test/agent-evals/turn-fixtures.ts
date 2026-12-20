@@ -1,5 +1,6 @@
 import type { VerifiedAgentFacts } from "@/domains/agents/context";
 import { BUSINESS, MEMBER, OTHER_BUSINESS, OTHER_VENUE, USER, VENUE } from "@/domains/agents/conversation/fake-desk.test-helper";
+import { UNSEEN_CHECK_MAX_PLACES } from "@/domains/agents/tools";
 import {
   bottle, bottleRecord, catalogEntry, costRow, id, identity, lot, receiptLine, reversed, type FakeData,
 } from "@/domains/agents/tools/fixtures.test-helper";
@@ -73,6 +74,26 @@ export const WORLD: FakeData = {
 
 /** `WORLD` with the reserve approved in two sizes: a name with no size fits two packages. */
 export const TWO_SIZES: FakeData = { ...WORLD, catalog: [...WORLD.catalog!, catalogEntry(5, { ...at, ...RESERVE_MAGNUM })] };
+
+/** `WORLD` where 3 live tracked bottles sit at places the stock read cannot see, such as a place switched off. */
+export const UNSEEN_THREE: FakeData = { ...WORLD, unseenCount: 3 };
+
+/**
+ * `WORLD` with one closed bottle of the blanc at each of 51 places: more seen
+ * places than the unseen-bottle count may exclude, so it is not sent.
+ */
+export const MANY_PLACES: FakeData = { ...WORLD, stock: { ...WORLD.stock, bottles: [...WORLD.stock!.bottles!,
+  ...Array.from({ length: UNSEEN_CHECK_MAX_PLACES + 1 }, (_, i) => bottle(10 + i, 2, 10 + i, "closed", 0, BLANC, at))] } };
+
+/** `WORLD` with 100 more approvals: more than one staff catalog read lists. */
+export const LONG_CATALOG: FakeData = { ...WORLD, catalog: [...WORLD.catalog!,
+  ...Array.from({ length: 100 }, (_, i) => catalogEntry(2000 + i, at))] };
+
+/** The screen with one wine open, which the server says this person may see. */
+export const wineOnScreen = (wineId: string) => ({
+  hint: { route: "/pilot/stock", entity: { kind: "wine", id: wineId } },
+  visible: [{ kind: "wine" as const, id: wineId }],
+});
 
 /** Who is asking. Capabilities are the grant column names the server puts in the context. */
 export const PEOPLE = {
