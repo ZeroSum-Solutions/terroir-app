@@ -15,7 +15,6 @@
 # the set of src test files that reach the guard text: in their own source, or
 # in a local module they import, at any depth.
 src/app/api/search/unified-search-live.test.ts
-src/app/api/wines/search/fuzzy-search-live.test.ts
 src/domains/cellar/wine-ownership-write-policies.test.ts
 src/domains/identity/identity-on-write.test.ts
 src/domains/identity/lwin-xwines-links.test.ts

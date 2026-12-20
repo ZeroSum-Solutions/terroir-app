@@ -1,96 +1,74 @@
-// MANDATORY live-DB suite. The thing under test is a Postgres function whose
-// whole behaviour is trigram scoring, accent folding and RLS — none of which a
-// mock can imitate. The only honest assertion is what a real authenticated
-// session gets back from a real table.
+// @vitest-environment node
 //
-// SCAN-06 regression fixture. Reported from the field: searching for a
-// Frédéric Savart champagne as "Fredric savart" returned an empty list. The
-// route built ONE ILIKE pattern out of the WHOLE query, which fails twice
-// over — a multi-word query cannot span producer + name, and ILIKE has no
-// typo or diacritic tolerance. The first test below asserts BOTH halves: that
-// the old predicate still finds nothing (so the fixture really does reproduce
-// the bug) and that the new RPC finds the wine.
+// MANDATORY live suite for 0144's search_wines_fuzzy RPC. The thing under test is a
+// Postgres function whose whole behaviour is trigram scoring, accent folding and RLS,
+// none of which a mock can imitate. The only honest assertion is what a real
+// authenticated session gets back from a real table.
 //
-// Every wine fixture here has an EMPTY producer with the producer name
-// embedded in `name`. That is not a contrivance: 1,277 of the 1,527 wines in
-// the local corpus arrived that way from a CSV import, and 0137 deliberately
-// left 321 of them unrepaired because their spelling is not in LWIN
-// ("Bérêche & Fils" vs the catalogue's "Bereche et Fils"). A matcher that
-// assumes a populated producer is blind to the majority of the corpus.
+// SCAN-06 regression fixture. Reported from the field: searching for a champagne by
+// a misspelt, accent-dropped producer name returned an empty list (the fixture
+// below uses invented names of the same shape). The route built
+// ONE ILIKE pattern out of the WHOLE query, which fails twice over: a multi-word
+// query cannot span producer + name, and ILIKE has no typo or diacritic tolerance.
+// The first test asserts BOTH halves: that the old predicate still finds nothing (so
+// the fixture really does reproduce the bug) and that the RPC finds the wine.
+//
+// Every wine fixture has an EMPTY producer with the producer name embedded in
+// `name`, the shape most rows of a CSV import arrive in (see 0144). A matcher that
+// assumes a populated producer is blind to them.
+//
+// ENVIRONMENT: runs only through `pnpm verify:phase <this file>`, which holds the
+// stack lock, verifies the local stack and hands over RUN_PILOT_FRESH_LIVE_TESTS=1,
+// FRESH_CANDIDATE_* and its verification marker. Live variables handed over any
+// other way fail the file at load; with none the suite is skipped, and a skip is not
+// a pass.
+//
+// Fixtures are synthetic: wines under the signup restaurants of two fixture actors
+// (a1 owns the searched cellar, b1 is the outsider), whose signed-in clients come from
+// the legacy live helper (src/test/fixtures/legacy-live.ts). The helper's owner-SQL
+// insert refuses `wines` (wine_list_items references it by (wine_id, restaurant_id),
+// not by the cleanup key alone), so each actor inserts its own wines through its own
+// session under `wines` RLS, deletes them in afterAll and recounts them; the fixture's
+// cleanup then removes both restaurants, which cascades anything left. Their ids end in
+// 999999401-999999406, the key range of this suite. A row left by a stopped run holds
+// its id under another run's restaurant, so the insert fails and nothing is written.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@/types/database";
-import { assertLiveDbTargetIsLocal } from "@/test/live-db-target";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+import { liveRunRequested } from "@/test/fixtures/pilot-fresh-env";
+import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";
+import { openLegacyLive, type LegacyLive, type LegacySignedIn } from "@/test/fixtures/legacy-live";
 
-const hasLiveDb = Boolean(supabaseUrl && publishableKey && serviceRoleKey);
+const runLive = liveRunRequested();
 
-if (hasLiveDb) assertLiveDbTargetIsLocal(supabaseUrl!);
-if (!hasLiveDb && process.env.CI) {
-  throw new Error(
-    "MANDATORY live-DB suite: NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY / SUPABASE_SERVICE_ROLE_KEY missing in CI - refusing to skip silently.",
-  );
-}
-
-// The route passes this explicitly for the reason spelled out in 0144: the
-// hardest real case, "fredric" -> "Frédéric", scores 0.545455 — it clears 0.5
-// and FAILS pg_trgm's default of 0.6.
+// The route passes this explicitly for the reason spelled out in 0144: the hardest
+// real case (a dropped letter plus dropped accents) scores 6/11 = 0.545455. It clears
+// 0.5 and FAILS pg_trgm's default of 0.6. "tredric" -> "Trédoric" below has the same
+// shape: 6 shared trigrams out of 11.
 const THRESHOLD = 0.5;
 
-const FIXTURES = [
-  { name: "Frédéric Savart Haute Couture", producer: "" },
-  { name: "Frédéric Savart L'Ouverture", producer: "" },
-  { name: "Bérêche & Fils Le Cran", producer: "" },
-  { name: "Benjamin Leroux Vosne-Romanée", producer: "" },
+const wineId = (n: number) => `00000000-0000-4000-8000-000${n}`;
+
+const OWNER_WINES = [
+  { id: wineId(999999401), name: "Trédoric Zorvane Haute Lune", producer: "" },
+  { id: wineId(999999402), name: "Trédoric Zorvane Pale Dune", producer: "" },
+  { id: wineId(999999403), name: "Vérêlle & Fils Cuvée Brume", producer: "" },
+  { id: wineId(999999404), name: "Domaine Ostral Vallon-Morée", producer: "" },
   // Control: must never be returned by any of the queries below.
-  { name: "Koonunga Hill Shiraz Cabernet", producer: "Penfolds" },
+  { id: wineId(999999405), name: "Quarry Ridge Shiraz Cabernet", producer: "Ostrander Estate" },
 ];
+// The outsider tenant holds a wine that WOULD match every "zorvane" query, so a leak
+// shows up as a wrong row rather than as an empty list either way.
+const OUTSIDER_WINE = { id: wineId(999999406), name: "Trédoric Zorvane Rosé Brut", producer: "" };
 
-describe.skipIf(!hasLiveDb)("search_wines_fuzzy (SCAN-06, MANDATORY)", { timeout: 60_000 }, () => {
-  let admin: SupabaseClient<Database>;
-  let ownerClient: SupabaseClient<Database>;
-  let outsiderClient: SupabaseClient<Database>;
-  let restaurantId: string;
-  let otherRestaurantId: string;
-  const userIds: string[] = [];
-  const stamp = Date.now();
-  const password = "test-password-1234";
+const NAME_BY_ID = new Map([...OWNER_WINES, OUTSIDER_WINE].map((wine) => [wine.id, wine.name]));
 
-  async function makeMember(restaurant: string, label: string) {
-    const email = `fuzzy-${label}-${stamp}@example.test`;
-    const { data: u, error: uErr } = await admin.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
-    });
-    if (uErr || !u.user) throw uErr ?? new Error("failed to create user");
-    userIds.push(u.user.id);
+describe.skipIf(!runLive).sequential("search_wines_fuzzy (SCAN-06, MANDATORY, live)", { timeout: 60_000 }, () => {
+  let live: LegacyLive | undefined;
+  let owner: LegacySignedIn;
+  let outsider: LegacySignedIn;
 
-    const { error: mErr } = await admin
-      .from("memberships")
-      .insert({ restaurant_id: restaurant, user_id: u.user.id, role: "owner" } as never);
-    if (mErr) throw mErr;
-
-    const throwaway = createClient<Database>(supabaseUrl!, publishableKey!, {
-      auth: { persistSession: false },
-    });
-    const { data: s, error: sErr } = await throwaway.auth.signInWithPassword({ email, password });
-    if (sErr || !s.session) throw sErr ?? new Error("sign-in failed");
-    return createClient<Database>(supabaseUrl!, publishableKey!, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      global: { headers: { Authorization: `Bearer ${s.session.access_token}` } },
-    });
-  }
-
-  async function fuzzy(
-    client: SupabaseClient<Database>,
-    restaurant: string,
-    query: string,
-    threshold = THRESHOLD,
-  ) {
+  async function fuzzy(client: SupabaseClient, restaurant: string, query: string, threshold = THRESHOLD) {
     const { data, error } = await client.rpc("search_wines_fuzzy", {
       p_restaurant_id: restaurant,
       p_query: query,
@@ -98,137 +76,115 @@ describe.skipIf(!hasLiveDb)("search_wines_fuzzy (SCAN-06, MANDATORY)", { timeout
       p_limit: 20,
     });
     if (error) throw error;
-    const ids = (data ?? []).map((row) => row.wine_id);
-    if (ids.length === 0) return [] as string[];
-    const { data: rows, error: rowsError } = await admin
-      .from("wines")
-      .select("id, name")
-      .in("id", ids);
-    if (rowsError) throw rowsError;
-    const byId = new Map((rows ?? []).map((row) => [row.id, row.name]));
-    // Preserve the RPC's own ranking; the lookup above does not.
-    return ids.map((id) => byId.get(id) ?? id);
+    // Keeps the RPC's own ranking. A row this suite did not insert shows as its id.
+    return ((data ?? []) as { wine_id: string }[]).map((row) => NAME_BY_ID.get(row.wine_id) ?? row.wine_id);
+  }
+
+  const inserted: { actor: LegacySignedIn; ids: string[] }[] = [];
+
+  async function insertOwn(actor: LegacySignedIn, wines: readonly { id: string; name: string; producer: string }[]) {
+    const rows = wines.map((wine) => ({ ...wine, restaurant_id: actor.restaurantId, size_ml: 750 }));
+    const { data, error } = await actor.client.from("wines").insert(rows).select("id");
+    if (error) throw new Error(`${actor.actor} could not insert its synthetic wines: ${error.message}`);
+    const ids = ((data ?? []) as { id: string }[]).map((row) => row.id).sort();
+    expect(ids).toEqual(wines.map((wine) => wine.id).sort());
+    inserted.push({ actor, ids });
   }
 
   beforeAll(async () => {
-    admin = createClient<Database>(supabaseUrl!, serviceRoleKey!, {
-      auth: { persistSession: false },
-    });
-
-    const { data: rs, error: rErr } = await admin
-      .from("restaurants")
-      .insert([{ name: `Fuzzy Search Co ${stamp}` }, { name: `Fuzzy Outsider Co ${stamp}` }] as never)
-      .select("id");
-    if (rErr || !rs || rs.length !== 2) throw rErr ?? new Error("failed to insert restaurants");
-    restaurantId = (rs as { id: string }[])[0].id;
-    otherRestaurantId = (rs as { id: string }[])[1].id;
-
-    const { error: wErr } = await admin.from("wines").insert(
-      FIXTURES.map((wine) => ({ ...wine, restaurant_id: restaurantId, size_ml: 750 })) as never,
-    );
-    if (wErr) throw wErr;
-
-    // The outsider tenant holds a wine that WOULD match every query below, so
-    // a leak shows up as a wrong row rather than as an empty list either way.
-    const { error: oErr } = await admin.from("wines").insert({
-      restaurant_id: otherRestaurantId,
-      name: "Frédéric Savart Bulles de Rosé",
-      producer: "",
-      size_ml: 750,
-    } as never);
-    if (oErr) throw oErr;
-
-    ownerClient = await makeMember(restaurantId, "owner");
-    outsiderClient = await makeMember(otherRestaurantId, "outsider");
-  });
+    live = await openLegacyLive(createPilotFreshFixture);
+    owner = await live.signIn("a1");
+    outsider = await live.signIn("b1");
+    expect(owner.restaurantId).not.toBe(outsider.restaurantId);
+    await insertOwn(owner, OWNER_WINES);
+    await insertOwn(outsider, [OUTSIDER_WINE]);
+  }, 60_000);
 
   afterAll(async () => {
-    if (!admin) return;
-    for (const id of [restaurantId, otherRestaurantId].filter(Boolean)) {
-      await admin.from("wines").delete().eq("restaurant_id", id);
-      await admin.from("memberships").delete().eq("restaurant_id", id);
-      await admin.from("restaurants").delete().eq("id", id);
+    const problems: string[] = [];
+    for (const { actor, ids } of inserted.splice(0)) {
+      const { error } = await actor.client.from("wines").delete().in("id", ids);
+      if (error) problems.push(`${actor.actor} delete: ${error.message}`);
+      const { count, error: countError } = await actor.client
+        .from("wines")
+        .select("id", { count: "exact", head: true })
+        .in("id", ids);
+      if (countError || count !== 0) problems.push(`${actor.actor} recount: ${countError?.message ?? `${count} left`}`);
     }
-    for (const id of userIds) await admin.auth.admin.deleteUser(id);
-  });
+    try {
+      await live?.cleanup();
+    } catch (error) {
+      problems.push(error instanceof Error ? error.message : String(error));
+    }
+    if (problems.length > 0) throw new Error(`fuzzy search cleanup failed: ${problems.join("; ")}`);
+  }, 60_000);
 
-  it("REGRESSION: 'Fredric savart' found nothing before and finds Savart now", async () => {
-    // The exact predicate the route used before this change, character for
-    // character (route.ts quotePostgrestPattern). This half of the assertion
-    // is what makes the test a regression fixture rather than a feature test:
-    // if it ever starts returning rows, the bug was never what we said it was.
-    const { data: exact, error: exactError } = await ownerClient
+  it("REGRESSION: 'Tredric zorvane' found nothing before and finds Zorvane now", async () => {
+    // The exact predicate the route used before 0144 (route.ts quotePostgrestPattern).
+    // This half is what makes the test a regression fixture rather than a feature
+    // test: if it ever returns rows, the bug was never what we said it was.
+    const { data: exact, error: exactError } = await owner.client
       .from("wines")
       .select("id")
-      .eq("restaurant_id", restaurantId)
-      .or('name.ilike."%Fredric savart%",producer.ilike."%Fredric savart%"');
+      .eq("restaurant_id", owner.restaurantId)
+      .or('name.ilike."%Tredric zorvane%",producer.ilike."%Tredric zorvane%"');
     expect(exactError).toBeNull();
     expect(exact).toEqual([]);
 
-    const names = await fuzzy(ownerClient, restaurantId, "Fredric savart");
-    expect(names).toContain("Frédéric Savart Haute Couture");
-    expect(names).toContain("Frédéric Savart L'Ouverture");
-    expect(names).not.toContain("Koonunga Hill Shiraz Cabernet");
+    const names = await fuzzy(owner.client, owner.restaurantId, "Tredric zorvane");
+    expect(names).toContain("Trédoric Zorvane Haute Lune");
+    expect(names).toContain("Trédoric Zorvane Pale Dune");
+    expect(names).not.toContain("Quarry Ridge Shiraz Cabernet");
   });
 
-  it("folds accents away: 'bereche' finds Bérêche & Fils", async () => {
-    const names = await fuzzy(ownerClient, restaurantId, "bereche");
-    expect(names).toContain("Bérêche & Fils Le Cran");
-    expect(names).not.toContain("Koonunga Hill Shiraz Cabernet");
+  it("folds accents away: 'verelle' finds Vérêlle & Fils", async () => {
+    const names = await fuzzy(owner.client, owner.restaurantId, "verelle");
+    expect(names).toContain("Vérêlle & Fils Cuvée Brume");
+    expect(names).not.toContain("Quarry Ridge Shiraz Cabernet");
   });
 
-  it("matches a multi-word appellation: 'vosne romanee' finds Vosne-Romanée", async () => {
-    const names = await fuzzy(ownerClient, restaurantId, "vosne romanee");
-    expect(names).toContain("Benjamin Leroux Vosne-Romanée");
+  it("matches a multi-word appellation: 'vallon moree' finds Vallon-Morée", async () => {
+    expect(await fuzzy(owner.client, owner.restaurantId, "vallon moree")).toContain("Domaine Ostral Vallon-Morée");
   });
 
   it("matches on `name` alone, with the producer column empty", async () => {
-    // Every fixture above stores "" in producer. Asserted explicitly so a
-    // future change that starts matching `producer` only fails here loudly
-    // rather than quietly halving the corpus it can see.
-    const { data } = await admin
+    // The fixture stores "" in producer. Asserted explicitly so a future change that
+    // starts matching `producer` only fails here loudly rather than quietly halving
+    // the corpus it can see. Read through the owner's own session.
+    const { data, error } = await owner.client
       .from("wines")
       .select("producer")
-      .eq("restaurant_id", restaurantId)
-      .eq("name", "Frédéric Savart Haute Couture")
+      .eq("id", wineId(999999401))
       .single();
+    expect(error).toBeNull();
     expect(data?.producer).toBe("");
-    expect(await fuzzy(ownerClient, restaurantId, "savart")).toContain(
-      "Frédéric Savart Haute Couture",
-    );
+    expect(await fuzzy(owner.client, owner.restaurantId, "zorvane")).toContain("Trédoric Zorvane Haute Lune");
   });
 
-  it("THE THRESHOLD IS LOAD-BEARING: 'fredric' matches at 0.5 and not at pg_trgm's 0.6 default", async () => {
-    expect(await fuzzy(ownerClient, restaurantId, "fredric", 0.5)).toContain(
-      "Frédéric Savart Haute Couture",
-    );
-    expect(await fuzzy(ownerClient, restaurantId, "fredric", 0.6)).toEqual([]);
+  it("THE THRESHOLD IS LOAD-BEARING: 'tredric' matches at 0.5 and not at pg_trgm's 0.6 default", async () => {
+    expect(await fuzzy(owner.client, owner.restaurantId, "tredric", 0.5)).toContain("Trédoric Zorvane Haute Lune");
+    expect(await fuzzy(owner.client, owner.restaurantId, "tredric", 0.6)).toEqual([]);
   });
 
   it("scores a row as the MAX over tokens, so one misspelt token cannot exclude it", async () => {
-    // "fredric" alone scores 0.545455 against this row while "savart" scores
-    // 1.0. Under a whole-string or minimum-over-tokens rule the misspelt token
-    // would drag the row under the bar; under MAX it does not.
-    const names = await fuzzy(ownerClient, restaurantId, "Fredric savart");
-    expect(names).toContain("Frédéric Savart Haute Couture");
+    // "tredric" alone scores 0.545455 against this row while "zorvane" scores 1.0.
+    // Under a whole-string or minimum-over-tokens rule the misspelt token would drag
+    // the row under the bar; under MAX it does not.
+    expect(await fuzzy(owner.client, owner.restaurantId, "Tredric zorvane")).toContain("Trédoric Zorvane Haute Lune");
   });
 
   it("TENANCY: a member of another restaurant passing this restaurant's id gets nothing", async () => {
-    // The RPC is SECURITY INVOKER, so `wines` RLS applies to the real calling
-    // role. p_restaurant_id is caller-supplied over PostgREST, so this is the
-    // assertion that matters most in the whole suite: forging it must not
-    // return another tenant's cellar.
-    expect(await fuzzy(outsiderClient, restaurantId, "savart")).toEqual([]);
+    // The RPC is SECURITY INVOKER, so `wines` RLS applies to the real calling role.
+    // p_restaurant_id is caller-supplied over PostgREST, so this is the assertion
+    // that matters most in the whole suite: forging it must not return another
+    // tenant's cellar.
+    expect(await fuzzy(outsider.client, owner.restaurantId, "zorvane")).toEqual([]);
 
-    // Control: the same session, the same query, its OWN restaurant — proving
-    // the empty result above is containment and not a broken call.
-    expect(await fuzzy(outsiderClient, otherRestaurantId, "savart")).toContain(
-      "Frédéric Savart Bulles de Rosé",
-    );
+    // Control: the same session, the same query, its OWN restaurant, proving the
+    // empty result above is containment and not a broken call.
+    expect(await fuzzy(outsider.client, outsider.restaurantId, "zorvane")).toContain("Trédoric Zorvane Rosé Brut");
 
     // And the reverse direction: this tenant never sees the outsider's wine.
-    expect(await fuzzy(ownerClient, restaurantId, "savart")).not.toContain(
-      "Frédéric Savart Bulles de Rosé",
-    );
+    expect(await fuzzy(owner.client, owner.restaurantId, "zorvane")).not.toContain("Trédoric Zorvane Rosé Brut");
   });
 });
