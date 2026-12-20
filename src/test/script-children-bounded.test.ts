@@ -580,14 +580,14 @@ describe("each CLI script's main() reaches a synchronous child only through its 
     const bounds = '{ timeout: 5_000, killSignal: "SIGKILL" }';
     const direct: Array<[string, RegExp | ""]> = [
       [`spawnSync("x", [], ${bounds})`, ""],
-      [`spawnSync("x", {}, ${bounds})`, /passes an object where its arguments go/],
-      [`spawnSync("x", ({ cwd: "/" }), ${bounds})`, /passes an object where its arguments go/],
-      [`spawnSync("x", flag ? [] : {}, ${bounds})`, /passes an object where its arguments go/],
-      [`execFileSync("x", LIST, ${bounds})`, /passes an object where its arguments go/],
-      [`spawnSync("x", flag || {}, ${bounds})`, /passes an object where its arguments go/],
-      [`spawnSync("x", flag && {}, ${bounds})`, /passes an object where its arguments go/],
-      [`spawnSync("x", LIST ?? [], ${bounds})`, /passes an object where its arguments go/],
-      [`spawnSync("x", (0, {}), ${bounds})`, /passes an object where its arguments go/],
+      [`spawnSync("x", {}, ${bounds})`, /passes an argument list the scan cannot read/],
+      [`spawnSync("x", ({ cwd: "/" }), ${bounds})`, /passes an argument list the scan cannot read/],
+      [`spawnSync("x", flag ? [] : {}, ${bounds})`, /passes an argument list the scan cannot read/],
+      [`execFileSync("x", LIST, ${bounds})`, /passes an argument list the scan cannot read/],
+      [`spawnSync("x", flag || {}, ${bounds})`, /passes an argument list the scan cannot read/],
+      [`spawnSync("x", flag && {}, ${bounds})`, /passes an argument list the scan cannot read/],
+      [`spawnSync("x", LIST ?? [], ${bounds})`, /passes an argument list the scan cannot read/],
+      [`spawnSync("x", (0, {}), ${bounds})`, /passes an argument list the scan cannot read/],
       [`spawnSync("x", flag ?? [], ${bounds})`, /builds its argument list from its parameter flag other than as the bare name/],
       [`spawnSync("x", ["a", flag], ${bounds})`, ""],
     ];
@@ -601,9 +601,9 @@ function helper(flag) { return ${child}; }
     const forward = `${head}function run(cmd, args, env) { return spawnSync(cmd, args, { env, timeout: 5_000, killSignal: "SIGKILL" }); }\n`;
     const calls: Array<[string, RegExp | ""]> = [
       ['function main() { run("x", ["a"], {}); }\n', ""],
-      ['function main() { run("x", {}, process.env); }\n', /line 4: run\(\) passes an object where its arguments go/],
-      ['const OPTS = { cwd: "/" };\nfunction main() { run("x", OPTS); }\n', /run\(\) passes an object where its arguments go/],
-      ['function main(step = run) { step("x", {}); }\n', /step\(\) passes an object where its arguments go/],
+      ['function main() { run("x", {}, process.env); }\n', /line 4: run\(\) passes an argument list the scan cannot read/],
+      ['const OPTS = { cwd: "/" };\nfunction main() { run("x", OPTS); }\n', /run\(\) passes an argument list the scan cannot read/],
+      ['function main(step = run) { step("x", {}); }\n', /step\(\) passes an argument list the scan cannot read/],
       ['export const step = run;\n', /run is used other than as a call or a parameter default/],
     ];
     for (const [body, refusal] of calls) {
@@ -611,13 +611,49 @@ function helper(flag) { return ${child}; }
       else expect(problems(forward + body, ["run"]), body).toMatch(refusal);
     }
     const defaulted = `${head}function run(cmd, args = {}) { return spawnSync(cmd, args, ${bounds}); }\n`;
-    expect(problems(defaulted, ["run"])).toMatch(/passes an object where its arguments go/);
+    expect(problems(defaulted, ["run"])).toMatch(/passes an argument list the scan cannot read/);
     const two = `${head}function run(a, b) { spawnSync("x", a, ${bounds}); return execFileSync("y", b, ${bounds}); }\n`;
     expect(problems(`${two}function main() { run(["a"], ["b"]); }\n`, ["run"])).toBe("");
-    expect(problems(`${two}function main() { run({}, ["b"]); }\n`, ["run"])).toMatch(/run\(\) passes an object where its arguments go/);
-    expect(problems(`${two}function main() { run(["a"], {}); }\n`, ["run"])).toMatch(/run\(\) passes an object where its arguments go/);
+    expect(problems(`${two}function main() { run({}, ["b"]); }\n`, ["run"])).toMatch(/run\(\) passes an argument list the scan cannot read/);
+    expect(problems(`${two}function main() { run(["a"], {}); }\n`, ["run"])).toMatch(/run\(\) passes an argument list the scan cannot read/);
     const written = `${head}function run(cmd, args) { args = {}; return spawnSync(cmd, args, ${bounds}); }\n`;
     expect(problems(written, ["run"])).toMatch(/run writes its arguments parameter \(args\)/);
+  });
+
+  it("accepts only an array literal, the helper's own list parameter or a declared call as an argument list (round-3 B1)", () => {
+    const B = '{ timeout: 5_000, killSignal: "SIGKILL" }';
+    const base = `${head}const SHORT = 5_000;\n`;
+    const forward = `${base}function run(cmd, args, env) { return spawnSync(cmd, args, { env, timeout: SHORT, killSignal: "SIGKILL" }); }\n`;
+    const refused = /passes an argument list the scan cannot read/;
+    // The round-3 review's fixtures, and the other forms the allow-list leaves out.
+    const cases: Array<[string, RegExp]> = [
+      [`${base}function run(cmd, list) { const a = list; return spawnSync(cmd, a, ${B}); }\nfunction main() { run("sh", { input: "sleep 999" }); }\n`, refused],
+      [`${base}function run(cmd) { return spawnSync(cmd, arguments[1], ${B}); }\nfunction main() { run("sh", { input: "x" }); }\n`, refused],
+      [`${base}function run() { return (list) => spawnSync("sh", list, ${B}); }\nfunction main() { run()({ input: "x" }); }\n`, refused],
+      [`${forward}function main(argv) { if (argv.length < 0) run("sh", process.env); }\n`, /line 5: run\(\) passes an argument list/],
+      [`${forward}const OPTS = Object.freeze({ input: "x" });\nfunction main() { run("sh", OPTS); }\n`, /line 6: run\(\) passes an argument list/],
+      [`${forward}let OPTS = [];\nOPTS = { input: "x" };\nfunction main() { run("sh", OPTS); }\n`, /line 7: run\(\) passes an argument list/],
+      [`${base}function run() { return spawnSync("sh", new Object(), ${B}); }\n`, refused],
+      [`${forward}function main() { run("sh", JSON.parse("{}")); }\n`, /line 5: run\(\) passes an argument list/],
+      [`${base}function run(cmd, args) { var args = { input: "x" }; return spawnSync(cmd, args, ${B}); }\n`, refused],
+      [`${base}function run(cmd, ...args) { return spawnSync(cmd, args, ${B}); }\n`, refused],
+      [`${base}function run() { return spawnSync("sh", new Array(3), ${B}); }\n`, refused],
+      [`${base}function run(flag) { return spawnSync("sh", flag ? ["a"] : ["b"], ${B}); }\n`, refused],
+      [`${base}function run() { return spawnSync("sh", \`a\`, ${B}); }\n`, refused],
+      [`${base}function run() { return spawnSync("sh", (["a"]), ${B}); }\n`, refused],
+      [`${base}function list() { return ["a"]; }\nlist = () => ({});\nfunction run() { return spawnSync("sh", list(), ${B}); }\n`, refused],
+      [`${base}const list = () => ({});\nfunction run() { return spawnSync("sh", list(), ${B}); }\n`, refused],
+      [`${forward}function main() { [["a"]].forEach((l) => run("sh", l)); }\n`, refused],
+      [`${forward}function main() { const a = ["a"]; run("sh", a); }\n`, refused],
+      [`${forward}function main(list) { return run("sh", list); }\n`, refused],
+    ];
+    for (const [source, refusal] of cases) expect(problems(source, ["run"]), source).toMatch(refusal);
+    // Accepted: an omitted list, an array literal (any elements), a declared call, and a helper's own tracked list parameter.
+    const fine = `${forward}function list() { return ["a"]; }\nfunction main(x) { run("sh"); run("sh", [x, ...x]); run("sh", list(x)); }\n`;
+    expect(problems(fine, ["run"])).toBe("");
+    const nested = `${forward}function outer(list) { spawnSync("y", list, ${B}); return run("sh", list); }\nfunction main() { outer(["a"]); }\n`;
+    expect(problems(nested, ["run", "outer"])).toBe("");
+    expect(problems(`${nested}function other() { return outer({}); }\n`, ["run", "outer"])).toMatch(/line 7: outer\(\) passes an argument list/);
   });
 
   it("refuses a data: import and a local import the program cannot resolve, and a timeout taken from one", () => {

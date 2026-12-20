@@ -629,3 +629,12 @@ test("the live paths must select exactly the admitted suites", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("run() refuses an argument list that is not an array and a timeout past the ceiling before any child starts", () => {
+  // A command that does not exist: without the check, each call would reach spawnSync and end in ENOENT, not throw.
+  const missing = "verify-phase-no-such-command";
+  assert.throws(() => phase.run(missing, { input: "x" }, {}), /run\(\) refuses verify-phase-no-such-command arguments that are not an array/);
+  for (const timeout of [0, -1, 1.5, phase.RUN_TIMEOUT_MS + 1, 10 ** 12, Number.POSITIVE_INFINITY, "60000"]) {
+    assert.throws(() => phase.run(missing, [], {}, timeout), /run\(\) refuses timeout .*: a run needs a whole number of ms from 1 to 900000/, String(timeout));
+  }
+});

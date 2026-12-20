@@ -202,6 +202,11 @@ function readJson(file) {
 export const RUN_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function run(cmd, args, env, timeout = RUN_TIMEOUT_MS) {
+  // An importer sets both: Node reads an object list as the options, so refuse it, and any timeout past the ceiling.
+  if (!Array.isArray(args)) throw new Error(`run() refuses ${cmd} arguments that are not an array`);
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > RUN_TIMEOUT_MS) {
+    throw new Error(`run() refuses timeout ${String(timeout)}: a run needs a whole number of ms from 1 to ${RUN_TIMEOUT_MS}`);
+  }
   const result = spawnSync(cmd, args, { cwd: REPO_ROOT, env, stdio: "inherit", timeout, killSignal: "SIGKILL" });
   if (result.error?.code === "ETIMEDOUT") throw new Error(`interrupted: ${cmd} timed out after ${timeout} ms and was killed`);
   if (result.signal) throw new Error(`interrupted: ${cmd} was stopped by ${result.signal}`);

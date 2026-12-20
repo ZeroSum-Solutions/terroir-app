@@ -22,13 +22,18 @@
 //   no spread or computed key after either. The one spread allowed after them is
 //   a condition that picks between object literals with plain keys other than
 //   these two (check-types-drift spawnGenerator).
-// - The argument list (spawnSync, execFileSync) is never an object literal, a
-//   condition with one, or a name initialised to one: Node would read it as the
-//   options. A helper parameter appears in the list only as the whole list (never
-//   written) or as an element of an array literal; a helper that takes the whole
-//   list from a parameter is checked like a helper whose caller sets the timeout
-//   (below). Unlike the rest of the scan, this check is a deny-list: any other
-//   expression there (a call's result, a module variable) is accepted.
+// - The argument list (spawnSync, execFileSync) is allow-list only, because Node
+//   reads an object there as the options and drops the real ones. It is exactly
+//   one of: (a) an array literal, whose elements may be anything except the
+//   helper's own parameter outside an array literal; (b) the bare name of the
+//   helper's own parameter, declared once, not a rest parameter, with no default
+//   or an array-literal default, and never written; (c) a call, by its bare
+//   name, of a function declaration that is never written. Everything else is
+//   refused: a property access, `arguments[n]`, a local alias, an arrow or inner
+//   function's parameter, a const or let, `new`, a spread, a condition or logical
+//   expression, a template, a parenthesised expression and a method call such as
+//   JSON.parse. A helper that takes the whole list from a parameter (b) is
+//   checked at each call like a helper whose caller sets the timeout (below).
 // - The timeout is a numeric literal or an arithmetic expression of numeric
 //   literals in 1..ceiling, or names a module top-level `const` with such an
 //   initializer. A helper may let its caller set it: a parameter whose default is
@@ -40,8 +45,9 @@
 //   a parameter, may be used as a value: every caller gets that bound. Any other
 //   helper appears only as the callee of a direct call or as a parameter default
 //   (`step = run`, also inside a destructured parameter), whose binding in turn
-//   appears only as a callee. Each such call passes no object (as above) where the
-//   helper forwards a list, and omits the timeout or passes one of the accepted values above
+//   appears only as a callee. Where the helper forwards a list, each such call
+//   omits it or passes (a), (c), or the calling helper's own list parameter that
+//   the scan already tracks under (b); and it omits the timeout or passes one of the accepted values above
 //   (`undefined` written out is refused). Options a caller passes are an object
 //   literal without a spread, a computed key, an accessor, a `__proto__` key or a
 //   shorthand timeout. A local or a parameter that only shares a helper's name
@@ -57,17 +63,17 @@
 // Blind spots, where the runtime guard (src/test/child-guard.ts) is the boundary:
 // a child module or a property name built at run time (a computed require,
 // createRequire or import() specifier, `globalThis[name]`), process.binding, a
-// worker started from text (`new Worker(code, { eval: true })`), an argument list
-// that is a plain object only at run time (a call's result, a variable reassigned
-// after its initialiser, a list that reaches a helper through another function's
-// parameter), a child started by another module the script imports, and a caller in another
-// module that imports an exported helper (restore-drill run() checks its own
-// timeout and argument list at run time for that reason).
+// worker started from text (`new Worker(code, { eval: true })`), the result of a
+// call accepted under (c) (the one blind spot in the argument list: the declared
+// function could return an object), a child started by another module the script
+// imports, and a caller in another module that imports an exported helper
+// (verify-phase and restore-drill run() check their own timeout and argument list
+// at run time for that reason).
 import ts from "typescript";
 
 import {
   FIXTURE_PATH, childModule, fold, isPropertyRead, isWritten, nodes, programFor, rawDeclaration, refusedConstructs,
-  targetDeclaration, topLevelConstant,
+  symbolAt, targetDeclaration, topLevelConstant,
 } from "./script-children-program";
 
 export const SYNC_CHILD_NAMES = ["spawnSync", "execFileSync", "execSync"] as const;
@@ -208,23 +214,23 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
     return declaration.initializer;
   };
 
-  /** An object where a child's argument list goes: Node then reads it as the options and drops the real ones. */
-  const objectish = (expression: ts.Expression | undefined, depth = 0): boolean => {
-    if (!expression || depth > 8) return false;
-    if (ts.isParenthesizedExpression(expression)) return objectish(expression.expression, depth + 1);
-    if (ts.isConditionalExpression(expression)) return objectish(expression.whenTrue, depth + 1) || objectish(expression.whenFalse, depth + 1);
-    if (ts.isBinaryExpression(expression)) {
-      const kind = expression.operatorToken.kind;
-      if (kind === ts.SyntaxKind.CommaToken) return objectish(expression.right, depth + 1);
-      const either = [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken];
-      return either.includes(kind) && (objectish(expression.left, depth + 1) || objectish(expression.right, depth + 1));
-    }
-    if (ts.isObjectLiteralExpression(expression)) return true;
-    const declaration = ts.isIdentifier(expression) ? targetDeclaration(checker, expression) : undefined;
-    return !!declaration && (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration) || ts.isBindingElement(declaration))
-      && objectish(declaration.initializer, depth + 1);
+  // The argument-list slot is allow-list only: Node reads an object there as the options and drops the real ones.
+  const objectArgs = "passes an argument list the scan cannot read (only an array literal, the helper's own list parameter "
+    + "or a call of a declared function): Node would read an object there as the options";
+  /** A call of a function declaration, by its bare name, that is never written. Its result is the declared blind spot. */
+  const declaredCall = (expression: ts.Expression): boolean => {
+    if (!ts.isCallExpression(expression) || !ts.isIdentifier(expression.expression)) return false;
+    const declaration = targetDeclaration(checker, expression.expression);
+    return !!declaration && ts.isFunctionDeclaration(declaration)
+      && !identifiers.some(id => isWritten(id) && targetDeclaration(checker, id) === declaration);
   };
-  const objectArgs = "passes an object where its arguments go (Node would read it as the options)";
+  /** `fn`'s own plain parameter named by `id`: declared once, not a rest parameter, no default but an array literal. */
+  const listParameter = (id: ts.Expression, fn: ts.Node | undefined): ts.ParameterDeclaration | undefined => {
+    const target = ts.isIdentifier(id) ? targetDeclaration(checker, id) : undefined;
+    if (!fn || !target || !ts.isParameter(target) || target.parent !== fn || !ts.isIdentifier(target.name)) return undefined;
+    if (target.dotDotDotToken || (symbolAt(checker, id as ts.Identifier)?.declarations?.length ?? 0) !== 1) return undefined;
+    return !target.initializer || ts.isArrayLiteralExpression(target.initializer) ? target : undefined;
+  };
 
   const callerBounds = new Map<ts.Node, CallerBound>();
   const argsParams = new Map<ts.Node, Set<number>>(); // helper -> the parameters that feed a child's argument list
@@ -237,24 +243,23 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
     if (!fn || !helperDeclarations.has(fn)) return problems.push(`${where} is outside the bounded helpers (${helpers.join(", ")})`);
     const declaration = fn as ts.FunctionDeclaration;
     const args = name === "execSync" ? undefined : call.arguments[1];
-    if (objectish(args)) problems.push(`${where} ${objectArgs}`);
-    // A parameter feeds the list as the bare name, never written, or only as an element of an array literal.
-    const ownParameter = (id: ts.Identifier) => {
-      const target = targetDeclaration(checker, id);
-      return target && ts.isParameter(target) && target.parent === declaration ? target : undefined;
-    };
-    const loose = args ? nodes(args).filter((id): id is ts.Identifier => ts.isIdentifier(id) && !!ownParameter(id)
-      && !ts.findAncestor(id, up => ts.isArrayLiteralExpression(up) || (up === args ? "quit" : false))) : [];
-    for (const id of loose) {
-      const param = ownParameter(id) as ts.ParameterDeclaration;
-      if (id !== args) {
-        problems.push(`${where} builds its argument list from its parameter ${id.text} other than as the bare name or an array element`);
-        continue;
-      }
+    const param = args && listParameter(args, declaration);
+    if (args && !ts.isArrayLiteralExpression(args) && !param && !declaredCall(args)) problems.push(`${where} ${objectArgs}`);
+    if (param) {
       for (const use of referencesTo(param)) {
         if (isWritten(use)) problems.push(`line ${lineOf(use)}: ${helper} writes its arguments parameter (${use.text})`);
       }
       argsParams.set(declaration, (argsParams.get(declaration) ?? new Set()).add(declaration.parameters.indexOf(param)));
+    }
+    // Inside an array literal or a call's arguments, a parameter of the helper is only an array element.
+    const ownParameter = (id: ts.Identifier) => {
+      const target = targetDeclaration(checker, id);
+      return target && ts.isParameter(target) && target.parent === declaration;
+    };
+    const loose = args && !param ? nodes(args).filter((id): id is ts.Identifier => ts.isIdentifier(id) && ownParameter(id)
+      && !ts.findAncestor(id, up => ts.isArrayLiteralExpression(up) || (up === args ? "quit" : false))) : [];
+    for (const id of loose) {
+      problems.push(`${where} builds its argument list from its parameter ${id.text} other than as the bare name or an array element`);
     }
     const options = optionsObject(call, name, declaration);
     if (typeof options === "string") return problems.push(`${where} ${options}`);
@@ -304,7 +309,14 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
   const checkArguments = (call: ts.CallExpression, callee: string, bound: CallerBound | undefined, argsAt: Set<number> | undefined) => {
     const where = `line ${lineOf(call)}: ${callee}()`;
     if (call.arguments.some(ts.isSpreadElement)) return problems.push(`${where} spreads its arguments`);
-    if ([...argsAt ?? []].some(at => objectish(call.arguments[at]))) problems.push(`${where} ${objectArgs}`);
+    // A forwarded list is omitted, an array literal, a declared call, or the calling helper's own tracked list parameter.
+    const caller = ts.findAncestor(call.parent, ts.isFunctionLike);
+    const forwarded = (list: ts.Expression) => {
+      const param = listParameter(list, caller);
+      return !!param && !!caller && !!argsParams.get(caller)?.has((caller as ts.FunctionDeclaration).parameters.indexOf(param));
+    };
+    const fits = (list: ts.Expression | undefined) => !list || ts.isArrayLiteralExpression(list) || declaredCall(list) || forwarded(list);
+    if ([...argsAt ?? []].some(at => !fits(call.arguments[at]))) problems.push(`${where} ${objectArgs}`);
     if (!bound) return;
     const argument = call.arguments[bound.param];
     if (!argument) return;
