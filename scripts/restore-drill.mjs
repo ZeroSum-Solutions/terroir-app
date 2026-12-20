@@ -96,6 +96,10 @@ export function run(command, args, options = {}) {
     timeout: options.timeout ?? RESTORE_STEP_TIMEOUT_MS,
     killSignal: "SIGKILL",
   };
+  // An importer can pass any timeout: refuse one the child guard's ceiling (the long bound) does not allow.
+  if (!Number.isInteger(spawnOptions.timeout) || spawnOptions.timeout < 1 || spawnOptions.timeout > RESTORE_LONG_STEP_TIMEOUT_MS) {
+    throw new Error(`run() refuses timeout ${String(spawnOptions.timeout)}: a step needs a whole number of ms from 1 to ${RESTORE_LONG_STEP_TIMEOUT_MS}`);
+  }
   const result = spawnSync(command, args, spawnOptions);
   const stderr = (result.stderr || "").trim();
   if (result.error?.code === "ETIMEDOUT") {

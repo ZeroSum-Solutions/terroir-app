@@ -1,33 +1,63 @@
 // A static scan of a script module's synchronous children, for
 // script-children-bounded.test.ts. That test proves each bounded helper starts
-// its child under the child guard; this scan proves nothing else in the module
-// starts one: every call site sits inside a top-level helper the test names, and
-// its options carry killSignal "SIGKILL" and a timeout that resolves to a positive
-// whole number at or below the guard's ceiling. A raw call added to main() (or at
-// the top level) is reported, so a later edit cannot bypass the helpers while
-// every runtime test stays green.
+// its child under the child guard; this scan proves, for the grammar below, that
+// nothing else in the module starts one and that no caller in the module widens
+// a helper's bound. It is default-deny: a form it does not list is reported.
 //
-// It parses the module with the TypeScript parser, so comments, strings, templates
-// and regular expressions are never read as code. A synchronous name is found
-// through the module's static imports: a named import (aliases included), or a
-// property of a namespace or default import. Any other use of those bindings, a
-// literal require or import() of the child module, and a builtin-module lookup by
-// name are reported. When a helper takes its timeout from its caller (a parameter,
-// or `options.timeout ?? BOUND`), every call of that helper in the module must
-// omit it or pass a value that resolves to the same range, and nothing after the
-// bounds in the options object (a spread, a computed key, a second key) may
-// replace them.
+// Names are resolved with the TypeScript checker over a program that holds the
+// module and the modules it imports (scripts/db/stack.mjs, for example), never by
+// their text. A local or a parameter that shadows a module constant or a helper is
+// a different declaration, so it is never read as one.
 //
-// It does not see a child module whose name is built at run time (a computed
-// require, createRequire or import() specifier) or a call through
-// process.binding. The runtime guard is the boundary for those.
+// Accepted:
+// - The child module, imported statically by name: named imports of spawnSync,
+//   execFileSync or execSync (aliases included), or a namespace or default import.
+//   Each such binding appears only as the callee of a direct call
+//   (`spawnSync(...)` or `cp.spawnSync(...)`).
+// - Each call sits in a top-level function declaration the test names (a
+//   helper), declared once. Its options are the third argument (spawnSync,
+//   execFileSync) or the second (execSync), and nothing follows them. They are an
+//   object literal, or a `const` object literal the helper builds whose other
+//   uses only read a property. They hold killSignal "SIGKILL" and one timeout, and
+//   no spread or computed key after either. The one spread allowed after them is
+//   a condition that picks between object literals with plain keys other than
+//   these two (check-types-drift spawnGenerator).
+// - The timeout is a numeric literal or an arithmetic expression of numeric
+//   literals in 1..ceiling, or names a module top-level `const` with such an
+//   initializer. A helper may let its caller set it: a parameter whose default is
+//   such a value, or `param.timeout ?? <such a value>` where `param` has no
+//   default or `{}`. Inside that helper the parameter is never written; the
+//   options parameter is only read (`param.name`, not called as a method) or
+//   spread into a literal.
+// - A helper whose timeout is fixed inside it may be used as a value: every caller
+//   gets that bound. A helper whose caller can set it appears only as the callee
+//   of a direct call or as a parameter default (`step = run`, also inside a
+//   destructured parameter), whose binding in turn appears only as a callee. Each
+//   such call omits the timeout or passes one of the accepted values above
+//   (`undefined` written out is refused). Options a caller passes are an object
+//   literal without a spread, a computed key, an accessor, a `__proto__` key or a
+//   shorthand timeout. A local or a parameter that only shares a helper's name
+//   (verify-phase runSql's `run`) is not the helper and is not checked as one.
 //
-// Built in parts so that this file never contains the names the src import scan
-// (contracts/bounded-child.test.ts) searches for.
+// Refused anywhere in the module: eval, Function and `constructor` (as a name or
+// a string key), an import of vm, a `with` statement, an import of the module
+// itself, any `export ... from`, an export of a child binding or a helper under
+// any name, any other mention of the child module's name, a builtin-module lookup
+// and a module that does not parse.
+//
+// Blind spots, where the runtime guard (src/test/child-guard.ts) is the boundary:
+// a child module or a property name built at run time (a computed require,
+// createRequire or import() specifier, `globalThis[name]`), process.binding, a
+// child started by another module the script imports, and a caller in another
+// module that imports an exported helper (restore-drill run() checks its own
+// timeout at run time for that reason).
 import ts from "typescript";
 
-const childModule = ["child", "process"].join("_");
-const builtinLookup = ["get", "Builtin", "Module"].join("");
+import {
+  FIXTURE_PATH, childModule, fold, isPropertyRead, isWritten, nodes, programFor, rawDeclaration, refusedConstructs,
+  targetDeclaration, topLevelConstant,
+} from "./script-children-program";
+
 export const SYNC_CHILD_NAMES = ["spawnSync", "execFileSync", "execSync"] as const;
 const isSyncName = (name: string) => (SYNC_CHILD_NAMES as readonly string[]).includes(name);
 
@@ -35,26 +65,15 @@ export type SyncCall = { name: string; line: number; helper: string | null };
 export type ScanResult = { calls: SyncCall[]; problems: string[] };
 /** How a helper's timeout depends on its caller: a positional argument, or that argument's `timeout`. */
 type CallerBound = { param: number; property: boolean };
-type Resolved = { value: number | null; via?: CallerBound };
 
-/** True when the identifier names a binding in use, not a declaration or a property key. */
-function isReference(node: ts.Identifier): boolean {
-  const parent = node.parent;
-  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
-  if ((ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent) || ts.isGetAccessor(parent)
-    || ts.isSetAccessor(parent)) && parent.name === node) return false;
-  if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent) || ts.isParameter(parent)
-    || ts.isVariableDeclaration(parent) || ts.isBindingElement(parent)) && parent.name === node) return false;
-  if (ts.isBindingElement(parent) && parent.propertyName === node) return false;
-  return !(ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent)
-    || ts.isExportSpecifier(parent));
+/** Scans a fixture's text, held in memory at FIXTURE_PATH. */
+export function scanScriptChildren(text: string, helpers: readonly string[], ceiling: number): ScanResult {
+  return scanModule(programFor(FIXTURE_PATH, text), helpers, ceiling);
 }
 
-function nodes(root: ts.Node): ts.Node[] {
-  const all: ts.Node[] = [];
-  const visit = (node: ts.Node) => { all.push(node); ts.forEachChild(node, visit); };
-  visit(root);
-  return all;
+/** Scans a script module on disk, with the modules it imports. */
+export function scanScriptFile(path: string, helpers: readonly string[], ceiling: number): ScanResult {
+  return scanModule(programFor(path), helpers, ceiling);
 }
 
 const keyName = (property: ts.ObjectLiteralElementLike): string | null =>
@@ -66,131 +85,128 @@ function inertSpread(expression: ts.Expression): boolean {
   if (ts.isConditionalExpression(expression)) return inertSpread(expression.whenTrue) && inertSpread(expression.whenFalse);
   return ts.isObjectLiteralExpression(expression) && expression.properties.every(property =>
     (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))
-    && !["timeout", "killSignal", null].includes(keyName(property)));
+    && !["timeout", "killSignal", "__proto__", null].includes(keyName(property)));
 }
 
-/** The one property named `name`; problems when it is missing, repeated or replaceable by a later spread or computed key. */
+/** The one property named `name`; a problem when it is repeated or replaceable by a later spread or computed key. */
 function soleProperty(object: ts.ObjectLiteralExpression, name: string): { property?: ts.ObjectLiteralElementLike; problem?: string } {
   const props = object.properties;
   const matches = props.filter(property => keyName(property) === name);
   if (matches.length > 1) return { problem: `sets ${name} more than once` };
   const property = matches[0];
   if (!property) return {};
-  const at = props.indexOf(property);
-  const later = props.slice(at + 1).some(next => (ts.isSpreadAssignment(next) && !inertSpread(next.expression))
+  const later = props.slice(props.indexOf(property) + 1).some(next => (ts.isSpreadAssignment(next) && !inertSpread(next.expression))
     || (next.name && ts.isComputedPropertyName(next.name)));
   return later ? { problem: `lets a spread or computed key after ${name} replace it` } : { property };
 }
 
-/**
- * Scans one script module. `helpers` names the functions allowed to start a
- * synchronous child; `known` resolves bounds the module imports from another.
- */
-export function scanScriptChildren(
-  text: string,
-  helpers: readonly string[],
-  ceiling: number,
-  known: Record<string, number> = {},
-): ScanResult {
-  const sf = ts.createSourceFile("script.mjs", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  const problems: string[] = [];
+function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: readonly string[], ceiling: number): ScanResult {
   const calls: SyncCall[] = [];
-  const parsed = (sf as unknown as { parseDiagnostics?: ts.Diagnostic[] }).parseDiagnostics ?? [];
-  if (parsed.length) {
-    const message = ts.flattenDiagnosticMessageText(parsed[0].messageText, " ");
+  const syntax = program.getSyntacticDiagnostics(file);
+  if (syntax.length) {
+    const message = ts.flattenDiagnosticMessageText(syntax[0].messageText, " ");
     return { calls, problems: [`the module does not parse (${message}): the scan cannot read it`] };
   }
-  const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-  const all = nodes(sf);
-  if (text.includes(builtinLookup)) problems.push(`a builtin-module lookup (${builtinLookup})`);
+  const checker = program.getTypeChecker();
+  const all = nodes(file);
+  const problems = refusedConstructs(file, all, checker);
+  const lineOf = (node: ts.Node) => file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+  const identifiers = all.filter(ts.isIdentifier);
+  const referencesTo = (declaration: ts.Node) => identifiers.filter(id => rawDeclaration(checker, id) === declaration
+    && (declaration as ts.NamedDeclaration).name !== id);
+  const inRange = (value: number | null) => value !== null && Number.isInteger(value) && value > 0 && value <= ceiling;
+  /** An accepted value: folded literals, or a name whose declaration is a module top-level const of them. */
+  const accepted = (expression: ts.Expression): number | null => (ts.isIdentifier(expression)
+    ? (expression.text === "undefined" ? null : topLevelConstant(targetDeclaration(checker, expression)))
+    : fold(expression));
+  const unresolved = (expression: ts.Node) => `a timeout (${expression.getText(file)}) that does not resolve to 1..${ceiling} ms`;
 
-  const syncLocal = new Map<string, string>(); // local name -> synchronous name
-  const namespaces = new Set<string>();
-  const isChildModule = (node: ts.Node) => ts.isStringLiteralLike(node) && [childModule, `node:${childModule}`].includes(node.text);
-  for (const statement of sf.statements) {
-    if (!ts.isImportDeclaration(statement) || !isChildModule(statement.moduleSpecifier)) continue;
+  // The child bindings: the declarations a static import of the child module makes.
+  const childBindings = new Map<ts.Node, string | null>(); // declaration -> synchronous name (null: a namespace or default)
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    if (![childModule, `node:${childModule}`].includes(statement.moduleSpecifier.text)) continue;
     const clause = statement.importClause;
-    if (clause?.name) namespaces.add(clause.name.text);
+    if (clause?.name) childBindings.set(clause, null);
     const bindings = clause?.namedBindings;
-    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
-    if (bindings && ts.isNamedImports(bindings)) {
-      for (const element of bindings.elements) {
-        const imported = (element.propertyName ?? element.name).text;
-        if (isSyncName(imported)) syncLocal.set(element.name.text, imported);
-        else problems.push(`imports "${imported}": only the synchronous names are parsed`);
+    if (bindings && ts.isNamespaceImport(bindings)) childBindings.set(bindings, null);
+    for (const element of bindings && ts.isNamedImports(bindings) ? bindings.elements : []) {
+      const imported = (element.propertyName ?? element.name).text;
+      if (isSyncName(imported)) childBindings.set(element, imported);
+      else problems.push(`imports "${imported}": only the synchronous names are parsed`);
+    }
+  }
+
+  // The helpers, as declarations.
+  const helperDeclarations = new Map<ts.Node, string>();
+  for (const name of helpers) {
+    const declared = file.statements.filter((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === name);
+    const symbol = declared[0]?.name && checker.getSymbolAtLocation(declared[0].name);
+    if (declared.length > 1 || (symbol?.declarations?.length ?? 0) > 1) problems.push(`${name} is declared more than once`);
+    if (declared[0]) helperDeclarations.set(declared[0], name);
+  }
+
+  /** The timeout inside helper `fn`; `via` says when the caller can set it. */
+  const helperBound = (expression: ts.Expression, fn: ts.FunctionDeclaration): { value: number | null; via?: CallerBound } => {
+    const parameterOf = (node: ts.Expression) => {
+      const declaration = ts.isIdentifier(node) ? targetDeclaration(checker, node) : undefined;
+      return declaration && ts.isParameter(declaration) && declaration.parent === fn && ts.isIdentifier(declaration.name) ? declaration : undefined;
+    };
+    if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+      && ts.isPropertyAccessExpression(expression.left) && expression.left.name.text === "timeout") {
+      const param = parameterOf(expression.left.expression);
+      const fallback = param?.initializer;
+      if (!param || (fallback && !(ts.isObjectLiteralExpression(fallback) && fallback.properties.length === 0))) return { value: null };
+      for (const use of referencesTo(param)) {
+        if (!isPropertyRead(use) && !ts.isSpreadAssignment(use.parent)) {
+          problems.push(`line ${lineOf(use)}: ${fn.name?.text} uses its options parameter (${use.text}) other than to read a property or spread it`);
+        }
+      }
+      return { value: accepted(expression.right), via: { param: fn.parameters.indexOf(param), property: true } };
+    }
+    const param = parameterOf(expression);
+    if (param) {
+      for (const use of referencesTo(param)) {
+        if (isWritten(use)) problems.push(`line ${lineOf(use)}: ${fn.name?.text} writes its timeout parameter (${use.text})`);
+      }
+      return { value: param.initializer ? accepted(param.initializer) : null, via: { param: fn.parameters.indexOf(param), property: false } };
+    }
+    return { value: accepted(expression) };
+  };
+
+  /** The call's options: an object literal argument, or a const object literal the helper builds and only reads. */
+  const optionsObject = (call: ts.CallExpression, name: string, fn: ts.FunctionDeclaration): ts.ObjectLiteralExpression | string => {
+    if (call.arguments.some(ts.isSpreadElement)) return "spreads its arguments";
+    const at = name === "execSync" ? 1 : 2;
+    if (call.arguments.length > at + 1) return "passes an argument after its options";
+    const argument = call.arguments[at];
+    if (argument && ts.isObjectLiteralExpression(argument)) return argument;
+    const declaration = argument && ts.isIdentifier(argument) ? rawDeclaration(checker, argument) : undefined;
+    const list = declaration?.parent;
+    const constant = declaration && ts.isVariableDeclaration(declaration) && list && ts.isVariableDeclarationList(list)
+      && (list.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const && nodes(fn).includes(declaration);
+    if (!constant || !declaration.initializer || !ts.isObjectLiteralExpression(declaration.initializer)) {
+      return "passes no options object the scan can read";
+    }
+    for (const use of referencesTo(declaration)) {
+      if (use !== argument && !isPropertyRead(use)) {
+        return `uses its options object (${use.text}) on line ${lineOf(use)} other than to read a property`;
       }
     }
-  }
-  for (const node of all) {
-    if (isChildModule(node) && !ts.isImportDeclaration(node.parent)) {
-      problems.push(`line ${lineOf(node)}: the child module is reached other than by a static import`);
-    }
-  }
-
-  const topLevel = new Map<string, ts.FunctionDeclaration[]>();
-  for (const statement of sf.statements) {
-    if (ts.isFunctionDeclaration(statement) && statement.name) {
-      topLevel.set(statement.name.text, [...(topLevel.get(statement.name.text) ?? []), statement]);
-    }
-  }
-  const constants = new Map<string, ts.Expression>();
-  for (const statement of sf.statements) {
-    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
-    for (const declaration of statement.declarationList.declarations) {
-      if (ts.isIdentifier(declaration.name) && declaration.initializer) constants.set(declaration.name.text, declaration.initializer);
-    }
-  }
-
-  /** Resolves a bound to a number; inside `fn`, a parameter resolves to its default and says the caller can set it. */
-  const resolve = (expression: ts.Expression, fn?: ts.FunctionDeclaration, depth = 0): Resolved => {
-    if (depth > 8) return { value: null };
-    if (ts.isParenthesizedExpression(expression)) return resolve(expression.expression, fn, depth + 1);
-    if (ts.isNumericLiteral(expression)) return { value: Number(expression.text) };
-    if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.AsteriskToken) {
-      const left = resolve(expression.left, undefined, depth + 1).value;
-      const right = resolve(expression.right, undefined, depth + 1).value;
-      return { value: left === null || right === null ? null : left * right };
-    }
-    const param = (name: ts.Node) => fn?.parameters.findIndex(p => ts.isIdentifier(p.name) && ts.isIdentifier(name) && p.name.text === name.text) ?? -1;
-    if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
-      && ts.isPropertyAccessExpression(expression.left) && expression.left.name.text === "timeout" && fn) {
-      const index = param(expression.left.expression);
-      const fallback = index < 0 ? undefined : fn.parameters[index].initializer;
-      const defaultClear = !fallback || (ts.isObjectLiteralExpression(fallback) && fallback.properties.length === 0);
-      if (index < 0 || !defaultClear) return { value: null };
-      return { value: resolve(expression.right, undefined, depth + 1).value, via: { param: index, property: true } };
-    }
-    if (!ts.isIdentifier(expression)) return { value: null };
-    const index = param(expression);
-    if (fn && index >= 0) {
-      const fallback = fn.parameters[index].initializer;
-      return { value: fallback ? resolve(fallback, undefined, depth + 1).value : null, via: { param: index, property: false } };
-    }
-    const constant = constants.get(expression.text);
-    if (constant) return resolve(constant, undefined, depth + 1);
-    return { value: known[expression.text] ?? null };
+    return declaration.initializer;
   };
-  const inRange = (value: number | null) => value !== null && Number.isInteger(value) && value > 0 && value <= ceiling;
-  const unresolved = (expression: ts.Expression) => `a timeout (${expression.getText(sf)}) that does not resolve to 1..${ceiling} ms`;
 
-  const callerBounds = new Map<string, CallerBound>();
-  const checkCall = (call: ts.CallExpression, name: string, node: ts.Node) => {
+  const callerBounds = new Map<ts.Node, CallerBound>();
+  const checkChildCall = (call: ts.CallExpression, name: string, node: ts.Node) => {
     let fn: ts.Node | undefined = node.parent;
     while (fn && !ts.isFunctionDeclaration(fn)) fn = fn.parent;
     const helper = fn && ts.isFunctionDeclaration(fn) && fn.name ? fn.name.text : null;
     calls.push({ name, line: lineOf(node), helper });
     const where = `line ${lineOf(node)}: ${name} in ${helper ?? "the top level"}`;
-    if (!helper || !helpers.includes(helper) || fn?.parent !== sf) {
-      problems.push(`${where} is outside the bounded helpers (${helpers.join(", ")})`);
-      return;
-    }
+    if (!fn || !helperDeclarations.has(fn)) return problems.push(`${where} is outside the bounded helpers (${helpers.join(", ")})`);
     const declaration = fn as ts.FunctionDeclaration;
-    if ((topLevel.get(helper) ?? []).length > 1) problems.push(`${where}: ${helper} is declared more than once`);
-    const options = optionsObject(call, declaration, sf);
-    if (typeof options === "string") {
-      problems.push(`${where} ${options}`);
-      return;
-    }
+    const options = optionsObject(call, name, declaration);
+    if (typeof options === "string") return problems.push(`${where} ${options}`);
     const kill = soleProperty(options, "killSignal");
     const signal = kill.property && ts.isPropertyAssignment(kill.property) ? kill.property.initializer : undefined;
     if (kill.problem) problems.push(`${where} ${kill.problem}`);
@@ -198,107 +214,80 @@ export function scanScriptChildren(
     const time = soleProperty(options, "timeout");
     if (time.problem) return problems.push(`${where} ${time.problem}`);
     const property = time.property;
-    const expression = property && ts.isPropertyAssignment(property) ? property.initializer
-      : property && ts.isShorthandPropertyAssignment(property) ? property.name : undefined;
     if (!property) return problems.push(`${where} has no timeout`);
+    const expression = ts.isPropertyAssignment(property) ? property.initializer
+      : ts.isShorthandPropertyAssignment(property) ? property.name : undefined;
     if (!expression) return problems.push(`${where} has a timeout the scan cannot read`);
-    const resolved = resolve(expression, declaration);
-    if (!inRange(resolved.value)) problems.push(`${where} has ${unresolved(expression)}`);
-    if (resolved.via) callerBounds.set(helper, resolved.via);
+    const bound = helperBound(expression, declaration);
+    if (!inRange(bound.value)) problems.push(`${where} has ${unresolved(expression)}`);
+    if (bound.via) callerBounds.set(declaration, bound.via);
   };
 
-  for (const node of all) {
-    if (!ts.isIdentifier(node) || !isReference(node)) continue;
-    const parent = node.parent;
-    const imported = syncLocal.get(node.text);
-    if (imported) {
-      if (ts.isCallExpression(parent) && parent.expression === node) checkCall(parent, imported, node);
-      else problems.push(`line ${lineOf(node)}: ${imported} is used other than as a direct call`);
-    } else if (namespaces.has(node.text)) {
-      const member = ts.isPropertyAccessExpression(parent) && parent.expression === node ? parent : undefined;
-      const call = member?.parent;
-      if (member && isSyncName(member.name.text) && call && ts.isCallExpression(call) && call.expression === member) {
-        checkCall(call, member.name.text, node);
-      } else {
-        problems.push(`line ${lineOf(node)}: ${node.text} is used other than to call a synchronous name directly`);
-      }
+  /** True when `id` (a name or a property name) is the callee of a direct call. */
+  const calleeCall = (id: ts.Identifier): ts.CallExpression | undefined => {
+    const callee = ts.isPropertyAccessExpression(id.parent) && id.parent.name === id ? id.parent : id;
+    return ts.isCallExpression(callee.parent) && callee.parent.expression === callee ? callee.parent : undefined;
+  };
+
+  // Pass 1: every use of a child binding is a direct call, checked in its helper.
+  for (const id of identifiers) {
+    if (ts.isImportSpecifier(id.parent) || ts.isImportClause(id.parent) || ts.isNamespaceImport(id.parent)) continue;
+    const declaration = rawDeclaration(checker, id);
+    if (!declaration || !childBindings.has(declaration)) continue;
+    const imported = childBindings.get(declaration);
+    const parent = id.parent;
+    if (ts.isExportSpecifier(parent)) problems.push(`line ${lineOf(id)}: exports a child binding (${id.text})`);
+    else if (imported) {
+      if (ts.isCallExpression(parent) && parent.expression === id) checkChildCall(parent, imported, id);
+      else problems.push(`line ${lineOf(id)}: ${imported} is used other than as a direct call`);
+    } else {
+      const member = ts.isPropertyAccessExpression(parent) && parent.expression === id && ts.isIdentifier(parent.name) ? parent : undefined;
+      const call = member && calleeCall(member.name as ts.Identifier);
+      if (member && call && isSyncName(member.name.text)) checkChildCall(call, member.name.text, id);
+      else problems.push(`line ${lineOf(id)}: ${id.text} is used other than to call a synchronous name directly`);
     }
   }
-  for (const [helper, bound] of callerBounds) problems.push(...callSiteProblems(all, helper, bound, sf, resolve, inRange, unresolved));
-  return { calls, problems };
-}
 
-/** The call's options: an object literal argument, or a const object the helper builds and never changes. */
-function optionsObject(call: ts.CallExpression, helper: ts.FunctionDeclaration, sf: ts.SourceFile): ts.ObjectLiteralExpression | string {
-  if (call.arguments.some(ts.isSpreadElement)) return "spreads its arguments";
-  const argument = call.arguments.length > 1 ? call.arguments[call.arguments.length - 1] : undefined;
-  if (argument && ts.isObjectLiteralExpression(argument)) return argument;
-  if (!argument || !ts.isIdentifier(argument)) return "passes no options object the scan can read";
-  const declarations = nodes(helper).filter((node): node is ts.VariableDeclaration => ts.isVariableDeclaration(node)
-    && ts.isIdentifier(node.name) && node.name.text === argument.text);
-  const declaration = declarations[0];
-  const constant = declaration && declarations.length === 1 && (declaration.parent.flags & ts.NodeFlags.Const);
-  if (!constant || !declaration.initializer || !ts.isObjectLiteralExpression(declaration.initializer)) {
-    return "passes no options object the scan can read";
-  }
-  for (const node of nodes(helper)) {
-    if (!ts.isIdentifier(node) || node.text !== argument.text || node === argument || node === declaration.name) continue;
-    const parent = node.parent;
-    const read = ts.isPropertyAccessExpression(parent) && parent.expression === node
-      && !(ts.isBinaryExpression(parent.parent) && parent.parent.left === parent)
-      && !ts.isDeleteExpression(parent.parent) && !ts.isPrefixUnaryExpression(parent.parent) && !ts.isPostfixUnaryExpression(parent.parent);
-    if (!read) return `uses its options object (${argument.text}) on line ${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} other than to read a property`;
-  }
-  return declaration.initializer;
-}
-
-/** Every call of a helper whose timeout its caller can set: that argument must be omitted or resolve to the range. */
-function callSiteProblems(
-  all: ts.Node[],
-  helper: string,
-  bound: CallerBound,
-  sf: ts.SourceFile,
-  resolve: (expression: ts.Expression) => Resolved,
-  inRange: (value: number | null) => boolean,
-  unresolved: (expression: ts.Expression) => string,
-): string[] {
-  const problems: string[] = [];
-  const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-  const checkArguments = (call: ts.CallExpression, callee: string) => {
+  // Pass 2: every use of a helper is a direct call or a parameter default; a caller-set timeout is checked at each call.
+  const checkArguments = (call: ts.CallExpression, callee: string, bound: CallerBound) => {
     const where = `line ${lineOf(call)}: ${callee}()`;
     if (call.arguments.some(ts.isSpreadElement)) return problems.push(`${where} spreads its arguments`);
     const argument = call.arguments[bound.param];
-    if (!argument || (ts.isIdentifier(argument) && argument.text === "undefined")) return;
+    if (!argument) return;
     if (!bound.property) {
-      if (!inRange(resolve(argument).value)) problems.push(`${where} passes ${unresolved(argument)}`);
+      if (!inRange(accepted(argument))) problems.push(`${where} passes ${unresolved(argument)}`);
       return;
     }
     if (!ts.isObjectLiteralExpression(argument)) return problems.push(`${where} passes options the scan cannot read`);
-    if (argument.properties.some(p => ts.isSpreadAssignment(p) || (p.name && ts.isComputedPropertyName(p.name)))) {
-      return problems.push(`${where} passes options with a spread or computed key`);
+    if (argument.properties.some(p => !(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p))
+      || (p.name && ts.isComputedPropertyName(p.name)) || keyName(p) === "__proto__")) {
+      return problems.push(`${where} passes options with a spread, a computed key, an accessor or a __proto__ key`);
     }
     const time = soleProperty(argument, "timeout");
     if (time.problem) return problems.push(`${where} ${time.problem}`);
-    const value = time.property && ts.isPropertyAssignment(time.property) ? time.property.initializer : undefined;
-    if (time.property && (!value || !inRange(resolve(value).value))) {
-      problems.push(`${where} passes ${value ? unresolved(value) : "a timeout the scan cannot read"}`);
-    }
+    if (!time.property) return;
+    const value = ts.isPropertyAssignment(time.property) ? time.property.initializer : undefined;
+    if (!value || !inRange(accepted(value))) problems.push(`${where} passes ${value ? unresolved(value) : "a timeout the scan cannot read"}`);
   };
-  for (const node of all) {
-    if (!ts.isIdentifier(node) || node.text !== helper || !isReference(node)) continue;
-    const parent = node.parent;
-    if (ts.isCallExpression(parent) && parent.expression === node) {
-      checkArguments(parent, helper);
-    } else if (ts.isParameter(parent) && parent.initializer === node && ts.isIdentifier(parent.name)) {
-      const alias = parent.name.text; // `step = run`: each call of the parameter is a call of the helper
-      for (const use of nodes(parent.parent)) {
-        if (!ts.isIdentifier(use) || use.text !== alias || use === parent.name || !isReference(use)) continue;
-        if (ts.isCallExpression(use.parent) && use.parent.expression === use) checkArguments(use.parent, alias);
-        else problems.push(`line ${lineOf(use)}: ${alias} (${helper}) is used other than as a direct call`);
+  for (const id of identifiers) {
+    const declaration = targetDeclaration(checker, id);
+    const helper = declaration && helperDeclarations.get(declaration);
+    if (!helper || (declaration as ts.FunctionDeclaration).name === id) continue;
+    const bound = callerBounds.get(declaration);
+    const parent = id.parent;
+    const call = calleeCall(id);
+    if (ts.isExportSpecifier(parent)) problems.push(`line ${lineOf(id)}: exports the helper ${helper} under another binding`);
+    else if (!bound) continue; // its bound is fixed inside it: any caller, with any arguments, gets that bound
+    else if (call) checkArguments(call, id.text, bound);
+    else if ((ts.isParameter(parent) || ts.isBindingElement(parent)) && parent.initializer === id && ts.isIdentifier(parent.name)) {
+      for (const use of referencesTo(parent)) { // `step = run`: each call of the parameter is a call of the helper
+        const aliasCall = calleeCall(use);
+        if (aliasCall && aliasCall.expression === use) checkArguments(aliasCall, use.text, bound);
+        else problems.push(`line ${lineOf(use)}: ${use.text} (${helper}) is used other than as a direct call`);
       }
     } else {
-      problems.push(`line ${lineOf(node)}: ${helper} takes its timeout from its caller and is used other than as a call or a parameter default`);
+      problems.push(`line ${lineOf(id)}: ${helper} is used other than as a call or a parameter default`);
     }
   }
-  return problems;
+  return { calls, problems };
 }
