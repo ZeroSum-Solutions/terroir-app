@@ -126,7 +126,7 @@ export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = 
         const word = sql.slice(i, j).toLowerCase();
         push({ kind: "word", start: i, end: j, text: word });
         // After a digit the word is number junk (1e'x' is 1e, then a plain string), not a prefix.
-        const junk = /[0-9]/.test(sql[i - 1] ?? "") || (dotJunk && sql[i - 1] === "." && /[0-9]/.test(sql[i - 2] ?? ""));
+        const junk = /[0-9]/.test(sql[i - 1] ?? "") || (dotJunk && numberBeforeDot(sql, i, spans));
         const prefix = junk ? "" : word;
         if (sql[j] === "'") i = string(j, ["e", "n", "b", "x"].includes(prefix) ? prefix : "", i);
         else if (prefix === "u" && sql[j] === "&" && sql[j + 1] === "'") i = string(j + 1, "u&", i);
@@ -149,6 +149,16 @@ export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = 
     return { spans, unterminated: error };
   }
   return { spans, unterminated: null };
+}
+
+/** Whether `sql` holds a number token `1.` or `1_2.` right before `at`: digits that start a token. */
+function numberBeforeDot(sql, at, spans) {
+  if (sql[at - 1] !== ".") return false;
+  let start = -1;
+  for (let k = at - 2; k >= 0 && /[0-9_]/.test(sql[k]); k -= 1) if (sql[k] !== "_") start = k;
+  if (start < 0) return false;
+  const before = sql[start - 1] ?? "";
+  return spans.at(-2)?.end === start || !(IDENT_PART.test(before) || before === ".");
 }
 
 /** 1-based line of `index` in `sql`. */
