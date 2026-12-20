@@ -24,10 +24,14 @@
 // a pass.
 //
 // Fixtures are synthetic: wines under the signup restaurants of two fixture actors
-// (a1 owns the searched cellar, b1 is the outsider) go in through the owner session
-// of the legacy live helper (src/test/fixtures/legacy-live.ts), which removes them in
-// afterAll and checks they are gone. Their ids end in 999999401-999999406, the key
-// range of this suite. Every query below runs as an ordinary signed-in client.
+// (a1 owns the searched cellar, b1 is the outsider), whose signed-in clients come from
+// the legacy live helper (src/test/fixtures/legacy-live.ts). The helper's owner-SQL
+// insert refuses `wines` (wine_list_items references it by (wine_id, restaurant_id),
+// not by the cleanup key alone), so each actor inserts its own wines through its own
+// session under `wines` RLS, deletes them in afterAll and recounts them; the fixture's
+// cleanup then removes both restaurants, which cascades anything left. Their ids end in
+// 999999401-999999406, the key range of this suite. A row left by a stopped run holds
+// its id under another run's restaurant, so the insert fails and nothing is written.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -76,21 +80,43 @@ describe.skipIf(!runLive).sequential("search_wines_fuzzy (SCAN-06, MANDATORY, li
     return ((data ?? []) as { wine_id: string }[]).map((row) => NAME_BY_ID.get(row.wine_id) ?? row.wine_id);
   }
 
+  const inserted: { actor: LegacySignedIn; ids: string[] }[] = [];
+
+  async function insertOwn(actor: LegacySignedIn, wines: readonly { id: string; name: string; producer: string }[]) {
+    const rows = wines.map((wine) => ({ ...wine, restaurant_id: actor.restaurantId, size_ml: 750 }));
+    const { data, error } = await actor.client.from("wines").insert(rows).select("id");
+    if (error) throw new Error(`${actor.actor} could not insert its synthetic wines: ${error.message}`);
+    const ids = ((data ?? []) as { id: string }[]).map((row) => row.id).sort();
+    expect(ids).toEqual(wines.map((wine) => wine.id).sort());
+    inserted.push({ actor, ids });
+  }
+
   beforeAll(async () => {
     live = await openLegacyLive(createPilotFreshFixture);
-    const ownerScope = live.scopeOf("a1");
-    const outsiderScope = live.scopeOf("b1");
-    expect(ownerScope.restaurantId).not.toBe(outsiderScope.restaurantId);
-    live.insert("wines", "id", [
-      ...OWNER_WINES.map((wine) => ({ ...wine, restaurant_id: ownerScope.restaurantId, size_ml: 750 })),
-      { ...OUTSIDER_WINE, restaurant_id: outsiderScope.restaurantId, size_ml: 750 },
-    ]);
     owner = await live.signIn("a1");
     outsider = await live.signIn("b1");
+    expect(owner.restaurantId).not.toBe(outsider.restaurantId);
+    await insertOwn(owner, OWNER_WINES);
+    await insertOwn(outsider, [OUTSIDER_WINE]);
   }, 60_000);
 
   afterAll(async () => {
-    await live?.cleanup();
+    const problems: string[] = [];
+    for (const { actor, ids } of inserted.splice(0)) {
+      const { error } = await actor.client.from("wines").delete().in("id", ids);
+      if (error) problems.push(`${actor.actor} delete: ${error.message}`);
+      const { count, error: countError } = await actor.client
+        .from("wines")
+        .select("id", { count: "exact", head: true })
+        .in("id", ids);
+      if (countError || count !== 0) problems.push(`${actor.actor} recount: ${countError?.message ?? `${count} left`}`);
+    }
+    try {
+      await live?.cleanup();
+    } catch (error) {
+      problems.push(error instanceof Error ? error.message : String(error));
+    }
+    if (problems.length > 0) throw new Error(`fuzzy search cleanup failed: ${problems.join("; ")}`);
   }, 60_000);
 
   it("REGRESSION: 'Tredric zorvane' found nothing before and finds Zorvane now", async () => {
