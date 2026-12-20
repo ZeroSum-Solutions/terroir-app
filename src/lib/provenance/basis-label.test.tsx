@@ -40,7 +40,7 @@ describe("BasisLabel", () => {
       /Domaine Leflaive/,
     ],
     ["corpus", { kind: "corpus", name: "X-Wines" }, /X-Wines reference corpus/],
-    ["override", { kind: "override", by: "Devin", at: "2026-07-02" }, /set by the house/i],
+    ["override", { kind: "override", by: "Avery", at: "2026-07-02" }, /set by the house/i],
     ["measured", { kind: "measured", asOf: "2026-09-01" }, /your own records/i],
   ];
 
@@ -67,8 +67,8 @@ describe("BasisLabel", () => {
   });
 
   it("names the person behind an override", async () => {
-    const el = await render({ kind: "override", by: "Devin", at: "2026-07-02" });
-    expect(el.textContent).toMatch(/Devin/);
+    const el = await render({ kind: "override", by: "Avery", at: "2026-07-02" });
+    expect(el.textContent).toMatch(/Avery/);
     expect(el.textContent).toMatch(/2 July 2026/);
   });
 

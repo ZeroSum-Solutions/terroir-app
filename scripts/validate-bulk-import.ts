@@ -1127,7 +1127,7 @@ export const PASS_PRECONDITIONS: Precondition[] = [
   },
   {
     id: "chunk_plan_within_row_limit",
-    // Round-5 amendment: MAX_ROWS (5000) is NOT being raised — Devin's
+    // Round-5 amendment: MAX_ROWS (5000) is NOT being raised — the owner's
     // product decision is that the supported path for an oversized file is
     // N chunks, each independently uploaded. A PASS therefore no longer
     // means "this file fits in one upload"; it means "every chunk in the

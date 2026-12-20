@@ -316,7 +316,7 @@ export function CellarShell({
               static gate counts this and CellarControlBar as two rows; they
               never coexist in a frame, because `stuck` only becomes true once
               the control bar has scrolled off. e2e/cellar-control-row.test.ts
-              is what actually enforces Devin's rule — exactly one control row
+              is what actually enforces the owner's rule — exactly one control row
               intersecting the viewport, at any scroll position. */}
           <div
             data-cellar-control-row

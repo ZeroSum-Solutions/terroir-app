@@ -54,13 +54,13 @@ describe("the drink window", () => {
       },
       rows: [row({ drink_window_start: 2022, drink_window_end: 2028 })],
       profile: null,
-      overrideAuthorName: "Devin",
+      overrideAuthorName: "Avery",
     });
 
     expect(window!.value).toEqual({ start: 2024, end: 2032 });
     expect(window!.basis).toEqual({
       kind: "override",
-      by: "Devin",
+      by: "Avery",
       at: "2026-08-20T00:00:00.000Z",
     });
   });
@@ -140,7 +140,7 @@ describe("the drink window", () => {
       wine: { ...WINE, drinkWindowBasis: "override", drinkWindowSetBy: "u-1" },
       rows: [],
       profile: null,
-      overrideAuthorName: "Devin",
+      overrideAuthorName: "Avery",
     });
 
     expect(window).toBeNull();

@@ -132,7 +132,7 @@ chrome:
 
 # Terroir design direction
 
-Devin's October 11 selection makes [the Lit Rack v3 kit](docs/design/reference-kit/v3-20261011/README.md)
+The product owner's October 11 selection makes [the Lit Rack v3 kit](docs/design/reference-kit/v3-20261011/README.md)
 the implemented visual baseline for the five pilot flows. It supersedes earlier
 visual references where they conflict. Retain the October 4 mobile-first,
 three-persona and fluid-motion brief.
@@ -165,7 +165,7 @@ explicitly resolve drafts rather than discard them.
 ## Motion and components
 
 Favor continuous container transforms, shape morphing, soft spring motion and
-subtle squash/stretch, following Devin's Dynamic Island reference. A compact
+subtle squash/stretch, following the owner's Dynamic Island reference. A compact
 control can expand into a related panel while preserving context and focus.
 Centralize spring and press parameters in the internal component library;
 existing parameters are starting values, open to measured refinement.

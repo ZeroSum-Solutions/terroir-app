@@ -170,7 +170,7 @@ describe("composeBadges", () => {
     );
     const override = composeBadges(
       facts,
-      { value: { start: 2020, end: 2027 }, basis: { kind: "override", by: "Devin", at: "2026-01-01" } },
+      { value: { start: 2020, end: 2027 }, basis: { kind: "override", by: "Avery", at: "2026-01-01" } },
       "2026-09-03",
     );
     expect(sourced.value.map((b) => b.kind)).toContain("drink_now");

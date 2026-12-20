@@ -295,7 +295,7 @@ export function WineDetailDrawer({
                 {/* BUG-01 — the name is rendered with the producer lifted off
                     its front, because the producer is already the span beside
                     it. See src/lib/wine-display-name.ts: this heading is the
-                    "Benoit Ente Benoit Ente, Puligny-Montrachet" Devin
+                    "Benoit Ente Benoit Ente, Puligny-Montrachet" the owner
                     photographed. */}
                 <span>{row.producer}</span>{" "}
                 <span>{wineDisplayName(row.producer, row.name)}</span>

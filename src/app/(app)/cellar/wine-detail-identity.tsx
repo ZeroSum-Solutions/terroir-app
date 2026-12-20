@@ -10,7 +10,7 @@ import type { CellarWineRow } from "./types";
 /**
  * CELLAR-05/06 — the wine, at the top of its own drawer.
  *
- * Devin, on the old drawer: "There's no information on the wine. There's no
+ * The owner, on the old drawer: "There's no information on the wine. There's no
  * hero image of the wine." The drawer led with stock counts and then handed
  * most of its height to a stock-adjustment form; the bottle appeared only when
  * the tenant had uploaded a photograph, which is the minority case.

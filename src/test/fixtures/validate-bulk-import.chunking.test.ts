@@ -34,7 +34,7 @@ afterAll(cleanupTempDirs);
 describe("validate-bulk-import.ts — a file exceeding MAX_ROWS uploads as a multi-chunk plan and PASSes (round-5 amendment)", () => {
   // Product decision (round-5 amendment): MAX_ROWS is NOT being raised. A
   // file over it is no longer an automatic FAIL (that was the round-5 HIGH
-  // fix's first draft, before Devin's product decision) — it PASSes when
+  // fix's first draft, before the owner's product decision) — it PASSes when
   // its chunk plan is sound, which is exactly what chunk_plan_* proves.
   it("a small, fast file one row over MAX_ROWS still PASSes, split into 2 chunks", () => {
     const d = tmp();

@@ -25,7 +25,7 @@ const STRUCTURE = {
 };
 
 describe("TasteBlock at or above the floor", () => {
-  const notes = [note("a", "Devin", ["cherry", "oak"]), note("b", "Sam", ["cherry"]), note("c", null, ["cherry", "leather"])];
+  const notes = [note("a", "Avery", ["cherry", "oak"]), note("b", "Sam", ["cherry"]), note("c", null, ["cherry", "leather"])];
   const taste = {
     value: {
       descriptors: [
@@ -46,12 +46,12 @@ describe("TasteBlock at or above the floor", () => {
 
   it("does not attribute chips to individual notes once aggregated", async () => {
     const el = await mount(<TasteBlock taste={taste} structure={null} notes={notes} />);
-    expect(el.textContent).not.toContain("Devin");
+    expect(el.textContent).not.toContain("Avery");
   });
 });
 
 describe("TasteBlock below the floor", () => {
-  const notes = [note("a", "Devin", ["cherry", "oak"]), note("b", null, ["cherry"])];
+  const notes = [note("a", "Avery", ["cherry", "oak"]), note("b", null, ["cherry"])];
   const taste = {
     value: {
       descriptors: [
@@ -67,7 +67,7 @@ describe("TasteBlock below the floor", () => {
     // Two palates are two palates. "Cherry ×2" from two people is a consensus
     // nobody reached.
     const el = await mount(<TasteBlock taste={taste} structure={null} notes={notes} />);
-    expect(el.textContent).toContain("Devin");
+    expect(el.textContent).toContain("Avery");
     // One chip per mention, none carrying a count: Cherry appears twice, as
     // two people's chips, never once as "Cherry 2".
     const chips = [...el.querySelectorAll("li")].map((li) => li.textContent);

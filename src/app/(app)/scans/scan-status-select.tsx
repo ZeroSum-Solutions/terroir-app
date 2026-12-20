@@ -11,7 +11,7 @@ import { buildQuery, STATUS_FILTERS, type StatusFilter } from "./scan-list-statu
  * Processing 107px, Failed 82px — 355px of pill plus 24px of gaps against 354px
  * of usable row, so "Failed" wrapped onto a second visual line (three chips at
  * y=275, the fourth at y=327). One `flex-wrap` element, one source row, two rows
- * to the eye — which is the count Devin's rule is written about, and the shape
+ * to the eye — which is the count the owner's rule is written about, and the shape
  * `scripts/check-control-rows.mjs` says in its own header it cannot see.
  *
  * The fix is `src/app/(app)/cellar/cellar-counters.tsx`'s, for the same reason:
