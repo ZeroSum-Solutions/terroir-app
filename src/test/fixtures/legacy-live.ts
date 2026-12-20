@@ -20,30 +20,44 @@
 //   businesses and venues of its active grants, read in the owner session. Before the
 //   client is handed out, the helper reads the same three tables through it and
 //   refuses unless it sees exactly that scope.
-// - cleanup deletes every row this helper inserted, counts those keys again in a
-//   separate read and refuses if one is left, and always runs the fixture's own
-//   cleanup, which must answer `removed`.
+// - insert first reads the catalog: the key must be a primary key or a unique,
+//   non-partial index of the table, and every foreign key into the table must point
+//   at that key (./legacy-live-catalog). Otherwise it refuses before any write.
+// - cleanup refuses, and deletes nothing, while a row outside this run points at a
+//   tracked row; otherwise it deletes every tracked row in one transaction (each
+//   delete behind the same check), recounts the tracked keys and the referencing
+//   rows in a separate read and refuses if one is left, and always runs the
+//   fixture's own cleanup, which must answer `removed`.
+// - The helper hands a suite no raw owner SQL: every statement it sends is built from
+//   values by ./legacy-live-sql, so suite text can never end the read-only or write
+//   transaction it runs in.
 //
 // The undo journal is not used: its entry kinds are closed, and an insert of a new
 // synthetic row has nothing to restore. A run stopped before its cleanup leaves its
-// rows; the next run of the same suite removes exact twins of the rows it is about to
-// insert (buildLegacyInsertSql), and a row that only shares a key makes the insert fail.
+// rows; the next run of the same suite adopts exact whole-row twins of the rows it is
+// about to insert and deletes them in its own cleanup, and a row that only shares a
+// key makes the insert fail with nothing written (buildLegacyInsertSql).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { PilotFreshActorName, PilotFreshFixture } from "./pilot-fresh";
 import { loadFreshRuntimeEnv, ownerTargetFor, type GuardOptions, type VerifiedRuntime } from "./pilot-fresh-env";
 import { assertNoLiveInjection } from "./pilot-fresh-guarded";
+import { assertLegacyUniqueKey, buildLegacyReferencesSql, buildLegacyUniqueKeySql, parseLegacyReferences } from "./legacy-live-catalog";
 import {
   assertNoLegacyLeftovers,
+  assertNoLegacyReferences,
   buildLegacyDeleteSql,
+  buildLegacyHeldCountSql,
   buildLegacyInsertSql,
   buildLegacyLeftoverSql,
-  buildLegacyTwinCountSql,
+  buildLegacyReferenceCountSql,
   legacyColumns,
+  legacyTable,
   type LegacyRow,
   type LegacyTracked,
 } from "./legacy-live-sql";
+import { legacyScopeMismatch } from "./legacy-live-scope";
 import { runOwnerQuery, runOwnerSql, sqlLiteral } from "./pilot-fresh-sql";
 
 /** The agent's signup restaurant is stripped at provisioning, so it has no legacy tenant. */
@@ -64,8 +78,6 @@ export type LegacyLive = {
   fixture: PilotFreshFixture;
   /** Inserts synthetic rows in the owner session and tracks their keys for cleanup. */
   insert(table: string, key: string, rows: readonly LegacyRow[]): void;
-  /** A read in the owner session, one line per row (psql unaligned, `|` between columns). */
-  query(sql: string): string[];
   /** The actor's scope, read in the owner session. */
   scopeOf(actor: LegacyActor): LegacyScope;
   /** A signed-in client for the actor, after the helper checked what it sees. */
@@ -75,7 +87,6 @@ export type LegacyLive = {
 };
 
 const sorted = (values: string[]) => [...values].sort();
-const same = (a: string[], b: string[]) => a.length === b.length && a.every((value, i) => value === b[i]);
 
 async function ids(read: PromiseLike<{ data: unknown; error: { message: string } | null }>, what: string): Promise<string[]> {
   const { data, error } = await read;
@@ -99,6 +110,7 @@ export async function openLegacyLive(
   const record = fixture.record();
   const tracked: LegacyTracked[] = [];
 
+  // Internal only: every read below is built by this module or ./legacy-live-sql.
   const query = (sql: string) => runOwnerQuery(target(), sql);
 
   function scopeOf(actor: LegacyActor): LegacyScope {
@@ -114,16 +126,18 @@ export async function openLegacyLive(
 
   return {
     fixture,
-    query,
     scopeOf,
     insert(table, key, rows) {
       legacyColumns(key, rows);
-      const [twins] = query(buildLegacyTwinCountSql(table, key, rows));
-      if (twins !== "0") console.warn(`[legacy-live] replacing ${twins} leftover row(s) in ${table} from an earlier run`);
+      const name = legacyTable(table);
+      assertLegacyUniqueKey(query(buildLegacyUniqueKeySql(name, key)), name, key);
+      const references = parseLegacyReferences(query(buildLegacyReferencesSql(name)), name, key);
+      const [held] = query(buildLegacyHeldCountSql(table, key, rows));
+      if (held !== "held|0") console.warn(`[legacy-live] ${table}: ${held}; only exact twins from an earlier run are adopted`);
       runOwnerSql(target(), buildLegacyInsertSql(table, key, rows));
       // Tracked only once the one transaction committed: a refused insert (a key held by
       // a row that is not a twin) must never make cleanup delete that row.
-      tracked.push({ table, key, keys: rows.map((row) => row[key]) });
+      tracked.push({ table, key, keys: rows.map((row) => row[key]), references });
     },
     async signIn(actor) {
       const scope = scopeOf(actor);
@@ -133,13 +147,9 @@ export async function openLegacyLive(
         businessIds: await ids(client.from("businesses").select("id"), "businesses"),
         venueIds: await ids(client.from("venues").select("id"), "venues"),
       };
-      if (!same(seen.restaurantIds, [scope.restaurantId]) || !same(seen.businessIds, scope.businessIds) || !same(seen.venueIds, scope.venueIds)) {
-        throw new Error(
-          `REFUSING: the signed-in client for "${actor}" does not see exactly its scope `
-          + `(restaurants ${seen.restaurantIds.length}, businesses ${seen.businessIds.length}, venues ${seen.venueIds.length} seen; `
-          + `1, ${scope.businessIds.length}, ${scope.venueIds.length} granted).`,
-        );
-      }
+      const granted = { restaurantIds: [scope.restaurantId], businessIds: scope.businessIds, venueIds: scope.venueIds };
+      const mismatch = legacyScopeMismatch(actor, seen, granted);
+      if (mismatch) throw new Error(mismatch);
       return { ...scope, client, accessToken };
     },
     async cleanup() {
@@ -147,9 +157,11 @@ export async function openLegacyLive(
       const done = tracked.splice(0);
       if (done.length > 0) {
         try {
+          const counts = buildLegacyReferenceCountSql(done);
+          assertNoLegacyReferences(counts ? query(counts) : [], done);
           runOwnerSql(target(), buildLegacyDeleteSql(done));
         } catch (error) {
-          problems.push(`the delete failed: ${error instanceof Error ? error.message : String(error)}`);
+          problems.push(`the delete was refused or failed: ${error instanceof Error ? error.message : String(error)}`);
         }
         try {
           assertNoLegacyLeftovers(query(buildLegacyLeftoverSql(done)), done);

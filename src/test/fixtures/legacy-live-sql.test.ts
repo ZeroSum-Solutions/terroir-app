@@ -6,13 +6,17 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { openLegacyLive } from "./legacy-live";
+import { assertLegacyUniqueKey, buildLegacyReferencesSql, buildLegacyUniqueKeySql, parseLegacyReferences } from "./legacy-live-catalog";
 import {
   LEGACY_LEFTOVER_MARKER,
+  LEGACY_NOT_TWIN_MARKER,
   assertNoLegacyLeftovers,
+  assertNoLegacyReferences,
   buildLegacyDeleteSql,
+  buildLegacyHeldCountSql,
   buildLegacyInsertSql,
   buildLegacyLeftoverSql,
-  buildLegacyTwinCountSql,
+  buildLegacyReferenceCountSql,
   legacyColumns,
   legacyIdentifier,
   legacyTable,
@@ -59,46 +63,124 @@ describe("identifiers and values", () => {
 });
 
 describe("the SQL the helper sends", () => {
-  it("replaces only exact twins, then inserts, in one body", () => {
+  it("adopts only whole-row twins: a held key whose row differs raises before anything is written", () => {
     const sql = buildLegacyInsertSql("xwines_catalog", "wine_id", rows);
-    expect(sql).toBe(`DELETE FROM public."xwines_catalog" WHERE ("wine_id" IS NOT DISTINCT FROM 7 AND "name" IS NOT DISTINCT FROM 'Synthetic O''Cuvee' AND "country" IS NOT DISTINCT FROM NULL)
-   OR ("wine_id" IS NOT DISTINCT FROM 8 AND "name" IS NOT DISTINCT FROM 'Synthetic Cuvee' AND "country" IS NOT DISTINCT FROM 'Testland');
-INSERT INTO public."xwines_catalog" ("wine_id", "name", "country") VALUES
+    expect(sql).toBe(`CREATE TEMP TABLE legacy_live_rows (LIKE public."xwines_catalog" INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY) ON COMMIT DROP;
+INSERT INTO pg_temp.legacy_live_rows ("wine_id", "name", "country") VALUES
   (7, 'Synthetic O''Cuvee', NULL),
-  (8, 'Synthetic Cuvee', 'Testland');`);
-    expect(sql).not.toMatch(/\b(BEGIN|COMMIT)\b/);
-    expect(buildLegacyTwinCountSql("xwines_catalog", "wine_id", rows)).toBe(`SELECT count(*) FROM public."xwines_catalog" WHERE ("wine_id" IS NOT DISTINCT FROM 7 AND "name" IS NOT DISTINCT FROM 'Synthetic O''Cuvee' AND "country" IS NOT DISTINCT FROM NULL)
-   OR ("wine_id" IS NOT DISTINCT FROM 8 AND "name" IS NOT DISTINCT FROM 'Synthetic Cuvee' AND "country" IS NOT DISTINCT FROM 'Testland')`);
+  (8, 'Synthetic Cuvee', 'Testland');
+DO $legacy_live_guard$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public."xwines_catalog" t JOIN pg_temp.legacy_live_rows s ON t."wine_id" = s."wine_id" WHERE to_jsonb(t) IS DISTINCT FROM to_jsonb(s)) THEN
+    RAISE EXCEPTION 'LEGACY_LIVE_NOT_TWIN: a row of public."xwines_catalog" holds a key this run inserts and is not an exact twin of it; nothing was written';
+  END IF;
+END
+$legacy_live_guard$;
+INSERT INTO public."xwines_catalog" ("wine_id", "name", "country")
+SELECT "wine_id", "name", "country" FROM pg_temp.legacy_live_rows s WHERE NOT EXISTS (SELECT 1 FROM public."xwines_catalog" t WHERE t."wine_id" = s."wine_id");`);
+    // No statement of its own ends the owner session's transaction.
+    expect(sql).not.toMatch(/^\s*(?:BEGIN|COMMIT|ROLLBACK|END|ABORT)\s*;/im);
+    expect(buildLegacyHeldCountSql("xwines_catalog", "wine_id", rows))
+      .toBe(`SELECT 'held|' || count(*) FROM public."xwines_catalog" WHERE "wine_id" IN (7, 8)`);
   });
 
+  it("never sends a DELETE while inserting, even for a row that sets only its key", () => {
+    // The round-1 probe: a key-only row once produced a key-only DELETE.
+    const sql = buildLegacyInsertSql("xwines_catalog", "wine_id", [{ wine_id: 1 }]);
+    expect(sql).not.toMatch(/\bDELETE\b/i);
+    expect(sql.split("\n")[0]).not.toBe(`DELETE FROM public."xwines_catalog" WHERE ("wine_id" IS NOT DISTINCT FROM 1);`);
+    // The twin test is the whole row (to_jsonb), never the set columns.
+    expect(sql).toContain("WHERE to_jsonb(t) IS DISTINCT FROM to_jsonb(s)");
+    expect(sql.indexOf(LEGACY_NOT_TWIN_MARKER)).toBeLessThan(sql.indexOf(`INSERT INTO public."xwines_catalog"`));
+  });
+
+  const vintages = { table: '"public"."xwines_vintages"', column: "wine_id" };
   const tracked: LegacyTracked[] = [
-    { table: "wines", key: "id", keys: ["w-1"] },
-    { table: "producer_backfill_audit", key: "wine_id", keys: ["w-1", "w-2"] },
+    { table: "xwines_catalog", key: "wine_id", keys: [7], references: [vintages] },
+    { table: "producer_backfill_audit", key: "id", keys: ["a-1", "a-2"], references: [] },
   ];
 
-  it("deletes the latest insert first, by tracked key only", () => {
+  it("refuses a value that carries the guard's quote tag", () => {
+    expect(() => buildLegacyDeleteSql([{ table: "xwines_catalog", key: "name", keys: ["a$legacy_live_guard$b"], references: [vintages] }]))
+      .toThrow(/guard quote tag/);
+  });
+
+  it("deletes the latest insert first, by tracked key only, each delete behind its reference guard", () => {
     expect(buildLegacyDeleteSql(tracked)).toBe([
-      `DELETE FROM public."producer_backfill_audit" WHERE "wine_id" IN ('w-1', 'w-2');`,
-      `DELETE FROM public."wines" WHERE "id" IN ('w-1');`,
+      `DELETE FROM public."producer_backfill_audit" WHERE "id" IN ('a-1', 'a-2');`,
+      "DO $legacy_live_guard$",
+      "BEGIN",
+      `  IF EXISTS (SELECT 1 FROM "public"."xwines_vintages" WHERE "wine_id" IN (7)) THEN`,
+      `    RAISE EXCEPTION 'LEGACY_LIVE_REFERENCED: "public"."xwines_vintages".wine_id points at a tracked row of public."xwines_catalog"; nothing was deleted';`,
+      "  END IF;",
+      "END",
+      "$legacy_live_guard$;",
+      `DELETE FROM public."xwines_catalog" WHERE "wine_id" IN (7);`,
     ].join("\n"));
     expect(buildLegacyDeleteSql([])).toBe("");
   });
 
-  it("recounts every tracked insert from the tracked list, one line each", () => {
+  it("counts referencing rows before cleanup, leaving out rows the helper tracks itself", () => {
+    expect(buildLegacyReferenceCountSql(tracked))
+      .toBe(`SELECT 'ref|"public"."xwines_vintages".wine_id' || '|' || count(*) FROM "public"."xwines_vintages" WHERE "wine_id" IN (7)`);
+    const withChild: LegacyTracked[] = [...tracked, { table: "xwines_vintages", key: "id", keys: [70], references: [] }];
+    expect(buildLegacyReferenceCountSql(withChild)).toContain(`AND NOT COALESCE("id" IN (70), false)`);
+    expect(buildLegacyReferenceCountSql(tracked.slice(1))).toBe("");
+    expect(() => assertNoLegacyReferences(['ref|"public"."xwines_vintages".wine_id|0'], tracked)).not.toThrow();
+    expect(() => assertNoLegacyReferences(['ref|"public"."xwines_vintages".wine_id|3'], tracked)).toThrow(/REFUSING: rows outside this run/);
+    expect(() => assertNoLegacyReferences([], tracked)).toThrow(/expected 1 reference count line/);
+  });
+
+  it("recounts every tracked insert and every referencing table from the tracked list", () => {
     expect(buildLegacyLeftoverSql(tracked)).toBe([
-      `SELECT 'public."wines"' || '|' || count(*) FROM public."wines" WHERE "id" IN ('w-1')`,
+      `SELECT 'tracked|public."xwines_catalog"' || '|' || count(*) FROM public."xwines_catalog" WHERE "wine_id" IN (7)`,
       "UNION ALL",
-      `SELECT 'public."producer_backfill_audit"' || '|' || count(*) FROM public."producer_backfill_audit" WHERE "wine_id" IN ('w-1', 'w-2')`,
+      `SELECT 'ref|"public"."xwines_vintages".wine_id' || '|' || count(*) FROM "public"."xwines_vintages" WHERE "wine_id" IN (7)`,
+      "UNION ALL",
+      `SELECT 'tracked|public."producer_backfill_audit"' || '|' || count(*) FROM public."producer_backfill_audit" WHERE "id" IN ('a-1', 'a-2')`,
     ].join("\n"));
   });
 
-  it("passes only when every tracked count is zero", () => {
-    expect(() => assertNoLegacyLeftovers(['public."wines"|0', 'public."producer_backfill_audit"|0'], tracked)).not.toThrow();
-    expect(() => assertNoLegacyLeftovers(['public."wines"|0', 'public."producer_backfill_audit"|2'], tracked))
-      .toThrow(new RegExp(`${LEGACY_LEFTOVER_MARKER}: tracked rows remain after cleanup: public."producer_backfill_audit"\\|2`));
-    expect(() => assertNoLegacyLeftovers(['public."wines"|10'], tracked.slice(0, 1))).toThrow(LEGACY_LEFTOVER_MARKER);
+  it("passes only when every tracked and referencing count is zero", () => {
+    const zero = ['tracked|public."xwines_catalog"|0', 'ref|"public"."xwines_vintages".wine_id|0', 'tracked|public."producer_backfill_audit"|0'];
+    expect(() => assertNoLegacyLeftovers(zero, tracked)).not.toThrow();
+    expect(() => assertNoLegacyLeftovers([zero[0], zero[1], 'tracked|public."producer_backfill_audit"|2'], tracked))
+      .toThrow(new RegExp(`${LEGACY_LEFTOVER_MARKER}: rows remain after cleanup: tracked\\|public."producer_backfill_audit"\\|2`));
+    expect(() => assertNoLegacyLeftovers([zero[0], 'ref|"public"."xwines_vintages".wine_id|1', zero[2]], tracked)).toThrow(LEGACY_LEFTOVER_MARKER);
     // A missing line is a failure, never a pass.
-    expect(() => assertNoLegacyLeftovers(['public."wines"|0'], tracked)).toThrow(/expected 2 count line/);
+    expect(() => assertNoLegacyLeftovers(zero.slice(1), tracked)).toThrow(/expected 3 count line/);
+  });
+});
+
+describe("catalog reads before any write", () => {
+  it("asks for a valid, single-column, non-partial unique index on the key and accepts only a positive answer", () => {
+    const sql = buildLegacyUniqueKeySql('public."xwines_catalog"', "wine_id");
+    expect(sql).toContain(`i.indrelid = 'public."xwines_catalog"'::regclass`);
+    expect(sql).toMatch(/i\.indisprimary OR i\.indisunique/);
+    expect(sql).toMatch(/i\.indpred IS NULL AND i\.indexprs IS NULL/);
+    expect(sql).toMatch(/i\.indnkeyatts = 1 AND i\.indnatts = 1/);
+    expect(sql).toContain("a.attname = 'wine_id'");
+    expect(() => assertLegacyUniqueKey(["unique|1"], 'public."xwines_catalog"', "wine_id")).not.toThrow();
+    for (const answer of [["unique|0"], ["0"], [], ["unique|1", "unique|1"], ["unique|"]]) {
+      expect(() => assertLegacyUniqueKey(answer, 'public."producer_backfill_audit"', "wine_id"), JSON.stringify(answer)).toThrow(/REFUSING/);
+    }
+  });
+
+  it("reads the foreign keys into the table and refuses any it could not keep intact", () => {
+    expect(buildLegacyReferencesSql('public."xwines_catalog"')).toContain(`con.contype = 'f' AND con.confrelid = 'public."xwines_catalog"'::regclass`);
+    const t = 'public."xwines_catalog"';
+    expect(parseLegacyReferences(["fk|public|xwines_vintages|wine_id|wine_id", "fk|public|canonical_wines|xwines_wine_id|wine_id", "fks|2"], t, "wine_id"))
+      .toEqual([
+        { table: '"public"."canonical_wines"', column: "xwines_wine_id" },
+        { table: '"public"."xwines_vintages"', column: "wine_id" },
+      ]);
+    expect(parseLegacyReferences(["fks|0"], t, "wine_id")).toEqual([]);
+    expect(() => parseLegacyReferences([], t, "wine_id")).toThrow(/incomplete/);
+    expect(() => parseLegacyReferences(["fks|1"], t, "wine_id")).toThrow(/incomplete/);
+    expect(() => parseLegacyReferences(["fk|public|a|b|wine_id", "fks|1", "x"], t, "wine_id")).toThrow(/incomplete/);
+    expect(() => parseLegacyReferences(["fk|public|a|b|name", "fks|1"], t, "wine_id")).toThrow(/not the cleanup key/);
+    expect(() => parseLegacyReferences(["fk|public|a|b,c|wine_id,name", "fks|1"], t, "wine_id")).toThrow(/not the cleanup key/);
+    expect(() => parseLegacyReferences(["fk|Public|a|b|wine_id", "fks|1"], t, "wine_id")).toThrow(/does not quote/);
   });
 });
 

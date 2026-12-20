@@ -15,6 +15,9 @@
 // carries go in through the owner session of the legacy live helper
 // (src/test/fixtures/legacy-live.ts), which removes them in afterAll and checks they
 // are gone. The subject is an ordinary signed-in client of the shared fixture.
+// The last test proves the helper's cleanup contract on the real schema: a key that
+// is not unique and a row that only shares a key are refused, and an exact twin is
+// adopted rather than rewritten.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { liveRunRequested } from "@/test/fixtures/pilot-fresh-env";
@@ -31,6 +34,7 @@ describe.skipIf(!runLive).sequential("xwines_search RPC (live)", { timeout: 60_0
   const wineIdA = 999999911;
   const wineIdB = 999999912;
   const winery = "Zambezi Contract Cellars";
+  const rowA = { wine_id: wineIdA, name: "Contract Cuvee Search", winery_name: winery, country: "Testland" };
 
   async function search(query: string, limit: number): Promise<XwinesRow[]> {
     const { data, error } = await user.client.rpc("xwines_search", { p_query: query, p_limit: limit });
@@ -40,10 +44,7 @@ describe.skipIf(!runLive).sequential("xwines_search RPC (live)", { timeout: 60_0
 
   beforeAll(async () => {
     live = await openLegacyLive(createPilotFreshFixture);
-    live.insert("xwines_catalog", "wine_id", [
-      { wine_id: wineIdA, name: "Contract Cuvee Search", winery_name: winery, country: "Testland" },
-      { wine_id: wineIdB, name: "Contract Cuvee Search", winery_name: winery, country: "Testland" },
-    ]);
+    live.insert("xwines_catalog", "wine_id", [rowA, { ...rowA, wine_id: wineIdB }]);
     user = await live.signIn("a1");
   }, 60_000);
 
@@ -65,5 +66,13 @@ describe.skipIf(!runLive).sequential("xwines_search RPC (live)", { timeout: 60_0
   it("orders equal-scoring rows deterministically by wine_id — 0127's rule", async () => {
     const ours = (await search("Contract Cuvee Search", 10)).filter((r) => r.winery_name === winery).map((r) => r.wine_id);
     expect(ours).toEqual([wineIdA, wineIdB]);
+  });
+
+  it("the helper refuses a non-unique key and a row that only shares a key, and adopts an exact twin", async () => {
+    expect(() => live?.insert("xwines_catalog", "name", [{ ...rowA, wine_id: 999999913 }])).toThrow(/REFUSING: name is not a primary key/);
+    expect(() => live?.insert("xwines_catalog", "wine_id", [{ ...rowA, name: "Contract Cuvee Other" }])).toThrow(/LEGACY_LIVE_NOT_TWIN/);
+    expect(() => live?.insert("xwines_catalog", "wine_id", [rowA])).not.toThrow();
+    const ours = (await search("Contract Cuvee Search", 10)).filter((r) => r.winery_name === winery);
+    expect(ours.map((r) => [r.wine_id, r.name])).toEqual([[wineIdA, "Contract Cuvee Search"], [wineIdB, "Contract Cuvee Search"]]);
   });
 });

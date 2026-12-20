@@ -176,8 +176,14 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
   `pilot-fresh-sql.ts`). These hold only for requests that go through the fixture.
 
   Refused today: suites that build their own Supabase client or do not use the shared
-  fixture (the older search, import and `pilot-live` suites). The wrapper never hands
-  them keys, and `src/test/live-db-target.ts` refuses them without a verified run.
+  fixture (the older unified and fuzzy search suites, the import suites and `pilot-live`).
+  The wrapper never hands them keys, and `src/test/live-db-target.ts` refuses them
+  without a verified run. The X-Wines search suite
+  (`src/app/api/search/xwines-search-live.test.ts`) now runs through the legacy live
+  helper, [legacy-live.ts](../../src/test/fixtures/legacy-live.ts) (`openLegacyLive`),
+  which inserts a legacy suite's synthetic rows in the owner session, hands it a
+  signed-in fixture client and deletes only the rows it inserted; it is the path for
+  porting the others.
 
   A live suite is admitted only when it imports the shared fixture (or the agent live
   helper) directly, and it and the local modules it imports in the four forms the walk
