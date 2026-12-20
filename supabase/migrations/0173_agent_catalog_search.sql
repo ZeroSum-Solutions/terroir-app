@@ -128,7 +128,7 @@ begin
   and a.withdrawn_at is null and a.effective_from<=current_date and (a.effective_to is null or a.effective_to>=current_date);
 
  -- One bounded read: up to p_limit + 1 candidate rows in approval order. More than p_limit means "too many": no rows.
- select count(*)::integer, coalesce(jsonb_agg(to_jsonb(found) order by found.approval_id),'[]'::jsonb) into v_found, v_rows
+ select count(*)::integer, coalesce(jsonb_agg(to_jsonb(hit) order by hit.approval_id),'[]'::jsonb) into v_found, v_rows
  from (
   with producers as (
    select pr.id from public.pilot_producers pr where catalog_search_internal.name_keys(pr.name) && v_keys
@@ -153,7 +153,7 @@ begin
    and a.withdrawn_at is null and a.effective_from<=current_date and (a.effective_to is null or a.effective_to>=current_date)
   order by a.id
   limit p_limit + 1
- ) found;
+ ) hit;
  if v_found > p_limit then
   return jsonb_build_object('approved',v_approved,'more',true,'rows','[]'::jsonb);
  end if;
