@@ -49,7 +49,8 @@ const SPAN_KIND = { string: "string", identifier: "identifier", comment: "block-
  * @returns {{ keyword: string, control: boolean, meta: boolean, text: string }[]}
  */
 export function sqlStatements(text) {
-  const { spans, unterminated } = lexSql(text, { bom: false, dotJunk: true });
+  const numberAt = (from) => { for (const pattern of [PARAM, NUMBER]) { pattern.lastIndex = from; const m = pattern.exec(text); if (m) return m[0].length; } return 0; };
+  const { spans, unterminated } = lexSql(text, { bom: false, numberAt });
   const quoted = spans.filter((span) => span.kind !== "word");
   const out = []; let words = [], start = -1, i = 0, next = 0;
   const at = (pattern) => { pattern.lastIndex = i; return pattern.exec(text)?.[0] ?? ""; };

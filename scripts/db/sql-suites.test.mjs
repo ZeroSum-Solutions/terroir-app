@@ -106,10 +106,10 @@ test("the statement split reads a string after a number that ends in a dot as pl
   assert.deepEqual(sqlStatements("select 1..e'\\'; commit; --';\n").map((s) => s.keyword), ["select"]);
 });
 
-// psql reads .1 as one number, then a dot and an E'' string; the split's number rule read 1.e as
-// junk before a plain string. The split refuses the shape rather than read it either way.
-test("the statement split refuses a string after a dot, a number and a dot", () => {
-  assert.throws(() => sqlStatements("select x.1.e'\\'; commit; --';\n"), /a token psql may read differently from this check/);
+// The split's own number tokens decide where a word is number junk: 1e+5 then .e'' is an E'' string.
+test("the statement split reads a word after a number token as junk and nowhere else", () => {
+  assert.deepEqual(sqlStatements("select 1e+51.e'\\'; commit; --';\n").map((s) => s.keyword), ["select"]);
+  assert.deepEqual(sqlStatements("select x.1.e'\\'; commit; --';\n").map((s) => s.keyword), ["select", "commit"]);
 });
 
 for (const [name, body] of Object.entries(HIDDEN_COMMIT)) {

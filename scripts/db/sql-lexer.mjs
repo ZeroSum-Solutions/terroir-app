@@ -87,17 +87,20 @@ function dollarTag(sql, i) {
  * it as an identifier character instead (text that is not the start of a file).
  * `meta: false` reads a backslash as a code character instead of a meta-command
  * (a reading that only asks for statement heads; psql itself always reads meta).
- * `dotJunk: true` also reads a word right after a digit and a dot as number junk
- * (`1.e'x'` holds a plain string, as psql 15 and later read it); without it that word
- * is a prefix, the reading the migration check keeps (see the local-migrate runbook).
+ * `numberAt(index)` gives the length of a number or parameter token that starts there
+ * (0 for none). With it, those tokens are skipped whole, and a word is number junk, not a
+ * string prefix, exactly when it starts where one ends (`1.e'x'` then holds a plain
+ * string, as psql 15 and later read it). Without it a word is junk right after a digit,
+ * the reading the migration check keeps (see the local-migrate runbook).
  *
  * Returns { spans, unterminated }: at an unterminated span the scan stops, and
  * `unterminated` is the UnterminatedSpan (null when every span ends).
  * @param {string} sql
- * @param {{ plainEscapes?: boolean, diverge?: (index: number) => void, bom?: boolean, meta?: boolean, dotJunk?: boolean }} [options]
+ * @param {{ plainEscapes?: boolean, diverge?: (index: number) => void, bom?: boolean, meta?: boolean, numberAt?: (index: number) => number }} [options]
  */
-export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = true, dotJunk = false } = {}) {
+export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = true, numberAt } = {}) {
   const spans = [];
+  let numberEnd = -1;
   const push = (span) => { spans.push(span); return span.end; };
   const string = (at, prefix, prefixAt) => {
     const plain = prefix === "" || prefix === "n";
@@ -126,7 +129,7 @@ export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = 
         const word = sql.slice(i, j).toLowerCase();
         push({ kind: "word", start: i, end: j, text: word });
         // After a digit the word is number junk (1e'x' is 1e, then a plain string), not a prefix.
-        const junk = /[0-9]/.test(sql[i - 1] ?? "") || (dotJunk && numberBeforeDot(sql, i, spans));
+        const junk = numberAt ? i === numberEnd : /[0-9]/.test(sql[i - 1] ?? "");
         const prefix = junk ? "" : word;
         if (sql[j] === "'") i = string(j, ["e", "n", "b", "x"].includes(prefix) ? prefix : "", i);
         else if (prefix === "u" && sql[j] === "&" && sql[j + 1] === "'") i = string(j + 1, "u&", i);
@@ -142,6 +145,8 @@ export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = 
         i = push({ kind: "dollar", start: i, end: close + tag.length, tag });
         continue;
       }
+      const number = numberAt && (ch === "$" || /[0-9]/.test(ch)) ? numberAt(i) : 0;
+      if (number) { i += number; numberEnd = i; continue; }
       i += 1;
     }
   } catch (error) {
@@ -149,16 +154,6 @@ export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = 
     return { spans, unterminated: error };
   }
   return { spans, unterminated: null };
-}
-
-/** Whether `sql` holds a number token `1.` or `1_2.` right before `at`: digits that start a token. */
-function numberBeforeDot(sql, at, spans) {
-  if (sql[at - 1] !== ".") return false;
-  let start = -1;
-  for (let k = at - 2; k >= 0 && /[0-9_]/.test(sql[k]); k -= 1) if (sql[k] !== "_") start = k;
-  if (start < 0) return false;
-  const before = sql[start - 1] ?? "";
-  return spans.at(-2)?.end === start || !(IDENT_PART.test(before) || before === ".");
 }
 
 /** 1-based line of `index` in `sql`. */
