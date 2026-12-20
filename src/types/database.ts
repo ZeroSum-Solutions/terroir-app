@@ -6251,6 +6251,15 @@ export type Database = {
         Args: { p_source_wine_id: string; p_target_wine_id: string }
         Returns: Json
       }
+      pilot_agent_catalog_candidates: {
+        Args: {
+          p_business_id: string
+          p_limit: number
+          p_venue_id: string
+          p_words: string[]
+        }
+        Returns: Json
+      }
       pilot_agent_confirm: {
         Args: {
           p_business_id: string
