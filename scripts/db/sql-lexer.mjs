@@ -85,13 +85,15 @@ function dollarTag(sql, i) {
  * odd run of backslashes in a plain string read without escapes.
  * psql drops a UTF-8 byte order mark at the start of the input; `bom: false` reads
  * it as an identifier character instead (text that is not the start of a file).
+ * `meta: false` reads a backslash as a code character instead of a meta-command
+ * (a reading that only asks for statement heads; psql itself always reads meta).
  *
  * Returns { spans, unterminated }: at an unterminated span the scan stops, and
  * `unterminated` is the UnterminatedSpan (null when every span ends).
  * @param {string} sql
- * @param {{ plainEscapes?: boolean, diverge?: (index: number) => void, bom?: boolean }} [options]
+ * @param {{ plainEscapes?: boolean, diverge?: (index: number) => void, bom?: boolean, meta?: boolean }} [options]
  */
-export function lexSql(sql, { plainEscapes = false, diverge, bom = true } = {}) {
+export function lexSql(sql, { plainEscapes = false, diverge, bom = true, meta = true } = {}) {
   const spans = [];
   const push = (span) => { spans.push(span); return span.end; };
   const string = (at, prefix, prefixAt) => {
@@ -110,7 +112,7 @@ export function lexSql(sql, { plainEscapes = false, diverge, bom = true } = {}) 
         continue;
       }
       if (ch === "/" && sql[i + 1] === "*") { i = push({ kind: "block-comment", start: i, end: blockCommentEnd(sql, i) }); continue; }
-      if (ch === "\\") {
+      if (ch === "\\" && meta) {
         const eol = sql.indexOf("\n", i);
         i = push({ kind: "meta", start: i, end: eol < 0 ? sql.length : eol });
         continue;

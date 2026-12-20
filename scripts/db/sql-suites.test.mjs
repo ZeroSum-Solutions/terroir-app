@@ -95,6 +95,16 @@ const HIDDEN_COMMIT = {
   "string after an identifier that ends in e": "select éE'\\';\ncommit;\nselect 'x';--'",
 };
 
+// psql ends a -- comment at a carriage return, and reads 1.e as number junk before a plain
+// string. The split refuses both rather than read them differently from the shared scanner.
+test("the statement split refuses a -- comment that a carriage return ends", () => {
+  assert.throws(() => sqlStatements("select 1; -- a\r'\ncommit; --'\n"), /a carriage return ends a -- comment/);
+});
+
+test("the statement split refuses a string after a number that ends in a dot", () => {
+  assert.throws(() => sqlStatements("select 1.e'\\'; commit; --';\n"), /a token psql may read differently from this check/);
+});
+
 for (const [name, body] of Object.entries(HIDDEN_COMMIT)) {
   test(`the preflight splits out the COMMIT (${name})`, () => {
     assert.deepEqual(sqlStatements(body).map((s) => s.keyword), ["select", "commit", "select"]);

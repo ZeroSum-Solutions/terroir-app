@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import * as migrateModule from "./migrate.mjs";
 import { MAX_PENDING, main, openJournal, parseArgs, readDownFile, revertArgs } from "./migrate.mjs";
 import { applyArgs, clientEncodingIn, forwardMigrations, transactionControlIn } from "./migrations.mjs";
+import { lexSql } from "./sql-lexer.mjs";
+import { topLevelStatementHeads } from "./sql-statements.mjs";
 import { CANDIDATE } from "../local/candidate-target.mjs";
 import { stackReaders } from "../local/live-stack.mjs";
 import { DATA_DIRECTORY, DB_CONTAINER, HISTORY_QUERY, expectedHistory } from "./stack.mjs";
@@ -353,6 +355,54 @@ for (const [name, sql] of Object.entries(ACCEPTED)) {
 test("the lexer throws on an unterminated span rather than guess", () => {
   for (const sql of ["select 'open;", "select \"open;", "/* open /* nested */ commit;", "do $$ begin; commit;", "select e'\\';"]) {
     assert.throws(() => transactionControlIn(sql), /unterminated/, sql);
+  }
+});
+
+test("the shared scanner yields typed spans and stops at an unterminated one", () => {
+  const sql = "select e'a\\'b', \"q\" -- c\n/* a /* b */ */ $t$ x $t$; \\echo hi\nselect 'open";
+  const { spans, unterminated } = lexSql(sql);
+  assert.deepEqual(spans.map((span) => [span.kind, sql.slice(span.start, span.end)]), [
+    ["word", "select"], ["word", "e"], ["string", "'a\\'b'"], ["identifier", '"q"'], ["line-comment", "-- c"],
+    ["block-comment", "/* a /* b */ */"], ["dollar", "$t$ x $t$"], ["meta", "\\echo hi"], ["word", "select"],
+  ]);
+  assert.equal(spans[2].escapes, true);
+  assert.equal(unterminated.message, "unterminated string");
+});
+
+// Statement heads read with psql's classes. Where the earlier Unicode-class reading
+// (\s blanks, \p{L} names, no dollar quote after a name character) would read a
+// different head or span, the heads refuse the shape: psql reads each of these as
+// the head scan's spans do, and the refusal keeps every LOCK the earlier reading found.
+const HEADS_REFUSED = {
+  "a no-break space inside a first word": ["lock\u00a0table t;", /first word/],
+  "a line separator before a first word": ["select 1;\u2028lock table t;", /first word/],
+  "a symbol inside a first word": ["lock\u00d7 t;", /first word/],
+  "a symbol right before $$": ["select x\u00d7$$; lock t; $$;", /right before \$/],
+  "a symbol right before E''": ["select x\u00d7e'\\'; lock t; --';", /right before E''/],
+  "a symbol in a dollar-quote tag": ["select $\u00d7$; lock t; $\u00d7$;", /dollar-quote tag/],
+  "a dollar quote right after a digit": ["select 1$$; lock t; $$;", /right after a digit or a dollar sign/],
+  "a dollar quote right after a dollar quote": ["select $$a$$$$; lock t; $$;", /right after a digit or a dollar sign/],
+  "an E string right after a dollar sign": ["select $e'\\'; lock t; --';", /E'' string right after a dollar sign/],
+};
+
+for (const [name, [sql, pattern]] of Object.entries(HEADS_REFUSED)) {
+  test(`the statement heads refuse ${name}`, () => {
+    assert.throws(() => topLevelStatementHeads(sql), pattern);
+  });
+}
+
+test("the statement heads read ordinary non-ASCII text and backslashes as before", () => {
+  assert.deepEqual(topLevelStatementHeads("select caf\u00e9 from t; -- \u00d7\n(select '\u2014');\ncreate t\u00e9 \u2014 x; \\echo\nlock t;"), ["select", "", "create", ""]);
+  assert.deepEqual(topLevelStatementHeads("\ufeffdo $b\u00e9$ begin lock; end $b\u00e9$; e'x'"), ["do", "e"]);
+});
+
+test("a migration whose heads would read differently from psql is refused before any write", () => {
+  const dir = mkdtempSync(join(tmpdir(), "terroir-heads-"));
+  try {
+    writeFileSync(join(dir, "0001_a.sql"), "select 1$$x$$;\n");
+    assert.throws(() => forwardMigrations(dir), /REFUSING: migration 0001_a could not be scanned: line 1: a dollar quote right after a digit/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
