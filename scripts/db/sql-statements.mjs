@@ -16,25 +16,36 @@ const TAG_PART_UNICODE = /[\p{L}\p{N}_]/u;
  * or an E'' string wherever a token starts. Such a shape is refused, not read one way:
  * - a statement's first word with a non-ASCII character that is not a letter or digit
  *   (a no-break space, U+2028, a combining mark, a symbol), or that starts with a digit;
- * - such a character inside a word right before `$`, or right before a final `e` that
- *   precedes a quote (`x×e'...'`);
+ * - such a character inside a word right before a `$` that opens a dollar quote in the
+ *   Unicode-class reading (`x×$$`, `x×$a$`; `x×$1` reads the same either way), or right
+ *   before a final `e` that precedes a quote (`x×e'...'`);
  * - such a character in a dollar-quote tag, or a tag that starts with a non-ASCII digit;
  * - a dollar quote that opens right after a digit or a `$`;
  * - an E'' string whose prefix follows a `$`.
  * A backslash is read as a code character here: transactionControlIn refuses a psql
  * meta-command before the heads are asked for.
  */
+/** Whether the Unicode-class reading opens a dollar quote at the `$` at `at` (tested per UTF-16 unit). */
+function unicodeTagAt(sql, at) {
+  let j = at + 1;
+  if (sql[j] === "$") return true;
+  if (!NAME_START.test(sql[j] ?? "")) return false;
+  while (j < sql.length && TAG_PART_UNICODE.test(sql[j])) j += 1;
+  return sql[j] === "$";
+}
+
 function classProblem(sql, span, isHead) {
   if (span.kind === "word") {
     const units = sql.slice(span.start, span.end).split("");
     const odd = units.map((unit, k) => (NAME_PART.test(unit) ? -1 : k)).filter((k) => k >= 0);
     if (isHead && (odd.length || !NAME_START.test(units[0]))) return "a statement's first word that starts with a non-ASCII digit or holds a non-ASCII character that is not a letter or digit";
-    if (odd.some((k) => units[k + 1] === "$")) return "a non-ASCII character that is not a letter or digit right before $";
+    if (odd.some((k) => units[k + 1] === "$" && unicodeTagAt(sql, span.start + k + 1))) return "a non-ASCII character that is not a letter or digit right before $";
     if (odd.includes(units.length - 2) && /e/i.test(units.at(-1)) && sql[span.end] === "'") return "a non-ASCII character that is not a letter or digit right before E''";
   }
   if (span.kind === "dollar") {
     const inner = span.tag.slice(1, -1).split("");
-    if (inner.length && (!NAME_START.test(inner[0]) || !inner.every((unit) => TAG_PART_UNICODE.test(unit)))) return "a dollar-quote tag with a non-ASCII character that is not a letter or digit";
+    if (inner.length && !NAME_START.test(inner[0])) return "a dollar-quote tag that starts with a non-ASCII character that is not a letter";
+    if (!inner.every((unit) => TAG_PART_UNICODE.test(unit))) return "a dollar-quote tag with a non-ASCII character that is not a letter or digit";
     if (/[0-9$]/.test(sql[span.start - 1] ?? "")) return "a dollar quote right after a digit or a dollar sign";
   }
   if (span.kind === "string" && span.prefix === "e" && sql[span.prefixAt - 1] === "$") return "an E'' string right after a dollar sign";

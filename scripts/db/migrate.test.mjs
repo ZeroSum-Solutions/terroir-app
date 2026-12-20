@@ -380,6 +380,11 @@ const HEADS_REFUSED = {
   "a symbol right before $$": ["select x\u00d7$$; lock t; $$;", /right before \$/],
   "a symbol right before E''": ["select x\u00d7e'\\'; lock t; --';", /right before E''/],
   "a symbol in a dollar-quote tag": ["select $\u00d7$; lock t; $\u00d7$;", /dollar-quote tag/],
+  "a tag that starts with a non-ASCII digit, closed": ["select $\u0663$; lock t; $\u0663$;", /dollar-quote tag that starts with/],
+  "a first word that starts with a non-ASCII digit": ["\u0663abc;", /first word/],
+  "a first word that starts with a non-ASCII digit before lock": ["\u0663lock t;", /first word/],
+  "a symbol right before a named tag": ["select x\u00d7$a$; lock t; $a$;", /right before \$/],
+  "a symbol later in a dollar-quote tag": ["select $a\u00d7$; lock t; $a\u00d7$;", /dollar-quote tag with/],
   "a dollar quote right after a digit": ["select 1$$; lock t; $$;", /right after a digit or a dollar sign/],
   "a dollar quote right after a dollar quote": ["select $$a$$$$; lock t; $$;", /right after a digit or a dollar sign/],
   "an E string right after a dollar sign": ["select $e'\\'; lock t; --';", /E'' string right after a dollar sign/],
@@ -407,6 +412,16 @@ for (const [name, [sql, pattern]] of Object.entries(HEADS_UNTERMINATED)) {
     assert.throws(() => topLevelStatementHeads(sql), pattern);
   });
 }
+
+// A symbol before a $ that opens no dollar quote, or before a word that is no E'' prefix,
+// reads the same in both readings, so the heads read it as before.
+test("the statement heads read a symbol before a $ or a word that opens nothing as before", () => {
+  assert.deepEqual(topLevelStatementHeads("select \u00d7$1;"), ["select"]);
+  assert.deepEqual(topLevelStatementHeads("select x\u00d7$y;"), ["select"]);
+  assert.deepEqual(topLevelStatementHeads("select a\u00d7$, b; lock t;"), ["select", "lock"]);
+  assert.deepEqual(topLevelStatementHeads("select x\u00d7a'\\'; lock t; --';"), ["select", "lock"]);
+  assert.deepEqual(topLevelStatementHeads("select x\u00d7e, 1; lock t;"), ["select", "lock"]);
+});
 
 test("the statement heads read ordinary non-ASCII text and backslashes as before", () => {
   assert.deepEqual(topLevelStatementHeads("select caf\u00e9 from t; -- \u00d7\n(select '\u2014');\ncreate t\u00e9 \u2014 x; \\echo\nlock t;"), ["select", "", "create", ""]);
