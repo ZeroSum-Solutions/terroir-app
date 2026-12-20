@@ -28,7 +28,7 @@ export function vitestSelection(paths, root = REPO_ROOT) {
   try {
     const file = join(dir, "selection.json");
     const result = spawnSync("pnpm", ["exec", "vitest", "list", "--filesOnly", `--json=${file}`, ...paths],
-      { cwd: root, env: process.env, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+      { cwd: root, env: process.env, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", timeout: 300_000, killSignal: "SIGKILL" });
     let listed = null;
     try {
       listed = JSON.parse(readFileSync(file, "utf8"));

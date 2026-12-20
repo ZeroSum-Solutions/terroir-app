@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { composeArtifact } from "../generate-supabase-types.mjs";
 import { CANDIDATE, REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "../local/candidate-target.mjs";
 import { acquireStackLock } from "./lock.mjs";
-import { DB_CONTAINER, NETWORK, assertOwnedStack, candidateStatus, requireNetworkId } from "./stack.mjs";
+import { DB_CONTAINER, DOCKER_QUERY_TIMEOUT_MS, NETWORK, assertOwnedStack, candidateStatus, requireNetworkId } from "./stack.mjs";
 
 export const PGMETA_IMAGE = "public.ecr.aws/supabase/postgres-meta:v0.96.6";
 export const PGMETA_IMAGE_ID = "sha256:a84cc713585eea7b401e4a2561ec4a1e48c87083d1c7ecb4502f204bb4391300";
@@ -39,7 +39,7 @@ function assertPinnedImage() {
   let id = "";
   try {
     id = execFileSync("docker", ["image", "inspect", PGMETA_IMAGE_ID, "--format", "{{.Id}}"],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: DOCKER_QUERY_TIMEOUT_MS, killSignal: "SIGKILL" }).trim();
   } catch {
     // fall through to the refusal below
   }

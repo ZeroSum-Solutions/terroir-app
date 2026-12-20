@@ -12,10 +12,15 @@
 //   null-prototype object ({ __proto__: null, ...options }, so each getter is read
 //   exactly once), validates that snapshot, and calls Node with the snapshot in
 //   the options position. The caller's object never reaches Node, so Node runs
-//   with exactly the timeout the guard checked. Options that are missing, null,
-//   not an object, or a function are refused. A timeout that is inherited
-//   (Object.prototype included), non-enumerable, or not a positive whole number
-//   of milliseconds is refused.
+//   with exactly the timeout the guard checked. Because the snapshot copies only
+//   own enumerable options, inherited or non-enumerable options other than timeout
+//   (for example cwd on a class prototype) are dropped, as Node already ignored them.
+//   Options that are missing, null, not an object, or a function are refused. A
+//   timeout that is inherited (Object.prototype included), non-enumerable, or not a
+//   positive whole number of milliseconds is refused.
+// - Ceiling: a timeout above MAX_CHILD_TIMEOUT_MS (900,000 ms, fifteen minutes,
+//   below the 25-minute CI job timeout) is refused, so a bound cannot stand in for
+//   no bound; exactly the ceiling passes.
 // - Kill: a timeout must end the child. A missing killSignal becomes SIGKILL; an
 //   explicit killSignal other than "SIGKILL" or 9 is refused, because a child can
 //   catch SIGTERM and run on.
@@ -51,6 +56,9 @@ export class UnboundedChildProcessError extends Error {
   override readonly name = "UnboundedChildProcessError";
 }
 
+/** The largest timeout the guard forwards: fifteen minutes, below the 25-minute CI job timeout. */
+export const MAX_CHILD_TIMEOUT_MS = 900_000;
+
 function isBound(timeout: unknown): boolean {
   return typeof timeout === "number" && Number.isInteger(timeout) && timeout > 0;
 }
@@ -74,9 +82,13 @@ function snapshotOf(options: unknown): Snapshot | string {
     return `needs an options object (got ${options === null ? "null" : typeof options})`;
   }
   const snapshot = { __proto__: null, ...options } as Snapshot;
-  if (!isBound(snapshot.timeout)) {
+  const timeout = snapshot.timeout;
+  if (typeof timeout === "number" && timeout > MAX_CHILD_TIMEOUT_MS) {
+    return `refuses timeout ${String(timeout)}: above the ceiling of ${MAX_CHILD_TIMEOUT_MS} ms (fifteen minutes)`;
+  }
+  if (!isBound(timeout)) {
     return "needs an own enumerable timeout that is a positive whole number of milliseconds "
-      + `(got ${String(snapshot.timeout)})`;
+      + `(got ${String(timeout)})`;
   }
   const killSignal = snapshot.killSignal;
   if (killSignal === undefined || killSignal === null) snapshot.killSignal = "SIGKILL";
@@ -99,7 +111,7 @@ function wrap(name: GuardedName, original: (...args: unknown[]) => unknown): (..
     const snapshot = snapshotOf(args[index]);
     if (typeof snapshot === "string") {
       throw new UnboundedChildProcessError(
-        `${name} ${snapshot}: ${describeCommand(name, args)}. Pass { timeout } (killSignal defaults to SIGKILL) `
+        `${name} ${snapshot}: ${describeCommand(name, args)}. Pass { timeout } of at most ${MAX_CHILD_TIMEOUT_MS} ms (killSignal defaults to SIGKILL) `
           + "or use runBounded().",
       );
     }

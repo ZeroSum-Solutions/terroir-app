@@ -204,6 +204,9 @@ function main() {
       ],
       {
         stdio: ["ignore", "inherit", "inherit"],
+        // Above the generator's own 5-minute bound on the CLI it runs.
+        timeout: 10 * 60 * 1000,
+        killSignal: "SIGKILL",
         ...(generatorFlags.includes("--candidate")
           ? { env: candidateGeneratorEnvironment(process.env) }
           : {}),

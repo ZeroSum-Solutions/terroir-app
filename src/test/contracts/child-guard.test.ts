@@ -33,6 +33,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { runBounded } from "../bounded-child";
+import { MAX_CHILD_TIMEOUT_MS } from "../child-guard";
 
 // Built in parts so that this file never contains the module name as one word.
 const childModule = ["child", "process"].join("_");
@@ -40,6 +41,10 @@ const INSTALLER = resolve(process.cwd(), "src/test/child-guard.ts");
 const SYNC_NAMES = ["spawnSync", "execSync", "execFileSync"] as const;
 const ROUTES = ["named", "namespace", "dynamic", "createRequire", "concatRequire", "escaped", "template"] as const;
 const BAD_TIMEOUTS = ["0", "-1", "NaN", "Infinity", "1.5", '"10000"'] as const;
+/** The child timeout ceiling: fifteen minutes, below the 25-minute CI job timeout. */
+const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
+/** Timeouts above the ceiling, as probe source; each must be refused before a child starts. */
+const ABOVE_CEILING = ["Number.MAX_SAFE_INTEGER", String(FIFTEEN_MINUTES_MS + 1), "Infinity"] as const;
 
 /** The one API the in-worker check calls. */
 type ChildApi = { execSync: (command: string) => unknown };
@@ -103,6 +108,24 @@ for (const bad of [${BAD_TIMEOUTS.map(value => `[${JSON.stringify(value)}, ${val
   attempt(\`bad timeout \${bad[0]} spawnSync\`, m => cp.spawnSync(node, [mark, m], { timeout: bad[1] }));
   attempt(\`bad timeout \${bad[0]} execSync\`, m => cp.execSync(shell(m), { timeout: bad[1] }));
   attempt(\`bad timeout \${bad[0]} execFileSync\`, m => cp.execFileSync(node, [mark, m], { timeout: bad[1] }));
+}
+const ceilingCalls = {
+  "spawnSync(file, args, options)": (t, m) => {
+    const result = cp.spawnSync(node, [mark, m], { timeout: t });
+    if (result.status !== 0) throw new Error("status " + result.status);
+  },
+  "spawnSync(file, options)": (t, m) => cp.spawnSync(node, { timeout: t, input: writer(m) }),
+  "spawnSync(file, undefined, options)": (t, m) => cp.spawnSync(node, undefined, { timeout: t, input: writer(m) }),
+  "execSync(command, options)": (t, m) => cp.execSync(shell(m), { timeout: t }),
+  "execFileSync(file, args, options)": (t, m) => cp.execFileSync(node, [mark, m], { timeout: t }),
+  "execFileSync(file, options)": (t, m) => cp.execFileSync(node, { timeout: t, input: writer(m) }),
+  "execFileSync(file, undefined, options)": (t, m) => cp.execFileSync(node, undefined, { timeout: t, input: writer(m) }),
+};
+for (const [label, value] of [${ABOVE_CEILING.map(value => `[${JSON.stringify(value)}, ${value}]`).join(", ")}]) {
+  for (const [overload, call] of Object.entries(ceilingCalls)) attempt(\`ceiling above \${label} \${overload}\`, m => call(value, m));
+}
+for (const [overload, call] of Object.entries(ceilingCalls)) {
+  attempt(\`ceiling at ${FIFTEEN_MINUTES_MS} \${overload}\`, m => call(${FIFTEEN_MINUTES_MS}, m));
 }
 const before = cp.execSync;
 const secondInstall = installChildGuard();
@@ -172,6 +195,28 @@ describe("installChildGuard (src/test/child-guard.ts) in a fresh node process", 
     const outcomes = outcomesStartingWith("bad timeout ");
     expect(outcomes).toHaveLength(BAD_TIMEOUTS.length * SYNC_NAMES.length);
     expectRefused(outcomes);
+  }, 60_000);
+
+  it("exports a ceiling of fifteen minutes", () => {
+    expect(MAX_CHILD_TIMEOUT_MS).toBe(FIFTEEN_MINUTES_MS);
+  });
+
+  it("refuses MAX_SAFE_INTEGER, the ceiling plus one and Infinity in every overload, names the ceiling, and starts no child", () => {
+    const outcomes = outcomesStartingWith("ceiling above ");
+    const expected = ABOVE_CEILING.flatMap(value => OVERLOADS.map(overload => `ceiling above ${value} ${overload}`));
+    expect(outcomes.map(outcome => outcome.label)).toEqual(expected);
+    expectRefused(outcomes);
+    for (const outcome of outcomes) expect(outcome.error?.message, outcome.label).toContain(`above the ceiling of ${MAX_CHILD_TIMEOUT_MS} ms`);
+  }, 60_000);
+
+  it("passes a timeout of exactly the ceiling in every overload, and the child runs", () => {
+    const outcomes = outcomesStartingWith(`ceiling at ${FIFTEEN_MINUTES_MS} `);
+    expect(outcomes.map(outcome => outcome.label))
+      .toEqual(OVERLOADS.map(overload => `ceiling at ${FIFTEEN_MINUTES_MS} ${overload}`));
+    for (const outcome of outcomes) {
+      expect(outcome.error, outcome.label).toBeNull();
+      expect(outcome.started, `${outcome.label} did not run`).toBe(true);
+    }
   }, 60_000);
 
   it("passes a call with a valid timeout through to the original, which runs the child", () => {

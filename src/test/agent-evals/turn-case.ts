@@ -1,3 +1,4 @@
+import type { ReadState } from "@/domains/agents/conversation/read-labels";
 import type { FakeData } from "@/domains/agents/tools/fixtures.test-helper";
 
 import type { Person } from "./turn-fixtures";
@@ -86,8 +87,8 @@ export type TurnEvalExpect = {
   uncounted?: number | null;
 };
 
-/** How a turn labels its reads: none ran, only refused calls, every read empty, or some rows. */
-export type ReadState = "no_read" | "refused" | "empty" | "rows";
+/** How a turn labels its reads: the product's own type, so the two cannot drift. */
+export type { ReadState };
 
 /** One case as the report shows it. */
 export type TurnEvalCaseReport = {

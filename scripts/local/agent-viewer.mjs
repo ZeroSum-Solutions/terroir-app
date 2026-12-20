@@ -39,10 +39,18 @@ export function parseViewerArgs(argv) {
   return { action, out };
 }
 
+/**
+ * The bound on one fixture step. A step signs in, writes or removes one synthetic
+ * viewer and answers in well under a minute; a step that reaches it is killed and
+ * reported as interrupted, and the lock is released on the way out.
+ */
+export const VIEWER_STEP_TIMEOUT_MS = 600_000;
+
 /** Runs one fixture step (`check`, `provision` or `cleanup`) in the verified live environment. */
 function runStep(step, args, owned, marker) {
   const argv = ["exec", "tsx", "scripts/local/agent-viewer-fixture.ts", step, ...args];
-  const result = spawnSync("pnpm", argv, { cwd: REPO_ROOT, env: e2eEnvironment(owned.status, process.env, marker), stdio: "inherit" });
+  const result = spawnSync("pnpm", argv, { cwd: REPO_ROOT, env: e2eEnvironment(owned.status, process.env, marker), stdio: "inherit",
+    timeout: VIEWER_STEP_TIMEOUT_MS, killSignal: "SIGKILL" });
   if (result.signal) throw new Error(`interrupted: the viewer step was stopped by ${result.signal}`);
   if (result.status !== 0) throw new Error(`agent:viewer ${step} failed (exit ${result.status})`);
 }

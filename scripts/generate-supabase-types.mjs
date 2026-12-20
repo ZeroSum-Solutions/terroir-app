@@ -88,7 +88,7 @@ async function generateBody() {
       assertCleanProcessEnvironment();
       assertCandidateDbUrl(CANDIDATE.db);
     }
-    const result = spawnSync("supabase", localArgs, { encoding: "utf8" });
+    const result = spawnSync("supabase", localArgs, { encoding: "utf8", timeout: 5 * 60 * 1000, killSignal: "SIGKILL" });
     if (result.status !== 0) {
       process.stderr.write(
         candidate
