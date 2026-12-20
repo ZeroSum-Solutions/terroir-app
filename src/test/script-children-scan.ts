@@ -22,6 +22,10 @@
 //   no spread or computed key after either. The one spread allowed after them is
 //   a condition that picks between object literals with plain keys other than
 //   these two (check-types-drift spawnGenerator).
+// - The argument list (spawnSync, execFileSync) is never an object literal, a
+//   condition with one, or a name initialised to one: Node would read it as the
+//   options. A helper that takes the list from a parameter never writes it, and is
+//   checked like a helper whose caller sets the timeout (below).
 // - The timeout is a numeric literal or an arithmetic expression of numeric
 //   literals in 1..ceiling, or names a module top-level `const` with such an
 //   initializer. A helper may let its caller set it: a parameter whose default is
@@ -41,13 +45,16 @@
 //
 // Refused anywhere in the module: eval, Function and `constructor` (as a name or
 // a string key), an import of vm, a `with` statement, an import of the module
-// itself, any `export ... from`, an export of a child binding or a helper under
-// any name, any other mention of the child module's name, a builtin-module lookup
-// and a module that does not parse.
+// itself, a data: import, a relative, absolute, file: or # import the program
+// cannot resolve, any `export ... from`, a child binding or a helper in an export
+// list under any name, a string literal naming the child module anywhere but a
+// static import, a builtin-module lookup and a module that does not parse.
 //
 // Blind spots, where the runtime guard (src/test/child-guard.ts) is the boundary:
 // a child module or a property name built at run time (a computed require,
 // createRequire or import() specifier, `globalThis[name]`), process.binding, a
+// worker started from text (`new Worker(code, { eval: true })`), an argument list
+// that is a plain object only at run time (a call's result), a
 // child started by another module the script imports, and a caller in another
 // module that imports an exported helper (restore-drill run() checks its own
 // timeout at run time for that reason).
@@ -196,7 +203,20 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
     return declaration.initializer;
   };
 
+  /** An object where a child's argument list goes: Node then reads it as the options and drops the real ones. */
+  const objectish = (expression: ts.Expression | undefined, depth = 0): boolean => {
+    if (!expression || depth > 8) return false;
+    if (ts.isParenthesizedExpression(expression)) return objectish(expression.expression, depth + 1);
+    if (ts.isConditionalExpression(expression)) return objectish(expression.whenTrue, depth + 1) || objectish(expression.whenFalse, depth + 1);
+    if (ts.isObjectLiteralExpression(expression)) return true;
+    const declaration = ts.isIdentifier(expression) ? targetDeclaration(checker, expression) : undefined;
+    return !!declaration && (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration) || ts.isBindingElement(declaration))
+      && objectish(declaration.initializer, depth + 1);
+  };
+  const objectArgs = "passes an object where its arguments go (Node would read it as the options)";
+
   const callerBounds = new Map<ts.Node, CallerBound>();
+  const argsParams = new Map<ts.Node, number>(); // helper -> the parameter that feeds a child's argument list
   const checkChildCall = (call: ts.CallExpression, name: string, node: ts.Node) => {
     let fn: ts.Node | undefined = node.parent;
     while (fn && !ts.isFunctionDeclaration(fn)) fn = fn.parent;
@@ -205,6 +225,15 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
     const where = `line ${lineOf(node)}: ${name} in ${helper ?? "the top level"}`;
     if (!fn || !helperDeclarations.has(fn)) return problems.push(`${where} is outside the bounded helpers (${helpers.join(", ")})`);
     const declaration = fn as ts.FunctionDeclaration;
+    const args = name === "execSync" ? undefined : call.arguments[1];
+    if (objectish(args)) problems.push(`${where} ${objectArgs}`);
+    const argsDeclaration = args && ts.isIdentifier(args) ? targetDeclaration(checker, args) : undefined;
+    if (argsDeclaration && ts.isParameter(argsDeclaration) && argsDeclaration.parent === declaration) {
+      for (const use of referencesTo(argsDeclaration)) {
+        if (isWritten(use)) problems.push(`line ${lineOf(use)}: ${helper} writes its arguments parameter (${use.text})`);
+      }
+      argsParams.set(declaration, declaration.parameters.indexOf(argsDeclaration));
+    }
     const options = optionsObject(call, name, declaration);
     if (typeof options === "string") return problems.push(`${where} ${options}`);
     const kill = soleProperty(options, "killSignal");
@@ -250,9 +279,11 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
   }
 
   // Pass 2: every use of a helper is a direct call or a parameter default; a caller-set timeout is checked at each call.
-  const checkArguments = (call: ts.CallExpression, callee: string, bound: CallerBound) => {
+  const checkArguments = (call: ts.CallExpression, callee: string, bound: CallerBound | undefined, argsAt: number | undefined) => {
     const where = `line ${lineOf(call)}: ${callee}()`;
     if (call.arguments.some(ts.isSpreadElement)) return problems.push(`${where} spreads its arguments`);
+    if (argsAt !== undefined && objectish(call.arguments[argsAt])) problems.push(`${where} ${objectArgs}`);
+    if (!bound) return;
     const argument = call.arguments[bound.param];
     if (!argument) return;
     if (!bound.property) {
@@ -276,15 +307,16 @@ function scanModule({ program, file }: ReturnType<typeof programFor>, helpers: r
     const helper = declaration && helperDeclarations.get(declaration);
     if (!helper || (declaration as ts.FunctionDeclaration).name === id) continue;
     const bound = callerBounds.get(declaration);
+    const argsAt = argsParams.get(declaration);
     const parent = id.parent;
     const call = calleeCall(id);
     if (ts.isExportSpecifier(parent)) problems.push(`line ${lineOf(id)}: exports the helper ${helper} under another binding`);
-    else if (!bound) continue; // its bound is fixed inside it: any caller, with any arguments, gets that bound
-    else if (call) checkArguments(call, id.text, bound);
+    else if (!bound && argsAt === undefined) continue; // its bound is fixed inside it: any caller, with any arguments, gets that bound
+    else if (call) checkArguments(call, id.text, bound, argsAt);
     else if ((ts.isParameter(parent) || ts.isBindingElement(parent)) && parent.initializer === id && ts.isIdentifier(parent.name)) {
       for (const use of referencesTo(parent)) { // `step = run`: each call of the parameter is a call of the helper
         const aliasCall = calleeCall(use);
-        if (aliasCall && aliasCall.expression === use) checkArguments(aliasCall, use.text, bound);
+        if (aliasCall && aliasCall.expression === use) checkArguments(aliasCall, use.text, bound, argsAt);
         else problems.push(`line ${lineOf(use)}: ${use.text} (${helper}) is used other than as a direct call`);
       }
     } else {

@@ -570,4 +570,52 @@ describe("each CLI script's main() reaches a synchronous child only through its 
       else expect(problems(source), spread).toMatch(refusal);
     }
   });
+
+  it("refuses an object where a child's argument list goes, at the child and at a helper that forwards its list", () => {
+    const bounds = '{ timeout: 5_000, killSignal: "SIGKILL" }';
+    const direct: Array<[string, RegExp | ""]> = [
+      [`spawnSync("x", [], ${bounds})`, ""],
+      [`spawnSync("x", {}, ${bounds})`, /passes an object where its arguments go/],
+      [`spawnSync("x", ({ cwd: "/" }), ${bounds})`, /passes an object where its arguments go/],
+      [`spawnSync("x", flag ? [] : {}, ${bounds})`, /passes an object where its arguments go/],
+      [`execFileSync("x", LIST, ${bounds})`, /passes an object where its arguments go/],
+    ];
+    for (const [child, refusal] of direct) {
+      const source = `${head}const LIST = { cwd: "/" };
+function helper(flag) { return ${child}; }
+`;
+      if (refusal === "") expect(problems(source), child).toBe("");
+      else expect(problems(source), child).toMatch(refusal);
+    }
+    const forward = `${head}function run(cmd, args, env) { return spawnSync(cmd, args, { env, timeout: 5_000, killSignal: "SIGKILL" }); }\n`;
+    const calls: Array<[string, RegExp | ""]> = [
+      ['function main() { run("x", ["a"], {}); }\n', ""],
+      ['function main() { run("x", {}, process.env); }\n', /line 4: run\(\) passes an object where its arguments go/],
+      ['const OPTS = { cwd: "/" };\nfunction main() { run("x", OPTS); }\n', /run\(\) passes an object where its arguments go/],
+      ['function main(step = run) { step("x", {}); }\n', /step\(\) passes an object where its arguments go/],
+      ['export const step = run;\n', /run is used other than as a call or a parameter default/],
+    ];
+    for (const [body, refusal] of calls) {
+      if (refusal === "") expect(problems(forward + body, ["run"]), body).toBe("");
+      else expect(problems(forward + body, ["run"]), body).toMatch(refusal);
+    }
+    const defaulted = `${head}function run(cmd, args = {}) { return spawnSync(cmd, args, ${bounds}); }\n`;
+    expect(problems(defaulted, ["run"])).toMatch(/passes an object where its arguments go/);
+    const written = `${head}function run(cmd, args) { args = {}; return spawnSync(cmd, args, ${bounds}); }\n`;
+    expect(problems(written, ["run"])).toMatch(/run writes its arguments parameter \(args\)/);
+  });
+
+  it("refuses a data: import and a local import the program cannot resolve, and a timeout taken from one", () => {
+    const imports: Array<[string, RegExp]> = [
+      ['import "data:text/javascript,1";\n', /line 4: an import of a data: module/],
+      ['function main() { return import("data:text/javascript,1"); }\n', /an import of a data: module/],
+      ['import * as self from "./script.mjs?x";\n', /an import the scan cannot resolve \(\.\/script\.mjs\?x\)/],
+      ['import { T } from "./no-such-module.mjs";\n', /an import the scan cannot resolve/],
+      ['import { T } from "#no-such-alias";\n', /an import the scan cannot resolve/],
+      ['import { T } from "file:///no-such-module.mjs";\n', /an import the scan cannot resolve/],
+    ];
+    for (const [body, refusal] of imports) expect(problems(head + helper + body), body).toMatch(refusal);
+    const unresolvedTimeout = `${head}import { T } from "./no-such-module.mjs";\nfunction helper() { return spawnSync("x", [], { timeout: T, killSignal: "SIGKILL" }); }\n`;
+    expect(problems(unresolvedTimeout)).toMatch(/has a timeout \(T\) that does not resolve/);
+  });
 });

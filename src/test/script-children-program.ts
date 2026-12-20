@@ -171,9 +171,11 @@ export function refusedConstructs(file: ts.SourceFile, all: ts.Node[], checker: 
     }
     const specifier = specifierOf(node);
     if (specifier && ts.isStringLiteralLike(specifier) && vmModules.includes(specifier.text)) problems.push(`${at} an import of ${specifier.text}`);
-    if (specifier && ts.isStringLiteralLike(specifier) && checker.getSymbolAtLocation(specifier)?.declarations?.[0] === file) {
-      problems.push(`${at} the module imports itself`);
-    }
+    if (!specifier || !ts.isStringLiteralLike(specifier)) continue;
+    const target = checker.getSymbolAtLocation(specifier);
+    if (target?.declarations?.[0] === file) problems.push(`${at} the module imports itself`);
+    if (/^data:/i.test(specifier.text)) problems.push(`${at} an import of a data: module (code from text)`);
+    else if (/^(\.|\/|file:|#)/i.test(specifier.text) && !target) problems.push(`${at} an import the scan cannot resolve (${specifier.text})`);
   }
   return problems;
 }
