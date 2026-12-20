@@ -375,36 +375,83 @@ describe("each CLI script's main() reaches a synchronous child only through its 
     });
   }
 
-  it("refuses a raw call in main() or at the top level, an unbounded option and an unparsed reach", () => {
-    const head = `import { spawnSync, execFileSync } from "node:${["child", "process"].join("_")}";\nconst LONG = 20 * 60 * 1000;\n`;
-    const helper = 'function helper() { return spawnSync("x", [], { timeout: 5_000, killSignal: "SIGKILL" }); }\n';
+  const childImport = (names: string) => `import ${names} from "node:${["child", "process"].join("_")}";\n`;
+  const head = `${childImport("{ spawnSync, execFileSync }")}const LONG = 20 * 60 * 1000;\n`;
+  const helper = 'function helper() { return spawnSync("x", [], { timeout: 5_000, killSignal: "SIGKILL" }); }\n';
+  const problems = (text: string, helpers = ["helper"]) => scan(text, helpers).problems.join("\n");
+
+  it("refuses a raw call in main() or at the top level, however it reaches the synchronous name", () => {
     const cases: Array<[string, RegExp]> = [
       ['function main() { spawnSync("x", []); }\n', /line 4: spawnSync in main is outside the bounded helpers/],
       ['execFileSync("x", [], { timeout: 1, killSignal: "SIGKILL" });\n', /in the top level is outside/],
+      ['function main() { const f = () => spawnSync("x", []); f(); }\n', /spawnSync in main is outside/],
+      ['function main() { function helper() { spawnSync("x", [], { timeout: 1, killSignal: "SIGKILL" }); } }\n', /in helper is outside/],
       ['function helper2() {}\nconst run = spawnSync;\n', /used other than as a direct call/],
+      ['function helper() { return spawnSync("x", []); }\n', /declared more than once/],
     ];
-    for (const [body, refusal] of cases) {
-      expect(scan(head + helper + body, ["helper"]).problems.join("\n")).toMatch(refusal);
-    }
+    for (const [body, refusal] of cases) expect(problems(head + helper + body)).toMatch(refusal);
+    const aliased = `${childImport("{ execFileSync as exec }")}function main() { exec("x"); }\n`;
+    expect(problems(aliased)).toMatch(/line 2: execFileSync in main is outside/);
+    const namespace = `${childImport("* as cp")}function main() { cp.execSync("x"); }\nconst f = cp.spawnSync;\n`;
+    expect(problems(namespace)).toMatch(/line 2: execSync in main is outside[^]*line 3: cp is used other than to call/);
+    const required = `${head}const cp = require("node:${["child", "process"].join("_")}");\n${helper}`;
+    expect(problems(required)).toMatch(/line 3: the child module is reached other than by a static import/);
+    expect(problems(`${head}function main() { if (0) { }\n`)).toMatch(/the module does not parse/);
+  });
+
+  it("reads a regular expression after a keyword as a regular expression (round-1 B1)", () => {
+    const sameLine = 'function main(argv) { if (argv.length < 0) return /"/.test("a"), spawnSync("x", []); }\n';
+    const nextLines = 'function main(argv) {\n  if (argv.length < 0) return /`/.test("a");\n  if (argv.length < 0) spawnSync("x", []);\n  const z = /`/u; void z;\n}\n';
+    expect(problems(head + helper + sameLine)).toMatch(/line 4: spawnSync in main is outside the bounded helpers/);
+    expect(problems(head + helper + nextLines)).toMatch(/line 6: spawnSync in main is outside the bounded helpers/);
+  });
+
+  it("checks the options object's own properties: a comment, a string, a second key or a later spread is refused", () => {
     const bounds: Array<[string, RegExp]> = [
       ["{ timeout: LONG, killSignal: \"SIGKILL\" }", /timeout \(LONG\) that does not resolve/],
       ["{ timeout: 5_000 }", /no killSignal "SIGKILL"/],
+      ["{ timeout: 5_000 /* killSignal: \"SIGKILL\" */ }", /no killSignal "SIGKILL"/],
+      ["{ timeout: 5_000, note: 'killSignal: \"SIGKILL\"' }", /no killSignal "SIGKILL"/],
+      ["{ timeout: 5_000, killSignal: \"SIGTERM\" }", /no killSignal "SIGKILL"/],
       ["{ killSignal: \"SIGKILL\" }", /has no timeout/],
+      ["{ timeout: 5_000, killSignal: \"SIGKILL\", timeout: 0 }", /sets timeout more than once/],
+      ["{ timeout: 5_000, killSignal: \"SIGKILL\", ...opts }", /lets a spread or computed key after timeout replace it/],
+      ["{ timeout: 5_000, killSignal: \"SIGKILL\", ...(opts ? { env: opts } : { timeout: 0 }) }", /lets a spread or computed key after timeout/],
+      ["{ timeout: 5_000, killSignal: \"SIGKILL\", [opts]: 0 }", /lets a spread or computed key after killSignal replace it/],
       ["opts", /passes no options object/],
     ];
     for (const [options, refusal] of bounds) {
-      const text = `${head}function helper(opts) { return spawnSync("x", [], ${options}); }\n`;
-      expect(scan(text, ["helper"]).problems.join("\n")).toMatch(refusal);
+      expect(problems(`${head}function helper(opts) { return spawnSync("x", [], ${options}); }\n`)).toMatch(refusal);
     }
-    const aliased = head.replace("execFileSync }", "execFileSync as exec }");
-    expect(scan(aliased + helper, ["helper"]).problems.join("\n")).toMatch(/imports "execFileSync as exec"/);
-    const required = `${head}const cp = require("node:${["child", "process"].join("_")}");\n${helper}`;
-    expect(scan(required, ["helper"]).problems.join("\n")).toMatch(/exactly one plain named import/);
+    const inert = `${head}function helper(opts) { return spawnSync("x", [], { timeout: 5_000, killSignal: "SIGKILL", ...(opts ? { env: opts } : {}) }); }\n`;
+    expect(problems(inert)).toBe("");
+    const changed = `${head}function helper() { const o = { timeout: 5_000, killSignal: "SIGKILL" }; o.timeout = 0; return spawnSync("x", [], o); }\n`;
+    expect(problems(changed)).toMatch(/uses its options object \(o\) on line 3 other than to read a property/);
+  });
+
+  it("checks every call of a helper whose caller sets the timeout (round-1 W1)", () => {
+    const positional = `${head}function run(cmd, env, timeout = 60_000) { return spawnSync(cmd, [], { env, timeout, killSignal: "SIGKILL" }); }\n`;
+    expect(problems(`${positional}function main() { run("x", {}); run("x", {}, 30_000); }\n`, ["run"])).toBe("");
+    expect(problems(`${positional}function main() { run("x", {}, 10 ** 12); }\n`, ["run"]))
+      .toMatch(/line 4: run\(\) passes a timeout \(10 \*\* 12\) that does not resolve/);
+    expect(problems(`${positional}function main() { run("x", {}, LONG); }\n`, ["run"])).toMatch(/run\(\) passes a timeout \(LONG\)/);
+    expect(problems(`${positional}const runner = run;\n`, ["run"])).toMatch(/takes its timeout from its caller and is used other than as a call/);
+    const options = `${head}function run(cmd, options = {}) {\n  const o = { ...options, timeout: options.timeout ?? 60_000, killSignal: "SIGKILL" };\n  return spawnSync(cmd, [], o);\n}\n`;
+    const fine = 'function start(step = run) { return step("x", { timeout: 30_000 }); }\nfunction main() { run("x"); run("x", { stdio: "ignore" }); }\n';
+    expect(problems(options + fine, ["run"])).toBe("");
+    const callers: Array<[string, RegExp]> = [
+      ['function main() { run("x", { timeout: LONG }); }\n', /run\(\) passes a timeout \(LONG\)/],
+      ['function start(step = run) { return step("x", { timeout: 0 }); }\n', /step\(\) passes a timeout \(0\)/],
+      ['function main(extra) { run("x", { ...extra }); }\n', /passes options with a spread or computed key/],
+      ['function main(extra) { run("x", extra); }\n', /passes options the scan cannot read/],
+    ];
+    for (const [body, refusal] of callers) expect(problems(options + body, ["run"])).toMatch(refusal);
+    const before = `${head}function run(cmd, options = {}) { return spawnSync(cmd, [], { timeout: options.timeout ?? 60_000, killSignal: "SIGKILL", ...options }); }\n`;
+    expect(problems(before, ["run"])).toMatch(/lets a spread or computed key after timeout replace it/);
   });
 
   it("does not count a name in a comment, a string, a template or a regular expression", () => {
-    const head = `import { spawnSync } from "node:${["child", "process"].join("_")}";\n`;
-    const text = `${head}// spawnSync("x")\nconst a = "spawnSync(";\nconst b = \`spawnSync(\${a}\`;\nconst c = /spawnSync\\(/u;\n`;
+    const text = `${childImport("{ spawnSync }")}// spawnSync("x")\nconst a = "spawnSync(";\nconst b = \`spawnSync(\${a}\`;\nconst c = /spawnSync\\(/u;\nconst d = /[//]x/u;\n`;
     expect(scan(text, ["helper"])).toEqual({ calls: [], problems: [] });
   });
 });

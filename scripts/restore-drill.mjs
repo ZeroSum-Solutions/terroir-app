@@ -92,9 +92,9 @@ export function run(command, args, options = {}) {
   const spawnOptions = {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
-    timeout: RESTORE_STEP_TIMEOUT_MS,
-    killSignal: "SIGKILL",
     ...options,
+    timeout: options.timeout ?? RESTORE_STEP_TIMEOUT_MS,
+    killSignal: "SIGKILL",
   };
   const result = spawnSync(command, args, spawnOptions);
   const stderr = (result.stderr || "").trim();
