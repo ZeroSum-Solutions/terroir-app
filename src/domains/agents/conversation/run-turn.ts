@@ -5,6 +5,7 @@ import { adapterCopy, snapshotTurnContext } from "./context";
 import { TOOL_EVIDENCE_CEILING, evidenceCollector } from "./evidence";
 import { jsonSnapshot } from "./json-value";
 import { canonicalId } from "./ids";
+import { countItemsIn, type OfferedCountItem } from "./propose-count-step";
 import { proposeFromTurn, type OfferedPair } from "./propose-step";
 import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
 import { readStateOf, turnRead, type ReadLabels, type TurnRead } from "./read-labels";
@@ -12,8 +13,8 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
 
 /**
  * One conversation turn: the user's message in, model steps and read-only tool
- * calls in the middle, and one plain answer or at most one receiving proposal
- * out. The assistant never writes stock; a proposal waits for a person.
+ * calls in the middle, and one plain answer or at most one proposal (a
+ * receive or an exact count) out. The assistant never writes stock; a proposal waits for a person.
  *
  * Fail-closed rules:
  * - The context is validated, canonicalised and frozen once. Scope, identity
@@ -43,7 +44,9 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   reach the writer, and it ends the turn. A receive may name only an
  *   (approvalId, packageId) pair a tool returned in this turn, not echoed from
  *   that call's own input; any other pair is refused
- *   (`intent_ids_not_looked_up`) before anything is written.
+ *   (`intent_ids_not_looked_up`) before anything is written. An exact count
+ *   may name only items a stock read (`COUNT_BASIS_TOOLS`) cited in this turn,
+ *   under the same echo rule.
  * - Grounding: an answer is `grounded` only when at least one tool call in THIS
  *   turn returned evidence. Otherwise it carries `grounded: false`, whatever its
  *   text claims, so a caller can mark it as not checked against the records.
@@ -140,6 +143,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const evidence = evidenceCollector();
   const refusals: ToolCallRefusal[] = [];
   const offered: OfferedPair[] = [];
+  const counted: OfferedCountItem[] = [];
   const reads: TurnRead[] = [];
   let toolCalls = 0;
   let faults = 0;
@@ -179,7 +183,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }
     if (step.kind === "propose") {
       const intent = jsonSnapshot(step.intent);
-      return intent ? proposeFromTurn(context, intent.value, input.writer, offered) : { kind: "refused", reason: "intent_invalid" };
+      return intent ? proposeFromTurn(context, intent.value, input.writer, offered, counted) : { kind: "refused", reason: "intent_invalid" };
     }
 
     if (toolCalls >= cap) return { kind: "failed", reason: "tool_call_limit" };
@@ -215,7 +219,9 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       if (output) {
         result = { text: JSON.stringify({ data: output.data, truncated: output.truncated }), evidence: output.evidence,
           read: turnRead(step.callId, step.name, output) };
-        pairsIn(output.data, JSON.stringify(toolInput.value).toLowerCase(), offered);
+        const asked = JSON.stringify(toolInput.value).toLowerCase();
+        pairsIn(output.data, asked, offered);
+        countItemsIn(step.name, output.data, asked, counted);
       }
     } catch {
       result = null;

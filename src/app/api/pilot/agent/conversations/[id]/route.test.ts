@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
 import { deriveConversationId, RELOAD_TURN_LIMIT } from "@/domains/agents/conversation";
-import { proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { countProposalSummary, proposalView } from "@/domains/agents/proposal-view.test-helper";
 import { FAKE_BUSINESS_A, FAKE_VENUE_A1, fakeScopeClient, type FakeResult } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore, type MemoryConversationStore } from "../../turn/conversation-store.test-helper";
 import { ISSUED, OWNER, START_KEY } from "../../turn/turn-route.test-helper";
@@ -68,7 +68,38 @@ describe("GET /api/pilot/agent/conversations/[id]: reload", () => {
       ],
     });
     expect(store.read).toHaveBeenCalledWith(SCOPE, ISSUED, RELOAD_TURN_LIMIT);
+    expect(person.rpcCalls).toEqual([
+      { name: "pilot_agent_list_proposals", args: { p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1 } },
+      { name: "pilot_agent_list_proposals_by_kind", args: { p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1, p_kinds: ["count.commit"] } },
+    ]);
+  });
+
+  it("reloads a receiving turn exactly as before, reading the receiving list alone when it lists every proposal", async () => {
+    hold(2);
+    const body = await (await get()).json();
+    expect(body.turns[1]).toEqual({ turn: 2, status: "answered", personText: "Message 2.", replyText: "Reply 2.", resultKind: "proposal",
+      proposalId: PROPOSAL, proposalStatus: "executed" });
     expect(person.rpcCalls).toEqual([{ name: "pilot_agent_list_proposals", args: { p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1 } }]);
+  });
+
+  it("reloads a stored count turn with its count proposal's status, read by kind on the person's session and scope", async () => {
+    signIn(async () => (person.rpcCalls.at(-1)?.name === "pilot_agent_list_proposals_by_kind"
+      ? { data: [countProposalSummary({ id: UNLISTED, status: "rejected", businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 })], error: null }
+      : { data: [proposalView({ id: PROPOSAL, status: "executed" })], error: null }));
+    hold(3);
+    const body = await (await get()).json();
+    expect(body.turns.map((turn: { proposalStatus: string | null }) => turn.proposalStatus)).toEqual([null, "executed", "rejected"]);
+    expect(person.rpcCalls.map((rpc) => rpc.name)).toEqual(["pilot_agent_list_proposals", "pilot_agent_list_proposals_by_kind"]);
+    expect(person.rpcCalls[1].args).toEqual({ p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1, p_kinds: ["count.commit"] });
+  });
+
+  it("keeps a receiving status from the receiving list even if a count row carries the same id", async () => {
+    signIn(async () => (person.rpcCalls.at(-1)?.name === "pilot_agent_list_proposals_by_kind"
+      ? { data: [countProposalSummary({ id: PROPOSAL, status: "pending" }), countProposalSummary({ id: UNLISTED, status: "executed" })], error: null }
+      : { data: [proposalView({ id: PROPOSAL, status: "rejected" })], error: null }));
+    hold(3);
+    const body = await (await get()).json();
+    expect(body.turns.map((turn: { proposalStatus: string | null }) => turn.proposalStatus)).toEqual([null, "rejected", "executed"]);
   });
 
   it("returns only the newest turns, oldest first, and reads no proposals when none were made", async () => {

@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { CLEARING_CASES } from "./agent-action-map.clearing";
+import { CLEARING_BASE, CLEARING_CASES, CLEARING_CONTENTS } from "./agent-action-map.clearing";
+import * as actionMapData from "./agent-action-map.data";
 import { actionRows, notCovered, outsideTheMap, proposalTransportUsers, scope } from "./agent-action-map.data";
-import { clearingWordingHits, splitActionMap } from "./agent-action-map.prose";
-import { renderActionMap } from "./agent-action-map.render";
+import { clearingWordingHits, dataLineCounts, lineBreakStrings, splitActionMap, type DataLine } from "./agent-action-map.prose";
+import { renderActionMap, type ActionMapData } from "./agent-action-map.render";
 
 const DOC = "docs/agent/action-map.md";
 const data = { scope, rows: actionRows, notCovered, outsideTheMap, clearingCases: CLEARING_CASES, proposalTransportUsers };
@@ -144,5 +145,101 @@ describe("table rows and list items: a word guard over ordinary wording (a drift
 
   it("does not exempt the header or separator of a table from the pin", () => {
     expect(splitActionMap(real).fixed.filter((l) => l.startsWith("|"))).toHaveLength(4);
+  });
+});
+
+// The tests below build their inputs by hand and never spread the real data, so a change to the data cannot weaken them.
+const item = (line: string): DataLine => ({ section: "Outside the map", kind: "item", line: `- \`src/zz/\`: ${line}` });
+
+describe("the word guard matches every form of its stems", () => {
+  it.each([
+    "An exclusion's coverage spans every file under it.",
+    "Coverages of this row reach the folder.",
+    "This row is covering the folder.",
+    "Clearing the file is done by this row.",
+    "Clearings of the folder come from its rows.",
+    "A row gives the file clearance.",
+    "Excluding a folder clears its files.",
+    "The folder excludes and covers every file.",
+  ])("flags %j", (line) => {
+    expect(clearingWordingHits([item(line)])).toEqual([item(line).line]);
+  });
+
+  it.each([
+    "A row that a person can recover.",
+    "A row found by discovery.",
+    "An unclear row.",
+    "Coverage of a folder.",
+    "A row of the table.",
+  ])("does not flag %j", (line) => {
+    expect(clearingWordingHits([item(line)])).toEqual([]);
+  });
+});
+
+describe("no data string holds a line break", () => {
+  it("names the path of every string, and every key, with a carriage return or a line feed", () => {
+    const synthetic = { rows: [{ note: "An exclusion\n- clears every file under it." }], scope: ["a\rb", "ok"], m: { "k\n": "x" } };
+    expect(lineBreakStrings(synthetic)).toEqual(["data.rows[0].note", "data.scope[0]", 'data.m key "k\\n"']);
+  });
+
+  it("is needed: a sentence split by a line feed passes the word guard one half at a time", () => {
+    const text = "## Outside the map\n\n- An exclusion\n- clears every file under it.\n";
+    expect(clearingWordingHits(splitActionMap(text).data)).toEqual([]);
+  });
+
+  it("finds none in any export of the data file or in the clearing strings the render prints", () => {
+    expect(lineBreakStrings(actionMapData)).toEqual([]);
+    expect(lineBreakStrings(CLEARING_CASES)).toEqual([]);
+    expect(lineBreakStrings(CLEARING_BASE)).toEqual([]);
+    expect(lineBreakStrings(Object.values(CLEARING_CONTENTS).map((c) => c.summary))).toEqual([]);
+  });
+});
+
+const TRANSPORT = "Files that name a proposal transport marker";
+
+/** One rendered data line per data entry in each section, and nothing else. */
+function expectedCounts(d: ActionMapData): Record<string, number> {
+  const all: Record<string, number> = {
+    "Write actions/row": d.rows.length,
+    "Outside the map/item": d.outsideTheMap.length,
+    "Clearing cases/row": d.clearingCases.length,
+    "Clearing cases/item": Object.keys(CLEARING_CONTENTS).length,
+    "Not covered/item": d.notCovered.length,
+    [`${TRANSPORT}/item`]: d.proposalTransportUsers.length,
+  };
+  return Object.fromEntries(Object.entries(all).filter(([, n]) => n > 0));
+}
+
+const SYNTHETIC: ActionMapData = {
+  scope: ["A synthetic scope line."],
+  rows: [{ action: "a", handler: "src/app/api/pilot/zz/route.ts", method: "POST", changes: ["other"], domainFunction: "f",
+    pages: "p", assistantCanPropose: false, kinds: [], note: "" }],
+  notCovered: ["A synthetic limit."],
+  outsideTheMap: [{ prefix: "src/zz/", reason: "A synthetic reason." }],
+  clearingCases: [],
+  proposalTransportUsers: [{ file: "src/zz.ts", reason: "A synthetic reason." }],
+};
+
+describe("each section renders exactly one data line per data entry", () => {
+  it("holds for the render of the real data and the committed doc", () => {
+    expect(dataLineCounts(splitActionMap(real).data)).toEqual(expectedCounts(data));
+    expect(dataLineCounts(splitActionMap(committed).data)).toEqual(expectedCounts(data));
+  });
+
+  it("fails when the renderer adds a bullet or a row that no data entry holds, though the pin and the word guard pass", () => {
+    const base = renderActionMap(SYNTHETIC);
+    expect(dataLineCounts(splitActionMap(base).data)).toEqual(expectedCounts(SYNTHETIC));
+    for (const [after, extra] of [
+      ["- `src/zz/`: A synthetic reason.", "- A line the renderer wrote."],
+      ["- A synthetic limit.", "- A line the renderer wrote."],
+      ["- `src/zz.ts`: A synthetic reason.", "- A line the renderer wrote."],
+      ["| a | `src/app/api/pilot/zz/route.ts` | POST | other | f | p | no |  |  |", "| x | y |"],
+    ]) {
+      expect(base).toContain(after);
+      const text = base.replace(after, `${after}\n${extra}`);
+      expect(splitActionMap(text).fixed).toEqual(splitActionMap(base).fixed);
+      expect(clearingWordingHits(splitActionMap(text).data)).toEqual([]);
+      expect(dataLineCounts(splitActionMap(text).data)).not.toEqual(expectedCounts(SYNTHETIC));
+    }
   });
 });
