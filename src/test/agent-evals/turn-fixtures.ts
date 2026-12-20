@@ -103,6 +103,8 @@ export const PEOPLE = {
   viewer: { role: "staff", capabilities: ["can_view_catalog"], canSeeCost: false },
   /** Staff who may receive but not view the catalog: no read tool is offered. */
   receiveOnly: { role: "staff", capabilities: ["can_receive"], canSeeCost: false },
+  /** Staff whose one grant may view the catalog and count, but not receive. */
+  counter: { role: "staff", capabilities: ["can_view_catalog", "can_count"], canSeeCost: false },
   /** An owner whose one covering grant carries the private cost grant, and whom the server lets see cost. */
   costOwner: { role: "owner", capabilities: ["can_view_catalog", "can_receive", "enter_cost", "view_cost"], canSeeCost: true },
 } as const;

@@ -1,6 +1,6 @@
 import type { AgentContext } from "../context/contract";
 import type { ModelMessage, ModelPort, ModelStep, ModelToolSpec } from "../model/port";
-import type { ProposalErrorCode, ProposalView } from "../proposal";
+import type { CountProposalView, CountProposalWriter, ProposalErrorCode, ProposalView } from "../proposal";
 import type { ProposalWriter } from "../ports";
 import type { EvidenceRef, ToolRegistry } from "../tools/contract";
 import type { ReadState, TurnRead } from "./read-labels";
@@ -33,7 +33,12 @@ export type TurnInput = {
   history: readonly TurnHistoryMessage[];
   model: TurnModel;
   tools: TurnTools;
-  writer: ProposalWriter;
+  /**
+   * The propose-only writer. Its count half is optional: a writer without
+   * `proposeCount` cannot record an exact count, and a count turn then fails
+   * (`proposal_unavailable`) before any write.
+   */
+  writer: ProposalWriter & Partial<CountProposalWriter>;
 };
 
 /** Why a turn asked for something it may not have. Nothing was written. */
@@ -72,6 +77,6 @@ export type TurnResult =
     /** What the reads add up to (see `ReadState`). `runTurn` always sets it; without it no text is added to the answer. */
     readState?: ReadState;
   }
-  | { kind: "proposal"; proposal: ProposalView; text: string }
+  | { kind: "proposal"; proposal: ProposalView | CountProposalView; text: string }
   | { kind: "refused"; reason: TurnRefusal }
   | { kind: "failed"; reason: TurnFailure };
