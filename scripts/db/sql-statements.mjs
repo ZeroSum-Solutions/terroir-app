@@ -44,8 +44,9 @@ function classProblem(sql, span, isHead) {
   }
   if (span.kind === "dollar") {
     const inner = span.tag.slice(1, -1).split("");
-    if (inner.length && !NAME_START.test(inner[0])) return "a dollar-quote tag that starts with a non-ASCII character that is not a letter";
-    if (!inner.every((unit) => TAG_PART_UNICODE.test(unit))) return "a dollar-quote tag with a non-ASCII character that is not a letter or digit";
+    if (inner.length && (!NAME_START.test(inner[0]) || !inner.every((unit) => TAG_PART_UNICODE.test(unit)))) {
+      return `a dollar-quote tag ${NAME_START.test(inner[0]) ? "with a non-ASCII character that is not a letter or digit" : "that starts with a non-ASCII character that is not a letter"}`;
+    }
     if (/[0-9$]/.test(sql[span.start - 1] ?? "")) return "a dollar quote right after a digit or a dollar sign";
   }
   if (span.kind === "string" && span.prefix === "e" && sql[span.prefixAt - 1] === "$") return "an E'' string right after a dollar sign";
