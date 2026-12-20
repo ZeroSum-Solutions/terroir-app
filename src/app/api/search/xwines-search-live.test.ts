@@ -1,100 +1,78 @@
-// MANDATORY live-DB suite for 0146's xwines_search RPC — the X-Wines half of
-// the unified palette's catalogue pass (P1 slice 1). The thing under test is
-// trigram matching + grants on a real table, so it cannot be mocked.
+// @vitest-environment node
 //
-// Fixtures are synthetic and hermetic (CI seeds neither corpus — the
-// lwin_xwines_links suite learned that the hard way): rows are inserted with
-// ids past the real corpus range and a winery name no real corpus row
-// carries, and removed in afterAll.
+// Live suite for 0146's xwines_search RPC: the X-Wines half of the unified
+// palette's catalogue pass (P1 slice 1). The thing under test is trigram matching
+// and grants on a real table, so it cannot be mocked.
+//
+// ENVIRONMENT: runs only through `pnpm verify:phase <this file>`, which holds the
+// stack lock, verifies the local stack and hands over RUN_PILOT_FRESH_LIVE_TESTS=1,
+// FRESH_CANDIDATE_* and its verification marker. Live variables handed over any
+// other way fail the file at load; with none the suite is skipped, and a skip is not
+// a pass.
+//
+// Fixtures are synthetic and hermetic (no corpus is seeded on the local stack): two
+// rows with ids past the real corpus range and a winery name no real corpus row
+// carries go in through the owner session of the legacy live helper
+// (src/test/fixtures/legacy-live.ts), which removes them in afterAll and checks they
+// are gone. The subject is an ordinary signed-in client of the shared fixture.
+// The last test proves the helper's cleanup contract on the real schema: a key that
+// is not unique and a row that only shares a key are refused, and an exact twin is
+// adopted rather than rewritten.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@/types/database";
-import { assertLiveDbTargetIsLocal } from "@/test/live-db-target";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+import { liveRunRequested } from "@/test/fixtures/pilot-fresh-env";
+import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";
+import { openLegacyLive, type LegacyLive, type LegacySignedIn } from "@/test/fixtures/legacy-live";
 
-const hasLiveDb = Boolean(supabaseUrl && publishableKey && serviceRoleKey);
+const runLive = liveRunRequested();
 
-if (hasLiveDb) assertLiveDbTargetIsLocal(supabaseUrl!);
-if (!hasLiveDb && process.env.CI) {
-  throw new Error(
-    "MANDATORY live-DB suite: NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY / SUPABASE_SERVICE_ROLE_KEY missing in CI - refusing to skip silently.",
-  );
-}
+type XwinesRow = { wine_id: number; name: string; winery_name: string | null; country: string | null; score: number };
 
-describe.skipIf(!hasLiveDb)("xwines_search RPC (MANDATORY)", { timeout: 60_000 }, () => {
-  let admin: SupabaseClient<Database>;
-  let userClient: SupabaseClient<Database>;
-  let userId: string;
+describe.skipIf(!runLive).sequential("xwines_search RPC (live)", { timeout: 60_000 }, () => {
+  let live: LegacyLive | undefined;
+  let user: LegacySignedIn;
   const wineIdA = 999999911;
   const wineIdB = 999999912;
   const winery = "Zambezi Contract Cellars";
-  const email = `xwines-search-${Date.now()}@example.test`;
-  const password = "test-password-1234";
+  const rowA = { wine_id: wineIdA, name: "Contract Cuvee Search", winery_name: winery, country: "Testland" };
+
+  async function search(query: string, limit: number): Promise<XwinesRow[]> {
+    const { data, error } = await user.client.rpc("xwines_search", { p_query: query, p_limit: limit });
+    expect(error).toBeNull();
+    return (data ?? []) as XwinesRow[];
+  }
 
   beforeAll(async () => {
-    admin = createClient<Database>(supabaseUrl!, serviceRoleKey!, { auth: { persistSession: false } });
-
-    const { error: xErr } = await admin.from("xwines_catalog").insert([
-      { wine_id: wineIdA, name: "Contract Cuvee Search", winery_name: winery, country: "Testland" },
-      { wine_id: wineIdB, name: "Contract Cuvee Search", winery_name: winery, country: "Testland" },
-    ] as never);
-    if (xErr) throw xErr;
-
-    const { data: u, error: uErr } = await admin.auth.admin.createUser({
-      email, password, email_confirm: true,
-    });
-    if (uErr || !u.user) throw uErr ?? new Error("failed to create user");
-    userId = u.user.id;
-
-    const throwaway = createClient<Database>(supabaseUrl!, publishableKey!, { auth: { persistSession: false } });
-    const { data: s, error: sErr } = await throwaway.auth.signInWithPassword({ email, password });
-    if (sErr || !s.session) throw sErr ?? new Error("sign-in failed");
-    userClient = createClient<Database>(supabaseUrl!, publishableKey!, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      global: { headers: { Authorization: `Bearer ${s.session.access_token}` } },
-    });
-  });
+    live = await openLegacyLive(createPilotFreshFixture);
+    live.insert("xwines_catalog", "wine_id", [rowA, { ...rowA, wine_id: wineIdB }]);
+    user = await live.signIn("a1");
+  }, 60_000);
 
   afterAll(async () => {
-    if (!admin) return;
-    await admin.from("xwines_catalog").delete().in("wine_id", [wineIdA, wineIdB]);
-    if (userId) await admin.auth.admin.deleteUser(userId);
-  });
+    await live?.cleanup();
+  }, 60_000);
 
   it("an authenticated session finds a corpus row by fuzzy winery name", async () => {
-    const { data, error } = await userClient.rpc("xwines_search", {
-      p_query: "zambezi contract",
-      p_limit: 5,
-    });
-
-    expect(error).toBeNull();
-    const ours = (data ?? []).filter((r) => r.winery_name === winery);
+    const ours = (await search("zambezi contract", 5)).filter((r) => r.winery_name === winery);
     expect(ours.length).toBeGreaterThan(0);
     expect(ours[0]).toMatchObject({ name: "Contract Cuvee Search", country: "Testland" });
     expect(typeof ours[0].score).toBe("number");
   });
 
   it("tolerates a dropped accent/letter in the wine name", async () => {
-    const { data, error } = await userClient.rpc("xwines_search", {
-      p_query: "contrct cuvee search",
-      p_limit: 5,
-    });
-
-    expect(error).toBeNull();
-    expect((data ?? []).some((r) => r.winery_name === winery)).toBe(true);
+    expect((await search("contrct cuvee search", 5)).some((r) => r.winery_name === winery)).toBe(true);
   });
 
   it("orders equal-scoring rows deterministically by wine_id — 0127's rule", async () => {
-    const { data, error } = await userClient.rpc("xwines_search", {
-      p_query: "Contract Cuvee Search",
-      p_limit: 10,
-    });
-
-    expect(error).toBeNull();
-    const ours = (data ?? []).filter((r) => r.winery_name === winery).map((r) => r.wine_id);
+    const ours = (await search("Contract Cuvee Search", 10)).filter((r) => r.winery_name === winery).map((r) => r.wine_id);
     expect(ours).toEqual([wineIdA, wineIdB]);
+  });
+
+  it("the helper refuses a non-unique key and a row that only shares a key, and adopts an exact twin", async () => {
+    expect(() => live?.insert("xwines_catalog", "name", [{ ...rowA, wine_id: 999999913 }])).toThrow(/REFUSING: name is not a primary key/);
+    expect(() => live?.insert("xwines_catalog", "wine_id", [{ ...rowA, name: "Contract Cuvee Other" }])).toThrow(/LEGACY_LIVE_NOT_TWIN/);
+    expect(() => live?.insert("xwines_catalog", "wine_id", [rowA])).not.toThrow();
+    const ours = (await search("Contract Cuvee Search", 10)).filter((r) => r.winery_name === winery);
+    expect(ours.map((r) => [r.wine_id, r.name])).toEqual([[wineIdA, "Contract Cuvee Search"], [wineIdB, "Contract Cuvee Search"]]);
   });
 });
