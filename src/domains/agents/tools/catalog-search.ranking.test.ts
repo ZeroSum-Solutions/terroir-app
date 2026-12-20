@@ -5,6 +5,7 @@ import { FILLER } from "./catalog-query";
 import { searchCatalog, type CatalogSearchInput } from "./catalog-search";
 import { catalogEntry, context, fakePorts } from "./fixtures.test-helper";
 import { createReadToolRegistry } from "./index";
+import { growth } from "./catalog-search.speed.test-helper";
 import type { CatalogEntryRow } from "./ports";
 
 /**
@@ -178,26 +179,6 @@ function literalName(length: number, tag: string, from = 0): string {
   return words.join(" ").slice(0, length).trimEnd().padEnd(length, "z");
 }
 
-/** A run shorter than this is noise, not work: it counts as this long, so a tiny run cannot make a ratio. */
-const FLOOR_MS = 5;
-/** Processor time this process spent, in milliseconds: time the runner gives to other work does not count. */
-const cpuMs = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
-/**
- * How many times more processor time `large` takes than `small`, each the least of three runs taken in turn. The
- * two differ only in one size, so the ratio bounds how the work grows with that size, whatever the speed of the
- * runner.
- */
-async function growth(small: () => Promise<unknown>, large: () => Promise<unknown>): Promise<number> {
-  const timed = async (work: () => Promise<unknown>) => { const started = cpuMs(); await work(); return cpuMs() - started; };
-  let fastSmall = Infinity;
-  let fastLarge = Infinity;
-  for (let round = 0; round < 3; round += 1) {
-    fastSmall = Math.min(fastSmall, await timed(small));
-    fastLarge = Math.min(fastLarge, await timed(large));
-  }
-  return Math.max(fastLarge, FLOOR_MS) / Math.max(fastSmall, FLOOR_MS);
-}
-
 describe("catalog_search: the longest literal name receiving accepts (W3 at 8f97241)", () => {
   // An eighth of the full length on each side: a query of about 32 words against one of about 250.
   const shortQuery = `${literalName(125, "pro")} ${literalName(125, "vin")}`;
@@ -227,14 +208,33 @@ describe("catalog_search: the longest literal name receiving accepts (W3 at 8f97
       { producerName: "Synthetic Estate", wineName: literalName(60, "r", index * 20) }));
     const found = await search([...many, long], { query: `${producerName} ${wineName}` });
     expect(found.wines[0].approvalId).toBe(long.approvalId);
-    expect(await growth(() => search(many, { query: shortQuery }), () => search(many, { query: `${producerName} ${wineName}` }))).toBeLessThan(4);
+    expect(await growth(() => search(many, { query: shortQuery }), () => search(many, { query: `${producerName} ${wineName}` }), 3)).toBeLessThan(4);
   });
 
   it("answers a full-length query against 300 wines with full-length names, in work that does not grow with the query", async () => {
-    const many = Array.from({ length: 300 }, (_, index) => catalogEntry(index + 1,
-      { producerName: literalName(1000, "pa", index * 300), wineName: literalName(1000, "wa", index * 300) }));
-    const found = await search([...many, long], { query: `${producerName} ${wineName}` });
-    expect(found.wines[0].approvalId).toBe(long.approvalId);
-    expect(await growth(() => search(many, { query: shortQuery }), () => search(many, { query: `${producerName} ${wineName}` }))).toBeLessThan(4);
+    const many = [...Array.from({ length: 300 }, (_, index) => catalogEntry(index + 1,
+      { producerName: literalName(1000, "pa", index * 300), wineName: literalName(1000, "wa", index * 300) })), long];
+    // The guard's own full-length searches are the ones checked, so no search runs only for its answer; two rounds
+    // of a pair are enough at this distance from the bound.
+    let found: Answer | undefined;
+    const ratio = await growth(() => search(many, { query: shortQuery }),
+      async () => { found = await search(many, { query: `${producerName} ${wineName}` }); }, 2);
+    expect(found?.wines[0].approvalId).toBe(long.approvalId);
+    expect(ratio).toBeLessThan(4);
+  });
+});
+
+describe("catalog_search: work grows no faster than the catalog", () => {
+  it("answers one query against a catalog eight times larger, ordered and cut, in work that grows no faster than the catalog", async () => {
+    const wines = (count: number) => Array.from({ length: count }, (_, index) =>
+      catalogEntry(index + 1, { producerName: "Synthetic Estate", wineName: `Cuvee ${index}` }));
+    const [small, large] = [wines(2000), wines(16_000)];
+    // No wine holds the number, so both sizes take the same path: every wine matches, is ordered by fit and is cut.
+    const query = { query: "synthetic estat cuvee 99999" };
+    const counts = (found: Answer) => [found.matched, found.wines.length, found.truncated];
+    expect([counts(await search(small, query)), counts(await search(large, query))]).toEqual([[2000, 199, true], [16_000, 199, true]]);
+    // Eight times the wines is about eight times the work (measured 7.6 to 10.3 in ten runs); a scan of every other
+    // wine for each wine is about 64 times (measured 42).
+    expect(await growth(() => search(small, query), () => search(large, query), 3)).toBeLessThan(20);
   });
 });

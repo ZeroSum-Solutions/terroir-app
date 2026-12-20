@@ -4,6 +4,7 @@ import { searchCatalog, searchWords, type CatalogSearchInput } from "./catalog-s
 import { catalogSearchTool, createReadToolRegistry, TOOL_EVIDENCE_CEILING, ToolRefusal } from "./index";
 import { catalogEntry, context, fakePorts, id, isPlainJson, NOW, OTHER_VENUE, VENUE } from "./fixtures.test-helper";
 import type { CatalogEntryRow } from "./ports";
+import { growth } from "./catalog-search.speed.test-helper";
 
 // Every producer and wine name here is synthetic.
 const exemple = catalogEntry(1, { producerName: "Example Cellars", wineName: "Clos Exemple", vintageYear: 2019 });
@@ -18,26 +19,6 @@ const find = (rows: readonly CatalogEntryRow[], query?: string, fields: Fields =
 const run = (input: CatalogSearchInput = {}, data = catalog, overrides: Parameters<typeof context>[0] = {}) =>
   createReadToolRegistry(fakePorts({ catalog: data }).ports).run(context(overrides), "catalog_search", input);
 const names = (rows: { packageId: string }[]) => rows.map((row) => row.packageId).sort();
-
-/** A run shorter than this is noise, not work: it counts as this long, so a tiny run cannot make a ratio. */
-const FLOOR_MS = 5;
-/** Processor time this process spent, in milliseconds: time the runner gives to other work does not count. */
-const cpuMs = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
-/**
- * How many times more processor time `large` takes than `small`, each the least of five runs taken in turn. The
- * two differ only in one size, so the ratio bounds how the work grows with that size, whatever the speed of the
- * runner.
- */
-function growth(small: () => unknown, large: () => unknown): number {
-  const timed = (work: () => unknown) => { const started = cpuMs(); work(); return cpuMs() - started; };
-  let fastSmall = Infinity;
-  let fastLarge = Infinity;
-  for (let round = 0; round < 5; round += 1) {
-    fastSmall = Math.min(fastSmall, timed(small));
-    fastLarge = Math.min(fastLarge, timed(large));
-  }
-  return Math.max(fastLarge, FLOOR_MS) / Math.max(fastSmall, FLOOR_MS);
-}
 
 describe("catalog_search", () => {
   it("lists every approved wine with the ids a receiving proposal needs when nothing is given", async () => {
@@ -209,21 +190,34 @@ describe("catalog_search", () => {
     expect(find([...catalog, house], "wines")).toEqual({ match: "close", rows: [house] });
   });
 
-  it("matches a long run of one repeated word against a large catalog, in work that does not grow with the run", () => {
+  it("matches a long run of one repeated word against a large catalog, in work that does not grow with the run", async () => {
     const many = Array.from({ length: 1000 }, (_, index) => catalogEntry(index + 1, { producerName: "Synthetic Estate", wineName: "Brut Brut Brut Réserve" }));
     const repeated = (times: number) => Array.from({ length: times }, () => "brut").join(" ");
     expect(find(many, repeated(40)).match).toBe("partial");
     // The repeats are one word: eight times the run costs about the same (measured 0.9 to 1.1); pairing every copy is about 8x.
-    expect(growth(() => find(many, repeated(40)), () => find(many, repeated(320)))).toBeLessThan(4);
+    expect(await growth(() => find(many, repeated(40)), () => find(many, repeated(320)), 5)).toBeLessThan(4);
   });
 
-  it("matches a query full of numbers against a large catalog as partial, in work that grows no faster than the numbers", () => {
+  it("matches a query full of numbers against a large catalog as partial, in work that grows no faster than the numbers", async () => {
     const many = Array.from({ length: 1000 }, (_, index) => catalogEntry(index + 1, { producerName: "Synthetic Estate", wineName: `Cuvee ${index}` }));
     const numbers = (count: number) => `cuvee ${Array.from({ length: count }, (_, index) => index).join(" ")}`;
     expect(find(many, numbers(40).slice(0, 200)).match).toBe("partial");
     expect(find(many, "1,501 1,502 1,503 nv nv").match).toBe("none");
-    // Each number is one more word: eight times the numbers is at most eight times the work (measured 5.8 to 6.5); reading every pair is far more.
-    expect(growth(() => find(many, numbers(40)), () => find(many, numbers(320)))).toBeLessThan(12);
+    // Each number is one more word: eight times the numbers is at most eight times the work (measured 5.7 to 6.4 in ten
+    // runs). A tried-word list sized by the query in the matching is quadratic: 18.0 to 18.7, and 9.4 to 9.5 at a quarter.
+    expect(await growth(() => find(many, numbers(40)), () => find(many, numbers(320)), 5)).toBeLessThan(9);
+  });
+
+  it("matches one query against a catalog eight times larger, in work that grows no faster than the catalog", async () => {
+    const wines = (count: number) => Array.from({ length: count }, (_, index) =>
+      catalogEntry(index + 1, { producerName: "Synthetic Estate", wineName: `Cuvee ${index}` }));
+    const [small, large] = [wines(2000), wines(16_000)];
+    // No wine holds the number, so both sizes take the same path: every wine, as partial.
+    const query = "synthetic estat cuvee 99999";
+    expect([find(small, query), find(large, query)].map((found) => [found.match, found.rows.length])).toEqual([["partial", 2000], ["partial", 16_000]]);
+    // Eight times the wines is about eight times the work, a little more as the heap grows (measured 10.0 to 12.0 in
+    // ten runs); a scan of every other wine for each wine is about 64 times (measured 57).
+    expect(await growth(() => find(small, query), () => find(large, query), 3)).toBeLessThan(20);
   });
 
   it("splits digits from letters, folds Latin accents, joins no number and keeps the marks other scripts depend on", () => {
