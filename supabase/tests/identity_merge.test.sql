@@ -81,7 +81,7 @@ select pg_temp.plant(pg_temp.id('wine',5), 'safety');
 select is((select count(distinct lineage_id)::int from public.wines where id in (pg_temp.id('wine',1), pg_temp.id('wine',2)) and lineage_id is not null), 1,
  'merge_wines: the shared LWIN gives source and target one lineage');
 insert into merge_before select key, n from pg_temp.children(pg_temp.id('wine',1));
-select is((select count(*)::int from merge_before where n >= 1), 10, 'merge_wines: every one of the ten child tables has a row on the source before the merge');
+select is((select count(*)::int from merge_before where n = 1), 10, 'merge_wines: each of the ten child tables holds exactly one row on the source before the merge');
 set local role authenticated;
 select pg_temp.as_owner();
 select lives_ok($$insert into merge_results values ('wines', public.merge_wines(pg_temp.id('wine',1), pg_temp.id('wine',2)))$$,
@@ -101,7 +101,7 @@ select is((select n from pg_temp.children(pg_temp.id('wine',2)) where key = 'mov
 select is((select n from pg_temp.children(pg_temp.id('wine',2)) where key = 'moved_import_batch_rows'), (select n from merge_before where key = 'moved_import_batch_rows'), 'merge_wines: import_batch_rows.applied_wine_id repointed to the target');
 select is((select wine_variant_id from public.wines where id = pg_temp.id('wine',2)), pg_temp.id('variant',1), 'merge_wines: the target adopts the source variant it lacked');
 select is((select count(*)::int from merge_before b where (select (value->>b.key)::bigint from merge_results where key = 'wines') is distinct from b.n), 0,
- 'merge_wines: every moved count in the result equals the rows the source held');
+ 'merge_wines: the result reports exactly one moved row for each child table');
 select is((select value->>'dropped_cellar_health' from merge_results where key = 'wines'), '0', 'merge_wines: no cellar_health row is dropped when the target had none');
 select is((select count(*)::int from public.identity_merge_log where merge_type = 'wine' and source_id = pg_temp.id('wine',1) and target_id = pg_temp.id('wine',2) and restaurant_id = pg_temp.id('restaurant',1)), 1,
  'merge_wines: exactly one forensic identity_merge_log row names the merge');
