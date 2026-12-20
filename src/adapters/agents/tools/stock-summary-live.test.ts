@@ -122,6 +122,13 @@ async function outcome(run: () => Promise<unknown>) {
   }
 }
 
+/** The summary read, with the database's own error in the message when it is refused. */
+async function summaryOf(client: ReceivingDb, scope: ToolScope) {
+  return readStockSummary(client, custodyScope(scope), now).catch((error: unknown) => {
+    throw new Error(`summary refused: ${(error as Error).message} ${JSON.stringify((error as { cause?: unknown }).cause ?? null)}`);
+  });
+}
+
 function percentile(values: number[], share: number): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.ceil(share * sorted.length) - 1)];
@@ -161,7 +168,7 @@ end $more$;`);
         out.describe = await outcome(() => registry().run(as(context({ place: base.place, entity: { kind: "wine", id: seeded.ids.catalog.wineId } })), "screen_describe_entity", {}));
         return out;
       };
-      const small = await readStockSummary(db, custodyScope(scope), now);
+      const small = await summaryOf(db, scope);
       expect(small).not.toBeNull();
       expect(small!.bottles.filter((row) => row.bottle.status === "open")).toHaveLength(1);
       const viaSummary = await answers(db);
@@ -191,7 +198,7 @@ end $more$;`);
         rpcCalls += 1;
         return real.rpc.call(client, name, args);
       } } as unknown as ReceivingDb;
-      const large = await readStockSummary(counting, custodyScope(scope), now);
+      const large = await summaryOf(counting, scope);
       expect(large).not.toBeNull();
       expect(rpcCalls).toBeGreaterThan(1);
       expect(large!.bottles.filter((row) => row.bottle.status === "open")).toHaveLength(OPENED - CLOSED + 1);
