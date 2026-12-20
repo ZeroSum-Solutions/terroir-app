@@ -328,5 +328,10 @@ language plpgsql volatile security definer set search_path='' as $$begin raise e
 set local role authenticated;
 select throws_ok($$select pg_temp.undo(9,27)$$,'22023','PHYSICAL_COMMAND_INVALID','writer refusals: any other writer refusal is not reported as a changed item');
 reset role;
+create or replace function agent_internal.count_command(t uuid,v uuid,a uuid,k uuid,b jsonb,bt jsonb,st jsonb,note text) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$begin raise exception using errcode='42501',message='Synthetic native privilege fault';end $$;
+set local role authenticated;
+select throws_ok($$select pg_temp.undo(9,28)$$,'42501','Synthetic native privilege fault','writer refusals: a native privilege fault stays a fault, not a refusal');
+reset role;
 select is(pg_temp.status(9),'executed/not_undone','writer refusals: a refused undo leaves the count in place');
 select * from finish();

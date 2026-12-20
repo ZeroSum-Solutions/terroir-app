@@ -362,7 +362,7 @@ begin
  exception when others then
   get stacked diagnostics st=returned_sqlstate,msg=message_text;
   -- A writer's permission refusal stays a permission refusal; only a stale or binding refusal means an item changed.
-  if st='42501' then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED';end if;
+  if st='42501' and agent_internal.is_refusal(st,msg) then raise exception using errcode='42501',message='STOCK_PERMISSION_DENIED';end if;
   if st='PT409' or msg in ('AGENT_COUNT_UNDO_UNAVAILABLE','PHYSICAL_COUNT_STALE_CUTOFF','PHYSICAL_IDENTITY_MISMATCH','PHYSICAL_EXACT_COUNT_BINDING') then
    raise exception using errcode='22023',message='AGENT_COUNT_UNDO_UNAVAILABLE';end if;
   raise;
