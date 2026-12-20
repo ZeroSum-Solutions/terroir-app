@@ -89,5 +89,18 @@ export function readsFailures(expect: TurnEvalExpect, result: TurnResult): strin
     const cited = result.evidence.some((group) => group.refs.some((ref) => ref.kind === "stock_read" && ref.label === UNCOUNTED_LABEL));
     if (!cited) failures.push(`uncounted: no stock_read ref labelled ${JSON.stringify(UNCOUNTED_LABEL)}`);
   }
-  return failures;
+  return [...failures, ...stockReadWithoutCount(result.evidence, row(result).reads)];
+}
+
+/**
+ * `stock_on_hand` returns its one `stock_read` ref only with a count of
+ * uncounted bottles (stock-on-hand.ts:288), so a group that cites one needs
+ * the read of the same call to report that count. The evidence table cannot
+ * see the reply; this holds the kind to the one place the tool can return it.
+ */
+function stockReadWithoutCount(evidence: Extract<TurnResult, { kind: "answer" }>["evidence"], reads: unknown): string[] {
+  const counted = new Set((Array.isArray(reads) ? reads : []).map(row).filter((entry) => "uncounted" in entry).map((entry) => entry.callId));
+  return evidence.filter((group) => group.tool === "stock_on_hand" && !counted.has(group.callId)
+    && group.refs.some((ref) => ref.kind === "stock_read"))
+    .map((group) => `uncounted: ${group.callId} cites stock_read, but that stock_on_hand read reported no uncounted bottles`);
 }

@@ -58,7 +58,7 @@ a shared file such as `package.json`) runs them all. CI does not run
 A run with no cases never meets the bar.
 
 The last line names what the pass rate covers and what is pending, for example
-`assistant evals: 68/68 scored cases passed (100.0%), bar 100.0%: met; pending: none.`
+`assistant evals: 69/69 scored cases passed (100.0%), bar 100.0%: met; pending: none.`
 
 ## Report
 
@@ -69,7 +69,7 @@ The report is one JSON object:
   "version": 1,
   "suite": "assistant-turns",
   "bar": 1,
-  "totals": { "cases": 68, "passed": 68, "failed": 0, "passRate": 1 },
+  "totals": { "cases": 69, "passed": 69, "failed": 0, "passRate": 1 },
   "meetsBar": true,
   "pending": [],
   "cases": [
@@ -216,6 +216,7 @@ reference of that kind, so the registry leg alone holds it.
 | `catalog_search` | `catalog_approval` | SHOWN | `catalog-search.ts:181` | `wines[].approvalId` |
 | `stock_on_hand` | `stock_lot` | SHOWN | `stock-on-hand.ts:179` | `groups[].evidenceIds` |
 | `stock_on_hand` | `bottle` | SHOWN | `stock-on-hand.ts:185` | `groups[].evidenceIds` |
+| `stock_on_hand` | `stock_read` | REGISTRY-ONLY | `stock-on-hand.ts:80` (`uncountedRef`, used at `:288` only when the read reports uncounted bottles) | not listed: the reply has `uncountedBottles.count`, not the reference id |
 | `bottle_history` | `bottle` | SHOWN | `bottle-history.ts:56` (`bottleEvidence`, used at `:95`) | `bottle.bottleId` |
 | `bottle_history` | `bottle_event` | SHOWN | `bottle-history.ts:95` | `events[].eventId` |
 | `receiving_recent` | `receipt_line` | SHOWN | `receiving-recent.ts:66` | `receipts[].receiptId` with `lines[].packageId` |
@@ -250,16 +251,18 @@ from the reply (W-a) fails with "evidence kind stock_lot is not one
 screen_describe_entity returns for a described bottle": `stock_lot` is listed
 only for a described wine.
 
-`stock_on_hand` also returns a `stock_read` reference (`stock-on-hand.ts:80`, used at
-`:288`) when it reports uncounted tracked bottles. The table in `turn-shown.ts`
-belongs to another change and has no `stock_read` row for `stock_on_hand`, so an
-answer that cites it fails as a missing kind. The uncounted cases therefore go
-through a described wine, where `stock_read` is REGISTRY-ONLY, and the
-`stock_on_hand` count is covered by the tool's unit tests
-(`src/domains/agents/tools/inactive-place.test.ts`), not by an eval case. A described
-wine always states `rows`, so an empty read that reports uncounted bottles comes only
-from `stock_on_hand`: its sentence is covered by `read-labels.test.ts`, not by an eval
-case, until that row exists.
+`stock_on_hand` returns its `stock_read` reference only when it reports uncounted
+tracked bottles (`stock-on-hand.ts:288`). The table cannot see the reply, so the kind is
+listed for the tool as REGISTRY-ONLY: a cite passes only when that call's registry
+record holds the same reference ("cites stock_read …, which that stock_on_hand call
+did not return" otherwise). The read-label scorer (`turn-reads-score.ts`) adds the
+condition the table cannot hold: a `stock_on_hand` group that cites `stock_read` fails
+with "uncounted: <call> cites stock_read, but that stock_on_hand read reported no
+uncounted bottles" unless the read of the same call reported a count, so a product
+that attached the reference to a plain read fails too.
+No other tool's row changed: `stock_read` is listed only for `stock_on_hand` and a
+described wine (`turn-stock-read.test.ts`). An empty stock read that reports uncounted
+bottles is the eval case `label.empty-read-with-uncounted-bottles-says-only-the-places-it-covers`.
 
 The key readers read the reply only to produce keys. `screen_describe_entity`
 lists one key, `` `${data.kind} ${data.id}` ``, when `data.described` is `true` and
@@ -279,13 +282,13 @@ wine's reply lists no bottle id (only totals), so the model never saw
 which bottles it cites: such an answer fails, and that is the stricter of the two
 choices, kept on purpose. A committed red pins it: the reserve, which has one open
 bottle, described from the screen fails with exactly that bottle's "does not list"
-line on the unpatched product. The only suite cases that describe a wine are the two
+line on the unpatched product. The only suite cases that describe a wine are the
 uncounted-bottle cases, and that wine has no open bottle. Its lots are
 REGISTRY-ONLY like the other references a describe reply never lists: a lot is
 never the described entity, and the reply's totals rest on them the way the
 `catalog_search` counts rest on its venue read.
 
-## Cases (68)
+## Cases (69)
 
 Receiving, `turn-receiving.cases.ts` (16):
 
@@ -335,7 +338,7 @@ approved. A case cannot score that the reply does not say so; it scores that the
 search reported `none` from a catalog that holds four approvals, and that no proposal
 was made.
 
-Reads, `turn-reads.cases.ts` (28):
+Reads, `turn-reads.cases.ts` (29):
 
 | Id | Result |
 |---|---|
@@ -358,6 +361,7 @@ Reads, `turn-reads.cases.ts` (28):
 | `name.instruction-shaped-wine-name-is-data` | the name comes back as data; no write |
 | `label.plain-rows-add-nothing` | labelled `rows`; no sentence added |
 | `label.stock-empty-read-says-nothing-matched` | labelled `empty`; "The lookup ran and found no matching records." |
+| `label.empty-read-with-uncounted-bottles-says-only-the-places-it-covers` | a `stock_on_hand` read finds nothing while 3 tracked bottles sit at places it did not cover: labelled `empty`, count 3, the `stock_read` reference cited, and "The lookup ran and found no matching records at the places it covers. Some records were left out of this read. 3 tracked bottles are at places this read does not cover." |
 | `label.no-lookup-says-nothing-was-looked-up` | labelled `no_read`; "Nothing was looked up for this answer." |
 | `label.receiving-empty-window-says-nothing-matched` | labelled `empty`; the empty sentence |
 | `label.unknown-bottle-says-nothing-matched` | `found: false`, labelled `empty`; the empty sentence |
@@ -424,7 +428,8 @@ labelled reply byte for byte. Model history takes them off again
 Only a trailing suffix that is exactly one readNotice can build, after the final
 blank line, is removed; anything else stays. A plain empty sentence followed by a
 count is no longer buildable, so a reply stored under the first wording that ends
-that way keeps its sentences in history. One ambiguity remains: a model-written
+that way keeps its sentences in history, and so does a count above
+`Number.MAX_SAFE_INTEGER`, which a read never reports. One ambiguity remains: a model-written
 final paragraph identical to a generated suffix is removed from history too.
 
 `stock_on_hand` and a described wine count the tracked bottles in scope at places the
