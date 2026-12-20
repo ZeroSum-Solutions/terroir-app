@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { CatalogEntryRow, CatalogReadPort, ReceiptCostPort, ReceivingReadPort } from "@/domains/agents/tools";
 import type { ApprovedCatalogRow } from "@/domains/pilot/receiving";
-import { readApprovedCatalog, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { readApprovedCatalog, ReceivingAdapterError, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readReceiptHistory } from "@/adapters/pilot/receiving-history";
 import { pilotScope } from "./stock-ports";
 
@@ -46,12 +46,19 @@ const candidatesSchema = z.object({
   approved: z.number().int().min(0), more: z.boolean(), rows: z.array(catalogRowSchema),
 });
 /**
- * The errors that say the search could not run, not that the caller may not
- * read: a statement timeout, or code deployed before migration 0173 (function
- * missing). The tool then reads the whole list, as it did before 0173. Every
- * other error, a refusal of the caller's access (42501) included, still throws.
+ * The errors that say the search does not exist yet, not that the caller may
+ * not read: code deployed before migration 0173 (function missing). The tool
+ * then reads the whole list, as it did before 0173. Every other error, a
+ * refusal of the caller's access (42501) included, still throws.
  */
-const SEARCH_UNAVAILABLE = new Set(["57014", "42883", "PGRST202"]);
+const SEARCH_UNAVAILABLE = new Set(["42883", "PGRST202"]);
+/**
+ * A statement timeout (57014) is not a reason to read the whole list: that read
+ * is slower still and, on a catalog large enough to time the search out, times
+ * out on its first page. The port throws the error that read throws, so the
+ * tool answers as it would have, after one wait instead of two.
+ */
+const STATEMENT_TIMEOUT = "57014";
 
 /**
  * A page asked for `limit + 1` rows with an exact count is whole only when it
@@ -101,7 +108,9 @@ export function createCatalogReadPort(client: ReceivingDb): CatalogReadPort {
         p_business_id: scope.businessId, p_venue_id: scope.venueId, p_words: [...words], p_limit: limit,
       });
       if (error) {
-        if (SEARCH_UNAVAILABLE.has(String((error as { code?: unknown }).code))) return null;
+        const code = String((error as { code?: unknown }).code);
+        if (code === STATEMENT_TIMEOUT) throw new ReceivingAdapterError("approved_catalog_unavailable", { cause: error });
+        if (SEARCH_UNAVAILABLE.has(code)) return null;
         throw new CatalogReadUnavailable("catalog_search_unavailable");
       }
       const parsed = candidatesSchema.safeParse(data);
