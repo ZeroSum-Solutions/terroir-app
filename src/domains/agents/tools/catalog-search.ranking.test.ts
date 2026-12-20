@@ -178,7 +178,29 @@ function literalName(length: number, tag: string, from = 0): string {
   return words.join(" ").slice(0, length).trimEnd().padEnd(length, "z");
 }
 
+/** A run shorter than this is noise, not work: it counts as this long, so a tiny run cannot make a ratio. */
+const FLOOR_MS = 5;
+/** Processor time this process spent, in milliseconds: time the runner gives to other work does not count. */
+const cpuMs = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+/**
+ * How many times more processor time `large` takes than `small`, each the least of three runs taken in turn. The
+ * two differ only in one size, so the ratio bounds how the work grows with that size, whatever the speed of the
+ * runner.
+ */
+async function growth(small: () => Promise<unknown>, large: () => Promise<unknown>): Promise<number> {
+  const timed = async (work: () => Promise<unknown>) => { const started = cpuMs(); await work(); return cpuMs() - started; };
+  let fastSmall = Infinity;
+  let fastLarge = Infinity;
+  for (let round = 0; round < 3; round += 1) {
+    fastSmall = Math.min(fastSmall, await timed(small));
+    fastLarge = Math.min(fastLarge, await timed(large));
+  }
+  return Math.max(fastLarge, FLOOR_MS) / Math.max(fastSmall, FLOOR_MS);
+}
+
 describe("catalog_search: the longest literal name receiving accepts (W3 at 8f97241)", () => {
+  // An eighth of the full length on each side: a query of about 32 words against one of about 250.
+  const shortQuery = `${literalName(125, "pro")} ${literalName(125, "vin")}`;
   // Receiving takes a producer and a wine name of up to 1000 characters each (migration 0164).
   const producerName = literalName(1000, "pro");
   const wineName = literalName(1000, "vin");
@@ -198,21 +220,21 @@ describe("catalog_search: the longest literal name receiving accepts (W3 at 8f97
   });
 
   // Every name word below is its own: no two rows share one, so nothing is answered twice.
-  it("answers a full-length query against 1000 wines with names of their own quickly", async () => {
+  // Each name word's fits are looked up, not tried against every query word, so against the other wines a query
+  // eight times longer costs about the same (measured 1.0 to 1.4); comparing every pair of words costs 6 to 8 times as much.
+  it("answers a full-length query against 1000 wines with names of their own, in work that does not grow with the query", async () => {
     const many = Array.from({ length: 1000 }, (_, index) => catalogEntry(index + 1,
       { producerName: "Synthetic Estate", wineName: literalName(60, "r", index * 20) }));
-    const started = performance.now();
     const found = await search([...many, long], { query: `${producerName} ${wineName}` });
-    expect(performance.now() - started).toBeLessThan(2000);
     expect(found.wines[0].approvalId).toBe(long.approvalId);
+    expect(await growth(() => search(many, { query: shortQuery }), () => search(many, { query: `${producerName} ${wineName}` }))).toBeLessThan(4);
   });
 
-  it("answers a full-length query against 300 wines with full-length names quickly", async () => {
+  it("answers a full-length query against 300 wines with full-length names, in work that does not grow with the query", async () => {
     const many = Array.from({ length: 300 }, (_, index) => catalogEntry(index + 1,
       { producerName: literalName(1000, "pa", index * 300), wineName: literalName(1000, "wa", index * 300) }));
-    const started = performance.now();
     const found = await search([...many, long], { query: `${producerName} ${wineName}` });
-    expect(performance.now() - started).toBeLessThan(3000);
     expect(found.wines[0].approvalId).toBe(long.approvalId);
+    expect(await growth(() => search(many, { query: shortQuery }), () => search(many, { query: `${producerName} ${wineName}` }))).toBeLessThan(4);
   });
 });
