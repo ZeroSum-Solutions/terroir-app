@@ -243,7 +243,7 @@ describe("real-data service workflow", () => {
     // Lock was released in finally; a subsequent edit + submit succeeds.
     await type(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!, "75");
     await click(button(container, "Retain and record action"));
-    expect(sent).toHaveLength(2);
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
   });
   it("recovers from a storage-blocked save failure via Retry retaining bottle form without losing the entered draft", async () => {
     saveServiceForm(localStorage, { version: 1, actorUserId: workspace.actorUserId, scope, selectedId: bottle.bottleId, forms: { [bottle.bottleId]: { bottle, action: "pour", amount: "125", reason: "", sameBottlePresent: false, preservationMethod: "none" } } });
