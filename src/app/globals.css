@@ -67,10 +67,9 @@
   --t-shadow-card: 0px 1px 0px rgba(255, 255, 255, 0.72) inset, 0px 2px 1px -1.5px rgba(15, 20, 32, 0.16), 0px 18px 24px -14px rgba(15, 20, 32, 0.06), 0px 6px 12px -2px rgba(15, 20, 32, 0.04);
   --t-shadow-glass: 0px 1px 0px rgba(255, 255, 255, 0.78) inset, 0px 12px 32px -8px rgba(15, 20, 32, 0.12), 0px 4px 12px -2px rgba(15, 20, 32, 0.06);
   --t-merlot: #881532;
-  --t-merlot-gradient: linear-gradient(135deg, #5e0d22 0%, #8f1837 52%, #6d1029 100%);
-  --t-merlot-gradient-hover: linear-gradient(135deg, #6e1028 0%, #a51e41 52%, #7d1330 100%);
-  --t-merlot-glow: radial-gradient(110% 90% at 15% 100%, rgba(143, 24, 55, 0.16) 0%, rgba(110, 16, 40, 0.08) 42%, transparent 72%), radial-gradient(90% 80% at 88% 95%, rgba(168, 38, 68, 0.12) 0%, transparent 65%);
-  --t-btn-glass-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.86), rgba(242, 244, 248, 0.72));
+  --t-merlot-gradient: #881532;
+  --t-merlot-gradient-hover: #9f1b3c;
+  --t-btn-glass-bg: rgba(255, 255, 255, 0.88);
   --t-btn-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.75) inset, 0 4px 14px rgba(15, 20, 32, 0.07);
   --t-shadow-merlot: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 20px -4px rgba(136, 21, 50, 0.42);
   --t-lit: #a31e40;
@@ -124,10 +123,9 @@
   --t-shadow-card: 0px 1px 0px rgba(241, 244, 249, 0.08) inset, 0px 2px 1px -1.5px rgba(0, 0, 0, 0.45), 0px 20px 28px -16px rgba(0, 0, 0, 0.42), 0px 6px 14px -4px rgba(0, 0, 0, 0.3);
   --t-shadow-glass: 0px 1px 0px rgba(241, 244, 249, 0.1) inset, 0px 16px 48px -4px rgba(0, 0, 0, 0.72), 0px 4px 16px 0px rgba(0, 0, 0, 0.45);
   --t-merlot: #e87893;
-  --t-merlot-gradient: linear-gradient(135deg, #5e0d22 0%, #8f1837 52%, #6d1029 100%);
-  --t-merlot-gradient-hover: linear-gradient(135deg, #6e1028 0%, #a51e41 52%, #7d1330 100%);
-  --t-merlot-glow: radial-gradient(110% 90% at 15% 100%, rgba(143, 24, 55, 0.36) 0%, rgba(110, 16, 40, 0.18) 42%, transparent 72%), radial-gradient(90% 80% at 88% 95%, rgba(168, 38, 68, 0.26) 0%, transparent 65%);
-  --t-btn-glass-bg: linear-gradient(145deg, rgba(32, 39, 54, 0.78), rgba(22, 27, 39, 0.62));
+  --t-merlot-gradient: #881532;
+  --t-merlot-gradient-hover: #9f1b3c;
+  --t-btn-glass-bg: rgba(25, 31, 45, 0.86);
   --t-btn-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 6px 18px rgba(0, 0, 0, 0.35);
   --t-shadow-merlot: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 20px -4px rgba(136, 21, 50, 0.42);
   --t-lit: #e87893;
@@ -183,10 +181,9 @@
     --t-shadow-card: 0px 1px 0px rgba(241, 244, 249, 0.08) inset, 0px 2px 1px -1.5px rgba(0, 0, 0, 0.45), 0px 20px 28px -16px rgba(0, 0, 0, 0.42), 0px 6px 14px -4px rgba(0, 0, 0, 0.3);
     --t-shadow-glass: 0px 1px 0px rgba(241, 244, 249, 0.1) inset, 0px 16px 48px -4px rgba(0, 0, 0, 0.72), 0px 4px 16px 0px rgba(0, 0, 0, 0.45);
     --t-merlot: #e87893;
-    --t-merlot-gradient: linear-gradient(135deg, #5e0d22 0%, #8f1837 52%, #6d1029 100%);
-    --t-merlot-gradient-hover: linear-gradient(135deg, #6e1028 0%, #a51e41 52%, #7d1330 100%);
-    --t-merlot-glow: radial-gradient(110% 90% at 15% 100%, rgba(143, 24, 55, 0.36) 0%, rgba(110, 16, 40, 0.18) 42%, transparent 72%), radial-gradient(90% 80% at 88% 95%, rgba(168, 38, 68, 0.26) 0%, transparent 65%);
-    --t-btn-glass-bg: linear-gradient(145deg, rgba(32, 39, 54, 0.78), rgba(22, 27, 39, 0.62));
+    --t-merlot-gradient: #881532;
+    --t-merlot-gradient-hover: #9f1b3c;
+    --t-btn-glass-bg: rgba(25, 31, 45, 0.86);
     --t-btn-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 6px 18px rgba(0, 0, 0, 0.35);
     --t-shadow-merlot: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 20px -4px rgba(136, 21, 50, 0.42);
     --t-lit: #e87893;
@@ -340,11 +337,10 @@
   --shadow-md: 0 2px 8px var(--t-glass-shadow);
   --shadow-lg: var(--t-shadow-glass);
 
-  /* Prism Merlot gradients & frosted glass fills */
-  --background-image-merlot-gradient: var(--t-merlot-gradient);
-  --background-image-merlot-gradient-hover: var(--t-merlot-gradient-hover);
-  --background-image-merlot-glow: var(--t-merlot-glow);
-  --background-image-btn-glass: var(--t-btn-glass-bg);
+  /* Solid Merlot button fills & frosted slate surface fills (no gradients) */
+  --color-merlot-fill: var(--t-merlot-gradient);
+  --color-merlot-fill-hover: var(--t-merlot-gradient-hover);
+  --color-btn-glass-bg: var(--t-btn-glass-bg);
 
   /* Motion easings */
   --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
@@ -449,11 +445,10 @@ body {
 }
 
 /*
- * Prism ambient Merlot hero gradient over silky slate ground.
+ * Flat silky slate hero surface (no gradients).
  */
 .dawn-gradient {
   background-color: var(--t-surface);
-  background-image: var(--t-merlot-glow), linear-gradient(172deg, var(--t-surface) 0%, var(--t-canvas) 68%);
 }
 
 @media (prefers-reduced-motion: reduce) {

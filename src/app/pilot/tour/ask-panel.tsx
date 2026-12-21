@@ -228,7 +228,7 @@ export function AskPanel({ wines, role, currentYear, openWine, go, propose, quer
       <form
         role="search"
         onSubmit={submit}
-        className="sticky bottom-0 -mx-xs bg-gradient-to-t from-canvas via-canvas/95 to-transparent pt-md pb-xs"
+        className="sticky bottom-0 -mx-xs bg-canvas pt-md pb-xs"
       >
         <label htmlFor={inputId} className="sr-only">
           Ask about the wines

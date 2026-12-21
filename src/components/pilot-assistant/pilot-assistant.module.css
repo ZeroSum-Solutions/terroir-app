@@ -3,9 +3,9 @@
 
 .launcherBtn, .merlotActionBtn, .sendButton {
   border: 1px solid rgba(255, 255, 255, 0.2); color: #ffffff; cursor: pointer; touch-action: manipulation;
-  background: var(--t-merlot-gradient, linear-gradient(135deg, #5e0d22 0%, #991b3b 52%, #c43858 100%));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 22px -6px var(--t-merlot-glow, rgba(153, 27, 59, 0.48)), 0 2px 8px var(--t-glass-shadow);
-  transition: filter var(--motion-fast) ease, transform var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) ease;
+  background: var(--t-merlot-gradient, #881532);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 8px var(--t-glass-shadow);
+  transition: background-color var(--motion-fast) ease, transform var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) ease;
 }
 .launcherBtn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -43,8 +43,7 @@
 }
 .orbMini {
   width: 10px; height: 10px; border-radius: 9999px; flex-shrink: 0;
-  background: radial-gradient(circle at 30% 26%, #ffe0e8 0%, #c43858 40%, #991b3b 74%, #5e0d22 100%);
-  box-shadow: 0 0 0 2px color-mix(in srgb, #991b3b 22%, transparent), 0 0 10px var(--t-merlot-glow, rgba(153, 27, 59, 0.52));
+  background: #881532;
 }
 .title { margin: 0; font-family: var(--font-sans); font-size: 13px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--t-ink); white-space: nowrap; }
 .venueBadge {
@@ -97,27 +96,21 @@
 
 .threadWrap {
   flex: 1; min-height: 220px; max-height: 520px; overflow-y: auto; padding: 16px 14px 12px;
-  background: radial-gradient(ellipse 84% 46% at 50% 0%, var(--t-merlot-glow, rgba(153, 27, 59, 0.16)), transparent 68%), var(--t-canvas);
+  background: var(--t-canvas);
 }
 
 .heroWrap {
   position: relative; display: flex; flex-direction: column; align-items: center; text-align: center;
   gap: 16px; padding: 20px 14px 14px; border-radius: 22px; overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--t-rule-strong) 80%, rgba(255, 255, 255, 0.16));
-  background:
-    radial-gradient(ellipse 92% 54% at 50% 0%, var(--t-merlot-glow, rgba(153, 27, 59, 0.24)) 0%, rgba(94, 13, 34, 0.08) 44%, transparent 74%),
-    var(--t-btn-glass-bg, color-mix(in srgb, var(--t-surface) 74%, transparent));
-  -webkit-backdrop-filter: blur(18px) saturate(1.18); backdrop-filter: blur(18px) saturate(1.18);
+  background: var(--t-surface);
   box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 22%, var(--t-card-highlight)), var(--t-shadow-card);
 }
 .orbBadge {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
-  width: 64px; height: 64px; border-radius: 9999px; color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.24);
-  background: radial-gradient(circle at 30% 24%, rgba(255, 224, 232, 0.92) 0%, #c43858 34%, #991b3b 66%, #5e0d22 100%);
-  box-shadow:
-    inset 0 2px 6px rgba(255, 255, 255, 0.56), inset 0 -4px 10px rgba(94, 13, 34, 0.65),
-    0 0 0 6px color-mix(in srgb, #991b3b 16%, transparent), 0 12px 30px var(--t-merlot-glow, rgba(153, 27, 59, 0.44));
-  animation: merlotOrbPulse 6s ease-in-out infinite;
+  width: 56px; height: 56px; border-radius: 9999px; color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #881532;
+  box-shadow: var(--t-shadow-card);
 }
 .orbIcon { width: 24px; height: 24px; filter: drop-shadow(0 1px 3px rgba(94, 13, 34, 0.42)); }
 .heroCopy { display: flex; flex-direction: column; gap: 6px; max-width: 320px; }
@@ -139,9 +132,9 @@
 .starterCard:disabled { cursor: not-allowed; opacity: 0.55; box-shadow: none; transform: none; }
 .starterIconBox {
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 11px;
-  border: 1px solid color-mix(in srgb, #991b3b 22%, var(--t-rule-strong));
-  background: linear-gradient(145deg, color-mix(in srgb, #991b3b 12%, var(--t-surface-raised)), var(--t-surface));
-  color: color-mix(in srgb, #c43858 76%, var(--t-ink));
+  border: 1px solid var(--t-rule-strong);
+  background: var(--t-surface-raised);
+  color: var(--t-mark);
 }
 .starterBody { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .starterTitle { font-size: 13.5px; font-weight: 600; line-height: 1.3; color: var(--t-ink); }
@@ -158,8 +151,8 @@
 .personBubble {
   align-self: flex-end; max-width: 88%; border-radius: 20px 20px 6px 20px; color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: linear-gradient(135deg, #271721 0%, #5e0d22 48%, #8f1937 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 8px 22px -8px var(--t-merlot-glow, rgba(153, 27, 59, 0.38)), var(--t-shadow-card);
+  background: #6e1129;
+  box-shadow: var(--t-shadow-card);
 }
 .personBubble .turnRole { color: rgba(255, 255, 255, 0.78); }
 .assistantBubble {

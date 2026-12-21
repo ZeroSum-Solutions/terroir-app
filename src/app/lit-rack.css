@@ -25,7 +25,7 @@
 .lit-rack-chooser { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 12px; }
 .lit-rack-chooser a { min-block-size: 44px; display: inline-flex; align-items: center; padding: 8px 14px; border: 1px solid var(--t-edge); border-radius: 999px; background: var(--t-btn-glass-bg); box-shadow: var(--t-btn-glass-shadow); font-size: 15px; overflow-wrap: anywhere; }
 .lit-rack-chooser p { font-size: 15px; color: var(--t-ink-soft); }
-.lit-rack-capsule { inline-size: 48px; block-size: 48px; border: 1px solid var(--t-edge); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: radial-gradient(circle at 35% 30%, var(--t-surface-raised), var(--t-surface-sunken)); box-shadow: inset 0 0 0 4px var(--t-surface), inset 0 0 0 5px var(--t-rule-strong); color: var(--t-ink-soft); }
+.lit-rack-capsule { inline-size: 48px; block-size: 48px; border: 1px solid var(--t-edge); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: var(--t-surface-raised); box-shadow: inset 0 0 0 4px var(--t-surface), inset 0 0 0 5px var(--t-rule-strong); color: var(--t-ink-soft); }
 .lit-rack-capsule span { max-inline-size: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; }
 .lit-rack-skip { position: absolute; inset-inline-start: 12px; inset-block-start: 8px; z-index: var(--z-toast); transform: translateY(-150%); padding: 12px 16px; border-radius: 999px; background: var(--t-primary); color: var(--t-seal-ink); }
 .lit-rack-skip:focus { transform: none; }

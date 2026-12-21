@@ -11,36 +11,32 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-inline-size: 44px; min-block-size: 44px; padding: 0 16px; border-radius: 9999px;
   border: 1px solid rgba(255, 255, 255, 0.2); color: #ffffff;
-  background: var(--t-merlot-gradient, linear-gradient(135deg, #5e0d22 0%, #991b3b 52%, #c43858 100%));
+  background: var(--t-merlot-gradient, #881532);
   font-size: 14px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 10px 26px -6px var(--t-merlot-glow, rgba(153, 27, 59, 0.52)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
     0 4px 12px var(--t-glass-shadow);
   cursor: pointer; touch-action: manipulation;
   transition: filter var(--motion-fast) ease, transform var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) ease;
 }
 .triggerButton:hover {
-  filter: brightness(1.06); transform: translateY(-1px);
+  background: var(--t-merlot-gradient-hover, #9f1b3c); transform: translateY(-1px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    0 12px 30px -4px var(--t-merlot-glow, rgba(153, 27, 59, 0.6)),
-    0 6px 14px var(--t-glass-shadow);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 6px 16px var(--t-glass-shadow);
 }
 .triggerButton:active { transform: scale(0.97); }
 .triggerOrb {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; border-radius: 9999px; color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.3);
-  background: radial-gradient(circle at 30% 26%, rgba(255, 255, 255, 0.88) 0%, rgba(255, 206, 218, 0.52) 44%, rgba(94, 13, 34, 0.38) 100%);
-  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.16);
 }
 .pickerOrb {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; border-radius: 9999px; color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  background: radial-gradient(circle at 30% 24%, rgba(255, 224, 232, 0.92) 0%, #c43858 36%, #991b3b 68%, #5e0d22 100%);
-  box-shadow: 0 0 12px var(--t-merlot-glow, rgba(153, 27, 59, 0.5));
+  background: #881532;
 }
 
 .triggerButton:focus-visible, .closeButton:focus-visible, .venueButton:focus-visible, .changeVenueButton:focus-visible {
@@ -105,7 +101,7 @@
 
 .pickerPanel {
   display: flex; flex-direction: column; gap: 16px; padding: 18px; overflow-y: auto;
-  background: radial-gradient(ellipse 84% 40% at 50% 0%, var(--t-merlot-glow, rgba(153, 27, 59, 0.16)), transparent 68%);
+  background: var(--t-canvas);
 }
 .pickerHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .pickerPill {
