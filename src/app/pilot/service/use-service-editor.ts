@@ -19,14 +19,20 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
   const [editor, setEditor] = useState<Editor>(() => ({ identity, generation: 0, revision: 0, form: empty, snapshot: null, status: "recovering" }));
   const generation = useRef(0), active = useRef<{ identity: Identity; generation: number } | null>(null);
   const permission = useRef<Editor | null>(null);
+  const recoverable = useRef<Editor | null>(null);
   useLayoutEffect(() => {
     const current = { identity, generation: ++generation.current };
-    active.current = current; permission.current = null;
-    return () => { permission.current = null; active.current = null; generation.current++; };
+    active.current = current; permission.current = null; recoverable.current = null;
+    return () => { permission.current = null; recoverable.current = null; active.current = null; generation.current++; };
   }, [identity]);
   useLayoutEffect(() => {
-    if (active.current?.identity === editor.identity && active.current.generation === editor.generation && editor.status === "ready" && editor.snapshot) permission.current = editor;
-    return () => { if (permission.current === editor) permission.current = null; };
+    const isCurrent = active.current?.identity === editor.identity && active.current.generation === editor.generation;
+    if (isCurrent && editor.status === "ready" && editor.snapshot) permission.current = editor;
+    if (isCurrent && (editor.status === "unsaved" || editor.status === "unavailable")) recoverable.current = editor;
+    return () => {
+      if (permission.current === editor) permission.current = null;
+      if (recoverable.current === editor) recoverable.current = null;
+    };
   }, [editor]);
   useEffect(() => {
     const current = active.current;
@@ -43,6 +49,11 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
     return accessCurrent() && permission.current === editor && editor.identity === identity && active.current?.identity === identity
       && active.current.generation === editor.generation && editor.status === "ready" && editor.snapshot !== null;
   }
+  function canRecover() {
+    return accessCurrent() && recoverable.current === editor && editor.identity === identity
+      && active.current?.identity === identity && active.current.generation === editor.generation
+      && (editor.status === "unsaved" || editor.status === "unavailable");
+  }
   function save(next: ServiceForm): "saved" | "unsaved" | "blocked" {
     if (!current() || !editor.snapshot) return "blocked";
     permission.current = null;
@@ -50,10 +61,30 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
     setEditor({ ...editor, revision: editor.revision + 1, form: next, snapshot: snapshot ?? editor.snapshot, status: snapshot ? "ready" : "unsaved" });
     return snapshot ? "saved" : "unsaved";
   }
+  function reload(): "ready" | "unavailable" | "blocked" {
+    if (!canRecover()) return "blocked";
+    recoverable.current = null;
+    try {
+      const snapshot = readServiceFormSnapshot(operationStorage(), actorUserId, identity.scope);
+      setEditor({ ...editor, revision: editor.revision + 1, form: snapshot.value ?? empty, snapshot, status: "ready" });
+      return "ready";
+    } catch {
+      setEditor({ ...editor, revision: editor.revision + 1, form: empty, snapshot: null, status: "unavailable" });
+      return "unavailable";
+    }
+  }
+  function retry(): "saved" | "unsaved" | "unavailable" | "blocked" {
+    if (!canRecover()) return "blocked";
+    if (editor.status === "unavailable") return reload() === "ready" ? "saved" : "unavailable";
+    recoverable.current = null;
+    const snapshot = editor.snapshot ? saveServiceFormAgainst(operationStorage(), editor.snapshot, editor.form) : null;
+    setEditor({ ...editor, revision: editor.revision + 1, snapshot: snapshot ?? editor.snapshot, status: snapshot ? "ready" : "unsaved" });
+    return snapshot ? "saved" : "unsaved";
+  }
   function getServiceWork(): LocalServiceWork {
     return current() ? { form: editor.form, failedSave: false } : { form: null, failedSave: true };
   }
   const matched = editor.identity === identity;
-  return { editor, form: matched ? editor.form : empty, ready: matched && editor.status === "ready", current, save, getServiceWork,
+  return { editor, form: matched ? editor.form : empty, ready: matched && editor.status === "ready", current, save, retry, reload, getServiceWork,
     recoveryNotice: matched && editor.status === "unavailable" ? "Bottle forms could not be recovered. No new request can submit." : "" };
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { receivingId, receivingScopeSchema, receivingStorage, scopeStorageKey, type ReceivingScope, type DraftStorage } from "./review-draft";
-import { deliveryDraftSchema, emptyDelivery, importDeliveryCsv, newDeliveryRow, releaseDeliveryRow, type DeliveryDraft, type DeliverySubmission } from "./delivery-review";
+import { deliveryDraftSchema, deliveryRowSchema, emptyDelivery, newDeliveryRow, releaseDeliveryRow, type DeliveryDraft, type DeliverySubmission } from "./delivery-review";
+import { parseReceivingCsvTable } from "./reviewed-csv";
 import type { LookupCandidateView } from "@/app/pilot/receiving/receiving-api";
 const legacySchema = z.strictObject({ version: z.literal(1), scope: receivingScopeSchema, text: z.string().max(65536), activeRow: z.number().int().min(2).max(101).nullable(),
   reviews: z.record(z.string(), z.strictObject({ product: z.string().max(200), packageCount: z.string().max(10), sourceRef: z.string().max(400) })).default({}),
@@ -61,15 +62,33 @@ export function readDeliveryDraft(scope: ReceivingScope, uuid: () => string, tar
   const legacy = legacySchema.parse(JSON.parse(previous));
   if (JSON.stringify(legacy.scope) !== JSON.stringify(scope)) throw new Error("delivery_scope_mismatch");
   if (!legacy.text) return emptyDelivery(scope);
-  const imported = importDeliveryCsv(scope, legacy.text, uuid);
-  const migrated = deliveryDraftSchema.parse({ ...imported, activeRowId: imported.rows.find(row => row.sourceRow === legacy.activeRow)?.id ?? null,
-    rows: imported.rows.map(row => { const old = legacy.reviews[String(row.sourceRow)], receipt = legacy.recorded.find(item => item.row === row.sourceRow);
-      // Old package_count was not a proven planned/arrived observation. Retain it
-      // as legacy metadata; every unsent row needs explicit discrepancy input.
-      return { ...row, planned: "", arrived: "", accepted: "", excluded: "", product: old?.product ?? row.product, sourceRef: old?.sourceRef ?? row.sourceRef,
-        legacyReview: old ?? { product: row.product, packageCount: row.planned, sourceRef: row.sourceRef },
-        status: receipt ? "legacy_recorded" : "review", legacyReceiptId: receipt?.receiptId ?? null };
-    }) });
+  const cells = parseReceivingCsvTable(legacy.text);
+  if (cells[0]?.join(",") !== "product,package_count,source_ref") throw new Error("Use headers product,package_count,source_ref in that order.");
+  if (cells.length < 2) throw new Error("Add at least one delivery row.");
+  const rows = cells.slice(1).map((fields, index) => {
+    if (fields.length !== 3) throw new Error(`CSV row ${index + 2} has an unexpected number of cells.`);
+    const [rawProduct, rawCount, rawSourceRef] = fields.map(value => value.trim());
+    const sourceRow = index + 2;
+    const old = legacy.reviews[String(sourceRow)], receipt = legacy.recorded.find(item => item.row === sourceRow);
+    const base = newDeliveryRow(uuid(), sourceRow, old?.product ?? rawProduct, old?.sourceRef ?? rawSourceRef);
+    // Old package_count was not a proven planned/arrived observation. Retain it
+    // as legacy metadata; every unsent row needs explicit discrepancy input.
+    return deliveryRowSchema.parse({
+      ...base,
+      sourceProduct: rawProduct.slice(0, 200),
+      legacyReview: old ?? { product: rawProduct, packageCount: rawCount, sourceRef: rawSourceRef },
+      status: receipt ? "legacy_recorded" : "review",
+      legacyReceiptId: receipt?.receiptId ?? null,
+    });
+  });
+  const migrated = deliveryDraftSchema.parse({
+    version: 2,
+    scope,
+    kind: "csv",
+    sourceText: legacy.text,
+    activeRowId: rows.find(row => row.sourceRow === legacy.activeRow)?.id ?? null,
+    rows,
+  });
   if (!saveDeliveryDraft(migrated, target)) throw new Error("delivery_migration_not_retained");
   return migrated;
 }

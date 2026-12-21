@@ -6,6 +6,8 @@ import { canonicalServicePayload, previewServiceCommand } from "@/domains/custod
 import { canonicalPhysicalRequest, physicalRequestSchema } from "@/domains/custody/physical-request";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { saveServiceForm } from "@/domains/custody/service-form";
+import { emptyVenuePlaceDraft, venuePlaceRecoveryKey, venuePlaceSha256 } from "@/domains/custody/venue-place-recovery";
+import { canonicalVenuePlaceRequest, venuePlaceRequestSchema } from "@/domains/custody/venue-place-contract";
 import { historyFixture } from "@/domains/custody/bottle-history.test-helper";
 import { ServiceClient } from "./service-client";
 
@@ -174,6 +176,108 @@ describe("real-data service workflow", () => {
     expect(sent).toHaveLength(1); expect(container.textContent).toContain("response is uncertain");
     await click(button(container, "Check receipt / retry exact attempt"));
     expect(sent).toHaveLength(2); expect(sent[1]).toBe(sent[0]); expect(container.textContent).toContain("Matching receipt retained");
+  });
+  it("prevents double-submit while async admission digest verification is in flight and releases the lock afterward", async () => {
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(workspace);
+      sent.push(String(init.body));
+      const request = physicalRequestSchema.parse(JSON.parse(String(init.body)));
+      if (request.action !== "service") throw new Error("fixture");
+      return Response.json({ actorUserId: request.actorUserId, scope, operationKey: request.operationKey, canonicalRequest: canonicalPhysicalRequest(request),
+        receipt: { version: 1, kind: "physical_service", ...scope, operationKey: request.operationKey,
+          canonicalPayload: canonicalServicePayload(request.command), eventId: id(22), replayed: false, postState: previewServiceCommand(request.command, bottle, scope) } });
+    }));
+    const placeRequest = venuePlaceRequestSchema.parse({
+      actorUserId: workspace.actorUserId, scope, operationKey: id(70),
+      command: { version: 1, kind: "create", placeId: id(71), parentId: id(72), placeKind: "bin", name: "Bin B1" },
+    });
+    const requestSha256 = await venuePlaceSha256(canonicalVenuePlaceRequest(placeRequest));
+    localStorage.setItem(venuePlaceRecoveryKey(workspace.actorUserId, scope), JSON.stringify({
+      version: 1, actorUserId: workspace.actorUserId, scope,
+      draft: emptyVenuePlaceDraft(),
+      journal: {
+        request: placeRequest,
+        requestSha256,
+        status: "confirmed",
+        receipt: {
+          version: 1, kind: "venue_place_create", operationKey: placeRequest.operationKey,
+          ...scope, command: placeRequest.command, replayed: false,
+          place: { placeId: id(71), parentId: id(72), kind: "bin", name: "Bin B1", active: true },
+        },
+      },
+    }));
+
+    const { container } = await mount();
+    await selectPour(container);
+    const form = container.querySelector("form")!;
+
+    const originalDigest = crypto.subtle.digest.bind(crypto.subtle);
+    let enteredDigest!: () => void;
+    const digestEntered = new Promise<void>((resolve) => { enteredDigest = resolve; });
+    let releaseDigest!: (value: ArrayBuffer) => void;
+    const digestGate = new Promise<ArrayBuffer>((resolve) => { releaseDigest = resolve; });
+    let digestCalls = 0;
+    let firstDigestArgs: [AlgorithmIdentifier, BufferSource] | null = null;
+    vi.spyOn(crypto.subtle, "digest").mockImplementation((algorithm, data) => {
+      if (++digestCalls === 1) {
+        firstDigestArgs = [algorithm, data];
+        enteredDigest();
+        return digestGate;
+      }
+      return originalDigest(algorithm, data);
+    });
+
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await digestEntered;
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(digestCalls).toBe(1);
+    await act(async () => {
+      releaseDigest(await originalDigest(firstDigestArgs![0], firstDigestArgs![1]));
+    });
+    expect(sent).toHaveLength(1);
+    expect(container.textContent).toContain("Matching receipt retained");
+
+    // Lock was released in finally; a subsequent edit + submit succeeds.
+    await type(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!, "75");
+    await click(button(container, "Retain and record action"));
+    expect(sent).toHaveLength(2);
+  });
+  it("recovers from a storage-blocked save failure via Retry retaining bottle form without losing the entered draft", async () => {
+    saveServiceForm(localStorage, { version: 1, actorUserId: workspace.actorUserId, scope, selectedId: bottle.bottleId, forms: { [bottle.bottleId]: { bottle, action: "pour", amount: "125", reason: "", sameBottlePresent: false, preservationMethod: "none" } } });
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(workspace);
+      sent.push(String(init.body));
+      const request = physicalRequestSchema.parse(JSON.parse(String(init.body)));
+      if (request.action !== "service") throw new Error("fixture");
+      return Response.json({ actorUserId: request.actorUserId, scope, operationKey: request.operationKey, canonicalRequest: canonicalPhysicalRequest(request),
+        receipt: { version: 1, kind: "physical_service", ...scope, operationKey: request.operationKey,
+          canonicalPayload: canonicalServicePayload(request.command), eventId: id(23), replayed: false, postState: previewServiceCommand(request.command, bottle, scope) } });
+    }));
+    const { container } = await mount();
+    await click(button(container, "Open bottle actions"));
+    const original = window.localStorage;
+    const storageSpy = vi.spyOn(window, "localStorage", "get").mockReturnValue({
+      getItem: original.getItem.bind(original),
+      setItem: () => { throw new Error("quota"); },
+      removeItem: original.removeItem.bind(original),
+      clear: original.clear.bind(original),
+      key: original.key.bind(original),
+      get length() { return original.length; },
+    });
+    await type(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!, "100");
+    expect(button(container, "Retain and record action").disabled).toBe(true);
+
+    storageSpy.mockRestore();
+    await click(button(container, "Retry retaining bottle form"));
+    expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("100");
+    expect(button(container, "Retain and record action").disabled).toBe(false);
+    await click(button(container, "Retain and record action"));
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]).command.amountMl).toBe(100);
   });
 });
 

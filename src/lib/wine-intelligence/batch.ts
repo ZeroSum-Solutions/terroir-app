@@ -34,6 +34,15 @@ import { enrichWine } from "./enrich";
 
 // ARCH-021: cap per-request workload.
 const ENRICH_BATCH_LIMIT = 2000;
+const IN_CLAUSE_CHUNK_SIZE = 200;
+
+function chunkArray<T>(items: readonly T[], size = IN_CLAUSE_CHUNK_SIZE): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
 
 
 type EnrichmentMetadata = {
@@ -109,34 +118,77 @@ async function lwinEnrichFallback(
   const wineIds = wines.map((w) => w.id);
 
   // Run match_lwin_batch to assign LWIN IDs to unmatched wines.
-  const { data: matches } = await supabase.rpc("match_lwin_batch", {
+  const { data: matches, error: matchError } = await supabase.rpc("match_lwin_batch", {
     p_wine_ids: wineIds,
   });
+
+  if (matchError) {
+    console.error("match_lwin_batch failed:", matchError);
+    Sentry.captureException(matchError, {
+      tags: { surface: "wines-enrich", phase: "lwin-match-rpc" },
+      extra: { wineCount: wineIds.length },
+    });
+    return [];
+  }
 
   if (!matches || matches.length === 0) return [];
 
   // Fetch the wines that got matched to get their lwin_id values.
-  const matchedIds = new Set(
-    (matches as Array<{ wine_id: string }>).map((m) => m.wine_id),
+  // Chunk `.in()` queries so large batches never exceed PostgREST URL limits (HTTP 414).
+  const matchedIds = Array.from(
+    new Set((matches as Array<{ wine_id: string }>).map((m) => m.wine_id)),
   );
 
-  const { data: winesWithLwin } = await supabase
-    .from("wines")
-    .select("id, lwin_id")
-    .in("id", Array.from(matchedIds))
-    .not("lwin_id", "is", null);
+  const winesWithLwin: Array<{ id: string; lwin_id: string | null }> = [];
+  for (const idChunk of chunkArray(matchedIds)) {
+    const { data, error: winesError } = await supabase
+      .from("wines")
+      .select("id, lwin_id")
+      .in("id", idChunk)
+      .not("lwin_id", "is", null);
 
-  if (!winesWithLwin || winesWithLwin.length === 0) return [];
+    if (winesError) {
+      console.error("lwin fallback wines fetch failed:", winesError);
+      Sentry.captureException(winesError, {
+        tags: { surface: "wines-enrich", phase: "lwin-wines-fetch" },
+        extra: { chunkSize: idChunk.length },
+      });
+      return [];
+    }
+    if (data) winesWithLwin.push(...data);
+  }
+
+  if (winesWithLwin.length === 0) return [];
 
   const lwinIds = [...new Set(winesWithLwin.map((w) => w.lwin_id as string))];
 
   // Fetch LWIN catalog entries for the matched LWIN IDs.
-  const { data: catalogEntries } = await supabase
-    .from("lwin_catalog")
-    .select("lwin_id, region, country, varietal, colour")
-    .in("lwin_id", lwinIds);
+  type LwinCatalogEntry = {
+    lwin_id: string;
+    region: string | null;
+    country: string | null;
+    varietal: string | null;
+    colour: string | null;
+  };
+  const catalogEntries: LwinCatalogEntry[] = [];
+  for (const lwinChunk of chunkArray(lwinIds)) {
+    const { data, error: catalogError } = await supabase
+      .from("lwin_catalog")
+      .select("lwin_id, region, country, varietal, colour")
+      .in("lwin_id", lwinChunk);
 
-  if (!catalogEntries || catalogEntries.length === 0) return [];
+    if (catalogError) {
+      console.error("lwin_catalog fetch failed:", catalogError);
+      Sentry.captureException(catalogError, {
+        tags: { surface: "wines-enrich", phase: "lwin-catalog-fetch" },
+        extra: { chunkSize: lwinChunk.length },
+      });
+      return [];
+    }
+    if (data) catalogEntries.push(...data);
+  }
+
+  if (catalogEntries.length === 0) return [];
 
   const catalogByLwinId = new Map(
     catalogEntries.map((e) => [e.lwin_id, e]),

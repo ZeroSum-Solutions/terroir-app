@@ -64,4 +64,48 @@ describe("committed service editor capability", () => {
     expect(current.current()).toBe(false); expect(current.getServiceWork()).toEqual({ form: null, failedSave: true });
     expect(current.save(a)).toBe("blocked"); expect(localStorage.getItem(forms.serviceFormKey(user, scope))).toBe(y);
   });
+  it("recovers from unsaved storage error via retry() without losing unsaved edits, while preserving CAS conflicts until reload()", async () => {
+    const key = forms.serviceFormKey(user, scope);
+    localStorage.setItem(key, JSON.stringify(a));
+    await render();
+    const setItem = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    const entered = { ...a, forms: { ...a.forms, [bottle.bottleId]: { ...a.forms[bottle.bottleId], reason: "Unsaved pour note" } } };
+    await act(async () => { expect(current.save(entered)).toBe("unsaved"); });
+    expect(current.ready).toBe(false);
+    expect(current.editor.status).toBe("unsaved");
+
+    // Once storage recovers and no other tab modified it, retry() saves the unsaved form.
+    setItem.mockRestore();
+    await act(async () => { expect(current.retry()).toBe("saved"); });
+    expect(current.ready).toBe(true);
+    expect(current.current()).toBe(true);
+    expect(current.form.forms[bottle.bottleId].reason).toBe("Unsaved pour note");
+    expect(forms.readServiceForm(localStorage, user, scope)?.forms[bottle.bottleId].reason).toBe("Unsaved pour note");
+
+    // On CAS conflict from another tab, retry() stays unsaved and preserves the other tab's record, while reload() recovers.
+    const y = JSON.stringify({ ...a, selectedId: id(904) });
+    localStorage.setItem(key, y);
+    const conflictEdit = { ...current.form, forms: { ...current.form.forms, [bottle.bottleId]: { ...current.form.forms[bottle.bottleId], reason: "Stale edit" } } };
+    await act(async () => { expect(current.save(conflictEdit)).toBe("unsaved"); });
+    await act(async () => { expect(current.retry()).toBe("unsaved"); });
+    expect(localStorage.getItem(key)).toBe(y);
+    expect(current.ready).toBe(false);
+    await act(async () => { expect(current.reload()).toBe("ready"); });
+    expect(current.ready).toBe(true);
+    expect(current.current()).toBe(true);
+    expect(current.form.selectedId).toBe(id(904));
+  });
+  it("recovers from initial unavailable storage via retry()", async () => {
+    const getItem = vi.spyOn(localStorage, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    await render();
+    expect(current.ready).toBe(false);
+    expect(current.editor.status).toBe("unavailable");
+    expect(current.recoveryNotice).toContain("could not be recovered");
+
+    getItem.mockRestore();
+    await act(async () => { expect(current.retry()).toBe("saved"); });
+    expect(current.ready).toBe(true);
+    expect(current.current()).toBe(true);
+    expect(current.recoveryNotice).toBe("");
+  });
 });

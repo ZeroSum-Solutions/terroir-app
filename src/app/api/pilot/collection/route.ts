@@ -1,6 +1,7 @@
 import { collectionAccessSchema } from "@/domains/pilot/collection/contract";
 import { collectionContext, checkCollectionRequest, commitCollection, collectionBody, CollectionBodyTooLarge } from "@/adapters/pilot/collection-api";
 import { readCollection } from "@/adapters/pilot/collection-read";
+import { pilotBodyResponse } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
 export async function GET(request: Request) { try {
     const c = await collectionContext(request);
@@ -25,7 +26,15 @@ export async function POST(request: Request) { try {
     const c = await collectionContext(request);
     if (c.kind === "response")
         return c.response;
-    const checked = checkCollectionRequest(c, JSON.parse(new TextDecoder().decode(await collectionBody(request, 20000))));
+    const rawBytes = await collectionBody(request, 20000);
+    let value: unknown;
+    try {
+        value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(rawBytes));
+    }
+    catch {
+        return pilotJson("Check your collection details.", 400);
+    }
+    const checked = checkCollectionRequest(c, value);
     if (checked.kind === "response")
         return checked.response;
     if (checked.request.command.kind === "photo")
@@ -35,5 +44,8 @@ export async function POST(request: Request) { try {
 catch (error) {
     if (error instanceof CollectionBodyTooLarge)
         return pilotJson("Operation is too large.", 413);
+    const bodyResponse = pilotBodyResponse(error);
+    if (bodyResponse)
+        return bodyResponse;
     return pilotJson("Confirmation is temporarily unavailable. Keep the operation for retry.", 503);
 } }

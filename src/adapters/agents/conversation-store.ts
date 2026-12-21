@@ -24,11 +24,11 @@ export type ConversationStoreClient = Pick<SupabaseClient, "rpc" | "from">;
 /** 0170's refusal codes (0171 raises its scope ones), mapped as the proposal adapter maps them. */
 const PROPOSAL_CODES = new Set<string>(PROPOSAL_ERROR_CODES);
 
-const REFUSALS: Readonly<Record<string, ConversationRefusalCode>> = {
-  AGENT_CONVERSATION_UNAVAILABLE: "unavailable",
-  AGENT_TURN_CLOSED: "turn_closed",
-  AGENT_CONVERSATION_INVALID: "invalid",
-};
+const REFUSALS = new Map<string, ConversationRefusalCode>([
+  ["AGENT_CONVERSATION_UNAVAILABLE", "unavailable"],
+  ["AGENT_TURN_CLOSED", "turn_closed"],
+  ["AGENT_CONVERSATION_INVALID", "invalid"],
+]);
 
 /**
  * 0171 raises `AGENT_CONVERSATION_*` and `AGENT_TURN_CLOSED` as refusals and
@@ -37,7 +37,7 @@ const REFUSALS: Readonly<Record<string, ConversationRefusalCode>> = {
  */
 export function mapConversationError(error: RpcError): Error {
   const message = (error.message ?? "").trim();
-  const refusal = REFUSALS[message];
+  const refusal = REFUSALS.get(message);
   if (refusal) return new ConversationRefusal(refusal, { cause: error });
   if (PROPOSAL_CODES.has(message)) return new ProposalError(message as ProposalErrorCode, { cause: error });
   return new ConversationStoreFault("conversation_unavailable", { cause: error });
@@ -100,6 +100,18 @@ async function read<T>(query: PromiseLike<{ data: unknown; error: RpcError | nul
 
 const scoped = (scope: ConversationScope) => ({ p_business_id: scope.businessId, p_venue_id: scope.venueId });
 
+async function readScopedConversation(
+  client: ConversationStoreClient,
+  scope: ConversationScope,
+  conversationId: string,
+): Promise<z.infer<typeof conversationRowSchema> | null> {
+  return read(
+    client.from("agent_conversations").select("id,last_turn")
+      .eq("id", conversationId).eq("business_id", scope.businessId).eq("venue_id", scope.venueId).maybeSingle(),
+    conversationRowSchema.nullable(),
+  );
+}
+
 /**
  * The 0171 conversation store over the person's session client. Writes go
  * through the SECURITY DEFINER functions, which re-derive the owner from the
@@ -123,16 +135,16 @@ export function createConversationStore(client: ConversationStoreClient): Conver
         p_status: request.status, p_reply_text: request.replyText, p_result_kind: request.resultKind, p_proposal_id: request.proposalId,
       }, completeSchema);
     },
-    history: async (_scope, conversationId, beforeTurn) => {
+    history: async (scope, conversationId, beforeTurn) => {
+      const conversation = await readScopedConversation(client, scope, conversationId);
+      if (!conversation) return [];
       const rows = await read(client.from("agent_conversation_turns").select(TURN_COLUMNS)
-        .eq("conversation_id", conversationId).eq("status", "answered").lt("turn", beforeTurn)
+        .eq("conversation_id", conversation.id).eq("status", "answered").lt("turn", beforeTurn)
         .order("turn", { ascending: false }).limit(HISTORY_TURN_LIMIT), z.array(turnRowSchema).max(HISTORY_TURN_LIMIT));
       return rows.map(toTurn).reverse();
     },
     read: async (scope, conversationId, limit): Promise<StoredConversation | null> => {
-      const conversation = await read(client.from("agent_conversations").select("id,last_turn")
-        .eq("id", conversationId).eq("business_id", scope.businessId).eq("venue_id", scope.venueId).maybeSingle(),
-      conversationRowSchema.nullable());
+      const conversation = await readScopedConversation(client, scope, conversationId);
       if (!conversation) return null;
       const rows = await read(client.from("agent_conversation_turns").select(TURN_COLUMNS)
         .eq("conversation_id", conversation.id).order("turn", { ascending: false }).limit(limit), z.array(turnRowSchema).max(limit));

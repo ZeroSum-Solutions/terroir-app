@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readPilotJson, pilotBodyResponse } from "./request-body";
+import { readPilotBytes, readPilotJson, pilotBodyResponse } from "./request-body";
 afterEach(() => vi.useRealTimers());
 const request = (body: ReadableStream<Uint8Array>, headers: Record<string, string> = {}) => new Request("http://localhost:3120/api/pilot/count", {
   method: "POST", headers, body, duplex: "half",
@@ -26,5 +26,19 @@ describe("bounded command bodies", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect((await outcome)?.status).toBe(408);
     expect(cancel).toHaveBeenCalled();
+  });
+  it("accumulates chunks dynamically without pre-allocating maxBytes", async () => {
+    const payload = new TextEncoder().encode('{"ok":true}');
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(payload.subarray(0, 5));
+        c.enqueue(payload.subarray(5));
+        c.close();
+      },
+    });
+    const maxBytes = 10 * 1024 * 1024 + 524_288;
+    const result = await readPilotBytes(request(stream), maxBytes);
+    expect(result).toEqual(payload);
+    expect(result.buffer.byteLength).toBe(payload.byteLength);
   });
 });

@@ -21,6 +21,27 @@ function isSameOrigin(request: Request): boolean {
   return origin !== null && origin === getAppOrigin();
 }
 
+function classifySignInError(
+  error: { status?: number; code?: string; name?: string } | null,
+): 429 | 503 | 401 {
+  if (!error) return 401;
+  if (error.status === 429 || error.code === "over_request_rate_limit") return 429;
+  if (
+    error.status === 0 ||
+    (error.status !== undefined && error.status >= 500) ||
+    error.status === 408 ||
+    error.name === "AuthRetryableFetchError" ||
+    error.name === "AuthUnknownError" ||
+    error.code === "request_timeout" ||
+    error.code === "hook_timeout" ||
+    error.code === "hook_timeout_after_retry" ||
+    error.code === "unexpected_failure"
+  ) {
+    return 503;
+  }
+  return 401;
+}
+
 export async function POST(request: Request): Promise<Response> {
   if (!isSameOrigin(request)) return json("Request not allowed.", 403);
 
@@ -44,6 +65,9 @@ export async function POST(request: Request): Promise<Response> {
     const supabase = session.client;
     const signedIn = await supabase.auth.signInWithPassword(input);
     if (signedIn.error || !signedIn.data.user) {
+      const status = classifySignInError(signedIn.error);
+      if (status === 429) return json("Too many sign-in attempts. Try again shortly.", 429);
+      if (status === 503) return json("Sign-in is temporarily unavailable.", 503);
       return json("Email or password was not recognized.", 401);
     }
     const verified = await supabase.auth.getUser();

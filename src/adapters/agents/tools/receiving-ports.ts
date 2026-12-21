@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { CatalogEntryRow, CatalogReadPort, ReceiptCostPort, ReceivingReadPort } from "@/domains/agents/tools";
+import { ToolRefusal, type CatalogEntryRow, type CatalogReadPort, type ReceiptCostPort, type ReceivingReadPort, type ToolScope } from "@/domains/agents/tools";
 import type { ApprovedCatalogRow } from "@/domains/pilot/receiving";
 import { readApprovedCatalog, ReceivingAdapterError, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readReceiptHistory } from "@/adapters/pilot/receiving-history";
@@ -71,10 +71,56 @@ function pageIsWhole(rows: unknown[], count: number | null | undefined, limit: n
     && rows.length === Math.min(count, limit + 1);
 }
 
+/** Total row budget for the agent catalog fallback (`listApproved`) before refusing with a narrow-search error. */
+export const APPROVED_CATALOG_FALLBACK_LIMIT = 2_000;
+const APPROVED_CATALOG_PAGE_SIZE = 1_000;
+
 export class CatalogReadUnavailable extends Error {
   constructor(reason: string) {
     super(reason);
     this.name = "CatalogReadUnavailable";
+  }
+}
+
+/**
+ * Bounded keyset-paginated fallback over `pilot_v1_approved_catalog` for agent
+ * candidate search. Reads up to `limit + 1` rows across pages (one extra row
+ * to detect overflow) and throws an explicit narrow-search refusal on overflow,
+ * leaving `readApprovedCatalog` unbounded for non-agent callers.
+ */
+async function readBoundedApprovedCatalog(
+  client: ReceivingDb,
+  scope: ToolScope,
+  limit = APPROVED_CATALOG_FALLBACK_LIMIT,
+): Promise<CatalogEntryRow[]> {
+  const rows: CatalogEntryRow[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const pageLimit = Math.min(APPROVED_CATALOG_PAGE_SIZE, limit + 1 - rows.length);
+    let query = client.from("pilot_v1_approved_catalog").select(CATALOG_COLUMNS)
+      .eq("business_id", scope.businessId).eq("venue_id", scope.venueId);
+    if (cursor !== undefined) query = query.gt("approval_id", cursor);
+    const { data, error } = await query.order("approval_id").range(0, pageLimit - 1);
+    if (error) throw new ReceivingAdapterError("approved_catalog_unavailable", { cause: error });
+    const parsed = z.array(catalogRowSchema).safeParse(data ?? []);
+    if (!parsed.success) {
+      throw new ReceivingAdapterError("approved_catalog_unreadable", { cause: parsed.error });
+    }
+    // A short page is not an end marker (a hosted row cap below 1000 would truncate silently): stop only on an empty page.
+    if (parsed.data.length === 0) return rows;
+    const firstId = parsed.data[0].approval_id;
+    const lastId = parsed.data[parsed.data.length - 1].approval_id;
+    if (cursor !== undefined && firstId <= cursor) {
+      throw new ReceivingAdapterError("approved_catalog_unreadable");
+    }
+    if (rows.length + parsed.data.length > limit) {
+      throw new ToolRefusal(
+        "invalid_input",
+        "Too many approved catalog entries to search without narrowing the query. Provide more specific producer or wine words.",
+      );
+    }
+    rows.push(...parsed.data.map(entryOf));
+    cursor = lastId;
   }
 }
 
@@ -94,9 +140,9 @@ export function createCatalogReadPort(client: ReceivingDb): CatalogReadPort {
     async readPackage(scope, packageId) {
       return (await readApprovedCatalog(client, pilotScope(scope), packageId)).map(entry);
     },
-    /** The whole venue list over `readApprovedCatalog`: exact keyset pages, the read the receiving lookup makes. */
+    /** Bounded fallback list for agent catalog search; refuses on overflow past the row budget. */
     async listApproved(scope) {
-      return (await readApprovedCatalog(client, pilotScope(scope))).map(entry);
+      return readBoundedApprovedCatalog(client, scope);
     },
     /**
      * ONE call to `pilot_agent_catalog_candidates` (migration 0173), which

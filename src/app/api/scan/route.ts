@@ -9,6 +9,7 @@
  * `withIdempotency` so retries return the cached response without
  * re-running Azure OCR or Claude extraction.
  */
+import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { assertInvoiceExtractionConfigured } from "@/adapters/llm/anthropic-invoice-extraction";
@@ -60,6 +61,29 @@ const InvoiceFilesSchema = z.object({
     .union([fileField, z.array(fileField).min(1)])
     .transform((value) => (Array.isArray(value) ? value : [value])),
 });
+
+function isSafeTenantStoragePath(
+  imagePath: string,
+  restaurantId: string,
+): boolean {
+  if (
+    imagePath.includes("\\") ||
+    imagePath.includes("\0") ||
+    /%(?:2e|2f|5c)/i.test(imagePath)
+  ) {
+    return false;
+  }
+  const segments = imagePath.split("/");
+  if (
+    segments.some(
+      (segment) => segment === "" || segment === "." || segment === "..",
+    )
+  ) {
+    return false;
+  }
+  const normalized = path.posix.normalize(imagePath);
+  return normalized.startsWith(`${restaurantId}/`);
+}
 
 function isStorageNotFound(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -136,7 +160,7 @@ async function postInvoiceScan(request: NextRequest) {
           ". Allowed: jpeg, png, heic, pdf.",
       );
     }
-    if (!imagePath.startsWith(restaurantId + "/")) {
+    if (!isSafeTenantStoragePath(imagePath, restaurantId)) {
       return Errors.notFound("Image");
     }
 

@@ -100,13 +100,18 @@ export function computeBadges(input: BadgeInput): Badge[] {
   // "No pours in 90 days" fires on stock received yesterday, which is how a
   // badge row becomes noise on its first week.
   if (onHand > 0 && input.lastPutAwayAt !== null) {
-    const since = input.lastDepletionAt ?? input.lastPutAwayAt;
+    const putAwayTime = parseIsoDateUtc(input.lastPutAwayAt);
+    const depletionTime =
+      input.lastDepletionAt !== null ? parseIsoDateUtc(input.lastDepletionAt) : null;
+    const hasDepletionSincePutAway =
+      putAwayTime !== null && depletionTime !== null && depletionTime >= putAwayTime;
+    const since = hasDepletionSincePutAway ? input.lastDepletionAt! : input.lastPutAwayAt;
     const days = daysBetween(since, input.asOf);
     if (days !== null && days > input.deadStockDays) {
       badges.push({
         kind: "slow_mover",
         label: "Slow mover",
-        rule: input.lastDepletionAt
+        rule: hasDepletionSincePutAway
           ? `Nothing has sold in ${days} days; your dead-stock threshold is ${input.deadStockDays}.`
           : `Nothing has sold since it was put away ${days} days ago; your dead-stock threshold is ${input.deadStockDays}.`,
       });
@@ -148,9 +153,14 @@ export function computeBadges(input: BadgeInput): Badge[] {
  * date rather than a wrong number, so a bad row goes quiet instead of raising
  * a confident false badge.
  */
+function parseIsoDateUtc(iso: string): number | null {
+  const ts = new Date(`${iso}T00:00:00Z`).getTime();
+  return Number.isNaN(ts) ? null : ts;
+}
+
 function daysBetween(iso: string, asOf: string): number | null {
-  const then = new Date(`${iso}T00:00:00Z`);
-  const now = new Date(`${asOf}T00:00:00Z`);
-  if (Number.isNaN(then.getTime()) || Number.isNaN(now.getTime())) return null;
-  return Math.floor((now.getTime() - then.getTime()) / 86_400_000);
+  const then = parseIsoDateUtc(iso);
+  const now = parseIsoDateUtc(asOf);
+  if (then === null || now === null) return null;
+  return Math.floor((now - then) / 86_400_000);
 }

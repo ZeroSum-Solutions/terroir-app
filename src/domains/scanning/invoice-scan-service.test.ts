@@ -238,3 +238,71 @@ describe("processInvoiceScanOnce multi-page batching (BND-081 / TER-CF-032)", ()
     expect(mergedOcr.rawText).toContain("PAGE TWO RAW TEXT");
   });
 });
+
+describe("processInvoiceScanOnce invoice_date sanitization", () => {
+  function makePersistCapturingSupabase() {
+    const updatePayloads: Record<string, unknown>[] = [];
+    const node: Record<string, unknown> = {};
+    node.eq = vi.fn(() => node);
+    node.select = vi.fn(() => node);
+    node.then = (resolve: (v: unknown) => void) =>
+      Promise.resolve({ data: [{ id: "scan-a" }], error: null }).then(resolve);
+    const supabase = {
+      from: vi.fn(() => ({
+        update: vi.fn((payload: Record<string, unknown>) => {
+          updatePayloads.push(payload);
+          return node;
+        }),
+      })),
+    };
+    return { supabase, updatePayloads };
+  }
+
+  it.each([
+    { raw: "2026-07-24", expected: "2026-07-24" },
+    { raw: "Apr 15, 2026", expected: "2026-04-15" },
+    { raw: "03/15/2026", expected: "2026-03-15" },
+    { raw: "2026-02-30", expected: null },
+    { raw: "2026-13-01", expected: null },
+    { raw: "99999-01-01", expected: null },
+    { raw: "12345", expected: null },
+    { raw: "N/A", expected: null },
+    { raw: "—", expected: null },
+  ])("persists invoice_date=$expected when extracted invoiceDate is $raw", async ({ raw, expected }) => {
+    mockExtractOcr.mockResolvedValue({ rawText: "invoice text", tables: [] });
+    mockExtractFromOcr.mockResolvedValue({
+      distributor: "Distributor",
+      invoiceNumber: "INV-1",
+      invoiceDate: raw,
+      lineItems: [
+        {
+          name: "Volnay",
+          producer: "Domaine Test",
+          vintage: 2022,
+          varietal: "Pinot Noir",
+          region: "Burgundy",
+          qty: 1,
+          unitCost: 42,
+          currency: "USD",
+          format: "750ml",
+          confidence: 0.99,
+          lowFields: [],
+        },
+      ],
+    });
+    const { supabase, updatePayloads } = makePersistCapturingSupabase();
+
+    const result = await processInvoiceScanOnce({
+      supabase: supabase as never,
+      restaurantId: "restaurant-a",
+      userId: "user-a",
+      fileBuffer: Buffer.from("invoice"),
+      mimeType: "image/jpeg",
+      preCreatedScanId: "scan-a",
+    });
+
+    expect(result.status).toBe(200);
+    expect(updatePayloads).toHaveLength(1);
+    expect(updatePayloads[0].invoice_date).toBe(expected);
+  });
+});

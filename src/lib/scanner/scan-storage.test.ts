@@ -66,8 +66,26 @@ beforeEach(() => {
 describe("saveScan / loadScan", () => {
   it("round-trips a scan through localStorage", async () => {
     const { loadScan, saveScan } = await import("./scan-storage");
-    saveScan(baseScan);
+    const scanWithExtras: Scan = {
+      ...baseScan,
+      scanId: "scan-abc-123",
+      arithmetic: {
+        ok: false,
+        issues: [
+          {
+            type: "line_mismatch",
+            lineIndex: 0,
+            message: "qty * unitCost does not match lineTotal",
+            expected: 24,
+            actual: 48,
+          },
+        ],
+      },
+    };
+    saveScan(scanWithExtras);
     const loaded = loadScan();
+    expect(loaded?.scanId).toBe(scanWithExtras.scanId);
+    expect(loaded?.arithmetic).toEqual(scanWithExtras.arithmetic);
     expect(loaded?.source).toEqual(baseScan.source);
     expect(loaded?.items).toEqual(baseScan.items);
     expect(loaded?.edits).toEqual(baseScan.edits);

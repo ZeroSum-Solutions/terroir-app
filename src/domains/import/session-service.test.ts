@@ -117,5 +117,40 @@ describe("getImportSessionProgress — derived status", () => {
     const progress = await getImportSessionProgress(supabase as never, SESSION_ID);
 
     expect(progress?.status).toBe("reverted");
+    expect(progress?.totals).toEqual({ total: 0, applied: 0, excluded: 0, pending: 0, eligibleNotApplied: 0 });
+    expect(progress?.allApplied).toBe(false);
+  });
+
+  it("excludes reverted batches from totals and completion state when replacement chunks are completed", async () => {
+    const batches: Batch[] = [
+      { id: "b1-reverted", chunk_index: 1, status: "reverted" },
+      { id: "b1-active", chunk_index: 1, status: "completed" },
+      { id: "b2-active", chunk_index: 2, status: "completed" },
+    ];
+    const supabase = makeSupabase({ status: "in_progress", declared_chunk_total: 2 }, batches, {
+      "b1-reverted": UNSETTLED,
+      "b1-active": SETTLED,
+      "b2-active": SETTLED,
+    });
+
+    const progress = await getImportSessionProgress(supabase as never, SESSION_ID);
+
+    expect(progress?.totals).toEqual({ total: 10, applied: 10, excluded: 0, pending: 0, eligibleNotApplied: 0 });
+    expect(progress?.allChunksPresent).toBe(true);
+    expect(progress?.allApplied).toBe(true);
+    expect(progress?.status).toBe("completed");
+  });
+
+  it("never derives 'completed' when every batch in an in_progress session is reverted", async () => {
+    const batches: Batch[] = [{ id: "b1", chunk_index: 1, status: "reverted" }];
+    const supabase = makeSupabase({ status: "in_progress", declared_chunk_total: null }, batches, {
+      b1: SETTLED,
+    });
+
+    const progress = await getImportSessionProgress(supabase as never, SESSION_ID);
+
+    expect(progress?.totals).toEqual({ total: 0, applied: 0, excluded: 0, pending: 0, eligibleNotApplied: 0 });
+    expect(progress?.allApplied).toBe(false);
+    expect(progress?.status).toBe("in_progress");
   });
 });

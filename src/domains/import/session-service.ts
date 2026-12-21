@@ -122,7 +122,9 @@ export async function getImportSessionProgress(
     });
   }
 
-  const totals = chunks.reduce<BatchCounts>(
+  const activeChunks = chunks.filter((c) => c.status !== "reverted");
+
+  const totals = activeChunks.reduce<BatchCounts>(
     (sum, chunk) => ({
       total: sum.total + chunk.counts.total,
       applied: sum.applied + chunk.counts.applied,
@@ -143,7 +145,7 @@ export async function getImportSessionProgress(
   let allChunksPresent: boolean | null = null;
   if (sessionRow.declared_chunk_total !== null) {
     const presentIndices = new Set(
-      chunks.filter((c) => c.status !== "reverted").map((c) => c.chunkIndex).filter((i): i is number => i !== null),
+      activeChunks.map((c) => c.chunkIndex).filter((i): i is number => i !== null),
     );
     allChunksPresent = true;
     for (let i = 1; i <= sessionRow.declared_chunk_total; i++) {
@@ -154,18 +156,20 @@ export async function getImportSessionProgress(
     }
   }
 
-  const allApplied = chunks.every((c) => c.counts.eligibleNotApplied === 0 && c.counts.pending === 0);
+  const allApplied =
+    activeChunks.length > 0 &&
+    activeChunks.every((c) => c.counts.eligibleNotApplied === 0 && c.counts.pending === 0);
 
   // Nothing ever promotes import_sessions.status out of its default
   // 'in_progress' — only revert_import_session (0110) writes a session
   // status, and only to 'reverted'. Derive 'completed' here instead of
   // writing it: every expected chunk has arrived and every child batch is
   // fully settled. Purely a reporting derivation — never overrides a
-  // 'reverted' session, and chunks.length === 0 (no batches yet) never
-  // reports 'completed' even though `.every()` on an empty array is
-  // vacuously true.
+  // 'reverted' session, and activeChunks.length === 0 (no non-reverted
+  // batches) never reports 'completed' even though `.every()` on an empty
+  // array is vacuously true.
   const status =
-    sessionRow.status === "in_progress" && chunks.length > 0 && allChunksPresent !== false && allApplied
+    sessionRow.status === "in_progress" && activeChunks.length > 0 && allChunksPresent !== false && allApplied
       ? "completed"
       : sessionRow.status;
 

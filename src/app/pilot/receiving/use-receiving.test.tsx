@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Legacy no-cost interactions: the new separately tested cost capability is absent.
 vi.mock("./cost-api", async (original) => ({ ...await original<typeof import("./cost-api")>(), loadCostPermission: async () => false }));
 import { installPilotSessionBridge } from "@/lib/pilot/navigation-events";
+import { saveDeliveryDraftAgainst, readDeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
+import { confirmDeliveryRow, editDeliveryRow, newDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
+import { preparePendingReceipt } from "./pending-receipt";
 import { useReceiving } from "./use-receiving";
 
 const scopeA = { actorUserId: "10000000-0000-4000-8000-000000000001", businessId: "10000000-0000-0000-0000-000000000002", venueId: "20000000-0000-0000-0000-000000000001", businessName: "Business", venueName: "A", role: "staff" };
@@ -87,5 +90,47 @@ describe("useReceiving standalone context changes", () => {
       expect(new URL(String(fetchMock.mock.calls.at(-1)![0]), "http://localhost").searchParams.get("venueId")).toBe(scopeB.venueId);
       expect(container.querySelector("[data-context]")?.textContent).toBe("B");
     } finally { dispose(); }
+  });
+  it("resets busy and workingRef when confirm() returns early at the pre-transport guard", async () => {
+    const operationKey = "50000000-0000-4000-8000-000000000001";
+    const submission = {
+      operationKey, approvalId: candidate.approvalId, packageId: candidate.packageId,
+      packageCount: 1, packageVolumeMl: candidate.volumeMl, sourceRef: "INV-1", expectedActorUserId: scopeA.actorUserId,
+    };
+    const partition = { actorUserId: scopeA.actorUserId, businessId: scopeA.businessId, venueId: scopeA.venueId };
+    const snap = readDeliveryDraftSnapshot(partition, () => "60000000-0000-4000-8000-000000000001");
+    const typedCandidate = { ...candidate, vintageKind: "unknown" as const };
+    const row = confirmDeliveryRow(editDeliveryRow(newDeliveryRow("60000000-0000-4000-8000-000000000002", 1, "Synthetic Wine", "INV-1"), {
+      candidate: typedCandidate, operationKey, planned: "1", arrived: "1", accepted: "1", excluded: "0",
+    }));
+    const preparedRow = { ...row, status: "prepared" as const, submission };
+    saveDeliveryDraftAgainst(snap, { ...snap.value, activeRowId: null, rows: [preparedRow] });
+    preparePendingReceipt(scopeA, typedCandidate, submission);
+
+    const fetchMock = vi.fn().mockResolvedValue(respond({ scope: scopeA }));
+    vi.stubGlobal("fetch", fetchMock);
+    let latest!: ReturnType<typeof useReceiving>;
+    function ConfirmHarness() {
+      latest = useReceiving(scopeA);
+      return <output data-busy>{String(latest.busy)}</output>;
+    }
+    const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+    await act(async () => root.render(<ConfirmHarness />));
+    expect(latest.pending).not.toBeNull();
+
+    const setItemSpy = vi.spyOn(localStorage, "setItem");
+    const event = { preventDefault() {} } as unknown as React.FormEvent<HTMLFormElement>;
+    await act(async () => latest.confirm(event));
+
+    // Confirm exited early before transport, and both busy and workingRef were reset.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(latest.busy).toBe(false);
+    expect(container.querySelector("[data-busy]")?.textContent).toBe("false");
+
+    // Re-invoking confirm() is not blocked by a stale workingRef.
+    const callsBefore = setItemSpy.mock.calls.length;
+    await act(async () => latest.confirm(event));
+    expect(setItemSpy.mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(latest.busy).toBe(false);
   });
 });

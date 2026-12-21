@@ -36,4 +36,40 @@ describe("authenticated append-only receipt correction route", () => {
     const split = fakeSupabase({ relations: { scope_grants: { data: [{ ...grant, can_receive: false }, { ...grant, can_correct: false }], error: null } } });
     mocks.create.mockResolvedValue(split.client); expect((await POST(request(value))).status).toBe(403); expect(split.calls.rpc).toHaveLength(0);
   });
+  it("normalizes uppercase UUIDs so post-commit matchingCorrection succeeds for reverse and replace", async () => {
+    const upperReverse = {
+      ...command,
+      operationKey: OPERATION_KEY.toUpperCase(),
+      expectedActorUserId: actorUserId.toUpperCase(),
+      receiptId: RECEIPT.toUpperCase(),
+    };
+    const fakeReverse = fakeSupabase({
+      relations: { scope_grants: { data: [grant], error: null } },
+      rpc: { data: rpcResult({ kind: "reverse", receipt_id: null, reversed_receipt_id: RECEIPT }), error: null },
+    });
+    mocks.create.mockResolvedValue(fakeReverse.client);
+    const reverseRes = await POST(request(upperReverse));
+    expect(reverseRes.status).toBe(200);
+    expect((await reverseRes.json()).canonicalSubmission).toBe(JSON.stringify(command));
+
+    const lowerReplace = {
+      ...command,
+      mode: "replace",
+      replacement: { approvalId: APPROVAL, packageId: PACKAGE, packageCount: 3, packageVolumeMl: 750 },
+    };
+    const upperReplace = {
+      ...upperReverse,
+      mode: "replace",
+      replacement: { approvalId: APPROVAL.toUpperCase(), packageId: PACKAGE.toUpperCase(), packageCount: 3, packageVolumeMl: 750 },
+    };
+    const fakeReplace = fakeSupabase({
+      relations: { scope_grants: { data: [grant], error: null }, pilot_v1_approved_catalog: { data: [catalogRow()], error: null } },
+      rpc: { data: rpcResult({ kind: "replace", receipt_id: "b1000000-0000-0000-0000-000000000002", reversed_receipt_id: RECEIPT,
+        event_ids: ["c1000000-0000-0000-0000-000000000001", "c1000000-0000-0000-0000-000000000002"] }), error: null },
+    });
+    mocks.create.mockResolvedValue(fakeReplace.client);
+    const replaceRes = await POST(request(upperReplace));
+    expect(replaceRes.status).toBe(200);
+    expect((await replaceRes.json()).canonicalSubmission).toBe(JSON.stringify(lowerReplace));
+  });
 });

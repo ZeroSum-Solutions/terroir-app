@@ -8,6 +8,7 @@ import type { LineItem, Scan } from "@/lib/scanner/types";
 import type { Database } from "@/types/database";
 import { validateInvoiceArithmetic } from "./invoice-arithmetic";
 import { readInvoicePages } from "./invoice-extraction-stage";
+import { parseInvoiceDate } from "./invoice-scan-ledger";
 import { withScanSpan } from "./scan-telemetry";
 
 const OCR_STATUS = {
@@ -36,6 +37,32 @@ function failureReason(error: unknown): string {
   if (error instanceof OcrError) return `ocr_${error.code}`;
   if (error instanceof AiExtractError) return `ai_${error.code}`;
   return "unexpected_error";
+}
+
+/**
+ * Validate/normalize an extracted invoice date to a real YYYY-MM-DD string or
+ * null so malformed model/OCR strings never crash Postgres's `date` column.
+ */
+function sanitizeInvoiceDate(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "—" || trimmed === "-" || /^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    const dt = new Date(Date.UTC(year, month - 1, day));
+    return dt.getUTCFullYear() === year &&
+      dt.getUTCMonth() === month - 1 &&
+      dt.getUTCDate() === day
+      ? trimmed
+      : null;
+  }
+  const parsed = parseInvoiceDate(trimmed);
+  return parsed && /^\d{4}-\d{2}-\d{2}$/.test(parsed) ? parsed : null;
 }
 
 export type ProcessInvoiceScanInput = {
@@ -231,7 +258,7 @@ export async function processInvoiceScanOnce(
     const updatePayload: Record<string, unknown> = {
       distributor_name: result.source.distributor,
       invoice_number: result.source.invoiceNo === "—" ? null : result.source.invoiceNo,
-      invoice_date: result.source.invoiceDate,
+      invoice_date: sanitizeInvoiceDate(result.source.invoiceDate),
       ocr_text: JSON.parse(JSON.stringify(ocr)),
       parsed_line_items: JSON.parse(JSON.stringify(parsed.lineItems)),
       final_line_items: JSON.parse(JSON.stringify(items)),

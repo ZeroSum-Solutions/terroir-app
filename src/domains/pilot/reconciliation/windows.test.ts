@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Balance, ReconciliationInput, ReconciliationResult } from "./contract";
 import { reconcile } from "./index";
 import {
-  abstention, after, before, chain, correction, cutoff, id, link, loss, named, only, pour,
+  abstention, after, before, chain, correction, cutoff, early, id, link, loss, named, only, pour,
   receipt, refund, reverse, sale, table, transfer, undo, voided,
 } from "./fixtures.test-helper";
 
@@ -119,6 +119,57 @@ describe("two chained windows: the count at the first cutoff opens the second", 
     expect(first.effects.map(item => item.id)).toEqual([correction.id]);
     expect(table(second)).toEqual([1630, 1630, 1500, -130, -40]);
     expect(named(second)).toEqual([["reversal_of_earlier_window", -90, ids(correction.id, reverse.id)]]);
+  });
+
+  it("uses each sale for at most one return across adjacent windows", () => {
+    const firstRefund = { ...refund, quantityMl: 150, occurredAt: cutoff };
+    const secondVoid = { ...voided, occurredAt: later };
+    const pool = { observations: [sale, firstRefund, secondVoid] };
+    const [firstInput, secondInput] = chain(pool, 1500, 1650);
+    const first = only(reconcile(firstInput));
+    const secondResult = reconcile(secondInput);
+    const second = only(secondResult);
+    expect(table(first)).toEqual([1350, 1500, 1500, 150, 0]);
+    expect(named(first)).toEqual([
+      ["void_or_refund", 0, [firstRefund.id]],
+      ["void_or_refund", 150, ids(firstRefund.id, sale.id)],
+    ]);
+    expect(table(second)).toEqual([1500, 1500, 1650, 150, 150]);
+    expect(named(second)).toEqual([["void_or_refund", 0, [secondVoid.id]]]);
+    secondInput.observations = [sale, { ...firstRefund, id: id(49) }, secondVoid];
+    expect(reconcile(secondInput).inputSha256).not.toBe(secondResult.inputSha256);
+  });
+
+  it("lets a second-window return take an older unused sale when the first window used the newer one", () => {
+    const olderSale = { ...sale, id: id(43), sourceEventId: "line-old", occurredAt: early, recordedAt: early };
+    const firstRefund = { ...refund, quantityMl: 150, occurredAt: cutoff };
+    const secondVoid = { ...voided, occurredAt: later };
+    const pool = { observations: [olderSale, sale, firstRefund, secondVoid] };
+    const [first, second] = both(chain(pool, 1500, 1650));
+    expect(named(first)).toEqual([
+      ["void_or_refund", 0, [firstRefund.id]],
+      ["void_or_refund", 150, ids(firstRefund.id, sale.id)],
+    ]);
+    expect(named(second)).toEqual([
+      ["void_or_refund", 0, [secondVoid.id]],
+      ["void_or_refund", 150, ids(secondVoid.id, olderSale.id)],
+    ]);
+  });
+
+  it("does not let an earlier return consume a sale that became unlinked only after opening", () => {
+    const firstRefund = { ...refund, quantityMl: 150, occurredAt: cutoff };
+    const secondVoid = { ...voided, occurredAt: later };
+    const pool = {
+      observations: [sale, firstRefund, secondVoid],
+      events: [pour, { ...undo, occurredAt: later }],
+      links: [link],
+    };
+    const [first, second] = both(chain(pool, 1350, 1500));
+    expect(named(first)).toEqual([["void_or_refund", 0, [firstRefund.id]]]);
+    expect(named(second)).toEqual([
+      ["void_or_refund", 0, [secondVoid.id]],
+      ["void_or_refund", 150, ids(secondVoid.id, sale.id)],
+    ]);
   });
 });
 

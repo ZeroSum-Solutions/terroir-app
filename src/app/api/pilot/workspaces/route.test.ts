@@ -8,14 +8,17 @@ import { GET } from "./route";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const context = { businessId: id(1), businessName: "Venue owner", venueId: id(2), venueName: "North", role: "staff" };
 const grant = { actor_id: id(4), tenant_id: id(1), tenant_kind: "business", scope_kind: "venue", venue_id: id(2), revoked_at: null, can_receive: false, can_correct: false, can_service: true, can_count: false, can_manage_collection: false };
-const grantResult = { data: [grant] as Record<string, unknown>[], error: null as null | { code: string } };
-const active = vi.fn(() => Promise.resolve(grantResult));
+const grantResult = { data: [grant] as Record<string, unknown>[], error: null as null | { code: string }, count: undefined as number | undefined };
+const range = vi.fn(() => Promise.resolve(grantResult));
+const order = vi.fn(() => ({ range }));
+const active = vi.fn(() => ({ order }));
 const actorFilter = vi.fn(() => ({ is: active }));
 const from = vi.fn(() => ({ select: () => ({ eq: actorFilter }) }));
 
 beforeEach(() => {
   vi.clearAllMocks();
-  grantResult.data = [{ ...grant }]; grantResult.error = null;
+  grantResult.data = [{ ...grant }]; grantResult.error = null; grantResult.count = undefined;
+  range.mockImplementation(() => Promise.resolve(grantResult));
   mocks.create.mockResolvedValue({ from });
   mocks.personal.mockResolvedValue({ kind: "listed", actorUserId: id(3), actorId: id(4), contexts: [] });
   mocks.business.mockResolvedValue({ kind: "resolved", actorUserId: id(3), actorId: id(4), context });
@@ -30,12 +33,32 @@ describe("authenticated workspace projection", () => {
     expect(await response.json()).toEqual({ contexts: [{ kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "North", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } }] });
   });
 
-  it("requests only unrevoked grants for the ledger actor", async () => {
+  it("requests only unrevoked grants for the ledger actor in stable id order", async () => {
     const response = await GET(new Request("http://localhost/api/pilot/workspaces"));
     expect(response.status).toBe(200);
     expect(from).toHaveBeenCalledWith("scope_grants");
     expect(actorFilter).toHaveBeenCalledWith("actor_id", id(4));
     expect(active).toHaveBeenCalledWith("revoked_at", null);
+    expect(order).toHaveBeenCalledWith("id");
+    expect(range).toHaveBeenCalledWith(0, 499);
+  });
+
+  it("pages through more than 1,000 grants and fails closed on incomplete count", async () => {
+    const padding = Array.from({ length: 500 }, () => ({ ...grant, can_count: false }));
+    range
+      .mockResolvedValueOnce({ data: padding, error: null, count: 1001 })
+      .mockResolvedValueOnce({ data: padding, error: null, count: undefined })
+      .mockResolvedValueOnce({ data: [{ ...grant, can_count: true }], error: null, count: undefined });
+    const full = await GET(new Request("http://localhost/api/pilot/workspaces"));
+    expect(full.status).toBe(200);
+    expect((await full.json()).contexts[0].capabilities.count).toBe(true);
+    expect(range).toHaveBeenNthCalledWith(1, 0, 499);
+    expect(range).toHaveBeenNthCalledWith(2, 500, 999);
+    expect(range).toHaveBeenNthCalledWith(3, 1000, 1499);
+
+    range.mockResolvedValueOnce({ data: [grant], error: null, count: 2 });
+    const short = await GET(new Request("http://localhost/api/pilot/workspaces"));
+    expect(short.status).toBe(503);
   });
 
   it("rejects a different ledger actor even when the auth user stays the same", async () => {

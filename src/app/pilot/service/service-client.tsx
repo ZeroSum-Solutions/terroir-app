@@ -14,7 +14,7 @@ import { captureWorkflowAdmission, assertWorkflowAdmissionCurrent, verifyWorkflo
 import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { BottleGauge } from "./bottle-gauge";
 import styles from "./pilot-flow.module.css";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useServiceEditor } from "./use-service-editor";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -44,6 +44,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const reason = draft?.reason ?? "";
   const sameBottlePresent = draft?.sameBottlePresent ?? false;
   const [formNotice, setFormNotice] = useState<{ message: string; tone: "risk" | "retained" }>({ message: "", tone: "retained" });
+  const submittingRef = useRef(false);
   // A confirmed request never replaces the aggregate forms record. Another
   // visible window may have added a different form while its ACK was pending.
   const operation = usePhysicalOperation(data, "service", () => refresh());
@@ -89,7 +90,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   }
   function clearForm() { if (!editor.current() || !selectedId || operation.pending || operation.busy) return; const forms = { ...form.forms }; delete forms[selectedId]; persist({ ...form, forms }); }
   async function submitScoped(request: PhysicalRequest) {
-    if (!editor.current()) return;
+    if (submittingRef.current || !editor.current()) return;
+    submittingRef.current = true;
     const captured = editor.editor, token = captured.snapshot;
     try {
       if (!token) throw new Error("service_form_unavailable");
@@ -105,9 +107,10 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
         return true;
       });
     } catch { if (editor.current()) setFormNotice({ message: "Service or placement recovery changed. Keep both retained reviews; reload before sending.", tone: "risk" }); }
+    finally { submittingRef.current = false; }
   }
   async function submit() {
-    if (!editor.current() || !selected || !action || locked) return;
+    if (submittingRef.current || !editor.current() || !selected || !action || locked) return;
     try {
       const operationKey = crypto.randomUUID();
       let input: ServiceCommandInput;
@@ -150,6 +153,18 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     <p role="status" aria-label="Physical bottle search results" aria-atomic="true" className="text-control text-ink-soft">{selected && !visible.some(row => row.bottle.bottleId === selected.bottle.bottleId) ? selected.bottle.status === "closed" ? `${!visible.length ? currentQuery ? "No other physical bottles match this search. " : "No other open or sealed physical bottles. Received lots may need physical IDs prepared below. " : ""}This selected bottle is recorded as closed. It remains visible for review.${draft ? " Its current form remains in this tab." : ""}` : `${!visible.length ? "No physical bottles match this search. " : ""}The selected bottle remains visible${draft ? " with its current form" : ""}; it does not match this search.` : !visible.length ? "No physical bottles match. Received lots may need physical IDs prepared below." : ""}</p>
 
     <p role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{editor.recoveryNotice || formNotice.message}</p>
+    {storageBlocked && editor.editor.status === "unsaved" ? <div className="flex flex-wrap gap-sm"><PressButton onClick={() => {
+      const result = editor.retry();
+      if (result === "saved") setFormNotice({ message: "Bottle form retained on this browser. Stock has not changed.", tone: "retained" });
+      else if (result === "unsaved") setFormNotice({ message: "The bottle form could not be retained. Storage is unavailable or changed in another tab.", tone: "risk" });
+    }}>Retry retaining bottle form</PressButton><PressButton onClick={() => {
+      const result = editor.reload();
+      if (result === "ready") setFormNotice({ message: "Reloaded saved bottle forms from browser storage.", tone: "retained" });
+    }}>Reload saved bottle forms</PressButton></div> : null}
+    {storageBlocked && editor.editor.status === "unavailable" ? <div className="flex flex-wrap gap-sm"><PressButton onClick={() => {
+      const result = editor.retry();
+      if (result === "saved") setFormNotice({ message: "Bottle forms recovered from browser storage.", tone: "retained" });
+    }}>Retry storage recovery</PressButton></div> : null}
     <section aria-label="Received lots awaiting physical IDs"><h3 className="font-serif text-subheading">Prepare received bottles</h3><p className="mt-xs text-control text-grey">Preparation assigns stable physical IDs to received stock. It does not add or deduct stock.</p><ul className="mt-md grid gap-sm">{data.lots.filter((lot) => lot.materializedCount === 0 && lot.packageCount > 0).map((lot) => <li key={`${lot.lotId}:${lot.custodyLocationId}`} className="rounded-card border border-edge p-md"><p className="text-control">{lot.locationLabel} · {lot.identity.producerName} {lot.identity.wineName} · {lot.packageCount} {lot.packageCount === 1 ? "package" : "packages"}</p><PressButton className="mt-sm" disabled={locked || dirty} onClick={() => void prepare(lot.lotId)}>Prepare physical bottle IDs</PressButton></li>)}</ul></section>
   </div>;
 }

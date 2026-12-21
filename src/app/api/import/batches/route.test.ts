@@ -238,6 +238,34 @@ describe("POST /api/import/batches", () => {
     expect(mockConfirmImportBatch).not.toHaveBeenCalled();
   });
 
+  it.each(["5001", "12000", "50001"])(
+    "accepts acknowledgedMissingProducerRows=%s (> MAX_ROWS) for chunked confirm",
+    async (count) => {
+      allow();
+      mockConfirmImportBatch.mockResolvedValue({
+        ok: true,
+        alreadyExists: false,
+        batchId: "batch-1",
+        totalRows: 1,
+        summary: { totalRows: 1 },
+      });
+      const response = await POST(
+        multipartRequest(new File(["wine name,quantity\nA.F. Gros Richebourg,1"], "cellar.csv", { type: "text/csv" }), {
+          acknowledgedMissingProducerRows: count,
+        }),
+      );
+      expect(response.status).toBe(201);
+      expect(mockConfirmImportBatch).toHaveBeenCalledWith(
+        expect.anything(),
+        "restaurant-a",
+        "user-a",
+        "cellar.csv",
+        expect.any(Buffer),
+        expect.objectContaining({ acknowledgedMissingProducerRows: Number(count) }),
+      );
+    },
+  );
+
   it("rejects malformed JSON in rowOverrides before calling confirmImportBatch", async () => {
     allow();
     const response = await POST(

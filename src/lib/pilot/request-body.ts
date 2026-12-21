@@ -10,7 +10,7 @@ export async function readPilotBytes(request: Request, maxBytes: number, totalMi
   if (Number(request.headers.get("content-length")) > maxBytes) throw new PilotBodyError("too_large");
   if (!request.body) throw new PilotBodyError("invalid");
   const reader = request.body.getReader();
-  const bytes = new Uint8Array(maxBytes);
+  const chunks: Uint8Array[] = [];
   let length = 0;
   let finished = false;
   let timer: ReturnType<typeof setTimeout>;
@@ -24,11 +24,22 @@ export async function readPilotBytes(request: Request, maxBytes: number, totalMi
     while (true) {
       const chunk = await Promise.race([reader.read(), deadline]);
       if (chunk.done) { finished = true; break; }
-      if (length + chunk.value.byteLength > maxBytes) throw new PilotBodyError("too_large");
-      bytes.set(chunk.value, length);
-      length += chunk.value.byteLength;
+      const value = chunk.value;
+      if (length + value.byteLength > maxBytes) throw new PilotBodyError("too_large");
+      if (value.byteLength > 0) {
+        chunks.push(value);
+        length += value.byteLength;
+      }
     }
-    return bytes.subarray(0, length);
+    if (chunks.length === 0) return new Uint8Array(0);
+    if (chunks.length === 1) return chunks[0];
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
   } finally {
     clearTimeout(timer!);
     if (!finished) void reader.cancel().catch(() => {});

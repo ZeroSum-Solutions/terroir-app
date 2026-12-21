@@ -37,13 +37,15 @@ export const CreateSessionBodySchema = z.object({
 // session fields below). OPTIONAL here on purpose: absence is meaningful
 // and is the thing checkMissingProducerAcknowledgement refuses, so it must
 // reach the domain as `undefined` rather than being defaulted to a number
-// at the request boundary. Bounded by MAX_ROWS — no file can legitimately
-// have more producer-less rows than it has rows.
+// at the request boundary. NOT bounded by MAX_ROWS — chunked confirm sends
+// the whole file's acknowledged count with every chunk (a multi-chunk
+// import can legitimately have >MAX_ROWS producer-less rows across the
+// whole file), so only integer/non-negative/safe-integer bounds apply.
 export const AcknowledgedMissingProducerRowsFieldSchema = z.coerce
   .number()
   .int()
   .min(0)
-  .max(MAX_ROWS)
+  .max(Number.MAX_SAFE_INTEGER)
   .optional();
 
 export const ConfirmBatchSessionFieldsSchema = z.object({

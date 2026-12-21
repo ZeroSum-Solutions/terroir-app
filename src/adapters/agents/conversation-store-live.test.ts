@@ -78,6 +78,7 @@ describe.skipIf(!runLive).sequential("agent conversation store (live)", () => {
       const otherVenue = { businessId: seeded.ids.businesses.a, venueId: seeded.ids.venues.a2 };
       await expect(owner.begin(otherVenue, { ...later, turn: 3, requestHash: hash(3) })).rejects.toBeInstanceOf(Error);
       expect(await owner.read(otherVenue, id, 50)).toBeNull();
+      expect(await owner.history(otherVenue, id, 3)).toEqual([]);
 
       // Direct table writes are refused for a signed-in person.
       const client = await signIn(seeded, "a1");

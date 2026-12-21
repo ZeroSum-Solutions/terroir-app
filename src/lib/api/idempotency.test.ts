@@ -319,4 +319,85 @@ describe("withIdempotency", () => {
     // A fresh insert happened for this tenant (no conflict).
     expect(events).toContain(`insert ${KEY_A}`);
   });
+
+  it.each([429, 503])(
+    "does not cache %i responses and releases the claim row so retries succeed",
+    async (transientStatus) => {
+      const { client, rows, events } = makeFakeClient();
+      const handler = vi
+        .fn()
+        .mockResolvedValueOnce({
+          status: transientStatus,
+          body: { error: "transient failure" },
+        })
+        .mockResolvedValueOnce({
+          status: 201,
+          body: { scanId: "s-retry" },
+        });
+
+      const first = await withIdempotency({
+        supabase: client,
+        restaurantId: RESTAURANT,
+        key: KEY_A,
+        handler,
+      });
+
+      expect(first).toEqual({
+        status: transientStatus,
+        body: { error: "transient failure" },
+        replayed: false,
+      });
+      expect(rows).toHaveLength(0);
+      expect(events).toEqual([`insert ${KEY_A}`, `delete ${KEY_A}`]);
+
+      const retry = await withIdempotency({
+        supabase: client,
+        restaurantId: RESTAURANT,
+        key: KEY_A,
+        handler,
+      });
+
+      expect(handler).toHaveBeenCalledTimes(2);
+      expect(retry).toEqual({
+        status: 201,
+        body: { scanId: "s-retry" },
+        replayed: false,
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].response_status).toBe(201);
+    },
+  );
+
+  it("still caches deterministic 4xx responses (other than 429)", async () => {
+    const { client, rows } = makeFakeClient();
+    const handler = vi
+      .fn()
+      .mockResolvedValue({ status: 400, body: { error: "bad input" } });
+
+    const first = await withIdempotency({
+      supabase: client,
+      restaurantId: RESTAURANT,
+      key: KEY_A,
+      handler,
+    });
+    const second = await withIdempotency({
+      supabase: client,
+      restaurantId: RESTAURANT,
+      key: KEY_A,
+      handler,
+    });
+
+    expect(handler).toHaveBeenCalledOnce();
+    expect(first).toEqual({
+      status: 400,
+      body: { error: "bad input" },
+      replayed: false,
+    });
+    expect(second).toEqual({
+      status: 400,
+      body: { error: "bad input" },
+      replayed: true,
+    });
+    expect(rows).toHaveLength(1);
+  });
 });

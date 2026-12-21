@@ -120,6 +120,23 @@ describe("slow mover", () => {
       kinds({ ...base, sellingFormatUnits: 0, otherFormatUnits: 0, lastPutAwayAt: daysAgo(400), lastDepletionAt: null }),
     ).not.toContain("slow_mover");
   });
+
+  it("does not fire on newly put-away stock even when an older depletion exists", () => {
+    expect(
+      kinds({ ...base, lastPutAwayAt: daysAgo(2), lastDepletionAt: daysAgo(200), deadStockDays: 90 }),
+    ).not.toContain("slow_mover");
+  });
+
+  it("measures from the more recent put-away date when an older depletion exists", () => {
+    const badge = computeBadges({
+      ...base,
+      lastPutAwayAt: daysAgo(100),
+      lastDepletionAt: daysAgo(200),
+      deadStockDays: 90,
+    }).find((b) => b.kind === "slow_mover");
+    expect(badge).toBeDefined();
+    expect(badge!.rule).toContain("put away 100 days ago");
+  });
 });
 
 describe("below cost", () => {

@@ -198,4 +198,36 @@ describe("POST /api/inventory/save-bottle-scan", () => {
       args: [expect.objectContaining({ format: null })],
     });
   });
+
+  it("logs and captures Sentry exception without unhandled rejection when match_lwin_batch rejects", async () => {
+    const Sentry = await import("@sentry/nextjs");
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const rejectionError = new Error("lwin rpc network failure");
+    const supabase = makeSupabase({});
+    supabase.rpc = vi.fn((fn: string, args: unknown) => {
+      supabase.calls.push({ method: "rpc:" + fn, args: [args] });
+      if (fn === "find_or_create_wines_batch") {
+        return Promise.resolve({ data: [WINE_ID], error: null });
+      }
+      if (fn === "match_lwin_batch") {
+        return Promise.reject(rejectionError);
+      }
+      throw new Error("Unexpected RPC " + fn);
+    });
+    allow(supabase);
+
+    const response = await POST(request());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(response.status).toBe(200);
+    expect(errorSpy).toHaveBeenCalledWith("LWIN match failed:", rejectionError);
+    expect(Sentry.captureException).toHaveBeenCalledWith(
+      rejectionError,
+      expect.objectContaining({
+        tags: { surface: "lwin-match", phase: "match_lwin_batch-rpc", path: "save-bottle-scan" },
+        extra: { wineId: WINE_ID },
+      }),
+    );
+    errorSpy.mockRestore();
+  });
 });

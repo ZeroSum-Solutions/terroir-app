@@ -64,6 +64,28 @@ describe("C9 retained version/scope/request integrity", () => {
     const pending = { candidate: deliveryCandidate, submission: deliverySubmission() };
     const recovered = adoptLegacyPending(draft, pending); expect(recovered.rows.at(-1)).toMatchObject({ status: "legacy_pending", planned: "", arrived: "", submission: pending.submission });
   });
+  it("recovers a legacy CSV whose raw cells exceeded new row limits once saved operator corrections are applied", () => {
+    const longProduct = "P".repeat(260), longCount = "12345678901", longRef = "R".repeat(450);
+    const text = `product,package_count,source_ref\n${longProduct},${longCount},${longRef}`;
+    localStorage.setItem(scopeStorageKey(deliveryScope, "csv"), JSON.stringify({
+      version: 1, scope: deliveryScope, text, activeRow: 2,
+      reviews: { "2": { product: "Corrected wine", packageCount: "4", sourceRef: "INV-202" } },
+      recorded: [],
+    }));
+    let key = 40;
+    const draft = readDeliveryDraft(deliveryScope, () => deliveryId(key++));
+    expect(draft.sourceText).toBe(text);
+    expect(draft.activeRowId).toBe(draft.rows[0].id);
+    expect(draft.rows[0]).toMatchObject({
+      sourceRow: 2,
+      sourceProduct: longProduct.slice(0, 200),
+      product: "Corrected wine",
+      sourceRef: "INV-202",
+      planned: "", arrived: "", accepted: "", excluded: "",
+      legacyReview: { product: "Corrected wine", packageCount: "4", sourceRef: "INV-202" },
+    });
+    expect(readDeliveryDraft(deliveryScope, () => deliveryId(99))).toEqual(draft);
+  });
   it("projects no cost/currency/private request/digest into public delivery retention", () => {
     const input = { ...deliverySubmission(), cost: { costMinor: "12345", currency: "USD", basis: "per_package" }, costRecord: { id: deliveryId(50), revision: 2 } };
     expect(safeDeliverySubmission(input)).toEqual(deliverySubmission()); expect(JSON.stringify(safeDeliverySubmission(input))).not.toMatch(/cost|currency|hash|12345|USD/);

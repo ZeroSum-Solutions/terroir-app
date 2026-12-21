@@ -5,16 +5,35 @@ import { createAuthorityAdapter, type ReceivingDb } from "@/adapters/pilot/recei
 import { createStockLedgerAdapter } from "@/adapters/pilot/receiving-ledger";
 import { correct, parseCorrectionCommand, isReceivingError } from "@/domains/pilot/receiving";
 import { replacementCommandSchema, replaceReceipt } from "@/domains/pilot/receiving/replace";
-import { correctionSubmissionSchema, matchingCorrection } from "@/domains/pilot/receiving/history";
+import { correctionSubmissionSchema, matchingCorrection, type CorrectionSubmission } from "@/domains/pilot/receiving/history";
+
+function normalizeCorrectionSubmission(submission: CorrectionSubmission): CorrectionSubmission {
+  const base = {
+    ...submission,
+    operationKey: submission.operationKey.toLowerCase(),
+    expectedActorUserId: submission.expectedActorUserId.toLowerCase(),
+    receiptId: submission.receiptId.toLowerCase(),
+  };
+  if (base.mode !== "replace") return base;
+  return {
+    ...base,
+    replacement: {
+      ...base.replacement,
+      approvalId: base.replacement.approvalId.toLowerCase(),
+      packageId: base.replacement.packageId.toLowerCase(),
+    },
+  };
+}
+
 export async function POST(request: Request): Promise<Response> {
   try {
     const client: ReceivingDb = await createClient(); const resolution = await resolvePilotScope(request, client);
     if (resolution.kind === "response") return resolution.response;
     const parsed = correctionSubmissionSchema.safeParse(await readPilotJson(request));
     if (!parsed.success) return pilotJson("Check the correction details.", 400);
-    const submission = parsed.data;
-    if (submission.expectedActorUserId !== resolution.actorUserId) return pilotJson("Sign in to the original account before retrying.", 403);
-    const base = { actorId: resolution.actorId, businessId: resolution.context.businessId, venueId: resolution.context.venueId,
+    const submission = normalizeCorrectionSubmission(parsed.data);
+    if (submission.expectedActorUserId !== resolution.actorUserId.toLowerCase()) return pilotJson("Sign in to the original account before retrying.", 403);
+    const base = { actorId: resolution.actorId.toLowerCase(), businessId: resolution.context.businessId.toLowerCase(), venueId: resolution.context.venueId.toLowerCase(),
       operationKey: submission.operationKey, receiptId: submission.receiptId, reason: submission.reason, sourceRef: submission.sourceRef };
     const ports = { ledger: createStockLedgerAdapter(client), authority: createAuthorityAdapter(client) };
     const outcome = submission.mode === "reverse" ? await correct(parseCorrectionCommand(base), ports)

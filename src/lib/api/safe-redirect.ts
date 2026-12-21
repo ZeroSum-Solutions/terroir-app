@@ -11,6 +11,8 @@
  * fallback explicitly so the function has no implicit coupling to any route.
  */
 
+const ASCII_CONTROL_RE = /[\x00-\x1f\x7f]/;
+
 /**
  * Return `candidate` if it is a safe same-origin redirect target, else
  * return `fallback`.
@@ -21,8 +23,8 @@
  *
  * Rejects everything else: empty string, null/undefined, protocol-relative
  * paths (`//...`), absolute URLs of any scheme (including `data:` and
- * `javascript:`), and any value containing a backslash (Windows-style path
- * injection).
+ * `javascript:`), ASCII control characters (raw or percent-encoded), and any
+ * value containing a backslash (Windows-style path injection).
  */
 export function safeNext(
   candidate: string | null | undefined,
@@ -31,7 +33,7 @@ export function safeNext(
   if (typeof candidate !== "string" || candidate.length === 0) {
     return fallback;
   }
-  if (candidate.includes("\r") || candidate.includes("\n")) return fallback;
+  if (ASCII_CONTROL_RE.test(candidate)) return fallback;
 
   let decodedCandidate: string;
   try {
@@ -40,9 +42,15 @@ export function safeNext(
     return fallback;
   }
 
-  // Back-slashes can trick some URL parsers into treating the rest as a
-  // host. Check the decoded value so encoded separators are rejected too.
-  if (decodedCandidate.includes("\\")) return fallback;
+  // Control characters (e.g. %09 tab, %0d CR, %0a LF) and back-slashes can
+  // trick URL parsers into treating the rest as a host or splitting headers.
+  // Check the decoded value so encoded variants are rejected too.
+  if (
+    ASCII_CONTROL_RE.test(decodedCandidate) ||
+    decodedCandidate.includes("\\")
+  ) {
+    return fallback;
+  }
 
   // Must start with a single `/` — rejects `//evil.com/x` (protocol-relative)
   // and any absolute-URL form like `http://`, `https://`, `data:`,

@@ -129,8 +129,9 @@ function idempTable(supabase: SupabaseClient<Database>): LooseQueryBuilder {
  *   - retry while in-flight → 409 "request in progress".
  *   - retry after TTL       → 409 "key expired; generate a new one".
  *
- * If the handler THROWS, the claim row is deleted and the error propagates.
- * This keeps genuine server errors retryable.
+ * If the handler THROWS or returns a transient 429 / 5xx status, the claim
+ * row is deleted and the response is not cached, keeping genuine transient
+ * failures retryable.
  */
 export async function withIdempotency<T>(opts: {
   supabase: SupabaseClient<Database>;
@@ -241,7 +242,24 @@ export async function withIdempotency<T>(opts: {
     throw err;
   }
 
-  // ── 3. Cache the response ──────────────────────────────────────────
+  // ── 3. Cache non-transient responses ───────────────────────────────
+  // Do not cache 429 (rate-limited) or 503 (service unavailable) responses:
+  // release the claim row so the client can retry cleanly. Keep 500 cached
+  // because the handler may have already committed a write before failing.
+  if (result.status === 429 || result.status === 503) {
+    const { error: deleteError } = await tbl
+      .delete()
+      .eq("key", key)
+      .eq("restaurant_id", restaurantId);
+    if (deleteError) {
+      console.error("scan_idempotency claim release failed:", deleteError);
+      Sentry.captureException(deleteError, {
+        tags: { surface: "idempotency", phase: "release" },
+      });
+    }
+    return { ...result, replayed: false };
+  }
+
   const { error: updateError } = await tbl
     .update({
       response_status: result.status,

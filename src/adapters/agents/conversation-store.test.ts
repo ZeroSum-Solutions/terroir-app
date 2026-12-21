@@ -51,10 +51,14 @@ describe("mapConversationError", () => {
     expect((mapConversationError({ code: "42501", message: "STOCK_PERMISSION_DENIED" }) as ProposalError).code).toBe("STOCK_PERMISSION_DENIED");
   });
 
-  it.each([["a lock timeout", { code: "55P03", message: "lock timeout" }], ["an unknown message", { message: "boom" }], ["nothing", {}]])(
-    "treats %s as a fault", (_label, error) => {
-      expect(mapConversationError(error)).toBeInstanceOf(ConversationStoreFault);
-    });
+  it.each([
+    ["a lock timeout", { code: "55P03", message: "lock timeout" }],
+    ["an unknown message", { message: "boom" }],
+    ["an Object.prototype property name", { message: "constructor" }],
+    ["nothing", {}],
+  ])("treats %s as a fault", (_label, error) => {
+    expect(mapConversationError(error)).toBeInstanceOf(ConversationStoreFault);
+  });
 });
 
 describe("createConversationStore", () => {
@@ -94,12 +98,25 @@ describe("createConversationStore", () => {
   });
 
   it("reads history as the newest answered turns before the current one, oldest first", async () => {
-    const { client, queries } = fakeClient(undefined, [{ data: [{ ...ROW, turn: 3 }, { ...ROW, turn: 2 }], error: null }]);
+    const { client, queries } = fakeClient(undefined, [
+      { data: { id: ID, last_turn: 4 }, error: null },
+      { data: [{ ...ROW, turn: 3 }, { ...ROW, turn: 2 }], error: null },
+    ]);
     const turns = await createConversationStore(client).history(SCOPE, ID, 4);
     expect(turns.map((turn) => turn.turn)).toEqual([2, 3]);
-    expect(queries[0]).toEqual({ relation: "agent_conversation_turns", calls: [
+    expect(queries[0]).toEqual({ relation: "agent_conversations", calls: [
+      ["select", "id,last_turn"], ["eq", "id", ID], ["eq", "business_id", SCOPE.businessId], ["eq", "venue_id", SCOPE.venueId], ["maybeSingle"]] });
+    expect(queries[1]).toEqual({ relation: "agent_conversation_turns", calls: [
       ["select", "turn,status,person_text,reply_text,result_kind,proposal_id"], ["eq", "conversation_id", ID], ["eq", "status", "answered"],
       ["lt", "turn", 4], ["order", "turn", { ascending: false }], ["limit", 10]] });
+  });
+
+  it("returns empty history without reading turns when the conversation is outside the caller's venue or business", async () => {
+    const { client, queries } = fakeClient(undefined, [{ data: null, error: null }]);
+    const turns = await createConversationStore(client).history(SCOPE, ID, 4);
+    expect(turns).toEqual([]);
+    expect(queries).toEqual([{ relation: "agent_conversations", calls: [
+      ["select", "id,last_turn"], ["eq", "id", ID], ["eq", "business_id", SCOPE.businessId], ["eq", "venue_id", SCOPE.venueId], ["maybeSingle"]] }]);
   });
 
   it("reads a conversation for the scope, or null when row-level security shows none", async () => {

@@ -155,9 +155,29 @@ const PersistedScanQualitySchema = z.object({
     .optional(),
 });
 
+const PersistedArithmeticIssueSchema = z.object({
+  type: z.enum([
+    "line_mismatch",
+    "case_bottle_confusion",
+    "currency_mismatch",
+    "invoice_total_mismatch",
+  ]),
+  lineIndex: z.number().optional(),
+  message: z.string(),
+  expected: z.number().optional(),
+  actual: z.number().optional(),
+  multiplier: z.number().optional(),
+});
+
+const PersistedArithmeticValidationSchema = z.object({
+  ok: z.boolean(),
+  issues: z.array(PersistedArithmeticIssueSchema),
+});
+
 export const PersistedScanSchema = z.object({
   version: z.literal(PERSISTED_SCAN_VERSION),
   data: z.object({
+    scanId: z.string().optional(),
     source: z.object({
       distributor: z.string(),
       invoiceNo: z.string(),
@@ -167,5 +187,6 @@ export const PersistedScanSchema = z.object({
     items: z.array(PersistedLineItemSchema),
     edits: z.record(z.string(), z.literal(true)),
     quality: PersistedScanQualitySchema.optional(),
+    arithmetic: PersistedArithmeticValidationSchema.optional(),
   }),
 });

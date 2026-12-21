@@ -53,7 +53,7 @@ export function quotePostgrestPattern(value: string): string {
   return `"%${escaped}%"`;
 }
 
-type ColourPredicate = { column: string; values: string[] };
+export type ColourPredicate = { column: string; values: string[] };
 
 type SourceShape = {
   countryColumn: string;
@@ -125,6 +125,9 @@ export type SourcePlan = {
   /** Values for `colourColumn`; empty means no colour predicate. */
   colours: string[];
   colourColumn: string;
+  /** Per-column colour predicates; preserves every column when filters span
+   *  multiple columns (e.g. LWIN `colour` and `type`). */
+  colourPredicates: ColourPredicate[];
   vintages: number[];
   /** True when `vintages` must be matched with array overlap, not equality. */
   vintageIsArray: boolean;
@@ -150,8 +153,9 @@ export function planSource(source: SearchSource, parsed: ParsedSearchQuery): Sou
   const shape = SOURCES[source];
   const { filters, text } = parsed;
 
+  const colourPredicates: ColourPredicate[] = [];
+  const predicatesByColumn = new Map<string, string[]>();
   const colours: string[] = [];
-  let colourColumn = "colour";
   for (const canonical of filters.colours) {
     const predicate = shape.colour[canonical];
     if (predicate === undefined || predicate === null) {
@@ -160,7 +164,8 @@ export function planSource(source: SearchSource, parsed: ParsedSearchQuery): Sou
         answerable: false,
         countries: [],
         colours: [],
-        colourColumn,
+        colourColumn: "colour",
+        colourPredicates: [],
         vintages: [],
         vintageIsArray: false,
         vintageColumn: null,
@@ -169,11 +174,18 @@ export function planSource(source: SearchSource, parsed: ParsedSearchQuery): Sou
         text,
       };
     }
-    colourColumn = predicate.column;
+    let columnValues = predicatesByColumn.get(predicate.column);
+    if (!columnValues) {
+      columnValues = [];
+      predicatesByColumn.set(predicate.column, columnValues);
+      colourPredicates.push({ column: predicate.column, values: columnValues });
+    }
     for (const value of predicate.values) {
+      if (!columnValues.includes(value)) columnValues.push(value);
       if (!colours.includes(value)) colours.push(value);
     }
   }
+  const colourColumn = colourPredicates[0]?.column ?? "colour";
 
   // Region: every surface term, across the region column AND the columns that
   // name the wine (textColumns carries both), because a corpus that files
@@ -185,6 +197,7 @@ export function planSource(source: SearchSource, parsed: ParsedSearchQuery): Sou
     countries: [...filters.countries],
     colours,
     colourColumn,
+    colourPredicates,
     vintages: shape.vintage === null ? [] : [...filters.vintages],
     vintageIsArray: shape.vintage?.array ?? false,
     vintageColumn: shape.vintage?.column ?? null,

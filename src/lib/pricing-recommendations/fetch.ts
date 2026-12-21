@@ -23,7 +23,8 @@ const EvidenceSchema = z.object({
 
 const WineSchema = z.object({
   name: z.string().min(1),
-  producer: z.string().min(1),
+  // CSV imports may omit producer, storing an empty string on the wine row.
+  producer: z.string(),
   vintage: z.number().int().nullable(),
 });
 

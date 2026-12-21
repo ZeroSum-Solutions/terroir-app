@@ -4,6 +4,7 @@ import { workspaceContextSchema, type WorkspaceContext } from "@/domains/persona
 import { listPersonalContexts } from "@/lib/pilot/collection-scope";
 import { createClient } from "@/lib/supabase/server";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
+import { readAllPages } from "@/lib/pilot/scope-context-read";
 
 const businessContextSchema = z.object({
   businessId: PILOT_UUID, businessName: z.string(), venueId: PILOT_UUID,
@@ -37,11 +38,16 @@ export async function GET(request: Request): Promise<Response> {
       businessContexts = payload.data;
     } else if (business.response.status !== 403) return business.response;
 
-    const grants = await client.from("scope_grants").select("actor_id,tenant_id,tenant_kind,scope_kind,venue_id,revoked_at,can_receive,can_correct,can_service,can_count,can_manage_collection").eq("actor_id", personal.actorId).is("revoked_at", null);
-    const parsedGrants = z.array(grantSchema).safeParse(grants.data);
-    if (grants.error || !parsedGrants.success) return pilotJson("Workspaces are temporarily unavailable.", 503);
+    const grantColumns = "actor_id,tenant_id,tenant_kind,scope_kind,venue_id,revoked_at,can_receive,can_correct,can_service,can_count,can_manage_collection";
+    const grants = await readAllPages((from, to, countRows) => {
+      const select = countRows
+        ? client.from("scope_grants").select(grantColumns, { count: "exact" })
+        : client.from("scope_grants").select(grantColumns);
+      return select.eq("actor_id", personal.actorId).is("revoked_at", null).order("id").range(from, to);
+    }, grantSchema);
+    if (!grants.ok) return pilotJson("Workspaces are temporarily unavailable.", 503);
     const capabilities = (kind: "business" | "personal", tenantId: string, venueId: string | null) => {
-      const covering = parsedGrants.data.filter((grant) => grant.actor_id === personal.actorId && grant.revoked_at === null && grant.tenant_id === tenantId && grant.tenant_kind === kind && (
+      const covering = grants.rows.filter((grant) => grant.actor_id === personal.actorId && grant.revoked_at === null && grant.tenant_id === tenantId && grant.tenant_kind === kind && (
         kind === "business" ? grant.scope_kind === "business_all" || (grant.scope_kind === "venue" && grant.venue_id === venueId)
           : grant.scope_kind === "personal" && grant.venue_id === null
       ));

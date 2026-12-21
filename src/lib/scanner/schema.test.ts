@@ -98,4 +98,33 @@ describe("PersistedScanSchema", () => {
     const result = PersistedScanSchema.safeParse(withQuality);
     expect(result.success).toBe(true);
   });
+
+  it("preserves optional scanId and arithmetic on draft restore", () => {
+    const withDraftFields = {
+      ...validEnvelope,
+      data: {
+        ...validEnvelope.data,
+        scanId: "scan-123",
+        arithmetic: {
+          ok: false,
+          issues: [
+            {
+              type: "case_bottle_confusion" as const,
+              lineIndex: 0,
+              message: "Line total matches 12-pack case cost",
+              expected: 513,
+              actual: 1026,
+              multiplier: 12,
+            },
+          ],
+        },
+      },
+    };
+    const result = PersistedScanSchema.safeParse(withDraftFields);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.data.scanId).toBe("scan-123");
+      expect(result.data.data.arithmetic).toEqual(withDraftFields.data.arithmetic);
+    }
+  });
 });

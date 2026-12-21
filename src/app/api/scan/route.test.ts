@@ -238,6 +238,41 @@ describe("POST /api/scan", () => {
     expect(text).not.toContain("super-secret");
   });
 
+  it.each([
+    "restaurant-A/../restaurant-B/scan-1/image.jpg",
+    "restaurant-A/sub/../../restaurant-B/scan-1/image.jpg",
+    "restaurant-A/..\\restaurant-B\\scan-1\\image.jpg",
+    "restaurant-A/%2e%2e/restaurant-B/scan-1/image.jpg",
+    "restaurant-A/./image.jpg",
+    "restaurant-A/scan-1/../image.jpg",
+  ])("rejects path traversal imagePath %s with 404 before storage download", async (imagePath) => {
+    const s = makeSupabase();
+    const downloadSpy = vi.fn();
+    s.storage.from = vi.fn(() => ({ download: downloadSpy, upload: vi.fn() }));
+    auth.requireMembership.mockResolvedValue({
+      supabase: s,
+      user: { id: "u1" },
+      restaurantId: "restaurant-A",
+      role: "owner",
+    });
+
+    const res = await POST(
+      new Request("http://localhost/api/scan", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ imagePath }),
+      }) as unknown as NextRequest,
+    );
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({
+      error: { code: "not_found", message: "Image not found." },
+    });
+    expect(downloadSpy).not.toHaveBeenCalled();
+    expect(azure.analyzeInvoice).not.toHaveBeenCalled();
+    expect(anthropic.parse).not.toHaveBeenCalled();
+  });
+
   it("redacts a stored-image provider failure", async () => {
     const s = makeSupabase();
     s.storage.from("invoice-images").download = vi.fn().mockResolvedValue({

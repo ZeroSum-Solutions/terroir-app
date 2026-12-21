@@ -67,6 +67,52 @@ describe("fetchPricingRecommendations", () => {
     ]);
   });
 
+  it("allows empty-string producer for CSV-imported wines", async () => {
+    const result = {
+      data: [{
+        wine_id: "00000000-0000-4000-8000-000000000002",
+        class: "hold",
+        rationale: "No action is supported.",
+        evidence: {
+          healthSegment: "hold",
+          appreciation: null,
+          appreciationThreshold: 0.08,
+          velocity30d: 0,
+          marginPct: 60,
+          marginThresholdPct: 70,
+          dayOfWeekProfile: {},
+          selectedDay: null,
+        },
+        timing: null,
+        computed_at: "2026-08-19T12:00:00.000+00:00",
+        wines: { name: "House Cabernet", producer: "", vintage: null },
+      }],
+      error: null,
+    };
+    const chain = {
+      select: () => chain,
+      eq: () => chain,
+      order: () => chain,
+      range: () => chain,
+      then: (
+        resolve: (value: typeof result) => unknown,
+        reject?: (reason: unknown) => unknown,
+      ) => Promise.resolve(result).then(resolve, reject),
+    };
+
+    const rows = await fetchPricingRecommendations(
+      { from: () => chain } as unknown as SupabaseClient<Database>,
+      "restaurant-1",
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].wine).toEqual({
+      name: "House Cabernet",
+      producer: "",
+      vintage: null,
+    });
+  });
+
   it("rejects malformed stored evidence instead of hiding the row", async () => {
     const result = {
       data: [{

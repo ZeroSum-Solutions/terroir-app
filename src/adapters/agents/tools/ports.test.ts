@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { UNSEEN_CHECK_MAX_PLACES, type ToolScope } from "@/domains/agents/tools";
+import { UNSEEN_CHECK_MAX_PLACES, ToolRefusal, type ToolScope } from "@/domains/agents/tools";
 import { BottleHistoryUnavailable, readBottleHistory } from "@/adapters/pilot/bottle-history";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
-import { readApprovedCatalog, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { readApprovedCatalog, ReceivingAdapterError, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readReceiptHistory } from "@/adapters/pilot/receiving-history";
 import {
   BottleReadUnavailable, CatalogReadUnavailable, createAgentReadToolRegistry, createAgentToolPorts, ReceiptCostUnavailable,
 } from "./index";
+import { APPROVED_CATALOG_FALLBACK_LIMIT } from "./receiving-ports";
 
 vi.mock("@/adapters/pilot/physical-stock", async (original) => ({ ...await original<object>(), readPhysicalStock: vi.fn() }));
 vi.mock("@/adapters/pilot/bottle-history", async (original) => ({ ...await original<object>(), readBottleHistory: vi.fn() }));
@@ -134,10 +135,81 @@ describe("agent tool ports over the pilot reads", () => {
     const catalog = await ports.catalog.readPackage(scope, id(201));
     expect(vi.mocked(readApprovedCatalog)).toHaveBeenCalledWith(client, { businessId: id(1), venueId: id(2) }, id(201));
     expect(catalog[0]).toMatchObject({ approvalId: id(801), packageId: id(201), wineId: id(101), countryCode: "FR" });
-    const listed = await ports.catalog.listApproved(scope);
-    expect(vi.mocked(readApprovedCatalog)).toHaveBeenLastCalledWith(client, { businessId: id(1), venueId: id(2) });
-    expect(listed).toEqual([{ businessId: id(1), venueId: id(2), approvalId: id(801), packageId: id(201), packageKind: "bottle",
-      countryCode: "FR", wineId: id(101), producerName: "Producer 1", wineName: "Cuvee 1", vintageKind: "year", vintageYear: 2020, volumeMl: 750 }]);
+  });
+});
+
+describe("catalog fallback listApproved", () => {
+  const approval = (n: number) => ({
+    approval_id: `00000000-0000-4000-8000-${String(8000 + n).padStart(12, "0")}`,
+    business_id: id(1), venue_id: id(2), package_id: id(200 + n), package_kind: "bottle", volume_ml: 750,
+    release_id: id(900 + n), vintage_kind: "year", vintage_year: 2020, wine_id: id(100 + n),
+    wine_name: `Cuvee ${n}`, producer_id: id(902), producer_name: "Producer 1", country_code: "FR",
+  });
+
+  function catalogStub(allRows: ReturnType<typeof approval>[], rpcAnswer: Answer = { data: { approved: allRows.length, more: true, rows: [] }, error: null }) {
+    const pages: { cursor: string; range: [number, number] }[] = [];
+    const client = {
+      rpc: async () => rpcAnswer,
+      from(table: string) {
+        if (table !== "pilot_v1_approved_catalog") throw new Error(`unexpected table ${table}`);
+        let cursor = "";
+        const query = {
+          select: () => query,
+          eq: () => query,
+          gt: (_col: string, value: string) => { cursor = value; return query; },
+          order: () => query,
+          range: async (from: number, to: number) => {
+            pages.push({ cursor, range: [from, to] });
+            const slice = allRows.filter((row) => row.approval_id > cursor).slice(from, to + 1);
+            return { data: slice, error: null };
+          },
+        };
+        return query;
+      },
+    } as unknown as ReceivingDb;
+    return { client, pages };
+  }
+
+  it("reads up to the fallback budget without calling the unbounded non-agent reader", async () => {
+    vi.mocked(readApprovedCatalog).mockClear();
+    const total = APPROVED_CATALOG_FALLBACK_LIMIT;
+    const { client, pages } = catalogStub(Array.from({ length: total }, (_, i) => approval(i + 1)));
+    const listed = await createAgentToolPorts(client, now).catalog.listApproved(scope);
+    expect(listed).toHaveLength(total);
+    expect(vi.mocked(readApprovedCatalog)).not.toHaveBeenCalled();
+    // Two full pages of 1000, then one probe of 1 row (range [0, 0]) that returns empty.
+    expect(pages.map((page) => page.range)).toEqual([[0, 999], [0, 999], [0, 0]]);
+  });
+
+  it("reads one extra row past the budget to detect overflow and refuses with a narrow-search error", async () => {
+    const { client, pages } = catalogStub(Array.from({ length: APPROVED_CATALOG_FALLBACK_LIMIT + 500 }, (_, i) => approval(i + 1)));
+    const read = createAgentToolPorts(client, now).catalog.listApproved(scope);
+    await expect(read).rejects.toBeInstanceOf(ToolRefusal);
+    await expect(read).rejects.toMatchObject({ code: "invalid_input", message: expect.stringMatching(/narrow/i) });
+    expect(pages.map((page) => page.range)).toEqual([[0, 999], [0, 999], [0, 0]]);
+  });
+
+  it("propagates the narrow-search refusal through the tool registry when searchCandidates overflows", async () => {
+    const { client, pages } = catalogStub(Array.from({ length: APPROVED_CATALOG_FALLBACK_LIMIT + 100 }, (_, i) => approval(i + 1)));
+    const context = { version: 1 as const, actor: { userId: id(10), memberId: id(11), role: "staff", capabilities: ["can_view_catalog"], grantRevision: "g" },
+      place: { businessId: id(1), venueId: id(2), timezone: "UTC" }, screen: { route: "/pilot/stock" }, conversation: { id: "c", turn: 1 },
+      limits: { maxToolCalls: 4, maxRows: 10, canSeeCost: false }, policyRevision: "p" };
+    const run = createAgentReadToolRegistry(client, now).run(context, "catalog_search", { query: "cuvee" });
+    await expect(run).rejects.toBeInstanceOf(ToolRefusal);
+    await expect(run).rejects.toMatchObject({ code: "invalid_input", message: expect.stringMatching(/narrow/i) });
+    expect(pages).toHaveLength(3);
+  });
+
+  it("throws ReceivingAdapterError on database failure", async () => {
+    const client = {
+      from: () => {
+        const query: Record<string, unknown> = {};
+        for (const m of ["select", "eq", "gt", "order"]) query[m] = () => query;
+        query.range = async () => ({ data: null, error: { code: "57014", message: "timeout" } });
+        return query;
+      },
+    } as unknown as ReceivingDb;
+    await expect(createAgentToolPorts(client, now).catalog.listApproved(scope)).rejects.toBeInstanceOf(ReceivingAdapterError);
   });
 });
 

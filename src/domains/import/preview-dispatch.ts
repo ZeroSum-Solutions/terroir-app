@@ -14,6 +14,7 @@ import {
   UnsupportedEncodingError,
   UnsupportedLineEndingError,
   decodeCsvBytesStrict,
+  isBlankRecord,
   splitLogicalRecords,
 } from "./csv-splitter";
 
@@ -35,7 +36,7 @@ export async function preparePreviewRun(file: File): Promise<PreviewRunPlan> {
 
   let allRecords: string[];
   try {
-    allRecords = splitLogicalRecords(text);
+    allRecords = splitLogicalRecords(text).filter((record) => !isBlankRecord(record));
   } catch (err) {
     return {
       ok: false,

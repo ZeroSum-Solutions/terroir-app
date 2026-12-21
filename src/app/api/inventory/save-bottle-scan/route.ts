@@ -125,17 +125,23 @@ async function saveBottleOnce(opts: {
   // Sentry. Pipe through captureException with a non-route tag so
   // the dashboards can separate "inventory save failed" (500 to
   // user) from "LWIN sidecar degraded" (silent, background).
-  supabase
-    .rpc("match_lwin_batch", { p_wine_ids: [wineId] })
-    .then(({ error: lwinError }) => {
-      if (lwinError) {
-        console.error("LWIN match failed:", lwinError);
-        Sentry.captureException(lwinError, {
-          tags: { surface: "lwin-match", phase: "match_lwin_batch-rpc", path: "save-bottle-scan" },
-          extra: { wineId },
-        });
-      }
+  const reportLwinError = (lwinError: unknown) => {
+    console.error("LWIN match failed:", lwinError);
+    Sentry.captureException(lwinError, {
+      tags: { surface: "lwin-match", phase: "match_lwin_batch-rpc", path: "save-bottle-scan" },
+      extra: { wineId },
     });
+  };
+
+  try {
+    void Promise.resolve(supabase.rpc("match_lwin_batch", { p_wine_ids: [wineId] }))
+      .then((res) => {
+        if (res?.error) reportLwinError(res.error);
+      })
+      .catch(reportLwinError);
+  } catch (lwinError) {
+    reportLwinError(lwinError);
+  }
 
   return { status: 200, body: { wineId } };
 }

@@ -14,11 +14,14 @@ type ToastRow = {
   bottlePrice: number | null;
 };
 
+const FORMULA_LEAD = /^[=+\-@\t\r]/;
+
 function escapeField(value: string): string {
-  if (value.includes(",") || value.includes('"') || value.includes("\n")) {
-    return `"${value.replace(/"/g, '""')}"`;
+  const safe = FORMULA_LEAD.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return value;
+  return safe;
 }
 
 export function generateToastCsv(rows: ToastRow[]): string {

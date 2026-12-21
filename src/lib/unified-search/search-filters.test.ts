@@ -90,6 +90,30 @@ describe("planSource — each corpus filtered in its own vocabulary", () => {
     expect(plan("cellar", "chardonnay").textOr).toContain("producer.ilike");
   });
 
+  it("preserves both colour and type predicates when LWIN colours span multiple columns", () => {
+    const redThenFortified = plan("lwin", "red fortified");
+    expect(redThenFortified.answerable).toBe(true);
+    expect(redThenFortified.colourColumn).toBe("colour");
+    expect(redThenFortified.colourPredicates).toEqual([
+      { column: "colour", values: ["Red"] },
+      { column: "type", values: ["Fortified Wine"] },
+    ]);
+
+    const fortifiedThenRed = plan("lwin", "fortified red");
+    expect(fortifiedThenRed.answerable).toBe(true);
+    expect(fortifiedThenRed.colourColumn).toBe("type");
+    expect(fortifiedThenRed.colourPredicates).toEqual([
+      { column: "type", values: ["Fortified Wine"] },
+      { column: "colour", values: ["Red"] },
+    ]);
+
+    const combined = plan("lwin", "red white fortified");
+    expect(combined.colourPredicates).toEqual([
+      { column: "colour", values: ["Red", "White"] },
+      { column: "type", values: ["Fortified Wine"] },
+    ]);
+  });
+
   it("quotes a needle containing LIKE wildcards rather than letting them match", () => {
     const or = plan("cellar", "100%").textOr ?? "";
     expect(or).toContain("\\%");

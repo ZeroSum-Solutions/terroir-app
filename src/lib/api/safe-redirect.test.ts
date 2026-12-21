@@ -29,6 +29,10 @@ describe("safeNext", () => {
     expect(safeNext("/cellar\nLocation: https://evil.example", FALLBACK)).toBe(
       FALLBACK,
     );
+    expect(safeNext("/%09/evil.example.com", FALLBACK)).toBe(FALLBACK);
+    expect(safeNext("/\t/evil.example.com", FALLBACK)).toBe(FALLBACK);
+    expect(safeNext("/%00scan", FALLBACK)).toBe(FALLBACK);
+    expect(safeNext("/%7fscan", FALLBACK)).toBe(FALLBACK);
   });
 
   it("rejects an absolute same-origin URL (we don't try to allowlist hosts)", () => {

@@ -39,4 +39,23 @@ describe("collection HTTP ownership and recovery boundary", () => {
     it("refuses a changed actor or tenant before sending a writer", async () => { const r = operation(); expect((await POST(request({ ...r, actorUserId: id(99) }))).status).toBe(403); expect((await POST(request({ ...r, scope: { ...r.scope, tenantId: id(99) } }))).status).toBe(403); expect(rpc).not.toHaveBeenCalled(); });
     it("returns a matched persistent receipt without caching and retries the exact command", async () => { const r = operation(); rpc.mockResolvedValue({ data: { version: 1, kind: "collection", action: "location", operationKey: r.operationKey, tenantId: r.scope.tenantId, venueId: null, actorId: r.scope.actorId, eventId: id(8), replayed: true, locationId: id(9) }, error: null }); const first = await POST(request(r)); const second = await POST(request(r)); expect(first.status).toBe(200); expect(first.headers.get("cache-control")).toContain("no-store"); expect((await second.json()).canonicalRequest).toBe(canonicalCollectionRequest(r)); expect(rpc.mock.calls[0]).toEqual(rpc.mock.calls[1]); expect(rpc.mock.calls[0][1].p_venue_id).toBeNull(); });
     it("cannot confirm a mismatched receipt or trust oversized bodies with no Content-Length", async () => { rpc.mockResolvedValue({ data: {}, error: null }); expect((await POST(request(operation()))).status).toBe(503); expect((await POST(request({ payload: "x".repeat(30000) }))).status).toBe(413); });
+    it("returns 400 for malformed JSON syntax and 408 for stalled body timeouts", async () => {
+        const badJson = new Request(`http://localhost/api/pilot/collection?tenantId=${id(3)}`, { method: "POST", body: "{not-json", headers: { "Content-Type": "application/json" } });
+        expect((await POST(badJson)).status).toBe(400);
+        vi.useFakeTimers();
+        try {
+            const stalled = new Request(`http://localhost/api/pilot/collection?tenantId=${id(3)}`, {
+                method: "POST",
+                body: new ReadableStream<Uint8Array>({}),
+                headers: { "Content-Type": "application/json" },
+                duplex: "half",
+            } as RequestInit);
+            const outcome = POST(stalled);
+            await vi.advanceTimersByTimeAsync(30000);
+            expect((await outcome).status).toBe(408);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(rpc).not.toHaveBeenCalled();
+    });
 });

@@ -114,6 +114,38 @@ describe("POST /api/pilot/session", () => {
     expect(mismatch.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
   });
 
+  it("preserves 429 when upstream auth throttles sign-in", async () => {
+    for (const error of [{ status: 429 }, { code: "over_request_rate_limit" }]) {
+      __resetRateLimitForTests();
+      createClientMock.mockResolvedValueOnce(authClient({
+        signInWithPassword: vi.fn().mockResolvedValue({ data: { user: null }, error }),
+      }));
+      const response = await POST(request("POST", { email: "actor@example.test", password: "secret" }));
+      expect(response.status).toBe(429);
+      expect(persistSessionCookies).not.toHaveBeenCalled();
+    }
+  });
+
+  it("returns 503 when signInWithPassword fails due to upstream or transport unavailability", async () => {
+    for (const error of [
+      { status: 0 },
+      { status: 503 },
+      { status: 500 },
+      { status: 408 },
+      { name: "AuthRetryableFetchError", status: 0 },
+      { name: "AuthUnknownError" },
+      { code: "request_timeout" },
+    ]) {
+      __resetRateLimitForTests();
+      createClientMock.mockResolvedValueOnce(authClient({
+        signInWithPassword: vi.fn().mockResolvedValue({ data: { user: null }, error }),
+      }));
+      const response = await POST(request("POST", { email: "actor@example.test", password: "secret" }));
+      expect(response.status).toBe(503);
+      expect(persistSessionCookies).not.toHaveBeenCalled();
+    }
+  });
+
   it("does not persist new credentials when verification and remote cleanup both fail", async () => {
     const client = authClient({
       getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: { status: 503 } }),

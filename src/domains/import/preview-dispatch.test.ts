@@ -41,4 +41,24 @@ describe("preparePreviewRun", () => {
     if (result.ok) throw new Error("expected a decode failure");
     expect(result.error.length).toBeGreaterThan(0);
   });
+
+  it("filters trailing blank records so MAX_ROWS + blanks stays on the single-unit path", async () => {
+    const blanks = "\n".repeat(25);
+    const result = await preparePreviewRun(csvFile(`${HEADER}\n${dataRows(MAX_ROWS)}${blanks}`));
+    expect(result).toEqual({ ok: true, kind: "single" });
+  });
+
+  it("filters leading, interior, and trailing blank records on the chunked path", async () => {
+    const result = await preparePreviewRun(
+      csvFile(`\n\r\n${HEADER}\n\n${dataRows(MAX_ROWS)}\n\n${dataRows(1)}\n\n\r\n`),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok || result.kind !== "chunked") throw new Error("expected the chunked path");
+    expect(result.headerRecord).toBe(HEADER);
+    expect(result.dataRecords).toHaveLength(MAX_ROWS + 1);
+  });
+
+  it("reports an empty file when only blank lines are present", async () => {
+    expect(await preparePreviewRun(csvFile("\n\n\r\n"))).toEqual({ ok: false, error: "File is empty." });
+  });
 });

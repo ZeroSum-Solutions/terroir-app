@@ -239,51 +239,57 @@ export function useReceiving(initialScope?: Selection) {
     const generation = generationRef.current;
     workingRef.current = generation;
     setInteracted(true); setBusy(true); setNotice(null);
-    let saved: { submission: ReceiptSubmission };
-    let prepared = privateRecord;
-    if (cost.draft || privateRecord) {
-      try {
-        prepared = await cost.prepare(submission);
-        if (generation !== generationRef.current) return;
-        if (!prepared.submission) throw new Error("cost_submission_missing");
-        saved = { submission: { ...prepared.submission, costRecord: { id: prepared.id, revision: prepared.revision } } };
-      } catch {
-        if (generation !== generationRef.current) return;
-        workingRef.current = null; setBusy(false); setNotice("The private cost review must be recovered and confirmed before recording."); return;
+    try {
+      let saved: { submission: ReceiptSubmission };
+      let prepared = privateRecord;
+      if (cost.draft || privateRecord) {
+        try {
+          prepared = await cost.prepare(submission);
+          if (generation !== generationRef.current) return;
+          if (!prepared.submission) throw new Error("cost_submission_missing");
+          saved = { submission: { ...prepared.submission, costRecord: { id: prepared.id, revision: prepared.revision } } };
+        } catch {
+          if (generation !== generationRef.current) return;
+          setNotice("The private cost review must be recovered and confirmed before recording."); return;
+        }
+      } else {
+        const retained = preparePendingReceipt(scope, attempt.candidate, submission);
+        if (!retained) {
+          setRecoveryBlocked(true);
+          setNotice("This browser could not preserve the receipt. Resolve browser storage before receiving stock."); return;
+        }
+        saved = retained; setPending(retained);
       }
-    } else {
-      const retained = preparePendingReceipt(scope, attempt.candidate, submission);
-      if (!retained) {
-        workingRef.current = null; setBusy(false); setRecoveryBlocked(true);
-        setNotice("This browser could not preserve the receipt. Resolve browser storage before receiving stock."); return;
+      // All async preparation is over. Recheck the current generation, exact
+      // actor/partition/operation and private binding immediately before transport.
+      if (generation !== generationRef.current || workingRef.current !== generation
+        || retainedScope.current?.actorUserId !== scope.actorUserId || retainedScope.current?.businessId !== scope.businessId || retainedScope.current?.venueId !== scope.venueId
+        || draftRef.current?.attempt?.operationKey !== saved.submission.operationKey || saved.submission.expectedActorUserId !== scope.actorUserId
+        || prepared && !accessActions.current?.cost.canDispatchRecord(prepared)) return;
+      const outcome = await submitReceipt(scope, saved.submission);
+      if (generation !== generationRef.current) return;
+      workingRef.current = null;
+      if (outcome.kind === "recorded") {
+        if (!delivery.acknowledge(saved.submission, outcome.receipt)) {
+          setRecoveryBlocked(true); setNotice("Receipt recorded; its delivery-row acknowledgement could not be retained. Retry the saved request after recovery."); return;
+        }
+        if (!(prepared ? cost.complete(prepared) : completePendingReceipt(scope, saved as PendingReceipt))) {
+          setRecoveryBlocked(true);
+          setNotice("The receipt is recorded, but this browser could not clear its saved retry. Reopen receiving before starting another receipt.");
+          return;
+        }
+        setPending(null); setNotice(null); setRecorded(outcome.receipt); setLookup(null); setAttempt(null);
+        if (draftRef.current) { const draft = { ...draftRef.current, attempt: null }; draftRef.current = draft;
+          if (!saveReceivingDraft(draft)) { setRecoveryBlocked(true); setNotice("Receipt recorded; draft storage must recover before receiving more."); } }
+      } else if (outcome.kind === "context") {
+        ++generationRef.current; applyContext(outcome.state);
+      } else setNotice(outcome.message);
+    } finally {
+      if (generation === generationRef.current) {
+        if (workingRef.current === generation) workingRef.current = null;
+        setBusy(false);
       }
-      saved = retained; setPending(retained);
     }
-    // All async preparation is over. Recheck the current generation, exact
-    // actor/partition/operation and private binding immediately before transport.
-    if (generation !== generationRef.current || workingRef.current !== generation
-      || retainedScope.current?.actorUserId !== scope.actorUserId || retainedScope.current?.businessId !== scope.businessId || retainedScope.current?.venueId !== scope.venueId
-      || draftRef.current?.attempt?.operationKey !== saved.submission.operationKey || saved.submission.expectedActorUserId !== scope.actorUserId
-      || prepared && !accessActions.current?.cost.canDispatchRecord(prepared)) return;
-    const outcome = await submitReceipt(scope, saved.submission);
-    if (generation !== generationRef.current) return;
-    workingRef.current = null;
-    if (outcome.kind === "recorded") {
-      if (!delivery.acknowledge(saved.submission, outcome.receipt)) {
-        setRecoveryBlocked(true); setNotice("Receipt recorded; its delivery-row acknowledgement could not be retained. Retry the saved request after recovery."); setBusy(false); return;
-      }
-      if (!(prepared ? cost.complete(prepared) : completePendingReceipt(scope, saved as PendingReceipt))) {
-        setRecoveryBlocked(true);
-        setNotice("The receipt is recorded, but this browser could not clear its saved retry. Reopen receiving before starting another receipt.");
-        setBusy(false); return;
-      }
-      setPending(null); setNotice(null); setRecorded(outcome.receipt); setLookup(null); setAttempt(null);
-      if (draftRef.current) { const draft = { ...draftRef.current, attempt: null }; draftRef.current = draft;
-        if (!saveReceivingDraft(draft)) { setRecoveryBlocked(true); setNotice("Receipt recorded; draft storage must recover before receiving more."); } }
-    } else if (outcome.kind === "context") {
-      ++generationRef.current; applyContext(outcome.state);
-    } else setNotice(outcome.message);
-    setBusy(false);
   }
 
   return {
