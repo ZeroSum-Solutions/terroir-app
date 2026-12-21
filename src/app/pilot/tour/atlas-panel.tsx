@@ -89,7 +89,7 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
   return (
     <section className="flex flex-col gap-lg" aria-labelledby={`${id}-title`}>
       <header className="flex flex-col gap-2xs">
-        <p className="text-caption font-medium uppercase tracking-[0.18em] text-grey">Atlas</p>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-grey">Atlas</p>
         <h1 id={`${id}-title`} className="font-serif text-heading text-ink">Your cellar, bin by bin</h1>
         <p className="text-body text-ink-soft">
           {plural(totalBottles, "bottle")} across {plural(wines.length, "bin")}. Choose a bin to see what rests there.
@@ -97,39 +97,61 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
       </header>
 
       <div role="group" aria-label="Browse by country" className="flex flex-wrap items-center gap-xs">
-        <Compass size={18} aria-hidden="true" className="text-grey" />
-        <PressButton aria-pressed={country === null} onClick={() => chooseCountry(null)}
-          className={cn(country === null && "border-primary bg-surface-raised")}>
+        <span aria-hidden="true" className="prism-glass-btn inline-flex h-10 w-10 items-center justify-center rounded-pill text-grey">
+          <Compass size={16} />
+        </span>
+        <PressButton
+          size="sm"
+          aria-pressed={country === null}
+          onClick={() => chooseCountry(null)}
+          className={cn(
+            "transition-all",
+            country === null ? "prism-merlot-btn font-semibold" : "prism-glass-btn font-medium",
+          )}
+        >
           All countries
         </PressButton>
-        {countries.map(([name, bottles]) => (
-          <PressButton key={name} aria-pressed={country === name} aria-label={`${name}, ${plural(bottles, "bottle")}`}
-            onClick={() => chooseCountry(country === name ? null : name)}
-            className={cn("inline-flex items-center gap-2xs", country === name && "border-primary bg-surface-raised")}>
-            {name}
-            <span className="tabular text-ledger text-grey">{bottles}</span>
-          </PressButton>
-        ))}
+        {countries.map(([name, bottles]) => {
+          const active = country === name;
+          return (
+            <PressButton
+              key={name}
+              size="sm"
+              aria-pressed={active}
+              aria-label={`${name}, ${plural(bottles, "bottle")}`}
+              onClick={() => chooseCountry(active ? null : name)}
+              className={cn(
+                "inline-flex items-center gap-xs transition-all",
+                active ? "prism-merlot-btn font-semibold" : "prism-glass-btn font-medium",
+              )}
+            >
+              {name}
+              <span className={cn("tabular rounded-pill px-1.5 py-0.5 text-[11px] font-semibold", active ? "bg-white/20 text-white" : "bg-surface-sunken text-grey")}>
+                {bottles}
+              </span>
+            </PressButton>
+          );
+        })}
       </div>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-sm sm:p-md">
-          <div className="flex flex-wrap items-baseline justify-between gap-xs">
+        <div className="prism-card flex min-w-0 flex-col gap-md rounded-[24px] p-md sm:p-lg">
+          <div className="flex flex-wrap items-center justify-between gap-xs">
             <h2 id={`${id}-rack`} className="font-serif text-heading-sm text-ink">Rack</h2>
-            <p className="text-ledger text-grey">{shown}</p>
+            <p className="rounded-pill bg-surface-sunken px-sm py-1 text-caption font-medium text-ink-soft">{shown}</p>
           </div>
           {/* Bins never shrink below a 44px target. Five columns fit a 320px phone; if a wider
               rack ever does not, only this scroller moves sideways. The padding keeps focus rings inside. */}
           <div className="-m-3xs flex flex-col gap-sm overflow-x-auto p-3xs">
-            <div className={cn("grid gap-2xs font-mono text-micro text-grey", RACK_TRACKS)} aria-hidden="true">
+            <div className={cn("grid gap-xs font-mono text-micro font-semibold text-grey", RACK_TRACKS)} aria-hidden="true">
               <span />
               {RACK_COLUMNS.map((column) => <span key={column} className="text-center">{column}</span>)}
             </div>
-            <div role="grid" aria-labelledby={`${id}-rack`} aria-describedby={`${id}-keys`} className="flex flex-col gap-2xs">
+            <div role="grid" aria-labelledby={`${id}-rack`} aria-describedby={`${id}-keys`} className="flex flex-col gap-xs">
               {RACK_ROWS.map((row, rowIndex) => (
                 <div key={row} role="row" aria-label={`Row ${row}`}
-                  className={cn("grid items-stretch gap-2xs", RACK_TRACKS)}>
-                  <span aria-hidden="true" className="self-center font-mono text-micro text-grey">{row}</span>
+                  className={cn("grid items-stretch gap-xs", RACK_TRACKS)}>
+                  <span aria-hidden="true" className="self-center font-mono text-micro font-semibold text-grey">{row}</span>
                   {RACK_COLUMNS.map((column, columnIndex) => {
                     const index = rowIndex * RACK_COLUMNS.length + columnIndex;
                     const bin = RACK_BINS[index];
@@ -152,8 +174,12 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
                           onClick={() => setSelected(bin)}
                           onKeyDown={(event) => onKey(event, index)}
                           className={cn(
-                            "focus-ring flex min-h-14 w-full min-w-11 flex-col items-center justify-center gap-2xs rounded-md border px-0 py-2xs",
-                            isSelected ? "border-primary bg-surface-raised" : "border-rule bg-surface-sunken hover:bg-surface-raised",
+                            "focus-ring tour-bento tour-bento-lift flex min-h-16 w-full min-w-11 flex-col items-center justify-center gap-0.5 rounded-[14px] border px-0 py-xs",
+                            isSelected
+                              ? "prism-bin-active"
+                              : item
+                                ? "border-rule bg-surface-raised text-ink hover:border-rule-strong hover:bg-surface hover:shadow-sm"
+                                : "border-rule bg-surface-sunken text-grey hover:border-rule-strong",
                             // Bins outside the chosen country stay readable: a dashed edge and a plain
                             // surface mark them, never faded text.
                             dim && !isSelected && "border-dashed border-rule-strong bg-surface",
@@ -161,11 +187,15 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
                         >
                           {item ? (
                             <>
-                              <span aria-hidden="true" className="tabular text-ledger text-ink">{item.bottles}</span>
-                              <span aria-hidden="true" className="text-micro text-grey">{COLOUR[item.colour].short}</span>
+                              <span aria-hidden="true" className={cn("tabular text-body font-semibold leading-none", isSelected ? "text-white" : "text-ink")}>
+                                {item.bottles}
+                              </span>
+                              <span aria-hidden="true" className={cn("text-[11px] font-medium uppercase tracking-[0.06em]", isSelected ? "text-white" : "text-grey")}>
+                                {COLOUR[item.colour].short}
+                              </span>
                             </>
                           ) : (
-                            <span aria-hidden="true" className="text-micro text-grey">Empty</span>
+                            <span aria-hidden="true" className={cn("text-[11px]", isSelected ? "text-white" : "text-grey")}>Empty</span>
                           )}
                         </button>
                       </div>
@@ -185,48 +215,66 @@ export function AtlasPanel({ wines, role, currentYear, openWine, ask, propose }:
           </p>
         </div>
 
-        <article className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md" aria-labelledby={`${id}-detail`}>
+        <article className="prism-card flex min-w-0 flex-col gap-md rounded-[24px] p-md sm:p-lg" aria-labelledby={`${id}-detail`}>
           {wine ? (
             <>
-              <div className="flex min-w-0 flex-col gap-2xs">
-                <p className="text-caption font-medium uppercase tracking-[0.18em] text-grey">
+              <div className="flex min-w-0 flex-col gap-1">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-grey">
                   Bin {selected} · {wine.region}, {wine.country}
                 </p>
-                <h2 id={`${id}-detail`} className="font-serif text-subheading text-ink">{wine.name}</h2>
+                <h2 id={`${id}-detail`} className="font-serif text-[26px] leading-tight text-ink">{wine.name}</h2>
                 <p className="text-body-sm text-ink-soft">
                   {wine.producer} · {wine.vintage} · {wine.grape} · {COLOUR[wine.colour].label}
                 </p>
               </div>
               <dl className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-xs sm:grid-cols-[repeat(3,minmax(0,1fr))]">
-                <div><dt className="text-caption text-grey">Sealed</dt><dd className="tabular text-body text-ink">{wine.bottles}</dd></div>
-                <div><dt className="text-caption text-grey">Window</dt><dd className="tabular text-body text-ink">{wine.from}–{wine.until}</dd></div>
+                <div className="rounded-[16px] border border-rule/80 bg-surface-raised px-sm py-xs">
+                  <dt className="text-[11px] font-semibold uppercase tracking-[0.12em] text-grey">Sealed</dt>
+                  <dd className="tabular mt-0.5 text-body-lg font-semibold text-ink">{wine.bottles}</dd>
+                </div>
+                <div className="rounded-[16px] border border-rule/80 bg-surface-raised px-sm py-xs">
+                  <dt className="text-[11px] font-semibold uppercase tracking-[0.12em] text-grey">Window</dt>
+                  <dd className="tabular mt-0.5 text-body-lg font-semibold text-ink">{wine.from}–{wine.until}</dd>
+                </div>
                 {money.map((fact) => (
-                  <div key={fact.label}><dt className="text-caption text-grey">{fact.label}</dt><dd className="tabular text-body text-ink">{fact.value}</dd></div>
+                  <div key={fact.label} className="rounded-[16px] border border-rule/80 bg-surface-raised px-sm py-xs">
+                    <dt className="text-[11px] font-semibold uppercase tracking-[0.12em] text-grey">{fact.label}</dt>
+                    <dd className="tabular mt-0.5 text-body-lg font-semibold text-ink">{fact.value}</dd>
+                  </div>
                 ))}
               </dl>
               <div><StatusChip tone={windowTone(wine, currentYear)}>{windowState(wine, currentYear)}</StatusChip></div>
               {wine.note ? <p className="text-body text-ink">{wine.note}</p> : null}
-              {wine.pairing ? <p className="text-body-sm text-grey">Pairs with {wine.pairing.toLowerCase()}</p> : null}
-              <div className="flex flex-wrap gap-xs">
-                <PressButton tone="primary" onClick={() => openWine(wine.id)} className="inline-flex items-center gap-xs">
-                  <WineIcon size={18} aria-hidden="true" />
+              {wine.pairing ? (
+                <p className="rounded-[16px] bg-surface-raised px-md py-sm text-body-sm text-ink-soft">
+                  Pairs with {wine.pairing.toLowerCase()}
+                </p>
+              ) : null}
+              <div className="mt-auto flex flex-wrap gap-xs pt-xs">
+                <PressButton size="sm" tone="primary" onClick={() => openWine(wine.id)} className="prism-merlot-btn inline-flex items-center gap-xs px-4">
+                  <WineIcon size={16} aria-hidden="true" />
                   Open details
                 </PressButton>
                 {role === "collector" && wine.bottles > 0 ? (
-                  <PressButton onClick={() => propose(wine.id, "drink", 1)}>Drink one</PressButton>
+                  <PressButton size="sm" onClick={() => propose(wine.id, "drink", 1)} className="prism-glass-btn font-medium">
+                    Drink one
+                  </PressButton>
                 ) : null}
-                <PressButton onClick={() => ask(`What food suits the ${wine.name} ${wine.vintage}?`)}
-                  className="inline-flex items-center gap-xs">
-                  <MessageCircleQuestion size={18} aria-hidden="true" />
+                <PressButton
+                  size="sm"
+                  onClick={() => ask(`What food suits the ${wine.name} ${wine.vintage}?`)}
+                  className="prism-glass-btn inline-flex items-center gap-xs font-medium"
+                >
+                  <MessageCircleQuestion size={16} aria-hidden="true" />
                   Ask
                 </PressButton>
               </div>
             </>
           ) : (
-            <>
+            <div className="flex flex-1 flex-col justify-center gap-xs py-lg">
               <h2 id={`${id}-detail`} className="font-serif text-subheading text-ink">Bin {selected} is empty</h2>
               <p className="text-body text-grey">Room for a new arrival. Choose a filled bin to see its bottle.</p>
-            </>
+            </div>
           )}
         </article>
       </div>

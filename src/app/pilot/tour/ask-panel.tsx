@@ -2,8 +2,9 @@
 
 import { useId, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { ArrowRight, ArrowUp, MapPin } from "lucide-react";
+import { ArrowRight, ArrowUp, MapPin, Sparkles } from "lucide-react";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { cn } from "@/lib/utils";
 import type { AskPanelProps, TourPanelProps, TourRole, TourWine } from "./types";
 import { answer, label, LIMIT, samples, SCREEN_LABEL, windowText, type Focus } from "./answers";
 import { plural, usd } from "./windows";
@@ -32,12 +33,12 @@ function Fact({ term, keyFact, children }: { term: string; keyFact: boolean; chi
     <div
       className={
         keyFact
-          ? "flex flex-col gap-2xs rounded-md border border-rule-strong bg-wash px-xs py-2xs"
-          : "flex flex-col gap-2xs rounded-md border border-transparent px-xs py-2xs"
+          ? "flex flex-col gap-0.5 rounded-[14px] border border-rule-strong bg-surface-sunken px-sm py-xs"
+          : "flex flex-col gap-0.5 rounded-[14px] border border-rule/70 bg-surface-raised px-sm py-xs"
       }
     >
-      <dt className="text-micro uppercase tracking-[0.13em] text-grey">{term}</dt>
-      <dd className="tabular inline-flex items-center gap-2xs text-body-sm font-medium text-ink">{children}</dd>
+      <dt className="text-[11px] font-semibold uppercase tracking-[0.12em] text-grey">{term}</dt>
+      <dd className="tabular inline-flex items-center gap-1 text-body-sm font-semibold text-ink">{children}</dd>
     </div>
   );
 }
@@ -51,18 +52,16 @@ function AnswerCard({ wine: w, focus, role, currentYear, openWine, propose }: Ca
   const windowFocus = focus === "bin" || focus === "qty" || focus === "window";
 
   return (
-    <li className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md">
-      <div className="flex items-start gap-sm">
-        <div className="min-w-0 flex-1">
-          <h3 className="font-serif text-subheading text-ink">{w.name}</h3>
-          <p className="text-body-sm text-ink-soft">
-            {w.producer} · {w.vintage} · {w.grape}
-          </p>
-        </div>
+    <li className="prism-card tour-bento tour-bento-lift flex min-w-0 flex-col gap-sm rounded-[22px] p-md">
+      <div className="min-w-0">
+        <h3 className="font-serif text-subheading text-ink">{w.name}</h3>
+        <p className="mt-0.5 text-body-sm text-ink-soft">
+          {w.producer} · {w.vintage} · {w.grape}
+        </p>
       </div>
       <dl className="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-xs">
         <Fact term="Bin" keyFact={focus === "bin"}>
-          <MapPin size={14} aria-hidden="true" />
+          <MapPin size={13} aria-hidden="true" className="text-grey" />
           {w.bin}
         </Fact>
         <Fact term="Sealed" keyFact={focus === "qty"}>
@@ -72,20 +71,20 @@ function AnswerCard({ wine: w, focus, role, currentYear, openWine, propose }: Ca
           {w.remaining > 0 ? `${w.remaining} ml` : usd.format(w.price)}
         </Fact>
       </dl>
-      <p className={past && windowFocus ? "text-body-sm font-medium text-risk-ink" : "text-body-sm text-ink"}>
+      <p className={past && windowFocus ? "text-body-sm font-medium text-risk-ink" : "text-body-sm text-ink-soft"}>
         {focusLine(w, focus, role, currentYear)}
       </p>
-      <div className="flex flex-wrap gap-xs">
-        <PressButton onClick={() => openWine(w.id)}>
+      <div className="flex flex-wrap gap-xs pt-2xs">
+        <PressButton size="sm" onClick={() => openWine(w.id)} className="prism-glass-btn font-medium">
           Details<span className="sr-only"> for {name}</span>
         </PressButton>
         {canDrink ? (
-          <PressButton tone="primary" onClick={() => propose(w.id, "drink", 1)}>
+          <PressButton size="sm" tone="primary" onClick={() => propose(w.id, "drink", 1)} className="prism-merlot-btn px-4">
             Drink one<span className="sr-only">, {name}</span>
           </PressButton>
         ) : null}
         {canOpen ? (
-          <PressButton tone="primary" onClick={() => propose(w.id, "open", 1)}>
+          <PressButton size="sm" tone="primary" onClick={() => propose(w.id, "open", 1)} className="prism-merlot-btn px-4">
             Open a bottle<span className="sr-only">, {name}</span>
           </PressButton>
         ) : null}
@@ -125,98 +124,139 @@ export function AskPanel({ wines, role, currentYear, openWine, go, propose, quer
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-lg">
-      <form role="search" onSubmit={submit} className="flex items-end gap-xs">
-        <div className="flex min-w-0 flex-1 flex-col gap-2xs">
-          <label htmlFor={inputId} className="text-caption font-medium uppercase tracking-[0.18em] text-grey">
-            Ask about the wines
-          </label>
+    <div className="flex min-h-[calc(100dvh-7.5rem)] min-w-0 flex-col justify-between gap-lg">
+      <div className="flex min-w-0 flex-col gap-lg">
+        {result ? null : (
+          <div className="flex flex-col items-center gap-sm px-xs pt-sm text-center">
+            <div aria-hidden="true" className="prism-orb h-16 w-16" />
+            <div className="flex flex-col gap-1">
+              <p className="font-serif text-[28px] leading-[1.15] tracking-tight text-ink">
+                How can I help tonight?
+              </p>
+              <p className="text-body-sm text-ink-soft">
+                {plural(wines.length, "wine")} and {plural(sealed, "sealed bottle")} on the list. Ask in plain words.
+              </p>
+            </div>
+          </div>
+        )}
+
+        <div data-answer id={`${inputId}-answer`}>
+          {result ? (
+            <div key={turn} className="flex flex-col gap-sm">
+              <p className="prism-glass-track self-end rounded-pill px-4 py-1.5 text-sm font-medium text-ink">
+                {asked}
+              </p>
+              <div className="prism-card flex flex-col gap-xs rounded-[22px] p-md">
+                <div className="flex items-center gap-2">
+                  <span aria-hidden="true" className="prism-orb-sm h-4 w-4 shrink-0" />
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-grey">Terroir</span>
+                </div>
+                <p className="font-serif text-[22px] leading-snug text-ink">{result.lead}</p>
+                {result.detail ? <p className="text-body-sm text-ink-soft">{result.detail}</p> : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {result && shown.length > 0 ? (
+          <ul key={`list-${turn}`} aria-label="Wines in this answer" className="grid grid-cols-[minmax(0,1fr)] gap-sm">
+            {shown.map((w) => (
+              <AnswerCard
+                key={w.id}
+                wine={w}
+                focus={result.focus}
+                role={role}
+                currentYear={currentYear}
+                openWine={openWine}
+                propose={propose}
+              />
+            ))}
+          </ul>
+        ) : null}
+
+        {result && (more > 0 || next) ? (
+          <div className="prism-card flex flex-wrap items-center justify-between gap-sm rounded-[18px] px-md py-sm">
+            {more > 0 ? <p className="text-body-sm text-grey">{plural(more, "more wine")} not shown.</p> : null}
+            {next ? (
+              <PressButton size="sm" onClick={() => go(next)} className="prism-glass-btn inline-flex items-center gap-2xs font-medium">
+                {SCREEN_LABEL[next]}
+                <ArrowRight size={15} aria-hidden="true" />
+              </PressButton>
+            ) : null}
+          </div>
+        ) : null}
+
+        <section aria-labelledby={`${inputId}-ideas`} className="flex flex-col gap-sm">
+          <div className="flex items-center gap-1.5">
+            <Sparkles size={13} aria-hidden="true" className="text-grey" />
+            <h2 id={`${inputId}-ideas`} className="text-[11px] font-semibold uppercase tracking-[0.14em] text-grey">
+              {result ? "More to ask" : "Questions to try"}
+            </h2>
+          </div>
+          <ul className="grid grid-cols-[minmax(0,1fr)] gap-xs">
+            {ideas.map((idea) => {
+              const current = idea === asked;
+              return (
+                <li key={idea}>
+                  <button
+                    type="button"
+                    aria-current={current ? "true" : undefined}
+                    onClick={() => run(idea)}
+                    className={cn(
+                      "focus-ring tour-bento tour-bento-lift flex min-h-11 w-full items-center justify-between gap-sm rounded-[18px] px-4 py-2.5 text-left text-sm font-medium text-ink transition-all",
+                      current ? "prism-tab-active font-semibold" : "prism-glass-btn",
+                    )}
+                  >
+                    <span>{idea}</span>
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-pill",
+                        current ? "prism-merlot-btn text-white" : "bg-surface-sunken text-ink-soft",
+                      )}
+                    >
+                      <ArrowUp size={14} />
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      </div>
+
+      <form
+        role="search"
+        onSubmit={submit}
+        className="sticky bottom-0 -mx-xs bg-gradient-to-t from-canvas via-canvas/95 to-transparent pt-md pb-xs"
+      >
+        <label htmlFor={inputId} className="sr-only">
+          Ask about the wines
+        </label>
+        <div className="prism-card focus-ring flex items-center gap-xs rounded-pill p-1.5 pl-4">
           <input
             id={inputId}
             type="text"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             aria-describedby={result ? `${inputId}-answer` : undefined}
-            placeholder="A dish, a bin, a bottle"
+            placeholder="A dish, a bin, a bottle..."
             autoComplete="off"
             enterKeyHint="search"
-            className="focus-ring min-h-11 w-full min-w-0 rounded-pill border border-edge bg-surface px-md text-body text-ink placeholder:text-grey"
+            className="min-h-11 w-full min-w-0 bg-transparent text-body text-ink outline-none placeholder:text-grey"
           />
+          <PressButton
+            type="submit"
+            tone="primary"
+            size="sm"
+            disabled={!draft.trim()}
+            className="prism-merlot-btn prism-icon-btn inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-pill p-0"
+          >
+            <ArrowUp size={18} aria-hidden="true" />
+            <span className="sr-only">Ask</span>
+          </PressButton>
         </div>
-        <PressButton
-          type="submit"
-          tone="primary"
-          disabled={!draft.trim()}
-          className="inline-flex items-center gap-2xs"
-        >
-          <ArrowUp size={18} aria-hidden="true" />
-          Ask
-        </PressButton>
       </form>
-
-      <div data-answer id={`${inputId}-answer`}>
-        {result ? (
-          <div key={turn} className="flex flex-col gap-2xs">
-            <p className="text-caption uppercase tracking-[0.13em] text-grey">{asked}</p>
-            <p className="font-serif text-heading-sm text-ink">{result.lead}</p>
-            {result.detail ? <p className="text-body-sm text-ink-soft">{result.detail}</p> : null}
-          </div>
-        ) : null}
-      </div>
-
-      {result && shown.length > 0 ? (
-        <ul key={`list-${turn}`} aria-label="Wines in this answer" className="grid grid-cols-[minmax(0,1fr)] gap-md sm:grid-cols-[repeat(2,minmax(0,1fr))]">
-          {shown.map((w) => (
-            <AnswerCard
-              key={w.id}
-              wine={w}
-              focus={result.focus}
-              role={role}
-              currentYear={currentYear}
-              openWine={openWine}
-              propose={propose}
-            />
-          ))}
-        </ul>
-      ) : null}
-
-      {result && (more > 0 || next) ? (
-        <div className="flex flex-wrap items-center justify-between gap-sm">
-          {more > 0 ? <p className="text-body-sm text-grey">{plural(more, "more wine")} not shown.</p> : null}
-          {next ? (
-            <PressButton onClick={() => go(next)} className="inline-flex items-center gap-2xs">
-              {SCREEN_LABEL[next]}
-              <ArrowRight size={16} aria-hidden="true" />
-            </PressButton>
-          ) : null}
-        </div>
-      ) : null}
-
-      <section aria-labelledby={`${inputId}-ideas`} className="flex flex-col gap-xs">
-        {result ? null : (
-          <p className="text-body-sm text-ink-soft">
-            {plural(wines.length, "wine")} and {plural(sealed, "sealed bottle")} on the list. Ask in plain words.
-          </p>
-        )}
-        <h2 id={`${inputId}-ideas`} className="text-caption font-medium uppercase tracking-[0.18em] text-grey">
-          {result ? "More to ask" : "Questions to try"}
-        </h2>
-        <ul className="flex flex-col gap-xs">
-          {ideas.map((idea) => (
-            <li key={idea}>
-              <button
-                type="button"
-                aria-current={idea === asked ? "true" : undefined}
-                onClick={() => run(idea)}
-                className="focus-ring flex min-h-11 w-full items-center justify-between gap-sm rounded-md border border-rule bg-surface px-md py-xs text-left text-body-sm text-ink hover:bg-surface-raised aria-[current=true]:border-rule-strong aria-[current=true]:bg-wash"
-              >
-                <span>{idea}</span>
-                <ArrowUp size={16} aria-hidden="true" className="shrink-0 text-grey" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
     </div>
   );
 }

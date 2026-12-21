@@ -11,6 +11,12 @@ import styles from "../../service/pilot-flow.module.css";
 const formatMl = (value: number) => `${value.toLocaleString("en-US")} ml`;
 const formatSignedMl = (value: number) => `${value > 0 ? "+" : ""}${value.toLocaleString("en-US")} ml`;
 
+const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
+const PILL = "inline-flex w-fit max-w-full items-center rounded-pill border border-rule-strong/70 bg-surface-raised px-3 py-1 font-mono text-xs font-medium text-ink-soft";
+const KPI_TILE = "rounded-lg border border-rule bg-surface-raised/90 p-sm";
+const KPI_LABEL = "text-xs font-medium text-ink-soft";
+const KPI_VALUE = "mt-2xs block font-mono text-xl font-medium tabular-nums text-ink";
+
 const VIEW_STATUS_LABEL: Record<ScopedReconciliationView["status"], string> = {
   available: "Reconciliation available",
   partial: "Partially unavailable",
@@ -42,12 +48,14 @@ function EvidenceList({
                 aria-pressed={active}
                 data-evidence-id={citation.id}
                 onClick={() => onPick(citation)}
-                className={`flex w-full flex-col items-start rounded-md border px-sm py-xs text-left text-sm ${
-                  active ? styles.selectedButton : "border-edge bg-surface text-ink hover:bg-surface-raised"
+                className={`flex min-h-11 w-full flex-col items-start rounded-lg border px-sm py-xs text-left text-sm transition-[background,background-color,border-color,color,box-shadow] duration-150 focus-ring ${
+                  active
+                    ? "border-white/15 [background:var(--t-merlot-gradient)] text-white [box-shadow:var(--t-shadow-merlot)]"
+                    : "border-rule bg-surface text-ink hover:border-mark/50 hover:bg-surface-raised"
                 }`}
               >
                 <span className="font-medium">{citation.label}</span>
-                <span className={`${styles.mono} text-xs text-ink-soft`}>
+                <span className={`${styles.mono} text-xs ${active ? "text-white/80" : "text-ink-soft"}`}>
                   {citation.detail}
                   {citation.occurredAt ? ` · ${citation.occurredAt}` : ""}
                 </span>
@@ -57,7 +65,7 @@ function EvidenceList({
         })}
       </ul>
       {selected ? (
-        <div role="region" aria-label="Selected evidence" className="rounded-md border border-edge bg-surface-raised p-sm text-sm">
+        <div role="region" aria-label="Selected evidence" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm">
           <p className="font-medium text-ink">{selected.label}</p>
           <p className="text-ink-soft">{selected.detail}</p>
           <p className={`${styles.mono} text-xs text-ink-soft`}>
@@ -80,15 +88,15 @@ function PackageReconciliationCard({
 }) {
   if (pkg.status === "unavailable") {
     return (
-      <article className={styles.card} data-package-id={pkg.packageId} data-reconciliation-status="unavailable">
-        <p className={styles.location}>Unavailable · {pkg.reason === "ambiguous_revision" ? "Ambiguous history" : "Incomplete history"}</p>
-        <h3 className="mt-xs font-serif text-xl">{pkg.label}</h3>
+      <article className={CARD} data-package-id={pkg.packageId} data-reconciliation-status="unavailable">
+        <p className={PILL}>Unavailable · {pkg.reason === "ambiguous_revision" ? "Ambiguous history" : "Incomplete history"}</p>
+        <h3 className="mt-sm font-serif text-xl text-ink">{pkg.label}</h3>
         <p role="status" className={`${styles.riskNote} mt-sm`}>{pkg.message}</p>
-        <dl className={styles.facts}>
-          <div><dt><span>Observed count</span></dt><dd><strong>{formatMl(pkg.counted)}</strong></dd></div>
-          <div><dt><span>Expected</span></dt><dd><strong>Unavailable</strong></dd></div>
-          <div><dt><span>Attributed</span></dt><dd><strong>Unavailable</strong></dd></div>
-          <div><dt><span>Unexplained</span></dt><dd><strong>Unavailable</strong></dd></div>
+        <dl className="my-md grid grid-cols-2 gap-sm sm:grid-cols-4">
+          <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Observed count</span></dt><dd className={KPI_VALUE}><strong>{formatMl(pkg.counted)}</strong></dd></div>
+          <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Expected</span></dt><dd className={KPI_VALUE}><strong>Unavailable</strong></dd></div>
+          <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Attributed</span></dt><dd className={KPI_VALUE}><strong>Unavailable</strong></dd></div>
+          <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Unexplained</span></dt><dd className={KPI_VALUE}><strong>Unavailable</strong></dd></div>
         </dl>
         <details>
           <summary className="font-medium">Evidence rows ({pkg.citations.length})</summary>
@@ -99,14 +107,14 @@ function PackageReconciliationCard({
   }
 
   return (
-    <article className={styles.card} data-package-id={pkg.packageId} data-reconciliation-status="available">
-      <p className={styles.location}>Available · Opening {formatMl(pkg.openingMl)}</p>
-      <h3 className="mt-xs font-serif text-xl">{pkg.label}</h3>
-      <dl className={styles.facts}>
-        <div><dt><span>Expected</span></dt><dd><strong>{formatMl(pkg.expected)}</strong></dd></div>
-        <div><dt><span>Counted</span></dt><dd><strong>{formatMl(pkg.counted)}</strong></dd></div>
-        <div><dt><span>Attributed</span></dt><dd><strong>{formatSignedMl(pkg.attributed)}</strong></dd></div>
-        <div><dt><span>Unexplained</span></dt><dd><strong>{formatSignedMl(pkg.unexplained)}</strong></dd></div>
+    <article className={CARD} data-package-id={pkg.packageId} data-reconciliation-status="available">
+      <p className={PILL}>Available · Opening {formatMl(pkg.openingMl)}</p>
+      <h3 className="mt-sm font-serif text-xl text-ink">{pkg.label}</h3>
+      <dl className="my-md grid grid-cols-2 gap-sm sm:grid-cols-4">
+        <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Expected</span></dt><dd className={KPI_VALUE}><strong>{formatMl(pkg.expected)}</strong></dd></div>
+        <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Counted</span></dt><dd className={KPI_VALUE}><strong>{formatMl(pkg.counted)}</strong></dd></div>
+        <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Attributed</span></dt><dd className={KPI_VALUE}><strong>{formatSignedMl(pkg.attributed)}</strong></dd></div>
+        <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Unexplained</span></dt><dd className={KPI_VALUE}><strong>{formatSignedMl(pkg.unexplained)}</strong></dd></div>
       </dl>
       <p className="text-sm text-ink-soft">
         Variance <span className={styles.mono}>{formatSignedMl(pkg.variance)}</span>
@@ -115,7 +123,7 @@ function PackageReconciliationCard({
       {pkg.candidates.length > 0 ? (
         <ul className="mt-sm flex flex-col gap-xs" aria-label="Movement explanations">
           {pkg.candidates.map((candidate, idx) => (
-            <li key={`${candidate.kind}-${idx}`} className="rounded-md border border-edge bg-surface-raised p-sm text-sm">
+            <li key={`${candidate.kind}-${idx}`} className="rounded-lg border border-rule bg-surface-raised p-sm text-sm">
               <div className="flex flex-wrap items-baseline justify-between gap-xs">
                 <span className="font-medium text-ink">{candidate.label}</span>
                 <span className={styles.mono}>{formatSignedMl(candidate.attributedMl)}</span>
@@ -126,7 +134,7 @@ function PackageReconciliationCard({
                     key={citation.id}
                     type="button"
                     onClick={() => onPick(citation)}
-                    className={`${styles.mono} rounded border border-edge bg-surface px-xs py-0.5 text-xs text-ink hover:bg-surface-raised`}
+                    className={`${styles.mono} min-h-11 rounded-pill border border-rule-strong [background:var(--t-btn-glass-bg)] px-3.5 text-body-sm font-medium text-ink [box-shadow:var(--t-btn-glass-shadow)] backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-150 hover:border-mark/50 hover:bg-surface focus-ring`}
                   >
                     {citation.label}
                   </button>
@@ -167,9 +175,9 @@ export function VarianceReviewPanel({
 
   return (
     <section aria-label={heading} className="flex flex-col gap-md">
-      <header className={styles.card}>
-        <p className={styles.location}>{VIEW_STATUS_LABEL[view.status]}</p>
-        <h2 className="mt-xs font-serif text-xl">{heading}</h2>
+      <header className={CARD}>
+        <p className={PILL}>{VIEW_STATUS_LABEL[view.status]}</p>
+        <h2 className="mt-sm font-serif text-xl text-ink">{heading}</h2>
         <p className="mt-xs text-sm text-ink">
           Exact count records observed quantity; reconciliation explains movements separately.
         </p>
@@ -178,7 +186,7 @@ export function VarianceReviewPanel({
           Cutoff <time dateTime={view.cutoff}>{view.cutoff}</time>
         </p>
         {view.isSyntheticDemo ? (
-          <p role="note" className="mt-sm rounded-md border border-edge bg-surface-raised px-sm py-xs text-sm text-ink-soft">
+          <p role="note" className="mt-sm rounded-lg border border-rule bg-surface-raised px-sm py-xs text-sm text-ink-soft">
             <strong>{view.scenarioLabel ?? "Synthetic demo"}:</strong>{" "}
             {view.scenarioNotice ?? "Synthetic scenario computed live through reconcile()."}
           </p>

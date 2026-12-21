@@ -174,7 +174,7 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
         <span className={styles.statusChip} data-tone={proposalStatusTone(current)}>
           {proposalStatusLabel(current)}
         </span>
-        {current.summary.venueName ? <span className={styles.proposalMeta}>{current.summary.venueName}</span> : null}
+        {current.summary.venueName ? <span className={styles.proposalVenuePill}>{current.summary.venueName}</span> : null}
       </div>
 
       <p className={styles.proposalTitle}>{proposalHeadline(current)}</p>
@@ -202,12 +202,7 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
         ) : (
           <div className={styles.countReviewBox}>
             <p className={styles.proposalMeta}>Review wine, place, and expected vs. counted quantities before confirming.</p>
-            <PressButton
-              tone="secondary"
-              busy={loadingDetail}
-              disabled={busyAction !== null || loadingDetail}
-              onClick={() => void handleLoadDetails()}
-            >
+            <PressButton tone="secondary" className={styles.glassActionBtn} busy={loadingDetail} disabled={busyAction !== null || loadingDetail} onClick={() => void handleLoadDetails()}>
               Review quantities
             </PressButton>
           </div>
@@ -237,21 +232,16 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
         <div className={styles.proposalActions}>
           {pending ? (
             <>
-              <PressButton
-                tone="primary"
-                busy={busyAction === "confirm"}
-                disabled={busyAction !== null || !detailsReady}
-                onClick={() => void handleAction("confirm")}
-              >
+              <PressButton tone="primary" className={styles.merlotActionBtn} busy={busyAction === "confirm"} disabled={busyAction !== null || !detailsReady} onClick={() => void handleAction("confirm")}>
                 Confirm
               </PressButton>
-              <PressButton tone="secondary" busy={busyAction === "reject"} disabled={busyAction !== null} onClick={() => void handleAction("reject")}>
+              <PressButton tone="secondary" className={styles.glassActionBtn} busy={busyAction === "reject"} disabled={busyAction !== null} onClick={() => void handleAction("reject")}>
                 Reject
               </PressButton>
             </>
           ) : null}
           {canUndo ? (
-            <PressButton tone="danger" busy={busyAction === "undo"} disabled={busyAction !== null} onClick={() => void handleAction("undo")}>
+            <PressButton tone="danger" className={styles.compactActionBtn} busy={busyAction === "undo"} disabled={busyAction !== null} onClick={() => void handleAction("undo")}>
               Undo
             </PressButton>
           ) : null}

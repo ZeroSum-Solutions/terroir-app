@@ -1,5 +1,7 @@
 "use client";
 
+import { FileText } from "lucide-react";
+
 import type { AnyProposalSummary, AnyProposalView } from "@/domains/agents";
 import type { EvidenceGroup, TurnResult } from "@/domains/agents/conversation";
 import type { AssistantScope } from "./assistant-api";
@@ -75,14 +77,17 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated }: Props) 
 
   return (
     <li className={styles.turnGroup} data-turn={entry.turn}>
-      <div className={styles.personBubble} aria-label="You asked">
+      <div className={styles.personBubble} data-bubble="user" aria-label="You asked">
         <span className={styles.turnRole}>You</span>
         <p className={styles.bubbleText}>{entry.personText}</p>
       </div>
 
-      <div className={styles.assistantBubble} aria-label="Ask Terroir replied">
+      <div className={styles.assistantBubble} data-bubble="assistant" aria-label="Ask Terroir replied">
         <div className={styles.assistantMetaRow}>
-          <span className={styles.turnRole}>Ask Terroir</span>
+          <span className={styles.assistantRoleWrap}>
+            <span className={styles.orbMini} aria-hidden="true" />
+            <span className={styles.turnRole}>Terroir Assistant</span>
+          </span>
           {entry.readStateBadge ? (
             <span
               className={styles.statusChip}
@@ -100,7 +105,8 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated }: Props) 
           <div className={styles.evidenceList} aria-label="Evidence sources">
             {evidence.labels.map((label) => (
               <span key={label} className={styles.evidenceChip}>
-                {label}
+                <FileText className={styles.evidenceIcon} strokeWidth={1.9} aria-hidden="true" />
+                <span>{label}</span>
               </span>
             ))}
             {evidence.overflow > 0 ? (

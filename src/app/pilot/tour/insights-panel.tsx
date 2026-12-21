@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { cn } from "@/lib/utils";
 import { InsightsHeatmap, amountText } from "./insights-heatmap";
 import type { TourPanelProps, TourRole, TourWine } from "./types";
 import { LENSES, insightsModel, pct, plural, usd, windowState, type Group, type Lens, type Measure } from "./windows";
@@ -64,13 +65,39 @@ function drillStats(group: Group, role: TourRole): Stat[] {
   ];
 }
 
-function Stats({ stats }: { stats: Stat[] }) {
+function Stats({ stats, compact = false }: { stats: Stat[]; compact?: boolean }) {
   return (
-    <dl className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-sm sm:grid-cols-[repeat(3,minmax(0,1fr))]">
+    <dl
+      className={cn(
+        "grid gap-sm",
+        compact
+          ? "grid-cols-2 sm:grid-cols-3"
+          : stats.length >= 4
+            ? "grid-cols-2 lg:grid-cols-4"
+            : stats.length === 3
+              ? "grid-cols-2 sm:grid-cols-3"
+              : "grid-cols-2",
+      )}
+    >
       {stats.map((s) => (
-        <div key={s.label} className="min-w-0">
-          <dt className="text-caption text-grey">{s.label}</dt>
-          <dd className="tabular font-serif text-heading-sm text-ink">{s.value}</dd>
+        <div
+          key={s.label}
+          className={cn(
+            "min-w-0",
+            compact
+              ? "rounded-[16px] border border-rule/80 bg-surface-raised/85 px-sm py-xs"
+              : "prism-card tour-bento rounded-[22px] p-md",
+          )}
+        >
+          <dt className="text-[11px] font-semibold uppercase tracking-[0.12em] text-grey">{s.label}</dt>
+          <dd
+            className={cn(
+              "tabular mt-xs font-semibold tracking-tight text-ink",
+              compact ? "text-body-lg" : "text-[26px] leading-none sm:text-[30px]",
+            )}
+          >
+            {s.value}
+          </dd>
         </div>
       ))}
     </dl>
@@ -85,19 +112,31 @@ function Segmented<T extends string>({ id, label, options, value, onChange }: {
   onChange: (next: T) => void;
 }) {
   return (
-    <div className="flex flex-col gap-2xs">
-      <span id={id} className="text-caption text-grey">{label}</span>
-      <div role="group" aria-labelledby={id} className="flex flex-wrap gap-2xs">
-        {options.map((o) => (
-          <PressButton
-            key={o.id}
-            aria-pressed={value === o.id}
-            onClick={() => onChange(o.id)}
-            className="aria-pressed:border-ink aria-pressed:bg-surface-sunken"
-          >
-            {o.label}
-          </PressButton>
-        ))}
+    <div className="flex flex-col gap-1.5">
+      <span id={id} className="text-[11px] font-semibold uppercase tracking-[0.12em] text-grey">{label}</span>
+      <div
+        role="group"
+        aria-labelledby={id}
+        className="prism-glass-track inline-flex flex-wrap gap-1 rounded-pill p-1"
+      >
+        {options.map((o) => {
+          const active = value === o.id;
+          return (
+            <PressButton
+              key={o.id}
+              size="sm"
+              aria-pressed={active}
+              onClick={() => onChange(o.id)}
+              className={cn(
+                "min-h-10 rounded-pill px-3.5 py-1.5 transition-all",
+                active ? "prism-tab-active font-semibold" : "prism-tab-idle font-medium",
+              )}
+            >
+              {active && <span aria-hidden="true" className="prism-merlot-dot h-1.5 w-1.5 shrink-0 rounded-pill" />}
+              {o.label}
+            </PressButton>
+          );
+        })}
       </div>
     </div>
   );
@@ -119,7 +158,7 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
 
   const head = (
     <header className="flex flex-col gap-2xs">
-      <p className="text-micro uppercase tracking-[0.13em] text-grey">Insights</p>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-grey">Insights</p>
       <h1 id="tour-insights-title" className="font-serif text-heading text-ink">Drinking windows</h1>
     </header>
   );
@@ -148,14 +187,14 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
     <section className="flex flex-col gap-lg" aria-labelledby="tour-insights-title">
       <div className="flex flex-col gap-md">
         {head}
-        <p className="text-body-sm text-ink-soft">
+        <p className="max-w-[70ch] text-body-sm text-ink-soft">
           {finding(model, role, currentYear)} The table counts, for each year from {years[0]} to {years[years.length - 1]}, how much
           of the {collector ? "cellar" : "list"} is inside its drinking window. Pick a group to see the wines behind it.
         </p>
         <Stats stats={headlineStats(model, wines, role, currentYear)} />
       </div>
 
-      <div className="flex flex-wrap gap-md">
+      <div className="flex flex-wrap items-end gap-md">
         <Segmented
           id="tour-insights-group"
           label="Group by"
@@ -172,7 +211,7 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
       </div>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <section className="card-surface min-w-0 rounded-card p-md" aria-labelledby="tour-heat-title">
+        <section className="prism-card min-w-0 rounded-[24px] p-md sm:p-lg" aria-labelledby="tour-heat-title">
           <InsightsHeatmap
             groups={model.groups}
             years={years}
@@ -184,17 +223,17 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
           />
         </section>
 
-        <section id={DRILL_ID} className="card-surface flex min-w-0 flex-col gap-md rounded-card p-md" aria-labelledby="tour-insights-drill-title">
-          <div className="flex flex-col gap-2xs">
-            <p className="text-micro uppercase tracking-[0.13em] text-grey">By {groupWord}</p>
-            <h2 id="tour-insights-drill-title" className="font-serif text-subheading text-ink">{selected.label}</h2>
+        <section id={DRILL_ID} className="prism-card flex min-w-0 flex-col gap-md rounded-[24px] p-md sm:p-lg" aria-labelledby="tour-insights-drill-title">
+          <div className="flex flex-col gap-1">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-grey">By {groupWord}</p>
+            <h2 id="tour-insights-drill-title" className="font-serif text-[26px] leading-tight text-ink">{selected.label}</h2>
             <p className="text-body-sm text-ink-soft">
               {plural(selected.wines.length, "wine")}, {plural(selected.bottles, "sealed bottle")}. {reading}
             </p>
           </div>
-          <Stats stats={drillStats(selected, role)} />
+          <Stats stats={drillStats(selected, role)} compact />
 
-          <ul aria-label={`Wines in ${selected.label}`} className="flex flex-col gap-2xs">
+          <ul aria-label={`Wines in ${selected.label}`} className="flex flex-col gap-1">
             {selected.wines.map((w) => {
               const past = w.until < currentYear;
               return (
@@ -202,17 +241,17 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
                   <button
                     type="button"
                     onClick={() => openWine(w.id)}
-                    className="flex min-h-11 w-full flex-col gap-2xs rounded-md px-xs py-xs pr-md text-left hover:bg-surface-raised focus-ring"
+                    className="focus-ring flex min-h-11 w-full flex-col gap-2xs rounded-[14px] border border-transparent px-sm py-xs text-left transition-colors hover:border-rule hover:bg-surface-raised"
                   >
                     <span className="flex w-full items-start justify-between gap-sm">
                       <span className="flex min-w-0 flex-col">
-                        <span className="text-body text-ink">{w.name} <span className="tabular text-grey">{w.vintage}</span></span>
+                        <span className="text-body font-medium text-ink">{w.name} <span className="tabular text-grey">{w.vintage}</span></span>
                         <span className="text-caption text-grey">{w.producer} · bin {w.bin}</span>
                         <span className="tabular text-caption text-grey">Window {w.from} to {w.until}</span>
                       </span>
                       <span className="flex shrink-0 flex-col items-end">
-                        <span className="tabular text-body-sm text-ink">{plural(w.bottles, "bottle")}</span>
-                        <span className={past ? "text-caption text-risk-ink" : "text-caption text-grey"}>{windowState(w, currentYear)}</span>
+                        <span className="tabular text-body-sm font-semibold text-ink">{plural(w.bottles, "bottle")}</span>
+                        <span className={past ? "text-caption font-medium text-risk-ink" : "text-caption text-grey"}>{windowState(w, currentYear)}</span>
                       </span>
                     </span>
                   </button>
@@ -221,19 +260,23 @@ export function InsightsPanel({ wines, role, currentYear, openWine, go, ask, pro
             })}
           </ul>
 
-          <div className="flex flex-wrap gap-xs">
-            <PressButton tone="primary" onClick={() => ask(`What food suits the ${first.name} ${first.vintage}?`)}>
+          <div className="mt-auto flex flex-wrap gap-xs pt-xs">
+            <PressButton size="sm" tone="primary" onClick={() => ask(`What food suits the ${first.name} ${first.vintage}?`)} className="prism-merlot-btn px-4">
               Ask what to eat with it
             </PressButton>
             {collector && urgent ? (
               <PressButton
+                size="sm"
                 aria-label={`Drink the first to close: log one bottle of ${urgent.name} ${urgent.vintage}`}
                 onClick={() => propose(urgent.id, "drink", 1)}
+                className="prism-glass-btn font-medium"
               >
                 Drink the first to close
               </PressButton>
             ) : null}
-            <PressButton onClick={() => go("cellar")}>Open the cellar</PressButton>
+            <PressButton size="sm" onClick={() => go("cellar")} className="prism-glass-btn font-medium">
+              Open the cellar
+            </PressButton>
           </div>
         </section>
       </div>

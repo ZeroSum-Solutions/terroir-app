@@ -165,7 +165,7 @@ describe("PilotAssistantSheet", () => {
     expect(container.textContent).not.toContain("Venue A secret Pinot Noir count is 12.");
     expect(container.querySelector('[data-turn]')).toBeNull();
 
-    await clickButton("Check low stock");
+    await clickButton("Explain shift variance");
     const [venueBUrl, venueBInit] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(venueBUrl).toBe(`/api/pilot/agent/turn?businessId=${BUSINESS}&venueId=${VENUE_B}`);
     const venueBBody = JSON.parse(String(venueBInit.body));
@@ -206,12 +206,12 @@ describe("PilotAssistantSheet", () => {
       .mockResolvedValueOnce(jsonResponse({
         scope: { businessId: BUSINESS, venueId: VENUE },
         conversation: { id: CONV_A, lastTurn: 1 },
-        turns: [{ turn: 1, status: "answered", personText: "Check low stock", replyText: "Reloaded server reply.", resultKind: "answer", proposalId: null, proposalStatus: null }],
+        turns: [{ turn: 1, status: "answered", personText: "Explain shift variance", replyText: "Reloaded server reply.", resultKind: "answer", proposalId: null, proposalStatus: null }],
       }))
       .mockResolvedValueOnce(jsonResponse({ scope: { businessId: BUSINESS, venueId: VENUE }, conversation: { id: CONV_A }, forgotten: true }));
 
     renderSheet();
-    await clickButton("Check low stock");
+    await clickButton("Explain shift variance");
     expect(container.textContent).toContain("Initial reply.");
 
     await clickButton("Reload conversation");

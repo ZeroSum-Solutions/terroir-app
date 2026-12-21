@@ -1,11 +1,248 @@
-/* Sample cellar tour shell. Layout lives in Tailwind utilities; this file only
-   holds what utilities cannot express. */
+/* Sample cellar tour shell — Prism Silky Slate + Merlot Red Gradients. */
 body:has(.tour-sheet[open]) { overflow: hidden; }
+
+/* Uses global --t-merlot-* / --t-btn-glass-* tokens with safe fallbacks. */
+:root {
+  --tour-merlot: var(--t-merlot, #881532);
+  --tour-merlot-grad: var(
+    --t-merlot-gradient,
+    linear-gradient(135deg, #5e0d22 0%, #8f1837 52%, #6d1029 100%)
+  );
+  --tour-merlot-grad-hover: var(
+    --t-merlot-gradient-hover,
+    linear-gradient(135deg, #6e1028 0%, #a51e41 52%, #7d1330 100%)
+  );
+  --tour-merlot-glow: var(
+    --t-merlot-glow,
+    radial-gradient(ellipse 68% 64% at 88% -10%, rgba(143, 24, 55, 0.16) 0%, rgba(110, 16, 40, 0.08) 44%, transparent 74%)
+  );
+  --tour-specular: rgba(255, 255, 255, 0.65);
+  --tour-slate-glass: color-mix(in srgb, var(--t-surface) 86%, var(--t-canvas));
+  --tour-slate-card: color-mix(in srgb, var(--t-surface) 92%, var(--t-surface-raised));
+  --tour-slate-pill: var(--t-btn-glass-bg, color-mix(in srgb, var(--t-surface) 82%, var(--t-surface-raised)));
+  --tour-slate-track: color-mix(in srgb, var(--t-surface-sunken) 82%, var(--t-canvas));
+  --tour-merlot-shadow: var(--t-shadow-merlot, 0 1px 0 rgba(255, 255, 255, 0.24) inset, 0 6px 20px -4px rgba(136, 21, 50, 0.42));
+  --tour-merlot-shadow-hover: 0 1px 0 rgba(255, 255, 255, 0.32) inset, 0 10px 26px -4px rgba(143, 24, 55, 0.54);
+}
+
+[data-theme="dark"] {
+  --tour-specular: rgba(255, 255, 255, 0.1);
+  --tour-merlot-shadow-hover: 0 1px 0 rgba(255, 255, 255, 0.28) inset, 0 12px 30px -4px rgba(168, 38, 68, 0.62);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    --tour-specular: rgba(255, 255, 255, 0.1);
+    --tour-merlot-shadow-hover: 0 1px 0 rgba(255, 255, 255, 0.28) inset, 0 12px 30px -4px rgba(168, 38, 68, 0.62);
+  }
+}
+
+/* Ultra-sleek translucent silky slate sample-data banner strip. */
+.prism-banner-strip {
+  background: color-mix(in srgb, var(--t-surface) 74%, var(--t-canvas));
+  border-bottom: 1px solid color-mix(in srgb, var(--t-rule) 72%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.18);
+  backdrop-filter: blur(16px) saturate(1.18);
+}
+
+/* Prism signature framed rounded bevel hero container with Merlot radial glow. */
+.prism-hero-frame {
+  position: relative;
+  border-radius: 28px;
+  border: 1px solid color-mix(in srgb, var(--t-rule-strong) 84%, transparent);
+  background-color: var(--tour-slate-glass);
+  background-image: var(--tour-merlot-glow);
+  -webkit-backdrop-filter: blur(22px) saturate(1.22);
+  backdrop-filter: blur(22px) saturate(1.22);
+  box-shadow:
+    inset 0 1px 0 var(--tour-specular),
+    inset 0 0 0 1px color-mix(in srgb, var(--t-surface) 45%, transparent),
+    0 18px 40px -24px rgba(15, 23, 42, 0.18),
+    0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+/* Silky slate elevated glass card. */
+.prism-card {
+  border: 1px solid color-mix(in srgb, var(--t-rule) 92%, var(--t-rule-strong));
+  background: var(--tour-slate-card);
+  -webkit-backdrop-filter: blur(14px) saturate(1.12);
+  backdrop-filter: blur(14px) saturate(1.12);
+  box-shadow:
+    inset 0 1px 0 var(--tour-specular),
+    var(--t-shadow-card);
+}
+
+/* Featured Drink First card — Prism nested-border framing + Merlot ambient glow. */
+.prism-card-merlot-frame {
+  border-radius: 28px;
+  border: 1px solid color-mix(in srgb, var(--tour-merlot) 26%, var(--t-rule-strong));
+  background: color-mix(in srgb, var(--t-surface-sunken) 62%, var(--t-surface));
+  padding: 5px;
+  box-shadow:
+    inset 0 1px 0 var(--tour-specular),
+    0 18px 38px -22px rgba(136, 21, 50, 0.22),
+    var(--t-shadow-card);
+}
+
+.prism-card-merlot {
+  border-radius: 23px;
+  border: 1px solid color-mix(in srgb, var(--tour-merlot) 22%, var(--t-rule));
+  background-color: var(--tour-slate-card);
+  background-image: var(--tour-merlot-glow);
+  box-shadow: inset 0 1px 0 var(--tour-specular);
+}
+
+/* Signature Merlot Red gradient primary pill button. */
+.prism-merlot-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--tour-merlot-grad);
+  color: #ffffff;
+  box-shadow: var(--tour-merlot-shadow);
+}
+.prism-merlot-btn:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: var(--tour-merlot-grad-hover);
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: var(--tour-merlot-shadow-hover);
+}
+.prism-merlot-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+.prism-merlot-btn:disabled {
+  border-color: var(--t-rule);
+  background: var(--t-surface-sunken);
+  color: var(--t-ink-disabled);
+  transform: none;
+  box-shadow: none;
+}
+
+/* Unified Prism frosted-glass pill button / select / chip. */
+.prism-glass-btn {
+  border: 1px solid color-mix(in srgb, var(--t-rule-strong) 86%, transparent);
+  background: var(--tour-slate-pill);
+  color: var(--t-ink);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  box-shadow: var(--t-btn-glass-shadow, inset 0 1px 0 var(--tour-specular), 0 1px 3px rgba(15, 23, 42, 0.06));
+}
+.prism-glass-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--tour-merlot) 32%, var(--t-rule-strong));
+  background: var(--t-surface);
+  color: var(--t-ink);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 var(--tour-specular),
+    0 4px 12px -4px rgba(15, 23, 42, 0.12);
+}
+.prism-glass-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+.prism-icon-btn {
+  padding: 0;
+}
+
+/* Silky slate glass segmented track & crisp elevated active tab. */
+.prism-glass-track {
+  border: 1px solid color-mix(in srgb, var(--t-rule-strong) 74%, transparent);
+  background: var(--tour-slate-track);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.prism-tab-idle {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--t-ink-soft);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.prism-tab-idle:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--t-surface) 55%, transparent);
+  color: var(--t-ink);
+  transform: none;
+  box-shadow: none;
+}
+
+.prism-tab-active {
+  border: 1px solid color-mix(in srgb, var(--tour-merlot) 34%, var(--t-rule-strong));
+  background: color-mix(in srgb, var(--t-surface) 96%, var(--t-surface-raised));
+  color: var(--t-ink);
+  box-shadow:
+    inset 0 1px 0 var(--tour-specular),
+    0 4px 12px -4px rgba(136, 21, 50, 0.18),
+    0 1px 2px rgba(15, 23, 42, 0.06);
+}
+.prism-tab-active:hover:not(:disabled) {
+  transform: none;
+}
+
+.prism-merlot-dot {
+  background: var(--tour-merlot);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--tour-merlot) 58%, transparent);
+}
+
+/* Selected bin tile in Atlas with Merlot gradient highlight. */
+.prism-bin-active {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: var(--tour-merlot-grad);
+  color: #ffffff;
+  box-shadow: var(--tour-merlot-shadow);
+}
+
+/* Radiant Merlot Red orb for Ask Terroir. */
+.prism-orb,
+.skyai-orb {
+  position: relative;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 30% 26%, rgba(255, 255, 255, 0.95) 0%, rgba(255, 224, 232, 0.42) 24%, transparent 52%),
+    radial-gradient(circle at 72% 76%, rgba(214, 72, 114, 0.72) 0%, transparent 58%),
+    radial-gradient(circle at 22% 78%, rgba(122, 20, 54, 0.55) 0%, transparent 62%),
+    conic-gradient(from 200deg, #5e0d22, #8f1837, #c8486b, #6d1029, #5e0d22);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.8),
+    inset 0 -8px 16px rgba(56, 8, 24, 0.48),
+    0 14px 34px rgba(136, 21, 50, 0.34),
+    0 3px 10px rgba(74, 13, 34, 0.22);
+}
+
+.prism-orb-sm,
+.skyai-orb-sm {
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 30% 28%, #ffffff 0%, rgba(255, 226, 234, 0.5) 34%, transparent 64%),
+    radial-gradient(circle at 74% 74%, #d64872 0%, transparent 64%),
+    linear-gradient(135deg, #c8486b, #6d1029);
+  box-shadow: 0 0 10px rgba(186, 46, 86, 0.52);
+}
+
+.tour-disclosure summary { list-style: none; }
+.tour-disclosure summary::-webkit-details-marker { display: none; }
+.tour-disclosure[open] .tour-chevron { transform: rotate(180deg); }
 
 @media (prefers-reduced-motion: no-preference) {
   .tour-sheet[open] { animation: tour-rise var(--motion-normal) cubic-bezier(0.22, 1, 0.36, 1); }
   @keyframes tour-rise { from { transform: translateY(24px); opacity: 0; } }
+  .prism-orb,
+  .skyai-orb { animation: prism-orb-breathe 5.5s ease-in-out infinite; }
+  @keyframes prism-orb-breathe {
+    0%, 100% { transform: translateY(0) scale(1); }
+    50% { transform: translateY(-2px) scale(1.025); }
+  }
+  .tour-bento {
+    transition: transform var(--motion-fast) var(--ease-standard),
+      border-color var(--motion-fast) var(--ease-standard),
+      box-shadow var(--motion-fast) var(--ease-standard),
+      background-color var(--motion-fast) var(--ease-standard);
+  }
+  .tour-bento-lift:hover { transform: translateY(-1px); }
 }
+
 @media (prefers-reduced-motion: no-preference) and (min-width: 640px) {
   .tour-sheet[open] { animation-name: tour-slide; }
   @keyframes tour-slide { from { transform: translateX(24px); opacity: 0; } }

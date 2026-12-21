@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { proposalFailureMessage, type ProposalView } from "@/domains/agents";
 import { formatReceiptCost, receiptCostSchema } from "@/domains/pilot/receiving/cost";
-import styles from "../service/pilot-flow.module.css";
 import { loadCost, postDecision, type ActionOutcome, type VenueSelection } from "./today-api";
 
 const STATUS_TEXT: Record<ProposalView["status"], string> = {
@@ -93,36 +92,63 @@ export function ProposalCard({ proposal, scope, onChange }: Props) {
   }
 
   return (
-    <article className={styles.card} data-proposal-id={proposal.id} aria-label={`Proposal ${summary.sourceRef ?? proposal.id}`}>
-      <p className={styles.location}>{statusText(proposal)}{summary.venueName ? ` · ${summary.venueName}` : ""}</p>
-      <h2 className="font-serif text-xl">{quantityLabel}</h2>
-      <p className="font-medium text-ink">{formatProposalWine(summary)}</p>
-      <p>
+    <article
+      className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-lg shadow-card"
+      data-proposal-id={proposal.id}
+      aria-label={`Proposal ${summary.sourceRef ?? proposal.id}`}
+    >
+      <p className="inline-flex w-fit max-w-full items-center rounded-pill border border-rule-strong/70 bg-surface-raised px-3 py-1 font-mono text-xs font-medium text-ink-soft">
+        {statusText(proposal)}{summary.venueName ? ` · ${summary.venueName}` : ""}
+      </p>
+      <div className="space-y-2xs">
+        <h2 className="font-serif text-xl text-ink">{quantityLabel}</h2>
+        <p className="font-medium text-ink">{formatProposalWine(summary)}</p>
+      </div>
+      <p className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
         {formatStockEffect(proposal)}
         Reference {summary.sourceRef ?? "not given"}. Proposed by the {proposal.agentRole} {proposal.proposer === "agent" ? "agent" : "person"}.
       </p>
-      {proposal.failureCode ? <p role="status">{proposalFailureMessage(proposal.failureCode)}</p> : null}
+      {proposal.failureCode ? (
+        <p role="status" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
+          {proposalFailureMessage(proposal.failureCode)}
+        </p>
+      ) : null}
       {summary.hasCost && proposal.createdByMe ? (
-        <p>{cost ?? <PressButton busy={loadingCost} onClick={showCost}>Show cost</PressButton>}</p>
+        <p className="text-body-sm text-ink">{cost ?? <PressButton size="sm" busy={loadingCost} onClick={showCost}>Show cost</PressButton>}</p>
       ) : null}
       {undoStockBlocked ? (
-        <p role="status" className="text-ink-soft">Undo is unavailable because these bottles have moved, been opened, or already been reversed.</p>
+        <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
+          Undo is unavailable because these bottles have moved, been opened, or already been reversed.
+        </p>
       ) : null}
       {undoPermissionBlocked ? (
-        <p role="status" className="text-ink-soft">Undo requires correction permission on this venue.</p>
+        <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
+          Undo requires correction permission on this venue.
+        </p>
       ) : null}
       {pending || undoable ? (
-        <label className="mt-sm flex flex-col gap-xs">
+        <label className="flex flex-col gap-xs text-body-sm font-medium text-ink">
           <span>{pending ? "Reason, if you reject" : "Reason, if you undo"}</span>
-          <input className="min-h-11 rounded-md border border-edge bg-surface px-sm" value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} />
+          <input
+            className="min-h-11 rounded-pill border border-edge bg-surface-raised px-md text-base font-normal text-ink transition-colors hover:border-mark/50 focus:bg-surface focus-ring"
+            value={reason}
+            maxLength={1000}
+            onChange={(event) => setReason(event.target.value)}
+          />
         </label>
       ) : null}
-      <div className="mt-sm flex flex-wrap gap-sm">
-        {pending ? <PressButton tone="primary" busy={busy} onClick={() => act("confirm")}>Confirm receipt</PressButton> : null}
-        {pending ? <PressButton busy={busy} onClick={() => act("reject")}>Reject</PressButton> : null}
-        {undoable ? <PressButton tone="danger" busy={busy} onClick={() => act("undo")}>Undo receipt</PressButton> : null}
-      </div>
-      {notice ? <p role="alert">{notice}</p> : null}
+      {pending || undoable ? (
+        <div className="flex flex-wrap gap-sm pt-2xs">
+          {pending ? <PressButton tone="primary" busy={busy} onClick={() => act("confirm")}>Confirm receipt</PressButton> : null}
+          {pending ? <PressButton busy={busy} onClick={() => act("reject")}>Reject</PressButton> : null}
+          {undoable ? <PressButton tone="danger" busy={busy} onClick={() => act("undo")}>Undo receipt</PressButton> : null}
+        </div>
+      ) : null}
+      {notice ? (
+        <p role="alert" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
+          {notice}
+        </p>
+      ) : null}
     </article>
   );
 }

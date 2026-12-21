@@ -19,7 +19,7 @@ export type StockBrowserPanelProps = {
 type CursorStep = { cursor: string | null; expectedFingerprint: string | null };
 
 const INACTIVE_CONTROL =
-  "aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:bg-surface aria-disabled:text-ink-disabled";
+  "aria-disabled:translate-y-0 aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:[background:var(--t-surface-sunken)] aria-disabled:text-ink-disabled aria-disabled:shadow-none aria-disabled:backdrop-blur-none";
 
 export function StockBrowserPanel(props: StockBrowserPanelProps) {
   const { actorUserId, scope } = props;
@@ -129,9 +129,15 @@ function StockBrowserSurface({
   }
 
   return (
-    <section aria-label="Cellar stock browser" className="min-w-0 space-y-md rounded-card border border-edge bg-surface p-md">
+    <section
+      aria-label="Cellar stock browser"
+      className="min-w-0 space-y-md rounded-card border border-rule bg-surface p-lg shadow-card"
+    >
       <header className="min-w-0 space-y-xs">
-        <h2 className="font-serif text-subheading">Browse cellar stock</h2>
+        <p className="inline-flex w-fit items-center rounded-pill border border-rule-strong/70 bg-surface-raised px-3 py-1 font-mono text-xs font-medium text-ink-soft">
+          Cellar ledger
+        </p>
+        <h2 className="font-serif text-subheading text-ink">Browse cellar stock</h2>
         <p className="text-control text-ink-soft">
           Paged view for large cellars. Inspect exact bottles before selecting one for service or count actions.
         </p>
@@ -139,54 +145,65 @@ function StockBrowserSurface({
 
       <form role="search" onSubmit={handleSearchSubmit} className="flex min-w-0 flex-wrap items-end gap-sm">
         <label className="min-w-0 flex-1 basis-56 text-control">
-          <span className="mb-xs block text-ink-soft">Search wine, producer, vintage, or place</span>
+          <span className="mb-xs block text-caption font-medium uppercase tracking-wider text-ink-soft">
+            Search wine, producer, vintage, or place
+          </span>
           <input
             type="search"
             value={draftQuery}
             onChange={(event) => setDraftQuery(event.target.value)}
             placeholder="e.g. Margaux or Rack 1"
-            className="min-h-11 w-full min-w-0 rounded-card border border-edge bg-surface px-sm text-base text-ink focus-ring"
+            className="min-h-11 w-full min-w-0 rounded-pill border border-rule-strong bg-surface-raised px-md text-base text-ink transition-colors placeholder:text-grey hover:border-mark/50 focus:bg-surface focus-ring"
           />
         </label>
         <div className="flex flex-wrap gap-sm">
-          <PressButton type="submit" tone="primary">Search</PressButton>
-          {activeQuery || draftQuery ? <PressButton onClick={handleClearSearch}>Clear search</PressButton> : null}
+          <PressButton type="submit" tone="primary" size="md">Search</PressButton>
+          {activeQuery || draftQuery ? <PressButton size="sm" onClick={handleClearSearch}>Clear search</PressButton> : null}
         </div>
       </form>
 
-      {!current ? <p role="status" className="text-control">Loading cellar stock page…</p> : null}
+      {!current ? (
+        <p role="status" className="rounded-lg border border-rule bg-surface-raised px-md py-sm text-control text-ink-soft">
+          Loading cellar stock page…
+        </p>
+      ) : null}
       {current?.kind === "signed-out" ? (
-        <p role="status" className="text-control text-risk-ink">Sign in required to browse stock.</p>
+        <p role="status" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-control text-risk-ink">
+          Sign in required to browse stock.
+        </p>
       ) : null}
       {current?.kind === "denied" ? (
-        <p role="status" className="text-control text-risk-ink">Stock access is not assigned for this venue.</p>
+        <p role="status" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-control text-risk-ink">
+          Stock access is not assigned for this venue.
+        </p>
       ) : null}
       {current?.kind === "unavailable" ? (
-        <div className="space-y-sm rounded-card border border-edge p-sm">
+        <div className="space-y-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-sm">
           <p role="status" className="text-control text-risk-ink">Stock is temporarily unavailable.</p>
-          <PressButton onClick={() => setRevision((value) => value + 1)}>Retry</PressButton>
+          <PressButton size="sm" onClick={() => setRevision((value) => value + 1)}>Retry</PressButton>
         </div>
       ) : null}
 
       {page?.staleFingerprint ? (
-        <div role="alert" className="space-y-sm rounded-card border border-edge bg-risk-wash p-sm text-risk-ink">
+        <div role="alert" className="space-y-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-md text-risk-ink">
           <p className="text-control font-medium">
             Cellar stock changed while browsing. Refresh from page 1 to keep pages consistent.
           </p>
-          <PressButton tone="primary" onClick={restartFromPageOne}>Refresh from page 1</PressButton>
+          <PressButton tone="primary" size="sm" onClick={restartFromPageOne}>Refresh from page 1</PressButton>
         </div>
       ) : null}
 
       {page && !page.staleFingerprint ? (
-        <div className="min-w-0 space-y-sm">
-          <p role="status" className="text-control text-ink-soft">
-            Page <span className="font-mono">{steps.length}</span> · {page.items.length} shown of{" "}
-            <span className="font-mono">{page.totalSummaryRows}</span> summary rows
+        <div className="min-w-0 space-y-md">
+          <p role="status" className="rounded-lg border border-rule bg-surface-raised px-md py-sm text-body-sm text-ink-soft">
+            Page <span className="font-mono font-medium text-ink">{steps.length}</span> ·{" "}
+            <span className="font-mono font-medium text-ink">{page.items.length}</span> shown of{" "}
+            <span className="font-mono font-medium text-ink">{page.totalSummaryRows}</span> summary rows
             {activeQuery ? ` · filter “${activeQuery}”` : ""}
           </p>
 
           {page.items.length === 0 ? (
-            <p className="text-control text-ink-soft">
+            <p className="rounded-lg border border-rule bg-surface-raised p-md text-control text-ink-soft">
               {page.nextCursor
                 ? "No matches on this scanned page. Continue to Next page to scan more stock."
                 : activeQuery
@@ -212,11 +229,12 @@ function StockBrowserSurface({
         </div>
       ) : null}
 
-      <nav aria-label="Stock browser pages" aria-busy={!current} className="flex flex-wrap gap-sm">
-        <PressButton className={INACTIVE_CONTROL} aria-disabled={!current || steps.length <= 1} onClick={goPrevious}>
+      <nav aria-label="Stock browser pages" aria-busy={!current} className="flex flex-wrap gap-sm border-t border-rule pt-md">
+        <PressButton size="sm" className={INACTIVE_CONTROL} aria-disabled={!current || steps.length <= 1} onClick={goPrevious}>
           Previous page
         </PressButton>
         <PressButton
+          size="sm"
           className={INACTIVE_CONTROL}
           aria-disabled={!page || page.staleFingerprint || !page.nextCursor}
           onClick={goNext}

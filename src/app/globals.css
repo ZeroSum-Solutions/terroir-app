@@ -24,101 +24,115 @@
  *            changes ratio with whatever is composited behind it.
  */
 
-/* ── Light — "Daylight" (default) ─────────────────────────────── */
+/* ── Light — "Daylight" Silky Slate + Merlot Red (default) ─────── */
 :root {
-  --t-primary: #10121a;
-  --t-primary-hover: #242833;
-  --t-accent: #7a6224;
-  --t-mark: #7a6224;
-  --t-focus: #2f55d4;
-  --t-canvas: #f4f5f8;
-  --t-surface: #ffffff;
-  --t-surface-raised: #f7f8fa;
-  --t-surface-sunken: #ebedf2;
-  --t-wash: #edeff3;
-  --t-ink: #10121a;
-  --t-ink-soft: #464b5b;
-  --t-grey: #626879;
-  --t-ink-disabled: #8a8e9e;
-  --t-rule: #e1e3ea;
-  --t-rule-strong: #cbcfd9;
-  --t-edge: #7b8192;
-  --t-seal-ink: #ffffff;
-  --t-ready: #1f7a48;
-  --t-ready-wash: #e8f3ec;
-  --t-ready-ink: #1f7a48;
-  --t-hold: #3557b0;
-  --t-hold-wash: #e9eefb;
-  --t-hold-ink: #3557b0;
-  --t-peak-wash: #ebedf2;
-  --t-peak-ink: #10121a;
-  --t-risk-wash: #fae8ee;
-  --t-risk-ink: #a8173b;
-  --t-window-ramp-start: #e1e3ea;
-  --t-window-marker: #7a6224;
-  --t-card-highlight: transparent;
-  --t-surface-inverse: #10121a;
-  --t-on-inverse: #ffffff;
-  --t-scrim: rgba(4, 5, 8, 0.4);
-  --t-glass: rgba(255, 255, 255, 0.78);
-  --t-glass-solid: rgba(255, 255, 255, 0.96);
-  --t-glass-edge: rgba(16, 18, 26, 0.1);
-  --t-glass-shadow: rgba(16, 18, 26, 0.08);
-  --t-shadow-card: 0 1px 2px rgba(16, 18, 26, 0.05), 0 8px 24px rgba(16, 18, 26, 0.06);
-  --t-shadow-glass: 0 8px 32px rgba(16, 18, 26, 0.1);
-  --t-lit: #b99a45;
-  --t-risk-fill: #a8173b;
-  --t-risk-fill-hover: #8e1332;
+  --t-primary: #151922;
+  --t-primary-hover: #232938;
+  --t-accent: #881532;
+  --t-mark: #881532;
+  --t-focus: #881532;
+  --t-canvas: #edf0f5;
+  --t-surface: #f9fafc;
+  --t-surface-raised: #f2f4f8;
+  --t-surface-sunken: #e3e7ef;
+  --t-wash: #e7ebf2;
+  --t-ink: #101520;
+  --t-ink-soft: #444e61;
+  --t-grey: #5a6478;
+  --t-ink-disabled: #737d91;
+  --t-rule: #d7dde7;
+  --t-rule-strong: #c3cbd9;
+  --t-edge: #6a7489;
+  --t-seal-ink: #f9fafc;
+  --t-ready: #007a3d;
+  --t-ready-wash: #e6f5ed;
+  --t-ready-ink: #007a3d;
+  --t-hold: #2a62d4;
+  --t-hold-wash: #e8f0fe;
+  --t-hold-ink: #2a62d4;
+  --t-peak-wash: #e3e7ef;
+  --t-peak-ink: #101520;
+  --t-risk-wash: #feeceb;
+  --t-risk-ink: #c0211c;
+  --t-window-ramp-start: #d7dde7;
+  --t-window-marker: #881532;
+  --t-card-highlight: rgba(255, 255, 255, 0.72);
+  --t-surface-inverse: #151922;
+  --t-on-inverse: #f9fafc;
+  --t-scrim: rgba(11, 14, 20, 0.42);
+  --t-glass: rgba(249, 250, 252, 0.78);
+  --t-glass-solid: rgba(249, 250, 252, 0.96);
+  --t-glass-edge: rgba(16, 21, 32, 0.08);
+  --t-glass-shadow: rgba(15, 20, 32, 0.08);
+  --t-shadow-card: 0px 1px 0px rgba(255, 255, 255, 0.72) inset, 0px 2px 1px -1.5px rgba(15, 20, 32, 0.16), 0px 18px 24px -14px rgba(15, 20, 32, 0.06), 0px 6px 12px -2px rgba(15, 20, 32, 0.04);
+  --t-shadow-glass: 0px 1px 0px rgba(255, 255, 255, 0.78) inset, 0px 12px 32px -8px rgba(15, 20, 32, 0.12), 0px 4px 12px -2px rgba(15, 20, 32, 0.06);
+  --t-merlot: #881532;
+  --t-merlot-gradient: linear-gradient(135deg, #5e0d22 0%, #8f1837 52%, #6d1029 100%);
+  --t-merlot-gradient-hover: linear-gradient(135deg, #6e1028 0%, #a51e41 52%, #7d1330 100%);
+  --t-merlot-glow: radial-gradient(110% 90% at 15% 100%, rgba(143, 24, 55, 0.16) 0%, rgba(110, 16, 40, 0.08) 42%, transparent 72%), radial-gradient(90% 80% at 88% 95%, rgba(168, 38, 68, 0.12) 0%, transparent 65%);
+  --t-btn-glass-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.86), rgba(242, 244, 248, 0.72));
+  --t-btn-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.75) inset, 0 4px 14px rgba(15, 20, 32, 0.07);
+  --t-shadow-merlot: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 20px -4px rgba(136, 21, 50, 0.42);
+  --t-lit: #a31e40;
+  --t-risk-fill: #c0211c;
+  --t-risk-fill-hover: #a11915;
   --t-on-risk: #ffffff;
   color-scheme: light;
 
 }
 
-/* Current dark theme defaults; palette choices may evolve under DESIGN.md. */
+/* Current dark theme defaults — Prism Silky Obsidian Slate + Merlot Red. */
 [data-theme="dark"] {
-  --t-primary: #f2f2f6;
+  --t-primary: #f3f5f9;
   --t-primary-hover: #ffffff;
-  --t-accent: #e3cf97;
-  --t-mark: #e3cf97;
-  --t-focus: #e3cf97;
-  --t-canvas: #0a0c11;
-  --t-surface: #13151c;
-  --t-surface-raised: #1a1d25;
-  --t-surface-sunken: #0e1016;
-  --t-wash: #232631;
-  --t-ink: #f2f2f6;
-  --t-ink-soft: #b3b6c4;
-  --t-grey: #9195a6;
-  --t-ink-disabled: #6e7283;
-  --t-rule: #242833;
-  --t-rule-strong: #343846;
-  --t-edge: #757b8c;
-  --t-seal-ink: #0a0c11;
+  --t-accent: #e87893;
+  --t-mark: #e87893;
+  --t-focus: #e87893;
+  --t-canvas: #0b0e14;
+  --t-surface: #121620;
+  --t-surface-raised: #191f2d;
+  --t-surface-sunken: #0e121a;
+  --t-wash: #202736;
+  --t-ink: #f1f4f9;
+  --t-ink-soft: #aeb7c7;
+  --t-grey: #919cb0;
+  --t-ink-disabled: #6a7489;
+  --t-rule: #232a3a;
+  --t-rule-strong: #313a4f;
+  --t-edge: #778299;
+  --t-seal-ink: #0b0e14;
   --t-ready: #7fcb9b;
   --t-ready-wash: #14251d;
   --t-ready-ink: #7fcb9b;
-  --t-hold: #8da9e4;
-  --t-hold-wash: #142039;
-  --t-hold-ink: #8da9e4;
-  --t-peak-wash: #232631;
-  --t-peak-ink: #f2f2f6;
-  --t-risk-wash: #33121d;
-  --t-risk-ink: #ff8ba6;
-  --t-window-ramp-start: #232631;
-  --t-window-marker: #e3cf97;
-  --t-card-highlight: rgba(242, 242, 246, 0.04);
-  --t-surface-inverse: #f2f2f6;
-  --t-on-inverse: #0a0c11;
-  --t-scrim: rgba(4, 5, 8, 0.72);
-  --t-glass: rgba(14, 16, 22, 0.78);
-  --t-glass-solid: rgba(14, 16, 22, 0.96);
-  --t-glass-edge: rgba(242, 242, 246, 0.14);
-  --t-glass-shadow: rgba(0, 0, 0, 0.5);
-  --t-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.035) inset, 0 8px 24px rgba(0, 0, 0, 0.4);
-  --t-shadow-glass: 0 12px 32px rgba(0, 0, 0, 0.55);
-  --t-lit: #e3cf97;
-  --t-risk-fill: #d33358;
-  --t-risk-fill-hover: #d73459;
+  --t-hold: #8db8ff;
+  --t-hold-wash: #142038;
+  --t-hold-ink: #8db8ff;
+  --t-peak-wash: #202736;
+  --t-peak-ink: #f1f4f9;
+  --t-risk-wash: #331416;
+  --t-risk-ink: #ff8c88;
+  --t-window-ramp-start: #202736;
+  --t-window-marker: #e87893;
+  --t-card-highlight: rgba(241, 244, 249, 0.08);
+  --t-surface-inverse: #f3f5f9;
+  --t-on-inverse: #0b0e14;
+  --t-scrim: rgba(7, 10, 16, 0.74);
+  --t-glass: rgba(18, 22, 32, 0.78);
+  --t-glass-solid: rgba(18, 22, 32, 0.96);
+  --t-glass-edge: rgba(241, 244, 249, 0.12);
+  --t-glass-shadow: rgba(0, 0, 0, 0.55);
+  --t-shadow-card: 0px 1px 0px rgba(241, 244, 249, 0.08) inset, 0px 2px 1px -1.5px rgba(0, 0, 0, 0.45), 0px 20px 28px -16px rgba(0, 0, 0, 0.42), 0px 6px 14px -4px rgba(0, 0, 0, 0.3);
+  --t-shadow-glass: 0px 1px 0px rgba(241, 244, 249, 0.1) inset, 0px 16px 48px -4px rgba(0, 0, 0, 0.72), 0px 4px 16px 0px rgba(0, 0, 0, 0.45);
+  --t-merlot: #e87893;
+  --t-merlot-gradient: linear-gradient(135deg, #5e0d22 0%, #8f1837 52%, #6d1029 100%);
+  --t-merlot-gradient-hover: linear-gradient(135deg, #6e1028 0%, #a51e41 52%, #7d1330 100%);
+  --t-merlot-glow: radial-gradient(110% 90% at 15% 100%, rgba(143, 24, 55, 0.36) 0%, rgba(110, 16, 40, 0.18) 42%, transparent 72%), radial-gradient(90% 80% at 88% 95%, rgba(168, 38, 68, 0.26) 0%, transparent 65%);
+  --t-btn-glass-bg: linear-gradient(145deg, rgba(32, 39, 54, 0.78), rgba(22, 27, 39, 0.62));
+  --t-btn-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 6px 18px rgba(0, 0, 0, 0.35);
+  --t-shadow-merlot: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 20px -4px rgba(136, 21, 50, 0.42);
+  --t-lit: #e87893;
+  --t-risk-fill: #d6302b;
+  --t-risk-fill-hover: #db3630;
   --t-on-risk: #ffffff;
   color-scheme: dark;
 
@@ -128,49 +142,56 @@
    [data-theme="dark"] block exactly. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]):not([data-theme="dark"]) {
-    --t-primary: #f2f2f6;
+    --t-primary: #f3f5f9;
     --t-primary-hover: #ffffff;
-    --t-accent: #e3cf97;
-    --t-mark: #e3cf97;
-    --t-focus: #e3cf97;
-    --t-canvas: #0a0c11;
-    --t-surface: #13151c;
-    --t-surface-raised: #1a1d25;
-    --t-surface-sunken: #0e1016;
-    --t-wash: #232631;
-    --t-ink: #f2f2f6;
-    --t-ink-soft: #b3b6c4;
-    --t-grey: #9195a6;
-    --t-ink-disabled: #6e7283;
-    --t-rule: #242833;
-    --t-rule-strong: #343846;
-    --t-edge: #757b8c;
-    --t-seal-ink: #0a0c11;
+    --t-accent: #e87893;
+    --t-mark: #e87893;
+    --t-focus: #e87893;
+    --t-canvas: #0b0e14;
+    --t-surface: #121620;
+    --t-surface-raised: #191f2d;
+    --t-surface-sunken: #0e121a;
+    --t-wash: #202736;
+    --t-ink: #f1f4f9;
+    --t-ink-soft: #aeb7c7;
+    --t-grey: #919cb0;
+    --t-ink-disabled: #6a7489;
+    --t-rule: #232a3a;
+    --t-rule-strong: #313a4f;
+    --t-edge: #778299;
+    --t-seal-ink: #0b0e14;
     --t-ready: #7fcb9b;
     --t-ready-wash: #14251d;
     --t-ready-ink: #7fcb9b;
-    --t-hold: #8da9e4;
-    --t-hold-wash: #142039;
-    --t-hold-ink: #8da9e4;
-    --t-peak-wash: #232631;
-    --t-peak-ink: #f2f2f6;
-    --t-risk-wash: #33121d;
-    --t-risk-ink: #ff8ba6;
-    --t-window-ramp-start: #232631;
-    --t-window-marker: #e3cf97;
-    --t-card-highlight: rgba(242, 242, 246, 0.04);
-    --t-surface-inverse: #f2f2f6;
-    --t-on-inverse: #0a0c11;
-    --t-scrim: rgba(4, 5, 8, 0.72);
-    --t-glass: rgba(14, 16, 22, 0.78);
-    --t-glass-solid: rgba(14, 16, 22, 0.96);
-    --t-glass-edge: rgba(242, 242, 246, 0.14);
-    --t-glass-shadow: rgba(0, 0, 0, 0.5);
-    --t-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.035) inset, 0 8px 24px rgba(0, 0, 0, 0.4);
-    --t-shadow-glass: 0 12px 32px rgba(0, 0, 0, 0.55);
-    --t-lit: #e3cf97;
-    --t-risk-fill: #d33358;
-    --t-risk-fill-hover: #d73459;
+    --t-hold: #8db8ff;
+    --t-hold-wash: #142038;
+    --t-hold-ink: #8db8ff;
+    --t-peak-wash: #202736;
+    --t-peak-ink: #f1f4f9;
+    --t-risk-wash: #331416;
+    --t-risk-ink: #ff8c88;
+    --t-window-ramp-start: #202736;
+    --t-window-marker: #e87893;
+    --t-card-highlight: rgba(241, 244, 249, 0.08);
+    --t-surface-inverse: #f3f5f9;
+    --t-on-inverse: #0b0e14;
+    --t-scrim: rgba(7, 10, 16, 0.74);
+    --t-glass: rgba(18, 22, 32, 0.78);
+    --t-glass-solid: rgba(18, 22, 32, 0.96);
+    --t-glass-edge: rgba(241, 244, 249, 0.12);
+    --t-glass-shadow: rgba(0, 0, 0, 0.55);
+    --t-shadow-card: 0px 1px 0px rgba(241, 244, 249, 0.08) inset, 0px 2px 1px -1.5px rgba(0, 0, 0, 0.45), 0px 20px 28px -16px rgba(0, 0, 0, 0.42), 0px 6px 14px -4px rgba(0, 0, 0, 0.3);
+    --t-shadow-glass: 0px 1px 0px rgba(241, 244, 249, 0.1) inset, 0px 16px 48px -4px rgba(0, 0, 0, 0.72), 0px 4px 16px 0px rgba(0, 0, 0, 0.45);
+    --t-merlot: #e87893;
+    --t-merlot-gradient: linear-gradient(135deg, #5e0d22 0%, #8f1837 52%, #6d1029 100%);
+    --t-merlot-gradient-hover: linear-gradient(135deg, #6e1028 0%, #a51e41 52%, #7d1330 100%);
+    --t-merlot-glow: radial-gradient(110% 90% at 15% 100%, rgba(143, 24, 55, 0.36) 0%, rgba(110, 16, 40, 0.18) 42%, transparent 72%), radial-gradient(90% 80% at 88% 95%, rgba(168, 38, 68, 0.26) 0%, transparent 65%);
+    --t-btn-glass-bg: linear-gradient(145deg, rgba(32, 39, 54, 0.78), rgba(22, 27, 39, 0.62));
+    --t-btn-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 6px 18px rgba(0, 0, 0, 0.35);
+    --t-shadow-merlot: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 6px 20px -4px rgba(136, 21, 50, 0.42);
+    --t-lit: #e87893;
+    --t-risk-fill: #d6302b;
+    --t-risk-fill-hover: #db3630;
     --t-on-risk: #ffffff;
     color-scheme: dark;
 
@@ -213,6 +234,7 @@
   --color-primary: var(--t-primary);
   --color-primary-hover: var(--t-primary-hover);
   --color-accent: var(--t-accent);
+  --color-merlot: var(--t-merlot);
   --color-mark: var(--t-mark);
   --color-lit: var(--t-lit);
   --color-risk-fill: var(--t-risk-fill);
@@ -304,17 +326,25 @@
 
   /* Radii */
   --radius-sm: 6px;
-  --radius-md: 10px; /* control */
-  --radius-lg: 14px; /* tile */
-  --radius-card: 20px;
+  --radius-md: 12px; /* control */
+  --radius-lg: 16px; /* tile */
+  --radius-card: 24px;
   --radius-pill: 999px;
 
   /* Shadows — depth comes from ground value first, shadow second. */
   --shadow-card: var(--t-shadow-card);
   --shadow-glass: var(--t-shadow-glass);
+  --shadow-btn-glass: var(--t-btn-glass-shadow);
+  --shadow-merlot: var(--t-shadow-merlot);
   --shadow-sm: 0 1px 2px var(--t-glass-shadow);
   --shadow-md: 0 2px 8px var(--t-glass-shadow);
   --shadow-lg: var(--t-shadow-glass);
+
+  /* Prism Merlot gradients & frosted glass fills */
+  --background-image-merlot-gradient: var(--t-merlot-gradient);
+  --background-image-merlot-gradient-hover: var(--t-merlot-gradient-hover);
+  --background-image-merlot-glow: var(--t-merlot-glow);
+  --background-image-btn-glass: var(--t-btn-glass-bg);
 
   /* Motion easings */
   --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
@@ -410,19 +440,20 @@ body {
   border: 1px solid var(--color-glass-edge);
   box-shadow: var(--shadow-glass);
 }
-@supports (backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px)) {
+@supports (backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px)) {
   .glass {
     background: var(--color-glass-white);
-    -webkit-backdrop-filter: blur(20px) saturate(1.2);
-    backdrop-filter: blur(20px) saturate(1.2);
+    -webkit-backdrop-filter: blur(24px) saturate(1.3);
+    backdrop-filter: blur(24px) saturate(1.3);
   }
 }
 
 /*
- * Current optional hero gradient.
+ * Prism ambient Merlot hero gradient over silky slate ground.
  */
 .dawn-gradient {
-  background: linear-gradient(172deg, var(--t-surface) 0%, var(--t-canvas) 60%);
+  background-color: var(--t-surface);
+  background-image: var(--t-merlot-glow), linear-gradient(172deg, var(--t-surface) 0%, var(--t-canvas) 68%);
 }
 
 @media (prefers-reduced-motion: reduce) {

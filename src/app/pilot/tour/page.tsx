@@ -15,12 +15,15 @@ export default async function TourPage() {
   const currentYear = new Date().getFullYear();
   return (
     <div className="min-h-dvh bg-canvas text-ink">
-      <p className="flex flex-wrap items-center gap-xs border-b border-rule bg-surface-sunken px-md py-xs text-body-sm text-ink-soft">
-        <span className="rounded-pill border border-edge bg-surface px-xs py-3xs text-caption font-semibold uppercase tracking-wide text-ink">
-          Sample data
-        </span>
-        <span>Every wine, venue and number in this tour is invented. Nothing you do here is saved.</span>
-      </p>
+      <div className="prism-banner-strip">
+        <p className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-center gap-xs px-md py-1.5 text-center text-caption text-ink-soft lg:justify-start lg:px-xl">
+          <span className="prism-glass-track inline-flex items-center gap-1.5 rounded-pill px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink">
+            <span aria-hidden="true" className="prism-merlot-dot h-1.5 w-1.5 rounded-pill" />
+            Sample data
+          </span>
+          <span>Every wine, venue and number in this tour is invented. Nothing you do here is saved.</span>
+        </p>
+      </div>
       <TourStudio currentYear={currentYear} />
       <TourDemoPreviews />
     </div>

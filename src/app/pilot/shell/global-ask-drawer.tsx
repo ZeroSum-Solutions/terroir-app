@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Sparkles, X } from "lucide-react";
+import { ChevronRight, Sparkles, X } from "lucide-react";
 
 import { PilotAssistantSheet } from "@/components/pilot-assistant";
 import { workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
@@ -145,7 +145,9 @@ export function GlobalAskDrawer({
             aria-expanded={false}
             data-testid="global-ask-trigger"
           >
-            <Sparkles size={18} aria-hidden="true" />
+            <span className={styles.triggerOrb} aria-hidden="true">
+              <Sparkles size={12} strokeWidth={2.2} />
+            </span>
             <span>Ask Terroir</span>
           </button>
         </div>
@@ -202,7 +204,12 @@ export function GlobalAskDrawer({
             ) : (
               <div className={styles.pickerPanel} data-testid="global-ask-venue-picker">
                 <div className={styles.pickerHeader}>
-                  <h2 id={pickerHeadingId} className={styles.pickerTitle}>Ask Terroir</h2>
+                  <div className={styles.pickerPill}>
+                    <span className={styles.pickerOrb} aria-hidden="true">
+                      <Sparkles size={12} strokeWidth={2.2} />
+                    </span>
+                    <h2 id={pickerHeadingId} className={styles.pickerTitle}>Ask Terroir</h2>
+                  </div>
                   <button type="button" className={styles.closeButton} onClick={() => closeDrawer(true)} aria-label="Close Ask Terroir">
                     <X size={18} aria-hidden="true" />
                   </button>
@@ -221,8 +228,11 @@ export function GlobalAskDrawer({
                         data-ask-autofocus={index === 0 ? "true" : undefined}
                         onClick={() => setPickedVenue({ contextKey: pickerContextKey, venueKey: workspaceKey(venue) })}
                       >
-                        <span className={styles.venueName}>{venue.venueName}</span>
-                        <span className={styles.venueTenant}>{venue.tenantName}</span>
+                        <span className={styles.venueText}>
+                          <span className={styles.venueName}>{venue.venueName}</span>
+                          <span className={styles.venueTenant}>{venue.tenantName}</span>
+                        </span>
+                        <ChevronRight size={16} className={styles.venueChevron} aria-hidden="true" />
                       </button>
                     </li>
                   ))}

@@ -130,22 +130,25 @@ export function WeightPourReviewCard({
   }
 
   return (
-    <section aria-label="Weight-based pour review" className={`${styles.card} flex min-w-0 flex-col gap-sm`}>
-      <div className="flex flex-wrap items-baseline justify-between gap-xs">
+    <section
+      aria-label="Weight-based pour review"
+      className="flex min-w-0 flex-col gap-md rounded-card border border-rule bg-surface p-lg shadow-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-xs">
         <h3 className="font-serif text-lg text-ink">Scale weight review</h3>
-        <span className={`${styles.mono} text-xs text-ink-soft`}>
+        <span className={`${styles.mono} rounded-pill border border-rule-strong/70 bg-surface-raised px-3 py-1 text-xs font-medium text-ink-soft`}>
           {bottle.remainingMl} / {bottle.capturedCapacityMl} ml
         </span>
       </div>
 
       {bottleLabel ? <p className="text-sm font-medium text-ink">{bottleLabel}</p> : null}
 
-      <p className={`${styles.mono} text-xs text-ink-soft`}>
+      <p className={`${styles.mono} rounded-lg border border-rule bg-surface-raised p-sm text-xs text-ink-soft`}>
         Prior reading: {previous.grams} g · {baselineSummary(baseline)}
       </p>
 
       {missingDataNotice ? (
-        <p role="note" className="rounded-md border border-edge bg-surface-raised p-sm text-sm text-ink-soft">
+        <p role="note" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">
           {missingDataNotice}
         </p>
       ) : null}
@@ -165,12 +168,12 @@ export function WeightPourReviewCard({
             readingIdRef.current = null;
             setGrams(event.target.value);
           }}
-          className="min-h-11 w-full rounded-md border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled"
+          className="min-h-11 w-full rounded-pill border border-rule-strong bg-surface-raised px-md text-base text-ink transition-colors hover:border-mark/50 focus:bg-surface focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled"
         />
       </label>
 
       {proposal ? (
-        <div role="status" className="flex flex-col gap-xs rounded-md border border-edge bg-surface-raised p-sm">
+        <div role="status" className="flex flex-col gap-xs rounded-lg border border-rule-strong bg-surface-raised p-sm shadow-sm">
           <p className={`${styles.mono} text-base font-medium text-ink`}>
             Proposed pour: {proposal.evidence.pourMl} ml · Remaining: {proposal.evidence.reading.remainingMl} ml
           </p>
@@ -182,7 +185,7 @@ export function WeightPourReviewCard({
       ) : null}
 
       {activeResult?.kind === "change_only" ? (
-        <p role="status" className="rounded-md border border-edge bg-surface-raised p-sm text-sm text-ink">
+        <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink">
           {changeOnlyMessage(activeResult)}
         </p>
       ) : null}
