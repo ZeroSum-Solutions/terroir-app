@@ -10,6 +10,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => route.pathname, useSearch
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const venue: WorkspaceContext = { kind: "business", tenantId: id(1), tenantName: "Venue owner", venueId: id(2), venueName: "Dining room", capabilities: { receive: false, correct: false, service: true, count: false, collection: false } };
+const fullVenue: WorkspaceContext = { ...venue, capabilities: { receive: true, correct: true, service: true, count: true, collection: false } };
 const personal: WorkspaceContext = { kind: "personal", tenantId: id(3), tenantName: "Private owner", venueId: null, capabilities: { receive: false, correct: false, service: false, count: false, collection: true } };
 const roots: Root[] = [];
 beforeEach(() => {
@@ -20,13 +21,44 @@ afterEach(async () => { for (const root of roots.splice(0)) await act(async () =
 async function mount() { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(<WorkspaceNavigation />)); return container; }
 
 describe("authenticated workspace navigation", () => {
-  it("shows only the selected workspace capabilities and preserves its exact scope", async () => {
+  it("shows Today first alongside only authorized business capabilities and preserves exact scope", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
     const container = await mount();
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(`/pilot/service?businessId=${venue.tenantId}&venueId=${venue.venueId}`);
     const labels = [...container.querySelectorAll("nav a")].map((link) => link.textContent);
-    expect(labels).toEqual(["Service", "Discover"]);
+    expect(labels).toEqual(["Today", "Service", "Discover"]);
+    expect(container.querySelector('nav a')?.getAttribute("href")).toBe(`/pilot/today?businessId=${venue.tenantId}&venueId=${venue.venueId}`);
     expect(container.querySelector('a[href*="tenantId="]')).toBeNull();
+    expect(container.querySelectorAll('[data-testid="global-ask-trigger"]')).toHaveLength(1);
+  });
+  it("orders business tabs as Today, Service, Receive, Count, Discover and keeps Collection + Discover for personal", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({ contexts: [fullVenue, personal] }))));
+    const businessContainer = await mount();
+    expect([...businessContainer.querySelectorAll("nav a")].map((link) => link.textContent))
+      .toEqual(["Today", "Service", "Receive", "Count", "Discover"]);
+
+    route.pathname = "/pilot/collection";
+    route.query = `tenantId=${personal.tenantId}`;
+    const personalContainer = await mount();
+    expect([...personalContainer.querySelectorAll("nav a")].map((link) => link.textContent))
+      .toEqual(["Collection", "Discover"]);
+  });
+  it("exposes a subtle Sample tour link when signed out and omits global Ask on /pilot/tour and /pilot/design", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
+    const signedOut = await mount();
+    expect(signedOut.querySelector('a[href="/pilot/tour"]')?.textContent).toBe("Sample tour");
+    expect(signedOut.querySelector("nav")).toBeNull();
+    expect(signedOut.querySelector('[data-testid="global-ask-trigger"]')).toBeNull();
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue] })));
+    route.pathname = "/pilot/tour";
+    const tour = await mount();
+    expect(tour.querySelector('[data-testid="global-ask-trigger"]')).toBeNull();
+    expect(tour.querySelector('a[href="/pilot/tour"]')).toBeNull();
+
+    route.pathname = "/pilot/design";
+    const design = await mount();
+    expect(design.innerHTML).toBe("");
   });
   it("lets an unsafe recovery store cancel a workspace switch", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));

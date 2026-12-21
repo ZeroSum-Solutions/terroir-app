@@ -149,3 +149,58 @@ on the exact head commit and require `Rebuild source checks` through branch
 protection before merge. Record the settings, check result and merged SHA
 separately from hosted admission. This worker prepares the commit; the root
 release coordinator owns settings, push and merge.
+
+## Pilot verification & readiness check
+
+Run the source, boundary, health, type, and release-readiness gates on the exact
+candidate commit before packaging or promotion:
+
+```sh
+bash scripts/local/candidate-env.sh node --test scripts/release/rebuild-preflight.test.mjs scripts/release/pilot-readiness.test.mjs
+bash scripts/local/candidate-env.sh node scripts/release/rebuild-preflight.mjs
+bash scripts/local/candidate-env.sh npx vitest run src/health-endpoint.test.ts src/app/pilot/boundaries/
+bash scripts/local/candidate-env.sh node scripts/check-file-size.mjs
+bash scripts/local/candidate-env.sh npx tsc --noEmit
+bash scripts/local/candidate-env.sh pnpm check:design
+bash scripts/local/candidate-env.sh pnpm verify:api-contract
+bash scripts/local/candidate-env.sh pnpm verify:product-conformance
+bash scripts/local/candidate-env.sh pnpm verify:feature-ledger
+```
+
+Once deployed to an isolated candidate target, verify both liveness and bounded
+readiness diagnostics without mutating stock or spending LLM tokens:
+
+- **Liveness:** `GET /api/health` (and `HEAD /api/health`) returns HTTP `200` with
+  `Cache-Control: no-store`.
+- **Readiness diagnostics:** `GET /api/health?readiness=1` returns HTTP `200` with
+  non-secret JSON: `status` (`"ok"` | `"degraded"`), `releaseSha` (from
+  `VERCEL_GIT_COMMIT_SHA`, `TERROIR_RELEASE_SHA`, or `RAILWAY_GIT_COMMIT_SHA`,
+  or `null`), `assistantMode`
+  (`"offline"` | `"guided-demo"` | `"live"`), `database` (`"configured"` |
+  `"unconfigured"`), `db` (`"connected"` | `"error"` | `"unconfigured"`), optional
+  `dbReason`, and `timestamp`.
+- **Automated readiness gate:**
+
+```sh
+node scripts/release/pilot-readiness.mjs \
+  --sha "<EXACT_40_CHAR_COMMIT_SHA>" \
+  --url "https://<isolated-candidate-origin>" \
+  --assistant-mode guided-demo \
+  --skip-env
+```
+
+Omit `--skip-env` when running inside the target runtime shell to also verify required
+environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
+`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,
+`NEXT_PUBLIC_APP_URL`) without printing secret values.
+
+## Release approval checklist
+
+- [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
+- [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
+- [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
+- [ ] Frozen migrations (including `0170`–`0174`) applied cleanly on the isolated candidate database.
+- [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
+- [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
+- [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.
+

@@ -350,9 +350,11 @@ describe("checked-in API contract gate", () => {
       // 156 + 1 = 157.
       // Server-held agent conversations added GET and DELETE
       // /api/pilot/agent/conversations/[id] — 157 + 2 = 159.
-      discoveredOperationCount: 159,
+      // Live closing-shift reconciliation added GET /api/pilot/reconciliation —
+      // 159 + 1 = 160.
+      discoveredOperationCount: 160,
       plannedOperationCount: 15,
-      classificationCount: 159,
+      classificationCount: 160,
     });
     expect(paths.map((file) => readFileSync(resolve(file), "utf8"))).toEqual(
       before,

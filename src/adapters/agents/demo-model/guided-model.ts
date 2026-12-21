@@ -4,6 +4,7 @@ import { COUNT_PROPOSAL_KIND } from "@/domains/agents/proposal";
 import { COUNT_TOOL_CAPABILITIES } from "@/domains/agents/tools/count-proposal";
 import { formatStockAnswer } from "./format-stock";
 import { parseGuidedIntent, type CountIntentDraft } from "./parse-intent";
+import { handleReceivingStep, parseReceivingIntent } from "./receiving";
 import {
   extractCountCandidates,
   filterStockGroups,
@@ -12,10 +13,11 @@ import {
   type CountCandidate,
   type StockTurnResult,
 } from "./stock-reader";
+import { handleVarianceStep, isVarianceQuestion } from "./variance";
 
 export const GUIDED_DEMO_MODEL_ID = "guided-demo" as const;
 
-export const GUIDED_DEMO_HELP_TEXT = "Guided demo assistant (keyless): Ask what's in stock, or say 'I counted 4 bottles of <wine>' to prepare a count proposal for review.";
+export const GUIDED_DEMO_HELP_TEXT = "Guided demo assistant (keyless): Ask what's in stock, ask why you're short on closing shift, say 'I counted 4 bottles of <wine>' for a count proposal, or say 'Receive 6 bottles of <wine>' for a receiving proposal.";
 
 const STOCK_TOOL_NAME = "stock_on_hand";
 const STOCK_CALL_ID = "guided-stock-1";
@@ -135,6 +137,11 @@ export function createGuidedDemoModel(): ModelPort {
     async next(input: ModelInput): Promise<ModelStep> {
       const userText = latestUserMessage(input.messages);
       if (!userText) return { kind: "say", text: GUIDED_DEMO_HELP_TEXT };
+
+      if (isVarianceQuestion(userText)) return handleVarianceStep(input);
+
+      const receivingIntent = parseReceivingIntent(userText);
+      if (receivingIntent) return handleReceivingStep(input, receivingIntent);
 
       const intent = parseGuidedIntent(userText);
       if (intent.kind === "help") return { kind: "say", text: GUIDED_DEMO_HELP_TEXT };

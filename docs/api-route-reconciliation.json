@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 142,
+    "extensionDiscoveredCount": 143,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -838,6 +838,12 @@
       "classification": "extension",
       "concreteRequirementId": null,
       "operationId": "api:GET:/api/pilot/receiving/lookup",
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/reconciliation",
+      "classification": "extension",
+      "concreteRequirementId": null,
       "semanticAliasContext": []
     },
     {

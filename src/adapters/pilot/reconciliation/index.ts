@@ -21,3 +21,12 @@ export {
   buildIncompleteHistoryDemoWindow,
   type DemoClosingShiftWindow,
 } from "./closing-shift-demo";
+
+export {
+  ReconciliationReadError,
+  readLiveReconciliationWindow,
+  type LiveReconciliationParams,
+  type LiveReconciliationView,
+  type ReconciliationReadErrorCode,
+  type UnmappedPosCompleteness,
+} from "./live-window";

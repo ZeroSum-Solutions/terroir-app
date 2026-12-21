@@ -3,10 +3,12 @@ import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { createBottleReadPort } from "./bottle-port";
 import { createCatalogReadPort, createReceiptCostPort, createReceivingReadPort } from "./receiving-ports";
 import { createStockReadPort } from "./stock-ports";
+import { createVarianceReadPort } from "./variance-port";
 
 export { BottleReadUnavailable } from "./bottle-port";
 export { CatalogReadUnavailable, ReceiptCostUnavailable } from "./receiving-ports";
 export { custodyScope, pilotScope, UnseenBottleUnavailable } from "./stock-ports";
+export { createVarianceReadPort } from "./variance-port";
 
 /**
  * Ports for the read tools over the caller's OWN authenticated client. Never
@@ -20,6 +22,7 @@ export function createAgentToolPorts(client: ReceivingDb, now: () => Date = () =
     receiving: createReceivingReadPort(client, now),
     costs: createReceiptCostPort(client),
     catalog: createCatalogReadPort(client),
+    variance: createVarianceReadPort(client, now),
     now,
   };
 }

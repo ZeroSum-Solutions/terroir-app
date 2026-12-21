@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 import type { AssistantEntityContext, AssistantScope } from "./assistant-api";
 import { AssistantThreadItem } from "./assistant-thread-item";
 import { useAssistantConversation } from "./use-assistant-conversation";
@@ -39,7 +40,17 @@ export function PilotAssistantSheet({
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const isOpen = open ?? internalOpen;
 
-  const state = useAssistantConversation({ scope, route, selectedEntity, onProposalChanged });
+  const handleProposalChanged = useCallback(() => {
+    emitProposalChanged({ businessId: scope.businessId, venueId: scope.venueId });
+    onProposalChanged?.();
+  }, [scope.businessId, scope.venueId, onProposalChanged]);
+
+  const state = useAssistantConversation({
+    scope,
+    route,
+    selectedEntity,
+    onProposalChanged: handleProposalChanged,
+  });
   const locked = state.busy || state.reloading || state.forgetting;
 
   function setSheetOpen(next: boolean) {

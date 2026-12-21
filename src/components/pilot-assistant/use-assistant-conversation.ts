@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AnyProposalView } from "@/domains/agents";
+import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 import {
   createAssistantUuid, forgetConversation, reloadConversation, sendAgentTurn,
   type AssistantApiErrorKind, type AssistantEntityContext, type AssistantScope, type AssistantScreen,
@@ -157,6 +158,9 @@ export function useAssistantConversation(params: {
         return index >= 0 ? prev.map((item, i) => (i === index ? next : item)) : [...prev, next];
       });
       setDraft("");
+      if (!outcome.data.replay && outcome.data.result.kind === "proposal" && outcome.data.result.proposal.id) {
+        emitProposalChanged(scope);
+      }
     } catch {
       if (epochRef.current !== epoch) return;
       setBusy(false);

@@ -1,0 +1,214 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  BUSINESS,
+  VENUE,
+  countProposalSummary,
+  countProposalView,
+  countResult,
+  executedResult,
+  proposalView,
+} from "@/domains/agents/proposal-view.test-helper";
+import { TodayClient } from "./today-client";
+
+vi.mock("motion/react", () => {
+  const element = (tag: string) => function MockMotion(props: Record<string, unknown>) {
+    const { children, whileTap: _w, transition: _t, ...dom } = props;
+    return createElement(tag, dom, children as ReactNode);
+  };
+  return { motion: { button: element("button") } };
+});
+
+const scope = { businessId: BUSINESS, venueId: VENUE };
+const id = (n: number) => `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+let root: Root;
+let container: HTMLDivElement;
+
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.spyOn(window, "matchMedia").mockReturnValue({
+    matches: false, media: "", onchange: null, addEventListener: vi.fn(),
+    removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true,
+  });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function renderToday() {
+  await act(async () => {
+    root.render(<TodayClient initialScope={scope} />);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+function cardOrder(): string[] {
+  return [...container.querySelectorAll("article")].map(
+    (el) => el.getAttribute("data-proposal-id") ?? el.getAttribute("data-count-proposal-id") ?? "",
+  );
+}
+
+const findButton = (text: string, rootEl: ParentNode = container) =>
+  [...rootEl.querySelectorAll("button")].find((btn) => btn.textContent?.trim() === text);
+
+async function typeSearch(value: string) {
+  const input = container.querySelector<HTMLInputElement>("input[type='search']")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("TodayClient unified inbox", () => {
+  it("stably orders receiving and count proposals pending-first, newest-first, with deterministic ID tiebreaker", async () => {
+    const recPendingOlder = proposalView({ id: id(2), status: "pending", createdAt: "2026-12-01T10:00:00Z" });
+    const recPendingTieA = proposalView({ id: id(1), status: "pending", createdAt: "2026-12-01T10:00:00Z" });
+    const countPendingNewer = countProposalSummary({ id: id(3), status: "pending", createdAt: "2026-12-01T11:00:00Z" });
+    const recExecutedNewest = proposalView({ id: id(4), status: "executed", result: executedResult(), createdAt: "2026-12-01T12:00:00Z" });
+    const countUndone = countProposalSummary({
+      id: id(5), status: "executed", undoState: "undone", result: countResult(), undoResult: countResult(), createdAt: "2026-12-01T11:30:00Z",
+    });
+
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
+      if (url.includes("kind=count.commit")) {
+        return Promise.resolve(json(200, { scope, proposals: [countUndone, countPendingNewer], skipped: 0 }));
+      }
+      return Promise.resolve(json(200, { scope, proposals: [recExecutedNewest, recPendingOlder, recPendingTieA] }));
+    }));
+
+    await renderToday();
+    expect(container.querySelector("[role='status']")?.textContent).toBe("3 waiting for you.");
+    expect(cardOrder()).toEqual([id(3), id(1), id(2), id(4), id(5)]);
+    // No duplicate local assistant sheet is mounted inside TodayClient.
+    expect(container.querySelector("[aria-label='Ask Terroir']")).toBeNull();
+  });
+
+  it("filters by kind, status (including undone vs confirmed), and search query across wine, summary, and ID", async () => {
+    const baroloPending = proposalView({
+      id: id(10), status: "pending", createdAt: "2026-12-01T10:00:00Z",
+      summary: { ...proposalView().summary, wineName: "Reserve Barolo", sourceRef: "DEL-BAROLO" },
+    });
+    const chablisConfirmed = proposalView({
+      id: id(11), status: "executed", result: executedResult(), createdAt: "2026-12-01T09:00:00Z",
+      summary: { ...proposalView().summary, wineName: "Grand Cru Chablis", sourceRef: "DEL-CHABLIS" },
+    });
+    const rejectedRec = proposalView({ id: id(12), status: "rejected", createdAt: "2026-12-01T08:00:00Z" });
+    const undoneCount = countProposalSummary({
+      id: id(13), status: "executed", undoState: "undone", result: countResult(), undoResult: countResult(), createdAt: "2026-12-01T07:00:00Z",
+    });
+
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
+      if (url.includes("kind=count.commit")) return Promise.resolve(json(200, { scope, proposals: [undoneCount], skipped: 0 }));
+      return Promise.resolve(json(200, { scope, proposals: [baroloPending, chablisConfirmed, rejectedRec] }));
+    }));
+
+    await renderToday();
+
+    const kindGroup = container.querySelector("[aria-label='Filter by proposal kind']")!;
+    const statusGroup = container.querySelector("[aria-label='Filter by proposal status']")!;
+
+    await act(async () => findButton("Counts", kindGroup)!.click());
+    expect(cardOrder()).toEqual([id(13)]);
+
+    await act(async () => findButton("Receiving", kindGroup)!.click());
+    expect(cardOrder()).toEqual([id(10), id(11), id(12)]);
+
+    await act(async () => findButton("All", kindGroup)!.click());
+    await act(async () => findButton("Confirmed", statusGroup)!.click());
+    expect(cardOrder()).toEqual([id(11)]);
+
+    await act(async () => findButton("Undone", statusGroup)!.click());
+    expect(cardOrder()).toEqual([id(13)]);
+
+    await act(async () => findButton("Rejected", statusGroup)!.click());
+    expect(cardOrder()).toEqual([id(12)]);
+
+    await act(async () => findButton("All", statusGroup)!.click());
+    await typeSearch("Barolo");
+    expect(cardOrder()).toEqual([id(10)]);
+
+    await typeSearch(id(13));
+    expect(cardOrder()).toEqual([id(13)]);
+
+    await typeSearch("sealed lots");
+    expect(cardOrder()).toEqual([id(13)]);
+  });
+
+  it("dispatches terroir:open-assistant, refreshes on matching terroir:proposal-changed, and resets on terroir:session-changed", async () => {
+    let fetchCalls = 0;
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
+      fetchCalls += 1;
+      if (url.includes("kind=count.commit")) return Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }));
+      return Promise.resolve(json(200, { scope, proposals: [proposalView({ id: id(20) })] }));
+    }));
+
+    await renderToday();
+    expect(fetchCalls).toBe(2);
+
+    const openListener = vi.fn();
+    window.addEventListener("terroir:open-assistant", openListener);
+    await act(async () => findButton("Ask Terroir")!.click());
+    expect(openListener).toHaveBeenCalledTimes(1);
+    window.removeEventListener("terroir:open-assistant", openListener);
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: { businessId: id(999), venueId: id(998) } }));
+    });
+    expect(fetchCalls).toBe(2);
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: scope }));
+      await Promise.resolve();
+    });
+    expect(fetchCalls).toBe(4);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("terroir:session-changed"));
+      await Promise.resolve();
+    });
+    expect(fetchCalls).toBe(6);
+  });
+
+  it("preserves partial-load count error banner and CountProposalCard mandatory quantity inspection", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
+      if (url.includes("kind=count.commit")) return Promise.resolve(json(503, { message: "down" }));
+      return Promise.resolve(json(200, { scope, proposals: [] }));
+    }));
+
+    await renderToday();
+    expect(container.querySelector("[role='status']")?.textContent).not.toContain("Nothing is waiting for you.");
+    expect(container.querySelector("[role='alert']")?.textContent).toContain("Count proposals are temporarily unavailable.");
+
+    const summary = countProposalSummary({ id: id(30), status: "pending" });
+    const detail = countProposalView({ id: id(30), status: "pending" });
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
+      if (url.includes(`proposalId=${id(30)}`)) return Promise.resolve(json(200, { scope, proposal: detail }));
+      if (url.includes("kind=count.commit")) return Promise.resolve(json(200, { scope, proposals: [summary], skipped: 0 }));
+      return Promise.resolve(json(200, { scope, proposals: [] }));
+    }));
+
+    await act(async () => findButton("Retry")!.click());
+    await act(async () => { await Promise.resolve(); });
+
+    expect(findButton("Confirm count")!.disabled).toBe(true);
+    expect(container.textContent).toContain("Inspect items before confirming.");
+
+    await act(async () => findButton("Inspect count items")!.click());
+    await act(async () => { await Promise.resolve(); });
+    expect(findButton("Confirm count")!.disabled).toBe(false);
+    expect(container.textContent).toContain("Expected 500 ml → Observed 400 ml (-100 ml)");
+  });
+});

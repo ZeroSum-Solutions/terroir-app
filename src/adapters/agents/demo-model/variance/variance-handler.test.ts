@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+
+import type { ModelInput } from "@/domains/agents/model";
+import { EXPLAIN_VARIANCE_TOOL, type ExplainVarianceOutput } from "@/domains/agents/tools";
+import {
+  handleVarianceIntent,
+  handleVarianceStep,
+  isVarianceQuestion,
+  MAX_VARIANCE_REPLY_CHARS,
+  VARIANCE_CALL_ID,
+} from "./index";
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const OPEN_AT = "2026-12-20T16:00:00.000000Z";
+const CLOSE_AT = "2026-12-20T23:30:00.000000Z";
+const VARIANCE_SPEC = { name: EXPLAIN_VARIANCE_TOOL, description: "variance", inputJsonSchema: {} };
+
+function baseInput(overrides: Partial<ModelInput> = {}): ModelInput {
+  return {
+    context: {
+      version: 1,
+      actor: { userId: id(10), memberId: id(11), role: "staff", capabilities: ["can_view_catalog", "can_reconcile_pos"], grantRevision: "g1" },
+      place: { businessId: id(1), venueId: id(2), timezone: "UTC" },
+      screen: { route: "/pilot/count" },
+      conversation: { id: id(12), turn: 1 },
+      limits: { maxToolCalls: 6, maxRows: 50, canSeeCost: false },
+      policyRevision: "p1",
+    },
+    tools: [VARIANCE_SPEC],
+    messages: [{ role: "user", text: "Why are we short 3 bottles tonight?" }],
+    ...overrides,
+  };
+}
+
+function shortagePayload(): { data: ExplainVarianceOutput; truncated: boolean } {
+  return {
+    truncated: false,
+    data: {
+      status: "available",
+      posIncluded: true,
+      openingAt: OPEN_AT,
+      cutoff: CLOSE_AT,
+      unmappedCount: 0,
+      packages: [{
+        status: "available",
+        packageId: id(201),
+        wineId: id(101),
+        label: "Domaine Test · Reserve Pinot · 2021 · 750 ml",
+        vintageYear: 2021,
+        packageVolumeMl: 750,
+        openingMl: 7500,
+        expectedMl: 6750,
+        countedMl: 4500,
+        varianceMl: -2250,
+        attributedMl: -1500,
+        unexplainedMl: -750,
+        linkedCount: 1,
+        candidates: [
+          { kind: "unmatched_pour", label: "Unlinked pour", attributedMl: -750, evidenceIds: [id(302)] },
+          { kind: "void_or_refund", label: "Void or refund", attributedMl: -750, evidenceIds: [id(202)] },
+        ],
+        citations: [
+          { id: id(201), kind: "observation", label: "POS sale", occurredAt: OPEN_AT, detail: "750 ml" },
+          { id: id(302), kind: "event", label: "Unlinked pour", occurredAt: OPEN_AT, detail: "750 ml" },
+          { id: id(202), kind: "observation", label: "POS void", occurredAt: OPEN_AT, detail: "750 ml" },
+        ],
+      }],
+      topCitations: [],
+    },
+  };
+}
+
+describe("demo-model variance handler", () => {
+  it("detects variance and closing-shift questions without false positives on plain stock queries", () => {
+    for (const q of [
+      "Why are we short 3 bottles?",
+      "Explain our closing shift variance",
+      "Are there missing bottles tonight?",
+      "Can you reconcile tonight's count?",
+      "Where is this discrepancy coming from?",
+      "Closing shift summary please",
+    ]) {
+      expect(isVarianceQuestion(q)).toBe(true);
+    }
+    for (const nonQ of ["What's in stock?", "I counted 4 bottles of Barolo", "What can you do?", ""]) {
+      expect(isVarianceQuestion(nonQ)).toBe(false);
+    }
+  });
+
+  it("emits explain_variance tool call on step 1 (scoping package entity when present)", () => {
+    expect(handleVarianceIntent).toBe(handleVarianceStep);
+    expect(handleVarianceStep(baseInput())).toEqual({
+      kind: "tool",
+      callId: VARIANCE_CALL_ID,
+      name: EXPLAIN_VARIANCE_TOOL,
+      input: {},
+    });
+
+    const withEntity = baseInput({
+      context: { ...baseInput().context, screen: { route: "/pilot/count", entity: { kind: "package", id: id(201) } } },
+    });
+    expect(handleVarianceStep(withEntity)).toEqual({
+      kind: "tool",
+      callId: VARIANCE_CALL_ID,
+      name: EXPLAIN_VARIANCE_TOOL,
+      input: { packageId: id(201) },
+    });
+
+    const withoutTool = handleVarianceStep(baseInput({ tools: [] }));
+    expect(withoutTool.kind).toBe("say");
+    if (withoutTool.kind === "say") expect(withoutTool.text).toContain("not available");
+  });
+
+  it("formats grounded expected/counted/attributed/unexplained figures and evidence IDs on step 2", () => {
+    const step = handleVarianceStep(baseInput({
+      messages: [
+        { role: "user", text: "Why are we short?" },
+        { role: "assistant", callId: VARIANCE_CALL_ID, text: JSON.stringify({ tool: EXPLAIN_VARIANCE_TOOL, input: {} }) },
+        { role: "tool", callId: VARIANCE_CALL_ID, text: JSON.stringify(shortagePayload()) },
+      ],
+    }));
+
+    expect(step.kind).toBe("say");
+    if (step.kind !== "say") return;
+    expect(step.text.length).toBeLessThanOrEqual(MAX_VARIANCE_REPLY_CHARS);
+    expect(step.text).toContain("expected 6750 ml");
+    expect(step.text).toContain("counted 4500 ml");
+    expect(step.text).toContain("variance -2250 ml");
+    expect(step.text).toContain("attributed -1500 ml");
+    expect(step.text).toContain("unexplained -750 ml");
+    expect(step.text).toContain(id(302));
+    expect(step.text).toContain(id(202));
+  });
+
+  it("handles refused tool output, missing POS access, and enforces <= 6,000 char ceiling on large payloads", () => {
+    const refused = handleVarianceStep(baseInput({
+      messages: [
+        { role: "user", text: "Check variance" },
+        { role: "assistant", callId: VARIANCE_CALL_ID, text: JSON.stringify({ tool: EXPLAIN_VARIANCE_TOOL, input: {} }) },
+        { role: "tool", callId: VARIANCE_CALL_ID, text: JSON.stringify({ refused: "forbidden" }) },
+      ],
+    }));
+    expect(refused).toEqual({ kind: "say", text: "Closing-shift reconciliation was refused (forbidden). Nothing was read." });
+
+    const bigPackages = Array.from({ length: 40 }, (_, i) => ({
+      ...shortagePayload().data.packages[0],
+      packageId: id(500 + i),
+      label: `Domaine Extremely Verbose Vineyard Selection Grand Cru Reserve Cuvee ${i} · 2021 · 750 ml`,
+    }));
+    const bigStep = handleVarianceStep(baseInput({
+      messages: [
+        { role: "user", text: "Check closing shift variance" },
+        { role: "assistant", callId: VARIANCE_CALL_ID, text: JSON.stringify({ tool: EXPLAIN_VARIANCE_TOOL, input: {} }) },
+        { role: "tool", callId: VARIANCE_CALL_ID, text: JSON.stringify({ truncated: true, data: { ...shortagePayload().data, packages: bigPackages } }) },
+      ],
+    }));
+    expect(bigStep.kind).toBe("say");
+    if (bigStep.kind !== "say") return;
+    expect(bigStep.text.length).toBeLessThanOrEqual(6000);
+    expect(bigStep.text).toContain("omitted");
+    expect(bigStep.text).toContain("Result truncated");
+  });
+});

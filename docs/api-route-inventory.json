@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 132,
-  "discoveredOperationCount": 159,
+  "routeFileCount": 133,
+  "discoveredOperationCount": 160,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -946,6 +946,17 @@
       "path": "/api/pilot/receiving/lookup",
       "source": {
         "file": "src/app/api/pilot/receiving/lookup/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/reconciliation",
+      "method": "GET",
+      "path": "/api/pilot/reconciliation",
+      "source": {
+        "file": "src/app/api/pilot/reconciliation/route.ts",
         "exportKind": "function-declaration",
         "localName": "GET",
         "moduleSpecifier": null

@@ -1,0 +1,114 @@
+/* Shared Pilot Shell — Global Ask Terroir trigger & drawer (Lit Rack v3 tokens). */
+.triggerWrap {
+  position: fixed;
+  z-index: var(--z-chrome);
+  inset-inline-end: calc(16px + env(safe-area-inset-right, 0px));
+  inset-block-end: calc(var(--safe-bottom) + 16px);
+}
+.triggerWrap[data-has-tabs="true"] { inset-block-end: calc(var(--chrome-tabbar-total) + 12px); }
+
+.triggerButton {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-inline-size: 44px; min-block-size: 44px; padding: 10px 18px;
+  border-radius: 999px; border: 1px solid transparent;
+  background: var(--t-primary); color: var(--t-seal-ink);
+  font-size: 15px; font-weight: 560; line-height: 1.2;
+  box-shadow: var(--t-shadow-glass); cursor: pointer; touch-action: manipulation;
+  transition: background-color var(--motion-fast) ease, transform var(--motion-fast) var(--ease-standard);
+}
+.triggerButton:hover { background: var(--t-primary-hover); }
+.triggerButton:active { transform: scale(0.98); }
+
+.triggerButton:focus-visible,
+.closeButton:focus-visible,
+.venueButton:focus-visible,
+.changeVenueButton:focus-visible {
+  outline: 2px solid var(--t-focus); outline-offset: 2px;
+}
+
+.scrim {
+  position: fixed; inset: 0; z-index: var(--z-overlay);
+  background: var(--t-scrim); animation: askScrimIn var(--motion-normal) var(--ease-standard);
+}
+
+.drawer {
+  position: fixed; z-index: var(--z-dialog); inset-inline: 0; inset-block-end: 0;
+  display: flex; flex-direction: column; max-block-size: min(88dvh, 720px);
+  padding: 0 env(safe-area-inset-right, 0px) var(--safe-bottom) env(safe-area-inset-left, 0px);
+  border-radius: 22px 22px 0 0; border-block-start: 1px solid var(--t-rule-strong);
+  background: var(--t-surface); color: var(--t-ink); box-shadow: var(--t-shadow-glass);
+  overflow: hidden; animation: askSheetIn var(--motion-normal) var(--ease-standard);
+}
+.drawer:focus { outline: none; }
+.drawerBody { display: flex; flex-direction: column; min-block-size: 0; flex: 1; overflow-y: auto; }
+.sheetHost { display: flex; flex-direction: column; min-block-size: 0; flex: 1; }
+.sheetHost > section { border: 0; border-radius: 0; box-shadow: none; }
+
+.pickedBar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 16px; border-block-end: 1px solid var(--t-rule);
+  background: var(--t-surface-sunken); color: var(--t-ink-soft); font-size: 13px;
+}
+
+.changeVenueButton {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-block-size: 44px; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--t-edge); background: var(--t-surface); color: var(--t-ink);
+  font-size: 13px; font-weight: 500; cursor: pointer; touch-action: manipulation;
+}
+.changeVenueButton:hover { background: var(--t-wash); }
+
+.pickerPanel { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
+.pickerHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pickerTitle {
+  margin: 0; font-family: var(--font-serif); font-size: 22px; line-height: 1.2;
+  letter-spacing: -0.02em; color: var(--t-ink);
+}
+.pickerCopy { margin: 0; font-size: 15px; line-height: 1.5; color: var(--t-ink-soft); }
+
+.closeButton {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  min-inline-size: 44px; min-block-size: 44px; border-radius: 999px;
+  border: 1px solid var(--t-edge); background: var(--t-surface); color: var(--t-ink);
+  cursor: pointer; touch-action: manipulation;
+}
+.closeButton:hover { background: var(--t-wash); }
+
+.venueList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+
+.venueButton {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px;
+  inline-size: 100%; min-block-size: 44px; padding: 10px 14px; border-radius: 14px;
+  border: 1px solid var(--t-edge); background: var(--t-surface-raised); color: var(--t-ink);
+  text-align: left; cursor: pointer; touch-action: manipulation;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+.venueButton:hover { background: var(--t-wash); border-color: var(--t-mark); }
+.venueName { font-size: 15px; font-weight: 600; color: var(--t-ink); }
+.venueTenant { font-size: 13px; color: var(--t-ink-soft); }
+
+@media (min-width: 768px) {
+  .drawer {
+    inset-block: 16px; inset-inline-end: 16px; inset-inline-start: auto;
+    inline-size: min(440px, calc(100vw - 32px)); max-block-size: calc(100dvh - 32px);
+    padding: 0; border-radius: 20px; border: 1px solid var(--t-rule-strong);
+    animation: askDrawerIn var(--motion-normal) var(--ease-standard);
+  }
+}
+
+@media (min-width: 1024px) {
+  .triggerWrap,
+  .triggerWrap[data-has-tabs="true"] {
+    inset-block-end: calc(var(--safe-bottom) + 24px);
+    inset-inline-end: calc(24px + env(safe-area-inset-right, 0px));
+  }
+}
+
+@keyframes askScrimIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes askSheetIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes askDrawerIn { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .triggerButton, .venueButton, .scrim, .drawer { animation: none; transition: none; }
+  .triggerButton:active { transform: none; }
+}

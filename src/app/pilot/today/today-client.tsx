@@ -1,15 +1,12 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { PilotAssistantSheet } from "@/components/pilot-assistant";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import type { CountProposalSummary, CountProposalView, ProposalView } from "@/domains/agents";
-import { CountProposalCard, loadCountProposals } from "../count/variance-review";
-import { ProposalCard } from "./proposal-card";
+import type { CountProposalView, ProposalView } from "@/domains/agents";
+import { loadCountProposals } from "../count/variance-review";
 import { loadProposals, scopeQuery, type ProposalLoad, type VenueSelection } from "./today-api";
-
-type CountProposalItem = CountProposalSummary | CountProposalView;
+import { TodayInbox, type CountProposalItem } from "./today-inbox";
 
 type LoadedToday = {
   kind: "loaded";
@@ -53,7 +50,14 @@ async function loadToday(selection: VenueSelection | undefined, signal: AbortSig
   return combineTodayLoad(receiving, counts);
 }
 
-/** The person's review surface for agent proposals and live Ask Terroir turns in one venue. */
+function sameVenue(a: VenueSelection, b: { businessId?: string; venueId?: string }): boolean {
+  return typeof b.businessId === "string"
+    && typeof b.venueId === "string"
+    && a.businessId.toLowerCase() === b.businessId.toLowerCase()
+    && a.venueId.toLowerCase() === b.venueId.toLowerCase();
+}
+
+/** The person's unified review inbox for receiving and exact-count proposals in one venue. */
 export function TodayClient({ initialScope }: { initialScope?: VenueSelection }) {
   const businessId = initialScope?.businessId;
   const venueId = initialScope?.venueId;
@@ -62,11 +66,23 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ scopeKey: string; sessionEpoch: number; load: TodayLoad } | null>(null);
+  const activeScopeRef = useRef<VenueSelection | null>(initialScope ?? null);
 
   useEffect(() => {
     const onSessionChanged = () => setSessionEpoch((n) => n + 1);
+    const onProposalChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ businessId?: string; venueId?: string } | null>).detail;
+      if (detail?.businessId && detail?.venueId && activeScopeRef.current && !sameVenue(activeScopeRef.current, detail)) {
+        return;
+      }
+      setAttempt((n) => n + 1);
+    };
     window.addEventListener("terroir:session-changed", onSessionChanged);
-    return () => window.removeEventListener("terroir:session-changed", onSessionChanged);
+    window.addEventListener("terroir:proposal-changed", onProposalChanged);
+    return () => {
+      window.removeEventListener("terroir:session-changed", onSessionChanged);
+      window.removeEventListener("terroir:proposal-changed", onProposalChanged);
+    };
   }, []);
 
   useEffect(() => {
@@ -74,7 +90,9 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
     const selection = businessId && venueId ? { businessId, venueId } : undefined;
     loadToday(selection, controller.signal).then(
       (next) => {
-        if (!controller.signal.aborted) setState({ scopeKey, sessionEpoch, load: next });
+        if (controller.signal.aborted) return;
+        activeScopeRef.current = next.kind === "loaded" ? next.scope : selection ?? null;
+        setState({ scopeKey, sessionEpoch, load: next });
       },
       () => undefined,
     );
@@ -108,6 +126,9 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   }, []);
 
   const refresh = useCallback(() => setAttempt((n) => n + 1), []);
+  const openAssistant = useCallback(() => {
+    window.dispatchEvent(new CustomEvent("terroir:open-assistant"));
+  }, []);
 
   if (load === null) return <p role="status">Loading proposals…</p>;
   if (load.kind === "signed-out") return <p>Sign in required. <Link href="/pilot">Sign in</Link></p>;
@@ -142,28 +163,28 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
       : `${waitingTotal} waiting for you.`;
 
   return (
-    <div className="flex flex-col gap-lg">
-      <PilotAssistantSheet
-        key={`${sessionEpoch}:${load.scope.businessId}:${load.scope.venueId}`}
-        scope={load.scope}
-        route="/pilot/today"
-        onProposalChanged={refresh}
-      />
+    <div className="flex min-w-0 flex-col gap-lg">
+      <section aria-label="Proposals" className="flex min-w-0 flex-col gap-md">
+        <div className="flex flex-wrap items-center justify-between gap-sm">
+          <p role="status">{statusText}</p>
+          <PressButton tone="primary" onClick={openAssistant}>Ask Terroir</PressButton>
+        </div>
 
-      <section aria-label="Proposals" className="flex flex-col gap-md">
-        <p role="status">{statusText}</p>
         {load.countStatus === "unavailable" ? (
           <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-edge bg-surface p-sm">
             <p>Count proposals are temporarily unavailable.</p>
             <PressButton onClick={refresh}>Retry</PressButton>
           </div>
         ) : null}
-        {load.countProposals.map((proposal) => (
-          <CountProposalCard key={proposal.id} proposal={proposal} scope={load.scope} onChange={replaceCount} onReload={refresh} />
-        ))}
-        {load.proposals.map((proposal) => (
-          <ProposalCard key={proposal.id} proposal={proposal} scope={load.scope} onChange={replace} />
-        ))}
+
+        <TodayInbox
+          proposals={load.proposals}
+          countProposals={load.countProposals}
+          scope={load.scope}
+          onReplaceReceiving={replace}
+          onReplaceCount={replaceCount}
+          onReload={refresh}
+        />
       </section>
     </div>
   );

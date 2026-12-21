@@ -196,12 +196,37 @@ export interface CatalogReadPort {
 /** The rows `searchCandidates` found, and how many approvals the venue has in all. */
 export type CatalogCandidates = { rows: CatalogEntryRow[]; approvedPackages: number };
 
+export type VarianceCitation = { id: string; kind: string; label: string; occurredAt: string | null; detail: string };
+export type VarianceCandidate = { kind: string; label: string; attributedMl: number; evidenceIds: string[] };
+export type VariancePackageRow = Scoped & (
+  | {
+    status: "available"; packageId: string; wineId: string; label: string; vintageYear: number | null;
+    packageVolumeMl: number; openingMl: number; expectedMl: number; countedMl: number; varianceMl: number;
+    attributedMl: number; unexplainedMl: number; linkedCount: number;
+    candidates: VarianceCandidate[]; citations: VarianceCitation[];
+  }
+  | {
+    status: "unavailable"; packageId: string; wineId: string; label: string; vintageYear: number | null;
+    packageVolumeMl: number; countedMl: number; reason: string; message: string; citations: VarianceCitation[];
+  }
+);
+export type VarianceSnapshot = Scoped & {
+  status: "available" | "partial" | "unavailable"; posIncluded: boolean; openingAt: string; cutoff: string;
+  observedAt: string; unavailableReason?: string; packages: VariancePackageRow[]; unmappedCount: number | null;
+  unmappedPosStatus?: "complete" | "unavailable";
+};
+export type VarianceQuery = { packageId?: string; openingAt?: string; cutoff?: string; includePos: boolean };
+export interface VarianceReadPort {
+  readVariance(scope: ToolScope, query: VarianceQuery): Promise<VarianceSnapshot>;
+}
+
 export type ToolPorts = {
   stock: StockReadPort;
   bottles: BottleReadPort;
   receiving: ReceivingReadPort;
   costs: ReceiptCostPort;
   catalog: CatalogReadPort;
+  variance?: VarianceReadPort;
   now: () => Date;
 };
 

@@ -1,0 +1,237 @@
+"use client";
+
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Sparkles, X } from "lucide-react";
+
+import { PilotAssistantSheet } from "@/components/pilot-assistant";
+import { workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { onOpenAssistant } from "@/lib/pilot/assistant-events";
+import styles from "./global-ask.module.css";
+
+type BusinessWorkspaceContext = Extract<WorkspaceContext, { kind: "business" }>;
+
+export type GlobalAskDrawerProps = {
+  pathname: string;
+  contexts: WorkspaceContext[];
+  current: WorkspaceContext | null;
+  sessionRevision: number;
+};
+
+function isExcludedPath(pathname: string): boolean {
+  return (
+    pathname === "/pilot/design"
+    || pathname.startsWith("/pilot/design/")
+    || pathname === "/pilot/tour"
+    || pathname.startsWith("/pilot/tour/")
+  );
+}
+
+/**
+ * Single shared Ask Terroir trigger and slide-over/bottom-sheet drawer mounted
+ * once for the Pilot Shell. Connects only to authorized business venues and
+ * never silently attaches personal or unscoped screens to prior venue threads.
+ */
+export function GlobalAskDrawer({
+  pathname,
+  contexts,
+  current,
+  sessionRevision,
+}: GlobalAskDrawerProps) {
+  const pickerHeadingId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const shouldReturnFocusRef = useRef(false);
+
+  const [resetNonce, setResetNonce] = useState(0);
+
+  const businessContexts = contexts.filter(
+    (context): context is BusinessWorkspaceContext => context.kind === "business",
+  );
+  const disabled = isExcludedPath(pathname) || businessContexts.length === 0;
+
+  const drawerEpoch = `${sessionRevision}:${resetNonce}`;
+  const currentKey = current ? workspaceKey(current) : "none";
+  const pickerContextKey = `${drawerEpoch}:${pathname}:${currentKey}`;
+
+  const [drawerState, setDrawerState] = useState<{ epoch: string; workspaceKey: string; open: boolean } | null>(null);
+  const [pickedVenue, setPickedVenue] = useState<{ contextKey: string; venueKey: string } | null>(null);
+
+  const sameScope = !disabled
+    && drawerState !== null
+    && drawerState.epoch === drawerEpoch
+    && drawerState.workspaceKey === currentKey;
+  const isOpen = sameScope && drawerState.open;
+
+  const activeVenue: BusinessWorkspaceContext | null =
+    current?.kind === "business"
+      ? current
+      : pickedVenue && pickedVenue.contextKey === pickerContextKey
+        ? businessContexts.find((venue) => workspaceKey(venue) === pickedVenue.venueKey) ?? null
+        : null;
+  const renderDrawer = isOpen || (sameScope && activeVenue !== null);
+
+  const openDrawer = useCallback(() => {
+    if (disabled) return;
+    setDrawerState({ epoch: drawerEpoch, workspaceKey: currentKey, open: true });
+  }, [disabled, drawerEpoch, currentKey]);
+
+  const closeDrawer = useCallback((returnFocus: boolean) => {
+    shouldReturnFocusRef.current = returnFocus;
+    setDrawerState({ epoch: drawerEpoch, workspaceKey: currentKey, open: false });
+  }, [drawerEpoch, currentKey]);
+
+  const handleSheetOpenChange = useCallback((next: boolean) => {
+    if (!next) closeDrawer(true);
+  }, [closeDrawer]);
+
+  useEffect(() => {
+    const onSessionChanged = () => {
+      shouldReturnFocusRef.current = false;
+      setResetNonce((value) => value + 1);
+      setDrawerState(null);
+      setPickedVenue(null);
+    };
+    window.addEventListener("terroir:session-changed", onSessionChanged);
+    return () => window.removeEventListener("terroir:session-changed", onSessionChanged);
+  }, []);
+
+  useEffect(() => {
+    if (disabled) return;
+    return onOpenAssistant(() => {
+      openDrawer();
+    });
+  }, [disabled, openDrawer]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDrawer(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, closeDrawer]);
+
+  const activeVenueKey = activeVenue ? workspaceKey(activeVenue) : "none";
+  useEffect(() => {
+    if (isOpen) {
+      const target =
+        dialogRef.current?.querySelector<HTMLElement>(
+          'input[type="text"]:not(:disabled), [data-ask-autofocus="true"], button:not(:disabled)',
+        ) ?? dialogRef.current;
+      target?.focus();
+      return;
+    }
+    if (shouldReturnFocusRef.current) {
+      shouldReturnFocusRef.current = false;
+      triggerRef.current?.focus();
+    }
+  }, [isOpen, activeVenueKey]);
+
+  if (disabled) return null;
+
+  return (
+    <>
+      {!isOpen ? (
+        <div className={styles.triggerWrap} data-has-tabs={current ? "true" : "false"}>
+          <button
+            ref={triggerRef}
+            type="button"
+            className={styles.triggerButton}
+            onClick={openDrawer}
+            aria-haspopup="dialog"
+            aria-expanded={false}
+            data-testid="global-ask-trigger"
+          >
+            <Sparkles size={18} aria-hidden="true" />
+            <span>Ask Terroir</span>
+          </button>
+        </div>
+      ) : null}
+
+      {isOpen ? (
+        <div
+          className={styles.scrim}
+          aria-hidden="true"
+          data-testid="global-ask-scrim"
+          onClick={() => closeDrawer(true)}
+        />
+      ) : null}
+
+      {renderDrawer ? (
+        <div
+          ref={dialogRef}
+          role={isOpen ? "dialog" : undefined}
+          aria-modal={isOpen ? "true" : undefined}
+          aria-hidden={!isOpen || undefined}
+          hidden={!isOpen}
+          style={isOpen ? undefined : { display: "none" }}
+          aria-label={activeVenue ? "Ask Terroir" : undefined}
+          aria-labelledby={activeVenue ? undefined : pickerHeadingId}
+          tabIndex={-1}
+          className={styles.drawer}
+          data-testid="global-ask-drawer"
+        >
+          <div className={styles.drawerBody}>
+            {activeVenue ? (
+              <>
+                {current?.kind !== "business" ? (
+                  <div className={styles.pickedBar}>
+                    <span>Venue: <strong>{activeVenue.venueName}</strong></span>
+                    <button
+                      type="button"
+                      className={styles.changeVenueButton}
+                      onClick={() => setPickedVenue(null)}
+                    >
+                      Change venue
+                    </button>
+                  </div>
+                ) : null}
+                <div className={styles.sheetHost}>
+                  <PilotAssistantSheet
+                    key={`${drawerEpoch}:${activeVenue.tenantId}:${activeVenue.venueId}`}
+                    scope={{ businessId: activeVenue.tenantId, venueId: activeVenue.venueId, venueName: activeVenue.venueName }}
+                    route={pathname}
+                    open={true}
+                    onOpenChange={isOpen ? handleSheetOpenChange : undefined}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className={styles.pickerPanel} data-testid="global-ask-venue-picker">
+                <div className={styles.pickerHeader}>
+                  <h2 id={pickerHeadingId} className={styles.pickerTitle}>Ask Terroir</h2>
+                  <button type="button" className={styles.closeButton} onClick={() => closeDrawer(true)} aria-label="Close Ask Terroir">
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                </div>
+                <p className={styles.pickerCopy}>
+                  {current?.kind === "personal"
+                    ? "Ask Terroir works inside an authorized business venue. Your personal collection is never shared here. Choose a venue to start a venue conversation."
+                    : "Choose an authorized business venue before starting an Ask Terroir conversation."}
+                </p>
+                <ul className={styles.venueList} aria-label="Authorized business venues">
+                  {businessContexts.map((venue, index) => (
+                    <li key={workspaceKey(venue)}>
+                      <button
+                        type="button"
+                        className={styles.venueButton}
+                        data-ask-autofocus={index === 0 ? "true" : undefined}
+                        onClick={() => setPickedVenue({ contextKey: pickerContextKey, venueKey: workspaceKey(venue) })}
+                      >
+                        <span className={styles.venueName}>{venue.venueName}</span>
+                        <span className={styles.venueTenant}>{venue.tenantName}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}

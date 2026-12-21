@@ -7,36 +7,31 @@ export const dynamic = "force-dynamic";
 
 class ProbeTimeoutError extends Error {}
 
+export type AssistantMode = "offline" | "guided-demo" | "live";
+type DbState = "connected" | "error" | "unconfigured";
+type DbReason = "upstream_non_2xx" | "timeout" | "probe_failed";
+
+const GIT_SHA_RE = /^[a-f0-9]{7,40}$/i;
+const PROBE_TIMEOUT_MS = 3000;
+
 /**
- * Liveness + DB-readiness probe.
+ * Liveness + bounded DB-readiness probe.
  *
  * Always returns HTTP 200 if the Node process is alive — Railway polls
  * this every ~30s, and coupling the status code to upstream health would
  * flap the container on a transient Supabase blip. The JSON payload
- * still reports DB reachability for ops + automated checks.
+ * reports DB reachability for ops + automated checks, and `?readiness=1`
+ * returns bounded, non-secret readiness diagnostics without spending LLM
+ * tokens or mutating stock.
  *
  * Uses node:http/node:https directly (not globalThis.fetch) to bypass proxy
  * env vars. Node's undici-backed fetch reads HTTP_PROXY/HTTPS_PROXY at
  * resolution time and caches the ProxyAgent globally — clearing
- * process.env per-request is a race condition. The native modules
- * never use a proxy unless explicitly configured via an Agent, so this
- * path is immune to proxy leakage from sandboxed environments.
- */
-
-/**
- * Single-shot DB probe via node:http(s). Returns true if the PostgREST
- * endpoint responds 2xx within the timeout, false for non-2xx, and
- * throws on network/timeout errors.
- *
- * The transport follows the configured URL's scheme. Probing an
- * `http://127.0.0.1:<port>` local stack over `https` throws, so every
- * correctly-configured local server reported `probe_failed` — which made a
- * server pointed at production look healthier than one pointed at the local
- * stack, and hid exactly the misconfiguration this endpoint should expose.
+ * process.env per-request is a race condition.
  */
 function probeSupabase(url: string, serviceKey: string): Promise<boolean> {
   return new Promise<boolean>((resolve, reject) => {
-    const u = new URL(url + "/rest/v1/lwin_catalog?select=lwin_id&limit=1");
+    const u = new URL("/rest/v1/lwin_catalog?select=lwin_id&limit=1", url);
     const transport = u.protocol === "http:" ? http : https;
     const req = transport.request(
       {
@@ -50,12 +45,16 @@ function probeSupabase(url: string, serviceKey: string): Promise<boolean> {
           apikey: serviceKey,
           Authorization: "Bearer " + serviceKey,
         },
-        timeout: 3000,
+        timeout: PROBE_TIMEOUT_MS,
         // No agent → direct connection, no proxy.
       },
       (res) => {
         res.resume(); // consume response body
-        resolve(res.statusCode != null && res.statusCode >= 200 && res.statusCode < 300);
+        resolve(
+          res.statusCode != null &&
+            res.statusCode >= 200 &&
+            res.statusCode < 300,
+        );
       },
     );
     req.on("timeout", () => {
@@ -67,22 +66,41 @@ function probeSupabase(url: string, serviceKey: string): Promise<boolean> {
   });
 }
 
-export async function GET() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  // Railway sets this automatically for GitHub-triggered deploys. Lets the
-  // staging smoke gate confirm which commit is actually being served,
-  // rather than assuming a deploy landed just because the process is up.
-  const release = process.env.RAILWAY_GIT_COMMIT_SHA;
+function isReadinessQuery(request?: Request): boolean {
+  if (!request?.url) return false;
+  try {
+    return new URL(request.url).searchParams.get("readiness") === "1";
+  } catch {
+    return false;
+  }
+}
 
-  let db: "connected" | "error" | "unconfigured" = "unconfigured";
-  let dbReason:
-    | "upstream_non_2xx"
-    | "timeout"
-    | "probe_failed"
-    | undefined;
+function resolveReleaseSha(): string | null {
+  const candidate = (
+    process.env.VERCEL_GIT_COMMIT_SHA ||
+    process.env.TERROIR_RELEASE_SHA ||
+    process.env.RAILWAY_GIT_COMMIT_SHA ||
+    ""
+  ).trim();
+  return GIT_SHA_RE.test(candidate) ? candidate : null;
+}
 
-  if (url && serviceKey) {
+function resolveAssistantMode(): AssistantMode {
+  const raw = (process.env.TERROIR_AGENT_MODEL ?? "").trim();
+  if (raw === "guided-demo") return "guided-demo";
+  if (raw === "live") return "live";
+  return "offline";
+}
+
+export async function GET(request?: Request) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "";
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
+  const configured = Boolean(url && serviceKey);
+
+  let db: DbState = "unconfigured";
+  let dbReason: DbReason | undefined;
+
+  if (configured) {
     try {
       const ok = await probeSupabase(url, serviceKey);
       db = ok ? "connected" : "error";
@@ -93,13 +111,34 @@ export async function GET() {
     }
   }
 
+  const timestamp = new Date().toISOString();
+
+  if (isReadinessQuery(request)) {
+    return NextResponse.json(
+      {
+        status: db === "connected" ? "ok" : "degraded",
+        releaseSha: resolveReleaseSha(),
+        assistantMode: resolveAssistantMode(),
+        database: configured ? "configured" : "unconfigured",
+        db,
+        ...(dbReason ? { dbReason } : {}),
+        timestamp,
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  // Railway sets this automatically for GitHub-triggered deploys. Preserved
+  // untouched on the liveness payload for existing staging/preview gates.
+  const release = process.env.RAILWAY_GIT_COMMIT_SHA;
+
   return NextResponse.json(
     {
       status: "ok",
       db,
       ...(dbReason ? { dbReason } : {}),
       ...(release ? { release } : {}),
-      timestamp: new Date().toISOString(),
+      timestamp,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } },
   );

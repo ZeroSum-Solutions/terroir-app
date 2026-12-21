@@ -1,0 +1,194 @@
+import { z } from "zod";
+
+import { canonicalInstant, type ReconciliationInput } from "@/domains/pilot/reconciliation/contract";
+import {
+  ReconciliationReadError,
+  type LotHistoryRow,
+  type PhysicalEventRow,
+  type PosObservationRow,
+  type RawLiveWindowData,
+} from "./live-window-schemas";
+import type { PackageLabelOverride } from "./scoped-reconciliation";
+
+export type PackageCount = {
+  packageId: string;
+  wineId: string;
+  vintageYear: number | null;
+  packageVolumeMl: number;
+  sealedPackageCount: number;
+  openMl: number;
+  eventIds: string[];
+  countedBottleIds: Set<string>;
+  countedSealedKeys: Set<string>;
+  countedSealedLotIds: Set<string>;
+};
+
+const remainingSchema = z.object({ remainingMl: z.number().int().min(0).max(30_000) });
+const sealedSchema = z.object({ packageCount: z.number().int().min(0).max(1_000_000) });
+
+export function parseInstant(value: string): string {
+  if (!Number.isFinite(Date.parse(value))) throw new ReconciliationReadError("reconciliation_read_unavailable");
+  return canonicalInstant(value);
+}
+
+export function buildLotMeta(lots: readonly LotHistoryRow[]) {
+  const byLot = new Map<string, {
+    packageId: string; wineId: string; vintageYear: number | null; packageVolumeMl: number;
+    wineName: string; producerName: string; receiptId: string; receivedPackages: number;
+  }>();
+  for (const lot of lots) {
+    const line = lot.disposition.line;
+    byLot.set(lot.id, {
+      packageId: lot.package_id,
+      wineId: line.identity_snapshot.wine_id,
+      vintageYear: line.identity_snapshot.vintage_year,
+      packageVolumeMl: lot.package_volume_ml,
+      wineName: line.identity_snapshot.wine_name,
+      producerName: line.identity_snapshot.producer_name,
+      receiptId: line.receipt_id,
+      receivedPackages: line.received_packages,
+    });
+  }
+  return byLot;
+}
+
+export function buildLabels(raw: RawLiveWindowData): Record<string, PackageLabelOverride> {
+  const labels: Record<string, PackageLabelOverride> = {};
+  for (const row of raw.catalog) {
+    labels[row.package_id] = { wineName: `${row.producer_name} · ${row.wine_name}` };
+  }
+  for (const lot of raw.lots) {
+    if (!labels[lot.package_id]) {
+      const snap = lot.disposition.line.identity_snapshot;
+      labels[lot.package_id] = { wineName: `${snap.producer_name} · ${snap.wine_name}` };
+    }
+  }
+  return labels;
+}
+
+/** Aggregates all counted packages for a session across the full venue (never pre-filtered by packageId). */
+export function aggregateSessionCounts(
+  events: readonly PhysicalEventRow[],
+  operationId: string,
+  lotMeta: ReturnType<typeof buildLotMeta>,
+): Map<string, PackageCount> {
+  const byPkg = new Map<string, PackageCount>();
+  for (const ev of events) {
+    if (ev.operation_id !== operationId || (ev.event_kind !== "count" && ev.event_kind !== "sealed_count")) continue;
+    const meta = lotMeta.get(ev.lot_id);
+    if (!meta) throw new ReconciliationReadError("reconciliation_read_unavailable");
+    const entry = byPkg.get(meta.packageId) ?? {
+      packageId: meta.packageId, wineId: meta.wineId, vintageYear: meta.vintageYear,
+      packageVolumeMl: meta.packageVolumeMl, sealedPackageCount: 0, openMl: 0, eventIds: [],
+      countedBottleIds: new Set<string>(), countedSealedKeys: new Set<string>(), countedSealedLotIds: new Set<string>(),
+    };
+    if (ev.event_kind === "sealed_count") {
+      const parsed = sealedSchema.safeParse(ev.after_state);
+      if (!parsed.success) throw new ReconciliationReadError("reconciliation_read_unavailable");
+      entry.sealedPackageCount += parsed.data.packageCount;
+      entry.countedSealedLotIds.add(ev.lot_id);
+      entry.countedSealedKeys.add(ev.custody_location_id ? `${ev.lot_id}:${ev.custody_location_id}` : ev.lot_id);
+    } else {
+      if (!ev.bottle_id) throw new ReconciliationReadError("reconciliation_read_unavailable");
+      const parsed = remainingSchema.safeParse(ev.after_state);
+      if (!parsed.success) throw new ReconciliationReadError("reconciliation_read_unavailable");
+      entry.openMl += parsed.data.remainingMl;
+      entry.countedBottleIds.add(ev.bottle_id);
+    }
+    entry.eventIds.push(ev.id);
+    byPkg.set(meta.packageId, entry);
+  }
+  return byPkg;
+}
+
+export function buildObservations(
+  rows: readonly PosObservationRow[],
+  packageIds: ReadonlySet<string>,
+): ReconciliationInput["observations"] {
+  return rows
+    .filter((o) => packageIds.has(o.package_id))
+    .map((o) => ({
+      id: o.id, packageId: o.package_id, sourceSystem: o.source_system, sourceEventId: o.source_event_id,
+      sourceRevision: o.source_revision, quantityMl: o.quantity_ml, financialStatus: o.financial_status,
+      occurredAt: parseInstant(o.occurred_at), recordedAt: parseInstant(o.recorded_at),
+      sourceRef: o.source_ref, provenance: o.provenance, possibleDuplicateOf: null,
+    }));
+}
+
+export function buildMovements(
+  raw: RawLiveWindowData,
+  packageIds: ReadonlySet<string>,
+): ReconciliationInput["movements"] {
+  const receiptPackages = new Map<string, { packageId: string; packageCount: number }[]>();
+  const seenLines = new Set<string>();
+  for (const lot of raw.lots) {
+    const line = lot.disposition.line;
+    if (seenLines.has(line.id) || !packageIds.has(lot.package_id)) continue;
+    seenLines.add(line.id);
+    const list = receiptPackages.get(line.receipt_id) ?? [];
+    list.push({ packageId: lot.package_id, packageCount: line.received_packages });
+    receiptPackages.set(line.receipt_id, list);
+  }
+  const out: ReconciliationInput["movements"] = [];
+  const emittedReceives = new Map<string, string>();
+  for (const m of raw.movements) {
+    if (m.kind !== "receive") continue;
+    const lines = receiptPackages.get(m.receipt_id);
+    if (!lines || lines.length !== 1) continue;
+    out.push({
+      id: m.id, packageId: lines[0].packageId, occurredAt: parseInstant(m.occurred_at),
+      kind: "receive", packageCount: lines[0].packageCount,
+    });
+    emittedReceives.set(m.id, lines[0].packageId);
+  }
+  for (const m of raw.movements) {
+    if (m.kind !== "reverse" || !m.reverses_movement_id) continue;
+    const packageId = emittedReceives.get(m.reverses_movement_id);
+    if (!packageId) continue;
+    out.push({
+      id: m.id, packageId, occurredAt: parseInstant(m.occurred_at),
+      kind: "reverse", reversesMovementId: m.reverses_movement_id,
+    });
+  }
+  return out;
+}
+
+export function buildPhysicalEvents(
+  raw: RawLiveWindowData,
+  lotMeta: ReturnType<typeof buildLotMeta>,
+  packageIds: ReadonlySet<string>,
+): ReconciliationInput["events"] {
+  const out: ReconciliationInput["events"] = [];
+  const validTargets = new Set<string>();
+  for (const ev of raw.events) {
+    if ((ev.event_kind !== "pour" && ev.event_kind !== "waste") || !ev.bottle_id) continue;
+    const meta = lotMeta.get(ev.lot_id);
+    if (!meta || !packageIds.has(meta.packageId)) continue;
+    const before = remainingSchema.safeParse(ev.before_state);
+    const after = remainingSchema.safeParse(ev.after_state);
+    if (!before.success || !after.success) throw new ReconciliationReadError("reconciliation_read_unavailable");
+    const quantityMl = before.data.remainingMl - after.data.remainingMl;
+    if (quantityMl < 1) continue;
+    out.push({
+      id: ev.id, packageId: meta.packageId, bottleId: ev.bottle_id,
+      kind: ev.event_kind, occurredAt: parseInstant(ev.occurred_at), quantityMl,
+    });
+    validTargets.add(ev.id);
+  }
+  for (const ev of raw.events) {
+    if (ev.event_kind !== "undo" || !ev.bottle_id || !ev.reverses_event_id || !validTargets.has(ev.reverses_event_id)) continue;
+    const meta = lotMeta.get(ev.lot_id);
+    if (!meta || !packageIds.has(meta.packageId)) continue;
+    const before = remainingSchema.safeParse(ev.before_state);
+    const after = remainingSchema.safeParse(ev.after_state);
+    if (!before.success || !after.success) throw new ReconciliationReadError("reconciliation_read_unavailable");
+    const quantityMl = after.data.remainingMl - before.data.remainingMl;
+    if (quantityMl < 1) continue;
+    out.push({
+      id: ev.id, packageId: meta.packageId, bottleId: ev.bottle_id,
+      kind: "undo", reversesEventId: ev.reverses_event_id,
+      occurredAt: parseInstant(ev.occurred_at), quantityMl,
+    });
+  }
+  return out;
+}

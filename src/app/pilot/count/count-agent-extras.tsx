@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Sparkles } from "lucide-react";
 
-import { PilotAssistantSheet, type AssistantScope } from "@/components/pilot-assistant";
+import { PressButton } from "@/components/terroir-ui/press-button";
 import { workspacesSchema } from "@/domains/personas/workspace-context";
+import { requestOpenAssistant } from "@/lib/pilot/assistant-events";
 import type { VenueSelection } from "./variance-review";
 
 /**
- * Mounts the live Ask Terroir assistant sheet alongside Stock Count only when
- * a venue scope is selected and the active signed-in session authorizes it.
+ * Surfaces a compact trigger to open the shared Pilot Shell's Ask Terroir
+ * drawer from Stock Count without mounting a duplicate assistant sheet.
  */
 export function CountAgentExtras({ initialScope }: { initialScope?: VenueSelection }) {
   const businessId = initialScope?.businessId;
@@ -19,7 +21,7 @@ export function CountAgentExtras({ initialScope }: { initialScope?: VenueSelecti
   const [authorized, setAuthorized] = useState<{
     scopeKey: string;
     sessionEpoch: number;
-    scope: AssistantScope;
+    venueName: string;
   } | null>(null);
 
   useEffect(() => {
@@ -50,11 +52,7 @@ export function CountAgentExtras({ initialScope }: { initialScope?: VenueSelecti
           : undefined;
         setAuthorized(
           match
-            ? {
-              scopeKey,
-              sessionEpoch,
-              scope: { businessId, venueId, venueName: match.venueName },
-            }
+            ? { scopeKey, sessionEpoch, venueName: match.venueName }
             : null,
         );
       })
@@ -69,12 +67,16 @@ export function CountAgentExtras({ initialScope }: { initialScope?: VenueSelecti
   }
 
   return (
-    <div className="mt-lg">
-      <PilotAssistantSheet
-        key={`${sessionEpoch}:${scopeKey}`}
-        scope={authorized.scope}
-        route="/pilot/count"
-      />
+    <div className="mt-lg flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface-raised p-md">
+      <p className="text-body-sm text-ink-soft">
+        Questions about this count for <strong className="text-ink">{authorized.venueName}</strong>?
+      </p>
+      <PressButton tone="secondary" onClick={() => requestOpenAssistant()}>
+        <span className="inline-flex items-center gap-xs">
+          <Sparkles size={16} aria-hidden="true" />
+          <span>Ask Terroir about this count</span>
+        </span>
+      </PressButton>
     </div>
   );
 }

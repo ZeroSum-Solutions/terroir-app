@@ -76,4 +76,17 @@ describe("resolveTurnAssistant: the composition the route runs", () => {
       tools: [{ name: "stock_on_hand", description: "Stock read", inputJsonSchema: {} }],
     })).toEqual({ kind: "tool", callId: "guided-stock-1", name: "stock_on_hand", input: {} });
   });
+
+  it("selects a fresh live pilot model when TERROIR_AGENT_MODEL=live and safely falls back to guided-demo when unconfigured or denied", async () => {
+    const { client } = fakeClient(world([grant({})]));
+    process.env.TERROIR_AGENT_MODEL = "live";
+    const fetchSpy = vi.fn<typeof fetch>();
+    const one = resolveTurnAssistant(client, { fetchImpl: fetchSpy })!;
+    const two = resolveTurnAssistant(client, { fetchImpl: fetchSpy })!;
+    expect(one.model).not.toBe(two.model);
+
+    const step = { context: { screen: { route: "/pilot/stock" } } as never, messages: [{ role: "user" as const, text: "help" }], tools: [] };
+    expect(await one.model.next(step)).toEqual({ kind: "say", text: GUIDED_DEMO_HELP_TEXT });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

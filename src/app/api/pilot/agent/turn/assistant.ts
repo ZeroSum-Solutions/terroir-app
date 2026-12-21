@@ -3,6 +3,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveAgentContextForScope } from "@/adapters/agents/context";
 import { createGuidedDemoModel, GUIDED_DEMO_MODEL_ID } from "@/adapters/agents/demo-model";
 import { createAgentReadToolRegistry } from "@/adapters/agents/tools";
+import {
+  createFailClosedPolicyPort,
+  createLivePilotModel,
+  LIVE_PILOT_MODEL_ID,
+  resolveServerProviderConfig,
+  type ProviderPolicyPort,
+  type ServerProviderConfig,
+} from "@/adapters/llm/pilot-model";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import type { AgentContext, AgentConversation, AgentEntity } from "@/domains/agents/context";
 import { ScriptedModel, type ModelPort } from "@/domains/agents/model";
@@ -49,12 +57,19 @@ export type TurnAssistantOptions = {
   model?: ModelPort;
   /** Test seam: the registry for this request. Defaults to the read tools over `client`. */
   tools?: ToolRegistry;
+  /** Policy seam for live provider turns; defaults to fail-closed (no outbound calls). */
+  policyPort?: ProviderPolicyPort;
+  /** HTTP transport seam for live provider turns. */
+  fetchImpl?: typeof fetch;
+  /** Server provider config seam for live turns; defaults to `resolveServerProviderConfig()`. */
+  providerConfig?: ServerProviderConfig | null;
 };
 
 /**
  * The single composition point for one assistant turn, built per request.
  *
- * - Model: the scripted model port (no provider, no key, no network).
+ * - Model: the scripted model port by default, `guided-demo` when selected, or
+ *   the live provider model with guided-demo fallback when `TERROIR_AGENT_MODEL=live`.
  * - Tools: `createAgentReadToolRegistry(client)`, the read tools.
  * - Context: slice 1's resolver (`resolveAgentContextForScope`) over the
  *   route's own scope resolution, with a conversation resolver that returns
@@ -65,16 +80,26 @@ export type TurnAssistantOptions = {
  * propose-only writer, which is a second client on the same cookies. No
  * service-role client exists on this path.
  */
-function defaultTurnModel(): ModelPort {
-  return process.env.TERROIR_AGENT_MODEL === GUIDED_DEMO_MODEL_ID
-    ? createGuidedDemoModel()
-    : createOfflineModel();
+function defaultTurnModel(options: TurnAssistantOptions): ModelPort {
+  if (process.env.TERROIR_AGENT_MODEL === GUIDED_DEMO_MODEL_ID) {
+    return createGuidedDemoModel();
+  }
+  if (process.env.TERROIR_AGENT_MODEL === LIVE_PILOT_MODEL_ID) {
+    const config = options.providerConfig !== undefined ? options.providerConfig : resolveServerProviderConfig();
+    return createLivePilotModel({
+      config,
+      policyPort: options.policyPort ?? createFailClosedPolicyPort("tenant_consent_unconfigured"),
+      fallbackModel: createGuidedDemoModel(),
+      fetchImpl: options.fetchImpl,
+    });
+  }
+  return createOfflineModel();
 }
 
 export function resolveTurnAssistant(client: SupabaseClient, options: TurnAssistantOptions = {}): TurnAssistant | null {
   const tools = options.tools ?? createAgentReadToolRegistry(client as unknown as ReceivingDb);
   return {
-    model: options.model ?? defaultTurnModel(),
+    model: options.model ?? defaultTurnModel(options),
     tools,
     async buildContext({ pilot, conversation, screen }) {
       const verified: AgentConversation = { id: conversation.id, turn: conversation.turn };
