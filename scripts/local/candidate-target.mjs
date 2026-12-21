@@ -179,6 +179,8 @@ export function assertCleanProcessEnvironment() {
   const allowed = new Set(["HOME", "PATH", "PWD", "SHLVL", "_", "TMPDIR", "LANG", "__CF_USER_TEXT_ENCODING", "NEXT_TELEMETRY_DISABLED", "DO_NOT_TRACK", "PUPPETEER_SKIP_DOWNLOAD"]);
   // candidate-env.sh forwards CI only as presence ("1"); an unset CI stays unset.
   if (process.env.CI === "1") allowed.add("CI");
+  // candidate-env.sh forwards TERROIR_AGENT_MODEL only for the keyless guided demo.
+  if (process.env.TERROIR_AGENT_MODEL === "guided-demo") allowed.add("TERROIR_AGENT_MODEL");
   if (Object.keys(process.env).some((key) => !allowed.has(key))) {
     throw new Error("REFUSING: launch through candidate-env.sh with a clean process environment.");
   }

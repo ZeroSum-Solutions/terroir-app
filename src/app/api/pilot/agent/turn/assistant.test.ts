@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IDS, fakeClient, grant, world } from "@/adapters/agents/context/fake-client.test-helper";
+import { GUIDED_DEMO_HELP_TEXT } from "@/adapters/agents/demo-model";
 import { resolvePilotScope } from "@/lib/pilot/scope-context";
 import { OFFLINE_MODEL_TEXT, resolveTurnAssistant } from "./assistant";
 
@@ -11,7 +12,17 @@ vi.mock("@/adapters/agents/tools", () => ({ createAgentReadToolRegistry: createR
 const CONVERSATION = { id: "00000000-0000-4000-8000-00000000c0c1", turn: 3 };
 const request = () => new Request(`http://127.0.0.1:3140/api/pilot/agent/turn?businessId=${IDS.business}&venueId=${IDS.venue}`);
 
-beforeEach(() => { createRegistryMock.mockClear(); });
+const originalAgentModel = process.env.TERROIR_AGENT_MODEL;
+
+beforeEach(() => {
+  createRegistryMock.mockClear();
+  delete process.env.TERROIR_AGENT_MODEL;
+});
+
+afterEach(() => {
+  if (originalAgentModel === undefined) delete process.env.TERROIR_AGENT_MODEL;
+  else process.env.TERROIR_AGENT_MODEL = originalAgentModel;
+});
 
 describe("resolveTurnAssistant: the composition the route runs", () => {
   it("binds the read tools to the person's own client, the one the context is read with", () => {
@@ -46,5 +57,23 @@ describe("resolveTurnAssistant: the composition the route runs", () => {
       conversation: CONVERSATION,
       limits: { canSeeCost: false },
     });
+  });
+
+  it("selects a fresh guided demo model when TERROIR_AGENT_MODEL=guided-demo and keeps offline text by default", async () => {
+    const { client } = fakeClient(world([grant({})]));
+    const defaultAssistant = resolveTurnAssistant(client)!;
+    const step = { context: {} as never, messages: [{ role: "user" as const, text: "help" }], tools: [] };
+    expect(await defaultAssistant.model.next(step)).toEqual({ kind: "say", text: OFFLINE_MODEL_TEXT });
+
+    process.env.TERROIR_AGENT_MODEL = "guided-demo";
+    const guidedOne = resolveTurnAssistant(client)!;
+    const guidedTwo = resolveTurnAssistant(client)!;
+    expect(guidedOne.model).not.toBe(guidedTwo.model);
+    expect(await guidedOne.model.next(step)).toEqual({ kind: "say", text: GUIDED_DEMO_HELP_TEXT });
+    expect(await guidedTwo.model.next({
+      context: { screen: { route: "/pilot/stock" } } as never,
+      messages: [{ role: "user", text: "what's in stock?" }],
+      tools: [{ name: "stock_on_hand", description: "Stock read", inputJsonSchema: {} }],
+    })).toEqual({ kind: "tool", callId: "guided-stock-1", name: "stock_on_hand", input: {} });
   });
 });

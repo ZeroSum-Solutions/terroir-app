@@ -29,9 +29,14 @@ if command -v mise >/dev/null 2>&1; then
     PATH="$ordered"
   fi
 fi
+agent_model=""
+if [ "${TERROIR_AGENT_MODEL:-}" = "guided-demo" ]; then
+  agent_model="guided-demo"
+fi
 exec env -i \
   HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
   LANG="${LANG:-en_US.UTF-8}" ${CI:+CI=1} \
+  ${agent_model:+TERROIR_AGENT_MODEL=guided-demo} \
   NEXT_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 \
   PUPPETEER_SKIP_DOWNLOAD=1 \
   bash --noprofile --norc -c 'set -euo pipefail; node scripts/local/candidate-target.mjs clean; exec -- "$@"' candidate-env "$@"

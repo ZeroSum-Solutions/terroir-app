@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { resolveAgentContextForScope } from "@/adapters/agents/context";
+import { createGuidedDemoModel, GUIDED_DEMO_MODEL_ID } from "@/adapters/agents/demo-model";
 import { createAgentReadToolRegistry } from "@/adapters/agents/tools";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import type { AgentContext, AgentConversation, AgentEntity } from "@/domains/agents/context";
@@ -64,10 +65,16 @@ export type TurnAssistantOptions = {
  * propose-only writer, which is a second client on the same cookies. No
  * service-role client exists on this path.
  */
+function defaultTurnModel(): ModelPort {
+  return process.env.TERROIR_AGENT_MODEL === GUIDED_DEMO_MODEL_ID
+    ? createGuidedDemoModel()
+    : createOfflineModel();
+}
+
 export function resolveTurnAssistant(client: SupabaseClient, options: TurnAssistantOptions = {}): TurnAssistant | null {
   const tools = options.tools ?? createAgentReadToolRegistry(client as unknown as ReceivingDb);
   return {
-    model: options.model ?? createOfflineModel(),
+    model: options.model ?? defaultTurnModel(),
     tools,
     async buildContext({ pilot, conversation, screen }) {
       const verified: AgentConversation = { id: conversation.id, turn: conversation.turn };

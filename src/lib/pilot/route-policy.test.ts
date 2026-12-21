@@ -318,3 +318,15 @@ it("admits only exact venue places methods",()=>{
  for(const method of ["HEAD","PUT","PATCH","DELETE","OPTIONS"])expect(classifyPilotRoute("/api/pilot/places",method)).toBe("denied");
  for(const path of ["/api/pilot/places/","/api/pilot/places/export","/api/pilot/place","/api/pilot/PLACES"])expect(classifyPilotRoute(path,"GET")).toBe("denied");
 });
+
+it("admits exact lowercase agent conversation prefix with case-insensitive UUID hex only", () => {
+  const lowerUuid = "5a000000-0000-4000-8000-0000000000ab";
+  const upperUuid = "5A000000-0000-4000-8000-0000000000AB";
+  for (const uuid of [lowerUuid, upperUuid]) {
+    for (const method of ["GET", "DELETE"]) expect(classifyPilotRoute(`/api/pilot/agent/conversations/${uuid}`, method)).toBe("candidate-api");
+    for (const method of ["HEAD", "POST", "PUT", "PATCH", "OPTIONS"]) expect(classifyPilotRoute(`/api/pilot/agent/conversations/${uuid}`, method)).toBe("denied");
+  }
+  for (const path of [`/API/pilot/agent/conversations/${lowerUuid}`, `/api/pilot/agent/CONVERSATIONS/${lowerUuid}`, `/api/pilot/agent/conversations/${lowerUuid}/`]) {
+    for (const method of ["GET", "DELETE"]) expect(classifyPilotRoute(path, method)).toBe("denied");
+  }
+});

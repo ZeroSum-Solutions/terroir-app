@@ -7,7 +7,7 @@ export type PilotRouteKind =
 const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
-  "/pilot/today",
+  "/pilot/today", "/pilot/tour",
 ]);
 
 const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
@@ -25,7 +25,8 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/receiving/correction", new Set(["POST"])],
   ["/api/pilot/receiving/history", new Set(["GET"])],
   ["/api/pilot/receiving/export", new Set(["GET"])],
-  // Agent proposals (0170): list and propose, then person-only decisions.
+  // Agent proposals (0170) and scoped turns (0171/0172): propose, then person-only decisions.
+  ["/api/pilot/agent/turn", new Set(["POST"])],
   ["/api/pilot/agent/proposals", new Set(["GET", "POST"])],
   ["/api/pilot/agent/proposals/confirm", new Set(["POST"])],
   ["/api/pilot/agent/proposals/reject", new Set(["POST"])],
@@ -80,6 +81,10 @@ const REQUIRED_ASSETS = new Set([
   "/manifest.webmanifest",
 ]);
 
+const AGENT_CONVERSATION_PATH =
+  /^\/api\/pilot\/agent\/conversations\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const AGENT_CONVERSATION_METHODS: ReadonlySet<string> = new Set(["GET", "DELETE"]);
+
 function isNextStaticAsset(pathname: string): boolean {
   return pathname.startsWith("/_next/static/");
 }
@@ -103,6 +108,9 @@ export function classifyPilotRoute(
     return "candidate-page";
   }
   if (CANDIDATE_API_METHODS.get(pathname)?.has(method)) {
+    return "candidate-api";
+  }
+  if (AGENT_CONVERSATION_PATH.test(pathname) && AGENT_CONVERSATION_METHODS.has(method)) {
     return "candidate-api";
   }
   if (

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
+import { TourDemoPreviews } from "./tour-demo-previews";
 import { TourStudio } from "./tour-studio";
 
 export const metadata: Metadata = {
@@ -21,6 +22,7 @@ export default async function TourPage() {
         <span>Every wine, venue and number in this tour is invented. Nothing you do here is saved.</span>
       </p>
       <TourStudio currentYear={currentYear} />
+      <TourDemoPreviews />
     </div>
   );
 }

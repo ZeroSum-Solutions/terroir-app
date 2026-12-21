@@ -2,32 +2,118 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import type { ProposalView } from "@/domains/agents";
+import { PilotAssistantSheet } from "@/components/pilot-assistant";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import type { CountProposalSummary, CountProposalView, ProposalView } from "@/domains/agents";
+import { CountProposalCard, loadCountProposals } from "../count/variance-review";
 import { ProposalCard } from "./proposal-card";
 import { loadProposals, scopeQuery, type ProposalLoad, type VenueSelection } from "./today-api";
 
-/** The person's review surface for agent proposals in one venue. */
+type CountProposalItem = CountProposalSummary | CountProposalView;
+
+type LoadedToday = {
+  kind: "loaded";
+  scope: VenueSelection;
+  proposals: ProposalView[];
+  countStatus: "loaded" | "unavailable";
+  countProposals: CountProposalItem[];
+};
+
+type TodayLoad = Exclude<ProposalLoad, { kind: "loaded" }> | LoadedToday;
+
+function combineTodayLoad(
+  receiving: ProposalLoad,
+  counts: Awaited<ReturnType<typeof loadCountProposals>>,
+): TodayLoad {
+  if (receiving.kind !== "loaded") return receiving;
+  if (counts.kind === "signed-out" || counts.kind === "denied") return counts;
+  const countsOk = counts.kind === "loaded"
+    && counts.scope.businessId === receiving.scope.businessId
+    && counts.scope.venueId === receiving.scope.venueId;
+  return {
+    kind: "loaded",
+    scope: receiving.scope,
+    proposals: receiving.proposals,
+    countStatus: countsOk ? "loaded" : "unavailable",
+    countProposals: countsOk ? counts.proposals : [],
+  };
+}
+
+async function loadToday(selection: VenueSelection | undefined, signal: AbortSignal): Promise<TodayLoad> {
+  if (selection) {
+    const [receiving, counts] = await Promise.all([
+      loadProposals(selection, signal),
+      loadCountProposals(selection, signal),
+    ]);
+    return combineTodayLoad(receiving, counts);
+  }
+  const receiving = await loadProposals(undefined, signal);
+  if (receiving.kind !== "loaded") return receiving;
+  const counts = await loadCountProposals(receiving.scope, signal);
+  return combineTodayLoad(receiving, counts);
+}
+
+/** The person's review surface for agent proposals and live Ask Terroir turns in one venue. */
 export function TodayClient({ initialScope }: { initialScope?: VenueSelection }) {
-  const [load, setLoad] = useState<ProposalLoad | null>(null);
+  const businessId = initialScope?.businessId;
+  const venueId = initialScope?.venueId;
+  const scopeKey = businessId && venueId ? `${businessId}:${venueId}` : "";
+
+  const [sessionEpoch, setSessionEpoch] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{ scopeKey: string; sessionEpoch: number; load: TodayLoad } | null>(null);
+
+  useEffect(() => {
+    const onSessionChanged = () => setSessionEpoch((n) => n + 1);
+    window.addEventListener("terroir:session-changed", onSessionChanged);
+    return () => window.removeEventListener("terroir:session-changed", onSessionChanged);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-    loadProposals(initialScope, controller.signal).then(setLoad, () => undefined);
+    const selection = businessId && venueId ? { businessId, venueId } : undefined;
+    loadToday(selection, controller.signal).then(
+      (next) => {
+        if (!controller.signal.aborted) setState({ scopeKey, sessionEpoch, load: next });
+      },
+      () => undefined,
+    );
     return () => controller.abort();
-  }, [initialScope, attempt]);
+  }, [businessId, venueId, scopeKey, sessionEpoch, attempt]);
+
+  const load = state && state.scopeKey === scopeKey && state.sessionEpoch === sessionEpoch ? state.load : null;
 
   const replace = useCallback((next: ProposalView) => {
-    setLoad((current) => current?.kind === "loaded"
-      ? { ...current, proposals: current.proposals.map((item) => (item.id === next.id ? next : item)) } : current);
+    setState((current) => current?.load.kind === "loaded"
+      ? {
+        ...current,
+        load: {
+          ...current.load,
+          proposals: current.load.proposals.map((item) => (item.id === next.id ? next : item)),
+        },
+      }
+      : current);
   }, []);
+
+  const replaceCount = useCallback((next: CountProposalView) => {
+    setState((current) => current?.load.kind === "loaded"
+      ? {
+        ...current,
+        load: {
+          ...current.load,
+          countProposals: current.load.countProposals.map((item) => (item.id === next.id ? next : item)),
+        },
+      }
+      : current);
+  }, []);
+
+  const refresh = useCallback(() => setAttempt((n) => n + 1), []);
 
   if (load === null) return <p role="status">Loading proposals…</p>;
   if (load.kind === "signed-out") return <p>Sign in required. <Link href="/pilot">Sign in</Link></p>;
   if (load.kind === "denied") return <p>This venue is not assigned to you.</p>;
   if (load.kind === "unavailable") {
-    return <div role="alert"><p>Proposals are temporarily unavailable.</p><PressButton onClick={() => setAttempt((n) => n + 1)}>Retry</PressButton></div>;
+    return <div role="alert"><p>Proposals are temporarily unavailable.</p><PressButton onClick={refresh}>Retry</PressButton></div>;
   }
   if (load.kind === "choices") {
     return (
@@ -43,11 +129,42 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
       </nav>
     );
   }
-  const waiting = load.proposals.filter((item) => item.status === "pending").length;
+
+  const waitingReceiving = load.proposals.filter((item) => item.status === "pending").length;
+  const waitingCounts = load.countProposals.filter((item) => item.status === "pending").length;
+  const waitingTotal = waitingReceiving + waitingCounts;
+  const statusText = load.countStatus === "unavailable"
+    ? waitingReceiving === 0
+      ? "No receiving proposals are waiting for you. Count proposals are temporarily unavailable."
+      : `${waitingReceiving} receiving ${waitingReceiving === 1 ? "proposal" : "proposals"} waiting for you. Count proposals are temporarily unavailable.`
+    : waitingTotal === 0
+      ? "Nothing is waiting for you."
+      : `${waitingTotal} waiting for you.`;
+
   return (
-    <section aria-label="Proposals" className="flex flex-col gap-md">
-      <p role="status">{waiting === 0 ? "Nothing is waiting for you." : `${waiting} waiting for you.`}</p>
-      {load.proposals.map((proposal) => <ProposalCard key={proposal.id} proposal={proposal} scope={load.scope} onChange={replace} />)}
-    </section>
+    <div className="flex flex-col gap-lg">
+      <PilotAssistantSheet
+        key={`${sessionEpoch}:${load.scope.businessId}:${load.scope.venueId}`}
+        scope={load.scope}
+        route="/pilot/today"
+        onProposalChanged={refresh}
+      />
+
+      <section aria-label="Proposals" className="flex flex-col gap-md">
+        <p role="status">{statusText}</p>
+        {load.countStatus === "unavailable" ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-edge bg-surface p-sm">
+            <p>Count proposals are temporarily unavailable.</p>
+            <PressButton onClick={refresh}>Retry</PressButton>
+          </div>
+        ) : null}
+        {load.countProposals.map((proposal) => (
+          <CountProposalCard key={proposal.id} proposal={proposal} scope={load.scope} onChange={replaceCount} onReload={refresh} />
+        ))}
+        {load.proposals.map((proposal) => (
+          <ProposalCard key={proposal.id} proposal={proposal} scope={load.scope} onChange={replace} />
+        ))}
+      </section>
+    </div>
   );
 }

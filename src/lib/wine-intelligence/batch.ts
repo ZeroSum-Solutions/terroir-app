@@ -44,7 +44,6 @@ function chunkArray<T>(items: readonly T[], size = IN_CLAUSE_CHUNK_SIZE): T[][] 
   return chunks;
 }
 
-
 type EnrichmentMetadata = {
   source: string;
   fields_enriched: string[];
@@ -70,14 +69,14 @@ type EnrichmentPayloadRow = {
 };
 
 function buildMetadata(source: string, result: {
-  drinkWindowStart: number | null;
-  drinkWindowEnd: number | null;
-  peakYear: number | null;
-  ratingSource: string | null;
-  reviewExcerpt: string | null;
-  servingTempMin: number | null;
-  servingTempMax: number | null;
-  servingTempLabel: string | null;
+  drinkWindowStart?: number | null;
+  drinkWindowEnd?: number | null;
+  peakYear?: number | null;
+  ratingSource?: string | null;
+  reviewExcerpt?: string | null;
+  servingTempMin?: number | null;
+  servingTempMax?: number | null;
+  servingTempLabel?: string | null;
   decantMinutes?: number | null;
   region?: string | null;
   country?: string | null;
@@ -220,14 +219,6 @@ async function lwinEnrichFallback(
       varietal: catalog.varietal,
       colour: catalog.colour,
       enrichment_metadata: buildMetadata("lwin_fallback", {
-        drinkWindowStart: null,
-        drinkWindowEnd: null,
-        peakYear: null,
-        ratingSource: null,
-        reviewExcerpt: null,
-        servingTempMin: null,
-        servingTempMax: null,
-        servingTempLabel: null,
         region: catalog.region,
         country: catalog.country,
         varietal: catalog.varietal,
@@ -321,23 +312,9 @@ export async function enrichRestaurantBatch(
     });
   }
 
-  // Tier 2 (Claude inference) is GONE, deliberately. Its only outputs were
-  // drink_window_start/end, peak_year and a review_excerpt the prompt asked for
-  // as a "tasting-note style sentence" — values with no source, stored under
-  // rating_source = 'claude_inference' and rendered on the wine page looking
-  // like sourced fact. It set decant_minutes and every serving_temp field to
-  // null and contributed nothing else, so removing those fields removes the
-  // tier. Candidates the rule engine cannot place now fall straight to the
-  // LWIN catalog below: free, and derived from a real reference.
-  //
-  // The selector above changed with it. It keyed on `drink_window_start is
-  // null`, which is exactly the state the phase-2 retirement job leaves a wine
-  // in — so retiring a wine while that predicate stood would have made it the
-  // PRIMARY TARGET of the next enrichment run and regenerated what was
-  // removed. It now also requires drink_window_basis to be null, which
-  // separates "never enriched" from "deliberately retired".
-  //
-  // See D7, D13 and §3.7 of docs/superpowers/specs/2026-09-03-wine-page-design.md.
+  // Tier 2 (Claude inference) was retired (D7, D13, §3.7 of 2026-09-03-wine-page-design.md);
+  // the selector above requires `drink_window_basis.is.null` so retired wines aren't
+  // re-targeted, and rule-engine misses go straight to the LWIN catalog fallback below.
   const ruleEngineMisses = ruleEngineMissWines.map((w) => ({
     id: w.id,
     producer: w.producer,
