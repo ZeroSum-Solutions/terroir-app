@@ -86,7 +86,7 @@ describe("count intent", () => {
 
   it("names the count refusals in plain words", () => {
     expect(proposalFailureMessage("AGENT_COUNT_UNDO_UNAVAILABLE")).toMatch(/counted or moved/);
-    expect(proposalFailureMessage("AGENT_COUNT_ITEM_UNAVAILABLE")).toMatch(/cannot be counted/);
+    expect(proposalFailureMessage("AGENT_COUNT_ITEM_UNAVAILABLE")).toMatch(/can’t be counted/);
     expect(proposalFailureMessage("AGENT_COUNT_NOT_EXECUTED")).toBe("Only a confirmed count can be undone.");
     expect(proposalFailureMessage("AGENT_PROPOSAL_NOT_EXECUTED")).toBe("Only a confirmed delivery can be undone.");
   });
