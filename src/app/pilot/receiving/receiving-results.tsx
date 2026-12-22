@@ -4,7 +4,7 @@ import styles from "../service/pilot-flow.module.css";
 import type { FormEvent, RefObject } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { DeliveryRowReview } from "./delivery-row-review";
-import { ReceivingCostReview, ReceivingCostAcknowledgement } from "./receiving-cost-review";
+import { CostRetentionRetry, ReceivingCostReview, ReceivingCostAcknowledgement } from "./receiving-cost-review";
 import { INPUT, PANEL, PRIMARY } from "./receiving-styles";
 import { isTruncatedLookup, type LookupCandidateView, type PilotScopeView } from "./receiving-api";
 import type { useReceiving } from "./use-receiving";
@@ -99,7 +99,7 @@ type AttemptProps = {
     With `ended` (receiving access gone) it only recovers: nothing new can be entered or saved. */
 export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headingRef, onConfirm }: AttemptProps) {
   const { attempt, packageCount, setPackageCount, sourceRef, setSourceRef, cost, delivery, busy, pending, recoveryBlocked } = receiving;
-  if (!attempt) return null;
+  if (!attempt) return <CostRetentionRetry cost={cost} />;
   const kind = attempt.candidate.packageKind;
   const fieldLocked = pending !== null || recoveryBlocked || rowLocked || ended;
   const canSend = !ended || pending !== null || rowLocked;

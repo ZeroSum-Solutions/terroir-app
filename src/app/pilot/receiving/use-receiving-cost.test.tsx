@@ -386,4 +386,21 @@ describe("receiving access that ends while a private review is not kept", () => 
     expect(host.querySelector("[data-pilot-receiving-no-receive]")).not.toBeNull();
     expect(requestWorkspaceNavigation("/pilot/today")).toBe(true); expect(submissions).toEqual([]);
   });
+  it("keeps the retry when changing the search cleared the chosen wine", async () => {
+    await mount(true); await input("#receiving-query", "Wine"); await click("Find wine");
+    await act(async () => root!.unmount()); root = null; host.remove();
+    let deny: () => void = () => {};
+    access.read = () => new Promise((resolve) => { deny = () => resolve({ canReceive: false, canCorrect: false }); });
+    await mount(true);
+    if (!host.querySelector("#receiving-source")) { await input("#receiving-query", "Wine"); await click("Find wine"); }
+    await click("Add optional cost per package"); expect(record).not.toBeNull();
+    let failing = true;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => failing && String(raw).includes("cost-draft") && init?.method === "POST" ? response({}, 503) : fetcher(raw, init));
+    await input("#receiving-query", "Another wine"); await act(async () => { deny(); });
+    const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry retaining private review");
+    expect(host.querySelector("#receiving-source")).toBeNull(); expect(requestWorkspaceNavigation("/pilot/today")).toBe(false);
+    expect(retry()?.disabled).toBe(false);
+    failing = false; await act(async () => retry()!.click());
+    expect(requestWorkspaceNavigation("/pilot/today")).toBe(true); expect(submissions).toEqual([]);
+  });
 });
