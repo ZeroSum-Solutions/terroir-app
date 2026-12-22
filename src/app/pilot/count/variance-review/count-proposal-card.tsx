@@ -137,20 +137,26 @@ export function CountProposalCard({ proposal, scope, onChange, onReload }: Props
   }
 
   return (
-    <article className={styles.card} data-count-proposal-id={current.id} aria-label={`Count proposal ${current.id}`}>
-      <p className={styles.location}>
+    <article
+      className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-lg shadow-card"
+      data-count-proposal-id={current.id}
+      aria-label={`Count proposal ${current.id}`}
+    >
+      <p className="inline-flex w-fit max-w-full items-center rounded-pill border border-rule-strong/70 bg-surface-raised px-3 py-1 font-mono text-xs font-medium text-ink-soft">
         {countStatusText(current)}{summary.venueName ? ` · ${summary.venueName}` : ""}
       </p>
-      <h2 className="mt-xs font-serif text-xl">
-        Count {summary.itemCount} {summary.itemCount === 1 ? "item" : "items"}
-      </h2>
-      <p className="text-sm text-ink-soft">
-        {summary.bottleCount} open {summary.bottleCount === 1 ? "bottle" : "bottles"},{" "}
-        {summary.sealedCount} sealed {summary.sealedCount === 1 ? "lot" : "lots"} · Proposed by {current.agentRole}.
-      </p>
+      <div className="space-y-2xs">
+        <h2 className="font-serif text-xl text-ink">
+          Count {summary.itemCount} {summary.itemCount === 1 ? "item" : "items"}
+        </h2>
+        <p className="text-sm text-ink-soft">
+          {summary.bottleCount} open {summary.bottleCount === 1 ? "bottle" : "bottles"},{" "}
+          {summary.sealedCount} sealed {summary.sealedCount === 1 ? "lot" : "lots"} · Proposed by {current.agentRole}.
+        </p>
+      </div>
 
       {items ? (
-        <ul className="mt-sm flex flex-col gap-xs" aria-label="Counted items">
+        <ul className="flex flex-col gap-xs" aria-label="Counted items">
           {items.map((item) => {
             const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
             const expectedText = item.kind === "bottle"
@@ -161,10 +167,12 @@ export function CountProposalCard({ proposal, scope, onChange, onReload }: Props
               : `${item.countedPackages} pkg`;
             const versionTag = item.kind === "bottle" ? `v${item.stateVersion}` : `v${item.postingVersion}`;
             return (
-              <li key={key} className="rounded-md border border-edge bg-surface-raised p-sm text-sm">
-                <div className="flex flex-wrap items-baseline justify-between gap-xs">
+              <li key={key} className="rounded-lg border border-rule bg-surface-raised/90 p-sm text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-xs">
                   <span className="font-medium text-ink">{formatItemLabel(item)}</span>
-                  <span className={`${styles.mono} text-xs text-ink-soft`}>{versionTag}</span>
+                  <span className={`${styles.mono} rounded-pill border border-rule-strong/60 bg-surface px-2.5 py-0.5 text-xs text-ink-soft`}>
+                    {versionTag}
+                  </span>
                 </div>
                 <p className={`${styles.mono} mt-xs text-xs text-ink`}>
                   Expected {expectedText} → Observed {observedText} ({formatCountItemDelta(item)})
@@ -174,32 +182,36 @@ export function CountProposalCard({ proposal, scope, onChange, onReload }: Props
           })}
         </ul>
       ) : (
-        <div className="mt-sm flex flex-wrap items-center gap-sm">
-          <PressButton busy={loadingDetail} onClick={inspectCountItems}>Inspect count items</PressButton>
+        <div className="flex flex-wrap items-center gap-sm rounded-lg border border-rule bg-surface-raised p-sm">
+          <PressButton size="sm" busy={loadingDetail} onClick={inspectCountItems}>Inspect count items</PressButton>
           {pending ? <span className="text-xs text-ink-soft">Inspect items before confirming.</span> : null}
         </div>
       )}
 
-      {current.failureCode ? <p role="status" className="mt-sm">{proposalFailureMessage(current.failureCode)}</p> : null}
+      {current.failureCode ? (
+        <p role="status" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
+          {proposalFailureMessage(current.failureCode)}
+        </p>
+      ) : null}
       {undoable && summary.undoRestoresWithNewBottles ? (
-        <p className="mt-xs text-sm text-ink-soft">Undoing restores sealed packages as new bottle rows.</p>
+        <p className="text-sm text-ink-soft">Undoing restores sealed packages as new bottle rows.</p>
       ) : null}
       {undoStockBlocked ? (
-        <p role="status" className="mt-sm text-sm text-ink-soft">
+        <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">
           Undo is unavailable because these items were counted or moved afterward.
         </p>
       ) : null}
       {undoPermissionBlocked ? (
-        <p role="status" className="mt-sm text-sm text-ink-soft">
+        <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">
           Undo requires count or correction permission on this venue.
         </p>
       ) : null}
 
       {pending || undoable ? (
-        <label className="mt-sm flex flex-col gap-xs">
+        <label className="flex flex-col gap-xs text-body-sm font-medium text-ink">
           <span>{pending ? "Reason, if you reject" : "Reason, if you undo"}</span>
           <input
-            className="min-h-11 rounded-md border border-edge bg-surface px-sm"
+            className="min-h-11 rounded-pill border border-rule-strong bg-surface-raised px-md text-base font-normal text-ink transition-colors hover:border-mark/50 focus:bg-surface focus-ring"
             value={reason}
             maxLength={1000}
             onChange={(event) => setReason(event.target.value)}
@@ -207,18 +219,20 @@ export function CountProposalCard({ proposal, scope, onChange, onReload }: Props
         </label>
       ) : null}
 
-      <div className="mt-sm flex flex-wrap gap-sm">
-        {pending ? <PressButton tone="primary" busy={busy} disabled={!items} onClick={() => act("confirm")}>Confirm count</PressButton> : null}
-        {pending ? <PressButton busy={busy} onClick={() => act("reject")}>Reject</PressButton> : null}
-        {undoable ? <PressButton tone="danger" busy={busy} onClick={() => act("undo")}>Undo count</PressButton> : null}
-      </div>
+      {pending || undoable ? (
+        <div className="flex flex-wrap gap-sm pt-2xs">
+          {pending ? <PressButton tone="primary" busy={busy} disabled={!items} onClick={() => act("confirm")}>Confirm count</PressButton> : null}
+          {pending ? <PressButton busy={busy} onClick={() => act("reject")}>Reject</PressButton> : null}
+          {undoable ? <PressButton tone="danger" busy={busy} onClick={() => act("undo")}>Undo count</PressButton> : null}
+        </div>
+      ) : null}
 
       {notice ? (
-        <div role="alert" className={notice.isStale ? `${styles.riskNote} mt-sm` : "mt-sm text-sm text-ink"}>
+        <div role="alert" className={notice.isStale ? styles.riskNote : "rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-sm text-risk-ink"}>
           <p>{notice.isStale ? `Stale version conflict: ${notice.text}` : notice.text}</p>
           {notice.isStale ? (
             <div className="mt-xs">
-              <PressButton busy={loadingDetail} onClick={reloadStaleProposal}>Reload latest count</PressButton>
+              <PressButton size="sm" busy={loadingDetail} onClick={reloadStaleProposal}>Reload latest count</PressButton>
             </div>
           ) : null}
         </div>

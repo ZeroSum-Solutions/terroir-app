@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { StatusChip, type WaxTone } from "@/components/status-chip";
+import { PressButton } from "@/components/terroir-ui/press-button";
 import {
   FIT_PREVIEW_PRESETS,
   SYNTHETIC_KNOWN_DIAMOND_RACK,
@@ -45,9 +46,10 @@ const PRESET_MODELS: Record<FitPreviewPresetKey, CellarFitPreviewModel> = {
 };
 
 const TAB_BASE =
-  "min-h-11 rounded-md border px-sm py-xs text-left text-body-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
-const TAB_ACTIVE = "border-primary bg-primary text-seal-ink";
-const TAB_IDLE = "border-edge bg-surface text-ink hover:bg-surface-raised";
+  "min-h-11 rounded-pill border px-3.5 text-center text-body-sm font-medium tracking-tight transition-[background,background-color,color,box-shadow,border-color] duration-150 focus-ring-inset";
+const TAB_ACTIVE =
+  "border-white/15 [background:var(--t-merlot-gradient)] text-white [box-shadow:var(--t-shadow-merlot)]";
+const TAB_IDLE = "border-transparent bg-transparent text-ink-soft hover:bg-surface/80 hover:text-ink";
 
 export interface CellarFitPreviewProps {
   readonly initialMode?: SourceMode;
@@ -86,14 +88,14 @@ export function CellarFitPreview({ initialMode = "synthetic_diamond", className 
     <article
       aria-label="Cellar from photo fit preview"
       className={cn(
-        "w-full max-w-full space-y-md rounded-card border border-rule bg-surface p-md text-ink shadow-card",
+        "w-full max-w-full space-y-md rounded-card border border-rule bg-surface p-lg text-ink shadow-card",
         className,
       )}
     >
       <header className="space-y-xs">
         <div
           role="note"
-          className="rounded-md border border-rule-strong bg-surface-raised px-sm py-xs text-caption text-ink-soft"
+          className="rounded-lg border border-rule bg-surface-raised px-sm py-xs text-caption text-ink-soft"
         >
           Read-only preview — does not create venue places or move stock.
         </div>
@@ -106,7 +108,11 @@ export function CellarFitPreview({ initialMode = "synthetic_diamond", className 
         </div>
       </header>
 
-      <div role="tablist" aria-label="Fit preview source" className="grid grid-cols-1 gap-xs sm:grid-cols-3">
+      <div
+        role="tablist"
+        aria-label="Fit preview source"
+        className="grid grid-cols-1 gap-1 rounded-card border border-rule bg-surface-sunken/85 p-1 backdrop-blur-sm sm:grid-cols-3 sm:rounded-pill"
+      >
         {(["synthetic_diamond", "ios_unknown"] as const).map((presetKey) => (
           <button
             key={presetKey}
@@ -147,16 +153,12 @@ export function CellarFitPreview({ initialMode = "synthetic_diamond", className 
             rows={6}
             value={jsonDraft}
             onChange={(event) => setJsonDraft(event.target.value)}
-            className="w-full rounded-md border border-edge bg-surface-sunken p-sm font-mono text-caption text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            className="w-full rounded-lg border border-rule-strong bg-surface-sunken p-sm font-mono text-caption text-ink focus-ring"
             spellCheck={false}
           />
-          <button
-            type="button"
-            onClick={handleLoadCustomJson}
-            className="min-h-11 rounded-md border border-primary bg-primary px-md py-xs text-body-sm font-medium text-seal-ink transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-          >
+          <PressButton tone="primary" size="md" onClick={handleLoadCustomJson}>
             Load fit.json
-          </button>
+          </PressButton>
         </section>
       ) : null}
 
@@ -172,7 +174,7 @@ export function CellarFitPreview({ initialMode = "synthetic_diamond", className 
 
       {activeModel ? (
         <div className="space-y-md">
-          <div className="flex flex-wrap items-center gap-xs">
+          <div className="flex flex-wrap items-center gap-xs rounded-lg border border-rule bg-surface-raised p-sm">
             <StatusChip tone={STATUS_META[activeModel.rackStatus].tone}>
               {STATUS_META[activeModel.rackStatus].label}
             </StatusChip>
@@ -220,7 +222,7 @@ export function CellarFitPreview({ initialMode = "synthetic_diamond", className 
           />
         </div>
       ) : !parseError ? (
-        <p className="rounded-md border border-rule bg-surface-sunken p-sm text-body-sm text-grey">
+        <p className="rounded-lg border border-rule bg-surface-sunken p-sm text-body-sm text-grey">
           Paste a <code className="font-mono">fit.json</code> payload and choose Load fit.json to inspect it.
         </p>
       ) : null}

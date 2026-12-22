@@ -7,14 +7,7 @@ import { wineDisplayName } from "@/lib/wine-display-name";
 import type { XWinesProfile } from "@/lib/wine-intelligence/xwines-profile";
 import type { WineRow } from "./types";
 
-// The hero's candlelight: a warm pool behind the bottle that reads as a lit
-// alcove. It is drawn with the `mark` — champagne in Nocturne, claret in
-// Daylight — because that is the one warm value in the system. `accent` is
-// bone in the dark room and would light the alcove in white.
-const HERO_GLOW = {
-  backgroundImage:
-    "radial-gradient(60% 55% at 22% 42%, color-mix(in oklab, var(--t-mark) 22%, transparent) 0%, transparent 70%)",
-} as const;
+// Flat silky slate hero surface (no decorative radial glow).
 
 export type HeroSectionProps = {
   wine: WineRow;
@@ -36,10 +29,7 @@ export function HeroSection({
   corpusImage,
 }: HeroSectionProps) {
   return (
-    <header
-      className="relative mt-md grid gap-xl rounded-card py-2xl md:grid-cols-[minmax(0,300px)_minmax(0,1fr)] md:gap-2xl md:py-3xl"
-      style={HERO_GLOW}
-    >
+    <header className="relative mt-md grid gap-xl rounded-card py-2xl md:grid-cols-[minmax(0,300px)_minmax(0,1fr)] md:gap-2xl md:py-3xl">
       <div className="flex flex-col items-center justify-center gap-sm">
         {heroSrc !== null ? (
           /* unoptimized, as every other hero_image_url render does

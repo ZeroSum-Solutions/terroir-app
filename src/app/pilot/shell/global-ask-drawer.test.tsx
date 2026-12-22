@@ -161,7 +161,7 @@ describe("GlobalAskDrawer", () => {
       .mockResolvedValueOnce(jsonResponse({ scope: { businessId: BUSINESS, venueId: VENUE }, proposal: rejected }))
       .mockResolvedValueOnce(jsonResponse({
         scope: { businessId: BUSINESS, venueId: VENUE }, conversation: { id: CONV_A, turn: 3 }, replay: true, message: "Replayed.",
-        turn: { turn: 3, status: "answered", personText: "Check low stock", replyText: "Replayed.", resultKind: "proposal", proposalId: pending.id },
+        turn: { turn: 3, status: "answered", personText: "Explain shift variance", replyText: "Replayed.", resultKind: "proposal", proposalId: pending.id },
       }));
 
     renderDrawer();
@@ -172,7 +172,7 @@ describe("GlobalAskDrawer", () => {
     await clickButton("Undo");
     await clickButton("Count bottles");
     await clickButton("Reject");
-    await clickButton("Check low stock");
+    await clickButton("Explain shift variance");
     expect(events).toHaveLength(5);
     unsubscribe();
   });

@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Sparkles } from "lucide-react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalView, ProposalView } from "@/domains/agents";
@@ -130,20 +131,51 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
     window.dispatchEvent(new CustomEvent("terroir:open-assistant"));
   }, []);
 
-  if (load === null) return <p role="status">Loading proposals…</p>;
-  if (load.kind === "signed-out") return <p>Sign in required. <Link href="/pilot">Sign in</Link></p>;
-  if (load.kind === "denied") return <p>This venue is not assigned to you.</p>;
+  if (load === null) {
+    return (
+      <div className="rounded-card border border-rule bg-surface p-lg shadow-card">
+        <p role="status" className="text-control text-ink-soft">Loading proposals…</p>
+      </div>
+    );
+  }
+  if (load.kind === "signed-out") {
+    return (
+      <div className="rounded-card border border-rule bg-surface p-lg shadow-card">
+        <p className="text-control text-ink">
+          Sign in required.{" "}
+          <Link className="font-medium underline underline-offset-4 focus-ring" href="/pilot">Sign in</Link>
+        </p>
+      </div>
+    );
+  }
+  if (load.kind === "denied") {
+    return (
+      <div className="rounded-card border border-rule bg-surface p-lg shadow-card">
+        <p className="text-control text-ink-soft">This venue is not assigned to you.</p>
+      </div>
+    );
+  }
   if (load.kind === "unavailable") {
-    return <div role="alert"><p>Proposals are temporarily unavailable.</p><PressButton onClick={refresh}>Retry</PressButton></div>;
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
+        <p className="text-control text-ink">Proposals are temporarily unavailable.</p>
+        <PressButton size="sm" onClick={refresh}>Retry</PressButton>
+      </div>
+    );
   }
   if (load.kind === "choices") {
     return (
-      <nav aria-label="Choose a venue">
-        <p>Choose the venue to review.</p>
+      <nav aria-label="Choose a venue" className="space-y-md rounded-card border border-rule bg-surface p-lg shadow-card">
+        <p className="text-control font-medium text-ink">Choose the venue to review.</p>
         <ul className="flex flex-col gap-sm">
           {load.contexts.map((context) => (
             <li key={`${context.businessId}:${context.venueId}`}>
-              <Link className="inline-flex min-h-11 items-center" href={`/pilot/today${scopeQuery(context)}`}>{context.businessName}: {context.venueName}</Link>
+              <Link
+                className="flex min-h-11 items-center rounded-lg border border-rule bg-surface-raised px-md py-sm text-body-sm font-medium text-ink transition-colors hover:border-mark/50 hover:bg-surface focus-ring"
+                href={`/pilot/today${scopeQuery(context)}`}
+              >
+                {context.businessName}: {context.venueName}
+              </Link>
             </li>
           ))}
         </ul>
@@ -165,15 +197,24 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   return (
     <div className="flex min-w-0 flex-col gap-lg">
       <section aria-label="Proposals" className="flex min-w-0 flex-col gap-md">
-        <div className="flex flex-wrap items-center justify-between gap-sm">
-          <p role="status">{statusText}</p>
-          <PressButton tone="primary" onClick={openAssistant}>Ask Terroir</PressButton>
+        <div className="flex flex-wrap items-center justify-between gap-md rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
+          <div className="flex min-w-0 items-center gap-sm">
+            <span
+              aria-hidden="true"
+              className={`size-2.5 shrink-0 rounded-full ${waitingTotal > 0 ? "bg-lit" : "bg-ready"}`}
+            />
+            <p role="status" className="text-body-sm font-medium text-ink sm:text-control">{statusText}</p>
+          </div>
+          <PressButton tone="primary" size="md" onClick={openAssistant}>
+            <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
+            Ask Terroir
+          </PressButton>
         </div>
 
         {load.countStatus === "unavailable" ? (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-edge bg-surface p-sm">
-            <p>Count proposals are temporarily unavailable.</p>
-            <PressButton onClick={refresh}>Retry</PressButton>
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-risk-ink/35 bg-risk-wash p-md text-risk-ink shadow-sm">
+            <p className="text-body-sm font-medium">Count proposals are temporarily unavailable.</p>
+            <PressButton size="sm" onClick={refresh}>Retry</PressButton>
           </div>
         ) : null}
 

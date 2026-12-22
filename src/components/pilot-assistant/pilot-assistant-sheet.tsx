@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
-import { RotateCcw, Sparkles, Trash2, X } from "lucide-react";
+import { Activity, ArrowUp, ChevronRight, ClipboardCheck, Plus, RotateCcw, Sparkles, Wine, X } from "lucide-react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
@@ -10,10 +10,10 @@ import { AssistantThreadItem } from "./assistant-thread-item";
 import { useAssistantConversation } from "./use-assistant-conversation";
 import styles from "./pilot-assistant.module.css";
 
-const STARTER_CHIPS = [
-  "What's in stock here?",
-  "Count bottles",
-  "Check low stock",
+const STARTER_PROMPTS = [
+  { prompt: "What's in stock here?", title: "What's in stock here?", subtitle: "Inspect bottles, vintages, and current counts on hand", icon: Wine },
+  { prompt: "Count bottles", title: "Count bottles", subtitle: "Draft open bottle levels and sealed cases for review", icon: ClipboardCheck },
+  { prompt: "Explain shift variance", title: "Explain shift variance", subtitle: "Trace missing bottles and unexpected cellar movement", icon: Activity },
 ] as const;
 
 export type PilotAssistantSheetProps = {
@@ -45,12 +45,7 @@ export function PilotAssistantSheet({
     onProposalChanged?.();
   }, [scope.businessId, scope.venueId, onProposalChanged]);
 
-  const state = useAssistantConversation({
-    scope,
-    route,
-    selectedEntity,
-    onProposalChanged: handleProposalChanged,
-  });
+  const state = useAssistantConversation({ scope, route, selectedEntity, onProposalChanged: handleProposalChanged });
   const locked = state.busy || state.reloading || state.forgetting;
 
   function setSheetOpen(next: boolean) {
@@ -78,16 +73,17 @@ export function PilotAssistantSheet({
   if (!isOpen) {
     return (
       <div className={styles.launcherWrap}>
-        <PressButton tone="primary" onClick={() => setSheetOpen(true)} aria-label="Open Ask Terroir">
+        <button type="button" className={styles.launcherBtn} onClick={() => setSheetOpen(true)} aria-label="Open Ask Terroir">
           <Sparkles className={styles.icon} aria-hidden="true" />
           <span>Ask Terroir</span>
-        </PressButton>
+        </button>
       </div>
     );
   }
 
   const venueLabel = scope.venueName?.trim() || scope.venueId;
   const entityLabel = selectedEntity ? `${selectedEntity.kind}: ${selectedEntity.label?.trim() || selectedEntity.id}` : null;
+  const isEmpty = state.entries.length === 0;
 
   return (
     <section
@@ -97,76 +93,46 @@ export function PilotAssistantSheet({
     >
       <header className={styles.header}>
         <div className={styles.headerTop}>
-          <div className={styles.titleBlock}>
-            <h2 id={headingId} className={styles.title}>Ask Terroir</h2>
-            <div className={styles.contextRow}>
-              <span className={styles.venueBadge} data-testid="assistant-venue-badge">{venueLabel}</span>
-              <span className={styles.contextChip} data-testid="assistant-context-badge">
-                {formatRouteLabel(route)}{entityLabel ? ` · ${entityLabel}` : ""}
-              </span>
-            </div>
+          <div className={styles.statusPill}>
+            <span className={styles.orbMini} aria-hidden="true" />
+            <h2 id={headingId} className={styles.title}>Terroir Assistant</h2>
+            <span className={styles.venueBadge} data-testid="assistant-venue-badge">{venueLabel}</span>
           </div>
 
           <div className={styles.headerActions}>
-            <button
-              type="button"
-              className={styles.iconButton}
-              onClick={() => void state.reload()}
-              disabled={!state.conversationId || locked}
-              aria-label="Reload conversation"
-              title="Reload conversation"
-            >
+            <button type="button" className={styles.iconButton} onClick={() => void state.reload()} disabled={!state.conversationId || locked} aria-label="Reload conversation" title="Reload conversation">
               <RotateCcw className={styles.icon} aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              className={styles.iconButton}
-              onClick={() => void state.forget()}
-              disabled={(!state.conversationId && state.entries.length === 0) || locked}
-              aria-label="New thread"
-              title="Forget and start a new thread"
-            >
-              <Trash2 className={styles.icon} aria-hidden="true" />
+            <button type="button" className={styles.newThreadBtn} onClick={() => void state.forget()} disabled={(!state.conversationId && isEmpty) || locked} aria-label="New thread" title="Forget and start a new thread">
+              <Plus className={styles.icon} aria-hidden="true" />
+              <span>New thread</span>
             </button>
             {onOpenChange ? (
-              <button
-                type="button"
-                className={styles.iconButton}
-                onClick={() => setSheetOpen(false)}
-                aria-label="Close Ask Terroir"
-              >
+              <button type="button" className={styles.iconButton} onClick={() => setSheetOpen(false)} aria-label="Close Ask Terroir">
                 <X className={styles.icon} aria-hidden="true" />
               </button>
             ) : null}
           </div>
         </div>
-      </header>
 
-      <div className={styles.starters} role="group" aria-label="Quick starter questions">
-        {STARTER_CHIPS.map((prompt) => (
-          <button
-            key={prompt}
-            type="button"
-            className={styles.starterChip}
-            disabled={locked}
-            onClick={() => state.sendText(prompt)}
-          >
-            {prompt}
-          </button>
-        ))}
-      </div>
+        <div className={styles.contextRow}>
+          <span className={styles.contextChip} data-testid="assistant-context-badge">
+            {formatRouteLabel(route)}{entityLabel ? ` · ${entityLabel}` : ""}
+          </span>
+        </div>
+      </header>
 
       {state.alert ? (
         <div className={styles.alertBanner} role="alert" data-alert-kind={state.alert.kind}>
           <p className={styles.alertText}>{state.alert.message}</p>
           <div className={styles.alertActions}>
             {state.canRetry ? (
-              <PressButton tone="secondary" onClick={state.retry} disabled={locked}>
+              <PressButton tone="secondary" className={styles.glassActionBtn} onClick={state.retry} disabled={locked}>
                 Retry
               </PressButton>
             ) : null}
             {state.alert.kind === "conflict" && state.conversationId ? (
-              <PressButton tone="secondary" onClick={() => void state.reload()} disabled={locked}>
+              <PressButton tone="secondary" className={styles.glassActionBtn} onClick={() => void state.reload()} disabled={locked}>
                 Reload
               </PressButton>
             ) : null}
@@ -175,10 +141,39 @@ export function PilotAssistantSheet({
       ) : null}
 
       <div className={styles.threadWrap} role="log" aria-live="polite" aria-label="Ask Terroir conversation">
-        {state.entries.length === 0 ? (
-          <p className={styles.emptyState}>
-            Ask about stock on hand, open bottles, or propose a count for <strong>{venueLabel}</strong>. Nothing changes stock until you confirm.
-          </p>
+        {isEmpty ? (
+          <div className={styles.heroWrap}>
+            <div className={styles.orbBadge} aria-hidden="true">
+              <Sparkles className={styles.orbIcon} strokeWidth={1.9} />
+            </div>
+            <div className={styles.heroCopy}>
+              <h3 className={styles.heroTitle}>What&apos;s on your mind in the cellar?</h3>
+              <p className={styles.emptyState}>
+                Ask about stock on hand, open bottles, or propose a count for <strong>{venueLabel}</strong>. Nothing changes stock until you confirm.
+              </p>
+            </div>
+            <div className={styles.starterGrid} role="group" aria-label="Quick starter questions">
+              {STARTER_PROMPTS.map(({ prompt, title, subtitle, icon: Icon }) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  className={styles.starterCard}
+                  aria-label={title}
+                  disabled={locked}
+                  onClick={() => state.sendText(prompt)}
+                >
+                  <span className={styles.starterIconBox} aria-hidden="true">
+                    <Icon className={styles.icon} />
+                  </span>
+                  <span className={styles.starterBody}>
+                    <span className={styles.starterTitle}>{title}</span>
+                    <span className={styles.starterSubtitle}>{subtitle}</span>
+                  </span>
+                  <ChevronRight className={styles.starterArrow} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </div>
         ) : (
           <ol className={styles.threadList}>
             {state.entries.map((entry) => (
@@ -193,22 +188,46 @@ export function PilotAssistantSheet({
         )}
       </div>
 
-      <form className={styles.composer} onSubmit={handleSubmit}>
-        <label htmlFor={inputId} className={styles.srOnly}>Ask Terroir a question</label>
-        <input
-          id={inputId}
-          type="text"
-          className={styles.composerInput}
-          value={state.draft}
-          maxLength={4000}
-          placeholder={`Ask about ${venueLabel}…`}
-          onChange={(event) => state.setDraft(event.target.value)}
-          disabled={locked}
-        />
-        <PressButton type="submit" tone="primary" busy={state.busy} disabled={state.draft.trim().length === 0 || locked}>
-          Ask
-        </PressButton>
-      </form>
+      {!isEmpty ? (
+        <div className={styles.quickStrip} role="group" aria-label="Quick starter questions">
+          {STARTER_PROMPTS.map(({ prompt, title }) => (
+            <button
+              key={prompt}
+              type="button"
+              className={styles.quickChip}
+              disabled={locked}
+              onClick={() => state.sendText(prompt)}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <div className={styles.composerDock}>
+        <form className={styles.composer} onSubmit={handleSubmit}>
+          <label htmlFor={inputId} className={styles.srOnly}>Ask Terroir a question</label>
+          <input
+            id={inputId}
+            type="text"
+            className={styles.composerInput}
+            value={state.draft}
+            maxLength={4000}
+            placeholder={`Ask about ${venueLabel}…`}
+            onChange={(event) => state.setDraft(event.target.value)}
+            disabled={locked}
+          />
+          <button
+            type="submit"
+            className={styles.sendButton}
+            aria-label="Ask"
+            aria-busy={state.busy || undefined}
+            disabled={state.draft.trim().length === 0 || locked}
+          >
+            <ArrowUp size={18} strokeWidth={2.25} aria-hidden="true" />
+          </button>
+        </form>
+      </div>
     </section>
   );
 }

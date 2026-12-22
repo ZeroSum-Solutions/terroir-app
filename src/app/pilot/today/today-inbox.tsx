@@ -4,9 +4,16 @@ import { useId, useMemo, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalSummary, CountProposalView, ProposalView } from "@/domains/agents";
 import { CountProposalCard, countStatusText } from "../count/variance-review";
-import styles from "../service/pilot-flow.module.css";
 import { ProposalCard, formatProposalWine, statusText } from "./proposal-card";
 import type { VenueSelection } from "./today-api";
+
+const PILL_TRACK =
+  "inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-pill border border-rule bg-surface-sunken/85 p-1 backdrop-blur-sm";
+const PILL_ITEM =
+  "min-h-11 rounded-pill px-3.5 text-body-sm font-medium tracking-tight transition-[background,background-color,color,box-shadow] duration-150 focus-ring-inset";
+const PILL_ACTIVE =
+  "[background:var(--t-merlot-gradient)] text-white [box-shadow:var(--t-shadow-merlot)]";
+const PILL_IDLE = "text-ink-soft hover:bg-surface/80 hover:text-ink";
 
 export type CountProposalItem = CountProposalSummary | CountProposalView;
 
@@ -148,48 +155,56 @@ export function TodayInbox({
 
   return (
     <div className="flex min-w-0 flex-col gap-md">
-      <div className="flex min-w-0 flex-col gap-sm rounded-card border border-edge bg-surface p-sm">
+      <div className="flex min-w-0 flex-col gap-md rounded-card border border-rule bg-surface p-md shadow-card sm:p-lg">
         <div className="flex flex-col gap-xs">
-          <span className="text-xs font-medium text-ink-soft">Kind</span>
-          <div role="group" aria-label="Filter by proposal kind" className="flex flex-wrap gap-xs">
-            {KIND_OPTIONS.map((option) => (
-              <PressButton
-                key={option.value}
-                aria-pressed={kindFilter === option.value}
-                className={kindFilter === option.value ? styles.selectedButton : undefined}
-                onClick={() => setKindFilter(option.value)}
-              >
-                {option.label}
-              </PressButton>
-            ))}
+          <span className="text-caption font-medium uppercase tracking-wider text-ink-soft">Kind</span>
+          <div role="group" aria-label="Filter by proposal kind" className={PILL_TRACK}>
+            {KIND_OPTIONS.map((option) => {
+              const active = kindFilter === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  className={`${PILL_ITEM} ${active ? PILL_ACTIVE : PILL_IDLE}`}
+                  onClick={() => setKindFilter(option.value)}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
         <div className="flex flex-col gap-xs">
-          <span className="text-xs font-medium text-ink-soft">Status</span>
-          <div role="group" aria-label="Filter by proposal status" className="flex flex-wrap gap-xs">
-            {STATUS_OPTIONS.map((option) => (
-              <PressButton
-                key={option.value}
-                aria-pressed={statusFilter === option.value}
-                className={statusFilter === option.value ? styles.selectedButton : undefined}
-                onClick={() => setStatusFilter(option.value)}
-              >
-                {option.label}
-              </PressButton>
-            ))}
+          <span className="text-caption font-medium uppercase tracking-wider text-ink-soft">Status</span>
+          <div role="group" aria-label="Filter by proposal status" className={PILL_TRACK}>
+            {STATUS_OPTIONS.map((option) => {
+              const active = statusFilter === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  className={`${PILL_ITEM} ${active ? PILL_ACTIVE : PILL_IDLE}`}
+                  onClick={() => setStatusFilter(option.value)}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
         <label htmlFor={searchId} className="flex flex-col gap-xs">
-          <span className="text-xs font-medium text-ink-soft">Search proposals</span>
+          <span className="text-caption font-medium uppercase tracking-wider text-ink-soft">Search proposals</span>
           <input
             id={searchId}
             type="search"
             value={search}
             placeholder="Search wine, summary, or proposal ID…"
             onChange={(event) => setSearch(event.target.value)}
-            className="min-h-11 w-full rounded-md border border-edge bg-surface px-sm text-base text-ink focus-ring"
+            className="min-h-11 w-full rounded-pill border border-edge bg-surface-raised px-md text-base text-ink transition-colors placeholder:text-grey hover:border-mark/50 focus:bg-surface focus-ring"
           />
         </label>
       </div>
@@ -214,9 +229,9 @@ export function TodayInbox({
           )))}
         </div>
       ) : totalCount > 0 && filtersActive ? (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-edge bg-surface p-sm">
-          <p>No proposals match the current filters.</p>
-          <PressButton onClick={clearFilters}>Clear filters</PressButton>
+        <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
+          <p className="text-control text-ink-soft">No proposals match the current filters.</p>
+          <PressButton size="sm" onClick={clearFilters}>Clear filters</PressButton>
         </div>
       ) : null}
     </div>

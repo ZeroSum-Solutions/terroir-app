@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { StatusChip } from "@/components/status-chip";
 import { SCREEN_LABEL } from "./answers";
@@ -70,24 +71,24 @@ function overviewModel(wines: TourWine[], currentYear: number) {
 
 function Figure({ label, value }: { label: string; value: string }) {
   return (
-    <div className="min-w-0">
-      <dt className="text-caption text-grey">{label}</dt>
-      <dd className="tabular font-serif text-heading-sm text-ink">{value}</dd>
+    <div className="prism-card tour-bento min-w-0 rounded-[22px] p-md">
+      <dt className="text-[11px] font-semibold uppercase tracking-[0.12em] text-grey">{label}</dt>
+      <dd className="tabular mt-xs text-[26px] font-semibold leading-none tracking-tight text-ink sm:text-[32px]">{value}</dd>
     </div>
   );
 }
 
 function CardHead({ title, note }: { title: string; note?: string }) {
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-sm gap-y-2xs">
+    <div className="flex flex-wrap items-center justify-between gap-x-sm gap-y-2xs">
       <h2 className="font-serif text-subheading text-ink">{title}</h2>
-      {note ? <span className="text-caption text-grey">{note}</span> : null}
+      {note ? <span className="rounded-pill bg-surface-sunken px-sm py-0.5 text-caption font-medium text-ink-soft">{note}</span> : null}
     </div>
   );
 }
 
 // Rows wrap on narrow phones: the text keeps the line and a chip or figure drops below it.
-const rowButton = "flex min-h-11 w-full flex-wrap items-center gap-x-sm gap-y-2xs rounded-md px-xs py-xs text-left hover:bg-surface-raised focus-ring";
+const rowButton = "flex min-h-11 w-full flex-wrap items-center gap-x-sm gap-y-2xs rounded-[14px] border border-transparent px-sm py-xs text-left transition-colors hover:border-rule hover:bg-surface-raised focus-ring";
 const rowText = "flex min-w-0 flex-1 basis-40 flex-col";
 
 export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: TourPanelProps) {
@@ -102,7 +103,7 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
   return (
     <section className="flex flex-col gap-lg" aria-labelledby="tour-overview-title">
       <header className="flex flex-col gap-2xs">
-        <p className="text-micro uppercase tracking-[0.13em] text-grey">{SAMPLE_VENUE} · {ROLE_LABEL[role]}</p>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-grey">{SAMPLE_VENUE} · {ROLE_LABEL[role]}</p>
         <h1 id="tour-overview-title" className="font-serif text-heading text-ink">Tonight&apos;s service</h1>
         <p className="text-body-sm text-ink-soft">
           {plural(data.bottles, "sealed bottle")} across {plural(wines.length, "bin")}. {data.ready} in their window,{" "}
@@ -110,41 +111,48 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
         </p>
       </header>
 
-      <article className="card-surface flex min-w-0 flex-col gap-md rounded-card p-md">
-        <h2 className="font-serif text-subheading text-ink">Sealed inventory</h2>
-        <dl className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-md sm:grid-cols-[repeat(3,minmax(0,1fr))]">
+      <div className="flex flex-col gap-md">
+        <h2 className="sr-only">Sealed inventory</h2>
+        <dl className={money ? "grid grid-cols-2 gap-sm lg:grid-cols-4" : "grid grid-cols-1 gap-sm sm:grid-cols-2"}>
           <Figure label="Sealed bottles" value={String(data.bottles)} />
           {money ? <Figure label="Cellar at cost" value={usd.format(data.atCost)} /> : null}
           {money ? <Figure label="At list price" value={usd.format(data.atList)} /> : null}
           {money ? <Figure label="Blended margin" value={`${pct(data.atList - data.atCost, data.atList)}%`} /> : null}
         </dl>
-        <div className="flex flex-col gap-xs">
-          <p id="tour-overview-mix" className="text-caption text-grey">{money ? "Cost by style" : "Bottles by style"}</p>
-          <ul aria-labelledby="tour-overview-mix" className="flex flex-wrap gap-x-md gap-y-2xs text-body-sm text-ink">
+
+        <article className="prism-card flex min-w-0 flex-col gap-sm rounded-[24px] p-md sm:p-lg">
+          <p id="tour-overview-mix" className="text-[11px] font-semibold uppercase tracking-[0.14em] text-grey">
+            {money ? "Cost by style" : "Bottles by style"}
+          </p>
+          <ul aria-labelledby="tour-overview-mix" className="flex flex-wrap gap-xs text-body-sm text-ink">
             {data.colours.map((c) => (
-              <li key={c.colour} data-colour={c.colour} className="flex items-baseline gap-2xs">
+              <li
+                key={c.colour}
+                data-colour={c.colour}
+                className="prism-glass-btn flex items-baseline gap-1.5 rounded-pill px-3.5 py-1.5 text-sm font-medium text-ink"
+              >
                 {COLOUR_LABEL[c.colour]}{" "}
-                <span className="tabular text-grey">
+                <span className="tabular font-normal text-grey">
                   {share(c)}% · {c.count} btl{money ? ` · ${usd.format(c.cost)}` : ""}
                 </span>
               </li>
             ))}
           </ul>
-        </div>
-      </article>
+        </article>
+      </div>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-lg md:grid-cols-[repeat(2,minmax(0,1fr))]">
-        <article className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md">
+        <article className="prism-card flex min-w-0 flex-col gap-md rounded-[24px] p-md sm:p-lg">
           <CardHead title="Before doors open" note={plural(items.length, "item")} />
           {items.length === 0 ? (
             <p className="text-body-sm text-ink-soft">Nothing needs you before service. Every bin is stocked and in its window.</p>
           ) : (
-            <ol id="tour-overview-priorities" className="flex flex-col gap-2xs">
+            <ol id="tour-overview-priorities" className="flex flex-col gap-1">
               {shown.map((p) => (
                 <li key={`${p.kind}-${p.wine.id}`}>
                   <button type="button" className={rowButton} onClick={() => openWine(p.wine.id)}>
                     <span className={rowText}>
-                      <span className="text-body text-ink">
+                      <span className="text-body font-medium text-ink">
                         {p.wine.name} <span className="tabular text-grey">{p.wine.vintage}</span>
                       </span>
                       <span className="text-caption text-ink-soft">{p.detail}</span>
@@ -157,31 +165,39 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
             </ol>
           )}
           {items.length > SHOWN ? (
-            <PressButton aria-expanded={expanded} aria-controls="tour-overview-priorities" onClick={() => setExpanded((v) => !v)}>
+            <PressButton
+              size="sm"
+              aria-expanded={expanded}
+              aria-controls="tour-overview-priorities"
+              onClick={() => setExpanded((v) => !v)}
+              className="prism-glass-btn self-start font-medium"
+            >
               {expanded ? "Show fewer" : `Show all ${items.length} items`}
             </PressButton>
           ) : null}
-          <div className="flex flex-wrap gap-xs">
-            <PressButton onClick={() => go("count")}>Start the count</PressButton>
-            <PressButton onClick={() => ask("Which wines are close to running out?")}>Review low stock</PressButton>
+          <div className="mt-auto flex flex-wrap gap-xs pt-xs">
+            <PressButton size="sm" tone="primary" onClick={() => go("count")} className="prism-merlot-btn px-4">Start the count</PressButton>
+            <PressButton size="sm" onClick={() => ask("Which wines are close to running out?")} className="prism-glass-btn font-medium">
+              Review low stock
+            </PressButton>
           </div>
         </article>
 
         {money ? (
-          <article className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md">
+          <article className="prism-card flex min-w-0 flex-col gap-md rounded-[24px] p-md sm:p-lg">
             <CardHead title="Gross profit per bottle" note="List less cost" />
-            <ol className="flex flex-col gap-2xs">
+            <ol className="flex flex-col gap-1">
               {data.earners.map((w) => {
                 const gross = w.price - w.cost;
                 return (
                   <li key={w.id}>
                     <button type="button" className={rowButton} onClick={() => openWine(w.id)}>
                       <span className={rowText}>
-                        <span className="text-body text-ink">{w.name} <span className="tabular text-grey">{w.vintage}</span></span>
+                        <span className="text-body font-medium text-ink">{w.name} <span className="tabular text-grey">{w.vintage}</span></span>
                         <span className="tabular text-caption text-grey">{usd.format(w.price)} list · {usd.format(w.cost)} cost</span>
                       </span>
                       <span className="flex flex-col items-end">
-                        <span className="tabular text-body text-ink">{usd.format(gross)}</span>
+                        <span className="tabular text-body font-semibold text-ink">{usd.format(gross)}</span>
                         <span className="tabular text-caption text-grey">{pct(gross, w.price)}% margin</span>
                       </span>
                     </button>
@@ -194,19 +210,19 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
       </div>
 
       {data.byGlass.length > 0 ? (
-        <article className="card-surface flex min-w-0 flex-col gap-sm rounded-card p-md">
+        <article className="prism-card flex min-w-0 flex-col gap-md rounded-[24px] p-md sm:p-lg">
           <CardHead title="By the glass tonight" note="Five 150 ml pours a bottle" />
-          <ul aria-label="Wines poured by the glass" className="grid grid-cols-[minmax(0,1fr)] gap-2xs sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+          <ul aria-label="Wines poured by the glass" className="grid grid-cols-[minmax(0,1fr)] gap-xs sm:grid-cols-[repeat(2,minmax(0,1fr))]">
             {data.byGlass.map(({ wine: w, perBottle, lift }) => (
               <li key={w.id}>
                 <button type="button" className={rowButton} onClick={() => openWine(w.id)}>
                   <span className={rowText}>
-                    <span className="text-body text-ink">{w.name}</span>
+                    <span className="text-body font-medium text-ink">{w.name}</span>
                     <span className="tabular text-caption text-ink-soft">
                       {usd.format(w.glass)} a glass · {usd.format(perBottle)} a bottle poured
                     </span>
                   </span>
-                  <span className="tabular text-caption text-ink">
+                  <span className="tabular rounded-pill bg-surface-sunken px-2.5 py-0.5 text-caption font-medium text-ink">
                     {lift >= 0 ? `${usd.format(lift)} over list` : `${usd.format(-lift)} under list`}
                   </span>
                 </button>
@@ -218,9 +234,16 @@ export function OverviewPanel({ wines, role, currentYear, openWine, go, ask }: T
 
       <nav aria-label="Owner screens" className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-sm sm:grid-cols-[repeat(4,minmax(0,1fr))]">
         {NAV.map((n) => (
-          <button key={n.screen} type="button" onClick={() => go(n.screen)}
-            className="card-surface flex min-h-11 min-w-0 flex-col items-start gap-2xs rounded-card p-md text-left hover:bg-surface-raised focus-ring">
-            <span className="font-serif text-subheading text-ink">{n.title}</span>
+          <button
+            key={n.screen}
+            type="button"
+            onClick={() => go(n.screen)}
+            className="focus-ring prism-card tour-bento tour-bento-lift flex min-h-11 min-w-0 flex-col items-start gap-1 rounded-[22px] p-md text-left hover:border-rule-strong"
+          >
+            <span className="flex w-full items-center justify-between gap-xs">
+              <span className="font-serif text-subheading text-ink">{n.title}</span>
+              <ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-grey" />
+            </span>
             <span className="text-caption text-grey">{SCREEN_LABEL[n.screen]}</span>
           </button>
         ))}
