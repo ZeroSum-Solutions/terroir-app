@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { THEME_COLORS } from "@/lib/theme/theme-colors";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
@@ -7,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Wine management for upscale restaurants.",
     start_url: "/",
     display: "standalone",
-    background_color: "#F4F5F6",
-    theme_color: "#F4F5F6",
+    background_color: THEME_COLORS.light,
+    theme_color: THEME_COLORS.light,
     icons: [
       {
         src: "/icons/icon-192.png",

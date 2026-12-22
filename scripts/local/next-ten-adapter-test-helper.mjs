@@ -78,6 +78,8 @@ export function fixture(which = 'successor') {
     const fn = runInContext(`(function(exports,require,module,__filename,__dirname){${transformed}\n})`, context, { filename: file, timeout: 2000 });
     fn(evaluatedModule.exports, (id) => {
       if (['path', 'node:path'].includes(id)) return path;
+      // The not-found document's one application dependency: a constant colour table.
+      if (id === '@/lib/theme/theme-colors') return load(path.join(TREE, 'src/lib/theme/theme-colors.ts'));
       if (id === 'os') return { cpus: () => [{}], availableParallelism: () => 1 };
       const resolved = createRequire(file).resolve(id);
       assert.ok(resolved.startsWith(NEXT + path.sep), `unexpected dependency ${id}: ${resolved}`);
@@ -129,6 +131,7 @@ export function fixture(which = 'successor') {
   const { NextRequest } = load(path.join(NEXT, 'dist/server/web/spec-extension/request.js'));
   const { NextResponse } = load(path.join(NEXT, 'dist/server/web/spec-extension/response.js'));
   const route = evaluate(path.join(TREE, 'src/lib/pilot/route-policy.ts'), capture(path.join(TREE, 'src/lib/pilot/route-policy.ts')));
+  const notFoundDocument = load(path.join(TREE, 'src/lib/pilot/not-found-document.ts'));
   const redirects = { getAppOrigin: () => 'http://127.0.0.1:3130' };
   const proxyPath = path.join(TREE, 'src/proxy.ts');
   const proxySource = ts.transpileModule(capture(proxyPath), { compilerOptions: {
@@ -141,6 +144,7 @@ export function fixture(which = 'successor') {
   runInContext(`(function(exports,require){${proxySource}\n})`, context, { filename: proxyPath })(proxyExports, (id) => {
     if (id === 'next/server') return { NextRequest, NextResponse };
     if (id === '@/lib/pilot/route-policy') return route;
+    if (id === '@/lib/pilot/not-found-document') return notFoundDocument;
     if (id === '@/lib/auth/redirects') return redirects;
     throw new Error('unexpected application dependency ' + id);
   });

@@ -158,8 +158,13 @@ describe("candidate route policy", () => {
     expect(classifyPilotRoute(pathname, method)).not.toBe("denied");
   });
 
+  it("admits the root entrance as a document read only", () => {
+    expect(classifyPilotRoute("/", "GET")).toBe("candidate-page");
+    for (const method of ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) expect(classifyPilotRoute("/", method)).toBe("denied");
+    for (const path of ["//", "/index", "/%2F", "/page"]) expect(classifyPilotRoute(path, "GET")).toBe("denied");
+  });
+
   it.each([
-    "/",
     "/pilot/cellar",
     "/pilot/",
     // Registering /pilot/receiving admits that one page, not a subtree.

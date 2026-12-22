@@ -103,8 +103,9 @@ export function classifyPilotRoute(
   pathname: string,
   method: string,
 ): PilotRouteKind {
-  // Login is an anonymous document read only; HEAD and actions stay closed.
-  if (pathname === "/login" && method === "GET") return "candidate-page";
+  // Login and the root entrance are document reads only; HEAD and actions stay
+  // closed. The root only redirects to /login or /pilot.
+  if ((pathname === "/login" || pathname === "/") && method === "GET") return "candidate-page";
   if (isReadMethod(method) && CANDIDATE_PAGES.has(pathname)) {
     return "candidate-page";
   }
