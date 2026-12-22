@@ -67,6 +67,16 @@ function fetcher(sent: string[], loseAck: boolean) {
   });
 }
 describe("frozen open and sealed count workflow", () => {
+  it("says an older count of one wine in two places can’t be recorded, and starts no new count over it", async () => {
+    vi.stubGlobal("fetch", fetcher([], false));
+    const lot = { lotId: id(30), custodyLocationId: id(31), packageCount: 6, postingVersion: 2 };
+    const session = { version: 1 as const, kind: "count_session" as const, sessionId: id(50), operationKey: id(51), scope, cutoff: "2026-10-13T12:00:00Z", bottles: [bottle], lots: [lot, { ...lot, custodyLocationId: id(33) }] };
+    const key = countFormKey(workspace.actorUserId, scope), raw = JSON.stringify({ ...freshCountForm(workspace.actorUserId, session), version: 1, sealedTargets: { [id(30)]: "5" } });
+    localStorage.setItem(key, raw); const { container } = await mount();
+    expect(container.textContent).toContain("a new count can’t start on this device while it’s here");
+    for (const start of [...container.querySelectorAll("button")].filter(item => item.textContent?.startsWith("Start counting"))) expect(start.disabled).toBe(true);
+    expect(localStorage.getItem(key)).toBe(raw);
+  });
   it.each(["form", "retirement"])("offers read-only retry and permits leaving initial blocked %s recovery without changing bytes", async target => {
     const transport = fetcher([], false); vi.stubGlobal("fetch", transport);
     const key = countFormKey(workspace.actorUserId, scope) + (target === "retirement" ? ":retired" : ""); localStorage.setItem(key, "broken");

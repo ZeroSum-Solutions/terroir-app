@@ -313,6 +313,25 @@ describe("real-data service workflow", () => {
     await type(two.querySelector('input[inputmode="numeric"]')!, "60"); expect(two.textContent).not.toContain("couldn’t save");
     expect(button(two, "Record pour").disabled).toBe(false);
   });
+  it("reloads stock when another window records pours, and takes no entry until the new level shows", async () => {
+    let stock = workspace, held: Promise<void> | null = null, release = () => {};
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") { const now = stock; await held; return Response.json(now); }
+      const { postState, response } = answer(physicalRequestSchema.parse(JSON.parse(String(init.body))), stock.bottles[0].bottle); stock = withBottle(postState); return response();
+    }));
+    const one = (await mount()).container, two = (await mount()).container;
+    const pour = (root: HTMLElement) => [...card(root).querySelectorAll("button")].find(item => item.textContent === "Pour")!;
+    for (const left of [125, 250]) {
+      if (left === 125) await selectPour(one); else { await click(pour(one)); await type(card(one).querySelector('input[inputmode="numeric"]')!, "125"); }
+      await click(button(one, "Record pour"));
+      await vi.waitFor(() => expect(card(one).textContent).toContain(`${bottle.remainingMl - left} ml left`)); await vi.waitFor(() => expect(button(one, "Done").disabled).toBe(false));
+      await click(button(one, "Done"));
+    }
+    held = new Promise(resolve => { release = resolve; }); await tellWindows();
+    expect(card(two).textContent).toContain(`${bottle.remainingMl} ml left`); expect(pour(two).disabled).toBe(true);
+    await act(async () => release()); await vi.waitFor(() => expect(card(two).textContent).toContain(`${bottle.remainingMl - 250} ml left`));
+    expect(pour(two).disabled).toBe(false);
+  });
   it("keeps an entry being typed when another window changes it, and saves nothing over that window", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(workspace)));
     const amount = (root: HTMLElement) => root.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!;
@@ -342,7 +361,7 @@ describe("real-data service workflow", () => {
     const two = (await mount()).container; await type(amount(two), "50"); await tellWindows();
     const broken = vi.spyOn(localStorage, "getItem").mockImplementation(() => { throw new Error("blocked"); });
     await click(button(one, "Load the other window’s entries"));
-    expect(amount(one).value).toBe("125"); expect(button(one, "Record pour").disabled).toBe(true);
+    expect(amount(one).value).toBe("125"); expect(button(one, "Record pour").disabled).toBe(true); expect(one.textContent).toContain("couldn’t be read just now");
     broken.mockRestore(); await click(button(one, "Load the other window’s entries")); expect(amount(one).value).toBe("50");
   });
   it("drops its own “not recorded yet” note once another window has recorded and cleared the entry", async () => {

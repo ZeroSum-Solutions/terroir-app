@@ -21,13 +21,14 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
   return invalidate;
  },[actorUserId,actorId,tenantId,venueId,channel]);
  // Another window on this device may send or confirm the shared service entry. An idle window adopts what is
- // stored, so it never calls a recorded entry unsent. Counts keep their own stricter cross-window checks.
+ // stored, so it never calls a recorded entry unsent, and reloads stock once that entry is confirmed: the levels
+ // shown here are from before it, and nothing can be entered until they catch up. Counts keep their own stricter cross-window checks.
  useEffect(()=>{
   if(channel!=="service")return;
   const scope={actorId,tenantId,venueId},key=physicalRecoveryKey(actorUserId,scope,channel);
   const adopt=(event:StorageEvent)=>{
    if(event.key!==null&&event.key!==key||busyRef.current||!snapshot.current)return;
-   try{const token=readPhysicalJournalSnapshot(operationStorage(),actorUserId,scope,channel);if(token.raw===snapshot.current.raw)return;snapshot.current=token;setPresentation({journal:token.journal,snapshot:token});setNotice("");}
+   try{const token=readPhysicalJournalSnapshot(operationStorage(),actorUserId,scope,channel);if(token.raw===snapshot.current.raw)return;snapshot.current=token;setPresentation({journal:token.journal,snapshot:token});setNotice("");if(token.journal?.status==="confirmed")callback.current(token.journal.request);}
    catch{/* The next send still compares with what is stored and refuses. */}
   };
   window.addEventListener("storage",adopt);return()=>window.removeEventListener("storage",adopt);

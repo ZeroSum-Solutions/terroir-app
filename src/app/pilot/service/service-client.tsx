@@ -19,7 +19,7 @@ import { ServiceActionForm, ServiceBottleCard, entryOutdated, type ServiceAction
 import { ServiceBottleList } from "./service-bottle-list";
 import { ServiceKeptEntries, entryHasDetails, entryMatchesCommand, entryWords } from "./service-kept-entries";
 import { ServiceMore } from "./service-more-sections";
-import { ServiceStorageControls } from "./service-storage-controls";
+import { ServiceStorageControls, type ServiceNotice } from "./service-storage-controls";
 import { StockWorkspaceLoader } from "./stock-workspace";
 import { useServiceEditor } from "./use-service-editor";
 import { operationStorage, usePhysicalOperation } from "./use-physical-operation";
@@ -46,7 +46,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const amount = draft?.amount ?? "";
   const reason = draft?.reason ?? "";
   const sameBottlePresent = draft?.sameBottlePresent ?? false;
-  const [formNotice, setFormNotice] = useState<{ message: string; tone: "risk" | "retained" }>({ message: "", tone: "retained" });
+  const [formNotice, setFormNotice] = useState<ServiceNotice>({ message: "", tone: "retained" });
   // A note about this window's own entry no longer applies once another window's entries replace it.
   const [adoptions, setAdoptions] = useState(editor.adoptions);
   if (adoptions !== editor.adoptions) { setAdoptions(editor.adoptions); setFormNotice({ message: "", tone: "retained" }); }
@@ -208,7 +208,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
         <ServiceActionForm key={selectedId} row={selected} draft={draft} recorded={recorded} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoable={!!reversible} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
         <div className="mt-sm"><ActionIsland key={`${selectedId}:${historyFor === selectedId}`} defaultOpen={historyFor === selectedId} label="Bottle history" title="This bottle’s history" dirty={operation.pending}><BottleHistory actorUserId={actorUserId} scope={data.scope} bottleId={selected.bottle.bottleId} stateVersion={selected.bottle.stateVersion} locked={locked || dirty || finishedEntry} onUndo={undoHistory} /></ActionIsland></div>
       </> : null}</ServiceBottleCard>} /> : null}
-    <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{editor.recoveryNotice || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
+    <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
     <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} disabled={readBehind} onNotice={setFormNotice} />
     <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={locked || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)}
       places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, onCommitted: refresh, onDirty: setPlacementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
