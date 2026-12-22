@@ -17,7 +17,7 @@ export default async function ReceivingPage({ searchParams }: {
       <div className={`${styles.content} ${styles.prose}`}>
         <header className={styles.pageHead}>
           <h1 className="font-serif">Receive stock</h1>
-          <p>Review what arrived, then record the approved format and quantity.</p>
+          <p>Find the wine that arrived, enter how many, and save it to stock.</p>
         </header>
         <ReceivingClient
           key={initialScope ? `${initialScope.businessId}:${initialScope.venueId}` : "unselected"}

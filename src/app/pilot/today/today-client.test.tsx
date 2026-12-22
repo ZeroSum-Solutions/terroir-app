@@ -11,7 +11,13 @@ import {
   executedResult,
   proposalView,
 } from "@/domains/agents/proposal-view.test-helper";
+import { ACCESS_READ_MS } from "./today-access";
 import { TodayClient } from "./today-client";
+
+// Capabilities default to unknown, which leaves every decision to the server.
+const access = vi.hoisted(() => ({ next: null as null | { receive: boolean; correct: boolean; service: boolean; count: boolean; collection: boolean } }));
+const accessGate = vi.hoisted(() => ({ hold: null as null | Promise<void> }));
+vi.mock("./today-access-api", () => ({ loadVenueCapabilities: async () => { if (accessGate.hold) await accessGate.hold; return access.next; } }));
 
 vi.mock("motion/react", () => {
   const element = (tag: string) => function MockMotion(props: Record<string, unknown>) {
@@ -44,6 +50,8 @@ afterEach(async () => {
   document.body.innerHTML = "";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  access.next = null;
+  accessGate.hold = null;
 });
 
 async function renderToday() {
@@ -90,7 +98,7 @@ describe("TodayClient unified inbox", () => {
     }));
 
     await renderToday();
-    expect(container.querySelector("[role='status']")?.textContent).toBe("3 waiting for you.");
+    expect(container.querySelector("[role='status']")?.textContent).toBe("3 items need a decision.");
     expect(cardOrder()).toEqual([id(3), id(1), id(2), id(4), id(5)]);
     // No duplicate local assistant sheet is mounted inside TodayClient.
     expect(container.querySelector("[aria-label='Ask Terroir']")).toBeNull();
@@ -189,8 +197,8 @@ describe("TodayClient unified inbox", () => {
     }));
 
     await renderToday();
-    expect(container.querySelector("[role='status']")?.textContent).not.toContain("Nothing is waiting for you.");
-    expect(container.querySelector("[role='alert']")?.textContent).toContain("Count proposals are temporarily unavailable.");
+    expect(container.querySelector("[role='status']")?.textContent).not.toContain("Nothing needs a decision.");
+    expect(container.querySelector("[role='alert']")?.textContent).toContain("Count reviews can't load right now.");
 
     const summary = countProposalSummary({ id: id(30), status: "pending" });
     const detail = countProposalView({ id: id(30), status: "pending" });
@@ -210,5 +218,124 @@ describe("TodayClient unified inbox", () => {
     await act(async () => { await Promise.resolve(); });
     expect(findButton("Confirm count")!.disabled).toBe(false);
     expect(container.textContent).toContain("Expected 500 ml → Observed 400 ml (-100 ml)");
+  });
+
+  it("points a first day at receiving only for someone who can receive, and never claims nothing was received", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals: [] })))));
+    access.next = { receive: true, correct: false, service: true, count: false, collection: false };
+    await renderToday();
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector("[role='status']")?.textContent).toBe("Nothing needs a decision.");
+    expect(container.textContent).toContain("Deliveries saved on the Receive screen go straight into stock");
+    expect(container.textContent).not.toMatch(/nothing (was|has been) received/i);
+    const receive = container.querySelector<HTMLAnchorElement>("a[href^='/pilot/receiving']");
+    expect(receive?.textContent).toBe("Receive a delivery");
+    expect(receive?.getAttribute("href")).toContain(`venueId=${VENUE}`);
+    expect(container.querySelector("a[href^='/pilot/count']")).toBeNull();
+    expect(container.querySelector("[aria-label='Filter by proposal kind']")).toBeNull();
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    access.next = { receive: false, correct: false, service: true, count: false, collection: false };
+    await renderToday();
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector("a[href^='/pilot/receiving']")).toBeNull();
+    expect(container.querySelector("a[href^='/pilot/discovery']")?.textContent).toBe("Look up wine in stock");
+  });
+
+  it("hides confirm and reject from someone known to lack receiving, keeps them when access is unknown, and skips filters for a short list", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals: [proposalView({ id: id(40), status: "pending" })] })))));
+    await renderToday();
+    expect(findButton("Confirm receipt")).toBeDefined();
+    expect(container.querySelector("[aria-label='Filter by proposal kind']")).toBeNull();
+    expect(container.querySelector("#today-waiting-heading")?.textContent).toBe("Needs a decision");
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    access.next = { receive: false, correct: true, service: true, count: true, collection: false };
+    await renderToday();
+    await act(async () => { await Promise.resolve(); });
+    expect(findButton("Confirm receipt")).toBeUndefined();
+    expect(findButton("Reject")).toBeUndefined();
+    expect(container.textContent).toContain("Someone with receiving access confirms or rejects this.");
+  });
+
+  it("keeps showing loading until access is known, so no action appears and then vanishes", async () => {
+    let release: () => void = () => undefined;
+    accessGate.hold = new Promise<void>((resolve) => { release = resolve; });
+    access.next = { receive: false, correct: false, service: true, count: false, collection: false };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals: [proposalView({ id: id(50), status: "pending" })] })))));
+    await renderToday();
+    expect(container.textContent).toContain("Loading today…");
+    expect(findButton("Confirm receipt")).toBeUndefined();
+    await act(async () => { release(); await Promise.resolve(); });
+    expect(container.textContent).not.toContain("Loading today…");
+    expect(findButton("Confirm receipt")).toBeUndefined();
+    expect(container.textContent).toContain("Someone with receiving access confirms or rejects this.");
+  });
+
+  it("passes the count grant to count reviews", async () => {
+    access.next = { receive: true, correct: true, service: true, count: false, collection: false };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [countProposalSummary({ id: id(60), status: "pending" })], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals: [] })))));
+    await renderToday();
+    await act(async () => { await Promise.resolve(); });
+    expect(findButton("Confirm count")).toBeUndefined();
+    expect(container.textContent).toContain("Someone with count access confirms or rejects this.");
+  });
+
+  it("says older items may be waiting when a list comes back full", async () => {
+    const full = Array.from({ length: 100 }, (_, n) => proposalView({ id: id(1000 + n), status: "executed", result: executedResult() }));
+    let proposals = full;
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals })))));
+    await renderToday();
+    expect(container.textContent).toContain("so older items may still be waiting");
+    expect(container.querySelector("[role='status']")?.textContent).toBe("None of the newest items needs a decision.");
+    expect(container.textContent).not.toContain("Nothing needs a decision.");
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    proposals = full.slice(1);
+    await renderToday();
+    expect(container.textContent).not.toContain("so older items may still be waiting");
+  });
+
+  it("keeps the filters on screen while one is active, even when the list shrinks", async () => {
+    let proposals = [1, 2, 3, 4].map((n) => proposalView({ id: id(70 + n), status: "pending" }));
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals })))));
+    await renderToday();
+    await typeSearch("no such wine");
+    proposals = proposals.slice(0, 1);
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: scope })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector("input[type='search']")).not.toBeNull();
+    await typeSearch("");
+    expect(container.querySelector("input[type='search']")).toBeNull();
+    expect(cardOrder()).toEqual([id(71)]);
+  });
+
+  it("stops waiting for a stalled access read", async () => {
+    vi.useFakeTimers();
+    try {
+      accessGate.hold = new Promise<void>(() => undefined);
+      vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+        ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+        : Promise.resolve(json(200, { scope, proposals: [proposalView({ id: id(80), status: "pending" })] })))));
+      await renderToday();
+      expect(container.textContent).toContain("Loading today…");
+      await act(async () => { await vi.advanceTimersByTimeAsync(ACCESS_READ_MS); });
+      expect(container.textContent).not.toContain("Loading today…");
+      expect(findButton("Confirm receipt")).toBeDefined();
+    } finally { vi.useRealTimers(); }
   });
 });

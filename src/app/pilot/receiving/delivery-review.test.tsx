@@ -6,6 +6,7 @@ import { deliveryCandidate, deliveryId as id, deliveryScope } from "@/domains/pi
 import { receiptSubmissionSchema, scopeStorageKey } from "@/domains/pilot/receiving/review-draft";
 import { DeliveryRowReview } from "./delivery-row-review";
 import { CsvReview } from "./csv-review";
+vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: async () => ({ canReceive: true, canCorrect: true }) }));
 vi.mock("./cost-api", async original => ({ ...await original<typeof import("./cost-api")>(), loadCostPermission: async () => false }));
 const scope = { ...deliveryScope, businessName: "Business", venueName: "Venue", role: "staff" };
 const event = { preventDefault() {} } as FormEvent<HTMLFormElement>;
@@ -48,8 +49,8 @@ describe("C9 actual receiving hook with synthetic HTTP", () => {
     await choose(1); await act(async () => state.confirm(event)); expect(bodies).toHaveLength(1); expect(state.delivery.draft!.rows[1].status).toBe("zero");
     await choose(2, true); await act(async () => state.confirm(event)); expect(bodies[1]).toMatchObject({ packageCount: 1, packageId: id(90), packageVolumeMl: 1500, sourceRef: "INV-3" });
     expect(state.delivery.draft!.rows.map(row => row.status)).toEqual(["recorded", "zero", "recorded"]);
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Review delivery CSV")?.click());
-    expect(host.textContent).toContain("Zero accepted. No receipt or stock operation.");
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Paste a delivery list")?.click());
+    expect(host.textContent).toContain("None accepted. Nothing was added to stock.");
     const saved = localStorage.getItem(scopeStorageKey(deliveryScope, "delivery"))!; expect(saved).not.toMatch(/cost|currency|hash|privateRecord/);
   });
   it("reloads exact interrupted work, blocks accepted edits and refuses changed acknowledgements", async () => {

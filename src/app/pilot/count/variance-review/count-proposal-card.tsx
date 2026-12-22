@@ -18,7 +18,7 @@ import {
 type CountBasisItem = CountProposalView["items"][number];
 
 const COUNT_STATUS_TEXT: Record<CountProposalSummary["status"], string> = {
-  pending: "Waiting for you",
+  pending: "Waiting for a decision",
   executed: "Count confirmed",
   rejected: "Rejected",
   failed: "Refused by stock",
@@ -51,6 +51,8 @@ type Props = {
   scope: VenueSelection;
   onChange: (proposal: CountProposalView) => void;
   onReload?: () => void;
+  /** False only when this person is known to lack the count grant the server checks on confirm and reject. */
+  canDecide?: boolean;
 };
 
 function hasCountItems(proposal: CountProposalView | CountProposalSummary): proposal is CountProposalView {
@@ -58,7 +60,7 @@ function hasCountItems(proposal: CountProposalView | CountProposalSummary): prop
 }
 
 /** Review card for one exact-count proposal with Confirm, Reject, Undo, and stale-version handling. */
-export function CountProposalCard({ proposal, scope, onChange, onReload }: Props) {
+export function CountProposalCard({ proposal, scope, onChange, onReload, canDecide = true }: Props) {
   const scopeKey = `${scope.businessId}:${scope.venueId}`;
   const [busy, setBusy] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -74,7 +76,8 @@ export function CountProposalCard({ proposal, scope, onChange, onReload }: Props
       : proposal;
   const items: CountBasisItem[] | null = hasCountItems(current) ? current.items : null;
   const { summary } = current;
-  const pending = current.status === "pending";
+  const waiting = current.status === "pending";
+  const pending = waiting && canDecide;
   const undoable = current.canUndo;
   const executedActive = current.status === "executed" && current.undoState === "not_undone";
   const undoStockBlocked = executedActive && !current.undoEligible;
@@ -195,6 +198,11 @@ export function CountProposalCard({ proposal, scope, onChange, onReload }: Props
       ) : null}
       {undoable && summary.undoRestoresWithNewBottles ? (
         <p className="text-sm text-ink-soft">Undoing restores sealed packages as new bottle rows.</p>
+      ) : null}
+      {waiting && !pending ? (
+        <p className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
+          Someone with count access confirms or rejects this. Ask an owner if it should be you.
+        </p>
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">

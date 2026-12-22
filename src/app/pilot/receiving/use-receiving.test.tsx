@@ -2,6 +2,8 @@ import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Receiving is granted here; the access gate has its own tests.
+vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: async () => ({ canReceive: true, canCorrect: true }) }));
 // Legacy no-cost interactions: the new separately tested cost capability is absent.
 vi.mock("./cost-api", async (original) => ({ ...await original<typeof import("./cost-api")>(), loadCostPermission: async () => false }));
 import { installPilotSessionBridge } from "@/lib/pilot/navigation-events";

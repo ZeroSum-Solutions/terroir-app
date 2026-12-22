@@ -95,7 +95,7 @@ describe("CountProposalCard", () => {
 
     const onChange = await renderCard();
     const text = container.textContent ?? "";
-    expect(text).toContain("Waiting for you");
+    expect(text).toContain("Waiting for a decision");
     expect(text).toContain("Synthetic Venue A1");
     expect(text).toContain("Sample Reserve · Synthetic shelf · Bottle 000001");
     expect(text).toContain("Expected 500 ml → Observed 400 ml (-100 ml)");
@@ -151,6 +151,19 @@ describe("CountProposalCard", () => {
     expect(keys[0]).toBe(keys[1]);
     expect(fetchMock.mock.calls[1][0]).toBe(`/api/pilot/agent/proposals/undo?businessId=${BUSINESS}&venueId=${VENUE}`);
     expect(onChange).toHaveBeenCalledWith(undone);
+  });
+
+  it("offers no decision to someone without count access, and keeps undo separate", async () => {
+    await act(async () => root.render(<CountProposalCard proposal={summaryFixture({ status: "pending" })} scope={scope} onChange={vi.fn()} canDecide={false} />));
+    expect(button("Confirm count")).toBeUndefined();
+    expect(button("Reject")).toBeUndefined();
+    expect(container.querySelector("input")).toBeNull();
+    expect(container.textContent).not.toContain("Inspect items before confirming.");
+    expect(container.textContent).toContain("Someone with count access confirms or rejects this.");
+    const executed = viewFixture({ status: "executed", undoEligible: true, canUndo: true, result: countResult() });
+    await act(async () => root.render(<CountProposalCard proposal={executed} scope={scope} onChange={vi.fn()} canDecide={false} />));
+    expect(button("Undo count")).toBeDefined();
+    expect(container.textContent).not.toContain("Someone with count access");
   });
 
   it("displays stale-version conflict errors clearly and reloads fresh proposal on demand", async () => {
