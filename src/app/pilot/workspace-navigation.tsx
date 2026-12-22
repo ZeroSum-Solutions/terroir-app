@@ -54,6 +54,8 @@ export function WorkspaceNavigation() {
     void fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (controller.signal.aborted) return;
       if (response.status === 401) { setState({ kind: "signed-out" }); return; }
+      // Signed in, with no access to anything yet: an answer, not a failure.
+      if (response.status === 403) { setState({ kind: "ready", sessionRevision, contexts: [] }); return; }
       const parsed = workspacesSchema.safeParse(await response.json().catch(() => null));
       if (controller.signal.aborted) return;
       setState(response.ok && parsed.success ? { kind: "ready", sessionRevision, contexts: parsed.data.contexts } : { kind: "unavailable" });
