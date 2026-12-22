@@ -23,7 +23,7 @@ export function CountSteps({ step }: { step: 1 | 2 | 3 }) {
 export function CountSessionCard({ form, retired, unsupported, recorded }: { form: CountForm; retired: boolean; unsupported: boolean; recorded: boolean }) {
   return <div className="rounded-card border border-edge bg-surface p-md">
     <h3 className="font-serif text-subheading">{recorded ? "Count recorded" : retired ? "Closed count" : "Counting now"}</h3>
-    <p className="mt-xs text-control">Expected numbers are the stock as it was at {readableTime(form.session.cutoff)}. Sales or moves after that don&rsquo;t change this count.</p>
+    <p className="mt-xs text-control">Expected numbers are the stock as it was at {readableTime(form.session.cutoff)}. If a bottle on this list is poured, moved or changed after that, the count can&rsquo;t be recorded and you&rsquo;ll need to start again.</p>
     {retired && <p role="status" className="mt-sm text-control text-risk-ink">This count was closed. You can read its numbers, but it can&rsquo;t be recorded.</p>}
     {unsupported && <p role="status" className="mt-sm text-control text-risk-ink">A place in this count holds more than 1,000 sealed bottles of one wine, which this screen can&rsquo;t record. Clear this count and plan a smaller one.</p>}
     {recorded ? <p role="status" className="mt-sm text-control">Count recorded. Stock for these lines now matches what you counted. Start another count when you&rsquo;re ready.</p> : null}
