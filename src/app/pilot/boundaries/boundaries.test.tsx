@@ -66,8 +66,8 @@ describe("Pilot App Router boundaries", () => {
     const html = container.innerHTML;
 
     // Plain-language recovery + browser-retained draft reassurance
-    expect(text).toContain("receiving, service, or count drafts");
-    expect(text).toContain("remain safe locally");
+    expect(text).toContain("Any delivery, pour or count you had started is still saved");
+    expect(text).toContain("Nothing was sent without you");
 
     // 44px Try again button invokes reset()
     const retryButton = container.querySelector("button");

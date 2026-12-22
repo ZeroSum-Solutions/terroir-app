@@ -1,5 +1,6 @@
 "use client";
 
+import { PRIMARY } from "../receiving/receiving-styles";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -41,10 +42,10 @@ export function StartClient() {
   }, [sessionRevision]);
   if (state.kind === "loading" || (state.kind === "ready" && state.revision !== sessionRevision)) return <p role="status">Loading your workspaces…</p>;
   if (state.kind === "signed-out") return <p>Start by <Link href="/pilot" className="underline focus-ring">signing in</Link>.</p>;
-  if (state.kind !== "ready") return <p role="alert">Your workspaces are unavailable. Reload to try again.</p>;
+  if (state.kind !== "ready") return <p role="alert">Your workspaces didn’t load. Reload to try again.</p>;
   const selected = selectedWorkspace(state.contexts, params);
-  if (!selected) return <section><p>Select an authenticated workspace first.</p><div className="mt-md flex flex-wrap gap-sm">{state.contexts.map((context) => <Link className="inline-flex min-h-11 items-center rounded-pill border border-rule px-md focus-ring" key={workspaceKey(context)} href={workspaceHref("/pilot/start", context)}>{context.tenantName}{context.kind === "business" ? ` · ${context.venueName}` : " · Personal"}</Link>)}</div>{state.contexts.length === 0 ? <p className="mt-md">No workspace is assigned to this account.</p> : null}</section>;
-  if (result?.workspace === workspaceKey(selected)) return <section role="status"><p>{result.message}</p><Link href={result.href} onClick={(event) => { if (!requestWorkspaceNavigation(result.href)) event.preventDefault(); }} className="mt-md inline-flex min-h-11 items-center rounded-pill bg-primary px-md text-seal-ink focus-ring">Open available view</Link></section>;
+  if (!selected) return <section><p>Choose a workspace first.</p><div className="mt-md flex flex-wrap gap-sm">{state.contexts.map((context) => <Link className="inline-flex min-h-11 items-center rounded-pill border border-rule px-md focus-ring" key={workspaceKey(context)} href={workspaceHref("/pilot/start", context)}>{context.tenantName}{context.kind === "business" ? ` · ${context.venueName}` : " · Personal"}</Link>)}</div>{state.contexts.length === 0 ? <p className="mt-md">No workspace is assigned to this account.</p> : null}</section>;
+  if (result?.workspace === workspaceKey(selected)) return <section role="status"><p>{result.message}</p><Link href={result.href} onClick={(event) => { if (!requestWorkspaceNavigation(result.href)) event.preventDefault(); }} className={`mt-md inline-flex items-center ${PRIMARY}`}>Open available view</Link></section>;
   return <PersonaOnboarding key={workspaceKey(selected)} initial={state.initial} completionLabel="Open my workspace" onComplete={(preference) => {
     let saved = false;
     try { saved = savePreference(localStorage, preference); } catch { /* Keep the confirmed choice for this visit. */ }
