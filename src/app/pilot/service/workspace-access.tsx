@@ -9,7 +9,13 @@ export function createWorkspaceAccess(owner: object) {
     grant(value: boolean) { active = value; },
     current(expected: number) { return active && generation === expected; } };
 }
-export const WorkspaceAccessContext = createContext<{ access: ReturnType<typeof createWorkspaceAccess>; generation: number; allowed: boolean; parentCurrent?: () => boolean } | null>(null);
+export const WorkspaceAccessContext = createContext<{ access: ReturnType<typeof createWorkspaceAccess>; generation: number; allowed: boolean; parentCurrent?: () => boolean; parentAllowed?: boolean } | null>(null);
+
+/** For what the screen shows: false while access is being checked, so a control that would do nothing isn't offered. */
+export function useWorkspaceAllowed(): boolean {
+  const lease = useContext(WorkspaceAccessContext);
+  return !lease || lease.allowed && lease.parentAllowed !== false;
+}
 
 /** A captured callback never regains permission after a revalidation boundary. */
 export function useWorkspaceAccess(): () => boolean {

@@ -119,14 +119,30 @@ describe("a move can’t be sent before it is complete",()=>{
  });
  it("frees the page again after a recorded move refreshes stock and renews access",async()=>{
   const stock={actorUserId:user,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[selected],lots:[]},places=answering();
-  const fetch=vi.fn(async(url:string,init?:RequestInit)=>url.startsWith("/api/pilot/stock")?Response.json(stock):places(url,init));vi.stubGlobal("fetch",fetch);
+  const fetch=vi.fn(async(url:string,init?:RequestInit)=>url.startsWith("/api/pilot/stock")?(await gate(),Response.json(stock)):places(url,init));vi.stubGlobal("fetch",fetch);
+  let gate=()=>Promise.resolve();
   const stockReads=()=>fetch.mock.calls.filter(([url])=>url.startsWith("/api/pilot/stock")).length,dirty=vi.fn();
   await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{(_data,refresh)=><VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={refresh} onDirty={dirty}/>}</StockWorkspaceLoader>));
   await until(()=>!!button("Places and moving bottles"));await click("Places and moving bottles");await until(()=>!!container.querySelector('[aria-label="Place action"]'));
   await fill("Place action","move");await click("Use this bottle");await fill("Destination place",id(13));await fill("Move reason","For service");
+  let refreshed!:()=>void;const held=new Promise<void>(done=>{refreshed=done;});gate=()=>held;
   await act(async()=>field("I checked this place change").click());const before=stockReads();await click("Move bottle");
-  await until(()=>container.textContent?.includes("Place change recorded")===true&&stockReads()===before+1&&!container.textContent?.includes("Refreshing stock"));
+  await until(()=>container.textContent?.includes("Place change recorded")===true&&stockReads()===before+1);
+  expect(container.textContent).toContain("Refreshing stock");for(const waiting of ["Done","Refresh places"])expect(button(waiting)!.disabled).toBe(true);
+  await act(async()=>refreshed());await until(()=>!container.textContent?.includes("Refreshing stock"));
   expect(button("Done")!.disabled).toBe(false);await click("Done");await until(()=>!!container.querySelector('[aria-label="Place action"]'));
   await until(()=>dirty.mock.lastCall?.[0]===false);
+ });
+ it("leaves the tick off when the tidied text can’t be kept on this device",async()=>{
+  const fetch=answering();vi.stubGlobal("fetch",fetch);await mount();await fill("Parent place",id(11));await fill("Place name","New room ");
+  const backing=window.localStorage;vi.spyOn(window,"localStorage","get").mockReturnValue({length:backing.length,clear:backing.clear.bind(backing),key:backing.key.bind(backing),getItem:backing.getItem.bind(backing),setItem:()=>{throw new Error("quota");},removeItem:backing.removeItem.bind(backing)});
+  await act(async()=>field("I checked this place change").click());
+  expect(container.textContent).toContain("This device couldn’t save the edit.");expect(checkbox("I checked this place change").checked).toBe(false);expect(button("Add place")!.disabled).toBe(true);
+ });
+ it("asks again for a place that stopped being used, without locking or sending",async()=>{
+  let closed=false;const post=vi.fn();vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method==="POST")post();return Response.json(closed?{...workspace,places:workspace.places.map(place=>place.placeId===id(13)?{...place,active:false}:place)}:workspace);}));
+  await mount();await fill("Place action","move");await click("Use this bottle");await fill("Destination place",id(13));await fill("Move reason","For service");expect(checkbox("I checked this place change").disabled).toBe(false);
+  closed=true;await click("Refresh places");await until(()=>container.textContent?.includes("Choose the new place.")===true&&!button("Refresh places")!.disabled);
+  expect(checkbox("I checked this place change").disabled).toBe(true);expect((field("Move reason")).value).toBe("For service");expect(post).not.toHaveBeenCalled();
  });
 });

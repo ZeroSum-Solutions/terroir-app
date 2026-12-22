@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { ModelInput, ModelMessage, ModelStep } from "@/domains/agents/model";
 import { EXPLAIN_VARIANCE_TOOL, type ExplainVarianceOutput } from "@/domains/agents/tools";
-import { fitReply } from "../fit-reply";
+import { fitReply, replyLength } from "../fit-reply";
 import { ml } from "../format-stock";
 
 export const VARIANCE_CALL_ID = "guided-variance-1" as const;
@@ -219,7 +219,7 @@ function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "non
       notes: [...(left > 0 ? [`${left} more ${left === 1 ? "difference isn’t" : "differences aren’t"} shown.`] : []), ...footer] };
   };
   let count = Math.min(different.length, MAX_DISPLAYED_PACKAGES);
-  const length = ({ body, notes }: ReturnType<typeof render>) => body.length + notes.join("\n").length + 2;
+  const length = ({ body, notes }: ReturnType<typeof render>) => replyLength(body, notes);
   while (count > 1 && length(render(count)) > MAX_VARIANCE_REPLY_CHARS) count -= 1;
   const { body, notes } = render(count);
   return fitReply(body, notes, MAX_VARIANCE_REPLY_CHARS);

@@ -1,7 +1,7 @@
 import type { AgentEntity } from "@/domains/agents/context";
 import type { StockGroup, StockOnHandOutput } from "@/domains/agents/tools/stock-on-hand";
 import type { StockIntent } from "./parse-intent";
-import { fitReply } from "./fit-reply";
+import { fitReply, replyLength } from "./fit-reply";
 import { filterStockGroups, type StockTurnResult } from "./stock-reader";
 
 const MAX_DISPLAYED_GROUPS = 25;
@@ -97,7 +97,7 @@ export function formatStockAnswer(
     const notes = [...(left > 0 ? [`${left} more ${left === 1 ? "line isn’t" : "lines aren’t"} shown. Ask about one wine or place to see it.`] : []), ...footer];
     return { body: [...header, ...lines(shown, intent.openOnly)].join("\n"), notes };
   };
-  const length = (reply: ReturnType<typeof render>) => reply.body.length + reply.notes.join("\n").length + 2;
+  const length = (reply: ReturnType<typeof render>) => replyLength(reply.body, reply.notes);
   let shown = matched.slice(0, MAX_DISPLAYED_GROUPS);
   while (shown.length > 1 && length(render(shown)) > MAX_ANSWER_CHARS) shown = shown.slice(0, -1);
   const { body, notes } = render(shown);
