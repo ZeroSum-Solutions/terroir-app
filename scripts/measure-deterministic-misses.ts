@@ -355,7 +355,7 @@ for (const b of ["partial", "tier2", "missed", "knownWrong", "tier3"] as Bucket[
   for (const r of bucketRows) {
     const missing = b === "knownWrong" ? r.result.wrong.join("; ") : r.result.missing.join(", ") || "—";
     const unrec = r.result.unrecognized.join(", ") || "—";
-    push(`| ${r.case.id} | ${r.case.lens} | ${r.case.query.replace(/\|/g, "\\|")} | ${missing} | ${unrec} |`);
+    push(`| ${r.case.id} | ${r.case.lens} | ${r.case.query.replace(/[\\|]/g, "\\$&")} | ${missing} | ${unrec} |`);
   }
 }
 
@@ -389,7 +389,7 @@ push();
 push("| id | lens | query | unrecognized |");
 push("|---|---|---|---|");
 for (const r of tier2Only) {
-  push(`| ${r.case.id} | ${r.case.lens} | ${r.case.query.replace(/\|/g, "\\|")} | ${r.result.unrecognized.join(", ") || "—"} |`);
+  push(`| ${r.case.id} | ${r.case.lens} | ${r.case.query.replace(/[\\|]/g, "\\$&")} | ${r.result.unrecognized.join(", ") || "—"} |`);
 }
 
 const reportPath = "docs/plans/2026-09-01-deterministic-miss-corpus.md";
