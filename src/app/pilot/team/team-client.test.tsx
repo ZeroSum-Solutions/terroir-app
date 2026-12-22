@@ -7,7 +7,7 @@ vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, u
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const status = { version: 1, actor: "active", owned: [{ businessId: id(1), businessName: "Synthetic Bistro", venues: [] }], otherAccess: false };
-const me = { grantId: id(5), email: "owner@example.test", role: "owner", scope: "business", venueId: null, venueName: null, self: true, disabled: false, grantedAt: "2026-12-22T18:42:00Z" };
+const me: Record<string, unknown> = { grantId: id(5), email: "owner@example.test", role: "owner", scope: "business", venueId: null, venueName: null, self: true, disabled: false, grantedAt: "2026-12-22T18:42:00Z" };
 const server = { grantId: id(6), email: "server@example.test", role: "server", scope: "venue", venueId: id(2), venueName: "Dining room", self: false, disabled: false, grantedAt: "2026-12-20T18:42:00Z" };
 const listed = (members: unknown[]) => ({ version: 1, businessId: id(1), venues: [{ venueId: id(2), venueName: "Dining room" }, { venueId: id(3), venueName: "Bar" }], members });
 
