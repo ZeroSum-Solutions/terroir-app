@@ -1,0 +1,81 @@
+"use client";
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { ActionIsland } from "@/components/terroir-ui/action-island";
+import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
+import type { AdviceDraft } from "@/domains/pilot/advice/recovery";
+import { formatVenueTime } from "../today/venue-time";
+import { INPUT, factsLine, fromLocalInput, sourceKindLabel, toLocalInput, wineLabel } from "./discovery-words";
+
+export const CONFIRM_WORD = "SAVE";
+type Journal = NonNullable<AdviceDraft["journal"]>;
+type Assertion = AdviceDraft["assertion"];
+
+/** The last wine facts sent from this browser, and whether the server confirmed them. */
+export function FactsOutcome({ journal, busy, blocked, canAssert, onRetry, onClear }: { journal: Journal; busy: boolean; blocked: boolean; canAssert: boolean; onRetry: () => void; onClear: () => void }) {
+  const pending = journal.status === "uncertain";
+  const command = journal.request.command;
+  return <section aria-live="polite" className="rounded-card border border-rule p-md">
+    <h2 className="font-serif text-subheading">{pending ? "Not sure the wine facts were saved" : journal.status === "confirmed" ? "Wine facts saved" : "Wine facts not saved"}</h2>
+    <p className="mt-xs break-words">{journal.label}</p>
+    <p className="mt-xs break-words text-control">{sourceKindLabel(command.sourceKind)} · {command.sourceRef} · noted {formatVenueTime(command.observedAt) ?? "on an unknown date"}</p>
+    <p className="mt-xs break-words text-control">{factsLine(command.facts)}</p>
+    {pending && <>
+      <p className="mt-xs text-control">The last send got no clear answer. Sending again sends exactly the same request.</p>
+      <PressButton className="mt-sm" disabled={busy || blocked || !canAssert} onClick={onRetry}>Send the same facts again</PressButton>
+    </>}
+    {journal.status === "rejected" && <PressButton className="mt-sm" disabled={busy || blocked} onClick={onClear}>Clear and start again</PressButton>}
+  </section>;
+}
+
+type FormProps = {
+  assertion: Assertion; selected: AdviceCandidate | undefined; busy: boolean; blocked: boolean;
+  consent: boolean; word: string; onConsent: (v: boolean) => void; onWord: (v: string) => void;
+  onChange: (patch: Partial<Assertion>) => void; onSubmit: () => void;
+};
+
+const SELECTS = [
+  ["style", "Style", [["red", "Red"], ["white", "White"], ["rose", "Rosé"], ["sparkling", "Sparkling"], ["fortified", "Fortified"]]],
+  ["sweetness", "Sweetness", [["dry", "Dry"], ["off_dry", "Off-dry"], ["sweet", "Sweet"]]],
+  ["body", "Body", [["light", "Light"], ["medium", "Medium"], ["full", "Full"]]],
+] as const;
+
+/** Records wine facts from a named source. Saved facts are permanent, so it asks for a tick and a typed word. */
+export function FactsForm(p: FormProps) {
+  const off = p.blocked || p.busy;
+  return <ActionIsland title="Record wine facts from a source" label="Record wine facts" dirty={p.blocked} blockedMessage="Keep these facts until the save is confirmed.">
+    <div className="space-y-sm">
+      <p>Saved facts can&apos;t be edited later. They record what your source says on the date you noted it, not a universal truth.</p>
+      <p className="break-words">{p.selected ? wineLabel(p.selected) : "Choose a wine in the stock list first."}</p>
+      <label className="block">Where it came from
+        <select aria-label="Where it came from" className={INPUT} disabled={off} value={p.assertion.sourceKind} onChange={e => p.onChange({ sourceKind: e.target.value as Assertion["sourceKind"] })}>
+          <option value="owner_label">Label</option>
+          <option value="owner_tasting">Team tasting</option>
+          <option value="producer_document">Producer document</option>
+        </select>
+      </label>
+      <label className="block">Which label, tasting or document
+        <input aria-label="Which label, tasting or document" className={INPUT} maxLength={1000} value={p.assertion.sourceRef} disabled={off} onChange={e => p.onChange({ sourceRef: e.target.value })} />
+      </label>
+      <label className="block">When you noted it
+        <input type="datetime-local" aria-label="When you noted it" className={INPUT} value={toLocalInput(p.assertion.observedAt)} disabled={off} onChange={e => p.onChange({ observedAt: fromLocalInput(e.target.value) })} />
+      </label>
+      <label className="block">Grapes, separated by commas
+        <input aria-label="Grapes, separated by commas" className={INPUT} maxLength={2000} value={p.assertion.grapes} disabled={off} onChange={e => p.onChange({ grapes: e.target.value })} />
+      </label>
+      {SELECTS.map(([field, label, values]) => <label key={field} className="block">{label}
+        <select aria-label={label} className={INPUT} value={p.assertion[field]} disabled={off} onChange={e => p.onChange({ [field]: e.target.value })}>
+          <option value="">Not known</option>
+          {values.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+        </select>
+      </label>)}
+      <label className="flex min-h-11 items-start gap-sm">
+        <input type="checkbox" className="mt-xs size-5 shrink-0" checked={p.consent} disabled={off} onChange={e => p.onConsent(e.target.checked)} />
+        <span>I have the right to share this source, and I agree these wine facts are saved permanently.</span>
+      </label>
+      <label className="block">Type {CONFIRM_WORD} to confirm
+        <input aria-label={`Type ${CONFIRM_WORD} to confirm`} className={INPUT} value={p.word} maxLength={6} disabled={off} onChange={e => p.onWord(e.target.value)} />
+      </label>
+      <PressButton disabled={off || !p.selected || !p.consent || p.word !== CONFIRM_WORD} onClick={p.onSubmit}>Save wine facts</PressButton>
+    </div>
+  </ActionIsland>;
+}

@@ -15,7 +15,7 @@ describe("discovery client strict receipts and handoff",()=>{
   vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({scope:reordered,canonicalRequest:JSON.stringify(assertion),receipt})));
   expect((await submitAssertion(assertion)).status).toBe("confirmed");
   vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({private:"SYNTHETIC_NOT_FOR_ERROR_COPY"})));
-  await expect(loadDiscovery("")).rejects.toThrow("Stock data could not be verified. Retry discovery.");
+  await expect(loadDiscovery("")).rejects.toThrow("The stock list couldn't be read. Try again.");
  });
 
 });

@@ -1,0 +1,89 @@
+"use client";
+import styles from "../service/pilot-flow.module.css";
+import { CapsuleThumb } from "@/components/terroir-ui/capsule-thumb";
+import { PressButton } from "@/components/terroir-ui/press-button";
+import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
+import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
+import { formatVenueTime } from "../today/venue-time";
+import { SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
+import { FILTER_OPTIONS, INPUT, evidenceWords, factsLine, plural, sourceKindLabel, wineLabel } from "./discovery-words";
+
+export type Availability = { packageId: string; destination: string; checkedAt: string };
+
+type Props = {
+  stock: AdviceCandidate[]; visible: AdviceCandidate[]; task: "pairing" | "occasion";
+  adviceOn: boolean; selectionIds: string[]; selectionNotice: string;
+  query: string; filter: EvidenceFilter; busy: boolean; blocked: boolean;
+  destination: "service" | "collection"; availability: Availability | null; canChooseForFacts: boolean;
+  onQuery: (value: string) => void; onFilter: (value: EvidenceFilter) => void; onRefresh: () => void;
+  onToggle: (c: AdviceCandidate) => void; onCheck: (c: AdviceCandidate) => void; onContinue: (c: AdviceCandidate) => void;
+  onChooseForFacts: (c: AdviceCandidate) => void;
+};
+
+/** The wines in stock: search, filter and the per-wine actions. Works whether or not advice is connected. */
+export function StockList(p: Props) {
+  const chosen = p.selectionIds.length;
+  const status = p.adviceOn
+    ? `${plural(p.visible.length, "wine", "wines")} shown · ${chosen} of ${SHORTLIST_LIMIT} chosen for advice. ${p.selectionNotice || (chosen === SHORTLIST_LIMIT ? "Remove a chosen wine to add another." : "Filtering keeps your choices.")}`
+    : `${plural(p.visible.length, "wine", "wines")} shown.`;
+  return <section aria-labelledby="discovery-stock-heading">
+    <h2 id="discovery-stock-heading" className="font-serif text-subheading">In stock · {plural(p.stock.length, "wine", "wines")}</h2>
+    <p className="mt-xs text-control text-grey">Listed A to Z. Wine facts are what your team recorded from a label, tasting or producer document, with the date they noted it.</p>
+    <div className="mt-md grid gap-sm">
+      <label className="grid gap-xs">Search by wine, producer, vintage, size or grape
+        <input type="search" aria-label="Search wines in stock" className={INPUT} value={p.query} disabled={p.busy} onChange={e => p.onQuery(e.target.value)} />
+      </label>
+      <label className="grid gap-xs">Filter by wine facts
+        <select aria-label="Filter by wine facts" className={INPUT} value={p.filter} disabled={p.busy} onChange={e => p.onFilter(e.target.value as EvidenceFilter)}>
+          {FILTER_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <p role="status" aria-atomic="true" className="text-control">{status}</p>
+      <PressButton className="w-full sm:w-auto" disabled={p.busy || p.blocked} onClick={p.onRefresh}>Refresh stock</PressButton>
+    </div>
+    <div className="mt-md space-y-md">{p.visible.map(c => <WineCard key={c.packageId} c={c} {...p} />)}</div>
+    {!p.stock.length ? <p className="mt-sm">No wines are in stock here right now.</p>
+      : !p.visible.length ? <p className="mt-sm">No wines match this search and filter.{p.adviceOn ? " Your chosen wines are unchanged." : ""}</p> : null}
+  </section>;
+}
+
+function WineCard({ c, ...p }: Props & { c: AdviceCandidate }) {
+  const status = evidenceStatus(c, p.task);
+  const included = p.selectionIds.includes(c.packageId);
+  const vintage = c.vintageYear !== null ? null : c.vintageKind === "non_vintage" ? "NV" : "Vintage unknown";
+  const checkedAt = p.availability?.packageId === c.packageId ? formatVenueTime(p.availability.checkedAt) : null;
+  return <article className="break-words rounded-card border border-rule bg-surface p-md">
+    <div className={styles.wineRow}>
+      <CapsuleThumb label={`${c.vintageYear ?? vintage} · ${c.volumeMl} ml`} />
+      <div className="min-w-0">
+        <h3 className={styles.wineTitle}>{c.wineName}</h3>
+        <p className="mt-xs text-control text-ink-soft">{c.producerName}</p>
+        <p className="mt-xs text-control">{vintage === null ? <span className={styles.mono}>{c.vintageYear}</span> : vintage} · <span className={styles.mono}>{c.volumeMl}</span> ml</p>
+      </div>
+    </div>
+    <div className={styles.facts}>
+      <p><strong>{c.sealedPackages}</strong><span>{c.sealedPackages === 1 ? "sealed package" : "sealed packages"}</span></p>
+      <p><strong>{c.openBottles}</strong><span>{c.openBottles === 1 ? "open bottle with wine" : "open bottles with wine"}</span></p>
+    </div>
+    {p.adviceOn && <>
+      <label className="mt-sm flex min-h-11 items-center gap-sm text-control">
+        <input type="checkbox" aria-label={`Ask about ${wineLabel(c)}`} aria-disabled={!included && p.selectionIds.length >= SHORTLIST_LIMIT} className="size-5 shrink-0" checked={included} disabled={p.busy || p.blocked} onChange={() => p.onToggle(c)} />
+        <span>Ask about this wine</span>
+      </label>
+      <p className={`mt-xs text-control ${status !== "ready" ? styles.riskNote : ""}`}>Wine facts: {evidenceWords(status)}{status !== "ready" ? ". Advice can't rank this wine for this request." : ""}</p>
+    </>}
+    {c.evidence.map(e => <div key={e.assertionId} className="mt-xs break-words text-control text-grey">
+      <p>{sourceKindLabel(e.sourceKind)} · {e.sourceRef} · noted {formatVenueTime(e.observedAt) ?? "on an unknown date"}</p>
+      <p>{factsLine(e.facts)}</p>
+    </div>)}
+    {!c.evidence.length && <p className="mt-xs text-control text-grey">No wine facts recorded. Nothing is guessed from the name.</p>}
+    <div className="mt-md flex flex-wrap items-start gap-sm">
+      <PressButton disabled={p.busy || p.blocked} onClick={() => p.onCheck(c)}>Recheck availability</PressButton>
+      {p.availability?.packageId === c.packageId && <div className="basis-full space-y-sm">
+        <p className="text-control">In stock {checkedAt ? `as of ${checkedAt}` : "when checked"}. {p.destination === "service" ? "Service" : "The collection"} checks again before anything changes.</p>
+        <PressButton disabled={p.busy || p.blocked} onClick={() => p.onContinue(c)}>Continue to {p.destination}</PressButton>
+      </div>}
+      {p.canChooseForFacts && <PressButton disabled={p.busy || p.blocked} onClick={() => p.onChooseForFacts(c)}>Record facts for this wine</PressButton>}
+    </div>
+  </article>;
+}
