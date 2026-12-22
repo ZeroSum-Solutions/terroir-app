@@ -64,8 +64,9 @@ export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLoc
    if(!accessCurrent()||generation!==epoch.current)return;if(outcome.status==="blocked")throw new Error("dispatch_blocked");
    const next=settleVenuePlaceSnapshot(retained,exactRequest,outcome);if(!next)throw new Error("retained");restore(next.value,next);
    if(outcome.status==="confirmed")onCommitted();
-  }catch{if(accessCurrent()&&generation===epoch.current){setBlocked(true);setNotice("Your account or the saved place change changed. Your text is still here; reload the page.");}}
-  finally{if(accessCurrent()&&generation===epoch.current){sending.current=false;setBusy(false);}}
+  }catch{if(accessCurrent()&&generation===epoch.current){setBlocked(true);setNotice("Something changed while this was being sent, so it may not have gone through. Your text is still here. Reload the page to check.");}}
+  // Refreshing stock renews access, so this send's own lock can't wait on the old access.
+  finally{if(generation===epoch.current){sending.current=false;setBusy(false);}}
  }
 
  function clear(){if(!accessCurrent()||!recovery||sending.current||loadingRef.current||blocked)return;const next=clearVenuePlace(recovery);if(next){restore(next);setConfirmed(false);refresh();}else{setBlocked(true);setNotice("The saved place change was changed in another tab. It is still kept; reload the page.");}}

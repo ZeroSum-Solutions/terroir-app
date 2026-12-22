@@ -158,7 +158,7 @@ describe("two visible clients and absent/delayed storage events", () => {
     const serviceRaw = localStorage.getItem(serviceFormKey(user, scope)), journalRaw = localStorage.getItem(physicalRecoveryKey(user, scope, "service"));
     await act(async () => { await finish(); await checked.promise; });
     expect(readVenuePlaceRecovery(user, scope).journal?.status).toBe("uncertain");
-    expect(a.textContent).toContain("Your text is still here; reload the page");
+    expect(a.textContent).toContain("Your text is still here. Reload the page to check");
     expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(serviceRaw);
     expect(localStorage.getItem(physicalRecoveryKey(user, scope, "service"))).toBe(journalRaw);
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);

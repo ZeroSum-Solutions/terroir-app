@@ -130,7 +130,7 @@ describe("service access on the screen", () => {
     const choose = (label: string, value: string) => act(async () => { const select = field(label); select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
     await press("Places and moving bottles"); await vi.waitFor(() => expect(field("Place action")).not.toBeNull());
     await choose("Place action", "move"); expect(field("Sealed bottle to move").options).toHaveLength(2);
-    await choose("Sealed bottle to move", sealed.bottleId); await press("Move this bottle");
+    await choose("Sealed bottle to move", sealed.bottleId); await press("Use this bottle");
     expect(container.textContent).toContain(`Moving bottle ${sealed.bottleId.slice(-6)} from Bin A5`);
     expect(actions()).toHaveLength(0); expect(container.querySelector("form")).toBeNull();
   });

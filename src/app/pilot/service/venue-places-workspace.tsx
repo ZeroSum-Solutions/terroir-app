@@ -1,11 +1,12 @@
 "use client";
-import {useEffect} from "react";
+import {useEffect,useId,useRef} from "react";
 import {PressButton} from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import type {LocatedBottle} from "@/domains/custody/stock-read";
 import {venuePlacePath, type VenuePlace} from "@/domains/custody/venue-place-contract";
 import type {useVenuePlaces} from "./use-venue-places";
 import {bottleStatusWord, refsFor, shortRef} from "./service-words";
+import {missingFromVenuePlace, tidyVenuePlaceText} from "./venue-place-missing";
 
 const INPUT="mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled";
 const KIND:Record<VenuePlace["kind"],string>={venue:"Whole venue",room:"Room",bin:"Bin"};
@@ -23,25 +24,31 @@ function placeNamer(places:readonly VenuePlace[]){
 
 export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,locked,lockedHint,controller:p}:{selected:LocatedBottle|null;locked:boolean;lockedHint?:string;controller:ReturnType<typeof useVenuePlaces>}&BottleChoice){
  const activate=p.activate;useEffect(()=>activate(),[activate]);
+ // The form and the sent change take turns on screen, so focus follows whichever one replaced the other. A saved change found on opening moves nothing.
+ const nextId=useId(),formRef=useRef<HTMLDivElement>(null),sentRef=useRef<HTMLElement>(null),shown=useRef<string|null|undefined>(undefined);
+ const sentKey=p.current?p.current.recovery.journal?.request.operationKey??null:undefined;
+ useEffect(()=>{if(sentKey===undefined)return;const before=shown.current;shown.current=sentKey;if(before===undefined||before===sentKey)return;(sentKey===null?formRef:sentRef).current?.focus();},[sentKey]);
  if(!p.current||!p.draft)return <div className="space-y-md"><p role="status">{p.notice||"Loading places…"}</p><PressButton disabled={p.busy} onClick={p.refresh}>Load places again</PressButton></div>;
  const{workspace,recovery}=p.current,d=p.draft,journal=recovery.journal,name=placeNamer(workspace.places);
  const eligible=workspace.places.filter(place=>{try{venuePlacePath(workspace.places,place.placeId);return true;}catch{return false;}});
  const{managePlaces,placeSealed}=workspace.permissions,command=journal?.request.command;
- return <div className="min-w-0 space-y-md">
+ const allowed=d.mode==="create"?managePlaces:placeSealed,missing=allowed?missingFromVenuePlace(d):null,next=p.locked?null:missing??(allowed&&!p.confirmed?"Tick the box once you’ve checked it.":null);
+ return <div ref={formRef} tabIndex={-1} className="min-w-0 space-y-md focus-ring">
   <p className="text-control">Add a room or bin, or move a sealed bottle to another place. Moving a bottle doesn’t change how much stock you have.</p>
   {p.notice&&<p role="status">{p.notice}</p>}
   {locked&&lockedHint&&<p role="status" className="text-control text-ink-soft">{lockedHint}</p>}
   <PressButton disabled={p.loading||p.busy||p.pending||p.blocked} onClick={p.refresh}>Refresh places</PressButton>
-  {journal&&command&&<section className="break-words rounded-card border border-rule p-sm" aria-label="Last place change">
+  {journal&&command&&<section ref={sentRef} tabIndex={-1} className="space-y-sm break-words rounded-card border border-rule p-sm focus-ring" aria-label="Last place change">
    <h4 className="font-serif text-subheading">{HEADING[journal.status]}</h4>
    {command.kind==="move"?<p>Move bottle {refText(command.bottleId)} from {name(command.sourcePlaceId)} to {name(command.destinationPlaceId)}</p>
     :<p>Add {KIND[command.placeKind].toLowerCase()} “{command.name}” in {name(command.parentId)}</p>}
    {journal.receipt?.replayed&&<p>This was already recorded, so it wasn’t recorded twice.</p>}
    {p.pending?<PressButton disabled={p.busy||p.blocked||locked} onClick={()=>void p.send()}>Check and send the place change again</PressButton>
-    :<PressButton disabled={p.busy||p.blocked} onClick={p.clear}>Clear this place change</PressButton>}
+    :<PressButton disabled={p.busy||p.blocked} onClick={p.clear}>{journal.status==="confirmed"?"Done":"Clear this place change"}</PressButton>}
    {journal.status==="rejected"&&<p>Places or the bottle changed before this arrived. Clear it, then try again.</p>}
   </section>}
   {!managePlaces&&!placeSealed&&<p>Your account can’t add places or move bottles here. Ask the restaurant’s owner if you need to.</p>}
+  {!journal&&<>
   <label className="block text-control">What do you want to do?<SelectField aria-label="Place action" className={INPUT} value={d.mode} disabled={p.locked} onChange={e=>p.change({mode:e.target.value as "create"|"move"})}>
    <option value="create">Add a room or bin</option><option value="move">Move the chosen sealed bottle</option></SelectField></label>
   {d.mode==="create"?<>
@@ -55,18 +62,20 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
    {choices?<label className="block text-control">Sealed bottle<SelectField aria-label="Sealed bottle to move" className={INPUT} value={choices.some(row=>row.bottle.bottleId===selected?.bottle.bottleId)?selected?.bottle.bottleId:""} disabled={p.locked||!placeSealed||!choices.length} onChange={e=>{if(e.target.value)onChoose?.(e.target.value);}}>
     <option value="">{choices.length?"Choose a sealed bottle":"No sealed bottles are set up here"}</option>{choices.map(row=><option key={row.bottle.bottleId} value={row.bottle.bottleId}>{row.identity.wineName} · {row.locationLabel} · bottle {refText(row.bottle.bottleId)}</option>)}</SelectField></label>
    :<p className="break-words">Chosen bottle: {selected?`${selected.identity.wineName} · ${selected.locationLabel} · ${bottleStatusWord(selected.bottle.status)} · bottle ${refText(selected.bottle.bottleId)}`:"none. Choose a sealed bottle above."}</p>}
-   <PressButton disabled={p.locked||!placeSealed||!selected||selected.bottle.status!=="sealed"} onClick={()=>{if(selected)p.change({bottle:selected.bottle,packageId:selected.identity.packageId,sourcePlaceId:selected.custodyLocationId,destinationPlaceId:null});}}>Move this bottle</PressButton>
+   <PressButton disabled={p.locked||!placeSealed||!selected||selected.bottle.status!=="sealed"} onClick={()=>{if(selected)p.change({bottle:selected.bottle,packageId:selected.identity.packageId,sourcePlaceId:selected.custodyLocationId,destinationPlaceId:null});}}>Use this bottle</PressButton>
    {d.bottle&&<p className="break-words">Moving bottle {refText(d.bottle.bottleId)} from {name(d.sourcePlaceId)} · {d.bottle.remainingMl} of {d.bottle.capturedCapacityMl} ml. Choosing another bottle above won’t change this.</p>}
    <label className="block text-control">Move to<SelectField aria-label="Destination place" className={INPUT} value={d.destinationPlaceId??""} disabled={p.locked||!placeSealed} onChange={e=>p.change({destinationPlaceId:e.target.value||null})}>
     <option value="">Choose the new place</option>{eligible.filter(place=>place.placeId!==d.sourcePlaceId).map(place=><option key={place.placeId} value={place.placeId}>{name(place.placeId)} · {KIND[place.kind]}</option>)}</SelectField></label>
    <label className="block text-control">Why is it moving?<input aria-label="Move reason" className={INPUT} value={d.reason} maxLength={400} disabled={p.locked||!placeSealed} onChange={e=>p.change({reason:e.target.value})}/></label>
   </>}
-  <label className="flex min-h-11 items-start gap-sm text-control"><input className="mt-xs size-5 shrink-0" type="checkbox" aria-label="I checked this place change" checked={p.confirmed} disabled={p.locked} onChange={e=>p.setConfirmed(e.target.checked)}/>
+  <label className="flex min-h-11 items-start gap-sm text-control"><input className="mt-xs size-5 shrink-0" type="checkbox" aria-label="I checked this place change" checked={p.confirmed} disabled={p.locked||!allowed||!!missing} onChange={e=>{const tidy=e.target.checked?tidyVenuePlaceText(d):null;if(tidy)p.change(tidy);p.setConfirmed(e.target.checked);}}/>
    <span>{d.mode==="move"?"This sealed bottle is in front of me and the new place is right.":"The name, room or bin, and where it goes are right."}</span></label>
+  {next&&<p id={nextId}>{next}</p>}
   <div className="flex flex-wrap gap-sm">
-   <PressButton disabled={p.locked||!p.confirmed||(d.mode==="create"?!managePlaces:!placeSealed)} onClick={()=>void p.send()}>{d.mode==="create"?"Add place":"Move bottle"}</PressButton>
-   <PressButton disabled={p.busy||p.pending||p.blocked||!!journal} onClick={p.clear}>Clear this change</PressButton>
+   <PressButton aria-describedby={next?nextId:undefined} disabled={p.locked||!p.confirmed||!allowed||!!missing} onClick={()=>void p.send()}>{d.mode==="create"?"Add place":"Move bottle"}</PressButton>
+   <PressButton disabled={p.busy||p.pending||p.blocked} onClick={p.clear}>Clear this change</PressButton>
   </div>
+  </>}
   <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">All places ({workspace.places.length})</summary>
    <ul className="space-y-xs">{workspace.places.map(place=><li key={place.placeId} className="break-words">{place.kind==="venue"?place.name:name(place.placeId)} · {KIND[place.kind]}{place.active?"":" · no longer used"}</li>)}</ul></details>
  </div>;
