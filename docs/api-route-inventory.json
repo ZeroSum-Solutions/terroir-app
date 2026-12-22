@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 133,
-  "discoveredOperationCount": 160,
+  "routeFileCount": 138,
+  "discoveredOperationCount": 167,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -996,6 +996,50 @@
       }
     },
     {
+      "operationId": "api:GET:/api/pilot/setup",
+      "method": "GET",
+      "path": "/api/pilot/setup",
+      "source": {
+        "file": "src/app/api/pilot/setup/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/setup",
+      "method": "POST",
+      "path": "/api/pilot/setup",
+      "source": {
+        "file": "src/app/api/pilot/setup/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/setup/venues",
+      "method": "POST",
+      "path": "/api/pilot/setup/venues",
+      "source": {
+        "file": "src/app/api/pilot/setup/venues/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/setup/wines",
+      "method": "POST",
+      "path": "/api/pilot/setup/wines",
+      "source": {
+        "file": "src/app/api/pilot/setup/wines/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
       "operationId": "api:GET:/api/pilot/stock",
       "method": "GET",
       "path": "/api/pilot/stock",
@@ -1014,6 +1058,39 @@
         "file": "src/app/api/pilot/stock/export/route.ts",
         "exportKind": "function-declaration",
         "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/team",
+      "method": "GET",
+      "path": "/api/pilot/team",
+      "source": {
+        "file": "src/app/api/pilot/team/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/team",
+      "method": "POST",
+      "path": "/api/pilot/team",
+      "source": {
+        "file": "src/app/api/pilot/team/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/team/revoke",
+      "method": "POST",
+      "path": "/api/pilot/team/revoke",
+      "source": {
+        "file": "src/app/api/pilot/team/revoke/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
         "moduleSpecifier": null
       }
     },
