@@ -50,7 +50,7 @@ describe("service access on the screen", () => {
     expect(container.querySelector('[aria-label="Open bottles"]')).toBeNull();
     const note = container.querySelector('[aria-label="Your access"]')!;
     expect(note.textContent).toContain("You can’t record pours, waste, or open and close bottles here");
-    expect(note.textContent).toContain("Ask a manager");
+    expect(note.textContent).toContain("Ask the restaurant’s owner");
     const link = note.querySelector("a")!;
     expect(link.textContent).toBe("Go to Receive stock");
     expect(link.getAttribute("href")).toBe(`/pilot/receiving?businessId=${scope.tenantId}&venueId=${scope.venueId}`);

@@ -40,7 +40,7 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
     :<PressButton disabled={p.busy||p.blocked} onClick={p.clear}>Clear this place change</PressButton>}
    {journal.status==="rejected"&&<p>Places or the bottle changed before this arrived. Clear it, then try again.</p>}
   </section>}
-  {!managePlaces&&!placeSealed&&<p>Your account can’t add places or move bottles here. Ask a manager if you need to.</p>}
+  {!managePlaces&&!placeSealed&&<p>Your account can’t add places or move bottles here. Ask the restaurant’s owner if you need to.</p>}
   <label className="block text-control">What do you want to do?<SelectField aria-label="Place action" className={INPUT} value={d.mode} disabled={p.locked} onChange={e=>p.change({mode:e.target.value as "create"|"move"})}>
    <option value="create">Add a room or bin</option><option value="move">Move the chosen sealed bottle</option></SelectField></label>
   {d.mode==="create"?<>
