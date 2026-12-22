@@ -11,7 +11,7 @@ through a runner that commits when the file ends.
 
 | Schedule | Steps | Required observation |
 |---|---|---|
-| REPEATABLE READ refusal | `repeatable-read.sql` (one backend). | Read and write setup calls each raise 25001 `SETUP_READ_COMMITTED_REQUIRED` before any read or lock. The notice `RR_REFUSED both` appears. |
+| REPEATABLE READ refusal | `repeatable-read.sql` (one backend). | Read and write setup calls each raise 25001 `SETUP_READ_COMMITTED_REQUIRED` before any table row is read or locked. The notice `RR_REFUSED both` appears. |
 | Actor SHARE admits stock writes | H runs `hold-actor-key-share.sql` and stays open. Then A runs `setup-call.sql`. | A's setup write returns `update_venue` while H is still open. The SHARE lock does not conflict with the KEY SHARE that a stock write's actor foreign key takes. |
 | Actor SHARE holds off a disable | A stays open. M runs `disable-actor.sql`. The observer runs `observe.sql`. | M is `active`, waits on `Lock` and is blocked by `terroir-0175-A`, and has not returned. After A rolls back, M returns `disable_done`. Roll M back. |
 

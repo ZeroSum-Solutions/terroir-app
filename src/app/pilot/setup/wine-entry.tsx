@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { addWinesResultSchema, SETUP_WINE_BATCH_LIMIT, wineLineSchema, type AddWinesResult, type WineLine } from "@/domains/setup/onboarding-contract";
-import { describeVintage, describeVolume, parseWineList, wineIdentity, type WineProblem } from "@/domains/setup/wine-csv";
+import { describeVintage, describeVolume, keptRows, parseWineList, wineIdentity, type WineProblem } from "@/domains/setup/wine-csv";
 import { INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard } from "./setup-api";
 import { WineLineForm } from "./wine-line-form";
 
@@ -28,23 +28,6 @@ function resultLine(result: AddWinesResult): string {
     result.alreadyListed > 0 ? `${result.alreadyListed} were already on the list` : null,
   ].filter(Boolean);
   return `Saved to the wine list: ${parts.join(", ")}.`;
-}
-
-/**
- * Rows that were not added stay in the paste box, numbered as they now stand there, so each can be fixed and read
- * again. A repeat of a wine already taken is only reported.
- */
-function keptRows(problems: WineProblem[]): { paste: string; problems: WineProblem[] } {
-  let line = 1;
-  const kept: string[] = [];
-  const numbered = problems.map((problem) => {
-    if (!problem.retry) return { ...problem, row: 0 };
-    kept.push(problem.text);
-    const row = line;
-    line += problem.text.split(/\r\n|\n|\r/).length;
-    return { ...problem, row };
-  });
-  return { paste: kept.join("\n"), problems: numbered };
 }
 
 export function WineEntry({ account, businessId, venueId, venueName, onSaved }: { account: string; businessId: string; venueId: string; venueName: string; onSaved: () => void }) {
@@ -81,7 +64,7 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
     const parsed = parseWineList(draft.paste);
     if (parsed.wines.length === 0 && parsed.problems.length === 0) { setProblems([]); setMessage("Paste at least one row first."); return; }
     setMessage(null);
-    const kept = keptRows(parsed.problems);
+    const kept = keptRows(parsed);
     const duplicates = addToReview(parsed.wines.map((wine) => ({ line: wine.line, assumedSize: wine.assumedSize })), kept.paste);
     setProblems([...kept.problems, ...duplicates]);
   }
@@ -129,7 +112,7 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
       {problems.length > 0 ? (
         <section aria-labelledby="wine-problems" className="rounded-card border border-risk-ink bg-risk-wash p-md">
           <h3 id="wine-problems" className="text-control font-medium text-risk-ink">{problems.length === 1 ? "1 row was not added" : `${problems.length} rows were not added`}</h3>
-          {problems.some((problem) => problem.retry) ? <p className="text-control text-ink-soft">Rows to fix are left in the box above, numbered as they are there. Fix them and read them again.</p> : null}
+          {problems.some((problem) => problem.retry) ? <p className="text-control text-ink-soft">Rows to fix are left in the box above, under a row that names the columns. Fix them and read them again.</p> : null}
           <ul className="mt-xs grid gap-2xs text-control">
             {problems.map((problem, index) => <li key={`${problem.row}:${index}`}>{problem.row > 0 ? `Row ${problem.row}: ` : ""}<span className="break-words">{problem.text}</span> — {problem.reason}</li>)}
           </ul>

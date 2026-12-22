@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { revokeResultSchema, setAccessResultSchema, type AccessRole, type TeamList } from "@/domains/setup/onboarding-contract";
 import { CARD, INPUT, sendSetup, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
@@ -21,10 +21,19 @@ export function TeamPanel({ businessName, team, version, onChanged }: { business
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<AccessRole>("server");
   const [venueId, setVenueId] = useState("");
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const removed = useRef(false);
   const answerGuard = useAnswerGuard();
   const busy = sending || waitingFor === version;
   useLeaveGuard(busy || email.trim() !== "");
   const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : team.venues[0]?.venueId ?? "";
+
+  // Removing someone takes their row, and the focus in it, off the page: move on to the list's heading.
+  useEffect(() => {
+    if (!removed.current) return;
+    removed.current = false;
+    if (!document.activeElement || document.activeElement === document.body) listHeading.current?.focus();
+  }, [version]);
 
   async function perform(send: () => Promise<Outcome>): Promise<boolean> {
     if (busy) return false;
@@ -50,6 +59,7 @@ export function TeamPanel({ businessName, team, version, onChanged }: { business
     if (action.kind === "change") return setAccess(action.member.email ?? "", action.role, action.venueId);
     return perform(async () => {
       const sent = await sendSetup("/api/pilot/team/revoke", revokeResultSchema, { body: { businessId: team.businessId, grantId: action.member.grantId } });
+      removed.current = sent.ok;
       return sent.ok ? { ok: true, text: sent.data.outcome === "revoked" ? "Access removed." : "That access was already removed." } : { ok: false, text: sent.message };
     });
   }
@@ -74,7 +84,7 @@ export function TeamPanel({ businessName, team, version, onChanged }: { business
       </form>
       {notice ? <p role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p> : null}
       <section aria-labelledby="team-list">
-        <h2 id="team-list" className="font-serif text-subheading break-words">Who has access to {businessName}</h2>
+        <h2 id="team-list" ref={listHeading} tabIndex={-1} className="focus-ring font-serif text-subheading break-words">Who has access to {businessName}</h2>
         <ul className="mt-sm border-t border-rule">
           {team.members.map((member) => <MemberRow key={member.grantId} member={member} venues={team.venues} busy={busy} onAction={onAction} />)}
         </ul>

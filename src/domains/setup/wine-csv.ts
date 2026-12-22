@@ -12,7 +12,8 @@ export const DEFAULT_VOLUME_ML = 750;
 export type ParsedWine = { row: number; line: WineLine; assumedSize: boolean };
 /** `retry` is true when the row should be fixed and read again; false when it repeats a wine that was taken. */
 export type WineProblem = { row: number; text: string; reason: string; retry: boolean };
-export type ParsedWineList = { wines: ParsedWine[]; problems: WineProblem[]; tooMany: boolean };
+type Delimiter = "," | "\t";
+export type ParsedWineList = { delimiter: Delimiter; wines: ParsedWine[]; problems: WineProblem[]; tooMany: boolean };
 
 const HEADER_FIRST = new Set(["producer", "maker", "winery", "domaine", "estate"]);
 const HEADER_SECOND = new Set(["wine", "name", "wine name", "cuvee", "cuvée", "label"]);
@@ -20,7 +21,6 @@ function isHeader(cells: string[]): boolean {
   return HEADER_FIRST.has((cells[0] ?? "").toLowerCase()) && HEADER_SECOND.has((cells[1] ?? "").toLowerCase());
 }
 
-type Delimiter = "," | "\t";
 /** One pasted row: its first line number, its text as pasted, its cells, or why its cells can't be read. */
 export type PastedRecord = { row: number; raw: string; cells: string[]; trouble: string | null; others: boolean };
 
@@ -131,7 +131,7 @@ function rowTrouble(record: PastedRecord, delimiter: Delimiter): string | null {
   if (delimiter === "\t" && record.cells.length === 4) return null;
   return delimiter === ","
     ? "This row has a tab between values, but the list is separated by commas. Use one or the other."
-    : "The list is separated by tabs, but this row also has commas, so the columns can't be told apart. Use tabs between all four columns.";
+    : "The list is separated by tabs, but this row also has commas, so the columns can't be told apart. Use tabs between all four columns, or add this wine by typing it in.";
 }
 
 export function parseWineList(text: string): ParsedWineList {
@@ -143,7 +143,7 @@ export function parseWineList(text: string): ParsedWineList {
   for (const record of readRecords(text, delimiter)) {
     if (record.raw.trim() === "") continue;
     const { row, cells } = record;
-    const problem = (reason: string, retry = true) => { problems.push({ row, text: record.raw.trim(), reason, retry }); };
+    const problem = (reason: string, retry = true) => { problems.push({ row, text: record.raw, reason, retry }); };
     const header = first && !record.trouble && isHeader(cells);
     first = false;
     if (header) continue;
@@ -165,7 +165,25 @@ export function parseWineList(text: string): ParsedWineList {
     seen.set(identity, row);
     wines.push({ row, line: checked.data, assumedSize: volume === null });
   }
-  return { wines, problems, tooMany: wines.length > SETUP_WINE_BATCH_LIMIT };
+  return { delimiter, wines, problems, tooMany: wines.length > SETUP_WINE_BATCH_LIMIT };
+}
+
+/**
+ * The paste box after a read: the rows still to fix, exactly as pasted, numbered as they now stand there. A row naming
+ * the columns goes first, so the rows keep the separator they were read with whichever of them comes first or is fixed.
+ * A repeat of a wine already taken is only reported (row 0).
+ */
+export function keptRows({ delimiter, problems }: Pick<ParsedWineList, "delimiter" | "problems">): { paste: string; problems: WineProblem[] } {
+  const kept = [["Producer", "Wine", "Vintage", "Size"].join(delimiter)];
+  let line = 2;
+  const numbered = problems.map((problem) => {
+    if (!problem.retry) return { ...problem, row: 0 };
+    kept.push(problem.text);
+    const row = line;
+    line += problem.text.split(/\r\n|\n|\r/).length;
+    return { ...problem, row };
+  });
+  return { paste: kept.length > 1 ? kept.join("\n") : "", problems: numbered };
 }
 
 export function describeVintage(line: Pick<WineLine, "vintageKind" | "vintageYear">): string {

@@ -31,14 +31,19 @@ export function MemberRow({ member, venues, busy, onAction }: {
   const venueOpen = member.scope === "business" || venues.some((venue) => venue.venueId === member.venueId);
   const canEdit = !member.self && member.email !== null && venueOpen;
 
-  // Focus follows the inline form: into it when it opens, back to the button that opened it when it closes.
+  // A venue can close while the form is open; never send one that is no longer offered.
+  const chosenVenue = venues.some((venue) => venue.venueId === venueId) ? venueId : venues[0]?.venueId ?? "";
+
+  // Focus follows the inline form: into it when it opens, back to the button that opened it when it closes. After a
+  // save that button stays disabled until the list is read again, so the return waits for it.
+  useEffect(() => { if (mode !== "view") group.current?.focus(); }, [mode]);
   useEffect(() => {
-    if (mode !== "view") { group.current?.focus(); return; }
+    if (mode !== "view" || busy) return;
     const from = returnTo.current;
     returnTo.current = null;
     if (from === "change") changeButton.current?.focus();
     else if (from === "remove") removeButton.current?.focus();
-  }, [mode]);
+  }, [mode, busy]);
 
   function setMode(next: Mode) {
     if (next === "view") returnTo.current = mode;
@@ -76,11 +81,11 @@ export function MemberRow({ member, venues, busy, onAction }: {
       {mode === "change" ? (
         <div ref={group} tabIndex={-1} role="group" aria-label={`Change access for ${who}`} className="grid gap-sm rounded-card border border-rule p-md focus-ring">
           {member.role === "custom" ? <p className="text-caption text-ink-soft">This access was set up another way. Saving replaces it with the role you choose here.</p> : null}
-          <AccessFields idPrefix={`member-${member.grantId}`} role={role} venueId={venueId} venues={venues} disabled={busy}
+          <AccessFields idPrefix={`member-${member.grantId}`} role={role} venueId={chosenVenue} venues={venues} disabled={busy}
             fixedVenue={member.scope === "venue" ? where : undefined}
             onChange={(change) => { if (change.role) setRole(change.role); if (change.venueId) setVenueId(change.venueId); }} />
           <div className="flex flex-wrap gap-xs">
-            <PressButton tone="primary" busy={busy} disabled={role !== "owner" && venueId === ""} onClick={() => void act({ kind: "change", member, role, venueId: role === "owner" ? null : venueId })}>Save access</PressButton>
+            <PressButton tone="primary" busy={busy} disabled={role !== "owner" && chosenVenue === ""} onClick={() => void act({ kind: "change", member, role, venueId: role === "owner" ? null : chosenVenue })}>Save access</PressButton>
             <PressButton disabled={busy} onClick={() => setMode("view")}>Keep as it is</PressButton>
           </div>
         </div>

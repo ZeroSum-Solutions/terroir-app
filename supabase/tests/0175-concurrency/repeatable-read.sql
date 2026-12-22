@@ -1,4 +1,4 @@
--- One session. A setup call under REPEATABLE READ is refused before it reads or locks anything (25001), so no check in
+-- One session. A setup call under REPEATABLE READ is refused before any table row is read or locked (25001), so no check in
 -- 0175 can run against a snapshot older than the lock it took. Rolled back.
 begin isolation level repeatable read;
 set local application_name='terroir-0175-rr';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readingTime } from "./reading-time";
-import { describeVintage, describeVolume, parseVintage, parseVolume, parseWineList, splitRow, wineIdentity } from "./wine-csv";
+import { describeVintage, describeVolume, keptRows, parseVintage, parseVolume, parseWineList, splitRow, wineIdentity } from "./wine-csv";
 
 describe("wine list reading", () => {
   it("reads a comma list with quoted values, and skips a header row", () => {
@@ -37,8 +37,8 @@ describe("wine list reading", () => {
     const strayTab = parseWineList("Domaine Example,Village\tRouge,2020,1500\nOther House,Blanc,2021,750");
     expect(strayTab.wines).toEqual([]);
     expect(strayTab.problems.map((problem) => [problem.row, problem.reason])).toEqual([
-      [1, "The list is separated by tabs, but this row also has commas, so the columns can't be told apart. Use tabs between all four columns."],
-      [2, "The list is separated by tabs, but this row also has commas, so the columns can't be told apart. Use tabs between all four columns."],
+      [1, "The list is separated by tabs, but this row also has commas, so the columns can't be told apart. Use tabs between all four columns, or add this wine by typing it in."],
+      [2, "The list is separated by tabs, but this row also has commas, so the columns can't be told apart. Use tabs between all four columns, or add this wine by typing it in."],
     ]);
 
     const laterTab = parseWineList("Domaine Example,Rouge,2020,750\nOther House,Village\tBlanc,2021,750");
@@ -82,6 +82,29 @@ describe("wine list reading", () => {
       [6, "Has more than four columns. Use producer, wine, vintage, bottle size."],
       [7, "Same wine as row 1 of this paste. It is added once."],
     ]);
+  });
+
+  it("reads kept rows a second time exactly as it did the first", () => {
+    const again = (text: string) => {
+      const read = parseWineList(text);
+      const kept = keptRows(read);
+      const second = parseWineList(kept.paste);
+      expect(second.wines).toEqual([]);
+      expect(second.problems.map(({ row, text: raw, reason }) => [row, raw, reason]))
+        .toEqual(kept.problems.filter((item) => item.retry).map(({ row, text: raw, reason }) => [row, raw, reason]));
+      return kept;
+    };
+    // A missing producer in a spreadsheet copy: the leading tab is the empty column.
+    expect(again("Domaine A\tRouge\t2020\t750\n\tVillage Blanc\t2021\t750").paste).toBe("Producer\tWine\tVintage\tSize\n\tVillage Blanc\t2021\t750");
+    // Rows without a tab in a tab list stay refused, whichever comes first.
+    expect(again("Domaine A\tRouge\t2020\t750\nMaison B, Chablis").paste).toBe("Producer\tWine\tVintage\tSize\nMaison B, Chablis");
+    again("Domaine A\tRouge\t2020\t750\nMaison B, Chablis\nC\tBlanc\t20\t750\t");
+    // A stray tab in a comma list never turns the rest into a tab list.
+    again("A,Red,2019,750\nB,Village\tBlanc,2021,750\nC,,2020,750");
+    // Rows that run over lines keep their place, and a repeat is reported without being kept.
+    const kept = again("A,Red,2019,750\n\"B\r\nTwo\",White,2020,750\na,red,2019,750\nC,,2020,750\nD,\"Rose,2020,750\nE,Gris,2020,750");
+    expect(kept.problems.map((item) => item.row)).toEqual([2, 0, 4, 5]);
+    expect(keptRows(parseWineList("A,Red,2019,750\na,red,2019,750")).paste).toBe("");
   });
 
   it("refuses control characters and names over 200 characters", () => {

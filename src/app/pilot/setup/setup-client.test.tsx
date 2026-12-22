@@ -118,8 +118,8 @@ describe("restaurant setup", () => {
     await act(async () => { type(container.querySelector("textarea[placeholder]"), "Domaine Example,Rouge,2020,750\nExample Estate,Blanc,2020,\n,No producer,2020,750"); });
     await act(async () => { button(container, "Read these rows").click(); });
     expect(container.textContent).toContain("1 row was not added");
-    expect(container.textContent).toContain("Row 1: ,No producer,2020,750");
-    expect((container.querySelector("textarea[placeholder]") as HTMLTextAreaElement).value).toBe(",No producer,2020,750");
+    expect(container.textContent).toContain("Row 2: ,No producer,2020,750");
+    expect((container.querySelector("textarea[placeholder]") as HTMLTextAreaElement).value).toBe("Producer,Wine,Vintage,Size\n,No producer,2020,750");
     expect(container.textContent).toContain("size not given, 750 ml used");
     expect(calls.some((call) => call.url === "/api/pilot/setup/wines")).toBe(false);
     await act(async () => { button(container, "Save 2 wines to the list").click(); });

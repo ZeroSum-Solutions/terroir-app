@@ -124,6 +124,7 @@ describe("team access", () => {
     expect(posts).toEqual([{ url: "/api/pilot/team/revoke", body: { businessId: id(1), grantId: id(6) } }]);
     expect(container.textContent).toContain("Access removed.");
     expect(container.textContent).not.toContain("server@example.test");
+    expect((document.activeElement as HTMLElement).id).toBe("team-list");
   });
 
   it("starts over for the next account and ignores a late answer meant for the previous one", async () => {
@@ -204,6 +205,27 @@ describe("team access", () => {
     await act(async () => { button(rows[1], "Save access")!.click(); });
     await settle();
     expect(posts.at(-1)).toEqual({ url: "/api/pilot/team", body: { businessId: id(1), venueId: id(2), email: "server@example.test", role: "receiver" } });
+    expect(document.activeElement).toBe(button(rows[1], "Change access"));
+  });
+
+  it("offers the venues open now when one closes while the form is open", async () => {
+    const wide = { ...server, scope: "business", venueId: null, venueName: null, role: "manager" };
+    let venues = [{ venueId: id(2), venueName: "Dining room" }, { venueId: id(3), venueName: "Bar" }];
+    routes = {
+      "GET /api/pilot/setup": () => Response.json(status),
+      "GET /api/pilot/team": () => Response.json({ ...listed([me, wide]), venues }),
+      "POST /api/pilot/team": () => Response.json({ version: 1, kind: "team_set_access", businessId: id(1), venueId: id(3), role: "manager", grantId: id(6), outcome: "changed" }),
+    };
+    const container = await mount();
+    const row = container.querySelectorAll("li")[1];
+    await act(async () => { button(row, "Change access")!.click(); });
+    venues = [venues[1]];
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    await settle();
+    await settle();
+    await act(async () => { button(row, "Save access")!.click(); });
+    await settle();
+    expect(posts.at(-1)?.body).toMatchObject({ venueId: id(3), role: "manager" });
   });
 
   it("lets an owner of two restaurants choose whose team to manage", async () => {
