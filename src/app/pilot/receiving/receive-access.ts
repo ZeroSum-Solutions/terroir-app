@@ -23,19 +23,26 @@ export type ReceiveAccess =
   | { kind: "unknown" }
   | { kind: "known"; canReceive: boolean; canCorrect: boolean };
 
+/** A stalled read never holds the screen: after this the server alone decides. */
+export const ACCESS_READ_MS = 6_000;
+
 export function useReceiveAccess(scope: PilotScopeView | null): ReceiveAccess {
   const key = scope ? `${scope.actorUserId ?? ""}:${scope.businessId}:${scope.venueId}` : "";
-  const stable = useMemo(() => scope, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [result, setResult] = useState<{ key: string; access: ReceiveAccess } | null>(null);
+  // A new object each time the key changes, passing through null while access is re-checked,
+  // so an answer from before the check is never reused for the same person and venue.
+  const request = useMemo(() => (scope ? { scope } : null), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [result, setResult] = useState<{ request: object; access: ReceiveAccess } | null>(null);
   useEffect(() => {
-    if (!stable) return;
+    if (!request) return;
     const controller = new AbortController();
-    loadReceiveAccess(stable, controller.signal).then(
-      (value) => { if (!controller.signal.aborted) setResult({ key, access: { kind: "known", ...value } }); },
-      () => { if (!controller.signal.aborted) setResult({ key, access: { kind: "unknown" } }); },
+    const settle = (access: ReceiveAccess) => { if (!controller.signal.aborted) { clearTimeout(timer); setResult({ request, access }); } };
+    const timer = setTimeout(() => { settle({ kind: "unknown" }); controller.abort(); }, ACCESS_READ_MS);
+    loadReceiveAccess(request.scope, controller.signal).then(
+      (value) => settle({ kind: "known", ...value }),
+      () => settle({ kind: "unknown" }),
     );
-    return () => controller.abort();
-  }, [stable, key]);
-  if (!scope) return { kind: "checking" };
-  return result?.key === key ? result.access : { kind: "checking" };
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [request]);
+  if (!scope || !request) return { kind: "checking" };
+  return result?.request === request ? result.access : { kind: "checking" };
 }

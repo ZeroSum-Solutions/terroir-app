@@ -22,13 +22,13 @@ function styleWord(style: string) { return style === "rose" ? "rosé" : style; }
 
 export const FILTER_OPTIONS: ReadonlyArray<readonly [EvidenceFilter, string]> = [
   ["all", "All wines"],
-  ["ready", "Facts complete"],
+  ["ready", "Enough facts for advice"],
   ["missing_evidence", "Facts missing"],
   ["conflicting_evidence", "Sources disagree"],
 ];
 
 export function evidenceWords(status: "ready" | "missing_evidence" | "conflicting_evidence") {
-  return status === "ready" ? "complete" : status === "missing_evidence" ? "missing" : "sources disagree";
+  return status === "ready" ? "enough for advice" : status === "missing_evidence" ? "missing" : "sources disagree";
 }
 
 const REASONS: Record<string, string> = {

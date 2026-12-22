@@ -2,8 +2,9 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Receiving is granted here; the access gate has its own tests.
-vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: async () => ({ canReceive: true, canCorrect: true }) }));
+// Receiving is granted unless a test ends it; the access gate has its own tests.
+const grant = vi.hoisted(() => ({ canReceive: true }));
+vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: async () => ({ canReceive: grant.canReceive, canCorrect: true }) }));
 // Legacy no-cost interactions: the new separately tested cost capability is absent.
 vi.mock("./cost-api", async (original) => ({ ...await original<typeof import("./cost-api")>(), loadCostPermission: async () => false }));
 
@@ -31,6 +32,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  grant.canReceive = true;
   sessionStorage.clear(); localStorage.clear();
   const storage = localStorage;
   const target: Storage = {
@@ -605,6 +607,20 @@ describe("ReceivingClient", () => {
     expect(bodyOf(fetchMock.mock.calls[4])).toEqual(submitted);
     expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
     expect(pendingCount()).toBe(0);
+  });
+
+  it("keeps an unanswered receipt reachable after receiving access ends, and offers no new one", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(EXACT())
+      .mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce(CONTEXT_OK()));
+    let container = await mount(<ReceivingClient />);
+    await search(container, "foucault"); await confirmReceipt(container);
+    await act(async () => roots.pop()?.unmount()); container.remove();
+    grant.canReceive = false;
+    container = await mount(<ReceivingClient />);
+    expect(container.textContent).toContain("Retry saved receipt");
+    expect(container.textContent).toContain("Your receiving access at this venue has ended. The save below may already be in stock.");
+    expect((container.querySelector("#receiving-query") as HTMLInputElement).disabled).toBe(true);
+    expect(pendingCount()).toBe(1);
   });
 
   it("accepts an immutable replay acknowledgement even when its current balance is absent", async () => {

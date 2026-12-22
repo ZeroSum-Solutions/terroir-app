@@ -11,6 +11,7 @@ import {
   executedResult,
   proposalView,
 } from "@/domains/agents/proposal-view.test-helper";
+import { ACCESS_READ_MS } from "./today-access";
 import { TodayClient } from "./today-client";
 
 // Capabilities default to unknown, which leaves every decision to the server.
@@ -277,5 +278,62 @@ describe("TodayClient unified inbox", () => {
     expect(container.textContent).not.toContain("Loading today…");
     expect(findButton("Confirm receipt")).toBeUndefined();
     expect(container.textContent).toContain("Someone with receiving access confirms or rejects this.");
+  });
+
+  it("passes the count grant to count reviews", async () => {
+    access.next = { receive: true, correct: true, service: true, count: false, collection: false };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [countProposalSummary({ id: id(60), status: "pending" })], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals: [] })))));
+    await renderToday();
+    await act(async () => { await Promise.resolve(); });
+    expect(findButton("Confirm count")).toBeUndefined();
+    expect(container.textContent).toContain("Someone with count access confirms or rejects this.");
+  });
+
+  it("says older items may be waiting when a list comes back full", async () => {
+    const full = Array.from({ length: 100 }, (_, n) => proposalView({ id: id(1000 + n), status: "executed", result: executedResult() }));
+    let proposals = full;
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals })))));
+    await renderToday();
+    expect(container.textContent).toContain("so older items may still be waiting");
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    proposals = full.slice(1);
+    await renderToday();
+    expect(container.textContent).not.toContain("so older items may still be waiting");
+  });
+
+  it("keeps the filters on screen while one is active, even when the list shrinks", async () => {
+    let proposals = [1, 2, 3, 4].map((n) => proposalView({ id: id(70 + n), status: "pending" }));
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals })))));
+    await renderToday();
+    await typeSearch("no such wine");
+    proposals = proposals.slice(0, 1);
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: scope })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector("input[type='search']")).not.toBeNull();
+    await typeSearch("");
+    expect(container.querySelector("input[type='search']")).toBeNull();
+    expect(cardOrder()).toEqual([id(71)]);
+  });
+
+  it("stops waiting for a stalled access read", async () => {
+    vi.useFakeTimers();
+    try {
+      accessGate.hold = new Promise<void>(() => undefined);
+      vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+        ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+        : Promise.resolve(json(200, { scope, proposals: [proposalView({ id: id(80), status: "pending" })] })))));
+      await renderToday();
+      expect(container.textContent).toContain("Loading today…");
+      await act(async () => { await vi.advanceTimersByTimeAsync(ACCESS_READ_MS); });
+      expect(container.textContent).not.toContain("Loading today…");
+      expect(findButton("Confirm receipt")).toBeDefined();
+    } finally { vi.useRealTimers(); }
   });
 });

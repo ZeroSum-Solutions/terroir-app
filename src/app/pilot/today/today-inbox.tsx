@@ -123,6 +123,8 @@ type TodayInboxProps = {
   scope: VenueSelection;
   /** False only when this person is known to lack the receive grant. */
   canDecideReceiving: boolean;
+  /** False only when this person is known to lack the count grant. */
+  canDecideCounts: boolean;
   onReplaceReceiving: (next: ProposalView) => void;
   onReplaceCount: (next: CountProposalView) => void;
   onReload: () => void;
@@ -137,6 +139,7 @@ export function TodayInbox({
   countProposals,
   scope,
   canDecideReceiving,
+  canDecideCounts,
   onReplaceReceiving,
   onReplaceCount,
   onReload,
@@ -152,7 +155,8 @@ export function TodayInbox({
     [proposals, countProposals, kindFilter, statusFilter, search],
   );
   const filtersActive = kindFilter !== "all" || statusFilter !== "all" || search.trim() !== "";
-  const showFilters = totalCount >= FILTER_MIN_ITEMS;
+  // An active filter keeps its controls, so a shrinking list never hides an item with no way back.
+  const showFilters = totalCount >= FILTER_MIN_ITEMS || filtersActive;
   const waiting = entries.filter((entry) => entry.proposal.status === "pending");
   const recent = entries.filter((entry) => entry.proposal.status !== "pending");
 
@@ -169,6 +173,7 @@ export function TodayInbox({
       scope={scope}
       onChange={onReplaceCount}
       onReload={onReload}
+      canDecide={canDecideCounts}
     />
   ) : (
     <ProposalCard

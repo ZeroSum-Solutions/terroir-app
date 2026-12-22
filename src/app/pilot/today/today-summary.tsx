@@ -9,6 +9,9 @@ import { scopeQuery, type VenueSelection } from "./today-api";
 
 const LINK = "inline-flex min-h-11 items-center rounded-pill border border-rule bg-surface-raised px-md text-body-sm font-medium text-ink transition-colors hover:border-mark/50 focus-ring";
 
+/** The server returns at most this many receipts and this many counts, newest first (0172). */
+export const LIST_LIMIT = 100;
+
 function itemsNeed(n: number) { return `${n} ${n === 1 ? "item needs" : "items need"} a decision.`; }
 
 export function summaryText(waitingReceiving: number, waitingCounts: number, countsLoaded: boolean): string {
@@ -21,8 +24,8 @@ export function summaryText(waitingReceiving: number, waitingCounts: number, cou
 }
 
 /** The one line a manager reads first, with the only Ask Terroir trigger on this screen. */
-export function TodaySummary({ text, waiting, countsLoaded, onAsk, onRetry }: {
-  text: string; waiting: boolean; countsLoaded: boolean; onAsk: () => void; onRetry: () => void;
+export function TodaySummary({ text, partial = false, waiting, countsLoaded, onAsk, onRetry }: {
+  text: string; partial?: boolean; waiting: boolean; countsLoaded: boolean; onAsk: () => void; onRetry: () => void;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
@@ -36,6 +39,7 @@ export function TodaySummary({ text, waiting, countsLoaded, onAsk, onRetry }: {
           Ask Terroir
         </PressButton>
       </div>
+      {partial ? <p className="text-body-sm text-ink-soft">Only the newest {LIST_LIMIT} of each kind are listed, so older items may still be waiting.</p> : null}
       {countsLoaded ? null : (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-risk-ink">
           <p className="text-body-sm font-medium">Count reviews can&apos;t load right now. Receipts below are up to date.</p>

@@ -57,14 +57,18 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
 
   const scope = context.scope;
   const rowLocked = Boolean(delivery.row && delivery.row.status !== "review");
-  const searchLocked = busy || pending !== null || recoveryBlocked || rowLocked;
-  const retainedWork = pending !== null || recoveryBlocked || Boolean(delivery.draft?.rows.length) || Boolean(cost.draft) || cost.outstanding > 0 || cost.retentionUncertain;
+  const denied = access.kind === "known" && !access.canReceive;
+  const searchLocked = busy || pending !== null || recoveryBlocked || rowLocked || denied;
   const guarded = cost.retentionUncertain || cost.outstanding > 0 || cost.phase !== "idle" || Boolean(delivery.blocked && delivery.draft);
+  // A save without an answer, or work this browser could not keep, stays reachable whatever the access says.
+  const unanswered = pending !== null || recoveryBlocked || guarded || cost.boundPending
+    || Boolean(delivery.draft?.rows.some((row) => row.status === "prepared" || row.status === "legacy_pending"));
+  const retainedWork = pending !== null || recoveryBlocked || Boolean(delivery.draft?.rows.length) || Boolean(cost.draft) || cost.outstanding > 0 || cost.retentionUncertain;
   const history = <ReceiptHistory scope={scope} candidate={attempt?.candidate ?? null} />;
 
   if (access.kind === "checking" && !retainedWork) return <p role="status" className="min-h-12 text-body text-grey">Checking your access…</p>;
-  if (access.kind === "known" && !access.canReceive && !retainedWork) {
-    return <NoReceivePanel scope={scope} canCorrect={access.canCorrect}>{history}</NoReceivePanel>;
+  if (denied && !unanswered) {
+    return <NoReceivePanel scope={scope} canCorrect={access.canCorrect} listKept={Boolean(delivery.draft?.rows.some((row) => row.status === "review"))}>{history}</NoReceivePanel>;
   }
 
   return (
@@ -97,7 +101,8 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       {lookup?.kind === "not_found" ? (
         <p className="text-body text-grey" role="status">No wine in this venue’s catalog matches that search. Try the producer’s name alone.</p>
       ) : null}
-      <ReceiptForm receiving={receiving} scope={scope} rowLocked={rowLocked} headingRef={resultHeadingRef} onConfirm={confirm} />
+      {denied ? <p role="status" className="text-body-sm text-grey">Your receiving access at this venue has ended. The save below may already be in stock. Ask an owner to restore your access, then send it again.</p> : null}
+      {denied && !pending && !rowLocked && !cost.boundPending ? null : <ReceiptForm receiving={receiving} scope={scope} rowLocked={rowLocked} headingRef={resultHeadingRef} onConfirm={confirm} />}
       <RecordedReceipt receiving={receiving} scope={scope} headingRef={resultHeadingRef}
         onAnother={() => { receiveAnother(); document.getElementById("receiving-query")?.focus(); }} />
 
@@ -105,7 +110,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
         <h2 className="text-control font-medium text-ink-soft" id="receiving-more-heading">Whole delivery or past receipts</h2>
         <div className={styles.csvReview}>
           <CsvReview delivery={delivery} onClear={receiveAnother} canClose={() => cost.canLeave() && delivery.canLeave()} guarded={guarded}
-            locked={busy || recoveryBlocked || Boolean(cost.draft)} />
+            locked={busy || recoveryBlocked || denied || Boolean(cost.draft)} />
         </div>
         <div className="flex flex-col items-start gap-sm">
           {history}

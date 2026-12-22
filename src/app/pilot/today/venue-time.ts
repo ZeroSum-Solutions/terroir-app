@@ -17,7 +17,9 @@ export function formatVenueTime(
   const dayKey = (value: Date) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(value);
   const time = new Intl.DateTimeFormat(locale, { timeZone, hour: "numeric", minute: "2-digit" }).format(at);
   const today = dayKey(now);
-  const yesterday = dayKey(new Date(now.getTime() - 86_400_000));
+  // The calendar day before, not 24 hours before: a clock change makes some days 23 or 25 hours long.
+  const [year, month, dayOfMonth] = today.split("-").map(Number);
+  const yesterday = new Date(Date.UTC(year, month - 1, dayOfMonth - 1)).toISOString().slice(0, 10);
   const day = dayKey(at);
   if (day === today) return `Today, ${time}`;
   if (day === yesterday) return `Yesterday, ${time}`;

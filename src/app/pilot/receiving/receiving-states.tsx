@@ -70,7 +70,7 @@ export function GuardedLink({ href, children }: { href: string; children: ReactN
  * receipt (0153_stock_ledger.sql grant check), so no receiving form is shown.
  * Someone who may correct receipts still reaches history and corrections.
  */
-export function NoReceivePanel({ scope, canCorrect, children }: { scope: PilotScopeView; canCorrect: boolean; children?: ReactNode }) {
+export function NoReceivePanel({ scope, canCorrect, listKept = false, children }: { scope: PilotScopeView; canCorrect: boolean; listKept?: boolean; children?: ReactNode }) {
   const query = `?businessId=${encodeURIComponent(scope.businessId)}&venueId=${encodeURIComponent(scope.venueId)}`;
   return (
     <div className="space-y-lg">
@@ -81,6 +81,7 @@ export function NoReceivePanel({ scope, canCorrect, children }: { scope: PilotSc
             ? `You can review and correct past receipts at ${scope.venueName}. Ask an owner if you also need to receive deliveries.`
             : `Someone with receiving access records deliveries at ${scope.venueName}. Ask an owner if you need it.`}
         </p>
+        {listKept ? <p className="mt-sm break-words text-body text-grey">The delivery you started is kept in this browser and comes back if your access does.</p> : null}
         <div className="mt-lg flex flex-wrap gap-sm">
           <GuardedLink href={`/pilot/today${query}`}>Go to Today</GuardedLink>
           <GuardedLink href={`/pilot/discovery${query}`}>Look up wine in stock</GuardedLink>

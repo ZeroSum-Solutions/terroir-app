@@ -8,7 +8,7 @@ import { loadCountProposals } from "../count/variance-review";
 import { loadProposals, scopeQuery, type ProposalLoad, type VenueSelection } from "./today-api";
 import { TodayInbox, type CountProposalItem } from "./today-inbox";
 import { useVenueCapabilities } from "./today-access";
-import { TodayEmpty, TodaySummary, summaryText } from "./today-summary";
+import { LIST_LIMIT, TodayEmpty, TodaySummary, summaryText } from "./today-summary";
 
 type LoadedToday = {
   kind: "loaded";
@@ -196,6 +196,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
     <div className="flex min-w-0 flex-col gap-lg">
       <TodaySummary
         text={summaryText(waitingReceiving, waitingCounts, countsLoaded)}
+        partial={load.proposals.length >= LIST_LIMIT || load.countProposals.length >= LIST_LIMIT}
         waiting={waitingReceiving + waitingCounts > 0}
         countsLoaded={countsLoaded}
         onAsk={openAssistant}
@@ -207,6 +208,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         countProposals={load.countProposals}
         scope={load.scope}
         canDecideReceiving={capabilities?.receive !== false}
+        canDecideCounts={capabilities?.count !== false}
         onReplaceReceiving={replace}
         onReplaceCount={replaceCount}
         onReload={refresh}

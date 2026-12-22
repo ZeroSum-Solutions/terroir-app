@@ -11,6 +11,13 @@ describe("formatVenueTime", () => {
     expect(formatVenueTime("2026-12-21T11:05:00Z", NOW, opts)).toBe("Yesterday, 11:05 AM");
   });
 
+  it("finds yesterday by the calendar when the clocks change", () => {
+    const zone = { locale: "en-US", timeZone: "America/Los_Angeles" };
+    const afterSpringForward = new Date("2026-03-09T07:30:00Z");
+    expect(formatVenueTime("2026-03-08T20:00:00Z", afterSpringForward, zone)).toBe("Yesterday, 1:00 PM");
+    expect(formatVenueTime("2026-03-08T06:00:00Z", afterSpringForward, zone)).toBe("Sat, Mar 7, 10:00 PM");
+  });
+
   it("names the day this year and adds the year otherwise", () => {
     expect(formatVenueTime("2026-12-14T09:00:00Z", NOW, opts)).toBe("Mon, Dec 14, 9:00 AM");
     expect(formatVenueTime("2025-03-03T09:00:00Z", NOW, opts)).toBe("Mar 3, 2025, 9:00 AM");
