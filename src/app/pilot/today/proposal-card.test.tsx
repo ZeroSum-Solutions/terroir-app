@@ -122,7 +122,7 @@ describe("ProposalCard", () => {
 
   it("names statuses, preserves exact bigint cost precision, and handles unknown wine names", () => {
     expect(statusText(proposalView({ status: "executed", undoState: "undone" }))).toBe("Undone");
-    expect(statusText(proposalView({ status: "failed" }))).toBe("Refused by stock");
+    expect(statusText(proposalView({ status: "failed" }))).toBe("Not saved");
     expect(formatCost({ costMinor: "1250", currency: "EUR", basis: "per_package" })).toBe("EUR 12.50 per package");
     expect(formatCost({ costMinor: MAX_COST_MINOR.toString(), currency: "USD", basis: "per_package" })).toBe("USD 92233720368547758.07 per package");
     expect(formatCost({ costMinor: "1250", currency: "USD", basis: "bad" })).toBeNull();
