@@ -3,7 +3,7 @@
 // carries a timeout the child guard accepts (src/test/child-guard.ts): the
 // stack helpers in scripts/db/stack.mjs, and the exported entry points of the
 // other script modules src tests import (select-tests, live-selection,
-// agent-viewer, collect-database-evidence). The CLI-only children (verify-phase
+// agent-viewer, demo-restaurant, collect-database-evidence). The CLI-only children (verify-phase
 // and restore-drill run(), the restore-drill readiness probe, container start, restore
 // and stop, the types generators and the pinned-image check) are driven through the
 // small helpers those scripts export for this test.
@@ -30,6 +30,7 @@ import { collectDatabaseEvidence } from "../../scripts/backup/collect-database-e
 import { CHECK_RUN_TIMEOUT_MS, main as selectTestsMain } from "../../scripts/ci/select-tests.mjs";
 import * as stack from "../../scripts/db/stack.mjs";
 import { VIEWER_STEP_TIMEOUT_MS, runViewer } from "../../scripts/local/agent-viewer.mjs";
+import { DEMO_STEP_TIMEOUT_MS, runDemo } from "../../scripts/local/demo-restaurant.mjs";
 import { vitestSelection } from "../../scripts/local/live-selection.mjs";
 import * as verifyPhase from "../../scripts/local/verify-phase.mjs";
 import * as restoreDrill from "../../scripts/restore-drill.mjs";
@@ -158,6 +159,7 @@ describe("other script modules src tests import: their synchronous children unde
   it("bounds each long check run at or below the guard's ceiling", () => {
     expect(CHECK_RUN_TIMEOUT_MS).toBeLessThanOrEqual(MAX_CHILD_TIMEOUT_MS);
     expect(VIEWER_STEP_TIMEOUT_MS).toBeLessThanOrEqual(MAX_CHILD_TIMEOUT_MS);
+    expect(DEMO_STEP_TIMEOUT_MS).toBeLessThanOrEqual(MAX_CHILD_TIMEOUT_MS);
   });
 
   it("select-tests plan reads the diff with git under the guard (gitRun)", () => {
@@ -184,6 +186,14 @@ describe("other script modules src tests import: their synchronous children unde
     const error = outcome(() => runViewer({ action: "provision", out: undefined, owned, verify }));
     expect(String((error as Error).message)).toMatch(/agent:viewer provision failed \(exit 1\)/);
     expect(started()).toEqual(["pnpm exec tsx scripts/local/agent-viewer-fixture.ts provision"]);
+  });
+
+  it("demo-restaurant runDemo runs its default step under the guard", () => {
+    const owned = { status: {} } as never;
+    const verify = (() => ({ marker: "fake-marker" })) as never;
+    const error = outcome(() => runDemo({ action: "retire", owned, verify }));
+    expect(String((error as Error).message)).toMatch(/demo:restaurant retire failed \(exit 1\)/);
+    expect(started()).toEqual(["pnpm exec tsx scripts/local/demo-restaurant-run.ts retire"]);
   });
 
   it("verify-phase main refuses a worker environment before its whole-run child can start", () => {

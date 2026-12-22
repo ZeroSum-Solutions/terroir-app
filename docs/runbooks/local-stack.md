@@ -124,6 +124,25 @@ tailscale serve --bg --https=<port> http://127.0.0.1:3145
 - The database is the shared local stack: `pnpm db:bootstrap --recreate` empties this site too.
 - Synthetic data only. This is a private preview, not a production release.
 
+## Demo restaurant
+
+`pnpm demo:restaurant provision` builds a made-up restaurant on the local stack:
+"Larkfield House", with 18 invented wines, three deliveries, put-away bottles, open
+bottles and a few till sales. It makes one sign-in each for an owner, a manager, a
+receiver and a server, so every role can be shown. Everything is written by those
+people through the application's own adapters, under the same lock and stack checks
+as a live suite.
+
+- The sign-ins are in `~/.cache/terroir-rebuild/demo-restaurant.json` (mode 0600). They
+  are never printed. One demo at a time: a second `provision` is refused.
+- `pnpm demo:restaurant retire` takes the staff access away, blocks the four sign-ins and
+  removes that file. Someone already signed in can keep reading until their session
+  expires, up to about an hour. It also clears a run that stopped half way.
+- Stock history cannot be deleted by any role, so the restaurant's rows stay after
+  `retire`. Only `pnpm db:bootstrap --recreate` empties the local database, and it
+  empties everything else in it too.
+- Every name is invented. Never add a real producer, supplier or person to the plan.
+
 **Phase 0 commands** (`pnpm db:bootstrap [--recreate]`, `pnpm db:types [--check]`,
 `pnpm verify:phase <paths> [--project=<name>]`) share one host-wide lock,
 `~/.cache/terroir-rebuild/db.lock`. A busy lock is never taken over: the refusal
