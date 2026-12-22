@@ -206,6 +206,30 @@ describe("team access", () => {
     expect(posts.at(-1)).toEqual({ url: "/api/pilot/team", body: { businessId: id(1), venueId: id(2), email: "server@example.test", role: "receiver" } });
   });
 
+  it("lets an owner of two restaurants choose whose team to manage", async () => {
+    const two = { ...status, owned: [...status.owned, { businessId: id(4), businessName: "Second Table", venues: [] }] };
+    routes = {
+      "GET /api/pilot/setup": () => Response.json(two),
+      "GET /api/pilot/team": () => Response.json(listed([me])),
+    };
+    const container = await mount();
+    expect(container.textContent).toContain("Who has access to Synthetic Bistro");
+    let release!: () => void;
+    const slow = new Promise<void>((done) => { release = done; });
+    routes["GET /api/pilot/team"] = async () => { await slow; return Response.json({ ...listed([me]), businessId: id(4) }); };
+    await act(async () => {
+      const select = container.querySelector("select") as HTMLSelectElement;
+      select.value = id(4);
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+    expect((container.querySelector("select") as HTMLSelectElement).value).toBe(id(4));
+    await act(async () => { release(); });
+    await settle();
+    await settle();
+    expect(container.textContent).toContain("Who has access to Second Table");
+  });
+
   it("sends an account without a restaurant to setup", async () => {
     routes = { "GET /api/pilot/setup": () => Response.json({ ...status, owned: [] }) };
     const container = await mount();

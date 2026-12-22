@@ -59,7 +59,7 @@ export function TeamClient() {
     <div className="grid gap-xl">
       {load.owned.length > 1 ? (
         <label className="block text-control">Restaurant
-          <select className={INPUT} value={load.team.businessId} onChange={(event) => setBusinessId(event.target.value)}>
+          <select className={INPUT} value={businessId ?? load.team.businessId} onChange={(event) => setBusinessId(event.target.value)}>
             {load.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
           </select>
         </label>
