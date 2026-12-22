@@ -107,6 +107,9 @@ describe("wine list reading", () => {
     expect(parseVolume("75cl")).toBe(750);
     expect(parseVolume("1,5 l")).toBe(1500);
     expect(parseVolume("1,500 ml")).toBe(1500);
+    expect(parseVolume("0,375 l")).toBe(375);
+    expect(parseVolume("1,500 l")).toBe(1500);
+    expect(parseVolume("1,500")).toBe(1500);
     expect(parseVolume("100,000 ml")).toBe("invalid");
     expect(parseVolume("1,5,0 l")).toBe("invalid");
     expect(parseVolume("3")).toBe(3000);

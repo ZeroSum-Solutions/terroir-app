@@ -100,13 +100,14 @@ export function parseVintage(value: string): Pick<WineLine, "vintageKind" | "vin
 }
 
 /**
- * "750", "750ml", "750 ml", "75cl", "1.5L", "1,5 l", "1,500 ml" → millilitres. A comma before exactly three digits
- * groups thousands; any other single comma is a decimal point. Blank → null (the caller assumes 750 ml).
+ * "750", "750ml", "750 ml", "75cl", "1.5L", "1,5 l", "0,375 l", "1,500 ml" → millilitres. A comma before exactly
+ * three digits groups thousands, except after a leading 0 or before litres (a thousand litres is never a bottle);
+ * any other single comma is a decimal point. Blank → null (the caller assumes 750 ml).
  */
 export function parseVolume(value: string): number | null | "invalid" {
   const compact = value.trim().toLowerCase().replace(/\s+/g, "");
   if (compact === "") return null;
-  const grouped = /^\d{1,3}(,\d{3})+(\.\d+)?(ml|cl|l)?$/.test(compact);
+  const grouped = /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?(ml|cl)?$/.test(compact);
   const text = grouped ? compact.replace(/,/g, "") : compact.replace(/^(\d+),(\d+)/, "$1.$2");
   const match = /^(\d+(?:\.\d+)?)(ml|cl|l)?$/.exec(text);
   if (!match) return "invalid";
