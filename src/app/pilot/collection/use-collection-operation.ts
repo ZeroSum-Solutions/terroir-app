@@ -17,7 +17,7 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
     const busyRef = useRef(false);
     const alive = useRef(true);
     const current = () => alive.current && accessCurrent() && activeIdentity.current === identity;
-    function showOutcome(value:CollectionJournal){setJournal(value);setNotice(value.status==="confirmed"?"Confirmed in your collection ledger.":value.status==="rejected"?"The ledger rejected these original details. Reload stock before preparing a new operation.":"Confirmation is uncertain. Keep the original operation and retry it.");if(value.status==="confirmed")refresh();}
+    function showOutcome(value:CollectionJournal){setJournal(value);setNotice(value.status==="confirmed"?"Recorded in your collection.":value.status==="rejected"?"This change was refused. Reload your collection before trying again.":"We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.");if(value.status==="confirmed")refresh();}
     useEffect(() => { if (!accessCurrent()) return; alive.current = true; try {
         const recovered = readCollectionJournal(localStorage, identity);
         queueMicrotask(() => { if (alive.current && accessCurrent() && activeIdentity.current === identity) {
@@ -28,7 +28,7 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
     catch {
         queueMicrotask(() => { if (alive.current && accessCurrent() && activeIdentity.current === identity) {
             setBlocked(true);
-            setNotice("Recovery storage is unavailable. No collection operation can submit.");
+            setNotice("This device can’t save changes, so nothing can be sent.");
         } });
     } return () => { alive.current = false; }; }, [identity, accessCurrent]);
     async function send(request: CollectionRequest, file?: File) {
@@ -50,7 +50,7 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
             setBusy(false);
             setBlocked(true);
             try{setJournal(readCollectionJournal(localStorage,data));}catch{}
-            setNotice("The operation could not be retained. Restore recovery storage before submitting.");
+            setNotice("This device couldn’t save the change, so nothing was sent.");
             return;
         }
         // A dispatched exact journal may settle after an ordinary route teardown.
@@ -105,7 +105,7 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
             catch {
                 if (alive.current){try{setJournal(readCollectionJournal(localStorage,data));}catch{}
                     setBlocked(true);
-                    setNotice("This operation no longer matches the retained journal. Reload recovery before continuing.");
+                    setNotice("This change doesn’t match what’s saved on this device. Reload the page before going on.");
                 }
             }
         }

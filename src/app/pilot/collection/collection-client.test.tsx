@@ -29,7 +29,7 @@ describe("private collection transitions", () => {
   const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:bottle-form`;
   expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ selected: id(5), expectedVersion: 0 });
   const leave = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => window.dispatchEvent(leave));
-  expect(leave.defaultPrevented).toBe(false); expect(container.textContent).not.toContain("Retry retaining bottle details");
+  expect(leave.defaultPrevented).toBe(false); expect(container.textContent).not.toContain("Try saving again");
  });
  it("allows closing the action panel when only initial bottle details are unreadable", async () => {
   const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:bottle-form`; localStorage.setItem(key, "{ corrupt");
@@ -50,9 +50,9 @@ describe("private collection transitions", () => {
   const leave = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => window.dispatchEvent(leave));
   expect(leave.defaultPrevented).toBe(false); expect(button(container, "Select this bottle").disabled).toBe(true);
   await act(async () => button(container, "Grow your collection").click());
-  expect(button(container, "Preserve unreadable form and start fresh").disabled).toBe(false);
-  await act(async () => button(container, "Preserve unreadable form and start fresh").click());
-  await act(async () => button(container, "Preserve unreadable bottle details and start fresh").click());
+  expect(button(container, "Keep a copy and start fresh").disabled).toBe(false);
+  await act(async () => button(container, "Keep a copy and start fresh").click());
+  await act(async () => button(container, "Keep a copy and start fresh").click());
   const copies = Array.from({ length: localStorage.length }, (_, n) => localStorage.key(n)!).filter(key => key.includes(":preserved:v1:"));
   expect(copies.map(key => localStorage.getItem(key)).sort()).toEqual(["{ malformed bottle details", "{ malformed collection form"]);
   expect(JSON.parse(localStorage.getItem(`${base}:bottle-form`)!)).toMatchObject({ selected: null, photoRights: false });
@@ -67,8 +67,8 @@ describe("private collection transitions", () => {
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.includes("view=recovery-access")?{actorUserId:data.actorUserId,scope:data.scope}:data)));const {container}=await mount();
   expect(button(container,"Select this bottle").disabled).toBe(true);await act(async()=>button(container,"Grow your collection").click());
   expect(localStorage.getItem(`${base}:form`)).toBe("");expect(localStorage.getItem(`${base}:bottle-form`)).toBe("");
-  await act(async()=>button(container,"Preserve unreadable form and start fresh").click());
-  await act(async()=>button(container,"Preserve unreadable bottle details and start fresh").click());
+  await act(async()=>button(container,"Keep a copy and start fresh").click());
+  await act(async()=>button(container,"Keep a copy and start fresh").click());
   const copies=Array.from({length:localStorage.length},(_,n)=>localStorage.key(n)!).filter(key=>key.includes(":preserved:v1:"));
   expect(copies.map(key=>localStorage.getItem(key))).toEqual(["",""]);
  });
@@ -78,12 +78,12 @@ describe("private collection transitions", () => {
     setItem: (key: string, value: string) => actual.setItem(key, value), removeItem: (key: string) => actual.removeItem(key), get length() { return actual.length; }, clear: () => actual.clear(), key: (index: number) => actual.key(index) });
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(data))); const { container } = await mount();
   const leave = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => window.dispatchEvent(leave));
-  expect(leave.defaultPrevented).toBe(false); expect(button(container, "Preserve unreadable bottle details and start fresh").disabled).toBe(true);
+  expect(leave.defaultPrevented).toBe(false); expect(button(container, "Keep a copy and start fresh").disabled).toBe(true);
   inaccessible = false;
-  await act(async () => button(container, "Recheck saved bottle details").click());
+  await act(async () => button(container, "Check again").click());
   await act(async () => button(container, "Grow your collection").click());
-  await act(async () => button(container, "Recheck saved collection form").click());
-  await act(async () => button(container, "Recheck collection access and recovery storage").click());
+  await act(async () => button(container, "Check again").click());
+  await act(async () => button(container, "Check again").click());
   expect(button(container, "Select this bottle").disabled).toBe(false); expect(actual.length).toBe(0);
  });
  it("keeps navigation guarded when an in-memory edit cannot be persisted", async () => {
@@ -95,7 +95,7 @@ describe("private collection transitions", () => {
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Unsaved grower"); input.dispatchEvent(new Event("input", { bubbles: true })); });
   const leave = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => window.dispatchEvent(leave));
   expect(leave.defaultPrevented).toBe(true); expect(input.value).toBe("Unsaved grower");
-  expect(button(container, "Retry retaining edited collection form")).not.toBeNull();
+  expect(button(container, "Try saving again")).not.toBeNull();
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close action panel"]')!.click());
   expect(button(container, "Grow your collection").getAttribute("aria-expanded")).toBe("true");
   expect(input.value).toBe("Unsaved grower");
@@ -110,7 +110,7 @@ describe("private collection transitions", () => {
   expect(container.textContent).not.toContain("Private Cuvée");
   expect(container.querySelector("img")).toBeNull();
   await act(async () => resolve(Response.json({ message: "denied" }, { status: 403 })));
-  expect(container.textContent).toContain("not assigned");
+  expect(container.textContent).toContain("can’t open this collection");
  });
 
  it("cannot restore an old account response arriving in the session-change batch", async () => {
@@ -151,8 +151,8 @@ describe("private collection transitions", () => {
   const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
   Object.defineProperty(input, "files", { configurable: true, value: [file] });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
-  await act(async () => button(container, "Retry original operation").click());
-  expect(container.textContent).toContain("could not be read");
+  await act(async () => button(container, "Check and send again").click());
+  expect(container.textContent).toContain("can’t be read");
   expect(fetchMock.mock.calls.some(call => call[1]?.method === "POST")).toBe(false);
   expect(localStorage.getItem(collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId))).toContain(request.operationKey);
  });
@@ -180,13 +180,13 @@ describe("private collection visibility revalidation",()=>{
   vi.stubGlobal("fetch",vi.fn(async()=>checking?new Promise<Response>(done=>{resolve=done;}):Response.json(data)));
   const {container}=await mount();await act(async()=>button(container,"Grow your collection").click());
   const input=collectionField(container,label),storage=failCollectionWrites();
-  await collectionFill(input,"Latest unsaved private value");expect(container.textContent).toContain("Your edited draft cannot be retained");storage.writes.mockClear();checking=true;
+  await collectionFill(input,"Latest unsaved private value");expect(container.textContent).toContain("can’t save your changes");storage.writes.mockClear();checking=true;
   await act(async()=>collectionVisible());expect(input.closest("[hidden][inert][aria-hidden='true']")).not.toBeNull();
-  await act(async()=>button(container,"Retry retaining edited collection form").click());expect(storage.writes).not.toHaveBeenCalled();
+  await act(async()=>button(container,"Try saving again").click());expect(storage.writes).not.toHaveBeenCalled();
   await act(async()=>resolve(Response.json({error:"unavailable"},{status:503})));expect(input.closest("[hidden][inert]")).not.toBeNull();expect(input.value).toBe("Latest unsaved private value");
-  await act(async()=>button(container,"Retry collection").click());await act(async()=>resolve(Response.json({...data,scope:{...data.scope}})));
+  await act(async()=>button(container,"Try again").click());await act(async()=>resolve(Response.json({...data,scope:{...data.scope}})));
   expect(collectionField(container,label)).toBe(input);expect(input.value).toBe("Latest unsaved private value");expect(input.closest("[hidden]")).toBeNull();
-  expect(container.textContent).toContain("Your edited draft cannot be retained");expect(storage.writes).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("can’t save your changes");expect(storage.writes).not.toHaveBeenCalled();
  });
  it("retains quota-failed bottle details and the selected original File through same-owner visibility",async()=>{
   let resolve!:(response:Response)=>void,checking=false;
@@ -197,12 +197,12 @@ describe("private collection visibility revalidation",()=>{
   await act(async()=>collectionField(container,"I created this still image").click());
   const file=new File([new Uint8Array([1,2,3])],"owner-original.png",{type:"image/png"});const read=vi.fn(async()=>new Uint8Array([1,2,3]).buffer);Object.defineProperty(file,"arrayBuffer",{value:read});
   const input=collectionField(container,"Your image") as HTMLInputElement;Object.defineProperty(input,"files",{configurable:true,value:[file]});await act(async()=>input.dispatchEvent(new Event("change",{bubbles:true})));
-  const storage=failCollectionWrites();await collectionFill(time,"2026-10-11T13:30");expect(container.textContent).toContain("edited bottle details cannot be retained");storage.writes.mockClear();checking=true;
+  const storage=failCollectionWrites();await collectionFill(time,"2026-10-11T13:30");expect(container.textContent).toContain("can’t save your changes");storage.writes.mockClear();checking=true;
   await act(async()=>collectionVisible());expect(time.closest("[hidden][inert]")).not.toBeNull();await act(async()=>resolve(Response.json(data)));
   expect(collectionField(container,"Actual capture date and time")).toBe(time);expect(time.value).toBe("2026-10-11T13:30");expect(collectionField(container,"Your image")).toBe(input);expect(input.files?.[0]).toBe(file);
-  expect(container.textContent).toContain("edited bottle details cannot be retained");expect(storage.writes).not.toHaveBeenCalled();
-  storage.restore();await act(async()=>button(container,"Retry retaining bottle details").click());expect(button(container,"Save private photograph").disabled).toBe(false);
-  await act(async()=>button(container,"Save private photograph").click());await collectionUntil(()=>posts.length===1&&container.textContent?.includes("Image validation did not finish")===true);expect(read).toHaveBeenCalledOnce();expect(posts).toHaveLength(1);expect(posts[0].get("photo")).toBe(file);
+  expect(container.textContent).toContain("can’t save your changes");expect(storage.writes).not.toHaveBeenCalled();
+  storage.restore();await act(async()=>button(container,"Try saving again").click());expect(button(container,"Save photo").disabled).toBe(false);
+  await act(async()=>button(container,"Save photo").click());await collectionUntil(()=>posts.length===1&&container.textContent?.includes("The photo couldn’t be checked")===true);expect(read).toHaveBeenCalledOnce();expect(posts).toHaveLength(1);expect(posts[0].get("photo")).toBe(file);
  });
  it.each(["denied","signed-out","actor","scope"])("purges retained private nodes after %s revalidation",async kind=>{
   let resolve!:(response:Response)=>void;
@@ -219,10 +219,10 @@ describe("private collection visibility revalidation",()=>{
   await collectionFill(collectionField(container,"Actual capture date and time"),"2026-10-10T12:00");await act(async()=>collectionField(container,"I created this still image").click());
   const file=new File([new Uint8Array([1,2,3])],"pending.png",{type:"image/png"});Object.defineProperty(file,"arrayBuffer",{value:()=>phase==="file"?new Promise<ArrayBuffer>(done=>{release=done;}):Promise.resolve(new Uint8Array([1,2,3]).buffer)});
   if(phase==="digest")vi.spyOn(crypto.subtle,"digest").mockImplementationOnce(()=>new Promise<ArrayBuffer>(done=>{release=done;}));
-  const input=collectionField(container,"Your image");Object.defineProperty(input,"files",{configurable:true,value:[file]});await act(async()=>input.dispatchEvent(new Event("change",{bubbles:true})));await act(async()=>button(container,"Save private photograph").click());await collectionUntil(()=>phase==="validation"?typeof validate==="function":typeof release==="function");checking=true;
+  const input=collectionField(container,"Your image");Object.defineProperty(input,"files",{configurable:true,value:[file]});await act(async()=>input.dispatchEvent(new Event("change",{bubbles:true})));await act(async()=>button(container,"Save photo").click());await collectionUntil(()=>phase==="validation"?typeof validate==="function":typeof release==="function");checking=true;
   await act(async()=>collectionVisible());await act(async()=>resolve(Response.json(data)));const storage=failCollectionWrites();
   await act(async()=>{if(phase==="validation"){const request=collectionRequestSchema.parse(JSON.parse(String(posts[0].get("operation"))));validate(Response.json({validated:true,canonicalRequest:canonicalCollectionRequest(request)}));}else release(new Uint8Array(32).buffer);});
-  expect(posts).toHaveLength(phase==="validation"?1:0);expect(storage.writes).not.toHaveBeenCalled();expect(storage.backing.getItem(collectionStorageKey(data.actorUserId,data.scope.tenantId,data.scope.actorId))).toBeNull();expect(button(container,"Save private photograph").disabled).toBe(false);
+  expect(posts).toHaveLength(phase==="validation"?1:0);expect(storage.writes).not.toHaveBeenCalled();expect(storage.backing.getItem(collectionStorageKey(data.actorUserId,data.scope.tenantId,data.scope.actorId))).toBeNull();expect(button(container,"Save photo").disabled).toBe(false);
  });
 });
 
@@ -230,10 +230,10 @@ describe("private collection visibility revalidation",()=>{
 it("does not start a private inventory export from the retained hidden collection",async()=>{
  let resolve!:(response:Response)=>void,checking=false;
  const transport=vi.fn(async(_url:string)=>checking?new Promise<Response>(done=>{resolve=done;}):Response.json(data));vi.stubGlobal("fetch",transport);
- const {container}=await mount();const exportButton=button(container,"Export whole inventory CSV");checking=true;
+ const {container}=await mount();const exportButton=button(container,"Download all bottles (CSV)");checking=true;
  await act(async()=>collectionVisible());expect(exportButton.closest("[hidden][inert]")).not.toBeNull();await act(async()=>exportButton.click());
  expect(transport.mock.calls.some(([url])=>url.includes("/export"))).toBe(false);
- await act(async()=>resolve(Response.json(data)));expect(button(container,"Export whole inventory CSV")).toBe(exportButton);expect(exportButton.closest("[hidden]")).toBeNull();
+ await act(async()=>resolve(Response.json(data)));expect(button(container,"Download all bottles (CSV)")).toBe(exportButton);expect(exportButton.closest("[hidden]")).toBeNull();
 });
 
 

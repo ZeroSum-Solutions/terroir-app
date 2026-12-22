@@ -24,7 +24,7 @@ export async function preserveAndResetCollectionDraft(data: CollectionWorkspace,
 /** Quota exhaustion never authorizes deleting private drafts or canonical recovery journals. */
 export function collectionDraftRepairFailure(error: unknown, label: string): string {
   if (error instanceof Error && error.message === "draft_repair_pending_operation") {
-    return "Resolve the retained collection operation using its original identity before resetting this form. The original draft and recovery journal stay retained.";
+    return "Finish the change that’s waiting before starting this form over. Your form and that change are both kept.";
   }
   const name = error !== null && typeof error === "object" && "name" in error ? error.name : undefined;
   if (name === "QuotaExceededError" || name === "NS_ERROR_DOM_QUOTA_REACHED") {

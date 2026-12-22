@@ -43,8 +43,8 @@ export function InventoryExportControl({ data }: { data: CollectionWorkspace }) 
     finally { if (active.current === controller) { active.current = null; setBusy(false); } }
   }
   return <section className="grid gap-xs rounded-card border border-edge p-md" aria-label="Inventory snapshot export">
-    <PressButton busy={busy} onClick={() => void download()}>Export whole inventory CSV</PressButton>
-    <p className="text-control text-ink-soft">Reads your whole collection again, including bottles hidden by filters. Private CSV includes recorded wine, place, status and exact bottle IDs. Photos are excluded. Keep the file private. This snapshot is not a recovery backup.</p>
+    <PressButton busy={busy} onClick={() => void download()}>Download all bottles (CSV)</PressButton>
+    <p className="text-control text-ink-soft">Downloads every bottle, including any hidden by filters, with its wine, place, status and bottle ID. Photos aren’t included. Keep the file private; it isn’t a backup.</p>
     <p role="status" aria-atomic="true" className="text-control text-ink-soft">{notice}</p>
   </section>;
 }
