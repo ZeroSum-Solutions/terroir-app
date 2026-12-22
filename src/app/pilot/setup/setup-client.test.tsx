@@ -206,6 +206,34 @@ describe("restaurant setup", () => {
     expect(setupGets()).toBe(gets);
   });
 
+  it("ignores a late wine-list answer after the account changed, and keeps the next account's review", async () => {
+    let account = id(90);
+    let answer!: (response: Response) => void;
+    routes = {
+      "GET /api/pilot/setup": () => Response.json({ ...owned, accountId: account }),
+      "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }),
+      "POST /api/pilot/setup/wines": () => new Promise<Response>((done) => { answer = done; }),
+    };
+    const container = await mount();
+    await act(async () => { type(container.querySelector("textarea[placeholder]"), "A,Red,2019,750"); });
+    await act(async () => { button(container, "Read these rows").click(); });
+    await act(async () => { button(container, "Save 1 wine to the list").click(); });
+    account = id(91);
+    await act(async () => { announcePilotSessionChange(); });
+    await settle();
+    await act(async () => { type(container.querySelector("textarea[placeholder]"), "B,White,2020,750"); });
+    await act(async () => { button(container, "Read these rows").click(); });
+    const draft = `terroir:pilot-setup:${id(91)}:draft:wines:${id(2)}`;
+    expect(sessionStorage.getItem(draft)).not.toBeNull();
+    const gets = setupGets();
+    await act(async () => { answer(Response.json({ version: 1, kind: "add_wines", businessId: id(1), venueId: id(2), wines: [], added: 1, alreadyListed: 0, listedAgain: 0, replayed: false })); });
+    await settle();
+    expect(container.textContent).toContain("Check before saving · 1 wine");
+    expect(container.textContent).not.toContain("Saved to the wine list");
+    expect(sessionStorage.getItem(draft)).not.toBeNull();
+    expect(setupGets()).toBe(gets);
+  });
+
   it("keeps the typing and says why when the account already has a restaurant", async () => {
     routes = {
       "GET /api/pilot/setup": () => Response.json(empty),
