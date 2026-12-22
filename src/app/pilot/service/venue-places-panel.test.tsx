@@ -140,9 +140,9 @@ describe("a move can’t be sent before it is complete",()=>{
   expect(container.textContent).toContain("This device couldn’t save the edit.");expect(checkbox("I checked this place change").checked).toBe(false);expect(button("Add place")!.disabled).toBe(true);
  });
  it("asks again for a place that stopped being used, without locking or sending",async()=>{
-  let closed=false;const post=vi.fn();vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method==="POST")post();return Response.json(closed?{...workspace,places:workspace.places.map(place=>place.placeId===id(13)?{...place,active:false}:place)}:workspace);}));
+  let closed=false,arrive!:()=>void;const held=new Promise<void>(done=>{arrive=done;}),post=vi.fn();vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method==="POST")post();if(closed)await held;return Response.json(closed?{...workspace,places:workspace.places.map(place=>place.placeId===id(13)?{...place,active:false}:place)}:workspace);}));
   await mount();await fill("Place action","move");await click("Use this bottle");await fill("Destination place",id(13));await fill("Move reason","For service");expect(checkbox("I checked this place change").disabled).toBe(false);
-  closed=true;await click("Refresh places");await until(()=>container.textContent?.includes("Choose the new place.")===true&&!button("Refresh places")!.disabled);
-  expect(checkbox("I checked this place change").disabled).toBe(true);expect((field("Move reason")).value).toBe("For service");expect(post).not.toHaveBeenCalled();
+  closed=true;await click("Refresh places");expect(button("Clear this change")!.disabled).toBe(true);await act(async()=>arrive());await until(()=>container.textContent?.includes("Choose the new place.")===true&&!button("Refresh places")!.disabled);
+  expect(checkbox("I checked this place change").disabled).toBe(true);expect(field("Destination place").value).toBe("");expect((field("Move reason")).value).toBe("For service");expect(button("Clear this change")!.disabled).toBe(false);expect(post).not.toHaveBeenCalled();
  });
 });

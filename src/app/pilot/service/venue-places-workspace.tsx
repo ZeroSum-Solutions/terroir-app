@@ -28,8 +28,10 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
  const nextId=useId(),formRef=useRef<HTMLDivElement>(null),sentRef=useRef<HTMLElement>(null),shown=useRef<string|null|undefined>(undefined);
  const sentKey=p.current?p.current.recovery.journal?.request.operationKey??null:undefined;
  useEffect(()=>{if(sentKey===undefined)return;const before=shown.current;shown.current=sentKey;if(before===undefined||before===sentKey)return;(sentKey===null?formRef:sentRef).current?.focus();},[sentKey]);
- if(!p.current||!p.draft)return <div className="space-y-md"><p role="status">{p.notice||"Loading places…"}</p><PressButton disabled={p.busy||!p.allowed} onClick={p.refresh}>Load places again</PressButton></div>;
+ if(!p.current||!p.draft)return <div className="space-y-md"><p role="status">{p.notice||"Loading places…"}</p><PressButton disabled={p.loading||p.busy||!p.allowed} onClick={p.refresh}>Load places again</PressButton></div>;
  const{workspace,recovery}=p.current,d=p.draft,journal=recovery.journal,name=placeNamer(workspace.places);
+ // A place that stopped being used leaves its menu, so the menu goes back to asking.
+ const parents=parentChoices(workspace.places,d.placeKind),destinations=destinationChoices(workspace.places,d.sourcePlaceId),among=(choices:VenuePlace[],id:string|null)=>choices.some(place=>place.placeId===id)?id??"":"";
  const{managePlaces,placeSealed}=workspace.permissions,command=journal?.request.command;
  const allowed=d.mode==="create"?managePlaces:placeSealed,missing=allowed?missingFromVenuePlace(d,workspace.places):null,next=p.locked?null:missing??(allowed&&!p.confirmed?"Tick the box once you’ve checked it.":null);
  return <div ref={formRef} tabIndex={-1} className="min-w-0 space-y-md focus-ring">
@@ -43,7 +45,7 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
     :<p>Add {KIND[command.placeKind].toLowerCase()} “{command.name}” in {name(command.parentId)}</p>}
    {journal.receipt?.replayed&&<p>This was already recorded, so it wasn’t recorded twice.</p>}
    {p.pending?<PressButton disabled={p.busy||p.blocked||locked||!p.allowed} onClick={()=>void p.send()}>Check and send the place change again</PressButton>
-    :<PressButton disabled={p.busy||p.blocked||!p.allowed} onClick={p.clear}>{journal.status==="confirmed"?"Done":"Clear this place change"}</PressButton>}
+    :<PressButton disabled={p.loading||p.busy||p.blocked||!p.allowed} onClick={p.clear}>{journal.status==="confirmed"?"Done":"Clear this place change"}</PressButton>}
    {journal.status==="rejected"&&<p>Places or the bottle changed before this arrived. Clear it, then try again.</p>}
   </section>}
   {!managePlaces&&!placeSealed&&<p>Your account can’t add places or move bottles here. Ask the restaurant’s owner if you need to.</p>}
@@ -52,8 +54,8 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
    <option value="create">Add a room or bin</option><option value="move">Move the chosen sealed bottle</option></SelectField></label>
   {d.mode==="create"?<>
    <p>Two places can share a name, so check where the new one goes.</p>
-   <label className="block text-control">Goes in<SelectField aria-label="Parent place" className={INPUT} value={d.parentId??""} disabled={p.locked||!managePlaces} onChange={e=>p.change({parentId:e.target.value||null})}>
-    <option value="">Choose where it goes</option>{parentChoices(workspace.places,d.placeKind).map(place=><option key={place.placeId} value={place.placeId}>{name(place.placeId)} · {KIND[place.kind]}</option>)}</SelectField></label>
+   <label className="block text-control">Goes in<SelectField aria-label="Parent place" className={INPUT} value={among(parents,d.parentId)} disabled={p.locked||!managePlaces} onChange={e=>p.change({parentId:e.target.value||null})}>
+    <option value="">Choose where it goes</option>{parents.map(place=><option key={place.placeId} value={place.placeId}>{name(place.placeId)} · {KIND[place.kind]}</option>)}</SelectField></label>
    <label className="block text-control">Room or bin<SelectField aria-label="Place kind" className={INPUT} value={d.placeKind} disabled={p.locked||!managePlaces} onChange={e=>p.change({placeKind:e.target.value as "room"|"bin",parentId:null})}>
     <option value="room">Room</option><option value="bin">Bin</option></SelectField></label>
    <label className="block text-control">Name<input aria-label="Place name" className={INPUT} value={d.name} maxLength={400} disabled={p.locked||!managePlaces} onChange={e=>p.change({name:e.target.value})}/></label>
@@ -63,8 +65,8 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
    :<p className="break-words">Chosen bottle: {selected?`${selected.identity.wineName} · ${selected.locationLabel} · ${bottleStatusWord(selected.bottle.status)} · bottle ${refText(selected.bottle.bottleId)}`:"none. Choose a sealed bottle above."}</p>}
    <PressButton disabled={p.locked||!placeSealed||!selected||selected.bottle.status!=="sealed"} onClick={()=>{if(selected)p.change({bottle:selected.bottle,packageId:selected.identity.packageId,sourcePlaceId:selected.custodyLocationId,destinationPlaceId:null});}}>Use this bottle</PressButton>
    {d.bottle&&<p className="break-words">Moving bottle {refText(d.bottle.bottleId)} from {name(d.sourcePlaceId)} · {d.bottle.remainingMl} of {d.bottle.capturedCapacityMl} ml. Choosing another bottle above won’t change this.</p>}
-   <label className="block text-control">Move to<SelectField aria-label="Destination place" className={INPUT} value={d.destinationPlaceId??""} disabled={p.locked||!placeSealed} onChange={e=>p.change({destinationPlaceId:e.target.value||null})}>
-    <option value="">Choose the new place</option>{destinationChoices(workspace.places,d.sourcePlaceId).map(place=><option key={place.placeId} value={place.placeId}>{name(place.placeId)} · {KIND[place.kind]}</option>)}</SelectField></label>
+   <label className="block text-control">Move to<SelectField aria-label="Destination place" className={INPUT} value={among(destinations,d.destinationPlaceId)} disabled={p.locked||!placeSealed} onChange={e=>p.change({destinationPlaceId:e.target.value||null})}>
+    <option value="">Choose the new place</option>{destinations.map(place=><option key={place.placeId} value={place.placeId}>{name(place.placeId)} · {KIND[place.kind]}</option>)}</SelectField></label>
    <label className="block text-control">Why is it moving?<input aria-label="Move reason" className={INPUT} value={d.reason} maxLength={400} disabled={p.locked||!placeSealed} onChange={e=>p.change({reason:e.target.value})}/></label>
   </>}
   <label className="flex min-h-11 items-start gap-sm text-control"><input className="mt-xs size-5 shrink-0" type="checkbox" aria-label="I checked this place change" checked={p.confirmed} disabled={p.locked||!allowed||!!missing} onChange={e=>{const tidy=e.target.checked?tidyVenuePlaceText(d):null;if(!tidy||p.change(tidy))p.setConfirmed(e.target.checked);}}/>
@@ -72,7 +74,7 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
   {next&&<p id={nextId}>{next}</p>}
   <div className="flex flex-wrap gap-sm">
    <PressButton aria-describedby={next?nextId:undefined} disabled={p.locked||!p.confirmed||!allowed||!!missing} onClick={()=>void p.send()}>{d.mode==="create"?"Add place":"Move bottle"}</PressButton>
-   <PressButton disabled={p.busy||p.pending||p.blocked||!p.allowed} onClick={p.clear}>Clear this change</PressButton>
+   <PressButton disabled={p.loading||p.busy||p.pending||p.blocked||!p.allowed} onClick={p.clear}>Clear this change</PressButton>
   </div>
   </>}
   <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">All places ({workspace.places.length})</summary>
