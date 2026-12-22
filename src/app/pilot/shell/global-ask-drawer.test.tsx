@@ -161,7 +161,7 @@ describe("GlobalAskDrawer", () => {
       .mockResolvedValueOnce(jsonResponse({ scope: { businessId: BUSINESS, venueId: VENUE }, proposal: rejected }))
       .mockResolvedValueOnce(jsonResponse({
         scope: { businessId: BUSINESS, venueId: VENUE }, conversation: { id: CONV_A, turn: 3 }, replay: true, message: "Replayed.",
-        turn: { turn: 3, status: "answered", personText: "Explain shift variance", replyText: "Replayed.", resultKind: "proposal", proposalId: pending.id },
+        turn: { turn: 3, status: "answered", personText: "Why are we short?", replyText: "Replayed.", resultKind: "proposal", proposalId: pending.id },
       }));
 
     renderDrawer();
@@ -170,9 +170,9 @@ describe("GlobalAskDrawer", () => {
     expect(events).toEqual([{ businessId: BUSINESS, venueId: VENUE }]);
     await clickButton("Confirm");
     await clickButton("Undo");
-    await clickButton("Count bottles");
+    await clickButton("Which bottles are open?");
     await clickButton("Reject");
-    await clickButton("Explain shift variance");
+    await clickButton("Why are we short?");
     expect(events).toHaveLength(5);
     unsubscribe();
   });
@@ -197,7 +197,7 @@ describe("GlobalAskDrawer", () => {
     await clickButton("Ask Terroir");
     expect(container.textContent).toContain("Venue A turn 1.");
 
-    await clickButton("Count bottles");
+    await clickButton("Which bottles are open?");
     await clickButton("Close Ask Terroir");
     await act(async () => {
       resolveInFlight(jsonResponse({

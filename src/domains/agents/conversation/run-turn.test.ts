@@ -39,7 +39,7 @@ describe("runTurn: ask to receive six bottles", () => {
       payload: { approvalId: APPROVAL, packageId: PACKAGE, packageCount: "6", sourceRef: "DEL-6", operationKey: identity.operationKey },
     } }]);
     expect(proposal).toMatchObject({ id: identity.proposalId, status: "pending", proposer: "agent", agentRole: "receiving" });
-    expect(result.kind === "proposal" && result.text).toBe("I proposed receiving 6 bottles of Sample Reserve 2019. Nothing is in stock until you confirm it.");
+    expect(result.kind === "proposal" && result.text).toBe("Here’s a delivery of 6 bottles of Sample Reserve 2019 to check. Nothing is in stock until you confirm it.");
     expect(store.stock.bottles).toBe(0);
 
     const scope = { businessId: BUSINESS, venueId: VENUE };
@@ -105,7 +105,7 @@ describe("runTurn: one proposal per user turn", () => {
     const first = proposalOf(await turn([LOOKUP, { kind: "propose", intent: SIX }], {}, store).run);
     await store.desk.confirm({ businessId: BUSINESS, venueId: VENUE }, { proposalId: first.id, digest: first.digest });
     const replay = await turn([LOOKUP, { kind: "propose", intent: SIX }], {}, store).run;
-    expect(replay.kind === "proposal" && replay.text).toBe("This turn already proposed receiving 6 bottles of Sample Reserve 2019, and it was confirmed.");
+    expect(replay.kind === "proposal" && replay.text).toBe("This message already led to a delivery of 6 bottles of Sample Reserve 2019, and it was confirmed.");
     expect(store.stock.bottles).toBe(6);
   });
 
@@ -154,7 +154,7 @@ describe("runTurn: refusals reach no writer", () => {
     const { run, store } = turn([{ kind: "propose", intent: SIX }], { capabilities: ["can_correct", "view_cost"] });
     const result = await run;
     expect(result).toEqual({ kind: "refused", reason: "capability_missing" });
-    expect(turnResultMessage(result)).toBe("Receiving is not assigned to you here, so I cannot propose it.");
+    expect(turnResultMessage(result)).toBe("Receiving is not assigned to you here, so a delivery can’t be prepared.");
     expect(store.calls).toEqual([]);
   });
 
@@ -186,7 +186,7 @@ describe("runTurn: limits and fail-closed steps", () => {
     const { run, tools, store } = turn([LOOKUP], { maxToolCalls: 2 });
     const result = await run;
     expect(result).toEqual({ kind: "failed", reason: "tool_call_limit" });
-    expect(turnResultMessage(result)).toMatch(/^I could not finish/);
+    expect(turnResultMessage(result)).toMatch(/^That needs too many lookups/);
     expect(tools.runs).toHaveLength(2);
     expect(store.calls).toEqual([]);
   });

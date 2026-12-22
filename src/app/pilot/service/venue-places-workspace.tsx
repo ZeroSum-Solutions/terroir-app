@@ -21,7 +21,7 @@ function placeNamer(places:readonly VenuePlace[]){
  return (placeId:string|null|undefined)=>{const place=places.find(p=>p.placeId===placeId);if(!place)return "an unknown place";const text=path(place);return (counts.get(text)??0)>1?`${text} (ref ${ref(place.placeId)})`:text;};
 }
 
-export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,locked,controller:p}:{selected:LocatedBottle|null;locked:boolean;controller:ReturnType<typeof useVenuePlaces>}&BottleChoice){
+export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,locked,lockedHint,controller:p}:{selected:LocatedBottle|null;locked:boolean;lockedHint?:string;controller:ReturnType<typeof useVenuePlaces>}&BottleChoice){
  const activate=p.activate;useEffect(()=>activate(),[activate]);
  if(!p.current||!p.draft)return <div className="space-y-md"><p role="status">{p.notice||"Loading places…"}</p><PressButton disabled={p.busy} onClick={p.refresh}>Load places again</PressButton></div>;
  const{workspace,recovery}=p.current,d=p.draft,journal=recovery.journal,name=placeNamer(workspace.places);
@@ -30,6 +30,7 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
  return <div className="min-w-0 space-y-md">
   <p className="text-control">Add a room or bin, or move a sealed bottle to another place. Moving a bottle doesn’t change how much stock you have.</p>
   {p.notice&&<p role="status">{p.notice}</p>}
+  {locked&&lockedHint&&<p role="status" className="text-control text-ink-soft">{lockedHint}</p>}
   <PressButton disabled={p.loading||p.busy||p.pending||p.blocked} onClick={p.refresh}>Refresh places</PressButton>
   {journal&&command&&<section className="break-words rounded-card border border-rule p-sm" aria-label="Last place change">
    <h4 className="font-serif text-subheading">{HEADING[journal.status]}</h4>

@@ -58,7 +58,7 @@ describe("runTurn proposal ids", () => {
     const { result, store, model } = turn([search("synthetic reserve"), propose(pairOf(UNREAD))]);
     const refused = await result;
     expect(refused).toEqual(REFUSED);
-    expect(turnResultMessage(refused)).toBe("I can only propose a wine I looked up for this message, so I did not make that proposal. Ask again.");
+    expect(turnResultMessage(refused)).toBe("That wine wasn’t looked up for this message, so nothing was prepared. Ask again.");
     expect(store.calls).toEqual([]);
     expect(store.rows.size).toBe(0);
     // The lookup returned only the wine it was asked for, so the other pair was never offered.

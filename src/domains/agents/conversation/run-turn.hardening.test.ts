@@ -141,7 +141,7 @@ describe("items 5 and 6: desk outcomes match 0170", () => {
     await store.desk.confirm(SCOPE, { proposalId: proposal.id, digest: proposal.digest });
     await store.desk.undo(SCOPE, { proposalId: proposal.id, digest: proposal.digest, undoKey: UNDO_KEY, reason: "Miscount" });
     const replay = await go(turnContext(), [LOOKUP, PROPOSE], store);
-    expect(replay.kind === "proposal" && replay.text).toBe("This turn already proposed receiving 6 bottles of Sample Reserve 2019. It was confirmed and then undone, so that stock was reversed.");
+    expect(replay.kind === "proposal" && replay.text).toBe("This message already led to a delivery of 6 bottles of Sample Reserve 2019. It was confirmed and then undone, so that stock was reversed.");
     expect(store.rows.size).toBe(1);
     expect(store.stock.bottles).toBe(0);
   });

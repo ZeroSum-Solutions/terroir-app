@@ -17,7 +17,15 @@ import { handleVarianceStep, isVarianceQuestion } from "./variance";
 
 export const GUIDED_DEMO_MODEL_ID = "guided-demo" as const;
 
-export const GUIDED_DEMO_HELP_TEXT = "Guided demo assistant (keyless): Ask what's in stock, ask why you're short on closing shift, say 'I counted 4 bottles of <wine>' for a count proposal, or say 'Receive 6 bottles of <wine>' for a receiving proposal.";
+export const GUIDED_DEMO_HELP_TEXT = [
+  "Here’s what you can ask:",
+  "- What’s in stock here?",
+  "- How many bottles of Nebbiolo are left?",
+  "- Which bottles are open?",
+  "- Why are we short?",
+  "",
+  "You can also say “I counted 4 bottles of Nebbiolo” or “Receive 6 bottles of Nebbiolo”. You check it first, and nothing changes until you confirm.",
+].join("\n");
 
 const STOCK_TOOL_NAME = "stock_on_hand";
 const STOCK_CALL_ID = "guided-stock-1";
@@ -26,7 +34,7 @@ const MAX_ML_COUNT = 999_999_999;
 
 const CAPABILITY_LABELS: Readonly<Record<string, string>> = {
   can_count: "Counting",
-  can_view_catalog: "Viewing the catalog",
+  can_view_catalog: "Looking up wines",
 };
 
 function latestUserMessage(messages: readonly ModelMessage[]): string | null {
@@ -51,7 +59,7 @@ function missingCountCapabilities(capabilities: readonly string[]): string[] {
 function missingPermissionText(missing: readonly string[]): string {
   const labels = missing.map((capability) => CAPABILITY_LABELS[capability] ?? capability);
   const subject = labels.length === 1 ? `${labels[0]} is` : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)!.toLowerCase()} are`;
-  return `${subject} not assigned to you here, so I cannot propose a count.`;
+  return `${subject} not assigned to you here, so a count can’t be prepared. Ask the restaurant’s owner if you need it.`;
 }
 
 function narrowByEntity(candidates: readonly CountCandidate[], context: AgentContext): CountCandidate[] {
@@ -67,8 +75,8 @@ function narrowByEntity(candidates: readonly CountCandidate[], context: AgentCon
 
 function describeCandidate(candidate: CountCandidate): string {
   return candidate.kind === "bottle"
-    ? `${candidate.group.wine} @ ${candidate.group.place} (open bottle ${candidate.bottleId.slice(0, 8)})`
-    : `${candidate.group.wine} @ ${candidate.group.place} (sealed lot ${candidate.lotId.slice(0, 8)})`;
+    ? `${candidate.group.wine}, ${candidate.group.place} (open bottle ${candidate.bottleId.slice(-6)})`
+    : `${candidate.group.wine}, ${candidate.group.place} (sealed, delivery ${candidate.lotId.slice(-6)})`;
 }
 
 function resolveCountStep(context: AgentContext, intent: CountIntentDraft, stock: Exclude<StockTurnResult, { status: "none" }>): ModelStep {
@@ -77,16 +85,16 @@ function resolveCountStep(context: AgentContext, intent: CountIntentDraft, stock
     return { kind: "say", text: missingPermissionText(missing) };
   }
   if (stock.status === "refused") {
-    return { kind: "say", text: `Stock lookup was refused (${stock.code}), so I could not verify a countable item or prepare a count proposal.` };
+    return { kind: "say", text: "Stock couldn’t be read, so no count was prepared." };
   }
   if (stock.status === "error") {
-    return { kind: "say", text: `Stock lookup failed (${stock.error}), so I could not prepare a count proposal.` };
+    return { kind: "say", text: "Stock couldn’t be read just now, so no count was prepared. Try again in a moment." };
   }
 
   const maxAllowed = intent.unit === "sealed" ? MAX_SEALED_COUNT : MAX_ML_COUNT;
   if (!Number.isInteger(intent.quantity) || intent.quantity < 0 || intent.quantity > maxAllowed) {
-    const unitLabel = intent.unit === "sealed" ? `sealed packages (0–${MAX_SEALED_COUNT})` : `millilitres (0–${MAX_ML_COUNT})`;
-    return { kind: "say", text: `Please give a whole number for ${unitLabel}. I did not prepare a count proposal.` };
+    const unitLabel = intent.unit === "sealed" ? `sealed bottles, from 0 to ${MAX_SEALED_COUNT.toLocaleString("en-US")}` : "the ml left in the bottle";
+    return { kind: "say", text: `Give a whole number for ${unitLabel}. No count was prepared.` };
   }
 
   const groups = filterStockGroups(stock.output.groups, intent.wineTokens, intent.placeTokens, {
@@ -96,10 +104,10 @@ function resolveCountStep(context: AgentContext, intent: CountIntentDraft, stock
   const candidates = narrowByEntity(extractCountCandidates(groups, intent.unit), context);
 
   if (candidates.length === 0) {
-    const kindLabel = intent.unit === "sealed" ? "sealed lot" : "open bottle";
+    const kindLabel = intent.unit === "sealed" ? "sealed stock" : "open bottle";
     return {
       kind: "say",
-      text: `No matching ${kindLabel} was found in active places (as of ${stock.output.asOf}), so I did not prepare a count proposal. Ask what's in stock to see available wines and places.`,
+      text: `No ${kindLabel} here matches that, so no count was prepared. Ask what’s in stock to see the names and places.`,
     };
   }
 
@@ -107,7 +115,7 @@ function resolveCountStep(context: AgentContext, intent: CountIntentDraft, stock
     const options = candidates.slice(0, 6).map((item) => `- ${describeCandidate(item)}`).join("\n");
     return {
       kind: "say",
-      text: `Multiple items match that count. Please clarify the exact wine, vintage, and place:\n${options}`,
+      text: `More than one matches. Which one did you count? Say it again with the wine, vintage and place:\n${options}`,
     };
   }
 
@@ -116,7 +124,7 @@ function resolveCountStep(context: AgentContext, intent: CountIntentDraft, stock
   if (hasIncompleteCoverage) {
     return {
       kind: "say",
-      text: `The stock read was truncated or incomplete (coverage: lower_bound), so I cannot confirm that ${describeCandidate(target)} is the only matching item. Please specify or narrow the exact wine, vintage, or bin before I prepare a count proposal.`,
+      text: `Not all stock could be read, so there may be another match besides ${describeCandidate(target)}. Say it again with the exact wine, vintage and place. No count was prepared.`,
     };
   }
 
@@ -152,7 +160,7 @@ export function createGuidedDemoModel(): ModelPort {
       if (intent.kind === "stock") {
         if (stock.status === "none") {
           if (!hasStockTool) {
-            return { kind: "say", text: "Viewing the catalog is not assigned to you here, so stock lookup is not available. Nothing was read." };
+            return { kind: "say", text: "Looking up wines is not assigned to you here, so stock can’t be shown. Ask the restaurant’s owner if you need it." };
           }
           const scoped = intent.wineTokens.length === 0 && intent.placeTokens.length === 0 && intent.isThisRef;
           return { kind: "tool", callId: STOCK_CALL_ID, name: STOCK_TOOL_NAME, input: stockToolInput(input.context, scoped) };

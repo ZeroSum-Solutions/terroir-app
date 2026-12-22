@@ -46,7 +46,7 @@ const SIX_SUMMARY = {
   approvalId: SIX.approvalId, packageId: SIX.packageId, packageCount: "6", sourceRef: "DEL-6", hasCost: false,
   producerName: "Producer 1", wineName: "Synthetic Reserve", vintageKind: "year", vintageYear: 2020, packageKind: "bottle", volumeMl: 750,
 };
-const SIX_MESSAGE = "I proposed receiving 6 bottles of Synthetic Reserve 2020. Nothing is in stock until you confirm it.";
+const SIX_MESSAGE = "Here’s a delivery of 6 bottles of Synthetic Reserve 2020 to check. Nothing is in stock until you confirm it.";
 const START_KEY = "5a000000-0000-4000-8000-0000000000e2";
 /** The catalog lookup that returns SIX's pair: a proposal may name only a pair a tool returned in the same turn. */
 const LOOKUP = { kind: "tool", callId: "c2", name: "catalog_search", input: { query: "synthetic reserve" } };

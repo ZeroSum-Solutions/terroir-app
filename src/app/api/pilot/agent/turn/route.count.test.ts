@@ -65,7 +65,7 @@ describe("POST /api/pilot/agent/turn: an exact count", () => {
     const body = await response.json();
     const identity = await deriveTurnIdentity(counter());
     expect(body.result).toMatchObject({ kind: "proposal", proposal: { kind: "count.commit", id: identity.proposalId, status: "pending" } });
-    expect(body.message).toBe("I proposed an exact count of 2 items (1 open bottle, 1 sealed lot). Nothing in stock changes until you confirm it.");
+    expect(body.message).toBe("Here’s a count of 1 open bottle and 1 sealed wine to check. Nothing in stock changes until you confirm it.");
     expect(body.conversation).toEqual({ id: ISSUED, turn: 1 });
     expect(person.rpcCalls).toEqual([]);
     expect(transportClientMock).toHaveBeenCalledTimes(1);

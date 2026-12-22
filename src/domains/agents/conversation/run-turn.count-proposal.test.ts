@@ -153,9 +153,9 @@ describe("count identity and scope come only from the context", () => {
 
 describe("count capability", () => {
   it.each([
-    ["no grant", [], ["can_count", "can_view_catalog"], "Counting and viewing the catalog are not assigned to you here, so I cannot propose a count."],
-    ["catalog only", ["can_view_catalog", "can_receive"], ["can_count"], "Counting is not assigned to you here, so I cannot propose a count."],
-    ["count without the catalog", ["can_count"], ["can_view_catalog"], "Viewing the catalog is not assigned to you here, so I cannot propose a count."],
+    ["no grant", [], ["can_count", "can_view_catalog"], "Counting and looking up wines are not assigned to you here, so no count was prepared."],
+    ["catalog only", ["can_view_catalog", "can_receive"], ["can_count"], "Counting is not assigned to you here, so no count was prepared."],
+    ["count without the catalog", ["can_count"], ["can_view_catalog"], "Looking up wines is not assigned to you here, so no count was prepared."],
   ])("refuses a count with %s, before the writer, naming the missing permission", async (_label, capabilities, missing, sentence) => {
     const { result, calls } = turn([readReserve, count([bottleItem()])], { capabilities });
     const done = await result;
@@ -240,13 +240,15 @@ describe("the count reply comes from the stored view", () => {
     const done = await result;
     if (done.kind !== "proposal" || done.proposal.kind !== "count.commit") throw new Error(`expected a count proposal, got ${done.kind}`);
     expect(done.text).toBe(countProposalText(done.proposal));
-    expect(done.text).toBe("I proposed an exact count of 3 items (1 open bottle, 2 sealed lots). Nothing in stock changes until you confirm it.");
+    expect(done.text).toBe("Here’s a count of 1 open bottle and 2 sealed wines to check. Nothing in stock changes until you confirm it.");
   });
 
   it.each([
-    [{ status: "executed" }, "This turn already proposed an exact count of 1 item (1 open bottle), and it was confirmed."],
-    [{ status: "executed", undoState: "undone" }, "This turn already proposed an exact count of 1 item (1 open bottle). It was confirmed and then undone, so that count was reversed."],
-    [{ status: "stale" }, "This turn already proposed an exact count of 1 item (1 open bottle). That proposal is stale."],
+    [{ status: "executed" }, "This message already led to a count of 1 open bottle, and it was confirmed."],
+    [{ status: "executed", undoState: "undone" }, "This message already led to a count of 1 open bottle. It was confirmed and then undone, so that count was reversed."],
+    [{ status: "stale" }, "This message already led to a count of 1 open bottle. Stock changed before it was confirmed, so it wasn’t saved."],
+    [{ status: "rejected" }, "This message already led to a count of 1 open bottle. It was rejected, so stock didn’t change."],
+    [{ status: "failed" }, "This message already led to a count of 1 open bottle. It couldn’t be saved, so stock didn’t change."],
   ] as const)("says a replayed proposal's stored state %j", async (state, text) => {
     const stored = countWriter({ patch: (view) => ({ ...view, ...state }) });
     const { result } = turn([readReserve, count([bottleItem()])], { writer: stored.writer });

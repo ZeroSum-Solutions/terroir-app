@@ -8,7 +8,7 @@ import { pilotJson } from "@/lib/pilot/scope-context";
 export async function POST(request: Request): Promise<Response> {
   return withProposalScope(request, async ({ client, scope }) => {
     const parsed = decisionSchema.safeParse(await readPilotJson(request));
-    if (!parsed.success) return pilotJson("Check the proposal details.", 400);
+    if (!parsed.success) return pilotJson("Something in this doesn’t fit. Check the details.", 400);
     return proposalJson({ scope, proposal: await createAnyProposalDesk(client).confirm(scope, parsed.data) });
   });
 }

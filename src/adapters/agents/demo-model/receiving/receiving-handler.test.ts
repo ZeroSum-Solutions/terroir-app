@@ -122,7 +122,7 @@ describe("handleReceivingStep", () => {
       truncated: true,
     }), bottleIntent);
     expect(truncated.kind).toBe("say");
-    if (truncated.kind === "say") expect(truncated.text).toContain("truncated");
+    if (truncated.kind === "say") expect(truncated.text).toContain("2 wines match that. Which one arrived?");
 
     const mismatchIntent = parseReceivingIntent("Receive 6 bottles of Barolo 2018")!;
     const mismatched = handleReceivingStep(withCatalogResult(mismatchIntent.rawQuery, {
@@ -130,7 +130,7 @@ describe("handleReceivingStep", () => {
       truncated: false,
     }), mismatchIntent);
     expect(mismatched.kind).toBe("say");
-    if (mismatched.kind === "say") expect(mismatched.text).toContain("differs from the vintage");
+    if (mismatched.kind === "say") expect(mismatched.text).toContain("its vintage or size differs from what you said");
 
     const caseIntent = parseReceivingIntent("Received 2 cases of Chablis")!;
     const caseStep = handleReceivingStep(withCatalogResult(caseIntent.rawQuery, {
@@ -138,7 +138,7 @@ describe("handleReceivingStep", () => {
       truncated: false,
     }), caseIntent);
     expect(caseStep.kind).toBe("say");
-    if (caseStep.kind === "say") expect(caseStep.text).toContain("case pack sizes vary");
+    if (caseStep.kind === "say") expect(caseStep.text).toContain("so say how many bottles arrived");
   });
 
   it("refuses invalid quantities, refused tool output, and missing receiving permission", () => {
@@ -148,11 +148,14 @@ describe("handleReceivingStep", () => {
       truncated: false,
     }), zeroIntent);
     expect(zeroStep.kind).toBe("say");
-    if (zeroStep.kind === "say") expect(zeroStep.text).toContain("positive whole number");
+    if (zeroStep.kind === "say") expect(zeroStep.text).toContain("whole number, 1 or more");
 
     const validIntent = parseReceivingIntent("Receive 6 bottles of Barolo")!;
     const refusedTool = handleReceivingStep(withCatalogResult(validIntent.rawQuery, { refused: "forbidden" }), validIntent);
-    expect(refusedTool).toEqual({ kind: "say", text: "Catalog search was refused (forbidden), so I could not prepare a receiving proposal." });
+    expect(refusedTool).toEqual({ kind: "say", text: "The wine list couldn’t be read, so no delivery was prepared." });
+
+    const unreadable = handleReceivingStep(withCatalogResult(validIntent.rawQuery, { data: { asOf: 1 }, truncated: false }), validIntent);
+    expect(unreadable).toEqual({ kind: "say", text: "The wine list couldn’t be read just now, so no delivery was prepared. Try again in a moment." });
 
     const noPerm = handleReceivingStep(withCatalogResult(validIntent.rawQuery, {
       data: { asOf: "2026-12-20T12:00:00Z", match: "close", wines: [BAROLO], matched: 1, approvedPackages: 2 },
@@ -160,6 +163,6 @@ describe("handleReceivingStep", () => {
     }, {
       context: { ...makeInput(validIntent.rawQuery).context, actor: { ...makeInput(validIntent.rawQuery).context.actor, capabilities: ["can_view_catalog"] } },
     }), validIntent);
-    expect(noPerm).toEqual({ kind: "say", text: "Receiving is not assigned to you here, so I cannot propose a receipt." });
+    expect(noPerm).toEqual({ kind: "say", text: "Receiving is not assigned to you here, so a delivery can’t be prepared. Ask the restaurant’s owner if you need it." });
   });
 });

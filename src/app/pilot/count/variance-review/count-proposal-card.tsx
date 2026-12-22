@@ -7,6 +7,7 @@ import {
   type CountProposalSummary,
   type CountProposalView,
 } from "@/domains/agents";
+import { formatVenueTime } from "../../today/venue-time";
 import styles from "../../service/pilot-flow.module.css";
 import {
   loadCountProposal,
@@ -21,7 +22,7 @@ const COUNT_STATUS_TEXT: Record<CountProposalSummary["status"], string> = {
   pending: "Waiting for a decision",
   executed: "Count confirmed",
   rejected: "Rejected",
-  failed: "Refused by stock",
+  failed: "Not saved",
   stale: "Out of date: stock changed",
 };
 
@@ -33,17 +34,29 @@ export function formatCountItemDelta(item: CountBasisItem): string {
   const diff = item.kind === "bottle"
     ? item.countedRemainingMl - item.expectedRemainingMl
     : item.countedPackages - item.expectedPackages;
-  if (diff === 0) return "Match";
-  const unit = item.kind === "bottle" ? "ml" : "sealed";
-  return `${diff > 0 ? "+" : ""}${diff} ${unit}`;
+  if (diff === 0) return "no difference";
+  return item.kind === "bottle" ? `${Math.abs(diff).toLocaleString("en-US")} ml ${diff > 0 ? "more" : "less"}`
+    : `${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"}`;
 }
 
-function formatItemLabel(item: CountBasisItem): string {
-  const wine = item.wineName?.trim() || "Unknown wine";
-  const kindTag = item.kind === "bottle"
-    ? `Bottle ${item.bottleId.slice(-6)}`
-    : `Lot ${item.lotId.slice(-6)}`;
-  return item.locationLabel ? `${wine} · ${item.locationLabel} · ${kindTag}` : `${wine} · ${kindTag}`;
+function itemLabel(item: CountBasisItem): string {
+  return [item.wineName?.trim() || "Unknown wine", item.locationLabel, item.kind === "bottle" ? "open bottle" : "sealed bottles"].filter(Boolean).join(" · ");
+}
+
+/** A short code is added only when two counted things would otherwise read the same. */
+function formatItemLabel(item: CountBasisItem, items: readonly CountBasisItem[]): string {
+  const label = itemLabel(item);
+  if (items.filter((other) => itemLabel(other) === label).length < 2) return label;
+  return `${label} ${(item.kind === "bottle" ? item.bottleId : item.lotId).slice(-6)}`;
+}
+
+/** "1 open bottle and 2 sealed wines", naming only what was counted. */
+function countedThings({ bottleCount, sealedCount, itemCount }: CountProposalSummary["summary"]): string {
+  const parts = [
+    ...(bottleCount > 0 ? [`${bottleCount} open ${bottleCount === 1 ? "bottle" : "bottles"}`] : []),
+    ...(sealedCount > 0 ? [`${sealedCount} sealed ${sealedCount === 1 ? "wine" : "wines"}`] : []),
+  ];
+  return parts.join(" and ") || `${itemCount} ${itemCount === 1 ? "item" : "items"}`;
 }
 
 type Props = {
@@ -76,6 +89,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
       : proposal;
   const items: CountBasisItem[] | null = hasCountItems(current) ? current.items : null;
   const { summary } = current;
+  const created = formatVenueTime(current.createdAt);
   const waiting = current.status === "pending";
   const pending = waiting && canDecide;
   const undoable = current.canUndo;
@@ -109,7 +123,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
       setNotice({ text: outcome.message, isStale: outcome.isStale });
       return;
     }
-    setNotice({ text: "Not saved. Retry: the same request is sent again.", isStale: false });
+    setNotice({ text: "That didn’t go through. Try again: it can’t be saved twice.", isStale: false });
   }
 
   async function fetchProposalDetail(errorText: string) {
@@ -126,7 +140,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
   }
 
   async function inspectCountItems() {
-    await fetchProposalDetail("Could not load count items for this proposal.");
+    await fetchProposalDetail("The amounts couldn’t load. Try again.");
   }
 
   async function reloadStaleProposal() {
@@ -136,25 +150,25 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
       onReload();
       return;
     }
-    await fetchProposalDetail("Could not reload the latest count proposal.");
+    await fetchProposalDetail("The latest version couldn’t load. Try again.");
   }
 
   return (
     <article
       className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-lg shadow-card"
       data-count-proposal-id={current.id}
-      aria-label={`Count proposal ${current.id}`}
+      aria-label={`Count of ${countedThings(summary)}${summary.venueName ? ` at ${summary.venueName}` : ""}`}
     >
-      <p className="inline-flex w-fit max-w-full items-center rounded-pill border border-rule-strong/70 bg-surface-raised px-3 py-1 font-mono text-xs font-medium text-ink-soft">
-        {countStatusText(current)}{summary.venueName ? ` · ${summary.venueName}` : ""}
+      <p className="break-words text-body-sm text-ink-soft">
+        <span className="font-medium text-ink">{countStatusText(current)}</span>
+        {summary.venueName ? ` · ${summary.venueName}` : ""}{created ? ` · ${created}` : ""}
       </p>
       <div className="space-y-2xs">
-        <h2 className="font-serif text-xl text-ink">
-          Count {summary.itemCount} {summary.itemCount === 1 ? "item" : "items"}
-        </h2>
+        <h3 className="font-serif text-xl text-ink">
+          Save a count of {countedThings(summary)}
+        </h3>
         <p className="text-sm text-ink-soft">
-          {summary.bottleCount} open {summary.bottleCount === 1 ? "bottle" : "bottles"},{" "}
-          {summary.sealedCount} sealed {summary.sealedCount === 1 ? "lot" : "lots"} · Proposed by {current.agentRole}.
+          Suggested by the Terroir assistant.
         </p>
       </div>
 
@@ -168,17 +182,11 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
             const observedText = item.kind === "bottle"
               ? `${item.countedRemainingMl} ml`
               : `${item.countedPackages} sealed`;
-            const versionTag = item.kind === "bottle" ? `v${item.stateVersion}` : `v${item.postingVersion}`;
             return (
               <li key={key} className="rounded-lg border border-rule bg-surface-raised/90 p-sm text-sm">
-                <div className="flex flex-wrap items-center justify-between gap-xs">
-                  <span className="font-medium text-ink">{formatItemLabel(item)}</span>
-                  <span className={`${styles.mono} rounded-pill border border-rule-strong/60 bg-surface px-2.5 py-0.5 text-xs text-ink-soft`}>
-                    {versionTag}
-                  </span>
-                </div>
-                <p className={`${styles.mono} mt-xs text-xs text-ink`}>
-                  Expected {expectedText} → Observed {observedText} ({formatCountItemDelta(item)})
+                <p className="break-words font-medium text-ink">{formatItemLabel(item, items)}</p>
+                <p className="mt-2xs text-ink-soft">
+                  Records say {expectedText}, counted {observedText} ({formatCountItemDelta(item)})
                 </p>
               </li>
             );
@@ -186,8 +194,8 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
         </ul>
       ) : (
         <div className="flex flex-wrap items-center gap-sm rounded-lg border border-rule bg-surface-raised p-sm">
-          <PressButton size="sm" busy={loadingDetail} onClick={inspectCountItems}>Inspect count items</PressButton>
-          {pending ? <span className="text-xs text-ink-soft">Inspect items before confirming.</span> : null}
+          <PressButton size="sm" busy={loadingDetail} onClick={inspectCountItems}>Check the amounts</PressButton>
+          {pending ? <span className="text-xs text-ink-soft">Look at the amounts before you confirm.</span> : null}
         </div>
       )}
 
@@ -206,12 +214,12 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">
-          Undo is unavailable because these items were counted or moved afterward.
+          This can’t be undone, because these bottles were counted or moved afterwards.
         </p>
       ) : null}
       {undoPermissionBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">
-          Undo requires count or correction permission on this venue.
+          Undoing needs access to counts or corrections here. Ask the restaurant’s owner if you need it.
         </p>
       ) : null}
 
@@ -237,10 +245,10 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
 
       {notice ? (
         <div role="alert" className={notice.isStale ? styles.riskNote : "rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-sm text-risk-ink"}>
-          <p>{notice.isStale ? `Stale version conflict: ${notice.text}` : notice.text}</p>
+          <p>{notice.text}</p>
           {notice.isStale ? (
             <div className="mt-xs">
-              <PressButton size="sm" busy={loadingDetail} onClick={reloadStaleProposal}>Reload latest count</PressButton>
+              <PressButton size="sm" busy={loadingDetail} onClick={reloadStaleProposal}>Show the latest</PressButton>
             </div>
           ) : null}
         </div>

@@ -88,7 +88,7 @@ function searchHaystack(entry: InboxEntry): string {
     proposal.id,
     proposal.agentRole,
     countStatusText(proposal),
-    `count ${s.itemCount} items ${s.bottleCount} open bottles ${s.sealedCount} sealed lots`,
+    `count ${s.itemCount} items ${s.bottleCount} open bottles ${s.sealedCount} sealed wines`,
     s.venueName ?? "",
     itemText,
   ].join(" ").toLowerCase();

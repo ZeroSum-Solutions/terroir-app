@@ -151,7 +151,7 @@ describe("TodayClient unified inbox", () => {
     await typeSearch(id(13));
     expect(cardOrder()).toEqual([id(13)]);
 
-    await typeSearch("sealed lots");
+    await typeSearch("sealed wines");
     expect(cardOrder()).toEqual([id(13)]);
   });
 
@@ -212,12 +212,12 @@ describe("TodayClient unified inbox", () => {
     await act(async () => { await Promise.resolve(); });
 
     expect(findButton("Confirm count")!.disabled).toBe(true);
-    expect(container.textContent).toContain("Inspect items before confirming.");
+    expect(container.textContent).toContain("Look at the amounts before you confirm.");
 
-    await act(async () => findButton("Inspect count items")!.click());
+    await act(async () => findButton("Check the amounts")!.click());
     await act(async () => { await Promise.resolve(); });
     expect(findButton("Confirm count")!.disabled).toBe(false);
-    expect(container.textContent).toContain("Expected 500 ml → Observed 400 ml (-100 ml)");
+    expect(container.textContent).toContain("Records say 500 ml, counted 400 ml (100 ml less)");
   });
 
   it("points a first day at receiving only for someone who can receive, and never claims nothing was received", async () => {

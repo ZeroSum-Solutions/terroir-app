@@ -97,9 +97,9 @@ describe("CountProposalCard", () => {
     const text = container.textContent ?? "";
     expect(text).toContain("Waiting for a decision");
     expect(text).toContain("Synthetic Venue A1");
-    expect(text).toContain("Sample Reserve · Synthetic shelf · Bottle 000001");
-    expect(text).toContain("Expected 500 ml → Observed 400 ml (-100 ml)");
-    expect(text).toContain("Expected 4 sealed → Observed 3 sealed (-1 sealed)");
+    expect(text).toContain("Sample Reserve · Synthetic shelf · open bottle");
+    expect(text).toContain("Records say 500 ml, counted 400 ml (100 ml less)");
+    expect(text).toContain("Records say 4 sealed, counted 3 sealed (1 fewer)");
 
     await act(async () => button("Confirm count")!.click());
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/pilot/agent/proposals/confirm?businessId=${BUSINESS}&venueId=${VENUE}`);
@@ -143,7 +143,7 @@ describe("CountProposalCard", () => {
 
     await typeReason("Entered wrong shelf");
     await act(async () => button("Undo count")!.click());
-    expect(container.querySelector("[role=alert]")?.textContent).toContain("Not saved. Retry");
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("That didn’t go through. Try again");
 
     await act(async () => button("Undo count")!.click());
     const keys = fetchMock.mock.calls.map((call) => JSON.parse(call[1].body).undoKey);
@@ -158,7 +158,7 @@ describe("CountProposalCard", () => {
     expect(button("Confirm count")).toBeUndefined();
     expect(button("Reject")).toBeUndefined();
     expect(container.querySelector("input")).toBeNull();
-    expect(container.textContent).not.toContain("Inspect items before confirming.");
+    expect(container.textContent).not.toContain("Look at the amounts before you confirm.");
     expect(container.textContent).toContain("Someone with count access confirms or rejects this.");
     const executed = viewFixture({ status: "executed", undoEligible: true, canUndo: true, result: countResult() });
     await act(async () => root.render(<CountProposalCard proposal={executed} scope={scope} onChange={vi.fn()} canDecide={false} />));
@@ -171,7 +171,7 @@ describe("CountProposalCard", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(answer(409, {
         code: "AGENT_COUNT_BASIS_CHANGED",
-        message: "The stock changed since this count was proposed. Propose a new count.",
+        message: "Stock changed after this count was made, so it wasn’t saved. Count again.",
       }))
       .mockResolvedValueOnce(answer(200, { scope, proposal: fresh }));
     vi.stubGlobal("fetch", fetchMock);
@@ -180,10 +180,9 @@ describe("CountProposalCard", () => {
     await act(async () => button("Confirm count")!.click());
 
     const alert = container.querySelector("[role=alert]");
-    expect(alert?.textContent).toContain("Stale version conflict");
-    expect(alert?.textContent).toContain("The stock changed since this count was proposed.");
+    expect(alert?.textContent).toContain("Stock changed after this count was made, so it wasn’t saved.");
 
-    const reloadBtn = button("Reload latest count");
+    const reloadBtn = button("Show the latest");
     expect(reloadBtn).toBeDefined();
     await act(async () => reloadBtn!.click());
     expect(fetchMock.mock.calls[1][0]).toBe(

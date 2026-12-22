@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { ModelInput, ModelMessage, ModelStep } from "@/domains/agents/model";
 import { EXPLAIN_VARIANCE_TOOL, type ExplainVarianceOutput } from "@/domains/agents/tools";
+import { ml } from "../format-stock";
 
 export const VARIANCE_CALL_ID = "guided-variance-1" as const;
 export const MAX_VARIANCE_REPLY_CHARS = 6000;
@@ -75,7 +76,8 @@ const varianceEnvelopeSchema = z.object({
         citations: z.array(citationSchema),
       }),
     ])),
-    unmappedCount: z.number().int(),
+    /** Null when sales that match no wine couldn't be counted, which is so whenever no till is connected. */
+    unmappedCount: z.number().int().nullable(),
     topCitations: z.array(citationSchema),
   }),
   truncated: z.boolean(),
@@ -129,80 +131,89 @@ function readCurrentTurnVariance(messages: readonly ModelMessage[]): VarianceTur
       latest = { status: "refused", code: record.refused, ...(typeof record.note === "string" ? { note: record.note } : {}) };
     } else if (typeof record.error === "string") {
       latest = { status: "error", error: record.error };
+    } else {
+      // An answer this reader can't follow is still an answer: asking again would only return it again.
+      latest = { status: "error", error: "unreadable" };
     }
   }
   return latest;
 }
 
-function signedMl(value: number): string {
-  return `${value > 0 ? "+" : ""}${value} ml`;
+type VariancePackage = ExplainVarianceOutput["packages"][number];
+
+/** What may explain part of a difference, in the words of the count screen's readers. */
+const CAUSE: Readonly<Record<string, string>> = {
+  sale_in_earlier_window: "a sale from before the first count",
+  comp_in_earlier_window: "a comped glass from before the first count",
+  pour_in_earlier_window: "a pour from before the first count",
+  pour_after_cutoff: "a pour after the last count",
+  receipt_reversed_after_cutoff: "a delivery taken back after the last count",
+  reversal_of_earlier_window: "an entry undone from before the first count",
+  transfer_booked_in_earlier_window: "a transfer recorded before the first count",
+  unmatched_pour: "a pour with no matching sale",
+  void_or_refund: "a voided or refunded sale",
+  duplicate_import: "a sale recorded twice",
+  late_receipt: "a delivery recorded late",
+  transfer_not_received: "a transfer that hasn’t arrived",
+  unmapped_sale: "a sale that isn’t matched to a wine",
+  wrong_package_or_vintage: "a different size or vintage",
+};
+
+/** "Dec 22, 3:24 AM" at the venue. A time that can't be read is left out rather than shown raw. */
+function venueTime(iso: string, timeZone: string): string | null {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  const show = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
+  try { return new Intl.DateTimeFormat("en-US", { ...show, timeZone }).format(at); } catch { return null; }
 }
 
-function clampReply(text: string): string {
-  if (text.length <= MAX_VARIANCE_REPLY_CHARS) return text;
-  const suffix = "\n...(truncated to fit reply limit)";
-  return text.slice(0, MAX_VARIANCE_REPLY_CHARS - suffix.length) + suffix;
+const gap = (value: number) => (value < 0 ? `${ml(-value)} short` : `${ml(value)} over`);
+const wines = (count: number) => `${count} ${count === 1 ? "wine" : "wines"}`;
+
+function describeDifference(pkg: Extract<VariancePackage, { status: "available" }>): string {
+  return [
+    `- ${pkg.label}: ${gap(pkg.varianceMl)}. Expected ${ml(pkg.expectedMl)}, counted ${ml(pkg.countedMl)}.`,
+    ...pkg.candidates.slice(0, 5).map((item) => `  May be ${CAUSE[item.kind] ?? "another entry"}: ${ml(Math.abs(item.attributedMl))}.`),
+    ...(pkg.unexplainedMl !== 0 && pkg.candidates.length > 0 ? [`  Not explained yet: ${ml(Math.abs(pkg.unexplainedMl))}.`] : []),
+    ...(pkg.candidates.length === 0 ? ["  Nothing on record explains it."] : []),
+  ].join("\n");
 }
 
-function formatPackageBlock(pkg: ExplainVarianceOutput["packages"][number]): string {
-  if (pkg.status === "unavailable") {
-    const ids = pkg.citations.slice(0, 4).map((c) => c.id).join(", ");
-    const citeNote = ids ? ` [evidence: ${ids}]` : "";
-    return `- ${pkg.label}: unavailable (${pkg.reason}) · counted ${pkg.countedMl} ml — ${pkg.message}${citeNote}`;
-  }
-  const lines = [
-    `- ${pkg.label}: expected ${pkg.expectedMl} ml, counted ${pkg.countedMl} ml, variance ${signedMl(pkg.varianceMl)}, attributed ${signedMl(pkg.attributedMl)}, unexplained ${signedMl(pkg.unexplainedMl)} (linked sale+pour pairs: ${pkg.linkedCount}).`,
-  ];
-  for (const candidate of pkg.candidates.slice(0, 5)) {
-    const ev = candidate.evidenceIds.slice(0, 3).join(", ");
-    lines.push(`  • ${candidate.label}: ${signedMl(candidate.attributedMl)} [evidence: ${ev}]`);
-  }
-  const citeIds = pkg.citations.slice(0, 6).map((c) => c.id).join(", ");
-  if (citeIds) lines.push(`  • Evidence IDs: ${citeIds}`);
-  return lines.join("\n");
-}
-
-function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "none" }>): string {
-  if (result.status === "refused") {
-    const note = result.note ? `: ${result.note}` : "";
-    return clampReply(`Closing-shift reconciliation was refused (${result.code})${note}. Nothing was read.`);
-  }
-  if (result.status === "error") {
-    return clampReply(`Closing-shift reconciliation failed (${result.error}). Nothing was read.`);
-  }
+function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "none" }>, timeZone: string): string {
+  if (result.status === "refused" && result.code === "forbidden") return "Your account can’t compare counts here. Ask the restaurant’s owner if you need it.";
+  if (result.status !== "ok") return "The counts couldn’t be compared just now. Ask again in a moment.";
 
   const { output, truncated } = result;
-  const header: string[] = [
-    `Closing-shift reconciliation (${output.status}, window ${output.openingAt} to ${output.cutoff}):`,
+  const compared = output.packages.filter((pkg) => pkg.status === "available");
+  const unknown = output.packages.filter((pkg) => pkg.status === "unavailable");
+  if (compared.length === 0) {
+    if (!output.posIncluded) return "Your account can’t see sales here, and a difference can’t be worked out without them. Ask the restaurant’s owner if you need it.";
+    if (unknown.some((pkg) => pkg.reason !== "incomplete_history")) return "The counts can’t be compared, because some sales records for this time don’t agree with each other.";
+    return "There’s nothing to compare yet. A difference shows up once the same bottles have been counted twice, so record a count now and another after service.";
+  }
+
+  const from = venueTime(output.openingAt, timeZone), to = venueTime(output.cutoff, timeZone);
+  const different = compared.filter((pkg) => pkg.varianceMl !== 0)
+    .sort((a, b) => a.varianceMl - b.varianceMl);
+  const header = different.length === 0
+    ? `Everything that could be compared matches: ${wines(compared.length)}${from && to ? `, from ${from} to ${to}` : ""}.`
+    : `${wines(different.length)} of ${compared.length} ${different.length === 1 ? "differs" : "differ"}${from && to ? ` between the counts on ${from} and ${to}` : ""}.`;
+  const footer = [
+    ...(unknown.length > 0 ? [`${wines(unknown.length)} couldn’t be compared, because the records for ${unknown.length === 1 ? "it" : "them"} aren’t complete.`] : []),
+    ...(output.unmappedCount === null ? ["Sales that aren’t matched to a wine couldn’t be checked."] : []),
+    ...(output.unmappedCount ? [`${output.unmappedCount} ${output.unmappedCount === 1 ? "sale isn’t" : "sales aren’t"} matched to a wine yet.`] : []),
+    ...(truncated ? ["This isn’t everything: some records didn’t fit."] : []),
   ];
-  if (!output.posIncluded) {
-    header.push("POS details omitted: POS reconciliation access is not assigned for this actor.");
-  }
-  if (output.unavailableReason) header.push(`Reason: ${output.unavailableReason}`);
-  if (output.packages.length === 0) {
-    header.push("No packages were found in this reconciliation window.");
-    return clampReply(header.join("\n"));
-  }
 
-  const footer: string[] = [];
-  if (output.unmappedCount === null) footer.push("Unmapped POS lines could not be verified in this window.");
-  else if (output.unmappedCount > 0) footer.push(`Unmapped POS lines in window: ${output.unmappedCount}.`);
-  if (truncated) footer.push("Result truncated: narrow by package to inspect all reconciliation evidence.");
-
-  const shown: string[] = [];
-  const cap = Math.min(output.packages.length, MAX_DISPLAYED_PACKAGES);
-  for (let i = 0; i < cap; i += 1) {
-    const block = formatPackageBlock(output.packages[i]);
-    const omittedCount = output.packages.length - (shown.length + 1);
-    const omittedLine = omittedCount > 0 ? [`...and ${omittedCount} more package(s) omitted.`] : [];
-    const candidate = [...header, ...shown, block, ...omittedLine, ...footer].join("\n");
-    if (candidate.length > MAX_VARIANCE_REPLY_CHARS) break;
-    shown.push(block);
-  }
-
-  const omitted = output.packages.length - shown.length;
-  const lines = [...header, ...shown, ...(omitted > 0 ? [`...and ${omitted} more package(s) omitted.`] : []), ...footer];
-  return clampReply(lines.join("\n"));
+  const render = (count: number) => {
+    const left = different.length - count;
+    return [header, ...different.slice(0, count).map(describeDifference),
+      ...(left > 0 ? [`${left} more ${left === 1 ? "difference isn’t" : "differences aren’t"} shown.`] : []),
+      ...(footer.length > 0 ? ["", ...footer] : [])].join("\n");
+  };
+  let count = Math.min(different.length, MAX_DISPLAYED_PACKAGES);
+  while (count > 1 && render(count).length > MAX_VARIANCE_REPLY_CHARS) count -= 1;
+  return render(count).slice(0, MAX_VARIANCE_REPLY_CHARS);
 }
 
 /** Two-step deterministic variance handler for the guided demo model. */
@@ -211,13 +222,13 @@ export function handleVarianceStep(input: ModelInput): ModelStep {
   if (variance.status === "none") {
     const hasTool = input.tools.some((tool) => tool.name === EXPLAIN_VARIANCE_TOOL);
     if (!hasTool) {
-      return { kind: "say", text: "Closing-shift reconciliation is not available with your current access. Nothing was read." };
+      return { kind: "say", text: "Your account can’t compare counts here. Ask the restaurant’s owner if you need it." };
     }
     const entity = input.context.screen.entity;
     const toolInput = entity?.kind === "package" ? { packageId: entity.id } : {};
     return { kind: "tool", callId: VARIANCE_CALL_ID, name: EXPLAIN_VARIANCE_TOOL, input: toolInput };
   }
-  return { kind: "say", text: formatVarianceAnswer(variance) };
+  return { kind: "say", text: formatVarianceAnswer(variance, input.context.place.timezone) };
 }
 
 export const handleVarianceIntent = handleVarianceStep;

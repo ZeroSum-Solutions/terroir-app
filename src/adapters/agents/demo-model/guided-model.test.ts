@@ -65,7 +65,7 @@ function runDemoTurn(message: string, options: {
 }
 
 describe("createGuidedDemoModel: stock reads", () => {
-  it("grounds answers in live stock quantities, scope, coverage, and asOf; changing stock changes the answer", async () => {
+  it("grounds answers in live stock, in plain words by place; changing stock changes the answer", async () => {
     const before = await runDemoTurn("What's in stock?", {
       stock: { lots: [lot(1, 1, 4, RESERVE, { locationLabel: "Bin A" })], bottles: [bottle(1, 1, 1, "open", 450, RESERVE, { locationLabel: "Bin A" })] },
     }).result;
@@ -76,11 +76,55 @@ describe("createGuidedDemoModel: stock reads", () => {
     expect(after.kind).toBe("answer");
     if (before.kind !== "answer" || after.kind !== "answer") return;
     expect(before.grounded).toBe(true);
-    for (const token of ["4 sealed packages", "1 open bottle (450 ml remaining)", "Bin A", "active_places", "coverage: complete", OBSERVED]) {
-      expect(before.text).toContain(token);
+    expect(before.text).toContain("4 sealed and 1 open, with 450 ml left in the open ones.");
+    expect(before.text).toMatch(/\nBin A\n- .*Reserve Barolo.*: 4 sealed, 1 open \(450 ml left\)$/);
+    for (const code of ["active_places", "coverage", OBSERVED]) expect(before.text).not.toContain(code);
+    expect(after.text).toContain(": 9 sealed");
+    expect(after.text).not.toContain("4 sealed");
+  });
+
+  it("adds up one wine kept in two places, and never adds up a partial read", async () => {
+    const stock = { lots: [lot(1, 1, 4, RESERVE, { locationLabel: "Bin A" }), lot(2, 2, 7, RESERVE, { locationLabel: "Rack 2" }), lot(3, 1, 9, BLANC, { locationLabel: "Bin A" })], bottles: [] };
+    const one = await runDemoTurn("How many bottles of Barolo are left?", { stock }).result;
+    if (one.kind !== "answer") throw new Error(one.kind);
+    expect(one.text.split("\n")[0]).toBe("11 sealed in all.");
+    const place = (at: number, label: string) => ({ packageId: RESERVE.packageId, wineId: RESERVE.wineId, wine: "Domaine Alpha Reserve Barolo 2020, 750 ml",
+      locationId: id(at), place: label, evidenceIds: [`stock_lot:${id(301)}@${id(at)}`] });
+    const whole = (at: number, label: string) => ({ ...place(at, label), coverage: "complete", sealedPackages: 4, openBottles: 0, openRemainingMl: 0 });
+    const step = (truncated: boolean, partial: boolean) => createGuidedDemoModel().next({
+      context: makeContext(), tools: [STOCK_SPEC],
+      messages: [
+        { role: "user", text: "How many bottles of Barolo are left?" },
+        { role: "assistant", callId: "guided-stock-1", text: JSON.stringify({ tool: "stock_on_hand", input: {} }) },
+        { role: "tool", callId: "guided-stock-1", text: JSON.stringify({ truncated, data: { asOf: OBSERVED, coverageScope: "active_places", groups: [whole(401, "Bin A"),
+          partial ? { ...place(402, "Rack 2"), coverage: "partial", sealedPackagesAtLeast: 7, reason: "More records exist than this answer can cite." } : whole(402, "Rack 2")] } }) },
+      ],
+    });
+    for (const [truncated, partial] of [[true, false], [false, true]] as const) {
+      const said = await step(truncated, partial);
+      expect(said.kind === "say" && said.text).toContain("Bin A");
+      expect(said.kind === "say" && said.text).not.toContain("in all");
     }
-    expect(after.text).toContain("9 sealed packages");
-    expect(after.text).not.toContain("4 sealed packages");
+  });
+
+  it("lists only open bottles when asked which are open, and ends the turn when an answer can't be read", async () => {
+    const open = await runDemoTurn("Which bottles are open?", {
+      stock: { lots: [lot(1, 1, 4, RESERVE, { locationLabel: "Bin A" }), lot(2, 2, 7, BLANC, { locationLabel: "Rack 2" })], bottles: [bottle(1, 1, 1, "open", 450, RESERVE, { locationLabel: "Bin A" })] },
+    }).result;
+    if (open.kind !== "answer") throw new Error(open.kind);
+    expect(open.text).toContain("Reserve Barolo"); expect(open.text).toContain("1 open (450 ml left)");
+    expect(open.text).not.toContain("sealed"); expect(open.text).not.toContain("Reserve Blanc");
+    const none = await runDemoTurn("Which bottles are open?", { stock: { lots: [lot(1, 1, 4, RESERVE)], bottles: [] } }).result;
+    expect(none.kind === "answer" && none.text).toContain("No bottles are open here.");
+    const unreadable = await createGuidedDemoModel().next({
+      context: makeContext(), tools: [STOCK_SPEC],
+      messages: [
+        { role: "user", text: "What's in stock?" },
+        { role: "assistant", callId: "guided-stock-1", text: JSON.stringify({ tool: "stock_on_hand", input: {} }) },
+        { role: "tool", callId: "guided-stock-1", text: JSON.stringify({ data: { surprise: true } }) },
+      ],
+    });
+    expect(unreadable).toEqual({ kind: "say", text: "Stock couldn’t be read just now, so there’s nothing to show. Ask again in a moment." });
   });
 
   it("filters by place query, reports uncounted bottles, and handles partial coverage as lower_bound", async () => {
@@ -92,8 +136,7 @@ describe("createGuidedDemoModel: stock reads", () => {
     if (done.kind === "answer") {
       expect(done.text).toContain("Reserve Barolo");
       expect(done.text).not.toContain("Reserve Blanc");
-      expect(done.text).toContain("2 tracked bottles");
-      expect(done.text).toContain("lower_bound");
+      expect(done.text).toContain("2 more bottles are at places that aren’t covered here.");
     }
     const step = await createGuidedDemoModel().next({
       context: makeContext(), tools: [STOCK_SPEC],
@@ -111,14 +154,14 @@ describe("createGuidedDemoModel: stock reads", () => {
     });
     expect(step.kind).toBe("say");
     if (step.kind === "say") {
-      expect(step.text).toContain("at least 12 sealed packages");
-      expect(step.text).toContain("lower_bound");
+      expect(step.text).toContain("at least 12 sealed");
+      expect(step.text).toContain("This isn’t everything");
     }
   });
 
   it("handles empty stock, missing permission, refused tool output, and bounds 100 stock groups", async () => {
     const empty = await runDemoTurn("What's here?", { stock: { lots: [], bottles: [] } }).result;
-    expect(empty.kind === "answer" && empty.text.includes("No stock was found")).toBe(true);
+    expect(empty.kind === "answer" && empty.text.includes("There’s no stock on record here.")).toBe(true);
     const noPerm = await runDemoTurn("What's in stock?", { capabilities: [] }).result;
     expect(noPerm.kind === "answer" && !noPerm.grounded && noPerm.text.includes("not assigned to you")).toBe(true);
 
@@ -130,7 +173,7 @@ describe("createGuidedDemoModel: stock reads", () => {
         { role: "tool", callId: "guided-stock-1", text: JSON.stringify({ refused: "forbidden", note: "No access" }) },
       ],
     });
-    expect(refusedStep).toEqual({ kind: "say", text: "Stock lookup was refused (forbidden): No access. Nothing was read." });
+    expect(refusedStep).toEqual({ kind: "say", text: "Your account can’t look up stock here. Ask the restaurant’s owner if you need it." });
 
     const groups = Array.from({ length: 100 }, (_, i) => ({
       coverage: "complete" as const, packageId: id(1000 + i), wineId: id(2000 + i),
@@ -146,7 +189,7 @@ describe("createGuidedDemoModel: stock reads", () => {
         { role: "tool", callId: "guided-stock-1", text: JSON.stringify({ data: { asOf: OBSERVED, coverageScope: "active_places", groups }, truncated: false }) },
       ],
     });
-    expect(bounded.kind === "say" && bounded.text.length <= 6500 && bounded.text.includes("75 more groups omitted")).toBe(true);
+    expect(bounded.kind === "say" && bounded.text.length <= 6500 && bounded.text.includes("75 more lines aren’t shown.")).toBe(true);
   });
 });
 
@@ -174,7 +217,7 @@ describe("createGuidedDemoModel: count proposals, variance, receiving, and help"
       stock: { lots: [lot(1, 1, 4, RESERVE, { locationLabel: "Bin A" }), lot(2, 2, 2, BLANC, { locationLabel: "Rack 2" })] },
     });
     const ambDone = await ambiguous.result;
-    expect(ambDone.kind === "answer" && ambDone.text.includes("Multiple items match")).toBe(true);
+    expect(ambDone.kind === "answer" && ambDone.text.includes("More than one matches. Which one did you count?")).toBe(true);
     expect(ambiguous.countCalls).toHaveLength(0);
 
     const noPerm = runDemoTurn("I counted 4 bottles of Reserve Barolo", {
@@ -211,9 +254,9 @@ describe("createGuidedDemoModel: count proposals, variance, receiving, and help"
     if (done.kind !== "answer") return;
     expect(done.grounded).toBe(true);
     expect(done.reads?.[0]?.tool).toBe("explain_variance");
-    expect(done.text).toContain("expected 5250 ml");
-    expect(done.text).toContain("variance -2250 ml");
-    expect(done.text).toContain(id(701));
+    expect(done.text).toContain("2,250 ml short. Expected 5,250 ml, counted 3,000 ml.");
+    expect(done.text).toContain("May be a pour with no matching sale: 1,500 ml.");
+    expect(done.text).not.toContain(id(701));
   });
 
   it("routes receiving through catalog_search -> receive.commit, clarifies ambiguity, and refuses without can_receive", async () => {
@@ -229,7 +272,7 @@ describe("createGuidedDemoModel: count proposals, variance, receiving, and help"
 
     const ambiguous = runDemoTurn("Receive 6 bottles of Reserve", { catalog: [baroloEntry, blancEntry] });
     const ambDone = await ambiguous.result;
-    expect(ambDone.kind === "answer" && ambDone.text.includes("Multiple approved wines match")).toBe(true);
+    expect(ambDone.kind === "answer" && ambDone.text.includes("More than one wine matches")).toBe(true);
     expect(ambiguous.receiveCalls).toHaveLength(0);
 
     const noPerm = runDemoTurn("Receive 6 bottles of Reserve Barolo", { capabilities: ["can_view_catalog"], catalog: [baroloEntry] });
@@ -243,10 +286,10 @@ describe("createGuidedDemoModel: count proposals, variance, receiving, and help"
     const pomerolEntry = catalogEntry(3, { ...pomerol, approvalId: id(803), packageKind: "bottle" });
     const ok = runDemoTurn("Received 6 bottles of Pomerol", { catalog: [pomerolEntry] });
     expect((await ok.result).kind).toBe("proposal");
-    expect(ok.receiveCalls[0].request).toMatchObject({ kind: "receive.commit", payload: { approvalId: id(803), packageId: pomerol.packageId, packageCount: "6", sourceRef: "Guided assistant delivery" } });
+    expect(ok.receiveCalls[0].request).toMatchObject({ kind: "receive.commit", payload: { approvalId: id(803), packageId: pomerol.packageId, packageCount: "6", sourceRef: "Ask Terroir" } });
     const partial = runDemoTurn("Received 6 bottles of Pomerol Reserve", { catalog: [pomerolEntry] });
     const partialDone = await partial.result;
-    expect(partialDone.kind === "answer" && partialDone.text.includes("partial")).toBe(true);
+    expect(partialDone.kind === "answer" && partialDone.text.includes("only partly matches")).toBe(true);
     expect(partial.receiveCalls).toHaveLength(0);
   });
 

@@ -9,6 +9,8 @@ export type StockIntent = {
   wineTokens: string[];
   placeTokens: string[];
   isThisRef: boolean;
+  /** "Which bottles are open?": only open bottles are wanted. */
+  openOnly: boolean;
 };
 
 export type CountIntentDraft = {
@@ -31,7 +33,7 @@ const STOP_WORDS = new Set([
   "left", "list", "lot", "lots", "many", "me", "milliliter", "milliliters", "millilitre",
   "millilitres", "ml", "much", "now", "of", "on", "open", "package", "packages", "please",
   "remaining", "right", "sealed", "selected", "show", "some", "stock", "tell", "the",
-  "there", "this", "to", "us", "we", "what", "whats", "wine", "wines",
+  "there", "this", "to", "us", "we", "what", "whats", "which", "wine", "wines",
 ]);
 
 const QUESTION_PREFIX = /^\s*(?:what(?:'s|s|\s+is)?|how|is|are|do|does|show|list|check|tell)\b/i;
@@ -39,6 +41,8 @@ const COUNT_PATTERN = /\b(?:i\s+counted|counted|exact\s+count|count(?:\s+as)?)\s
 const HELP_PREFIX = /^\s*(?:help|hi|hello|hey|thanks|thank\s+you|\?)\b/i;
 const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|undo|confirm|reject)\b/i;
 const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
+const OPEN_ONLY = /\bopen\b/i;
+const NOT_OPEN_ONLY = /\b(?:sealed|unopened|closed)\b/i;
 const THIS_REF = /\b(?:this|selected|current)\b/i;
 const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+)$/i;
 
@@ -110,6 +114,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
       wineTokens: tokenize(winePart),
       placeTokens: tokenizePlace(placePart),
       isThisRef: THIS_REF.test(trimmed),
+      openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed),
     };
   }
 

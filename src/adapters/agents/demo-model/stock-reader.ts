@@ -105,6 +105,9 @@ export function readCurrentTurnStock(messages: readonly ModelMessage[]): StockTu
       latest = { status: "refused", code: record.refused, ...(typeof record.note === "string" ? { note: record.note } : {}) };
     } else if (typeof record.error === "string") {
       latest = { status: "error", error: record.error, ...(typeof record.code === "string" ? { code: record.code } : {}) };
+    } else {
+      // An answer this reader can't follow is still an answer: asking again would only return it again.
+      latest = { status: "error", error: "unreadable" };
     }
   }
   return latest;

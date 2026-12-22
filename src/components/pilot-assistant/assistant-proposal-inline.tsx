@@ -20,7 +20,7 @@ const STATUS_LABELS: Record<InlineProposal["status"], string> = {
   pending: "Waiting for confirmation",
   executed: "Confirmed",
   rejected: "Rejected",
-  failed: "Refused by stock",
+  failed: "Not saved",
   stale: "Out of date",
 };
 
@@ -34,7 +34,8 @@ function proposalStatusLabel(proposal: InlineProposal): string {
 function proposalHeadline(proposal: InlineProposal): string {
   if (proposal.kind === COUNT_PROPOSAL_KIND) {
     const { itemCount, bottleCount, sealedCount } = proposal.summary;
-    return `Exact count · ${itemCount} ${itemCount === 1 ? "item" : "items"} (${bottleCount} open, ${sealedCount} sealed)`;
+    const parts = [bottleCount ? `${bottleCount} open ${bottleCount === 1 ? "bottle" : "bottles"}` : "", sealedCount ? `${sealedCount} sealed ${sealedCount === 1 ? "wine" : "wines"}` : ""].filter(Boolean);
+    return `Save a count of ${parts.join(" and ") || `${itemCount} ${itemCount === 1 ? "item" : "items"}`}`;
   }
   const { producerName, wineName, packageCount, vintageKind, vintageYear } = proposal.summary;
   const title = [producerName, wineName].filter((part): part is string => Boolean(part)).join(" ") || "Wine receipt";
@@ -57,25 +58,21 @@ function hasCountItems(proposal: InlineProposal): proposal is CountProposalView 
     && proposal.items.every((item) => countBasisItemSchema.safeParse(item).success);
 }
 
-function formatPackages(count: number): string {
-  return `${count} ${Math.abs(count) === 1 ? "pkg" : "pkgs"}`;
-}
-
 function formatCountQuantities(item: CountBasisItem): string {
   if (item.kind === "bottle") {
     const diff = item.countedRemainingMl - item.expectedRemainingMl;
-    const delta = diff === 0 ? "Match" : `${diff > 0 ? "+" : ""}${diff} ml`;
-    return `Expected ${item.expectedRemainingMl} ml → Counted ${item.countedRemainingMl} ml (${delta})`;
+    const delta = diff === 0 ? "no difference" : `${Math.abs(diff)} ml ${diff > 0 ? "more" : "less"}`;
+    return `Records say ${item.expectedRemainingMl} ml, you counted ${item.countedRemainingMl} ml (${delta})`;
   }
   const diff = item.countedPackages - item.expectedPackages;
-  const delta = diff === 0 ? "Match" : `${diff > 0 ? "+" : ""}${formatPackages(diff)}`;
-  return `Expected ${formatPackages(item.expectedPackages)} → Counted ${formatPackages(item.countedPackages)} (${delta})`;
+  const delta = diff === 0 ? "no difference" : `${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"}`;
+  return `Records say ${item.expectedPackages} sealed, you counted ${item.countedPackages} (${delta})`;
 }
 
 function formatReceivingMeta(proposal: Extract<InlineProposal, { kind: "receive.commit" | "receive.commit_prepared_cost" }>): string | null {
   const { volumeMl, packageKind, sourceRef } = proposal.summary;
   const format = volumeMl !== null ? `${volumeMl} ml${packageKind ? ` ${packageKind}` : ""}` : null;
-  const parts = [format, sourceRef ? `Ref ${sourceRef}` : null].filter((part): part is string => Boolean(part));
+  const parts = [format, sourceRef ? `Reference: ${sourceRef}` : null].filter((part): part is string => Boolean(part));
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
@@ -124,7 +121,7 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
       if (!mountedRef.current || controller.signal.aborted) return;
       setLoadingDetail(false);
       if (outcome.kind !== "ok") return setErrorMessage(outcome.message);
-      if (outcome.data.proposal.id !== current.id) return setErrorMessage("Loaded proposal details did not match this proposal.");
+      if (outcome.data.proposal.id !== current.id) return setErrorMessage("The details that loaded were for something else. Try again.");
       setLoadedDetail({ forProposal: proposal, detail: outcome.data.proposal });
     } catch {
       if (mountedRef.current && controllerRef.current === controller) setLoadingDetail(false);
@@ -166,7 +163,7 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
   return (
     <section
       className={styles.proposalCard}
-      aria-label={`Proposal ${proposalHeadline(current)}`}
+      aria-label={proposalHeadline(current)}
       data-proposal-id={current.id}
       data-proposal-status={current.undoState === "undone" ? "undone" : current.status}
     >
@@ -186,8 +183,8 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
             {countItems.map((item) => {
               const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
               const wine = item.wineName?.trim() || "Unknown wine";
-              const place = item.locationLabel?.trim() || "Unspecified place";
-              const tag = item.kind === "bottle" ? `Bottle ${item.bottleId.slice(-6)}` : `Lot ${item.lotId.slice(-6)}`;
+              const place = item.locationLabel?.trim() || "Place not named";
+              const tag = item.kind === "bottle" ? "open bottle" : "sealed bottles";
               return (
                 <li key={key} className={styles.countItem}>
                   <div className={styles.countItemHead}>
@@ -201,9 +198,9 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
           </ul>
         ) : (
           <div className={styles.countReviewBox}>
-            <p className={styles.proposalMeta}>Review wine, place, and expected vs. counted quantities before confirming.</p>
+            <p className={styles.proposalMeta}>Check the wines, places and amounts before you confirm.</p>
             <PressButton tone="secondary" className={styles.glassActionBtn} busy={loadingDetail} disabled={busyAction !== null || loadingDetail} onClick={() => void handleLoadDetails()}>
-              Review quantities
+              Check the amounts
             </PressButton>
           </div>
         )
@@ -215,13 +212,13 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
 
       {pending || canUndo ? (
         <label className={styles.reasonField}>
-          <span className={styles.reasonLabel}>{pending ? "Optional reject note" : "Optional undo note"}</span>
+          <span className={styles.reasonLabel}>{pending ? "Note if you reject it (optional)" : "Note if you undo it (optional)"}</span>
           <input
             type="text"
             className={styles.reasonInput}
             value={reason}
             maxLength={1000}
-            placeholder={pending ? "Reason if rejecting…" : "Reason if undoing…"}
+            placeholder={pending ? "Why reject it?" : "Why undo it?"}
             onChange={(event) => setReason(event.target.value)}
             disabled={busyAction !== null}
           />
