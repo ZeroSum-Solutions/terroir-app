@@ -153,9 +153,14 @@ describe("demo-model variance handler", () => {
     expect(reply({ truncated: false, data: { ...data, status: "unavailable", packages: [unknown("incomplete_history")] } })).toContain("There’s nothing to compare yet.");
     expect(reply({ truncated: false, data: { ...data, status: "unavailable", posIncluded: false, packages: [unknown("incomplete_history")] } })).toContain("Your account can’t see sales here");
     expect(reply({ truncated: false, data: { ...data, status: "unavailable", packages: [unknown("ambiguous_revision")] } })).toContain("some sales records for this time don’t agree");
+    const clash = reply({ truncated: true, data: { ...data, status: "unavailable", unmappedCount: null, packages: [unknown("ambiguous_revision")] } });
+    expect(clash).toContain("None of the wines this could read can be compared, because some sales records");
+    expect(clash).toContain("Sales that aren’t matched to a wine couldn’t be checked.");
     const cut = reply({ truncated: true, data: { ...data, unmappedCount: 2, status: "unavailable", packages: [unknown("incomplete_history")] } });
     expect(cut).toContain("None of the wines this could read can be compared yet.");
     expect(cut).toContain("2 sales aren’t matched to a wine yet."); expect(cut).toContain("This isn’t everything");
+    const crowded = reply({ truncated: false, data: { ...data, packages: [{ ...pkg, label: "L".repeat(5_990) }, { ...pkg, packageId: id(209) }] } });
+    expect(crowded).toContain("1 more difference isn’t shown."); expect(crowded.length).toBeLessThanOrEqual(6_000);
     const same = { ...pkg, varianceMl: 0, countedMl: 6750, attributedMl: 0, unexplainedMl: 0, candidates: [] };
     const mixed = reply({ truncated: false, data: { ...data, status: "partial", packages: [same, unknown("incomplete_history"), unknown("ambiguous_revision")] } });
     expect(mixed).toContain("Everything that could be compared matches: 1 wine");

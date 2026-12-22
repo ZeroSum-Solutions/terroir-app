@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { createWorkspaceAccess, useWorkspaceAccess, WorkspaceAccessContext } from "./workspace-access";
+import { createWorkspaceAccess, useWorkspaceAccess, useWorkspaceAllowed, WorkspaceAccessContext } from "./workspace-access";
 
 /** Recheck a feature grant without reloading or discarding its entered drafts. */
 export function FeatureAccessBoundary<T>({ verify, admitted, children, deniedMessage, onDenied }: {
   verify: (signal: AbortSignal) => Promise<T>; admitted: (value: T) => boolean;
   children: (authority: T | undefined) => ReactNode; deniedMessage?: string; onDenied?: () => void;
 }) {
-  const parentCurrent = useWorkspaceAccess();
+  const parentCurrent = useWorkspaceAccess(), parentAllowed = useWorkspaceAllowed();
   const access = useMemo(() => createWorkspaceAccess(verify), [verify]);
   const [result, setResult] = useState<{ state: "current" | "checking" | "unavailable" | "denied"; authority?: T; purged?: boolean }>({ state: "current" });
   const surface = useRef<HTMLDivElement>(null), controller = useRef<AbortController | null>(null);
@@ -38,7 +38,7 @@ export function FeatureAccessBoundary<T>({ verify, admitted, children, deniedMes
   useEffect(() => { if (result.state === "denied") deniedRef.current?.(); }, [result.state]);
   const allowed = result.state === "current", generation = access.generation;
   useLayoutEffect(() => { access.grant(allowed); }, [access, allowed, generation]);
-  const lease = useMemo(() => ({ access, generation, allowed, parentCurrent }), [access, generation, allowed, parentCurrent]);
+  const lease = useMemo(() => ({ access, generation, allowed, parentCurrent, parentAllowed }), [access, generation, allowed, parentCurrent, parentAllowed]);
   if (result.state === "denied") return <p role="status">{deniedMessage ?? "You no longer have access to this. Anything entered before can’t be reopened here."}</p>;
   return <><p role="status" hidden={allowed}>{result.purged ? "Checking your access…" : "Checking your access again. Anything you haven’t sent is still here."}</p>
     {result.state === "unavailable" ? <PressButton onClick={() => recheck()}>Retry feature access</PressButton> : null}

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { ModelInput, ModelMessage, ModelStep } from "@/domains/agents/model";
 import { EXPLAIN_VARIANCE_TOOL, type ExplainVarianceOutput } from "@/domains/agents/tools";
-import { fitReply } from "../fit-reply";
+import { fitReply, replyLength } from "../fit-reply";
 import { ml } from "../format-stock";
 
 export const VARIANCE_CALL_ID = "guided-variance-1" as const;
@@ -191,11 +191,12 @@ function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "non
   const compared = output.packages.filter((pkg) => pkg.status === "available");
   const unknown = output.packages.filter((pkg) => pkg.status === "unavailable");
   const conflicted = unknown.filter((pkg) => pkg.reason === "ambiguous_revision").length, uncovered = unknown.length - conflicted;
-  const sales = output.unmappedCount ? [`${output.unmappedCount} ${output.unmappedCount === 1 ? "sale isn’t" : "sales aren’t"} matched to a wine yet.`] : [];
+  const sales = output.unmappedCount === null ? ["Sales that aren’t matched to a wine couldn’t be checked."]
+    : output.unmappedCount ? [`${output.unmappedCount} ${output.unmappedCount === 1 ? "sale isn’t" : "sales aren’t"} matched to a wine yet.`] : [];
   const clipped = truncated ? ["This isn’t everything: some records didn’t fit."] : [];
   if (compared.length === 0) {
     if (!output.posIncluded) return "Your account can’t see sales here, and a difference can’t be worked out without them. Ask the restaurant’s owner if you need it.";
-    const why = conflicted > 0 ? "The counts can’t be compared, because some sales records for this time don’t agree with each other."
+    const why = conflicted > 0 ? `${truncated ? "None of the wines this could read can be compared" : "The counts can’t be compared"}, because some sales records for this time don’t agree with each other.`
       : `${truncated ? "None of the wines this could read can be compared yet." : "There’s nothing to compare yet."} It takes two counts that cover the same bottles in the same places, such as one before service and one after.`;
     return fitReply(why, [...sales, ...clipped], MAX_VARIANCE_REPLY_CHARS);
   }
@@ -209,18 +210,19 @@ function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "non
   const footer = [
     ...(uncovered > 0 ? [`${wines(uncovered)} couldn’t be compared, because the two counts don’t both cover ${uncovered === 1 ? "it" : "them"} fully.`] : []),
     ...(conflicted > 0 ? [`${wines(conflicted)} couldn’t be compared, because the sales records for ${conflicted === 1 ? "it" : "them"} don’t agree with each other.`] : []),
-    ...(output.unmappedCount === null ? ["Sales that aren’t matched to a wine couldn’t be checked."] : []),
     ...sales, ...clipped,
   ];
 
   const render = (count: number) => {
     const left = different.length - count;
-    return [header, ...different.slice(0, count).map(describeDifference),
-      ...(left > 0 ? [`${left} more ${left === 1 ? "difference isn’t" : "differences aren’t"} shown.`] : [])].join("\n");
+    return { body: [header, ...different.slice(0, count).map(describeDifference)].join("\n"),
+      notes: [...(left > 0 ? [`${left} more ${left === 1 ? "difference isn’t" : "differences aren’t"} shown.`] : []), ...footer] };
   };
   let count = Math.min(different.length, MAX_DISPLAYED_PACKAGES);
-  while (count > 1 && render(count).length + footer.join("\n").length + 2 > MAX_VARIANCE_REPLY_CHARS) count -= 1;
-  return fitReply(render(count), footer, MAX_VARIANCE_REPLY_CHARS);
+  const length = ({ body, notes }: ReturnType<typeof render>) => replyLength(body, notes);
+  while (count > 1 && length(render(count)) > MAX_VARIANCE_REPLY_CHARS) count -= 1;
+  const { body, notes } = render(count);
+  return fitReply(body, notes, MAX_VARIANCE_REPLY_CHARS);
 }
 
 /** Two-step deterministic variance handler for the guided demo model. */

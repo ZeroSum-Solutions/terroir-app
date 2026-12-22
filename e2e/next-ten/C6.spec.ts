@@ -20,11 +20,11 @@ for (const matrix of MATRIX) test(`C6 exact venue place creation and sealed plac
     const rooms = appended(before.places, created.places); expect(rooms.length).toBe(1);
     expect(rooms[0].parentId === input.rootId && rooms[0].name === input.roomName && rooms[0].kind === "room").toBe(true);
     expect(created.stockDigest === before.stockDigest).toBe(true);
-    await keyActivate(page.getByRole("button", { name: "Clear this place change" }));
+    await keyActivate(page.getByRole("button", { name: "Done", exact: true }));
     await keyFill(page.getByLabel("Find a bottle"), input.bottleId);
     await keyActivate(page.getByRole("button", { name: new RegExp(`^History: .*bottle ${input.bottleId.slice(-6)}$`) }));
     await keySelect(page.getByLabel("Place action"), "move");
-    await keyActivate(page.getByRole("button", { name: "Move this bottle", exact: true }));
+    await keyActivate(page.getByRole("button", { name: "Use this bottle", exact: true }));
     await keySelect(page.getByLabel("Destination place"), rooms[0].id);
     await keyFill(page.getByLabel("Move reason"), input.reason); await keyCheck(page.getByLabel("I checked this place change"));
     await keyActivate(page.getByRole("button", { name: "Move bottle", exact: true }));

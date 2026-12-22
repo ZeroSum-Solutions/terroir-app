@@ -495,6 +495,8 @@ describe("real-data service workflow", () => {
     }));
 
     const { container } = await mount();
+    // Pours open only once the saved place change has been checked, which takes real digest time.
+    await vi.waitFor(async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); }); expect(container.textContent).not.toContain("A place change is still open"); }, 10_000);
     await selectPour(container);
     const form = container.querySelector("form")!;
 

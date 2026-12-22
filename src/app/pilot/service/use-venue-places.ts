@@ -1,5 +1,5 @@
 "use client";
-import {useWorkspaceAccess} from "./workspace-access";
+import {useWorkspaceAccess,useWorkspaceAllowed} from "./workspace-access";
 import {isPilotVisibilityCheck} from "@/lib/pilot/navigation-events";
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import type {CustodyScope} from "@/domains/custody/contract";
@@ -8,7 +8,7 @@ import {verifiedVenuePlaceSnapshot,captureVenuePlaceSnapshot,assertPendingVenueP
 import {captureWorkflowAdmission,assertWorkflowAdmissionCurrent,verifyWorkflowAdmissionDigests,type LocalServiceWork} from "@/domains/custody/workflow-admission";
 import {loadVenuePlaces,submitVenuePlace} from "./venue-places-api";
 export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLocked:boolean,onCommitted:()=>void,getServiceWork?:()=>LocalServiceWork,authority?:VenuePlacesWorkspace){
- const accessCurrent=useWorkspaceAccess();
+ const accessCurrent=useWorkspaceAccess(),allowed=useWorkspaceAllowed();
  const{actorId,tenantId,venueId}=input,scope=useMemo(()=>({actorId,tenantId,venueId}),[actorId,tenantId,venueId]),key=`${actorUserId}:${actorId}:${tenantId}:${venueId}`;
  const[loaded,setLoaded]=useState<{key:string;workspace:VenuePlacesWorkspace|null;recovery:VenuePlaceRecovery;authority?:VenuePlacesWorkspace}|null>(null),[active,setActive]=useState(false),[revision,setRevision]=useState(0),[loading,setLoading]=useState(true),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[blocked,setBlocked]=useState(false),[confirmed,setConfirmed]=useState(false),[unpersisted,setUnpersisted]=useState<VenuePlaceDraft|null>(null);
  const authorityRef=useRef(authority);useLayoutEffect(()=>{authorityRef.current=authority;},[authority]);
@@ -25,7 +25,15 @@ export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLoc
  useEffect(()=>{const guard=(event:Event)=>{if(dirty)event.preventDefault();},unload=(event:BeforeUnloadEvent)=>{if(dirty){event.preventDefault();event.returnValue="";}};window.addEventListener("terroir:workspace-navigation",guard);window.addEventListener("beforeunload",unload);return()=>{window.removeEventListener("terroir:workspace-navigation",guard);window.removeEventListener("beforeunload",unload);};},[dirty]);
  function restore(next:VenuePlaceRecovery,saved?:VenuePlaceSnapshot){const captured=saved??captureVenuePlaceSnapshot(actorUserId,scope);if(JSON.stringify(captured.value)!==JSON.stringify(next)||!saved&&captured.raw!==JSON.stringify(next))throw new Error("placement_saved_changed");snapshot.current=captured;state.current=captured.value;setLoaded(old=>old?.key===key?{...old,recovery:captured.value}:old);}
  function refresh(){if(!accessCurrent()||sending.current||loadingRef.current||pending||unpersistedRef.current)return;loadingRef.current=true;setLoading(true);setConfirmed(false);setRevision(v=>v+1);}
- function change(patch:Partial<VenuePlaceDraft>){const s=state.current;if(!accessCurrent()||!current||!s||sending.current||loadingRef.current||s.journal||blocked)return;editorRevision.current++;const nextDraft={...(draft??s.draft),...patch},next=saveVenuePlaceDraft(s,nextDraft);setConfirmed(false);if(!next){unpersistedRef.current=true;setUnpersisted(nextDraft);setBlocked(true);setNotice("This device couldn’t save the edit. Your text is still here, but nothing can be sent.");return;}try{restore(next);}catch{setBlocked(true);}}
+ /** True only when the edit is on screen and kept on this device. */
+ function change(patch:Partial<VenuePlaceDraft>):boolean{const s=state.current;if(!accessCurrent()||!current||!s||sending.current||loadingRef.current||s.journal||blocked)return false;editorRevision.current++;const nextDraft={...(draft??s.draft),...patch},next=saveVenuePlaceDraft(s,nextDraft);setConfirmed(false);if(!next){unpersistedRef.current=true;setUnpersisted(nextDraft);setBlocked(true);setNotice("This device couldn’t save the edit. Your text is still here, but nothing can be sent.");return false;}try{restore(next);setNotice("");return true;}catch{setBlocked(true);return false;}}
+ /** Null when the record would refuse these choices, so nothing is kept or sent. */
+ function prepare(d:VenuePlaceDraft,workspace:VenuePlacesWorkspace){
+  try{
+   if(d.mode==="create")return d.parentId?createVenuePlaceRequest(actorUserId,scope,crypto.randomUUID(),workspace,{placeId:crypto.randomUUID(),parentId:d.parentId,placeKind:d.placeKind,name:d.name}):null;
+   return d.bottle&&d.packageId&&d.sourcePlaceId&&d.destinationPlaceId?createVenueMoveRequest(actorUserId,scope,crypto.randomUUID(),workspace,d.bottle,d.packageId,d.sourcePlaceId,d.destinationPlaceId,d.reason,confirmed):null;
+  }catch{return null;}
+ }
  async function send(){
   const s=state.current,original=snapshot.current;
   if(!accessCurrent()||!current||!s||!original||sending.current||loadingRef.current||blocked||externalLocked)return;
@@ -34,14 +42,8 @@ export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLoc
    let retained=original,request=s.journal?.status==="uncertain"?s.journal.request:null;
    if(!request){
     if(s.journal||!confirmed)return;
-    const d=s.draft;
-    if(d.mode==="create"){
-     if(!d.parentId)throw new Error("parent");
-     request=createVenuePlaceRequest(actorUserId,scope,crypto.randomUUID(),current.workspace,{placeId:crypto.randomUUID(),parentId:d.parentId,placeKind:d.placeKind,name:d.name});
-    }else{
-     if(!d.bottle||!d.packageId||!d.sourcePlaceId||!d.destinationPlaceId)throw new Error("bottle");
-     request=createVenueMoveRequest(actorUserId,scope,crypto.randomUUID(),current.workspace,d.bottle,d.packageId,d.sourcePlaceId,d.destinationPlaceId,d.reason,confirmed);
-    }
+    request=prepare(s.draft,current.workspace);
+    if(!request){setConfirmed(false);setNotice("This can’t be sent as it is, and nothing was sent. Refresh places, then choose again.");return;}
    }
    const exactRequest=request,makeFrame=()=>({workflow:"placement" as const,actorUserId,scope,request:exactRequest,
     generation:epoch.current,editorRevision:editorRevision.current,...(serviceWork.current?.()??{form:null,failedSave:false})});
@@ -64,11 +66,12 @@ export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLoc
    if(!accessCurrent()||generation!==epoch.current)return;if(outcome.status==="blocked")throw new Error("dispatch_blocked");
    const next=settleVenuePlaceSnapshot(retained,exactRequest,outcome);if(!next)throw new Error("retained");restore(next.value,next);
    if(outcome.status==="confirmed")onCommitted();
-  }catch{if(accessCurrent()&&generation===epoch.current){setBlocked(true);setNotice("Your account or the saved place change changed. Your text is still here; reload the page.");}}
-  finally{if(accessCurrent()&&generation===epoch.current){sending.current=false;setBusy(false);}}
+  }catch{if(accessCurrent()&&generation===epoch.current){setBlocked(true);setNotice("Something changed while this was being sent, so it may not have gone through. Your text is still here. Reload the page to check.");}}
+  // Refreshing stock renews access, so this send's own lock can't wait on the old access.
+  finally{if(generation===epoch.current){sending.current=false;setBusy(false);}}
  }
 
  function clear(){if(!accessCurrent()||!recovery||sending.current||loadingRef.current||blocked)return;const next=clearVenuePlace(recovery);if(next){restore(next);setConfirmed(false);refresh();}else{setBlocked(true);setNotice("The saved place change was changed in another tab. It is still kept; reload the page.");}}
  const activate=useCallback(()=>{setActive(true);return()=>setActive(false);},[]);
- return{current,draft,pending,dirty,notice,busy,loading,blocked,confirmed,setConfirmed,change,send,clear,refresh,activate,locked:externalLocked||loading||busy||blocked||!!recovery?.journal};
+ return{allowed,current,draft,pending,dirty,notice,busy,loading,blocked,confirmed,setConfirmed,change,send,clear,refresh,activate,locked:externalLocked||!allowed||loading||busy||blocked||!!recovery?.journal};
 }
