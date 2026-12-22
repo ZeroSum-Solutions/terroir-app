@@ -18,8 +18,10 @@ function interruptsEntry(shown: ServiceForm, stored: ServiceForm | null, identit
   const id = shown.selectedId, mine = id ? shown.forms[id] : undefined;
   if (!id || !mine || !serviceFormMeaningful(mine)) return false;
   if (stored?.selectedId === id && JSON.stringify(stored.forms[id]) === JSON.stringify(mine)) return false;
-  const journal = readPhysicalJournalSnapshot(operationStorage(), identity.actorUserId, identity.scope, "service").journal;
-  return !(journal?.status === "confirmed" && journal.request.action === "service" && entryMatchesCommand(mine, journal.request.command));
+  try {
+    const journal = readPhysicalJournalSnapshot(operationStorage(), identity.actorUserId, identity.scope, "service").journal;
+    return !(journal?.status === "confirmed" && journal.request.action === "service" && entryMatchesCommand(mine, journal.request.command));
+  } catch { return true; } // Nothing proves it was recorded, so it is still an entry being filled in.
 }
 
 /** The displayed form and its original minted storage token commit together. */
@@ -94,15 +96,12 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
   }
   function reload(): "ready" | "unavailable" | "blocked" {
     if (!canRecover()) return "blocked";
+    let snapshot: ServiceFormSnapshot;
+    // What is on screen may be the only copy of an entry, so it stays until its replacement has been read.
+    try { snapshot = readServiceFormSnapshot(operationStorage(), actorUserId, identity.scope); } catch { return "unavailable"; }
     recoverable.current = null;
-    try {
-      const snapshot = readServiceFormSnapshot(operationStorage(), actorUserId, identity.scope);
-      setEditor({ ...editor, revision: editor.revision + 1, form: snapshot.value ?? empty, snapshot, status: "ready", conflict: false });
-      return "ready";
-    } catch {
-      setEditor({ ...editor, revision: editor.revision + 1, form: empty, snapshot: null, status: "unavailable" });
-      return "unavailable";
-    }
+    setEditor({ ...editor, revision: editor.revision + 1, form: snapshot.value ?? empty, snapshot, status: "ready", conflict: false });
+    return "ready";
   }
   function retry(): "saved" | "unsaved" | "unavailable" | "blocked" {
     if (!canRecover() || editor.conflict) return "blocked";

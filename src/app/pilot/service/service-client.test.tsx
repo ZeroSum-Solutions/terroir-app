@@ -5,7 +5,7 @@ import { bottle, secondBottle, id, scope } from "@/domains/custody/fixtures.test
 import { canonicalServicePayload, previewServiceCommand } from "@/domains/custody/physical-command";
 import { canonicalPhysicalRequest, physicalRequestSchema } from "@/domains/custody/physical-request";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
-import { saveServiceForm } from "@/domains/custody/service-form";
+import { saveServiceForm, serviceFormKey } from "@/domains/custody/service-form";
 import { emptyVenuePlaceDraft, venuePlaceRecoveryKey, venuePlaceSha256 } from "@/domains/custody/venue-place-recovery";
 import { canonicalVenuePlaceRequest, venuePlaceRequestSchema } from "@/domains/custody/venue-place-contract";
 import { historyFixture } from "@/domains/custody/bottle-history.test-helper";
@@ -323,6 +323,27 @@ describe("real-data service workflow", () => {
     await type(amount(one), "1251"); expect(JSON.stringify(localStorage)).toBe(theirs);
     await click(button(one, "Load the other window’s entries")); expect(amount(one).value).toBe("50"); expect(one.textContent).not.toContain("changed in another window");
     await type(amount(one), "60"); expect(button(one, "Record pour").disabled).toBe(false);
+  });
+  it("opens an unfinished entry as it was left, whichever quick action is tapped, and switches one with nothing filled in", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(workspace)));
+    const { container } = await mount(), kept = () => JSON.parse(localStorage.getItem(serviceFormKey(id(90), scope))!).forms[bottle.bottleId];
+    await click(quick(container, "waste")); await type(container.querySelector('input[inputmode="numeric"]')!, "125");
+    await click(quick(container, "pour", secondBottle.bottleId)); const before = kept(); expect(before).toMatchObject({ action: "waste", amount: "125" });
+    await click(quick(container, "pour")); expect(kept()).toEqual(before); expect(container.textContent).toContain("Waste, 125 ml");
+    expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("125");
+    await click(quick(container, "waste", secondBottle.bottleId)); await click(quick(container, "pour"));
+    await click(quick(container, "pour", secondBottle.bottleId));
+    expect(JSON.parse(localStorage.getItem(serviceFormKey(id(90), scope))!).forms[secondBottle.bottleId].action).toBe("pour");
+  });
+  it("keeps the typed entry when the other window’s entries can’t be read, and still loads them once they can", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(workspace)));
+    const amount = (root: HTMLElement) => root.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!;
+    const one = (await mount()).container; await selectPour(one);
+    const two = (await mount()).container; await type(amount(two), "50"); await tellWindows();
+    const broken = vi.spyOn(localStorage, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    await click(button(one, "Load the other window’s entries"));
+    expect(amount(one).value).toBe("125"); expect(button(one, "Record pour").disabled).toBe(true);
+    broken.mockRestore(); await click(button(one, "Load the other window’s entries")); expect(amount(one).value).toBe("50");
   });
   it("drops its own “not recorded yet” note once another window has recorded and cleared the entry", async () => {
     let stock = workspace;

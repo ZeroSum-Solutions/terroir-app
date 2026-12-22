@@ -17,7 +17,7 @@ import { OperationRecovery } from "./operation-recovery";
 import { scopeQuery, type VenueSelection } from "./physical-client-api";
 import { ServiceActionForm, ServiceBottleCard, entryOutdated, type ServiceAction } from "./service-bottle-card";
 import { ServiceBottleList } from "./service-bottle-list";
-import { ServiceKeptEntries, entryMatchesCommand } from "./service-kept-entries";
+import { ServiceKeptEntries, entryHasDetails, entryMatchesCommand, entryWords } from "./service-kept-entries";
 import { ServiceMore } from "./service-more-sections";
 import { ServiceStorageControls } from "./service-storage-controls";
 import { StockWorkspaceLoader } from "./stock-workspace";
@@ -115,13 +115,19 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     focusEntry.current = chosen ? id : null;
     setHistoryFor(chosen ? null : id);
     if (!chosen || locked || existing?.action === chosen) { if (selectedId !== id) persist({ ...form, selectedId: id, forms }, true); return; }
+    // An entry with something filled in is opened as it was left; only a choice inside its card changes it.
+    if (existing && entryHasDetails(existing)) {
+      if (persist({ ...form, selectedId: id, forms }, true)) setFormNotice({ message: `This bottle already had an entry you hadn’t finished: ${entryWords(existing)}. Finish it, change it or cancel it here.`, tone: "retained" });
+      return;
+    }
     const current = existing ?? { bottle: row.bottle, action: "" as const, amount: "", reason: "", sameBottlePresent: false, preservationMethod: "none" as const };
     persist({ ...form, selectedId: id, forms: { ...forms, [id]: { ...current, action: chosen } } });
   }
   function persist(next: ServiceForm, choiceOnly = false) {
     const result = editor.save(next);
-    if (result === "blocked") return;
+    if (result === "blocked") return false;
     setFormNotice({ message: result !== "saved" ? NOT_SAVED : choiceOnly ? "" : SAVED, tone: result === "saved" ? "retained" : "risk" });
+    return result === "saved";
   }
   function update(patch: Partial<BottleForm>) {
     if (!editor.current() || !selected || locked) return;

@@ -33,7 +33,7 @@ import { operationStorage, usePhysicalOperation } from "../service/use-physical-
 
 function recoveryMessage(error: unknown): string {
   return error instanceof Error && error.message === "ambiguous_legacy_count_locations"
-    ? "This older count saved one number for a wine kept in more than one place, so it can’t be recorded. Nothing was changed. Start a new count to count each place separately."
+    ? "This older count saved one number for a wine kept in more than one place, so it can’t be recorded, and a new count can’t start on this device while it’s here. Nothing was changed. Count on another device for now."
     : "The count saved on this device couldn’t be read, so it can’t be recorded. Nothing was changed. Reload the page.";
 }
 export function CountClient({ initialScope }: { initialScope?: VenueSelection }) {

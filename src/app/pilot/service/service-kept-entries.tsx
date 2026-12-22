@@ -16,7 +16,12 @@ export function entryMatchesCommand(draft: BottleForm, command: ServiceCommand |
   return true;
 }
 
-function entryWords({ action, amount }: BottleForm): string {
+/** More than a choice of action has been filled in, so replacing the entry would lose something a person entered. */
+export function entryHasDetails(entry: BottleForm): boolean {
+  return serviceFormMeaningful({ ...entry, action: "" });
+}
+
+export function entryWords({ action, amount }: BottleForm): string {
   if (action === "pour" || action === "waste") return `${action === "pour" ? "Pour" : "Waste"}, ${amount ? `${amount} ml` : "no amount yet"}`;
   return action === "open" ? "Open bottle" : action === "close" ? "Close empty bottle" : action === "undo" ? "Undo last" : "Unfinished entry";
 }
