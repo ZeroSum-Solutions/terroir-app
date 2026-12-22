@@ -212,4 +212,181 @@ select throws_ok($$select setup_internal.caller_actor(true)$$,'42501',null,'clie
 reset role;
 select is((select count(*)::integer from information_schema.role_routine_grants where routine_schema='public' and routine_name like 'pilot_setup%' and grantee='anon'),0,'anon has no setup function');
 
+-- Execute rights: only authenticated runs the public functions; PUBLIC, anon and service_role run none of them or any helper.
+select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='public' and (p.proname like 'pilot\_setup\_%' or p.proname like 'pilot\_team\_%')),8,'eight public setup and team functions');
+select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='public' and (p.proname like 'pilot\_setup\_%' or p.proname like 'pilot\_team\_%')
+ and (has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('service_role',p.oid,'EXECUTE') or not has_function_privilege('authenticated',p.oid,'EXECUTE'))),0,
+ 'authenticated executes every setup and team function; anon and service_role execute none');
+select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace,aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+ where (n.nspname='setup_internal' or (n.nspname='public' and (p.proname like 'pilot\_setup\_%' or p.proname like 'pilot\_team\_%'))) and a.grantee=0),0,'PUBLIC executes none of them');
+select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='setup_internal'
+ and (has_function_privilege('authenticated',p.oid,'EXECUTE') or has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('service_role',p.oid,'EXECUTE'))),0,
+ 'no API role executes an internal helper');
+
+-- READ COMMITTED only, and the actor row is held FOR SHARE, which a stock write's KEY SHARE on the same actor does not
+-- wait for. Both need a second transaction to prove at run time, which this rollback-only suite cannot open (the
+-- runner's header probe has already taken a snapshot, so SET TRANSACTION is refused here); the live suite and the
+-- review's drills cover them. These checks keep the source from drifting.
+select ok(position($q$current_setting('transaction_isolation')<>'read committed'$q$ in pg_get_functiondef('setup_internal.require_session()'::regprocedure))>0
+ and position('setup_internal.require_session()' in pg_get_functiondef('setup_internal.caller_actor(boolean)'::regprocedure))>0,'every owner call checks the isolation level first');
+select ok(position($q$current_setting('transaction_isolation')<>'read committed'$q$ in pg_get_functiondef('public.pilot_setup_status()'::regprocedure))>0,'status checks the isolation level');
+select ok(pg_get_functiondef('setup_internal.caller_actor(boolean)'::regprocedure) ~ 'for share' and pg_get_functiondef('setup_internal.caller_actor(boolean)'::regprocedure) !~* 'for (no key )?update',
+ 'the caller''s actor is held for share, never for update');
+select ok(pg_get_functiondef('public.pilot_team_set_access(uuid,uuid,text,text)'::regprocedure) !~* 'public\.actors x where [^;]*for update','a team change holds the member''s actor for share');
+
+-- The request CHECK leaves room for a whole 128 KiB HTTP body after jsonb spacing.
+select ok((select bool_or(pg_get_constraintdef(c.oid) ~ '262144') from pg_constraint c where c.conrelid='public.pilot_setup_requests'::regclass and c.contype='c'),'the stored request may be 256 KiB');
+select lives_ok($$insert into public.pilot_setup_requests(actor_id,kind,request_key,business_id,request,result)
+ values((select id from s_ids where name='actor1'),'add_wines',pg_temp.key(30),(select id from s_ids where name='create'),jsonb_build_object('pad',repeat('x',200000)),'{}')$$,
+ 'a request over 128 KiB as text is stored');
+
+-- A wine line never raises, whatever its shape.
+select is((select array_agg(setup_internal.wine_line_valid(v.x) order by v.o) from (values (1,'"text"'::jsonb),(2,'[1]'::jsonb),(3,null::jsonb),
+ (4,'{"producer":"P","wine":"W","vintageKind":"year","vintageYear":"20x9","volumeMl":750}'::jsonb),
+ (5,'{"producer":"P","wine":"W","vintageKind":"unknown","volumeMl":"7x0"}'::jsonb),
+ (6,'{"producer":"P","wine":"W","vintageKind":"year","vintageYear":99999999999,"volumeMl":750}'::jsonb),
+ (7,'{"producer":"P","wine":"W","vintageKind":"unknown","volumeMl":750.5}'::jsonb),
+ (8,'{"producer":"P","wine":"W","vintageKind":"non_vintage","vintageYear":2019,"volumeMl":750}'::jsonb),
+ (9,'{"producer":"P","wine":"W","vintageKind":"year","vintageYear":2019,"volumeMl":750}'::jsonb)) v(o,x)),
+ array[false,false,false,false,false,false,false,false,true],'malformed lines are refused without an error, a good one passes');
+
+-- More accounts: 9 and 10 lose their restaurant, 11 anonymous, 12 and 13 share one address, 14 a second owner,
+-- 15 staff at a venue that closes, 16 staff whose role changes.
+insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at,email_confirmed_at,is_anonymous)
+select pg_temp.user_id(i),'authenticated','authenticated',
+ case i when 12 then 'dup-0175@example.test' when 13 then 'DUP-0175@example.test' else 'setup-'||i||'@example.test' end,'{}','{}',now(),now(),now(),i=11
+from generate_series(9,16) i;
+set local role authenticated;
+
+-- Status refuses a deleted or anonymous account, like every other function.
+select pg_temp.as_user(7);
+select throws_ok($$select public.pilot_setup_status()$$,'42501','SETUP_AUTH_REQUIRED','status refuses a deleted account');
+select pg_temp.as_user(11);
+select throws_ok($$select public.pilot_setup_status()$$,'42501','SETUP_AUTH_REQUIRED','status refuses an anonymous account');
+
+-- A stored answer is given back only while the caller still owns that open business.
+select pg_temp.as_user(9);
+insert into s_ids select 'replay_revoked',(public.pilot_setup_create_restaurant(pg_temp.key(20),'Replay One','Bar',null)->>'businessId')::uuid;
+select pg_temp.as_user(10);
+insert into s_ids select 'replay_archived',(public.pilot_setup_create_restaurant(pg_temp.key(21),'Replay Two','Bar',null)->>'businessId')::uuid;
+reset role;
+select setup_internal.revoke_grant(g.id,g.actor_id) from public.scope_grants g where g.tenant_id=(select id from s_ids where name='replay_revoked');
+update public.tenants set archived_at=now() where id=(select id from s_ids where name='replay_archived');
+set local role authenticated;
+select pg_temp.as_user(9);
+select throws_ok($$select public.pilot_setup_create_restaurant(pg_temp.key(20),'Replay One','Bar',null)$$,'42501','SETUP_NOT_OWNER','no replay after the owner grant is revoked');
+select throws_ok(format($$select public.pilot_team_list(%L)$$,(select id from s_ids where name='replay_revoked')),'42501','SETUP_NOT_OWNER','a revoked owner has no owner screen');
+select pg_temp.as_user(10);
+select throws_ok($$select public.pilot_setup_create_restaurant(pg_temp.key(21),'Replay Two','Bar',null)$$,'42501','SETUP_NOT_OWNER','no replay after the business is archived');
+select throws_ok(format($$select public.pilot_team_list(%L)$$,(select id from s_ids where name='replay_archived')),'42501','SETUP_NOT_OWNER','an archived business has no owner screen');
+select is(public.pilot_setup_status()->'owned','[]'::jsonb,'status does not list an archived business');
+
+-- Team emails: anonymous, shared by two accounts, or blank before the @ are refused.
+select pg_temp.as_user(1);
+select throws_ok(format($$select public.pilot_team_set_access(%L,%L,'setup-11@example.test','server')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),'22023','TEAM_ACCOUNT_UNAVAILABLE','an anonymous account is neutral');
+select throws_ok(format($$select public.pilot_team_set_access(%L,%L,'dup-0175@example.test','server')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),'22023','TEAM_ACCOUNT_UNAVAILABLE','an address two accounts share is neutral');
+select throws_ok(format($$select public.pilot_team_set_access(%L,%L,'   @example.test','server')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),'22023','SETUP_REQUEST_INVALID','an address with nothing before the @ is refused after trimming');
+
+-- The exact capability set of each role, and a stock write after a role change.
+reset role;
+create function pg_temp.flags(g uuid) returns text language sql security definer as $$
+ select (can_view_catalog,view_cost,can_receive,can_correct,enter_cost,can_service,can_count,can_manage_collection,can_reconcile_pos,can_manage_places,can_place_sealed)::text
+ from public.scope_grants where id=g $$;
+create function pg_temp.receipt(k integer) returns jsonb language sql as $$
+ select public.pilot_commit_receipt((select id from s_ids where name='create'),(select id from s_ids where name='venue1'),pg_temp.key(k),
+  jsonb_build_object('version',1,'kind','receive','approval_id',(select r#>>'{wines,0,approvalId}' from s_wines),'package_id',(select r#>>'{wines,0,packageId}' from s_wines),
+   'package_count','1','source_ref','Synthetic delivery','cost',null)) $$;
+grant execute on function pg_temp.flags(uuid),pg_temp.receipt(integer) to authenticated;
+set local role authenticated;
+select pg_temp.as_user(1);
+insert into s_ids select 'grant16',(public.pilot_team_set_access((select id from s_ids where name='create'),(select id from s_ids where name='venue1'),'setup-16@example.test','server')->>'grantId')::uuid;
+select is(pg_temp.flags((select id from s_ids where name='grant16')),'(t,f,f,f,f,t,f,f,f,f,f)','server: catalogue and service only');
+select is(public.pilot_team_set_access((select id from s_ids where name='create'),(select id from s_ids where name='venue1'),'setup-16@example.test','receiver')->>'outcome','changed','server to receiver');
+select is(pg_temp.flags((select id from s_ids where name='grant16')),'(t,f,t,f,f,f,t,f,f,f,t)','receiver: receive, count and place bottles, no cost');
+select pg_temp.as_user(16);
+select lives_ok($$select pg_temp.receipt(40)$$,'a receiver commits a delivery');
+select pg_temp.as_user(1);
+select is(public.pilot_team_set_access((select id from s_ids where name='create'),(select id from s_ids where name='venue1'),'setup-16@example.test','manager')->>'outcome','changed','receiver to manager');
+select is(pg_temp.flags((select id from s_ids where name='grant16')),'(t,t,t,t,t,t,t,f,t,t,t)','manager: every working capability, no collection');
+select is(public.pilot_team_set_access((select id from s_ids where name='create'),(select id from s_ids where name='venue1'),'setup-16@example.test','server')->>'outcome','changed','manager to server');
+select pg_temp.as_user(16);
+select throws_ok($$select pg_temp.receipt(41)$$,'42501','STOCK_PERMISSION_DENIED','after the change to server, the same account cannot receive');
+
+-- Demotion from owner leaves no business-wide grant (user 4 was moved from owner to manager above).
+reset role;
+select is((select count(*)::integer from public.scope_grants g join public.actors a on a.id=g.actor_id where a.auth_user_id=pg_temp.user_id(4)
+ and g.tenant_id=(select id from s_ids where name='create') and g.revoked_at is null and g.scope_kind='business_all'),0,'a demoted owner keeps no business-wide grant');
+select is((select pg_temp.flags(g.id) from public.scope_grants g join public.actors a on a.id=g.actor_id where a.auth_user_id=pg_temp.user_id(4)
+ and g.tenant_id=(select id from s_ids where name='create') and g.revoked_at is null),'(t,t,t,t,t,t,t,f,t,t,t)','the demoted owner holds one manager grant');
+
+-- Who counts as another owner: a full owner grant, an enabled actor, a live and non-anonymous account.
+set local role authenticated;
+select pg_temp.as_user(1);
+insert into s_ids select 'grant14',(public.pilot_team_set_access((select id from s_ids where name='create'),null,'setup-14@example.test','owner')->>'grantId')::uuid;
+reset role;
+insert into s_ids select 'grant1',g.id from public.scope_grants g join public.actors a on a.id=g.actor_id
+ where a.auth_user_id=pg_temp.user_id(1) and g.tenant_id=(select id from s_ids where name='create') and g.revoked_at is null;
+select is(pg_temp.flags((select id from s_ids where name='grant14')),'(t,t,t,t,t,t,t,f,t,t,t)','owner: every working capability, no collection');
+select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),1::bigint,'a live second owner counts');
+update auth.users set deleted_at=now() where id=pg_temp.user_id(14);
+select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),0::bigint,'an owner whose account is deleted does not count');
+set local role authenticated;
+select pg_temp.as_user(1);
+select throws_ok(format($$select public.pilot_team_revoke(%L,%L)$$,(select id from s_ids where name='create'),(select id from s_ids where name='grant1')),'55000','TEAM_LAST_OWNER','the last live owner cannot leave');
+reset role;
+update auth.users set deleted_at=null,is_anonymous=true where id=pg_temp.user_id(14);
+select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),0::bigint,'an anonymous owner does not count');
+update auth.users set is_anonymous=false where id=pg_temp.user_id(14);
+-- An owner grant missing part of the owner set is not an owner: it reads as custom, does not count, cannot act, and is completed in place.
+update public.scope_grants set view_cost=false where id=(select id from s_ids where name='grant14');
+select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),0::bigint,'an incomplete owner grant does not count');
+set local role authenticated;
+select pg_temp.as_user(1);
+select is((select m->>'role' from jsonb_array_elements(public.pilot_team_list((select id from s_ids where name='create'))->'members') m where m->>'email'='setup-14@example.test'),'custom','an incomplete owner grant reads as custom');
+select pg_temp.as_user(14);
+select throws_ok(format($$select public.pilot_team_list(%L)$$,(select id from s_ids where name='create')),'42501','SETUP_NOT_OWNER','an incomplete owner grant cannot act as owner');
+select is(public.pilot_setup_status()->>'otherAccess','true','an incomplete owner grant is other access, not an owned restaurant');
+select pg_temp.as_user(1);
+select is(public.pilot_team_set_access((select id from s_ids where name='create'),null,'setup-14@example.test','owner')
+ ->>'grantId',(select id::text from s_ids where name='grant14'),'making them owner completes the same grant');
+select is(pg_temp.flags((select id from s_ids where name='grant14')),'(t,t,t,t,t,t,t,f,t,t,t)','the completed grant has the owner set');
+reset role;
+select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),1::bigint,'the completed owner counts again');
+update public.actors set disabled_at=now() where auth_user_id=pg_temp.user_id(14);
+select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),0::bigint,'a disabled owner does not count');
+set local role authenticated;
+select pg_temp.as_user(14);
+select throws_ok(format($$select public.pilot_team_list(%L)$$,(select id from s_ids where name='create')),'42501','SETUP_ACTOR_DISABLED','a disabled owner is refused');
+
+-- Rooms: only an active room is reused, and the answer names the room as stored.
+reset role;
+insert into s_ids select 'cellar_off',id from public.custody_locations where venue_id=(select id from s_ids where name='venue1') and name='Cellar';
+update public.custody_locations set active=false where id=(select id from s_ids where name='cellar_off');
+set local role authenticated;
+select pg_temp.as_user(1);
+create temporary table s_rooms as select public.pilot_setup_update_venue((select id from s_ids where name='create'),(select id from s_ids where name='venue1'),null,'["cellar","BACK BAR"]') r;
+select isnt((select r#>>'{places,0,placeId}' from s_rooms),(select id::text from s_ids where name='cellar_off'),'a switched-off room is not reused');
+select is((select r#>>'{places,0,name}' from s_rooms),'cellar','the new room keeps the name it was given');
+select is((select r#>>'{places,1,name}' from s_rooms),'Back bar','an existing room is named as stored');
+reset role;
+select ok((select active=false from public.custody_locations where id=(select id from s_ids where name='cellar_off')),'the switched-off room stays off');
+
+-- Other access ignores a venue that has closed; owner work at a closed venue is refused.
+set local role authenticated;
+select pg_temp.as_user(1);
+select lives_ok(format($$select public.pilot_team_set_access(%L,%L,'setup-15@example.test','server')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue2')),'staff at the terrace');
+select pg_temp.as_user(15);
+select is(public.pilot_setup_status()->>'otherAccess','true','a venue grant is other access');
+reset role;
+update public.venues set archived_at=now() where id=(select id from s_ids where name='venue2');
+set local role authenticated;
+select is(public.pilot_setup_status()->>'otherAccess','false','a grant at an archived venue is not other access');
+select pg_temp.as_user(1);
+select throws_ok(format($$select public.pilot_setup_add_wines(pg_temp.key(42),%L,%L,'[{"producer":"P","wine":"W","vintageKind":"unknown","volumeMl":750}]')$$,
+ (select id from s_ids where name='create'),(select id from s_ids where name='venue2')),'42501','SETUP_NOT_OWNER','wines cannot be listed at an archived venue');
+select throws_ok(format($$select public.pilot_team_set_access(%L,%L,'setup-15@example.test','receiver')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue2')),'42501','SETUP_NOT_OWNER','no access is given at an archived venue');
+reset role;
+
 select * from finish();

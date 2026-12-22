@@ -87,7 +87,7 @@ create table public.pilot_setup_requests (
  kind text not null check(kind in ('create_restaurant','add_venue','add_wines')),
  request_key uuid not null,
  business_id uuid not null,
- request jsonb not null check(jsonb_typeof(request)='object' and octet_length(request::text)<=131072),
+ request jsonb not null check(jsonb_typeof(request)='object' and octet_length(request::text)<=262144),
  result jsonb not null check(jsonb_typeof(result)='object'),
  created_at timestamptz not null default clock_timestamp(),
  primary key(actor_id,kind,request_key),
@@ -98,25 +98,44 @@ alter table public.pilot_setup_requests enable row level security;
 -- No API-role access at all: replays travel through the functions.
 revoke all on public.pilot_setup_requests from public,anon,authenticated,service_role;
 
--- The caller's enabled actor. Creates it when p_create and there is none; never re-enables a disabled one.
-create function setup_internal.caller_actor(p_create boolean) returns uuid
+-- A signed-in, live, non-anonymous Auth account; READ COMMITTED only, so every check after a lock reads fresh rows.
+create function setup_internal.require_session() returns uuid
 language plpgsql volatile security definer set search_path='' as $$
-declare uid uuid:=auth.uid();a public.actors%rowtype;
+declare uid uuid:=auth.uid();
 begin
+ if current_setting('transaction_isolation')<>'read committed' then
+  raise exception using errcode='25001',message='SETUP_READ_COMMITTED_REQUIRED';end if;
  if auth.role() is distinct from 'authenticated' or uid is null
  or not exists(select 1 from auth.users u where u.id=uid and u.deleted_at is null and not coalesce(u.is_anonymous,false)) then
   raise exception using errcode='42501',message='SETUP_AUTH_REQUIRED';end if;
- select * into a from public.actors x where x.auth_user_id=uid for update;
+ return uid;
+end $$;
+
+-- The caller's enabled actor. Creates it when p_create and there is none; never re-enables a disabled one.
+-- SHARE blocks a concurrent disable or rebind and still admits the KEY SHARE a stock write's actor foreign key takes.
+create function setup_internal.caller_actor(p_create boolean) returns uuid
+language plpgsql volatile security definer set search_path='' as $$
+declare uid uuid:=setup_internal.require_session();a public.actors%rowtype;
+begin
+ select * into a from public.actors x where x.auth_user_id=uid for share;
  if found then
   if a.disabled_at is not null then raise exception using errcode='42501',message='SETUP_ACTOR_DISABLED';end if;
   return a.id;
  end if;
  if not p_create then raise exception using errcode='42501',message='SETUP_DENIED';end if;
  insert into public.actors(auth_user_id) values(uid) on conflict (auth_user_id) do nothing;
- select * into a from public.actors x where x.auth_user_id=uid for update;
+ select * into a from public.actors x where x.auth_user_id=uid for share;
  if a.id is null or a.disabled_at is not null then raise exception using errcode='42501',message='SETUP_ACTOR_DISABLED';end if;
  return a.id;
 end $$;
+
+-- An owner grant: business-wide, labelled owner, and exactly the capability set insert_grant gives an owner.
+-- One predicate for who may act as owner, who counts toward the last owner, and how a grant reads back.
+create function setup_internal.is_owner_grant(g public.scope_grants) returns boolean
+language sql immutable set search_path='' as $$
+ select coalesce(g.tenant_kind='business' and g.scope_kind='business_all' and g.role_label='owner' and
+  (g.can_view_catalog,g.view_cost,g.can_receive,g.can_correct,g.enter_cost,g.can_service,g.can_count,g.can_manage_collection,g.can_reconcile_pos,g.can_manage_places,g.can_place_sealed)
+  =(true,true,true,true,true,true,true,false,true,true,true),false) $$;
 
 -- The caller's actor when it holds an active owner grant on this business; one refusal for every other case.
 create function setup_internal.owner_actor(p_business_id uuid) returns uuid
@@ -126,8 +145,8 @@ begin
  a:=setup_internal.caller_actor(false);
  if p_business_id is null or not exists(
   select 1 from public.scope_grants g join public.tenants t on t.id=g.tenant_id join public.businesses b on b.id=t.id
-  where g.actor_id=a and g.tenant_id=p_business_id and g.tenant_kind='business' and g.scope_kind='business_all'
-   and g.role_label='owner' and g.revoked_at is null and t.kind='business' and t.archived_at is null) then
+  where g.actor_id=a and g.tenant_id=p_business_id and setup_internal.is_owner_grant(g)
+   and g.revoked_at is null and t.kind='business' and t.archived_at is null) then
   raise exception using errcode='42501',message='SETUP_NOT_OWNER';end if;
  return a;
 end $$;
@@ -182,20 +201,22 @@ end $$;
 -- no stock operation, so a place made here is ordinary venue metadata the places screen manages afterwards.
 create function setup_internal.make_places(p_business_id uuid,p_venue_id uuid,p_names text[]) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
-declare root uuid;n text;made jsonb:='[]'::jsonb;place uuid;
+declare root uuid;n text;made jsonb:='[]'::jsonb;place uuid;place_name text;
 begin
  insert into public.custody_locations(tenant_id,venue_id,kind,name) values(p_business_id,p_venue_id,'venue','Venue stock')
   on conflict (tenant_id,venue_id) where kind='venue' and parent_location_id is null do nothing;
  select c.id into root from public.custody_locations c where c.tenant_id=p_business_id and c.venue_id=p_venue_id
   and c.kind='venue' and c.parent_location_id is null;
  foreach n in array p_names loop
-  select c.id into place from public.custody_locations c where c.tenant_id=p_business_id and c.venue_id=p_venue_id
-   and c.parent_location_id=root and c.kind='room' and lower(c.name)=lower(n) limit 1;
+  -- Only an active room is reused. Room names carry no unique index, so a switched-off room of the same name stays
+  -- off and a new room is made beside it. The answer names the room as stored.
+  select c.id,c.name into place,place_name from public.custody_locations c where c.tenant_id=p_business_id and c.venue_id=p_venue_id
+   and c.parent_location_id=root and c.kind='room' and c.active and lower(c.name)=lower(n) order by c.id limit 1;
   if place is null then
-   insert into public.custody_locations(tenant_id,venue_id,parent_location_id,kind,name) values(p_business_id,p_venue_id,root,'room',n) returning id into place;
+   insert into public.custody_locations(tenant_id,venue_id,parent_location_id,kind,name) values(p_business_id,p_venue_id,root,'room',n) returning id,name into place,place_name;
   end if;
-  made:=made||jsonb_build_object('placeId',place,'name',n);
-  place:=null;
+  made:=made||jsonb_build_object('placeId',place,'name',place_name);
+  place:=null;place_name:=null;
  end loop;
  return made;
 end $$;
@@ -214,7 +235,7 @@ end $$;
 create function setup_internal.role_of(g public.scope_grants) returns text
 language sql immutable set search_path='' as $$
  select case
-  when g.scope_kind='business_all' and g.role_label='owner' then 'owner'
+  when setup_internal.is_owner_grant(g) then 'owner'
   when g.scope_kind<>'venue' or g.role_label<>'staff' then 'custom'
   when (g.can_view_catalog,g.view_cost,g.can_receive,g.can_correct,g.enter_cost,g.can_service,g.can_count,g.can_reconcile_pos,g.can_manage_places,g.can_place_sealed,g.can_manage_collection)
    =(true,true,true,true,true,true,true,true,true,true,false) then 'manager'
@@ -243,27 +264,32 @@ create function setup_internal.revoke_grant(p_grant uuid,p_by uuid) returns void
 language sql volatile security definer set search_path='' as $$
  update public.scope_grants set revoked_at=greatest(clock_timestamp(),granted_at),revoked_by_actor_id=p_by where id=p_grant and revoked_at is null $$;
 
--- Enabled owners of the business other than p_except_grant.
+-- Owners other than p_except_grant who could still act: the same grant rule as owner_actor, an enabled actor and a
+-- live, non-anonymous Auth account.
 create function setup_internal.other_owner_count(p_business_id uuid,p_except_grant uuid) returns bigint
 language sql stable security definer set search_path='' as $$
- select count(*) from public.scope_grants g join public.actors a on a.id=g.actor_id
- where g.tenant_id=p_business_id and g.tenant_kind='business' and g.scope_kind='business_all' and g.role_label='owner'
-  and g.revoked_at is null and a.disabled_at is null and g.id is distinct from p_except_grant $$;
+ select count(*) from public.scope_grants g join public.actors a on a.id=g.actor_id join auth.users u on u.id=a.auth_user_id
+ where g.tenant_id=p_business_id and setup_internal.is_owner_grant(g)
+  and g.revoked_at is null and a.disabled_at is null and u.deleted_at is null and not coalesce(u.is_anonymous,false)
+  and g.id is distinct from p_except_grant $$;
 
 create function setup_internal.norm(p text) returns text
 language sql immutable set search_path='' as $$ select lower(regexp_replace(btrim(p),'\s+',' ','g')) $$;
 
 -- One wine line (never null: a missing field is false): exactly these keys; vintageYear only (and always) for a year; a bottle of 50 ml to 30 l.
+-- Every step that could raise (object keys, integer casts) sits behind a CASE, so evaluation order never matters.
 create function setup_internal.wine_line_valid(w jsonb) returns boolean
 language sql immutable set search_path='' as $$
- select coalesce(jsonb_typeof(w)='object'
-  and (select coalesce(bool_and(k in ('producer','wine','vintageKind','vintageYear','volumeMl')),true) from jsonb_object_keys(w) k)
-  and setup_internal.valid_name(w->'producer') and setup_internal.valid_name(w->'wine')
-  and coalesce(w->>'vintageKind','') in ('year','non_vintage','unknown')
-  and case when w->>'vintageKind'='year'
-   then jsonb_typeof(w->'vintageYear')='number' and (w->>'vintageYear') ~ '^[0-9]{4}$' and (w->>'vintageYear')::integer between 1800 and 2200
-   else not (w ? 'vintageYear') end
-  and jsonb_typeof(w->'volumeMl')='number' and (w->>'volumeMl') ~ '^[0-9]{2,5}$' and (w->>'volumeMl')::integer between 50 and 30000,false) $$;
+ select case
+  when w is null or jsonb_typeof(w) is distinct from 'object' then false
+  when exists(select 1 from jsonb_object_keys(w) k where k not in ('producer','wine','vintageKind','vintageYear','volumeMl')) then false
+  when not (setup_internal.valid_name(w->'producer') and setup_internal.valid_name(w->'wine')) then false
+  when coalesce(w->>'vintageKind','') not in ('year','non_vintage','unknown') then false
+  when jsonb_typeof(w->'volumeMl') is distinct from 'number' or (w->>'volumeMl') !~ '^[0-9]{2,5}$' then false
+  when (w->>'volumeMl')::integer not between 50 and 30000 then false
+  when w->>'vintageKind'<>'year' then not (w ? 'vintageYear')
+  when jsonb_typeof(w->'vintageYear') is distinct from 'number' or (w->>'vintageYear') !~ '^[0-9]{4}$' then false
+  else (w->>'vintageYear')::integer between 1800 and 2200 end $$;
 
 -- Create a restaurant: one business, its first venue, its places, and the caller's owner grant.
 create function public.pilot_setup_create_restaurant(p_request_key uuid,p_business_name text,p_venue_name text,p_places jsonb)
@@ -278,7 +304,8 @@ begin
  names:=setup_internal.place_names(coalesce(p_places,'[]'::jsonb));
  req:=jsonb_build_object('businessName',p_business_name,'venueName',p_venue_name,'places',to_jsonb(names));
  prior:=setup_internal.replay(a,'create_restaurant',p_request_key,req);
- if prior is not null then return prior;end if;
+ -- A stored answer is given back only while the caller still owns that business and it is open.
+ if prior is not null then perform setup_internal.owner_actor((prior->>'businessId')::uuid);return prior;end if;
  if exists(select 1 from public.scope_grants g join public.tenants t on t.id=g.tenant_id
   where g.actor_id=a and g.tenant_kind='business' and g.scope_kind='business_all' and g.role_label='owner' and g.revoked_at is null and t.archived_at is null) then
   raise exception using errcode='23505',message='SETUP_ALREADY_OWNS';end if;
@@ -420,18 +447,18 @@ begin
  perform scope_internal.grant_membership_gate(true);
  a:=setup_internal.owner_actor(p_business_id);
  if p_role is null or p_role not in ('owner','manager','receiver','server') or (p_role='owner')<>(p_venue_id is null)
- or p_email is null or char_length(btrim(p_email)) not between 3 and 320 or position('@' in p_email)<2 then
+ or p_email is null or char_length(btrim(p_email)) not between 3 and 320 or position('@' in btrim(p_email))<2 then
   raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
  if p_venue_id is not null then perform setup_internal.business_venue(p_business_id,p_venue_id);end if;
  select count(*),min(u.id::text)::uuid into matches,target_user from auth.users u
   where lower(u.email)=lower(btrim(p_email)) and u.deleted_at is null and u.email_confirmed_at is not null and not coalesce(u.is_anonymous,false);
  if matches<>1 then raise exception using errcode='22023',message='TEAM_ACCOUNT_UNAVAILABLE';end if;
  if target_user=auth.uid() then raise exception using errcode='22023',message='TEAM_SELF';end if;
- select x.id,x.disabled_at into target,target_disabled from public.actors x where x.auth_user_id=target_user for update;
+ select x.id,x.disabled_at into target,target_disabled from public.actors x where x.auth_user_id=target_user for share;
  if target is not null and target_disabled is not null then raise exception using errcode='22023',message='TEAM_ACCOUNT_UNAVAILABLE';end if;
  if target is null then
   insert into public.actors(auth_user_id) values(target_user) on conflict (auth_user_id) do nothing;
-  select x.id into target from public.actors x where x.auth_user_id=target_user and x.disabled_at is null for update;
+  select x.id into target from public.actors x where x.auth_user_id=target_user and x.disabled_at is null for share;
   if target is null then raise exception using errcode='22023',message='TEAM_ACCOUNT_UNAVAILABLE';end if;
  end if;
  select * into bg from public.scope_grants x where x.actor_id=target and x.tenant_id=p_business_id and x.tenant_kind='business'
@@ -441,8 +468,13 @@ begin
    and x.scope_kind='venue' and x.revoked_at is null order by x.id for update loop
    perform setup_internal.revoke_grant(g.id,a);outcome:='changed';
   end loop;
-  if bg.id is not null and bg.role_label='owner' then
+  if bg.id is not null and setup_internal.is_owner_grant(bg) then
    grant_id:=bg.id;
+  elsif bg.id is not null and bg.role_label='owner' then
+   -- An owner grant missing part of the owner set is completed in place.
+   update public.scope_grants set can_view_catalog=true,view_cost=true,can_receive=true,can_correct=true,enter_cost=true,can_service=true,
+    can_count=true,can_manage_collection=false,can_reconcile_pos=true,can_manage_places=true,can_place_sealed=true where id=bg.id;
+   grant_id:=bg.id;outcome:='changed';
   else
    if bg.id is not null then perform setup_internal.revoke_grant(bg.id,a);end if;
    grant_id:=setup_internal.insert_grant(target,p_business_id,null,'owner',a);
@@ -450,7 +482,7 @@ begin
   end if;
  else
   if bg.id is not null then
-   if bg.role_label='owner' and setup_internal.other_owner_count(p_business_id,bg.id)=0 then
+   if setup_internal.is_owner_grant(bg) and setup_internal.other_owner_count(p_business_id,bg.id)=0 then
     raise exception using errcode='55000',message='TEAM_LAST_OWNER';end if;
    perform setup_internal.revoke_grant(bg.id,a);outcome:='changed';
   end if;
@@ -487,7 +519,7 @@ begin
  if not found then raise exception using errcode='42501',message='TEAM_GRANT_UNAVAILABLE';end if;
  if g.revoked_at is not null then
   return jsonb_build_object('version',1,'kind','team_revoke','businessId',p_business_id,'grantId',g.id,'outcome','unchanged');end if;
- if g.scope_kind='business_all' and g.role_label='owner' and setup_internal.other_owner_count(p_business_id,g.id)=0 then
+ if setup_internal.is_owner_grant(g) and setup_internal.other_owner_count(p_business_id,g.id)=0 then
   raise exception using errcode='55000',message='TEAM_LAST_OWNER';end if;
  perform setup_internal.revoke_grant(g.id,a);
  return jsonb_build_object('version',1,'kind','team_revoke','businessId',p_business_id,'grantId',g.id,'outcome','revoked');
@@ -518,7 +550,12 @@ create function public.pilot_setup_status()
 returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare uid uuid:=auth.uid();x public.actors%rowtype;owned jsonb;other boolean;
 begin
- if auth.role() is distinct from 'authenticated' or uid is null then raise exception using errcode='42501',message='SETUP_AUTH_REQUIRED';end if;
+ -- The same session rule as setup_internal.require_session, inline because this function is STABLE.
+ if current_setting('transaction_isolation')<>'read committed' then
+  raise exception using errcode='25001',message='SETUP_READ_COMMITTED_REQUIRED';end if;
+ if auth.role() is distinct from 'authenticated' or uid is null
+ or not exists(select 1 from auth.users u where u.id=uid and u.deleted_at is null and not coalesce(u.is_anonymous,false)) then
+  raise exception using errcode='42501',message='SETUP_AUTH_REQUIRED';end if;
  select * into x from public.actors y where y.auth_user_id=uid;
  if not found then return jsonb_build_object('version',1,'actor','none','owned','[]'::jsonb,'otherAccess',false);end if;
  if x.disabled_at is not null then return jsonb_build_object('version',1,'actor','disabled','owned','[]'::jsonb,'otherAccess',false);end if;
@@ -533,9 +570,11 @@ begin
   order by t.created_at,t.id),'[]'::jsonb) into owned
  from public.tenants t
  where t.kind='business' and t.archived_at is null and exists(select 1 from public.scope_grants g where g.actor_id=x.id and g.tenant_id=t.id
-  and g.tenant_kind='business' and g.scope_kind='business_all' and g.role_label='owner' and g.revoked_at is null);
+  and setup_internal.is_owner_grant(g) and g.revoked_at is null);
+ -- Other access: any other live grant that opens an open business, or an open venue of it.
  select exists(select 1 from public.scope_grants g join public.tenants t on t.id=g.tenant_id where g.actor_id=x.id and g.tenant_kind='business'
-  and g.revoked_at is null and g.can_view_catalog and t.archived_at is null and not (g.scope_kind='business_all' and g.role_label='owner')) into other;
+  and g.revoked_at is null and g.can_view_catalog and t.archived_at is null and not setup_internal.is_owner_grant(g)
+  and (g.scope_kind<>'venue' or exists(select 1 from public.venues v where v.id=g.venue_id and v.business_id=g.tenant_id and v.archived_at is null))) into other;
  return jsonb_build_object('version',1,'actor','active','owned',owned,'otherAccess',other);
 end $$;
 
