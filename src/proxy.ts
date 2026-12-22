@@ -6,7 +6,7 @@ import { classifyPilotRoute } from "@/lib/pilot/route-policy";
 
 const ROUTER_TRANSPORT_HEADERS = [
   "next-action", "rsc", "next-router-state-tree", "next-router-prefetch",
-  "next-router-segment-prefetch", "next-url",
+  "next-router-segment-prefetch", "next-url", "next-hmr-refresh",
 ];
 // Document-only entrances: a router fetch or action against them stays denied.
 const DOCUMENT_ONLY_PAGES = new Set(["/login", "/"]);
@@ -23,7 +23,7 @@ function hasRouterTransport(request: NextRequest): boolean {
 function isBrowserDocumentRequest(request: NextRequest): boolean {
   return request.method === "GET"
     && request.headers.get("sec-fetch-dest") === "document"
-    && !/^\/(api|_next)/i.test(request.nextUrl.pathname)
+    && !/^\/(api|_next)(\/|$)/i.test(request.nextUrl.pathname)
     && !hasRouterTransport(request);
 }
 

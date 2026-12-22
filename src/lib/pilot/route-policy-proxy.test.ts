@@ -58,7 +58,7 @@ describe("candidate proxy containment", () => {
 
   it("passes the root entrance as a document and denies router transport to it", async () => {
     expect(proxy(new NextRequest("http://127.0.0.1:3100/")).headers.get("x-middleware-next")).toBe("1");
-    for (const name of ["Next-Action", "RSC", "Next-Router-State-Tree", "Next-Router-Prefetch", "Next-Router-Segment-Prefetch", "Next-Url"]) {
+    for (const name of ["Next-Action", "RSC", "Next-Router-State-Tree", "Next-Router-Prefetch", "Next-Router-Segment-Prefetch", "Next-Url", "Next-HMR-Refresh"]) {
       const response = proxy(new NextRequest("http://127.0.0.1:3100/", { headers: { [name]: "1" } }));
       expect(response.status).toBe(404);
       expect(response.headers.get("x-middleware-next")).toBeNull();
@@ -68,7 +68,7 @@ describe("candidate proxy containment", () => {
 
   it("gives a browser navigation the same branded 404 for every denied address", async () => {
     const bodies = new Set<string>();
-    for (const pathname of ["/cellar", "/insights", "/no-such-page", "/pilot/receiving/confirm", "/pilot/cellar%2Fsecret", "/login/"]) {
+    for (const pathname of ["/cellar", "/insights", "/no-such-page", "/pilot/receiving/confirm", "/pilot/cellar%2Fsecret", "/login/", "/api-docs"]) {
       const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { headers: { "Sec-Fetch-Dest": "document" } }));
       expect(response.status).toBe(404);
       expect(response.headers.get("cache-control")).toBe("no-store");

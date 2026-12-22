@@ -36,7 +36,7 @@ export function WorkspaceNavigation() {
   const wide = useWideLayout();
   const [state, setState] = useState<NavigationState>({ kind: "loading" });
   const [sessionRevision, setSessionRevision] = useState(0);
-  const settings = useSettingsMenu(`${pathname}?${params.toString()}`);
+  const settings = useSettingsMenu(`${sessionRevision}:${pathname}?${params.toString()}`);
 
   useEffect(() => {
     const disposeBridge = installPilotSessionBridge();
@@ -61,7 +61,7 @@ export function WorkspaceNavigation() {
   const ready = state.kind === "ready" && state.sessionRevision === sessionRevision;
   const contexts = ready ? state.contexts : [];
   const destination = ready ? homeRedirect(pathname, contexts) : null;
-  useEffect(() => { if (destination) router.replace(destination); }, [destination, router]);
+  useEffect(() => { if (destination && requestWorkspaceNavigation(destination)) router.replace(destination); }, [destination, router]);
 
   if (pathname === "/pilot/design" || pathname.startsWith("/pilot/design/")) return null;
   const current = selectedWorkspace(contexts, params);
@@ -102,7 +102,7 @@ export function WorkspaceNavigation() {
               {personalize ? <Link href={personalize} onClick={guarded(personalize)} className="focus-ring" aria-current={pathname === "/pilot/start" ? "page" : undefined}><SlidersHorizontal size={20} strokeWidth={1.75} aria-hidden="true" /><span>Personalize</span></Link> : null}
               {showTourLink ? <Link href="/pilot/tour" onClick={guarded("/pilot/tour")} className="focus-ring"><MapIcon size={20} strokeWidth={1.75} aria-hidden="true" /><span>Sample tour</span></Link> : null}
               {/* Plain link: /login is a document-only entrance. */}
-              {state.kind === "signed-out" ? <a href="/login" className="focus-ring"><LogIn size={20} strokeWidth={1.75} aria-hidden="true" /><span>Sign in</span></a> : null}
+              {state.kind === "signed-out" ? <a href="/login" onClick={guarded("/login")} className="focus-ring"><LogIn size={20} strokeWidth={1.75} aria-hidden="true" /><span>Sign in</span></a> : null}
             </div>
             <ThemeToggle className="lit-rack-theme" />
           </>)}

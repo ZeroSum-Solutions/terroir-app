@@ -116,7 +116,16 @@ describe("pilot shell chrome", () => {
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container); roots.push(root);
     await act(async () => root.render(<WorkspaceNavigation />));
-    expect(container.querySelector('a[href="/login"]')?.textContent).toBe("Sign in");
+    const link = container.querySelector<HTMLAnchorElement>('a[href="/login"]')!;
+    expect(link.textContent).toBe("Sign in");
+    const keepWork = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener("terroir:workspace-navigation", keepWork);
+    try {
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+      await act(async () => { link.dispatchEvent(click); });
+      expect(keepWork).toHaveBeenCalledOnce();
+      expect(click.defaultPrevented).toBe(true);
+    } finally { window.removeEventListener("terroir:workspace-navigation", keepWork); }
   });
 });
 

@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { safeNext } from "@/lib/api/safe-redirect";
+import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
 import { classifyPilotRoute } from "@/lib/pilot/route-policy";
 
 const inputClassName =
@@ -45,6 +46,7 @@ export function PasswordForm({ nextPath, initialError, footer }: {
     let navigating = false;
     let status: number | null = null;
     setPending(true);
+    setShowPassword(false);
     setError(undefined);
     try {
       const response = await fetch("/api/pilot/session", {
@@ -60,6 +62,8 @@ export function PasswordForm({ nextPath, initialError, footer }: {
       if (!result || typeof result !== "object" || !("authenticated" in result) || result.authenticated !== true) {
         throw new Error("Sign-in rejected");
       }
+      // Other open windows still show the previous person until they are told.
+      announcePilotSessionChange();
       window.location.assign(normalizePostLoginPath(nextPath));
       navigating = true;
     } catch {
@@ -85,9 +89,9 @@ export function PasswordForm({ nextPath, initialError, footer }: {
         <label htmlFor="login-password" className={labelClassName}>Password</label>
         <div className="relative">
           <input id="login-password" type={showPassword ? "text" : "password"} name="password" autoComplete="current-password" required minLength={6} maxLength={256}
+            autoCapitalize="none" autoCorrect="off" spellCheck={false}
             aria-describedby={error ? "login-error" : undefined} className={`${inputClassName} pr-[3.25rem]`} />
-          <button type="button" onClick={() => setShowPassword((value) => !value)} aria-pressed={showPassword} aria-controls="login-password"
-            aria-label={showPassword ? "Hide password" : "Show password"}
+          <button type="button" onClick={() => setShowPassword((value) => !value)} aria-pressed={showPassword} aria-controls="login-password" aria-label="Show password"
             className="absolute inset-y-0 right-0 inline-flex min-h-11 min-w-11 items-center justify-center rounded-pill text-ink-soft transition-colors hover:text-ink focus-ring">
             {showPassword ? <EyeOff size={20} strokeWidth={1.75} aria-hidden="true" /> : <Eye size={20} strokeWidth={1.75} aria-hidden="true" />}
           </button>

@@ -115,6 +115,27 @@ describe("post-login document destination", () => {
 });
 
 describe("password sign-in clarity", () => {
+  it("tells other open windows that the person changed, only after a successful sign-in", async () => {
+    const changed = vi.fn();
+    window.addEventListener("terroir:session-changed", changed);
+    try {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({}, { status: 401 })).mockResolvedValueOnce(Response.json({ authenticated: true })));
+      const container = await mount();
+      await act(async () => { submit(container); });
+      expect(changed).not.toHaveBeenCalled();
+      await act(async () => { submit(container); });
+      expect(changed).toHaveBeenCalledOnce();
+    } finally { window.removeEventListener("terroir:session-changed", changed); }
+  });
+
+  it("hides a shown password again as soon as it is submitted", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({}, { status: 401 })));
+    const container = await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-controls="login-password"]')!.click());
+    await act(async () => { submit(container); });
+    expect(container.querySelector<HTMLInputElement>('[name="password"]')!.type).toBe("password");
+  });
+
   it("shows and hides the password with a labelled toggle that is not the submit button", async () => {
     const container = await mount();
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-controls="login-password"]')!;
@@ -125,7 +146,7 @@ describe("password sign-in clarity", () => {
     await act(async () => toggle.click());
     expect(field().type).toBe("text");
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(toggle.getAttribute("aria-label")).toBe("Hide password");
+    expect(toggle.getAttribute("aria-label")).toBe("Show password");
     await act(async () => toggle.click());
     expect(field().type).toBe("password");
   });
