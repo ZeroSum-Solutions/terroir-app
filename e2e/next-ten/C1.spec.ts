@@ -6,7 +6,7 @@ for (const matrix of MATRIX) test(`C1 scoped exception evidence @${matrix} ${TAG
   await runCase(page, info, "C1", matrix, async c => {
     const expected = exceptionCounts(c.bound.before);
     for (const key of Object.keys(expected) as (keyof typeof expected)[]) expect(expected[key], `Actual fixture must exercise ${key}`).toBeGreaterThan(0);
-    await keyActivate(page.getByRole("button", { name: "Open manual POS corroboration", exact: true }));
+    await keyActivate(page.getByRole("button", { name: "Open sales records", exact: true }));
     const panel = page.getByRole("region", { name: "Reconciliation exceptions" });
     for (const [filter, count] of Object.entries(expected)) {
       await keySelect(panel.getByLabel("Evidence filter"), filter);
@@ -21,7 +21,7 @@ for (const matrix of MATRIX) test(`C1 scoped exception evidence @${matrix} ${TAG
     await keyActivate(panel.getByRole("button", { name: "Clear filters" }));
     const ids = c.bound.before.observations.map(o => o.id);
     const text = await panel.innerText(); expect(ids.every(id => text.includes(id)), "All original observation identities remain inspectable").toBe(true);
-    await c.reload(); await keyActivate(page.getByRole("button", { name: "Open manual POS corroboration", exact: true }));
+    await c.reload(); await keyActivate(page.getByRole("button", { name: "Open sales records", exact: true }));
     await expect(page.getByLabel("Evidence filter")).toHaveValue("all");
     await c.readonly(await c.read());
   });

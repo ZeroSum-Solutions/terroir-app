@@ -19,7 +19,7 @@ const posGranted=(value:PosWorkspace)=>value.permission;
 export function PosPanel({actorUserId,scope}:{actorUserId:string;scope:CustodyScope}){
  const {actorId,tenantId,venueId}=scope;
  const verify=useCallback((signal:AbortSignal)=>loadPos(actorUserId,{actorId,tenantId,venueId},signal),[actorUserId,actorId,tenantId,venueId]);
- return <FeatureAccessBoundary key={`${actorUserId}:${actorId}:${tenantId}:${venueId}`} verify={verify} admitted={posGranted} deniedMessage="No commercial rows were read. Access to this feature is no longer assigned.">{authority=><PosWorkspacePanel actorUserId={actorUserId} scope={scope} authority={authority}/>}</FeatureAccessBoundary>;
+ return <FeatureAccessBoundary key={`${actorUserId}:${actorId}:${tenantId}:${venueId}`} verify={verify} admitted={posGranted} deniedMessage="You no longer have access to sales records here. Nothing was read.">{authority=><PosWorkspacePanel actorUserId={actorUserId} scope={scope} authority={authority}/>}</FeatureAccessBoundary>;
 }
 function PosWorkspacePanel({actorUserId,scope,authority}:{actorUserId:string;scope:CustodyScope;authority?:PosWorkspace}){
  const accessCurrent=useWorkspaceAccess();
@@ -47,11 +47,11 @@ function PosWorkspacePanel({actorUserId,scope,authority}:{actorUserId:string;sco
  }
  if(!opened)return<section className="rounded-card border border-rule p-md">
 <h3 className="font-serif text-subheading">Sales records</h3>
-<p className="mt-xs text-control">Manual POS records and existing pour links do not deplete stock. No live POS connector is configured.</p>
-<PressButton className="mt-sm" onClick={()=>setOpened(true)}>Open manual POS corroboration</PressButton>
+<p className="mt-xs text-control">Sales you enter by hand, and links between a sale and a pour, never change stock. No till system is connected.</p>
+<PressButton className="mt-sm" onClick={()=>setOpened(true)}>Open sales records</PressButton>
 </section>;
  if(!workspace)return<section aria-live="polite" className="rounded-card border border-rule p-md">
-<p>{notice||"Loading scoped POS permission and observations…"}</p>{notice&&<PressButton onClick={()=>setRevision(v=>v+1)}>Retry POS read</PressButton>}</section>;
+<p>{notice||"Loading sales records…"}</p>{notice&&<PressButton onClick={()=>setRevision(v=>v+1)}>Try loading sales records again</PressButton>}</section>;
  const pending=state?.journal?.status==="uncertain";const locked=busy||blocked||pending||!workspace.permission;const sales=actionablePosSales(workspace);const selectedSale=sales.some(o=>o.id===state?.draft.observationId);const matches=selectedSale?matchingPosPours(workspace,state?.draft.observationId??""):[];const selectedPour=matches.some(e=>e.id===state?.draft.physicalEventId);
  return<section className="space-y-md rounded-card border border-rule p-md">
 <header>
@@ -59,7 +59,7 @@ function PosWorkspacePanel({actorUserId,scope,authority}:{actorUserId:string;sco
 <p className="mt-xs text-control">Commercial sale, void and refund records remain separate from physical counts and pours. Stock effect: none. A void or refund never restores inventory.</p>
 <p className="mt-xs text-control text-grey">No live connector or financial cost is included. The same external record and revision are saved only once.</p>
 </header>
- {!workspace.permission&&<p role="status">POS reconciliation access is not assigned. No commercial rows were read.</p>}{notice&&<p role="alert">{notice}</p>}{blocked&&<div role="alert">
+ {!workspace.permission&&<p role="status">You don’t have access to sales records here. Nothing was read.</p>}{notice&&<p role="alert">{notice}</p>}{blocked&&<div role="alert">
 <p>Recovery storage cannot retain POS edits. No command can submit.</p>
 <PressButton onClick={()=>{try{const current=readPosRecovery(actorUserId,scope);if(persist(current))setNotice("");}catch{setBlocked(true);}}}>Retry POS recovery storage</PressButton>
 </div>}

@@ -12,7 +12,7 @@ beforeEach(()=>{localStorage.clear();(globalThis as typeof globalThis&{IS_REACT_
 afterEach(async()=>{await act(async()=>root.unmount());document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();});
 async function click(text:string){const b=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===text);if(!b)throw new Error(`Missing ${text}`);await act(async()=>b.click());}
 async function filter(value:string){const e=container.querySelector<HTMLSelectElement>('[aria-label="Evidence filter"]')!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value")!.set!.call(e,value);e.dispatchEvent(new Event("change",{bubbles:true}));});}
-async function panel(){await act(async()=>root.render(<PosPanel actorUserId={actorUserId} scope={scope}/>));await click("Open manual POS corroboration");}
+async function panel(){await act(async()=>root.render(<PosPanel actorUserId={actorUserId} scope={scope}/>));await click("Open sales records");}
 describe("read-only reconciliation view",()=>{
  it("filters counts and exact identities without fetch or storage changes, and clears to full evidence",async()=>{
   const fetch=vi.fn();vi.stubGlobal("fetch",fetch);const storage=vi.spyOn(Storage.prototype,"setItem");await act(async()=>root.render(<PosExceptions workspace={exceptionWorkspace()}/>));
@@ -36,7 +36,7 @@ describe("read-only reconciliation view",()=>{
  it("never renders zero exceptions for failed reads, revocation or a late old-scope response",async()=>{
   let respond:((r:Response)=>void)|undefined;let call=0;
   const fetch=vi.fn(()=>{call++;if(call===1)return Promise.resolve(Response.json(exceptionWorkspace()));if(call===2)return new Promise<Response>(resolve=>{respond=resolve;});return Promise.resolve(Response.json({actorUserId,scope,permission:false,packages:[],observations:[],events:[],links:[]}));});vi.stubGlobal("fetch",fetch);await panel();expect(container.querySelectorAll("article")).toHaveLength(11);
-  await act(async()=>{window.dispatchEvent(new CustomEvent("terroir:session-changed"));});expect(container.querySelectorAll("article")).toHaveLength(0);expect(container.textContent).toContain("Checking your access");await act(async()=>{window.dispatchEvent(new CustomEvent("terroir:session-changed"));});expect(container.textContent).toContain("No commercial rows were read");await act(async()=>respond!(Response.json(exceptionWorkspace())));expect(container.querySelectorAll("article")).toHaveLength(0);
+  await act(async()=>{window.dispatchEvent(new CustomEvent("terroir:session-changed"));});expect(container.querySelectorAll("article")).toHaveLength(0);expect(container.textContent).toContain("Checking your access");await act(async()=>{window.dispatchEvent(new CustomEvent("terroir:session-changed"));});expect(container.textContent).toContain("Nothing was read");await act(async()=>respond!(Response.json(exceptionWorkspace())));expect(container.querySelectorAll("article")).toHaveLength(0);
   await act(async()=>root.unmount());root=createRoot(container);vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response("unavailable",{status:503})));await panel();expect(container.textContent).toContain("POS observations are unavailable");expect(container.textContent).not.toContain("0 records");
  });
 });
