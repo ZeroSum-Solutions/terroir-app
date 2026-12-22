@@ -50,8 +50,9 @@ export function TeamClient() {
   if (load.kind === "no-restaurant") {
     return (
       <section className={CARD}>
-        <p className="text-control">Only a restaurant&apos;s owner manages who has access. If you run a restaurant, set it up first.</p>
-        <Link href="/pilot/setup" className={`mt-md ${PRIMARY_LINK}`}>Set up your restaurant</Link>
+        <p className="text-control">Only the restaurant&apos;s owner can change who has access. Ask them if something here should be different for you.</p>
+        <Link href="/pilot" className={`mt-md ${PRIMARY_LINK}`}>Back to your venue</Link>
+        <p className="mt-md text-control text-ink-soft">Opening your own restaurant? <Link href="/pilot/setup" className="underline focus-ring">Set it up here</Link>.</p>
       </section>
     );
   }
