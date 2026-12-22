@@ -29,7 +29,7 @@ export function VenueWineDetail({ data, rows, packageId, placeId, panelId, place
   if (!detail) return null;
   const { identity } = detail;
   const headingId = `${panelId}-heading`;
-  return <section id={panelId} aria-labelledby={headingId} className="mt-sm min-w-0 rounded-card border border-edge bg-surface-raised p-sm @4xl:col-span-2">
+  return <section id={panelId} aria-labelledby={headingId} className="mt-sm min-w-0 rounded-card border border-rule bg-surface-raised p-sm @4xl:col-span-2">
     <div className="flex flex-wrap items-start justify-between gap-sm">
       <div className="min-w-0 flex-1">
         <p className="text-caption font-semibold uppercase text-ink-soft">Wine detail</p>
@@ -73,10 +73,10 @@ function DetailBottle({ item, data, refText, historyId, expanded, toggle }: {
   item: VenueWineDetailBottle; data: StockWorkspace; refText: string; historyId: string; expanded: boolean; toggle: () => void;
 }) {
   return <li data-bottle-id={item.bottleId} className="min-w-0 border-t border-rule pt-sm">
-    <div className="flex items-start gap-sm">
-      {item.status === "open" ? <BottleGauge remainingMl={item.remainingMl} capacityMl={item.capturedCapacityMl} /> : null}
-      <div className="min-w-0 flex-1">
+    <div>
+      <div className="min-w-0">
         <p className="text-control font-medium">{item.status === "open" ? "Open" : "Sealed"} · {item.remainingMl} of {item.capturedCapacityMl} ml</p>
+        {item.status === "open" ? <div className="my-xs max-w-xs"><BottleGauge remainingMl={item.remainingMl} capacityMl={item.capturedCapacityMl} /></div> : null}
         <p className="font-mono text-control text-ink-soft">Bottle {refText}</p>
         <details className="text-control"><summary className="flex min-h-11 cursor-pointer items-center focus-ring">Full references<span className="sr-only"> of bottle {refText}</span></summary>
           <dl className="space-y-xs pb-sm"><div><dt className="text-ink-soft">Bottle</dt><dd className="break-all font-mono">{item.bottleId}</dd></div>

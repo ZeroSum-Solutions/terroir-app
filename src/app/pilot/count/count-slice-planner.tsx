@@ -55,7 +55,7 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
   const { plan } = state; const coverage = countPlanCoverage(plan); const slice = plan.slices[plan.currentIndex];
   const included = new Set(slice ? countSelectorKeys(slice.selector) : []);
   const skipped = coverage.unsupported + coverage.excluded;
-  return <section aria-label="Count plan" className="space-y-md rounded-card border border-edge p-md">
+  return <section aria-label="Count plan" className="space-y-md rounded-card border border-rule p-md">
     <h3 className="font-serif text-subheading">Start a count</h3>
     {slice ? <p className="text-body-lg">Part {slice.index + 1} of {plan.slices.length} · {plural(included.size, "line")} · {STATUS[slice.status] ?? slice.status}</p>
       : <p role="status" className="text-control">{plan.slices.length ? "Every part of this count is done or set aside." : "Nothing here can be counted yet."}</p>}
@@ -65,7 +65,7 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
       <PressButton tone="primary" disabled={disabled || !slice.reviewed || state.raw === null || slice.status !== "planned"} onClick={() => { if (accessCurrent() && state.raw) begin(slice.selector, slice.beginOperationKey, state.raw); }}>Start counting ({plural(included.size, "line")})</PressButton></>}
     {!slice && <PressButton disabled={disabled} onClick={replan}>Plan a new count from current stock</PressButton>}
     <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">What’s in this count ({plural(plan.targets.length, "line")})</summary>
-      <div className="space-y-sm">{plan.targets.map(target => <article key={target.key} className="min-w-0 rounded-card border border-edge p-sm text-control">
+      <div className="space-y-sm">{plan.targets.map(target => <article key={target.key} className="min-w-0 rounded-card border border-rule p-sm text-control">
         <p>{target.label}</p><p>{expected(target)} · {targetState(target, included)}</p>
         <p className="text-ink-soft">{REASONS[target.reason] ?? target.reason}</p><p className="font-mono text-ink-soft">Ref {shortRef(target.bottleId ?? target.lotId)}</p>
       </article>)}</div>

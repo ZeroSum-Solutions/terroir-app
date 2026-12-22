@@ -88,9 +88,15 @@ function PosWorkspacePanel({actorUserId,scope,authority}:{actorUserId:string;sco
 <PressButton disabled={locked||!reviewed||word!=="RECORD"} onClick={()=>void commit("observe")}>Save sales record</PressButton>
 </div>
 </ActionIsland>}
- {workspace.permission&&<PosImportPanel key={`import:${actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`} actorUserId={actorUserId} scope={scope} onConfirmed={()=>setRevision(v=>v+1)}/>}
- {workspace.permission&&<PosMappingPanel key={`mapping:${actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`} actorUserId={actorUserId} scope={scope}/>}
- {workspace.permission&&<PosMappingImportPanel key={`import-v2:${actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`} actorUserId={actorUserId} scope={scope} priorRevisions={workspace.observations} onConfirmed={()=>setRevision(v=>v+1)}/>}
+ {workspace.permission&&<details className="rounded-card border border-rule bg-surface px-md shadow-card">
+<summary className="flex min-h-12 cursor-pointer items-center rounded-[14px] text-control focus-ring">Test sales files</summary>
+<div className="space-y-sm pb-md">
+<p className="text-control text-grey">For setup and testing only. These tools read Terroir’s own made-up sales files. They can’t read a file from your till, and nothing here changes stock.</p>
+ <PosImportPanel key={`import:${actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`} actorUserId={actorUserId} scope={scope} onConfirmed={()=>setRevision(v=>v+1)}/>
+ <PosMappingPanel key={`mapping:${actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`} actorUserId={actorUserId} scope={scope}/>
+ <PosMappingImportPanel key={`import-v2:${actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`} actorUserId={actorUserId} scope={scope} priorRevisions={workspace.observations} onConfirmed={()=>setRevision(v=>v+1)}/>
+</div>
+</details>}
  {workspace.permission&&<PosExceptions key={`${actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`} workspace={workspace}/>}
  {workspace.permission&&state&&<ActionIsland label="Match a sale to a pour" title="Match one sale to a pour already recorded" dirty={blocked} blockedMessage="Save or clear the sales edits before closing this.">
 <div className="space-y-sm">

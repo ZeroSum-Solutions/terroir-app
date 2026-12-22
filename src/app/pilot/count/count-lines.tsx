@@ -38,7 +38,7 @@ export function CountBottleLine({ form, line, tail, sameName, inputDisabled, rev
   const bottle = form.session.bottles.find(item => item.bottleId === line.id)!;
   const row = form.session.display?.bottles.find((item) => item.bottleId === bottle.bottleId);
   const wine = row?.wineName ?? OPEN, place = row?.locationLabel ?? PLACE;
-  return <section className="rounded-card border border-edge p-md"><LineHead wine={wine} place={place} tail={sameName ? tail : undefined} /><CountObservationFields line={line} wine={wine} place={place} tail={tail} value={form.openTargets[bottle.bottleId] ?? ""}
+  return <section className="rounded-card border border-rule p-md"><LineHead wine={wine} place={place} tail={sameName ? tail : undefined} /><CountObservationFields line={line} wine={wine} place={place} tail={tail} value={form.openTargets[bottle.bottleId] ?? ""}
     inputDisabled={inputDisabled} reviewDisabled={reviewDisabled} onValue={onValue} onReview={onReview}><p className="mt-xs text-control">{expectation(form.openTargets[bottle.bottleId], bottle.remainingMl, "ml")}</p></CountObservationFields></section>;
 }
 
@@ -46,6 +46,6 @@ export function CountLotLine({ form, line, tail, sameName, inputDisabled, review
   const lot = form.session.lots.find(item => item.lotId === line.id && item.custodyLocationId === line.locationId)!;
   const row = form.session.display?.lots.find((item) => item.lotId === lot.lotId && item.custodyLocationId === lot.custodyLocationId);
   const wine = row?.wineName ?? SEALED, place = row?.locationLabel ?? PLACE;
-  return <section className="rounded-card border border-edge p-md"><LineHead wine={wine} place={place} tail={sameName ? tail : undefined} /><CountObservationFields line={line} wine={wine} place={place} tail={tail} value={form.sealedTargets[countLotTargetKey(lot)] ?? ""}
+  return <section className="rounded-card border border-rule p-md"><LineHead wine={wine} place={place} tail={sameName ? tail : undefined} /><CountObservationFields line={line} wine={wine} place={place} tail={tail} value={form.sealedTargets[countLotTargetKey(lot)] ?? ""}
     inputDisabled={inputDisabled} reviewDisabled={reviewDisabled} onValue={onValue} onReview={onReview}><p className="mt-xs text-control">{expectation(form.sealedTargets[countLotTargetKey(lot)], lot.packageCount, "bottle")}</p></CountObservationFields></section>;
 }

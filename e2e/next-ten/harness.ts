@@ -11,6 +11,9 @@ import { invokeDriver as driver, driverObservationSchema, type DriverObservation
 export const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 export async function island(page: Page, name: string) {
   const opener = page.getByRole("button", { name, exact: true });
+  // The made-up sales file tools sit inside a closed "Test sales files" section.
+  const tests = page.locator("details", { has: page.getByText("Test sales files", { exact: true }) }).filter({ has: page.locator("button", { hasText: name }) });
+  if (await tests.count() && await tests.getAttribute("open") === null) await keyActivate(tests.locator("summary").first());
   await expect(opener).toBeVisible();
   if (await opener.getAttribute("aria-expanded") !== "true") await keyActivate(opener);
 }

@@ -21,7 +21,7 @@ export function CountSteps({ step }: { step: 1 | 2 | 3 }) {
 }
 
 export function CountSessionCard({ form, retired, unsupported, recorded }: { form: CountForm; retired: boolean; unsupported: boolean; recorded: boolean }) {
-  return <div className="rounded-card border border-edge bg-surface p-md">
+  return <div className="rounded-card border border-rule bg-surface shadow-card p-md">
     <h3 className="font-serif text-subheading">{recorded ? "Count recorded" : retired ? "Closed count" : "Counting now"}</h3>
     <p className="mt-xs text-control">Expected numbers are the stock as it was at {readableTime(form.session.cutoff)}. If a bottle on this list is poured, moved or changed after that, the count can&rsquo;t be recorded and you&rsquo;ll need to start again.</p>
     {retired && <p role="status" className="mt-sm text-control text-risk-ink">This count was closed. You can read its numbers, but it can&rsquo;t be recorded.</p>}
@@ -36,7 +36,7 @@ export function CountProgressPanel({ lines, progress, shown, query, place, view,
 }) {
   const parts = [`${progress.reviewed} of ${progress.total} checked`, `${progress.remaining} to go`,
     `${progress.discrepancies} different from expected`, ...(progress.invalid ? [`${progress.invalid} need a number`] : [])];
-  return <div className="mt-md grid gap-md rounded-card border border-edge p-md" aria-label="Count progress">
+  return <div className="mt-md grid gap-md rounded-card border border-rule p-md" aria-label="Count progress">
     <p role="status" aria-atomic="true" className="text-control">{parts.join(" · ")}</p>
     <progress className="w-full" aria-label="Lines checked" value={progress.reviewed} max={progress.total || 1} />
     <p className="text-control text-ink-soft">Each line starts at the expected number. Look at the shelf, change the number if it differs, then tick the line. Changing a number clears its tick.</p>

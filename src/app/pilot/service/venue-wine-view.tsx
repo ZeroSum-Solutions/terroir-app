@@ -43,7 +43,7 @@ export function VenueWineView({ data }: { data: StockWorkspace }) {
   const summary = useMemo(() => rows && summarize(rows, placeId), [rows, placeId]);
   const view = useMemo(() => summary && { ...summary, shown: sortVenueWines(filterVenueWines(summary.inPlace, query), order) }, [summary, query, order]);
   const clear = () => { setQuery(""); setPlaceId(""); setOrder("name"); };
-  return <section aria-labelledby="venue-wines-heading" className="@container rounded-card border border-edge bg-surface p-md">
+  return <section aria-labelledby="venue-wines-heading" className="@container rounded-card border border-rule bg-surface shadow-card p-md">
     <h3 id="venue-wines-heading" className="font-serif text-subheading">Every wine here</h3>
     {!view ? <p role="status" className="mt-sm text-control text-risk-ink">Wines can’t be listed: stock changed while it was loading. Refresh stock.</p>
       : <VenueWineList data={data} view={view} query={query} order={order} setQuery={setQuery} setPlaceId={setPlaceId} setOrder={setOrder} clear={clear} />}

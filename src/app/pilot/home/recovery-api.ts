@@ -20,13 +20,13 @@ export async function loadRecoveryOverview(context: WorkspaceContext, signal: Ab
   async function readJson(path: string) { const response = await fetch(`${path}?${query}`, { cache: "no-store", signal }); if (!response.ok) throw new Error("recovery_access_unavailable"); return response.json(); }
   if (context.kind === "business" && (context.capabilities.service || context.capabilities.count)) {
     work.push((async () => {
-      const defaults = [ ...(context.capabilities.service ? [row("Service", "/pilot/service")] : []), ...(context.capabilities.count ? [row("Count", "/pilot/count"), row("POS observations", "/pilot/count")] : []) ];
+      const defaults = [ ...(context.capabilities.service ? [row("Service", "/pilot/service")] : []), ...(context.capabilities.count ? [row("Count", "/pilot/count"), row("Sales records", "/pilot/count")] : []) ];
       try {
         const fresh = await loadStock({ businessId: context.tenantId, venueId: context.venueId }, signal);
         if (fresh.kind !== "loaded" || signal.aborted) return { rows: defaults };
         const { data } = fresh; const target = storage();
         const rows = [ ...(context.capabilities.service ? [row("Service", "/pilot/service", physicalSummary(target, data, "service"))] : []), ...(context.capabilities.count ? [row("Count", "/pilot/count", physicalSummary(target, data, "count"))] : []) ];
-        if (context.capabilities.count) { try { const pos = await loadPos(data.actorUserId, data.scope, signal); rows.push(row("POS observations", "/pilot/count", pos.permission ? posSummary(target, pos.actorUserId, pos.scope) : UNKNOWN_RECOVERY)); } catch { rows.push(row("POS observations", "/pilot/count")); } }
+        if (context.capabilities.count) { try { const pos = await loadPos(data.actorUserId, data.scope, signal); rows.push(row("Sales records", "/pilot/count", pos.permission ? posSummary(target, pos.actorUserId, pos.scope) : UNKNOWN_RECOVERY)); } catch { rows.push(row("Sales records", "/pilot/count")); } }
         return { identity: { actorUserId: data.actorUserId, actorId: data.scope.actorId }, rows };
       } catch { return { rows: defaults }; }
     })());
@@ -55,8 +55,8 @@ export async function loadRecoveryOverview(context: WorkspaceContext, signal: Ab
     catch { return { rows: [row("Collection", "/pilot/collection")] }; }
   })());
   work.push((async () => {
-    try { const fresh = adviceWorkspaceSchema.parse(await readJson("/api/pilot/discovery")); if (fresh.scope.tenantId !== context.tenantId || fresh.scope.venueId !== context.venueId || signal.aborted) throw new Error("scope_mismatch"); return { identity: { actorUserId: fresh.scope.actorUserId, actorId: fresh.scope.actorId }, rows: [row("Discovery", "/pilot/discovery", adviceSummary(storage(), fresh.scope))] }; }
-    catch { return { rows: [row("Discovery", "/pilot/discovery")] }; }
+    try { const fresh = adviceWorkspaceSchema.parse(await readJson("/api/pilot/discovery")); if (fresh.scope.tenantId !== context.tenantId || fresh.scope.venueId !== context.venueId || signal.aborted) throw new Error("scope_mismatch"); return { identity: { actorUserId: fresh.scope.actorUserId, actorId: fresh.scope.actorId }, rows: [row("Discover", "/pilot/discovery", adviceSummary(storage(), fresh.scope))] }; }
+    catch { return { rows: [row("Discover", "/pilot/discovery")] }; }
   })());
   const results = await Promise.all(work);
   if (signal.aborted) return [];

@@ -34,9 +34,10 @@ export function ServiceBottleCard({ row, refText, selected, canAct, quickDisable
     <p className={styles.location}>{row.locationLabel}</p>
     <h4 className={`mt-sm ${styles.wineTitle}`}>{identity.wineName}</h4>
     <p className="mt-xs text-control text-ink-soft">{identity.producerName} · {vintageWord(identity)} · {identity.volumeMl} ml</p>
-    <div className={styles.bottleRead}><BottleGauge remainingMl={bottle.remainingMl} capacityMl={bottle.capturedCapacityMl} />
+    <div className={styles.bottleRead}>
       <div><p className={styles.remaining}>{bottle.remainingMl} <small>ml left</small></p>
-        <p className="mt-xs text-control text-ink-soft">{bottleStatusWord(bottle.status)} · bottle <span className={styles.mono}>{refText}</span></p></div></div>
+        <p className="mt-xs text-control text-ink-soft">{bottleStatusWord(bottle.status)} · bottle <span className={styles.mono}>{refText}</span></p></div>
+      <BottleGauge remainingMl={bottle.remainingMl} capacityMl={bottle.capturedCapacityMl} /></div>
     {canAct && !selected ? <div role="group" aria-label={`Actions for ${name}`} className="flex flex-wrap gap-sm">
       {actions.map(action => <PressButton key={action} tone={action === "pour" || action === "open" ? "primary" : "secondary"} data-bottle-action={action}
         aria-label={`${ACTION_NAME[action]}: ${name}`} disabled={quickDisabled} onClick={() => onPick(action)}>{ACTION_NAME[action]}</PressButton>)}

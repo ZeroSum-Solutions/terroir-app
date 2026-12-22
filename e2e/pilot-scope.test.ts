@@ -49,7 +49,7 @@ function catalogPath(business: string, venue: string): string {
   return `/api/pilot/catalog?businessId=${business}&venueId=${venue}&limit=50`;
 }
 
-const NO_WORKSPACE = "No workspace is assigned";
+const NO_WORKSPACE = "No venue is assigned to you yet";
 
 /** The workspace home names the one assigned venue as its heading. */
 async function expectVenue(page: Page, name: string): Promise<void> {
@@ -160,7 +160,7 @@ test.describe("pilot scoped catalog", () => {
     await page.route("**/api/pilot/workspaces**", (route) =>
       route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
     await page.goto("/pilot");
-    await expect(page.getByRole("heading", { name: "Your workspaces are temporarily unavailable" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your venues are temporarily unavailable" })).toBeVisible();
   });
 
   test("unregistered APIs and methods stay denied before their handlers", async ({ page }) => {

@@ -128,7 +128,6 @@ export function AskPanel({ wines, role, currentYear, openWine, go, propose, quer
       <div className="flex min-w-0 flex-col gap-lg">
         {result ? null : (
           <div className="flex flex-col items-center gap-sm px-xs pt-sm text-center">
-            <div aria-hidden="true" className="prism-orb h-16 w-16" />
             <div className="flex flex-col gap-1">
               <p className="font-serif text-[28px] leading-[1.15] tracking-tight text-ink">
                 How can I help tonight?
@@ -148,7 +147,6 @@ export function AskPanel({ wines, role, currentYear, openWine, go, propose, quer
               </p>
               <div className="prism-card flex flex-col gap-xs rounded-[22px] p-md">
                 <div className="flex items-center gap-2">
-                  <span aria-hidden="true" className="prism-orb-sm h-4 w-4 shrink-0" />
                   <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-grey">Terroir</span>
                 </div>
                 <p className="font-serif text-[22px] leading-snug text-ink">{result.lead}</p>
