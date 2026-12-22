@@ -20,8 +20,8 @@ export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, 
   const { actorUserId, scope } = data, { actorId, tenantId, venueId } = scope;
   const key = `${actorUserId}:${actorId}:${tenantId}:${venueId}`;
   return <section aria-labelledby="service-more" className="space-y-sm">
-    <h3 id="service-more" className="font-serif text-subheading">More</h3>
-    <MoreSection title="Stock by wine" hint="Every wine here, with open and sealed bottles by place." defaultOpen={viewOnly}><VenueWineView data={data} /></MoreSection>
+    <h3 id="service-more" className="border-t border-rule pt-lg text-control font-medium text-ink-soft">Stock, places and past bottles</h3>
+    <MoreSection key={viewOnly ? "view-only" : "full"} title="Stock by wine" hint="Every wine here, with open and sealed bottles by place." defaultOpen={viewOnly}><VenueWineView data={data} /></MoreSection>
     {canAct ? <MoreSection title={`Set up received bottles (${setupLots.length})`} hint="Received bottles need setting up once before you can open or count them. This doesn’t change stock." forceOpen={false}>
       {setupHint && setupLots.length ? <p role="status" className="mb-sm text-control text-ink-soft">{setupHint}</p> : null}
       {setupLots.length ? <ul aria-label="Received bottles to set up" className="grid gap-sm">{setupLots.map(lot => <li key={`${lot.lotId}:${lot.custodyLocationId}`} className="rounded-card border border-rule p-md">

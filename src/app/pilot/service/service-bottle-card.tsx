@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import type { BottleForm } from "@/domains/custody/service-form";
 import type { LocatedBottle } from "@/domains/custody/stock-read";
 import { BottleActionPanel } from "./bottle-action-panel";
@@ -69,8 +70,8 @@ export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind,
         {choices.map(choice => <PressButton key={choice} aria-pressed={action === choice} className={action === choice ? styles.selectedButton : ""}
           disabled={locked} onClick={() => onChange({ action: choice })}>{ACTION_NAME[choice]}</PressButton>)}
       </div> : null}
-      {action === "open" ? <label className="block text-control">Kept fresh with<select className={`${INPUT} mt-xs`} disabled={locked} value={draft?.preservationMethod ?? "none"} onChange={event => onChange({ preservationMethod: event.target.value as BottleForm["preservationMethod"] })}>
-        <option value="none">Nothing</option><option value="coravin">Coravin</option><option value="argon">Argon</option><option value="vacuum">Vacuum stopper</option></select></label> : null}
+      {action === "open" ? <label className="block text-control">Kept fresh with<SelectField className={`${INPUT} mt-xs`} disabled={locked} value={draft?.preservationMethod ?? "none"} onChange={event => onChange({ preservationMethod: event.target.value as BottleForm["preservationMethod"] })}>
+        <option value="none">Nothing</option><option value="coravin">Coravin</option><option value="argon">Argon</option><option value="vacuum">Vacuum stopper</option></SelectField></label> : null}
       {action === "pour" || action === "waste" ? <label className="block text-control">{action === "pour" ? "Amount poured (ml)" : "Amount wasted (ml)"}
         <input type="text" inputMode="numeric" autoComplete="off" maxLength={10} className={`${INPUT} mt-xs`} disabled={locked} value={draft?.amount ?? ""} onChange={event => onChange({ amount: event.target.value })} />
         <span className="mt-xs block text-ink-soft">{row.bottle.remainingMl} ml left in this bottle.</span></label> : null}

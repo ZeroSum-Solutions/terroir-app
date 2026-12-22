@@ -16,9 +16,9 @@ export function SectionRow({ label, hint, expanded = false, controls, onClick, r
   const hintId = useId();
   return <div className={cn("relative px-md py-sm", className)}>
     <button ref={ref} type="button" aria-expanded={expanded} aria-controls={controls} aria-describedby={hintId} onClick={onClick}
-      className="flex min-h-11 w-full items-center justify-between gap-sm rounded-card text-left font-serif text-subheading text-ink outline-none after:absolute after:inset-0 after:rounded-card focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-focus">
-      {label}<ChevronDown size={18} strokeWidth={1.75} aria-hidden="true" className={cn("shrink-0 transition-transform motion-reduce:transition-none", expanded && "rotate-180")} />
+      className="-my-[9px] flex min-h-11 w-full items-center rounded-card pr-lg text-left font-serif text-subheading text-ink outline-none after:absolute after:inset-0 after:rounded-card focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-focus">
+      {label}<ChevronDown size={18} strokeWidth={1.75} aria-hidden="true" className={cn("absolute top-1/2 right-md -translate-y-1/2 transition-transform motion-reduce:transition-none", expanded && "rotate-180")} />
     </button>
-    <p id={hintId} className="-mt-2 pr-lg text-control text-ink-soft">{hint}</p>
+    <p id={hintId} className="pr-lg text-control text-ink-soft">{hint}</p>
   </div>;
 }

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState, type RefObject } from "react";
 import { Archive, Compass, ListChecks, PackageOpen, Wine } from "lucide-react";
-import { PressButton } from "@/components/terroir-ui/press-button";
+import { PressButton, SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { readPreference, type PersonaPreference } from "@/domains/personas/preferences";
 import { homeActions } from "@/domains/personas/workspace-home";
 import { workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
@@ -19,7 +19,7 @@ export function WorkspaceHome({ contexts, current, headingRef, submitting, signO
       return <Link key={action.path} href={workspaceHref(action.path, current)} onClick={event => { if (!requestWorkspaceNavigation(workspaceHref(action.path, current))) event.preventDefault(); }} className={`group grid min-h-11 gap-sm rounded-card border p-lg shadow-card transition-colors hover:border-mark/50 focus-ring ${index === 0 ? "border-rule-strong bg-surface-raised" : "border-rule bg-surface"}`}><Icon size={24} strokeWidth={1.75} aria-hidden="true" /><span className="font-serif text-subheading">{action.label}</span><span className="text-control text-ink-soft">{action.description}</span></Link>;
     })}</nav>
     <RecoveryOverview key={workspaceKey(current)} context={current} />
-    <div className="flex flex-wrap gap-sm"><Link className="inline-flex min-h-11 items-center rounded-pill border border-edge px-md text-control focus-ring" href={workspaceHref("/pilot/start", current)} onClick={event => { if (!requestWorkspaceNavigation(workspaceHref("/pilot/start", current))) event.preventDefault(); }}>Change what opens first</Link>{contexts.length > 1 && <PressButton onClick={() => choose(contexts.find(context => workspaceKey(context) !== workspaceKey(current))!)}>Switch venue</PressButton>}<PressButton disabled={submitting} onClick={signOut}>Sign out</PressButton></div>
+    <div className="flex flex-wrap gap-sm"><Link className={SECONDARY_LINK} href={workspaceHref("/pilot/start", current)} onClick={event => { if (!requestWorkspaceNavigation(workspaceHref("/pilot/start", current))) event.preventDefault(); }}>Change what opens first</Link>{contexts.length > 1 && <PressButton onClick={() => choose(contexts.find(context => workspaceKey(context) !== workspaceKey(current))!)}>Switch venue</PressButton>}<PressButton disabled={submitting} onClick={signOut}>Sign out</PressButton></div>
     {contexts.length > 2 && <div className="grid gap-sm"><p className="text-control text-ink-soft">Your other venues and collections</p>{contexts.filter(context => workspaceKey(context) !== workspaceKey(current)).map(context => <PressButton key={workspaceKey(context)} onClick={() => choose(context)}>{context.kind === "business" ? `${context.venueName} · ${context.tenantName}` : `${context.tenantName} · Personal`}</PressButton>)}</div>}
   </div>;
 }

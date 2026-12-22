@@ -4,6 +4,8 @@ import { useWorkspaceAccess } from "../service/workspace-access";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useCallback,useEffect,useRef,useState,useLayoutEffect } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
+import { SECTION_ROW_SURFACE, SectionRow } from "@/components/terroir-ui/section-row";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CustodyScope } from "@/domains/custody/contract";
 import { posRequestSchema,type PosWorkspace } from "@/domains/pilot/pos/contract";
@@ -46,15 +48,11 @@ function PosWorkspacePanel({actorUserId,scope,authority}:{actorUserId:string;sco
   const epoch=generation.current;busyRef.current=true;setBusy(true);setReviewed(false);setWord("");setNotice("");const outcome=await submitPos(journal.request);if(!accessCurrent()||epoch!==generation.current)return;const advanced=advancePosOutcome(journal.request,outcome);
   if(accessCurrent()&&epoch===generation.current){busyRef.current=false;setBusy(false);if(!advanced){restoreFresh();setBlocked(true);setNotice("The reply couldn’t be saved on this device. Reload the page before continuing.");return;}stateRef.current=advanced;setState(advanced);if(advanced.journal?.status==="confirmed")setRevision(v=>v+1);}
  }
- if(!opened)return<section className="rounded-card border border-rule p-md">
-<h3 className="font-serif text-subheading">Sales records</h3>
-<p className="mt-xs text-control">Sales you enter by hand, and links between a sale and a pour, never change stock. No till system is connected.</p>
-<PressButton className="mt-sm" onClick={()=>setOpened(true)}>Open sales records</PressButton>
-</section>;
- if(!workspace)return<section aria-live="polite" className="rounded-card border border-rule p-md">
+ if(!opened)return<SectionRow className={SECTION_ROW_SURFACE} label="Sales records" hint="Enter sales by hand and match them to pours. Stock never changes here." onClick={()=>setOpened(true)}/>;
+ if(!workspace)return<section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
 <p>{notice||"Loading sales records…"}</p>{notice&&<PressButton onClick={()=>setRevision(v=>v+1)}>Try loading sales records again</PressButton>}</section>;
  const pending=state?.journal?.status==="uncertain";const locked=busy||blocked||pending||!workspace.permission;const sales=actionablePosSales(workspace);const selectedSale=sales.some(o=>o.id===state?.draft.observationId);const matches=selectedSale?matchingPosPours(workspace,state?.draft.observationId??""):[];const pourRef=refsFor(matches.map(e=>e.id));const selectedPour=matches.some(e=>e.id===state?.draft.physicalEventId);
- return<section className="space-y-md rounded-card border border-rule p-md">
+ return<section className="space-y-md rounded-card border border-rule bg-surface p-md shadow-card">
 <header>
 <h3 className="font-serif text-subheading">Sales entered by hand</h3>
 <p className="mt-xs text-control">Sales, voids and refunds are kept apart from counts and pours. They never change stock, and a void or refund never puts a bottle back.</p>
@@ -70,14 +68,14 @@ function PosWorkspacePanel({actorUserId,scope,authority}:{actorUserId:string;sco
 <p className="mt-xs text-control">Reference {shortRef(state.journal.request.operationKey)} · stock not changed</p>{state.journal.receipt&&<p className="mt-xs text-control">Saved as {shortRef(state.journal.receipt.observationId)}{state.journal.receipt.replayed?" · already saved before":""}</p>}{pending&&<PressButton className="mt-sm" disabled={busy||blocked||!workspace.permission} onClick={()=>void commit(state.journal!.request.command.kind)}>Check and send the sales record again</PressButton>}{state.journal.status==="rejected"&&<PressButton className="mt-sm" disabled={busy||blocked} onClick={()=>clear(false)}>Clear the refused sales record</PressButton>}{state.journal.status==="confirmed"&&<PressButton className="mt-sm" disabled={busy||blocked} onClick={()=>clear(true)}>Enter another sales record</PressButton>}</div>}
  {workspace.permission&&state&&<ActionIsland label="Enter a sale by hand" title="Record a sale, void or refund. Stock doesn’t change." dirty={blocked} blockedMessage="Save or clear the sales edits before closing this.">
 <div className="space-y-sm">
-<label className="block text-control">Wine and bottle size<select aria-label="Wine and bottle size" className={INPUT} value={state.draft.packageId??""} disabled={locked} onChange={e=>change({packageId:e.target.value||null})}>
+<label className="block text-control">Wine and bottle size<SelectField aria-label="Wine and bottle size" className={INPUT} value={state.draft.packageId??""} disabled={locked} onChange={e=>change({packageId:e.target.value||null})}>
 <option value="">Choose a wine</option>{workspace.packages.map(p=>
-<option key={p.packageId} value={p.packageId}>{p.label}</option>)}</select>
+<option key={p.packageId} value={p.packageId}>{p.label}</option>)}</SelectField>
 </label>
  {([ ["sourceEventId","Till record number",200],["sourceRevision","Till record version",100],["sourceRef","Where it came from",200],["occurredAt","When it happened (date, time and time zone, like 2026-10-11T19:30:00+01:00)",50],["quantityMl","ml sold",5] ] as const).map(([field,label,max])=>
 <label key={field} className="block text-control">{label}<input aria-label={label} className={INPUT} type="text" inputMode={field==="quantityMl"?"numeric":undefined} maxLength={max} value={state.draft[field]} disabled={locked} onChange={e=>change({[field]:e.target.value})}/>
-</label>)}<label className="block text-control">Type of record<select aria-label="Type of record" className={INPUT} value={state.draft.financialStatus} disabled={locked} onChange={e=>change({financialStatus:e.target.value as PosRecovery["draft"]["financialStatus"]})}>{["sale","void","refund"].map(v=>
-<option key={v}>{v}</option>)}</select>
+</label>)}<label className="block text-control">Type of record<SelectField aria-label="Type of record" className={INPUT} value={state.draft.financialStatus} disabled={locked} onChange={e=>change({financialStatus:e.target.value as PosRecovery["draft"]["financialStatus"]})}>{["sale","void","refund"].map(v=>
+<option key={v}>{v}</option>)}</SelectField>
 </label>
 <label className="flex min-h-11 items-start gap-sm text-control">
 <input type="checkbox" className="mt-xs size-5 shrink-0" checked={reviewed} disabled={locked} onChange={e=>setReviewed(e.target.checked)}/>
@@ -101,14 +99,14 @@ function PosWorkspacePanel({actorUserId,scope,authority}:{actorUserId:string;sco
  {workspace.permission&&state&&<ActionIsland label="Match a sale to a pour" title="Match one sale to a pour already recorded" dirty={blocked} blockedMessage="Save or clear the sales edits before closing this.">
 <div className="space-y-sm">
 <p className="text-control">Only a sale and a pour that aren’t matched yet, aren’t undone, and have the same wine and ml can be matched. Matching doesn’t add a pour or change a count.</p>
-<label className="block text-control">Sale not matched yet<select aria-label="Sale not matched yet" className={INPUT} value={state.draft.observationId??""} disabled={locked} onChange={e=>change({observationId:e.target.value||null,physicalEventId:null})}>
+<label className="block text-control">Sale not matched yet<SelectField aria-label="Sale not matched yet" className={INPUT} value={state.draft.observationId??""} disabled={locked} onChange={e=>change({observationId:e.target.value||null,physicalEventId:null})}>
 <option value="">Choose a sale</option>{state.draft.observationId&&!selectedSale&&<option value={state.draft.observationId}>Saved choice needs checking · ref {shortRef(state.draft.observationId)}</option>}{sales.map(o=>
-<option key={o.id} value={o.id}>Till record {o.sourceEventId} (version {o.sourceRevision}) · {o.quantityMl} ml · {readableTime(o.occurredAt)}</option>)}</select>
+<option key={o.id} value={o.id}>Till record {o.sourceEventId} (version {o.sourceRevision}) · {o.quantityMl} ml · {readableTime(o.occurredAt)}</option>)}</SelectField>
 </label>
 {state.draft.observationId&&!selectedSale&&<p role="status" className="text-control">The saved sale can’t be matched now: it may already be matched, or it has more than one version. Your choice is kept until you change it.</p>}
-<label className="block text-control">Pour that matches<select aria-label="Pour that matches" className={INPUT} value={state.draft.physicalEventId??""} disabled={locked} onChange={e=>change({physicalEventId:e.target.value||null})}>
+<label className="block text-control">Pour that matches<SelectField aria-label="Pour that matches" className={INPUT} value={state.draft.physicalEventId??""} disabled={locked} onChange={e=>change({physicalEventId:e.target.value||null})}>
 <option value="">Choose a pour</option>{state.draft.physicalEventId&&!selectedPour&&<option value={state.draft.physicalEventId}>Saved choice needs checking · ref {shortRef(state.draft.physicalEventId)}</option>}{matches.map(e=>
-<option key={e.id} value={e.id}>{e.quantityMl} ml · {readableTime(e.occurredAt)} · ref {pourRef(e.id)}</option>)}</select>
+<option key={e.id} value={e.id}>{e.quantityMl} ml · {readableTime(e.occurredAt)} · ref {pourRef(e.id)}</option>)}</SelectField>
 </label>{state.draft.physicalEventId&&!selectedPour&&<p role="status" className="text-control">The saved pour can’t be matched now: it may already be matched, undone, or a different wine or ml. Your choice is kept until you change it.</p>}{!matches.length&&<p className="text-control text-grey">No unmatched pour has the same wine and ml as this sale.</p>}<label className="flex min-h-11 items-start gap-sm text-control">
 <input type="checkbox" className="mt-xs size-5 shrink-0" checked={reviewed} disabled={locked} onChange={e=>setReviewed(e.target.checked)}/>
 <span>I checked this sale and this pour. Matching them doesn’t change stock.</span>

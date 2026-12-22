@@ -27,4 +27,4 @@ function RecoveryPanel({ context }: { context: WorkspaceContext }) {
     </div>;
 }
 
-export function RecoveryOverview({context}:{context:WorkspaceContext}) { return <ActionIsland label="Check for unsent work" title="Work started on this device"><RecoveryPanel context={context}/></ActionIsland>; }
+export function RecoveryOverview({context}:{context:WorkspaceContext}) { return <ActionIsland label="Check for unsent work" hint="Entries started on this device that may not have been sent." title="Work started on this device"><RecoveryPanel context={context}/></ActionIsland>; }

@@ -12,7 +12,7 @@ beforeEach(()=>{localStorage.clear();(globalThis as typeof globalThis&{IS_REACT_
 afterEach(async()=>{await act(async()=>root.unmount());document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();});
 async function click(text:string){const b=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===text);if(!b)throw new Error(`Missing ${text}`);await act(async()=>b.click());}
 async function filter(value:string){const e=container.querySelector<HTMLSelectElement>('[aria-label="Show sales and pours"]')!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value")!.set!.call(e,value);e.dispatchEvent(new Event("change",{bubbles:true}));});}
-async function panel(){await act(async()=>root.render(<PosPanel actorUserId={actorUserId} scope={scope}/>));await click("Open sales records");}
+async function panel(){await act(async()=>root.render(<PosPanel actorUserId={actorUserId} scope={scope}/>));await click("Sales records");}
 describe("read-only reconciliation view",()=>{
  it("filters counts and exact identities without fetch or storage changes, and clears to full evidence",async()=>{
   const fetch=vi.fn();vi.stubGlobal("fetch",fetch);const storage=vi.spyOn(Storage.prototype,"setItem");await act(async()=>root.render(<PosExceptions workspace={exceptionWorkspace()}/>));

@@ -25,7 +25,7 @@ export function formatProposalWine(summary: ProposalView["summary"]): string {
     ? String(summary.vintageYear)
     : summary.vintageKind === "non_vintage" ? "NV" : "Vintage unknown";
   const format = summary.volumeMl !== null
-    ? `${summary.volumeMl} ml${summary.packageKind ? ` ${summary.packageKind}` : ""}`
+    ? `${summary.volumeMl} ml${summary.packageKind ? ` ${packageWord(summary.packageKind, 1)}` : ""}`
     : "Format unknown";
   return [...names, vintage, format].join(" · ");
 }
@@ -113,7 +113,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
       </div>
       <p className="break-words rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
         {formatStockEffect(proposal)}
-        Invoice or note {summary.sourceRef ?? "not given"}. {proposal.proposer === "agent" ? "Suggested by the Terroir assistant." : "Sent for a decision by a team member."}
+        Reference: {summary.sourceRef ?? "not given"}. {proposal.proposer === "agent" ? "Suggested by the Terroir assistant." : "Sent for a decision by a team member."}
       </p>
       {proposal.failureCode ? (
         <p role="status" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">

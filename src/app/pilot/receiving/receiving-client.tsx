@@ -115,7 +115,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
             locked={busy || recoveryBlocked || denied || Boolean(cost.draft)} />
         </div>
         {history}
-        <button type="button" className="inline-flex min-h-11 items-center text-control text-ink-soft underline focus-ring disabled:text-ink-disabled" disabled={busy || guarded} onClick={() => void reloadContext()}>Check my access again</button>
+        {access.kind === "known" && access.canReceive ? null : <button type="button" className="inline-flex min-h-11 items-center text-control text-ink-soft underline focus-ring disabled:text-ink-disabled" disabled={busy || guarded} onClick={() => void reloadContext()}>Check my access again</button>}
       </section>
     </div>
   );

@@ -51,7 +51,7 @@ export function CountAgentExtras({ initialScope }: { initialScope?: VenueSelecti
           )
           : undefined;
         setAuthorized(
-          match
+          match?.capabilities.count
             ? { scopeKey, sessionEpoch, venueName: match.venueName }
             : null,
         );

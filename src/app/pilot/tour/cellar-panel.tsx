@@ -5,6 +5,7 @@ import { ChevronRight, ClipboardCheck, Search, Wine as Glass } from "lucide-reac
 import { Field } from "@/components/field";
 import { StatusChip, type WaxTone } from "@/components/status-chip";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import { cn } from "@/lib/utils";
 import type { TourColour, TourPanelProps, TourWine } from "./types";
 import { plural, usd } from "./windows";
@@ -262,7 +263,7 @@ function Ledger({ wines, collector, currentYear, openWine }: {
           </p>
           <Field id={sortId} label="Sort by" className="flex items-center gap-xs">
             {(a11y) => (
-              <select
+              <SelectField
                 {...a11y}
                 value={sort}
                 onChange={(event) => setSort(event.target.value)}
@@ -271,7 +272,7 @@ function Ledger({ wines, collector, currentYear, openWine }: {
                 {SORTS.map((item) => (
                   <option key={item.id} value={item.id}>{item.label}</option>
                 ))}
-              </select>
+              </SelectField>
             )}
           </Field>
         </div>

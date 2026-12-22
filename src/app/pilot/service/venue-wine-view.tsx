@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import { summarizeAvailability, type AvailabilityRow } from "@/domains/custody/availability";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { filterVenueWines, sortVenueWines, summarizeVenueWines, venuePlaces, venueWineTotals, vintageText,
@@ -77,10 +78,10 @@ function VenueWineList({ data, view, query, order, setQuery, setPlaceId, setOrde
       <p aria-label="Totals for the wines shown" className="mt-xs text-control text-grey">{totals.wines} {totals.wines === 1 ? "wine" : "wines"} · Sealed bottles {known(totals.sealedPackages)} · Open bottles {totals.openBottles} with {totals.remainingOpenMl} ml left</p>
       <div className="mt-md grid gap-sm sm:grid-cols-3">
         <label className="block text-control font-medium">Filter by producer, wine, vintage, format or place<input type="search" maxLength={200} className={`${INPUT} mt-xs`} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        <label className="block text-control font-medium">Place<select className={`${INPUT} mt-xs`} value={view.activePlace} onChange={(event) => setPlaceId(event.target.value)}>
-          <option value="">All places</option>{view.places.map((place) => <option key={place.id} value={place.id}>{place.text}</option>)}</select></label>
-        <label className="block text-control font-medium">Sort by<select className={`${INPUT} mt-xs`} value={order} onChange={(event) => { if (isOrder(event.target.value)) setOrder(event.target.value); }}>
-          {ORDERS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+        <label className="block text-control font-medium">Place<SelectField className={`${INPUT} mt-xs`} value={view.activePlace} onChange={(event) => setPlaceId(event.target.value)}>
+          <option value="">All places</option>{view.places.map((place) => <option key={place.id} value={place.id}>{place.text}</option>)}</SelectField></label>
+        <label className="block text-control font-medium">Sort by<SelectField className={`${INPUT} mt-xs`} value={order} onChange={(event) => { if (isOrder(event.target.value)) setOrder(event.target.value); }}>
+          {ORDERS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</SelectField></label>
       </div>
     </>}
     <p role="status" aria-label="Wine view results" className="mt-md text-control text-ink-soft">{empty ? "No stock recorded here yet."

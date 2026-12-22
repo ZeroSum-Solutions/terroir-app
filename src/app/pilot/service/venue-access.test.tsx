@@ -81,6 +81,8 @@ describe("service access on the screen", () => {
     expect(container.querySelectorAll("[data-bottle-action]")).toHaveLength(0);
     await act(async () => answer(Response.json(contexts(false))));
     expect(actions()).toHaveLength(0); expect(container.textContent).toContain("You can’t record pours");
+    // The note says stock can be looked up below, so that section opens even when the answer comes after the page.
+    expect(container.querySelector<HTMLDetailsElement>("details")?.open).toBe(true);
   });
   it("keeps an unanswered pour but never resends it once Service access is gone", async () => {
     let service = true; const sent: string[] = [];

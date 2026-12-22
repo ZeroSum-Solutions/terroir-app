@@ -9,6 +9,8 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 
 type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "ready"; contexts: WorkspaceContext[] };
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card sm:p-xl";
+/** On a phone the home page is already a stack of cards, so the frame around them only appears on wider screens. */
+const HOME_FRAME = "sm:rounded-card sm:border sm:border-rule sm:bg-surface sm:p-xl sm:shadow-card";
 const INPUT =
   "mt-xs min-h-11 w-full rounded-pill border border-edge bg-surface-raised px-md text-base text-ink transition-colors placeholder:text-grey hover:border-mark/50 focus:bg-surface focus-ring";
 
@@ -124,7 +126,7 @@ export function PilotClient() {
   if (state.kind !== "ready") return null;
   const current = state.contexts.find(c => workspaceKey(c) === selection) ?? (state.contexts.length === 1 ? state.contexts[0] : null);
   return (
-    <div className={CARD}>
+    <div className={HOME_FRAME}>
       <WorkspaceHome contexts={state.contexts} current={current} headingRef={headingRef} submitting={submitting} signOut={() => void signOut()} choose={(context) => { if (requestWorkspaceNavigation(`home:${workspaceKey(context)}`)) { interacted.current = true; setSelection(workspaceKey(context)); } }} />
     </div>
   );

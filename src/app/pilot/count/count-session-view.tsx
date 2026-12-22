@@ -1,5 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import type { CountForm } from "@/domains/custody/count-form";
 import { plural, readableTime } from "../service/service-words";
 import { INPUT } from "./count-observation-fields";
@@ -36,14 +37,14 @@ export function CountProgressPanel({ lines, progress, shown, query, place, view,
 }) {
   const parts = [`${progress.reviewed} of ${progress.total} checked`, `${progress.remaining} to go`,
     `${progress.discrepancies} different from expected`, ...(progress.invalid ? [`${progress.invalid} need a number`] : [])];
-  return <div className="mt-md grid gap-md rounded-card border border-rule p-md" aria-label="Count progress">
+  return <div className="mt-md grid gap-md rounded-card border border-rule bg-surface p-md shadow-card" aria-label="Count progress">
     <p role="status" aria-atomic="true" className="text-control">{parts.join(" · ")}</p>
     <progress className="w-full" aria-label="Lines checked" value={progress.reviewed} max={progress.total || 1} />
     <p className="text-control text-ink-soft">Each line starts at the expected number. Look at the shelf, change the number if it differs, then tick the line. Changing a number clears its tick.</p>
     <label className="grid gap-xs text-control">Find a wine or place<input className={INPUT} type="search" value={query} onChange={event => onQuery(event.target.value)} /></label>
     <div className="grid gap-md sm:grid-cols-2">
-      <label className="grid gap-xs text-control">Place<select className={INPUT} value={place} onChange={event => onPlace(event.target.value)}><option value="">All places</option>{[...new Set(lines.map(line => line.location))].sort().map(location => <option key={location} value={location}>{location}</option>)}</select></label>
-      <label className="grid gap-xs text-control">Show<select className={INPUT} value={view} onChange={event => onView(event.target.value as CountView)}>{(Object.keys(VIEW_NAMES) as CountView[]).map(key => <option key={key} value={key}>{VIEW_NAMES[key]}</option>)}</select></label>
+      <label className="grid gap-xs text-control">Place<SelectField className={INPUT} value={place} onChange={event => onPlace(event.target.value)}><option value="">All places</option>{[...new Set(lines.map(line => line.location))].sort().map(location => <option key={location} value={location}>{location}</option>)}</SelectField></label>
+      <label className="grid gap-xs text-control">Show<SelectField className={INPUT} value={view} onChange={event => onView(event.target.value as CountView)}>{(Object.keys(VIEW_NAMES) as CountView[]).map(key => <option key={key} value={key}>{VIEW_NAMES[key]}</option>)}</SelectField></label>
     </div>
     {children}
     <p className="text-control text-ink-soft">Showing {shown} of {plural(progress.total, "line")}. Recording the count includes every line, even hidden ones.</p>

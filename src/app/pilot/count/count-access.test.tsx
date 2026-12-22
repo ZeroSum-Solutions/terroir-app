@@ -42,6 +42,11 @@ describe("count access on the screen", () => {
     expect(container.querySelector('[aria-label="Your access"]')).toBeNull();
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Start a count");
   });
+  it.each([[true, 1], [false, 0]])("links back to Service only for someone who can use it (%s)", async (service, links) => {
+    const answer = contexts(true); answer.contexts[0]!.capabilities.service = service;
+    transport(async () => Response.json(answer)); await mount();
+    expect([...container.querySelectorAll("a")].filter(link => link.textContent === "Back to Service")).toHaveLength(links);
+  });
   it("explains a missing Stock count grant with a way back and offers no count action", async () => {
     const fetch = transport(async () => Response.json(contexts(false))); await mount();
     const note = container.querySelector('[aria-label="Your access"]')!;

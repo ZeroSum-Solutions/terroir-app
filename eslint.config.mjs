@@ -14,6 +14,10 @@ const eslintConfig = defineConfig([
     rules: jsxA11y.flatConfigs.recommended.rules,
   },
   {
+    // SelectField renders one native <select>, so the label rules treat it as one.
+    settings: { "jsx-a11y": { components: { SelectField: "select" } } },
+  },
+  {
     rules: {
       "@typescript-eslint/no-unused-vars": [
         "warn",

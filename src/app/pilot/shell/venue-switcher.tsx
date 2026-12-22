@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronsUpDown } from "lucide-react";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import { workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 
 function names(context: WorkspaceContext): { name: string; detail: string } {
@@ -35,7 +36,7 @@ export function VenueSwitcher({ contexts, current, onChoose }: {
       {card}
       <ChevronsUpDown className="lit-rack-venue-chevron" size={16} aria-hidden="true" />
       <span className="sr-only">Switch workspace</span>
-      <select
+      <SelectField
         className="lit-rack-venue-select"
         value={workspaceKey(current)}
         onChange={(event) => {
@@ -47,7 +48,7 @@ export function VenueSwitcher({ contexts, current, onChoose }: {
           const option = names(context);
           return <option key={workspaceKey(context)} value={workspaceKey(context)}>{`${option.name} · ${option.detail}`}</option>;
         })}
-      </select>
+      </SelectField>
     </label>
   );
 }

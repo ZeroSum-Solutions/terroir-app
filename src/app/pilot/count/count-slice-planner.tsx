@@ -55,7 +55,7 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
   const skipped = coverage.unsupported;
   // Left out of the list: a sealed bottle is already in its place's sealed total, and a finished one has nothing to count.
   const lines = plan.targets.filter(target => target.disposition !== "excluded");
-  return <section aria-label="Count plan" className="space-y-md rounded-card border border-rule p-md">
+  return <section aria-label="Count plan" className="space-y-md rounded-card border border-rule bg-surface p-md shadow-card">
     <h3 className="font-serif text-subheading">Start a count</h3>
     {slice ? <p className="text-body-lg">Part {slice.index + 1} of {plan.slices.length} · {plural(included.size, "line")} · {STATUS[slice.status] ?? slice.status}</p>
       : <p role="status" className="text-control">{plan.slices.length ? "Every part of this count is done or set aside." : "Nothing here can be counted yet."}</p>}

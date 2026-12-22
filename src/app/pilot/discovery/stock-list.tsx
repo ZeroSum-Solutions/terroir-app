@@ -1,6 +1,7 @@
 "use client";
 import styles from "../service/pilot-flow.module.css";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
 import { formatVenueTime } from "../today/venue-time";
@@ -11,7 +12,7 @@ export type Availability = { packageId: string; destination: string; checkedAt: 
 
 type Props = {
   stock: AdviceCandidate[]; visible: AdviceCandidate[]; task: "pairing" | "occasion";
-  adviceOn: boolean; selectionIds: string[]; selectionNotice: string;
+  adviceOn: boolean; canFilter: boolean; selectionIds: string[]; selectionNotice: string;
   query: string; filter: EvidenceFilter; busy: boolean; blocked: boolean;
   destination: "service" | "collection"; availability: Availability | null; canChooseForFacts: boolean;
   onQuery: (value: string) => void; onFilter: (value: EvidenceFilter) => void; onRefresh: () => void;
@@ -30,15 +31,15 @@ export function StockList(p: Props) {
       <h2 id="discovery-stock-heading" className="font-serif text-subheading">In stock · {plural(p.stock.length, "wine", "wines")}</h2>
       <PressButton disabled={p.busy || p.blocked} onClick={p.onRefresh}>Refresh stock</PressButton>
     </div>
-    <div className="mt-sm grid gap-sm sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <label className="grid content-start gap-xs text-control">Search by wine, producer, vintage, size or grape
-        <input type="search" aria-label="Search wines in stock" className={INPUT} value={p.query} disabled={p.busy} onChange={e => p.onQuery(e.target.value)} />
+    <div className={`mt-sm grid gap-sm ${p.canFilter ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : ""}`}>
+      <label className="grid content-start gap-xs text-control">Search wines in stock
+        <input type="search" aria-label="Search wines in stock" placeholder="Producer, wine, vintage, size or grape" className={INPUT} value={p.query} disabled={p.busy} onChange={e => p.onQuery(e.target.value)} />
       </label>
-      <label className="grid content-start gap-xs text-control">Filter by wine facts
-        <select aria-label="Filter by wine facts" className={INPUT} value={p.filter} disabled={p.busy} onChange={e => p.onFilter(e.target.value as EvidenceFilter)}>
-          {FILTER_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </label>
+      {p.canFilter ? <label className="grid content-start gap-xs text-control">Filter by wine facts
+        <SelectField aria-label="Filter by wine facts" className={INPUT} value={p.filter} disabled={p.busy} onChange={e => p.onFilter(e.target.value as EvidenceFilter)}>
+          {FILTER_OPTIONS.map(([value, label]) => <option key={value} value={value}>{value === "ready" && !p.adviceOn ? "Facts complete" : label}</option>)}
+        </SelectField>
+      </label> : null}
     </div>
     <p role="status" aria-atomic="true" className="mt-sm text-control text-ink-soft">{status}</p>
     <div className="mt-md space-y-md">{p.visible.map(c => <WineCard key={c.packageId} c={c} {...p} />)}</div>
@@ -53,7 +54,7 @@ function WineCard({ c, ...p }: Props & { c: AdviceCandidate }) {
   const included = p.selectionIds.includes(c.packageId);
   const vintage = c.vintageYear !== null ? null : c.vintageKind === "non_vintage" ? "NV" : "Vintage unknown";
   const checkedAt = p.availability?.packageId === c.packageId ? formatVenueTime(p.availability.checkedAt) : null;
-  return <article className="break-words rounded-card border border-rule bg-surface p-md">
+  return <article className="break-words rounded-card border border-rule bg-surface p-md shadow-card">
     <div>
         <h3 className={styles.wineTitle}>{c.wineName}</h3>
         <p className="mt-xs text-control text-ink-soft">{c.producerName}</p>
@@ -76,7 +77,7 @@ function WineCard({ c, ...p }: Props & { c: AdviceCandidate }) {
     </div>)}
     {!c.evidence.length && <p className="mt-xs text-control text-ink-soft">No wine facts recorded yet.</p>}
     <div className="mt-md flex flex-wrap items-start gap-sm">
-      <PressButton disabled={p.busy || p.blocked} onClick={() => p.onCheck(c)}>Recheck availability</PressButton>
+      <PressButton disabled={p.busy || p.blocked} onClick={() => p.onCheck(c)}>Check stock again</PressButton>
       {p.availability?.packageId === c.packageId && <div className="basis-full space-y-sm">
         <p className="text-control">In stock {checkedAt ? `as of ${checkedAt}` : "when checked"}. {p.destination === "service" ? "Service" : "The collection"} checks again before anything changes.</p>
         <PressButton disabled={p.busy || p.blocked} onClick={() => p.onContinue(c)}>Continue to {p.destination}</PressButton>

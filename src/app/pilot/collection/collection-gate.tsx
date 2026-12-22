@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { BOUNDARY_LINK_PRIMARY } from "../boundaries/recovery-shell";
 
 export type CollectionBlock = "signed-out" | "denied" | "unavailable";
 
@@ -13,11 +14,11 @@ const WORDS: Record<CollectionBlock, { heading: string; body: string }> = {
 export function CollectionGate({ block, retained, refresh }: { block: CollectionBlock | null; retained: boolean; refresh: () => void }) {
   const words = block ? WORDS[block] : null;
   return (
-    <section className="mx-auto grid w-full max-w-(--container-prose) gap-md">
+    <section className="mx-auto grid w-full max-w-(--container-prose) gap-md rounded-card border border-rule bg-surface p-lg shadow-card">
       <div role="status" aria-atomic="true">
         {words ? (
           <>
-            <h1 className="font-serif text-heading-lg">{words.heading}</h1>
+            <h1 className="font-serif text-heading">{words.heading}</h1>
             <p className="mt-sm text-body text-grey">{words.body}</p>
           </>
         ) : (
@@ -27,10 +28,10 @@ export function CollectionGate({ block, retained, refresh }: { block: Collection
       {retained ? <p>An unconfirmed change from your previous session is kept on this device. Sign back in to the same account to confirm it.</p> : null}
       {block ? (
         <div className="flex flex-wrap items-center gap-md">
+          {block === "denied" ? <Link className={BOUNDARY_LINK_PRIMARY} href="/pilot">Go to your home page</Link> : null}
           {block === "signed-out"
-            ? <a className="inline-flex min-h-11 items-center underline focus-ring" href="/login">Sign in</a>
+            ? <a className={BOUNDARY_LINK_PRIMARY} href="/login">Sign in</a>
             : <PressButton onClick={refresh}>Try again</PressButton>}
-          {block === "denied" ? <Link className="inline-flex min-h-11 items-center underline focus-ring" href="/pilot">Go to your home page</Link> : null}
         </div>
       ) : null}
     </section>

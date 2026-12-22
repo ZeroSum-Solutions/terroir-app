@@ -1,6 +1,7 @@
 "use client";
 import {useEffect} from "react";
 import {PressButton} from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import type {LocatedBottle} from "@/domains/custody/stock-read";
 import {venuePlacePath, type VenuePlace} from "@/domains/custody/venue-place-contract";
 import type {useVenuePlaces} from "./use-venue-places";
@@ -40,23 +41,23 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
    {journal.status==="rejected"&&<p>Places or the bottle changed before this arrived. Clear it, then try again.</p>}
   </section>}
   {!managePlaces&&!placeSealed&&<p>Your account can’t add places or move bottles here. Ask a manager if you need to.</p>}
-  <label className="block text-control">What do you want to do?<select aria-label="Place action" className={INPUT} value={d.mode} disabled={p.locked} onChange={e=>p.change({mode:e.target.value as "create"|"move"})}>
-   <option value="create">Add a room or bin</option><option value="move">Move the chosen sealed bottle</option></select></label>
+  <label className="block text-control">What do you want to do?<SelectField aria-label="Place action" className={INPUT} value={d.mode} disabled={p.locked} onChange={e=>p.change({mode:e.target.value as "create"|"move"})}>
+   <option value="create">Add a room or bin</option><option value="move">Move the chosen sealed bottle</option></SelectField></label>
   {d.mode==="create"?<>
    <p>Two places can share a name, so check where the new one goes.</p>
-   <label className="block text-control">Goes in<select aria-label="Parent place" className={INPUT} value={d.parentId??""} disabled={p.locked||!managePlaces} onChange={e=>p.change({parentId:e.target.value||null})}>
-    <option value="">Choose where it goes</option>{eligible.filter(place=>d.placeKind==="bin"||place.kind!=="bin").map(place=><option key={place.placeId} value={place.placeId}>{name(place.placeId)} · {KIND[place.kind]}</option>)}</select></label>
-   <label className="block text-control">Room or bin<select aria-label="Place kind" className={INPUT} value={d.placeKind} disabled={p.locked||!managePlaces} onChange={e=>p.change({placeKind:e.target.value as "room"|"bin",parentId:null})}>
-    <option value="room">Room</option><option value="bin">Bin</option></select></label>
+   <label className="block text-control">Goes in<SelectField aria-label="Parent place" className={INPUT} value={d.parentId??""} disabled={p.locked||!managePlaces} onChange={e=>p.change({parentId:e.target.value||null})}>
+    <option value="">Choose where it goes</option>{eligible.filter(place=>d.placeKind==="bin"||place.kind!=="bin").map(place=><option key={place.placeId} value={place.placeId}>{name(place.placeId)} · {KIND[place.kind]}</option>)}</SelectField></label>
+   <label className="block text-control">Room or bin<SelectField aria-label="Place kind" className={INPUT} value={d.placeKind} disabled={p.locked||!managePlaces} onChange={e=>p.change({placeKind:e.target.value as "room"|"bin",parentId:null})}>
+    <option value="room">Room</option><option value="bin">Bin</option></SelectField></label>
    <label className="block text-control">Name<input aria-label="Place name" className={INPUT} value={d.name} maxLength={400} disabled={p.locked||!managePlaces} onChange={e=>p.change({name:e.target.value})}/></label>
   </>:<>
-   {choices?<label className="block text-control">Sealed bottle<select aria-label="Sealed bottle to move" className={INPUT} value={choices.some(row=>row.bottle.bottleId===selected?.bottle.bottleId)?selected?.bottle.bottleId:""} disabled={p.locked||!placeSealed||!choices.length} onChange={e=>{if(e.target.value)onChoose?.(e.target.value);}}>
-    <option value="">{choices.length?"Choose a sealed bottle":"No sealed bottles are set up here"}</option>{choices.map(row=><option key={row.bottle.bottleId} value={row.bottle.bottleId}>{row.identity.wineName} · {row.locationLabel} · bottle {refText(row.bottle.bottleId)}</option>)}</select></label>
+   {choices?<label className="block text-control">Sealed bottle<SelectField aria-label="Sealed bottle to move" className={INPUT} value={choices.some(row=>row.bottle.bottleId===selected?.bottle.bottleId)?selected?.bottle.bottleId:""} disabled={p.locked||!placeSealed||!choices.length} onChange={e=>{if(e.target.value)onChoose?.(e.target.value);}}>
+    <option value="">{choices.length?"Choose a sealed bottle":"No sealed bottles are set up here"}</option>{choices.map(row=><option key={row.bottle.bottleId} value={row.bottle.bottleId}>{row.identity.wineName} · {row.locationLabel} · bottle {refText(row.bottle.bottleId)}</option>)}</SelectField></label>
    :<p className="break-words">Chosen bottle: {selected?`${selected.identity.wineName} · ${selected.locationLabel} · ${bottleStatusWord(selected.bottle.status)} · bottle ${refText(selected.bottle.bottleId)}`:"none. Choose a sealed bottle above."}</p>}
    <PressButton disabled={p.locked||!placeSealed||!selected||selected.bottle.status!=="sealed"} onClick={()=>{if(selected)p.change({bottle:selected.bottle,packageId:selected.identity.packageId,sourcePlaceId:selected.custodyLocationId,destinationPlaceId:null});}}>Move this bottle</PressButton>
    {d.bottle&&<p className="break-words">Moving bottle {refText(d.bottle.bottleId)} from {name(d.sourcePlaceId)} · {d.bottle.remainingMl} of {d.bottle.capturedCapacityMl} ml. Choosing another bottle above won’t change this.</p>}
-   <label className="block text-control">Move to<select aria-label="Destination place" className={INPUT} value={d.destinationPlaceId??""} disabled={p.locked||!placeSealed} onChange={e=>p.change({destinationPlaceId:e.target.value||null})}>
-    <option value="">Choose the new place</option>{eligible.filter(place=>place.placeId!==d.sourcePlaceId).map(place=><option key={place.placeId} value={place.placeId}>{name(place.placeId)} · {KIND[place.kind]}</option>)}</select></label>
+   <label className="block text-control">Move to<SelectField aria-label="Destination place" className={INPUT} value={d.destinationPlaceId??""} disabled={p.locked||!placeSealed} onChange={e=>p.change({destinationPlaceId:e.target.value||null})}>
+    <option value="">Choose the new place</option>{eligible.filter(place=>place.placeId!==d.sourcePlaceId).map(place=><option key={place.placeId} value={place.placeId}>{name(place.placeId)} · {KIND[place.kind]}</option>)}</SelectField></label>
    <label className="block text-control">Why is it moving?<input aria-label="Move reason" className={INPUT} value={d.reason} maxLength={400} disabled={p.locked||!placeSealed} onChange={e=>p.change({reason:e.target.value})}/></label>
   </>}
   <label className="flex min-h-11 items-start gap-sm text-control"><input className="mt-xs size-5 shrink-0" type="checkbox" aria-label="I checked this place change" checked={p.confirmed} disabled={p.locked} onChange={e=>p.setConfirmed(e.target.checked)}/>
