@@ -49,7 +49,11 @@ function catalogPath(business: string, venue: string): string {
   return `/api/pilot/catalog?businessId=${business}&venueId=${venue}&limit=50`;
 }
 
-const NO_WORKSPACE = "No venue is assigned to you yet";
+/** An account that can open nothing starts at Set up; the workspace home does not keep it. */
+async function expectNoWorkspace(page: Page): Promise<void> {
+  await page.waitForURL("**/pilot/setup**");
+  await expect(page.getByRole("heading", { name: "Set up your restaurant" })).toBeVisible();
+}
 
 /** The workspace home names the one assigned venue as its heading. */
 async function expectVenue(page: Page, name: string): Promise<void> {
@@ -138,9 +142,9 @@ test.describe("pilot scoped catalog", () => {
     expect((await page.request.get(catalogPath(ids.businesses.b, ids.venues.a1))).status()).toBe(403);
   });
 
-  test("an account with no grant renders denied", async ({ page }) => {
+  test("an account with no grant is sent to Set up and reads nothing", async ({ page }) => {
     await signIn(page, "noGrant");
-    await expect(page.getByRole("heading", { name: NO_WORKSPACE })).toBeVisible();
+    await expectNoWorkspace(page);
     const { ids } = live();
     expect((await page.request.get(catalogPath(ids.businesses.a, ids.venues.a1))).status()).toBe(403);
   });
@@ -152,7 +156,7 @@ test.describe("pilot scoped catalog", () => {
     expect((await page.request.get(catalogPath(ids.businesses.a, ids.venues.a1))).status()).toBe(200);
     await live().revoke("revoked");
     await page.goto("/pilot");
-    await expect(page.getByRole("heading", { name: NO_WORKSPACE })).toBeVisible();
+    await expectNoWorkspace(page);
     expect((await page.request.get(catalogPath(ids.businesses.a, ids.venues.a1))).status()).toBe(403);
   });
 
