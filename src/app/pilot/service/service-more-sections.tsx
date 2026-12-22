@@ -10,7 +10,7 @@ import { plural, vintageWord } from "./service-words";
 import { VenuePlacesPanel } from "./venue-places-panel";
 import { VenueWineView } from "./venue-wine-view";
 
-type Places = { selected: LocatedBottle | null; getServiceWork: () => LocalServiceWork; locked: boolean; onCommitted: () => void; onDirty: (value: boolean) => void; needsAttention: boolean };
+type Places = { selected: LocatedBottle | null; choices: LocatedBottle[] | null; onChoose: (bottleId: string) => void; refText: (bottleId: string) => string; getServiceWork: () => LocalServiceWork; locked: boolean; onCommitted: () => void; onDirty: (value: boolean) => void; needsAttention: boolean };
 
 /** Everything that is not pouring: each part starts closed and stays mounted so its checks keep running. */
 export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, onPrepare, places }: {
@@ -31,7 +31,7 @@ export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, 
     </MoreSection> : null}
     <HistoricalBottleBrowser key={`history:${key}`} actorUserId={actorUserId} scope={scope} />
     {places.needsAttention ? <p role="alert" className="text-control text-risk-ink">A place change is still open under “Places”. Finish or clear it before recording pours.</p> : null}
-    <VenuePlacesPanel key={`places:${key}`} actorUserId={actorUserId} scope={scope} selected={places.selected} getServiceWork={places.getServiceWork} locked={places.locked} onCommitted={places.onCommitted} onDirty={places.onDirty} />
+    <VenuePlacesPanel key={`places:${key}`} actorUserId={actorUserId} scope={scope} selected={places.selected} choices={places.choices} onChoose={places.onChoose} refText={places.refText} getServiceWork={places.getServiceWork} locked={places.locked} onCommitted={places.onCommitted} onDirty={places.onDirty} />
     <MoreSection title="Download stock list" hint="A file of what is here now, for a spreadsheet."><InventoryExportControl key={key} actorUserId={actorUserId} scope={scope} venueName={data.context.venueName} /></MoreSection>
   </section>;
 }

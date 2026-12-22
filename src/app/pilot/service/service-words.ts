@@ -34,6 +34,14 @@ export function shortRef(id: string): string {
   return id.slice(-6);
 }
 
+/** Names each ID in one list by its last characters: six, or as many as it takes for no two to read the same. */
+export function refsFor(ids: Iterable<string>): (id: string) => string {
+  const all = [...new Set(ids)], longest = Math.max(6, ...all.map(id => id.length));
+  let size = 6;
+  while (size < longest && new Set(all.map(id => id.slice(-size))).size < all.length) size++;
+  return id => id.slice(-size);
+}
+
 /** "2 bottles more than expected", "1 bottle fewer than expected", "40 ml less than expected", "As expected". */
 export function differenceWords(observed: number, expected: number, unit: "ml" | "bottle"): string {
   const diff = observed - expected;

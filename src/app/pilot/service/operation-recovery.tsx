@@ -6,13 +6,14 @@ import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
 
 function heading(journal: PhysicalJournal): string {
   if (journal.status === "confirmed") return "Recorded";
-  if (journal.status === "stale" || journal.status === "conflict") return "Not recorded: stock changed first";
+  if (journal.status === "stale") return "Not recorded: stock changed first";
+  if (journal.status === "conflict") return "Not recorded: this entry was refused";
   return "Waiting for confirmation";
 }
 
 /** What happened to the last entry sent from this device, with the only safe next steps. Empty while nothing needs attention. */
-export function OperationRecovery({ journal, busy, blocked, notice, retry, abandon }: {
-  journal: PhysicalJournal | null; busy: boolean; blocked: boolean; notice: string;
+export function OperationRecovery({ journal, busy, blocked, retryBlocked = false, notice, retry, abandon }: {
+  journal: PhysicalJournal | null; busy: boolean; blocked: boolean; retryBlocked?: boolean; notice: string;
   retry: () => void; abandon: () => void;
 }) {
   const status = useRef<HTMLParagraphElement>(null);
@@ -24,8 +25,8 @@ export function OperationRecovery({ journal, busy, blocked, notice, retry, aband
     {journal ? <p className="text-control font-medium">{heading(journal)}</p> : null}
     <p ref={status} tabIndex={-1} role="status" className="text-control text-ink-soft">{notice}</p>
     {pending ? <div className="mt-sm flex flex-wrap gap-sm">
-      <PressButton tone="primary" busy={busy} disabled={busy || blocked} onClick={retry}>Check and send again</PressButton>
-      {rejected ? <PressButton disabled={busy || blocked} onClick={abandon}>Discard and reload stock</PressButton> : null}
+      {rejected ? <PressButton disabled={busy || blocked} onClick={abandon}>Discard and reload stock</PressButton>
+        : <PressButton tone="primary" busy={busy} disabled={busy || blocked || retryBlocked} onClick={retry}>Check and send again</PressButton>}
     </div> : null}
   </section>;
 }

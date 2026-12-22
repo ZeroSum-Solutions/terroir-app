@@ -4,20 +4,23 @@ import {PressButton} from "@/components/terroir-ui/press-button";
 import type {LocatedBottle} from "@/domains/custody/stock-read";
 import {venuePlacePath, type VenuePlace} from "@/domains/custody/venue-place-contract";
 import type {useVenuePlaces} from "./use-venue-places";
-import {bottleStatusWord, shortRef} from "./service-words";
+import {bottleStatusWord, refsFor, shortRef} from "./service-words";
 
 const INPUT="mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled";
 const KIND:Record<VenuePlace["kind"],string>={venue:"Whole venue",room:"Room",bin:"Bin"};
 const HEADING={uncertain:"Place change not confirmed yet",confirmed:"Place change recorded",rejected:"Place change refused"} as const;
 
+/** `choices` lists the sealed bottles to pick from here, for people who can move bottles but can’t use the Service list above. */
+export type BottleChoice={choices?:LocatedBottle[]|null;onChoose?:(bottleId:string)=>void;refText?:(bottleId:string)=>string};
+
 /** Names a place by where it sits ("Cellar › Bin A5"). Two places with the same path get a short reference to tell them apart. */
 function placeNamer(places:readonly VenuePlace[]){
  const path=(place:VenuePlace)=>{try{const names=venuePlacePath(places,place.placeId,false).filter(p=>p.kind!=="venue").reverse().map(p=>p.name);return names.length?names.join(" › "):place.name;}catch{return place.name;}};
- const counts=new Map<string,number>();for(const place of places)counts.set(path(place),(counts.get(path(place))??0)+1);
- return (placeId:string|null|undefined)=>{const place=places.find(p=>p.placeId===placeId);if(!place)return "an unknown place";const text=path(place);return (counts.get(text)??0)>1?`${text} (ref ${shortRef(place.placeId)})`:text;};
+ const ref=refsFor(places.map(place=>place.placeId)),counts=new Map<string,number>();for(const place of places)counts.set(path(place),(counts.get(path(place))??0)+1);
+ return (placeId:string|null|undefined)=>{const place=places.find(p=>p.placeId===placeId);if(!place)return "an unknown place";const text=path(place);return (counts.get(text)??0)>1?`${text} (ref ${ref(place.placeId)})`:text;};
 }
 
-export function PlacesWorkspace({selected,locked,controller:p}:{selected:LocatedBottle|null;locked:boolean;controller:ReturnType<typeof useVenuePlaces>}){
+export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,locked,controller:p}:{selected:LocatedBottle|null;locked:boolean;controller:ReturnType<typeof useVenuePlaces>}&BottleChoice){
  const activate=p.activate;useEffect(()=>activate(),[activate]);
  if(!p.current||!p.draft)return <div className="space-y-md"><p role="status">{p.notice||"Loading places…"}</p><PressButton disabled={p.busy} onClick={p.refresh}>Load places again</PressButton></div>;
  const{workspace,recovery}=p.current,d=p.draft,journal=recovery.journal,name=placeNamer(workspace.places);
@@ -29,7 +32,7 @@ export function PlacesWorkspace({selected,locked,controller:p}:{selected:Located
   <PressButton disabled={p.loading||p.busy||p.pending||p.blocked} onClick={p.refresh}>Refresh places</PressButton>
   {journal&&command&&<section className="break-words rounded-card border border-rule p-sm" aria-label="Last place change">
    <h4 className="font-serif text-subheading">{HEADING[journal.status]}</h4>
-   {command.kind==="move"?<p>Move bottle {shortRef(command.bottleId)} from {name(command.sourcePlaceId)} to {name(command.destinationPlaceId)}</p>
+   {command.kind==="move"?<p>Move bottle {refText(command.bottleId)} from {name(command.sourcePlaceId)} to {name(command.destinationPlaceId)}</p>
     :<p>Add {KIND[command.placeKind].toLowerCase()} “{command.name}” in {name(command.parentId)}</p>}
    {journal.receipt?.replayed&&<p>This was already recorded, so it wasn’t recorded twice.</p>}
    {p.pending?<PressButton disabled={p.busy||p.blocked||locked} onClick={()=>void p.send()}>Check and send the place change again</PressButton>
@@ -47,9 +50,11 @@ export function PlacesWorkspace({selected,locked,controller:p}:{selected:Located
     <option value="room">Room</option><option value="bin">Bin</option></select></label>
    <label className="block text-control">Name<input aria-label="Place name" className={INPUT} value={d.name} maxLength={400} disabled={p.locked||!managePlaces} onChange={e=>p.change({name:e.target.value})}/></label>
   </>:<>
-   <p className="break-words">Chosen bottle: {selected?`${selected.identity.wineName} · ${selected.locationLabel} · ${bottleStatusWord(selected.bottle.status)} · bottle ${shortRef(selected.bottle.bottleId)}`:"none. Choose a sealed bottle above."}</p>
+   {choices?<label className="block text-control">Sealed bottle<select aria-label="Sealed bottle to move" className={INPUT} value={choices.some(row=>row.bottle.bottleId===selected?.bottle.bottleId)?selected?.bottle.bottleId:""} disabled={p.locked||!placeSealed||!choices.length} onChange={e=>{if(e.target.value)onChoose?.(e.target.value);}}>
+    <option value="">{choices.length?"Choose a sealed bottle":"No sealed bottles are set up here"}</option>{choices.map(row=><option key={row.bottle.bottleId} value={row.bottle.bottleId}>{row.identity.wineName} · {row.locationLabel} · bottle {refText(row.bottle.bottleId)}</option>)}</select></label>
+   :<p className="break-words">Chosen bottle: {selected?`${selected.identity.wineName} · ${selected.locationLabel} · ${bottleStatusWord(selected.bottle.status)} · bottle ${refText(selected.bottle.bottleId)}`:"none. Choose a sealed bottle above."}</p>}
    <PressButton disabled={p.locked||!placeSealed||!selected||selected.bottle.status!=="sealed"} onClick={()=>{if(selected)p.change({bottle:selected.bottle,packageId:selected.identity.packageId,sourcePlaceId:selected.custodyLocationId,destinationPlaceId:null});}}>Move this bottle</PressButton>
-   {d.bottle&&<p className="break-words">Moving bottle {shortRef(d.bottle.bottleId)} from {name(d.sourcePlaceId)} · {d.bottle.remainingMl} of {d.bottle.capturedCapacityMl} ml. Choosing another bottle above won’t change this.</p>}
+   {d.bottle&&<p className="break-words">Moving bottle {refText(d.bottle.bottleId)} from {name(d.sourcePlaceId)} · {d.bottle.remainingMl} of {d.bottle.capturedCapacityMl} ml. Choosing another bottle above won’t change this.</p>}
    <label className="block text-control">Move to<select aria-label="Destination place" className={INPUT} value={d.destinationPlaceId??""} disabled={p.locked||!placeSealed} onChange={e=>p.change({destinationPlaceId:e.target.value||null})}>
     <option value="">Choose the new place</option>{eligible.filter(place=>place.placeId!==d.sourcePlaceId).map(place=><option key={place.placeId} value={place.placeId}>{name(place.placeId)} · {KIND[place.kind]}</option>)}</select></label>
    <label className="block text-control">Why is it moving?<input aria-label="Move reason" className={INPUT} value={d.reason} maxLength={400} disabled={p.locked||!placeSealed} onChange={e=>p.change({reason:e.target.value})}/></label>

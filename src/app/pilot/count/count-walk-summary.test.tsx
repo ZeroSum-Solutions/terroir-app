@@ -138,6 +138,10 @@ describe("count walk", () => {
     const invalid = summary.querySelector('[aria-label="Lines that need a number"]')!;
     expect(invalid.closest(".text-risk-ink")).not.toBeNull();
     expect(invalid.textContent).toContain("Zinfandel · Shelf 10");
+    expect(invalid.textContent).toContain("“abc” isn’t a whole number of ml");
+    await type(container.querySelector<HTMLInputElement>('input[type="search"]')!, "");
+    await type(input(container, WALK[2]), "800");
+    expect(summary.querySelector('[aria-label="Lines that need a number"]')!.textContent).toContain("800 ml is more than this 750 ml bottle holds");
     expect(summary.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
     expect(summary.textContent).not.toMatch(/stock (has )?changed/i);
   });

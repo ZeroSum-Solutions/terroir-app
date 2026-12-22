@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bottleStatusWord, differenceWords, plural, readableTime, shortRef, vintageWord } from "./service-words";
+import { bottleStatusWord, differenceWords, plural, readableTime, refsFor, shortRef, vintageWord } from "./service-words";
 
 describe("plain service words", () => {
   const now = new Date(2026, 11, 22, 20, 0);
@@ -25,5 +25,12 @@ describe("plain service words", () => {
     expect(vintageWord({ vintageKind: "unknown", vintageYear: null })).toBe("Vintage unknown");
     expect(shortRef("00000000-0000-4000-8000-000000abc123")).toBe("abc123");
     expect(plural(1, "bottle")).toBe("1 bottle"); expect(plural(3, "bottle")).toBe("3 bottles");
+  });
+  it("lengthens references until no two in a list read the same", () => {
+    const a = "00000000-0000-4000-8000-1a0000123456", b = "00000000-0000-4000-8000-1b0000123456";
+    expect(refsFor([a])(a)).toBe("123456");
+    const ref = refsFor([a, b, a]);
+    expect(ref(a)).not.toBe(ref(b)); expect(a.endsWith(ref(a))).toBe(true);
+    expect(refsFor([])(a)).toBe("123456");
   });
 });

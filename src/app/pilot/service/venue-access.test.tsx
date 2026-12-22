@@ -79,4 +79,38 @@ describe("service access on the screen", () => {
     await act(async () => answer(Response.json(contexts(false))));
     expect(actions()).toHaveLength(0); expect(container.textContent).toContain("You can’t record pours");
   });
+  it("keeps an unanswered pour but never resends it once Service access is gone", async () => {
+    let service = true; const sent: string[] = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { sent.push(String(init.body)); throw new Error("lost"); }
+      return url.startsWith("/api/pilot/workspaces") ? Response.json(contexts(service)) : Response.json(workspace);
+    });
+    vi.stubGlobal("fetch", fetch); await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-bottle-action="pour"]')!.click());
+    await act(async () => { const input = container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "100"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    const retry = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Check and send again")!;
+    await vi.waitFor(() => expect(retry().disabled).toBe(false)); expect(sent).toHaveLength(1);
+    const kept = JSON.stringify(localStorage);
+    service = false; await act(async () => window.dispatchEvent(new Event("terroir:session-changed")));
+    await vi.waitFor(() => expect(container.textContent).toContain("You can’t record pours"));
+    expect(retry().disabled).toBe(true); await act(async () => retry().click());
+    expect(sent).toHaveLength(1); expect(container.textContent).toContain("sending it again needs Service access"); expect(JSON.stringify(localStorage)).toBe(kept);
+  });
+  it("lets someone who may move sealed bottles, but not pour, choose one to move", async () => {
+    const sealed = { ...bottle, status: "sealed", remainingMl: bottle.capturedCapacityMl }, root_ = id(11), bin = id(15), other = id(17);
+    const place = (placeId: string, parentId: string | null, kind: string, name: string) => ({ placeId, parentId, kind, name, active: true });
+    const places = { actorUserId: workspace.actorUserId, scope, places: [place(root_, null, "venue", "Venue A"), place(bin, root_, "bin", "Bin A5"), place(other, root_, "bin", "Bin B1")], permissions: { managePlaces: false, placeSealed: true } };
+    const stock = { ...workspace, bottles: [{ ...workspace.bottles[0], bottle: sealed }] };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.startsWith("/api/pilot/workspaces") ? contexts(false) : url.startsWith("/api/pilot/places") ? places : stock)));
+    await mount();
+    const field = (label: string) => container.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!;
+    const press = (text: string) => act(async () => [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === text)!.click());
+    const choose = (label: string, value: string) => act(async () => { const select = field(label); select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await press("Places and moving bottles"); await vi.waitFor(() => expect(field("Place action")).not.toBeNull());
+    await choose("Place action", "move"); expect(field("Sealed bottle to move").options).toHaveLength(2);
+    await choose("Sealed bottle to move", sealed.bottleId); await press("Move this bottle");
+    expect(container.textContent).toContain(`Moving bottle ${sealed.bottleId.slice(-6)} from Bin A5`);
+    expect(actions()).toHaveLength(0); expect(container.querySelector("form")).toBeNull();
+  });
 });

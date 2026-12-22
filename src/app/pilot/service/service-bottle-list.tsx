@@ -19,7 +19,7 @@ export function ServiceBottleList({ bottles, selected, hasDraft, query, onQuery,
   const selectedHidden = !!selected && !visible.some(row => row.bottle.bottleId === selected.bottle.bottleId);
   const open = visible.filter(row => row.bottle.status === "open");
   const sealed = visible.filter(row => row.bottle.status === "sealed");
-  if (selectedHidden && selected.bottle.status !== "sealed") open.push(selected);
+  if (selectedHidden && selected.bottle.status === "open") open.push(selected);
   if (selectedHidden && selected.bottle.status === "sealed") sealed.push(selected);
   const setupHint = setupWaiting ? " Received bottles may need setting up under “Set up received bottles” below." : "";
   const message = selectedHidden
@@ -36,6 +36,10 @@ export function ServiceBottleList({ bottles, selected, hasDraft, query, onQuery,
       {open.length ? <ul aria-label="Open bottles" className="mt-sm grid gap-sm sm:grid-cols-2">{open.map(renderCard)}</ul>
         : <p className="mt-xs text-control text-ink-soft">{term ? "No open bottles match." : "No bottles are open right now. Open one from the sealed bottles below."}</p>}
     </div>
+    {selected?.bottle.status === "closed" ? <div>
+      <h3 className="font-serif text-subheading">Finished bottle</h3>
+      <ul aria-label="Finished bottle" className="mt-sm grid gap-sm sm:grid-cols-2">{renderCard(selected)}</ul>
+    </div> : null}
     <MoreSection title={`Sealed bottles ready to open (${sealed.length})`} hint="Open a new bottle when the last one runs out." forceOpen={!!term || selected?.bottle.status === "sealed"}>
       {sealed.length ? <ul aria-label="Sealed bottles" className="grid gap-sm sm:grid-cols-2">{sealed.map(renderCard)}</ul>
         : <p className="text-control text-ink-soft">{term ? "No sealed bottles match." : `No sealed bottles here.${setupHint}`}</p>}

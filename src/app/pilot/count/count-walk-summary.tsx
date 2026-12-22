@@ -2,10 +2,17 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountLine, CountView } from "./count-progress";
+import { parseWholeCount } from "./count-fast-entry";
 import { findNextUnreviewed, orderCountWalk, summarizeCountWalk, type CountWalkPlace } from "./count-walk";
 import { differenceWords, plural } from "../service/service-words";
 
 const amount = (kind: CountLine["kind"], value: number) => kind === "bottle" ? `${value} ml` : plural(value, "sealed bottle");
+
+function invalidWords({ kind, value, max }: CountLine): string {
+  if (value === "") return "no value entered";
+  if ((parseWholeCount(value) ?? 0) > max) return kind === "bottle" ? `${value} ml is more than this ${max} ml bottle holds` : `${value} is more than the ${max} bottles one line can hold`;
+  return `“${value}” isn’t a whole number${kind === "bottle" ? " of ml" : " of bottles"}`;
+}
 
 export const VIEW_NAMES: Record<CountView, string> = { all: "Everything", remaining: "Not checked yet", discrepancies: "Different from expected" };
 
@@ -177,9 +184,9 @@ export function CountEndSummary({ lines, tails, status = "editing" }: {
       </li>)}</ul>
     </details> : null}
     {summary.invalid > 0 ? <div className="text-control text-risk-ink">
-      <p>{summary.invalid === 1 ? "1 line needs" : `${summary.invalid} lines need`} a whole number:</p>
+      <p>{summary.invalid === 1 ? "1 line needs" : `${summary.invalid} lines need`} a different number:</p>
       <ul aria-label="Lines that need a number" className="space-y-xs">{summary.invalidLines.map(line => <li key={line.key} className="break-words">
-        {summaryRowLabel(line, invalidCounts, tails)}: {line.value === "" ? "no value entered" : `“${line.value}” isn’t a whole number${line.kind === "bottle" ? " of ml" : " of bottles"}`}
+        {summaryRowLabel(line, invalidCounts, tails)}: {invalidWords(line)}
       </li>)}</ul>
     </div> : null}
   </div>;

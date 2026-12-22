@@ -7,7 +7,7 @@ import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { filterVenueWines, sortVenueWines, summarizeVenueWines, venuePlaces, venueWineTotals, vintageText,
   type VenuePlaceOption, type VenueWine, type VenueWineOrder } from "@/domains/custody/venue-wines";
 import { VenueWineDetail } from "./venue-wine-detail";
-import { shortRef } from "./service-words";
+import { refsFor } from "./service-words";
 
 // Same input classes as the service search and action controls.
 const INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
@@ -67,9 +67,10 @@ function VenueWineList({ data, view, query, order, setQuery, setPlaceId, setOrde
   const wineDesc = (wine: VenueWine) => `${wine.identity.producerName} ${wine.identity.wineName} ${vintageText(wine.identity)} ${wine.identity.volumeMl} ml`;
   const descCounts = new Map<string, number>();
   for (const wine of view.shown) { const desc = wineDesc(wine); descCounts.set(desc, (descCounts.get(desc) ?? 0) + 1); }
+  const wineRef = refsFor(view.shown.map((wine) => wine.packageId));
   const buttonLabel = (wine: VenueWine) => {
     const desc = wineDesc(wine);
-    return (descCounts.get(desc) ?? 0) > 1 ? `${desc} (${shortRef(wine.packageId)})` : desc;
+    return (descCounts.get(desc) ?? 0) > 1 ? `${desc} (${wineRef(wine.packageId)})` : desc;
   };
   return <>
     {empty ? null : <>

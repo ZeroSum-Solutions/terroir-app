@@ -11,7 +11,7 @@ import { readPosRecovery,savePosRecovery,beginPosOperation,clearPosOperation,adv
 import { loadPos,submitPos } from "./pos-api";
 import { actionablePosSales,matchingPosPours } from "@/domains/pilot/pos/exceptions";
 import { PosExceptions } from "./pos-exceptions";
-import { readableTime, shortRef } from "../service/service-words";
+import { readableTime, refsFor, shortRef } from "../service/service-words";
 import { PosImportPanel } from "./pos-import-panel";
 import { PosMappingPanel } from "./pos-mapping-panel";
 import { PosMappingImportPanel } from "./pos-mapping-import-panel";
@@ -53,7 +53,7 @@ function PosWorkspacePanel({actorUserId,scope,authority}:{actorUserId:string;sco
 </section>;
  if(!workspace)return<section aria-live="polite" className="rounded-card border border-rule p-md">
 <p>{notice||"Loading sales records…"}</p>{notice&&<PressButton onClick={()=>setRevision(v=>v+1)}>Try loading sales records again</PressButton>}</section>;
- const pending=state?.journal?.status==="uncertain";const locked=busy||blocked||pending||!workspace.permission;const sales=actionablePosSales(workspace);const selectedSale=sales.some(o=>o.id===state?.draft.observationId);const matches=selectedSale?matchingPosPours(workspace,state?.draft.observationId??""):[];const selectedPour=matches.some(e=>e.id===state?.draft.physicalEventId);
+ const pending=state?.journal?.status==="uncertain";const locked=busy||blocked||pending||!workspace.permission;const sales=actionablePosSales(workspace);const selectedSale=sales.some(o=>o.id===state?.draft.observationId);const matches=selectedSale?matchingPosPours(workspace,state?.draft.observationId??""):[];const pourRef=refsFor(matches.map(e=>e.id));const selectedPour=matches.some(e=>e.id===state?.draft.physicalEventId);
  return<section className="space-y-md rounded-card border border-rule p-md">
 <header>
 <h3 className="font-serif text-subheading">Sales entered by hand</h3>
@@ -102,7 +102,7 @@ function PosWorkspacePanel({actorUserId,scope,authority}:{actorUserId:string;sco
 {state.draft.observationId&&!selectedSale&&<p role="status" className="text-control">The saved sale can’t be matched now: it may already be matched, or it has more than one version. Your choice is kept until you change it.</p>}
 <label className="block text-control">Pour that matches<select aria-label="Pour that matches" className={INPUT} value={state.draft.physicalEventId??""} disabled={locked} onChange={e=>change({physicalEventId:e.target.value||null})}>
 <option value="">Choose a pour</option>{state.draft.physicalEventId&&!selectedPour&&<option value={state.draft.physicalEventId}>Saved choice needs checking · ref {shortRef(state.draft.physicalEventId)}</option>}{matches.map(e=>
-<option key={e.id} value={e.id}>{e.quantityMl} ml · {readableTime(e.occurredAt)} · ref {shortRef(e.id)}</option>)}</select>
+<option key={e.id} value={e.id}>{e.quantityMl} ml · {readableTime(e.occurredAt)} · ref {pourRef(e.id)}</option>)}</select>
 </label>{state.draft.physicalEventId&&!selectedPour&&<p role="status" className="text-control">The saved pour can’t be matched now: it may already be matched, undone, or a different wine or ml. Your choice is kept until you change it.</p>}{!matches.length&&<p className="text-control text-grey">No unmatched pour has the same wine and ml as this sale.</p>}<label className="flex min-h-11 items-start gap-sm text-control">
 <input type="checkbox" className="mt-xs size-5 shrink-0" checked={reviewed} disabled={locked} onChange={e=>setReviewed(e.target.checked)}/>
 <span>I checked this sale and this pour. Matching them doesn’t change stock.</span>

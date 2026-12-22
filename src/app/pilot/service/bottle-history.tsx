@@ -6,7 +6,7 @@ import { bottleHistorySchema, createHistoryUndoRequest, historyUndoEligibility, 
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { scopeQuery } from "./physical-client-api";
-import { bottleStatusWord, readableTime, shortRef } from "./service-words";
+import { bottleStatusWord, readableTime, refsFor, shortRef } from "./service-words";
 
 type Read = { identity: { key: string }; kind: "loaded"; history: History } | { identity: { key: string }; kind: "unavailable" | "denied" };
 type Props = { actorUserId: string; scope: CustodyScope; bottleId: string } & (
@@ -63,6 +63,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
   const activeReview = review?.binding === binding ? review : null;
   const chosen = history?.events.find(event => event.eventId === activeReview?.eventId);
   const eligibility = chosen && history ? historyUndoEligibility(history, chosen) : null;
+  const entryRef = refsFor(history?.events.map(event => event.eventId) ?? []);
   const refresh = () => { setShown(20); setVersion(value => value + 1); };
   async function submit() {
     if (readOnly || !onUndo || !history || !chosen || !activeReview?.confirmed || locked) return;
@@ -89,9 +90,9 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
             {event.reversesEventId ? <p className="text-control text-ink-soft">This undid an earlier entry.</p> : null}
             {reversal ? <p className="text-control text-ink-soft">Undone later. This entry stays in the history.</p> : null}
             <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">Reference for support</summary>
-              <p className="break-all font-mono">Entry {shortRef(event.eventId)} · recorded <time dateTime={event.recordedAt}>{readableTime(event.recordedAt)}</time></p>
+              <p className="break-all font-mono">Entry {entryRef(event.eventId)} · recorded <time dateTime={event.recordedAt}>{readableTime(event.recordedAt)}</time></p>
             </details>
-            {!readOnly && eligible.eligible ? <PressButton disabled={locked} aria-label={`Undo ${eligible.restoreMl} ml ${EVENT_WORD[event.kind].toLowerCase()} from ${readableTime(event.occurredAt)}, entry ${shortRef(event.eventId)}`} onClick={() => setReview({ binding, eventId: event.eventId, confirmed: false })}>Undo {eligible.restoreMl} ml {EVENT_WORD[event.kind].toLowerCase()}</PressButton>
+            {!readOnly && eligible.eligible ? <PressButton disabled={locked} aria-label={`Undo ${eligible.restoreMl} ml ${EVENT_WORD[event.kind].toLowerCase()} from ${readableTime(event.occurredAt)}, entry ${entryRef(event.eventId)}`} onClick={() => setReview({ binding, eventId: event.eventId, confirmed: false })}>Undo {eligible.restoreMl} ml {EVENT_WORD[event.kind].toLowerCase()}</PressButton>
               : !eligible.eligible && !readOnly && (event.kind === "pour" || event.kind === "waste") ? <p className="text-control text-ink-soft">{reasonWords(eligible.reason)}</p> : null}
           </li>;
         })}

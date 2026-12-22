@@ -157,7 +157,15 @@ describe("real-data service workflow", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(updated)));
     const second = await mount();
     expect((second.container.querySelector('input[inputmode="numeric"]') as HTMLInputElement).value).toBe("125");
-    expect(second.container.textContent).toContain(`This bottle changed since you started this entry (it had ${bottle.remainingMl} ml, now ${bottle.remainingMl - 1} ml). Recording it will be refused.`);
+    expect(second.container.textContent).toContain(`This bottle changed since you started this entry (it had ${bottle.remainingMl} ml, now ${bottle.remainingMl - 1} ml), so it can’t be recorded.`);
+    // The server refuses a stale version, so the screen never sends one, by button or by Enter.
+    expect(button(second.container, "Record pour").disabled).toBe(true);
+    await act(async () => second.container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    await click(button(second.container, "Cancel"));
+    expect(second.container.textContent).not.toContain("This bottle changed since");
+    await click(button(second.container, "Pour"));
+    expect(button(second.container, "Record pour").disabled).toBe(false);
   });
   it("sends one retained identity on fast double submit and retries it after a lost acknowledgement", async () => {
     const sent: string[] = [];
@@ -176,6 +184,52 @@ describe("real-data service workflow", () => {
     expect(sent).toHaveLength(1); expect(container.textContent).toContain("couldn’t confirm this was recorded");
     await click(button(container, "Check and send again"));
     expect(sent).toHaveLength(2); expect(sent[1]).toBe(sent[0]); expect(container.textContent).toContain("Recorded.");
+  });
+  it("shows a recorded pour as recorded, never as refused, and starts a new entry on the next choice", async () => {
+    let stock = workspace; const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(stock);
+      sent.push(String(init.body)); const request = physicalRequestSchema.parse(JSON.parse(String(init.body)));
+      if (request.action !== "service") throw new Error("fixture");
+      const before = stock.bottles.find(row => row.bottle.bottleId === bottle.bottleId)!.bottle, postState = previewServiceCommand(request.command, before, scope);
+      stock = { ...stock, bottles: stock.bottles.map(row => row.bottle.bottleId === bottle.bottleId ? { ...row, bottle: postState } : row) };
+      return Response.json({ actorUserId: request.actorUserId, scope, operationKey: request.operationKey, canonicalRequest: canonicalPhysicalRequest(request),
+        receipt: { version: 1, kind: "physical_service", ...scope, operationKey: request.operationKey,
+          canonicalPayload: canonicalServicePayload(request.command), eventId: id(21), replayed: false, postState } });
+    }));
+    const { container } = await mount(); await selectPour(container);
+    expect(document.activeElement).toBe(container.querySelector('input[inputmode="numeric"]'));
+    await click(button(container, "Record pour"));
+    await vi.waitFor(() => expect(card(container).textContent).toContain("Your last entry for this bottle is recorded."));
+    expect(container.textContent).not.toContain("This bottle changed since");
+    expect(card(container).querySelector('input[inputmode="numeric"]')).toBeNull();
+    // A second submit of the finished entry sends nothing.
+    await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(sent).toHaveLength(1);
+    await click(button(container, "Pour"));
+    const amount = container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!;
+    expect(amount.value).toBe(""); await type(amount, "50"); await click(button(container, "Record pour"));
+    expect(sent).toHaveLength(2); expect(JSON.parse(sent[1]).command).toMatchObject({ amountMl: 50, expectedRemainingMl: bottle.remainingMl - 125 });
+    // Moving to another bottle drops the finished entry, so it can never come back looking unsent.
+    await vi.waitFor(() => expect(card(container).textContent).toContain("Your last entry for this bottle is recorded."));
+    await click(quick(container, "history", secondBottle.bottleId));
+    const saved = Object.keys(localStorage).map(key => JSON.parse(localStorage.getItem(key)!)).find(value => "forms" in value);
+    expect(saved).toMatchObject({ selectedId: secondBottle.bottleId, forms: {} });
+  });
+  it("lists a finished chosen bottle apart from the open ones", async () => {
+    saveServiceForm(localStorage, { version: 1, actorUserId: workspace.actorUserId, scope, selectedId: bottle.bottleId, forms: {} });
+    const closed = { ...workspace, bottles: [{ ...workspace.bottles[0], bottle: { ...bottle, status: "closed", remainingMl: 0 } }] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(closed)));
+    const { container } = await mount();
+    expect(container.textContent).toContain("Open bottles (0)"); expect(container.querySelector('[aria-label="Open bottles"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Finished bottle"]')!.contains(card(container))).toBe(true);
+  });
+  it("offers only a discard for an entry the server refused", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => init?.method === "POST" ? Response.json({ code: "PHYSICAL_IDENTITY_MISMATCH" }, { status: 409 }) : Response.json(workspace)));
+    const { container } = await mount(); await selectPour(container); await click(button(container, "Record pour"));
+    const last = container.querySelector('[aria-label="Last entry"]')!;
+    expect(last.textContent).toContain("Not recorded: this entry was refused"); expect(last.textContent).not.toContain("stock changed"); expect(last.textContent).not.toContain("Check and send again");
+    expect(button(last, "Discard and reload stock").disabled).toBe(false);
   });
   it("prevents double-submit while async admission digest verification is in flight and releases the lock afterward", async () => {
     const sent: string[] = [];
@@ -308,7 +362,8 @@ it("loads history after reload and retries a historical undo with the exact reta
       receipt:{version:1,kind:"physical_service",...scope,operationKey:request.operationKey,canonicalPayload:canonicalServicePayload(request.command),
         eventId:id(900),replayed:true,postState:previewServiceCommand(request.command,history.bottle,scope)}});
   }));
-  const {container}=await mount(); await click(quick(container,"history")); await click(button(container,"Bottle history"));
+  const {container}=await mount(); await click(quick(container,"history"));
+  expect(button(container,"Bottle history").getAttribute("aria-expanded")).toBe("true"); expect(document.activeElement?.textContent).toBe("This bottle’s history");
   await click(labelled(container,"Undo 125 ml pour",`entry ${history.events[0].eventId.slice(-6)}`));
   await click(container.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
   await click(button(container,"Put 125 ml back")); expect(sent).toHaveLength(1); expect(container.textContent).toContain("couldn’t confirm this was recorded");

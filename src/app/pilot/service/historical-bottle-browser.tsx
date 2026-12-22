@@ -6,7 +6,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { parseHistoricalBottlePage, type HistoricalBottlePage, type HistoricalBottleSummary } from "@/domains/custody/bottle-history-catalog";
 import { BottleHistory } from "./bottle-history";
-import { bottleStatusWord, plural, readableTime, shortRef, vintageWord } from "./service-words";
+import { bottleStatusWord, plural, readableTime, refsFor, vintageWord } from "./service-words";
 import { scopeQuery } from "./physical-client-api";
 
 const INACTIVE_CONTROL = "aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:bg-surface aria-disabled:text-ink-disabled";
@@ -53,6 +53,7 @@ function HistoricalBottleList({ actorUserId, scope }: { actorUserId: string; sco
   }, [actorUserId, actorId, tenantId, venueId, after, identity]);
   const state = resolved?.identity === identity ? resolved : null;
   const page = state?.kind === "loaded" ? state.page : null;
+  const bottleRef = refsFor(page?.bottles.map(row => row.bottleId) ?? []);
   const chosen = selected?.identity === identity ? selected.bottle : null;
   function refresh() { setCursors([null]); setRevision(value => value + 1); }
   return <section aria-label="Past bottles" className="min-w-0 space-y-md">
@@ -68,9 +69,9 @@ function HistoricalBottleList({ actorUserId, scope }: { actorUserId: string; sco
         {page.bottles.map(row => <li key={row.bottleId} className="min-w-0 rounded-card border border-edge p-sm">
           <p className="break-words font-serif text-subheading">{row.identity.wineName}</p>
           <p className="break-words text-control">{row.identity.producerName} · {vintageWord(row.identity)} · {row.identity.volumeMl} ml</p>
-          <p className="text-control text-ink-soft">{bottleStatusWord(row.status)}{row.retired ? " · no longer in stock" : ""} · bottle <span className="font-mono">{shortRef(row.bottleId)}</span></p>
+          <p className="text-control text-ink-soft">{bottleStatusWord(row.status)}{row.retired ? " · no longer in stock" : ""} · bottle <span className="font-mono">{bottleRef(row.bottleId)}</span></p>
           <PressButton className="mt-sm max-w-full whitespace-normal"
-            aria-label={`Show history: ${row.identity.wineName}, bottle ${shortRef(row.bottleId)}`}
+            aria-label={`Show history: ${row.identity.wineName}, bottle ${bottleRef(row.bottleId)}`}
             onClick={() => setSelected({ identity, bottle: row })}>Show history</PressButton>
           {chosen?.bottleId === row.bottleId ? <div className="mt-md"><BottleHistory key={`${sessionEpoch}:${row.bottleId}`} actorUserId={actorUserId} scope={scope} bottleId={row.bottleId} readOnly /></div> : null}
         </li>)}
