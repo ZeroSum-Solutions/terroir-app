@@ -59,9 +59,9 @@ describe("password sign-in product form", () => {
       credentials: "same-origin", cache: "no-store", redirect: "error",
       body: JSON.stringify({ email, password }),
     });
-    expect(container.querySelector("button")!.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
     expect(container.querySelector("form")!.getAttribute("aria-busy")).toBe("true");
-    expect(container.querySelector("svg")?.getAttribute("class")).toContain("motion-reduce:animate-none");
+    expect(container.querySelector('button[type="submit"] svg')?.getAttribute("class")).toContain("motion-reduce:animate-none");
     expect(navigate).not.toHaveBeenCalled();
     await act(async () => resolve(Response.json({ authenticated: true })));
     expect(navigate).toHaveBeenCalledExactlyOnceWith("/pilot/count?businessId=owned&venueId=assigned");
@@ -83,7 +83,7 @@ describe("password sign-in product form", () => {
     await act(async () => { submit(container); });
     expect(navigate).not.toHaveBeenCalled();
     expect(container.querySelector<HTMLInputElement>('[name="password"]')!.value).toBe("");
-    expect(container.querySelector("button")!.disabled).toBe(false);
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("try again");
     expect(container.textContent).not.toContain(password);
     expect(container.textContent).not.toContain(email);
@@ -111,5 +111,34 @@ describe("post-login document destination", () => {
   });
   it.each(["/pilot", "/pilot/service", "/pilot/count?businessId=owned&venueId=assigned#resume"])("retains an admitted page and scope query %s", (next) => {
     expect(normalizePostLoginPath(next)).toBe(next);
+  });
+});
+
+describe("password sign-in clarity", () => {
+  it("shows and hides the password with a labelled toggle that is not the submit button", async () => {
+    const container = await mount();
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-controls="login-password"]')!;
+    const field = () => container.querySelector<HTMLInputElement>('[name="password"]')!;
+    expect(toggle.type).toBe("button");
+    expect(toggle.getAttribute("aria-label")).toBe("Show password");
+    expect(field().type).toBe("password");
+    await act(async () => toggle.click());
+    expect(field().type).toBe("text");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe("Hide password");
+    await act(async () => toggle.click());
+    expect(field().type).toBe("password");
+  });
+
+  it.each([
+    [401, "don't match an account"],
+    [400, "don't match an account"],
+    [429, "Too many sign-in attempts"],
+    [503, "isn't available right now"],
+  ])("names the cause the server gave for status %i", async (status, text) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({}, { status })));
+    const container = await mount();
+    await act(async () => { submit(container); });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(text);
   });
 });
