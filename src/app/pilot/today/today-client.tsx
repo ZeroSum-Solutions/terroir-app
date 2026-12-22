@@ -102,7 +102,9 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   }, [businessId, venueId, scopeKey, sessionEpoch, attempt]);
 
   const load = state && state.scopeKey === scopeKey && state.sessionEpoch === sessionEpoch ? state.load : null;
-  const capabilities = useVenueCapabilities(load?.kind === "loaded" ? load.scope : null, sessionEpoch);
+  // Read alongside the proposals when the venue is in the address, so actions never appear and then vanish.
+  const access = useVenueCapabilities(load?.kind === "loaded" ? load.scope : initialScope ?? null, sessionEpoch);
+  const capabilities = access.kind === "known" ? access.value : null;
 
   const replace = useCallback((next: ProposalView) => {
     setState((current) => current?.load.kind === "loaded"
@@ -133,7 +135,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
     window.dispatchEvent(new CustomEvent("terroir:open-assistant"));
   }, []);
 
-  if (load === null) {
+  if (load === null || (load.kind === "loaded" && access.kind === "checking")) {
     return (
       <div className="rounded-card border border-rule bg-surface p-lg shadow-card">
         <p role="status" className="text-control text-ink-soft">Loading today…</p>

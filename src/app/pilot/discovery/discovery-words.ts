@@ -22,13 +22,13 @@ function styleWord(style: string) { return style === "rose" ? "rosé" : style; }
 
 export const FILTER_OPTIONS: ReadonlyArray<readonly [EvidenceFilter, string]> = [
   ["all", "All wines"],
-  ["ready", "Enough facts for advice"],
+  ["ready", "Facts complete"],
   ["missing_evidence", "Facts missing"],
   ["conflicting_evidence", "Sources disagree"],
 ];
 
 export function evidenceWords(status: "ready" | "missing_evidence" | "conflicting_evidence") {
-  return status === "ready" ? "enough for advice" : status === "missing_evidence" ? "missing" : "sources disagree";
+  return status === "ready" ? "complete" : status === "missing_evidence" ? "missing" : "sources disagree";
 }
 
 const REASONS: Record<string, string> = {
@@ -45,7 +45,7 @@ const REASONS: Record<string, string> = {
   deadline: "The advice service didn't answer in time.",
   caller_aborted: "The request was stopped before an answer came.",
 };
-export function reasonWords(reason: string) { return REASONS[reason] ?? "The advice service sent an answer that can't be used."; }
+export function reasonWords(reason: string) { return REASONS[reason] ?? "Advice couldn't be given for this request."; }
 
 /** A saved ISO time as the value a datetime-local field shows, in this browser's time zone. */
 export function toLocalInput(iso: string) {

@@ -147,4 +147,10 @@ describe("ProposalCard", () => {
     expect(container.textContent).not.toContain("2026-03-03T");
     expect(container.textContent).toMatch(/Mar [34]/);
   });
+
+  it("keeps decisions on a prepared-cost proposal, which its creator decides under the private grant", async () => {
+    await render(proposalView({ kind: "receive.commit_prepared_cost", createdByMe: true }), vi.fn(), false);
+    expect(button("Confirm receipt")).toBeDefined();
+    expect(container.textContent).not.toContain("Someone with receiving access");
+  });
 });

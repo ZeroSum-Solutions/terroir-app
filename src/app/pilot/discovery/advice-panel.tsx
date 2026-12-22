@@ -38,7 +38,7 @@ export function AdvicePanel(p: Props) {
         {c.evidence.map(e => <p key={e.assertionId} data-advice-assertion-id={e.assertionId}>{sourceKindLabel(e.sourceKind)} · noted {formatVenueTime(e.observedAt) ?? "on an unknown date"} · {factsLine(e.facts)}</p>)}
         {!c.evidence.length && <p>No wine facts recorded</p>}
       </div>)}
-      <p className="mt-xs">Where each fact came from stays in Terroir. How long Typesafe JEV keeps a request is not known yet.</p>
+      <p className="mt-xs">The type of source and its date are shared; which label, tasting or document you named stays in Terroir. How long Typesafe JEV keeps a request is not known yet.</p>
     </details>
     {chosen === 0 && <p className="mt-sm text-control">Tick one to eight wines in the stock list. None are chosen for you.</p>}
     {p.shortlist === null && <p role="alert" className="mt-sm text-control text-risk-ink">A chosen wine is no longer in stock here. Clear your choices and choose again.</p>}

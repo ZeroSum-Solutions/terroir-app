@@ -62,7 +62,8 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
   const undoKey = useRef<string | null>(null);
   const { summary } = proposal;
   const waiting = proposal.status === "pending";
-  const pending = waiting && canDecide;
+  // A prepared-cost proposal is decided by its creator under the private grant, not the receive grant (0172, agent_internal.authorize).
+  const pending = waiting && (canDecide || proposal.kind === "receive.commit_prepared_cost");
   const created = formatVenueTime(proposal.createdAt);
   const undoable = proposal.canUndo;
   const executedActive = proposal.status === "executed" && proposal.undoState === "not_undone";
@@ -131,7 +132,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
           Only someone who can correct receipts at this venue can undo this.
         </p>
       ) : null}
-      {waiting && !canDecide ? (
+      {waiting && !pending ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
           Someone with receiving access confirms or rejects this. Ask an owner if it should be you.
         </p>

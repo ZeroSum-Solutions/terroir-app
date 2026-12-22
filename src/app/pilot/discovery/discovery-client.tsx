@@ -13,7 +13,7 @@ import { wineLabel } from "./discovery-words";
 import { StockList } from "./stock-list";
 import { AdvicePanel, AdviceResult } from "./advice-panel";
 import { FactsOutcome, FactsForm, CONFIRM_WORD } from "./wine-facts-panel";
-const UNRETAINED="Changes in this tab couldn't be saved in this browser. Go back to the original venue and account, let the browser save again, then try here. If another tab has newer saved work, it is not replaced: keep this tab open until that is sorted out.";
+const UNRETAINED="Changes in this tab couldn't be saved in this browser. Go back to the original account and stock list, let the browser save again, then try here. If another tab has newer saved work, it is not replaced: keep this tab open until that is sorted out.";
 function hasDraftWork(d:AdviceDraft){return Boolean(d.journal||d.query||d.selectedPackageIds?.length||d.assertion.packageId||d.assertion.sourceRef||d.assertion.observedAt||d.assertion.grapes||d.assertion.style||d.assertion.sweetness||d.assertion.body);}
 function storedRaw(d:AdviceDraft):string|null|undefined {try{return adviceStorage()?.getItem(adviceStorageKey(d.scope));}catch{return undefined;}}
 export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
@@ -54,7 +54,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
    request={scope:workspace.scope,requestId:crypto.randomUUID(),task:d.task,query:d.query.trim(),consent:true,consentVersion:"wine-advice-private-v1",context:shortlistContext(shortlist)};
  }catch{if(hasDraftWork(d))holdDraft(d,undefined);setBlocked(true);resetAdvice();return;}const epoch=generation.current;busyRef.current=true;setBusy(true);setConsent(false);setResult(null);setError("");try{const r=await requestAdvice(request);if(epoch===generation.current)setResult(r);}catch(e){if(epoch===generation.current)setError(e instanceof Error?e.message:"Advice is unavailable right now.");}finally{if(epoch===generation.current){busyRef.current=false;setBusy(false);}}}
  async function retryStorage(){if(!workspace||busyRef.current)return;const epoch=++generation.current;resetAdvice();busyRef.current=true;setBusy(true);setError("");try{
-   const freshWorkspace=await loadDiscovery(selectionQuery);if(epoch!==generation.current)return;if(!sameAdviceScope(freshWorkspace.scope,workspace.scope))throw new Error("Access changed. Sign in to the original venue.");
+   const freshWorkspace=await loadDiscovery(selectionQuery);if(epoch!==generation.current)return;if(!sameAdviceScope(freshWorkspace.scope,workspace.scope))throw new Error("Access changed. Sign in to the original account.");
    const record=heldDrafts.current.get(adviceStorageKey(workspace.scope));const old=record?.draft??draftRef.current;let retained:AdviceDraft;
    if(record||old?.journal?.status==="uncertain"){
      const recovered=old?retryHeldAdviceDraft(old,record?.basisRaw):null;if(!recovered){if(old)holdDraft(old,record?.basisRaw);throw new Error("This tab's request can't replace saved work that is unreadable or different. It stays in this tab.");}retained=recovered;
@@ -85,7 +85,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  return <div className="space-y-md">
 <p className="break-words text-body text-ink-soft">{workspace.title}{checkedAt?` · stock as of ${checkedAt}`:""}. Looking here never holds or uses up a bottle.</p>
  {(blocked||unretained)&&<section role="alert" className="rounded-card border border-rule p-md">
-<p>{unretained?UNRETAINED:"This browser's saved work can't be read. Nothing saved is changed or deleted. You can still look through stock, switch venue or sign out, but new requests and wine facts are paused. Saved work may hold wine facts that were sent but never confirmed; restore it from a backup before trying again."}</p>
+<p>{unretained?UNRETAINED:"This browser's saved work can't be read. Nothing saved is changed or deleted. You can still look through stock, switch to another stock list or sign out, but new requests and wine facts are paused. Saved work may hold wine facts that were sent but never confirmed; restore it from a backup before trying again."}</p>
 <PressButton disabled={busy} onClick={()=>void retryStorage()}>Check saved work again</PressButton>
 </section>}
  {adviceOn?<AdvicePanel draft={draft} shortlist={shortlist} selectionIds={selectionIds} hasConsent={hasConsent} busy={busy} blocked={blocked} onChange={change} onConsent={checked=>{setConsent(checked);setConsentedBinding(checked?currentBinding:null);}} onEvaluate={()=>void evaluate()}/>:<p className="text-control text-grey">Pairing advice isn&apos;t connected yet, so wines are listed without a ranking.</p>}

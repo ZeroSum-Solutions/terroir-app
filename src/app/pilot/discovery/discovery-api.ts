@@ -6,10 +6,10 @@ async function responseValue<T>(response:Response,schema:z.ZodType<T>,message:st
 }
 export async function loadDiscovery(query:string,signal?:AbortSignal){
   const response=await fetch(`/api/pilot/discovery${query}`,{cache:"no-store",signal});
-  if(!response.ok)throw new Error(response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":"Choose a venue in the menu, then try again.");
+  if(!response.ok)throw new Error(response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":"Choose where to look in the menu, then try again.");
   const value=await responseValue(response,adviceWorkspaceSchema,"The stock list couldn't be read. Try again.");
   const params=new URLSearchParams(query);const expected=value.scope.venueId===null?{tenantId:value.scope.tenantId}:{businessId:value.scope.tenantId,venueId:value.scope.venueId};
-  for(const key of ["tenantId","businessId","venueId"]){const selected=params.getAll(key);if(selected.length&&(selected.length!==1||selected[0]!==expected[key as keyof typeof expected]))throw new Error("The stock list was for a different venue. Try again.");}return value;
+  for(const key of ["tenantId","businessId","venueId"]){const selected=params.getAll(key);if(selected.length&&(selected.length!==1||selected[0]!==expected[key as keyof typeof expected]))throw new Error("The stock list came back for a different place. Try again.");}return value;
 }
 export async function requestAdvice(value:AdviceRequest){
   const parsed=adviceRequestSchema.safeParse(value);if(!parsed.success)throw new Error("Check the request and the chosen wines before sending.");
@@ -21,7 +21,7 @@ export async function requestAdvice(value:AdviceRequest){
   if(!sameAdviceScope(result.scope,request.scope)||result.requestId!==request.requestId||result.canonicalRequest!==body||!result.candidatePackageIds.every(id=>sent.has(id))||(result.packageId!==null&&!sent.has(result.packageId)))throw new Error(message);return result;
 }
 export async function recheckWine(scope:AdviceScope,packageId:string){
-  const parsed=recheckRequestSchema.safeParse({scope,packageId});if(!parsed.success)throw new Error("Choose a wine in stock at this venue.");
+  const parsed=recheckRequestSchema.safeParse({scope,packageId});if(!parsed.success)throw new Error("Choose a wine in this stock list.");
   const request=parsed.data;const response=await fetch(`/api/pilot/discovery/recheck${adviceQuery(scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
   if(!response.ok)throw new Error("Availability cannot be confirmed. Try again.");
   const message="Availability response does not match this wine.";const result=await responseValue(response,recheckResultSchema,message);

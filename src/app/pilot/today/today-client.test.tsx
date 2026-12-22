@@ -15,7 +15,8 @@ import { TodayClient } from "./today-client";
 
 // Capabilities default to unknown, which leaves every decision to the server.
 const access = vi.hoisted(() => ({ next: null as null | { receive: boolean; correct: boolean; service: boolean; count: boolean; collection: boolean } }));
-vi.mock("./today-access-api", () => ({ loadVenueCapabilities: async () => access.next }));
+const accessGate = vi.hoisted(() => ({ hold: null as null | Promise<void> }));
+vi.mock("./today-access-api", () => ({ loadVenueCapabilities: async () => { if (accessGate.hold) await accessGate.hold; return access.next; } }));
 
 vi.mock("motion/react", () => {
   const element = (tag: string) => function MockMotion(props: Record<string, unknown>) {
@@ -49,6 +50,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   access.next = null;
+  accessGate.hold = null;
 });
 
 async function renderToday() {
@@ -258,6 +260,22 @@ describe("TodayClient unified inbox", () => {
     await act(async () => { await Promise.resolve(); });
     expect(findButton("Confirm receipt")).toBeUndefined();
     expect(findButton("Reject")).toBeUndefined();
+    expect(container.textContent).toContain("Someone with receiving access confirms or rejects this.");
+  });
+
+  it("keeps showing loading until access is known, so no action appears and then vanishes", async () => {
+    let release: () => void = () => undefined;
+    accessGate.hold = new Promise<void>((resolve) => { release = resolve; });
+    access.next = { receive: false, correct: false, service: true, count: false, collection: false };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals: [proposalView({ id: id(50), status: "pending" })] })))));
+    await renderToday();
+    expect(container.textContent).toContain("Loading today…");
+    expect(findButton("Confirm receipt")).toBeUndefined();
+    await act(async () => { release(); await Promise.resolve(); });
+    expect(container.textContent).not.toContain("Loading today…");
+    expect(findButton("Confirm receipt")).toBeUndefined();
     expect(container.textContent).toContain("Someone with receiving access confirms or rejects this.");
   });
 });

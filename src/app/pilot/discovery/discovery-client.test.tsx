@@ -109,7 +109,7 @@ describe("actual discovery consent/recovery/handoff UI",()=>{
   let current=workspace;vi.stubGlobal("fetch",vi.fn(async()=>Response.json(current)));await act(async()=>root.render(<DiscoveryClient/>));
   const writer=vi.spyOn(localStorage,"setItem").mockImplementationOnce(()=>{throw new Error("quota");});await type(container.querySelector("textarea")!,"Private held dinner");writer.mockRestore();
   current={...workspace,scope:{...scope,tenantId:id(99)},title:"Another authorized workspace"};await act(async()=>root.render(<DiscoveryClient selectionQuery={`?businessId=${id(99)}`}/>));
-  expect(container.textContent).toContain("Go back to the original venue and account");expect(container.textContent).not.toContain("Private held dinner");
+  expect(container.textContent).toContain("Go back to the original account and stock list");expect(container.textContent).not.toContain("Private held dinner");
   expect(window.dispatchEvent(new CustomEvent("terroir:workspace-navigation",{cancelable:true}))).toBe(false);
  });
  it("adopts a matching late confirmation after a same-scope storage epoch change",async()=>{

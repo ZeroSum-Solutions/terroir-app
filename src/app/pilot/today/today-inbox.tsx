@@ -183,9 +183,9 @@ export function TodayInbox({
   return (
     <div className="flex min-w-0 flex-col gap-lg" data-testid="unified-today-inbox">
       {showFilters ? (
-        <details className="group min-w-0 rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg" open={filtersActive || undefined}>
+        <details className="group min-w-0 rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
           <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium text-ink focus-ring">
-            Filter or search {totalCount} items
+            Filter or search {totalCount} items{filtersActive ? " · filters on" : ""}
           </summary>
           <div className="mt-sm flex min-w-0 flex-col gap-md">
             <PillGroup label="Type" groupLabel="Filter by proposal kind" options={KIND_OPTIONS} value={kindFilter} onChange={setKindFilter} />
