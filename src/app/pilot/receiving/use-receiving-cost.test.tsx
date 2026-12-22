@@ -8,6 +8,7 @@ import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { ReceivingCostReview } from "./receiving-cost-review";
 import { privateCostRecordSchema, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
+vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: async () => ({ canReceive: true, canCorrect: true }) }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/receiving", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/app/(app)/theme-toggle", () => ({ ThemeToggle: () => null }));
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -115,12 +116,12 @@ function deferredResponse() { let resolve: (response: Response) => void = () => 
 async function input(selector: string, text: string) { await act(async () => { const element = host.querySelector<HTMLInputElement>(selector)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, text); element.dispatchEvent(new Event("input", { bubbles: true })); }); }
 async function click(label: string) { await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === label)!.click()); }
 async function fullCost() {
-  await mount(true); await input("#receiving-query", "Wine"); await click("Search"); await input("#receiving-source", "Invoice");
-  await input("#delivery-planned", "1"); await input("#delivery-arrived", "1"); await input("#delivery-excluded", "0"); await click("Confirm delivery comparison"); await click("Add optional cost per package");
+  await mount(true); await input("#receiving-query", "Wine"); await click("Find wine"); await input("#receiving-source", "Invoice");
+  await input("#delivery-planned", "1"); await input("#delivery-arrived", "1"); await input("#delivery-excluded", "0"); await click("These numbers are right"); await click("Add optional cost per package");
 }
 describe("C8 reviewed private retention boundary", () => {
   it("guards full ReceivingClient, ActionIsland, navigation, unload and reload until the latest failed queued value is retained", async () => {
-    await fullCost(); await click("Review delivery CSV");
+    await fullCost(); await click("Paste a delivery list");
     const gate = deferredResponse(); let delayed: { raw: string | URL | Request; init?: RequestInit } | null = null; let failed = false;
     vi.mocked(fetch).mockImplementation(async (raw, init) => {
       if (String(raw).includes("cost-draft") && init?.method === "POST") {
@@ -134,8 +135,9 @@ describe("C8 reviewed private retention boundary", () => {
     expect((host.querySelector("#receiving-cost-amount") as HTMLInputElement).value).toBe("2.00");
     expect(requestWorkspaceNavigation("/pilot/service")).toBe(false);
     const unload = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true);
-    const link = host.querySelector<HTMLAnchorElement>('a[href*="/pilot/service"]')!, navigation = new MouseEvent("click", { bubbles: true, cancelable: true }); await act(async () => link.dispatchEvent(navigation)); expect(navigation.defaultPrevented).toBe(true);
-    const reload = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Reload receiving access")!; expect(reload.disabled).toBe(true);
+    // The receiving form no longer links away to service; every workspace link that remains goes through requestWorkspaceNavigation (checked above).
+    expect(host.querySelector('a[href*="/pilot/service"]')).toBeNull();
+    const reload = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Check my access again")!; expect(reload.disabled).toBe(true);
     await act(async () => reload.click());
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close action panel"]')!.click());
     expect(host.querySelector('[aria-expanded="true"]')).not.toBeNull();
@@ -147,7 +149,7 @@ describe("C8 reviewed private retention boundary", () => {
     vi.mocked(fetch).mockImplementation(fetcher); await click("Retry retaining private review"); expect(record?.draft.costAmount).toBe("2.00"); expect(reload.disabled).toBe(false);
     expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close action panel"]')!.click()); expect(host.querySelector('[aria-expanded="true"]')).toBeNull();
-    await click("Reload receiving access"); expect((host.querySelector("#receiving-cost-amount") as HTMLInputElement).value).toBe("2.00");
+    await click("Check my access again"); expect((host.querySelector("#receiving-cost-amount") as HTMLInputElement).value).toBe("2.00");
   });
   it("blocks programmatic reload synchronously while two edits are queued and refuses late setters during preparation", async () => {
     await mount(); await startCost(); const gate = deferredResponse(); let delayed: { raw: string | URL | Request; init?: RequestInit } | null = null;

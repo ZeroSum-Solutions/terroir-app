@@ -2,6 +2,8 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Receiving is granted here; the access gate has its own tests.
+vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: async () => ({ canReceive: true, canCorrect: true }) }));
 // Legacy no-cost interactions: the new separately tested cost capability is absent.
 vi.mock("./cost-api", async (original) => ({ ...await original<typeof import("./cost-api")>(), loadCostPermission: async () => false }));
 
@@ -130,7 +132,7 @@ async function reviewDelivery(container: HTMLElement) {
   if (!planned || planned.closest("fieldset")?.disabled) return;
   const accepted = container.querySelector<HTMLInputElement>("#receiving-count")?.value ?? "1";
   for (const [input, value] of [[planned, accepted], [arrived, accepted], [excluded, "0"]] as const) if (input && !input.value) await act(async () => setValue(input, value));
-  const review = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Confirm delivery comparison");
+  const review = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "These numbers are right");
   await act(async () => review?.click());
 }
 async function confirmReceipt(container: HTMLElement) {
@@ -152,17 +154,19 @@ function bodyOf(call: unknown[]): Record<string, unknown> {
 }
 
 describe("ReceivingClient", () => {
-  it("separates manual OCR fallback from its CSV review and records one package with singular copy", async () => {
+  it("leads with the wine search, keeps the delivery list second and records one package with singular copy", async () => {
     const one = await RECORDED(KEYS[0], 1).json(); one.balance.packageCount = 1;
     const transport = vi.fn().mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(EXACT()).mockResolvedValueOnce(jsonResponse(one, 200)); vi.stubGlobal("fetch", transport);
     const container = await mount(<ReceivingClient />);
-    const fallback = [...container.querySelectorAll("p")].find(p => p.textContent?.startsWith("Invoice and label OCR is not configured"))!;
-    expect(fallback.parentElement?.parentElement?.className).toContain("csvReview");
-    expect(fallback.parentElement?.querySelector("button")?.textContent).toContain("Review delivery CSV");
+    const query = container.querySelector("#receiving-query")!, list = [...container.querySelectorAll("button")].find(b => b.textContent?.includes("Paste a delivery list"))!;
+    expect(query.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(list.closest("[class*=csvReview]")).not.toBeNull();
+    expect(container.textContent).toContain("Photos of invoices can’t be read yet.");
+    expect(container.textContent).not.toMatch(/OCR|Reload receiving access|Go to service/);
     await search(container, "foucault");
     await act(async () => setValue(container.querySelector<HTMLInputElement>("#receiving-source")!, "INV-42"));
     await confirmReceipt(container);
-    expect(container.querySelector("[data-pilot-receiving-recorded]")?.textContent).toContain("1 package of 750 ml is now");
+    expect(container.querySelector("[data-pilot-receiving-recorded]")?.textContent).toContain("1 package of 750 ml is now in stock at Venue A1.");
     expect(bodyOf(transport.mock.calls[2])).toMatchObject({ packageCount: 1, operationKey: KEYS[0] });
   });
   it("loads the venue carried by the receiving page link", async () => {
@@ -184,14 +188,14 @@ describe("ReceivingClient", () => {
     }, 200)); vi.stubGlobal("fetch", fetchMock);
     const container = await mount(<ReceivingClient />); await search(container, "foucault");
     const heading = container.querySelector("#receiving-ambiguous-heading");
-    expect(heading?.textContent).toContain("Review the approved package");
+    expect(heading?.textContent).toContain("Is this the wine?");
     expect(document.activeElement).toBe(heading);
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("1 approved product matches this search.");
-    expect(container.textContent).not.toContain("More than one approved product matches");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("1 wine matches this search.");
+    expect(heading?.textContent).not.toContain("Which wine arrived?");
     expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull(); expect(mintedKeys).toEqual(KEYS);
-    const review = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === `Review this approved package ${candidate().packageId}`)!;
+    const review = container.querySelector<HTMLButtonElement>(`[data-pilot-receiving-choose="${candidate().packageId}"]`)!;
     await act(async () => review.click());
-    expect(container.querySelector("#receiving-confirm-heading")?.textContent).toContain("Review and confirm");
+    expect(container.querySelector("#receiving-confirm-heading")?.textContent).toContain("Check and save");
     expect(mintedKeys).toEqual(KEYS.slice(1));
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "POST")).toBe(false);
   });
@@ -206,13 +210,13 @@ describe("ReceivingClient", () => {
     }, 200)));
     const container = await mount(<ReceivingClient />); await search(container, "750");
     const alert = container.querySelector('[role="alert"]')?.textContent ?? "";
-    expect(alert).toContain("1200 approved products match");
-    expect(alert).toContain("showing the first 25");
-    expect(alert).toContain("Narrow the search");
+    expect(alert).toContain("1200 wines match");
+    expect(alert).toContain("the first 25 are shown");
+    expect(alert).toContain("narrow the search");
     expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull();
     expect(container.querySelectorAll("[data-pilot-receiving-candidate]")).toHaveLength(25);
-    expect(container.textContent).not.toContain("Review this approved package");
-    expect([...container.querySelectorAll("button")].some(button => button.textContent?.startsWith("Review this approved package"))).toBe(false);
+    expect(container.textContent).not.toContain("Choose this wine");
+    expect([...container.querySelectorAll("button")].some(button => button.textContent?.startsWith("Choose this wine"))).toBe(false);
   });
 
   it("offers no package review when only totalCandidates reveals the cut", async () => {
@@ -224,8 +228,8 @@ describe("ReceivingClient", () => {
         reason: "no_exact_identity", candidates: shown, totalCandidates: 40 },
     }, 200)));
     const container = await mount(<ReceivingClient />); await search(container, "750");
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Narrow the search");
-    expect(container.textContent).not.toContain("Review this approved package");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("narrow the search");
+    expect(container.textContent).not.toContain("Choose this wine");
     expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull();
     expect(mintedKeys).toEqual(KEYS);
   });
@@ -236,9 +240,9 @@ describe("ReceivingClient", () => {
         reason: "duplicate_identity", candidates: [candidate(), candidate({ approvalId: "30000000-0000-0000-0000-000000000002" })] },
     }, 200)); vi.stubGlobal("fetch", fetchMock);
     const container = await mount(<ReceivingClient />); await search(container, "foucault");
-    expect(container.textContent).toContain("More than one approved product matches");
-    expect(container.textContent).toContain("Duplicate canonical identities must be resolved before receiving.");
-    expect(container.textContent).not.toContain("Review this approved package");
+    expect(container.querySelector("#receiving-ambiguous-heading")?.textContent).toBe("Which wine arrived?");
+    expect(container.textContent).toContain("are the same wine, so none can be chosen here.");
+    expect(container.textContent).not.toContain("Choose this wine");
     expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull(); expect(mintedKeys).toEqual(KEYS);
   });
 
@@ -261,7 +265,7 @@ describe("ReceivingClient", () => {
     await search(container, "foucault");
 
     expect(container.querySelectorAll("[data-pilot-receiving-candidate]")).toHaveLength(2);
-    expect(container.textContent).toContain("More than one approved product matches");
+    expect(container.textContent).toContain("Which wine arrived?");
     expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull();
     // No attempt was opened, so no idempotency key was minted.
     expect(mintedKeys).toEqual(KEYS);
@@ -275,7 +279,7 @@ describe("ReceivingClient", () => {
       }, 200)));
     const container = await mount(<ReceivingClient />);
     await search(container, "nothing here");
-    expect(container.textContent).toContain("No approved product matches that search");
+    expect(container.textContent).toContain("No wine in this venue’s catalog matches that search");
     expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull();
   });
 
@@ -296,7 +300,7 @@ describe("ReceivingClient", () => {
 
     const recorded = container.querySelector("[data-pilot-receiving-recorded]");
     expect(recorded).not.toBeNull();
-    expect(recorded?.textContent).toContain("Recorded");
+    expect(recorded?.textContent).toContain("Saved to stock");
     expect(recorded?.textContent).toContain("6 packages of 750 ml");
     expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull();
 
@@ -394,7 +398,7 @@ describe("ReceivingClient", () => {
     await search(container, "foucault");
     await confirmReceipt(container);
 
-    expect(container.textContent).toContain("Pilot access isn’t assigned");
+    expect(container.textContent).toContain("You can’t receive stock here");
     expect(container.querySelector("[data-pilot-receiving-recorded]")).toBeNull();
   });
 
@@ -446,7 +450,7 @@ describe("ReceivingClient", () => {
     const heading = container.querySelector("#receiving-ambiguous-heading");
     expect(document.activeElement).toBe(heading);
     const summary = container.querySelector('[role="alert"]');
-    expect(summary?.textContent).toContain("2 approved products match");
+    expect(summary?.textContent).toContain("2 wines match");
   });
 
   it("moves focus to the Recorded heading after confirmation", async () => {
@@ -689,7 +693,7 @@ describe("ReceivingClient", () => {
     const fetchMock = vi.fn().mockResolvedValue(CONTEXT_OK()); vi.stubGlobal("fetch", fetchMock);
     const container = await mount(<ReceivingClient />);
     expect((container.querySelector("[data-pilot-receiving-search]") as HTMLButtonElement).disabled).toBe(true);
-    expect(container.textContent).toContain("A saved receipt cannot be verified");
+    expect(container.textContent).toContain("A receipt saved in this browser can’t be checked");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -742,7 +746,7 @@ describe("ReceivingClient", () => {
     sessionStorage.setItem(key, "not JSON");
     const fetchMock = vi.fn().mockResolvedValue(CONTEXT_OK()); vi.stubGlobal("fetch", fetchMock);
     const container = await mount(<ReceivingClient />);
-    expect(container.textContent).toContain("A saved receipt cannot be verified");
+    expect(container.textContent).toContain("A receipt saved in this browser can’t be checked");
     expect((container.querySelector("[data-pilot-receiving-search]") as HTMLButtonElement).disabled).toBe(true);
     expect(sessionStorage.getItem(key)).toBe("not JSON"); expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -753,7 +757,7 @@ describe("ReceivingClient", () => {
       .mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(RECORDED());
     vi.stubGlobal("fetch", fetchMock);
     let container = await mount(<ReceivingClient />); await search(container, "foucault"); await confirmReceipt(container);
-    expect(container.textContent).toContain("Pilot access isn’t assigned"); expect(pendingCount()).toBe(1);
+    expect(container.textContent).toContain("You can’t receive stock here"); expect(pendingCount()).toBe(1);
     const body = bodyOf(fetchMock.mock.calls[2]);
     await act(async () => roots.pop()?.unmount()); container.remove();
     container = await mount(<ReceivingClient />); expect(container.textContent).toContain("Retry saved receipt");
