@@ -228,6 +228,7 @@ export function GlobalAskDrawer({
                     scope={{ businessId: activeVenue.tenantId, venueId: activeVenue.venueId, venueName: activeVenue.venueName }}
                     route={pathname}
                     open={true}
+                    visible={isOpen}
                     onOpenChange={isOpen ? handleSheetOpenChange : undefined}
                   />
                 </div>

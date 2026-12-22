@@ -3,6 +3,7 @@ import {
   COUNT_PROPOSAL_KIND, countIntentSchema, isProposalError, proposeCount, type CountIntent, type CountProposalView, type CountProposalWriter,
 } from "../proposal";
 import { COUNT_TOOL_CAPABILITIES } from "../tools/count-proposal";
+import { countedThings } from "./count-words";
 import { canonicalId, type TurnIdentity } from "./ids";
 import type { TurnContext, TurnInput, TurnResult } from "./ports";
 
@@ -86,18 +87,21 @@ function canonicalItems(items: CountIntent["items"]): CountIntent["items"] {
     : { ...item, lotId: canonicalId(item.lotId), custodyLocationId: canonicalId(item.custodyLocationId) }));
 }
 
-const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
+/** How a proposal that can no longer be confirmed ended. A delivery goes out of date for its wine or draft, a count for its stock. */
+export function endedText(status: string, changed = "Stock"): string {
+  if (status === "rejected") return "It was rejected, so stock didn’t change.";
+  if (status === "stale") return `${changed} changed before it was confirmed, so it wasn’t saved.`;
+  return "It couldn’t be saved, so stock didn’t change.";
+}
 
 /** A sentence built from the stored count proposal, never from model text. */
 export function countProposalText(view: CountProposalView): string {
   const { summary } = view;
-  const parts = [summary.bottleCount > 0 ? plural(summary.bottleCount, "open bottle") : null,
-    summary.sealedCount > 0 ? plural(summary.sealedCount, "sealed lot") : null].filter((part) => part !== null);
-  const what = `an exact count of ${plural(summary.itemCount, "item")}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}`;
-  if (view.undoState === "undone") return `This turn already proposed ${what}. It was confirmed and then undone, so that count was reversed.`;
-  if (view.status === "pending") return `I proposed ${what}. Nothing in stock changes until you confirm it.`;
-  if (view.status === "executed") return `This turn already proposed ${what}, and it was confirmed.`;
-  return `This turn already proposed ${what}. That proposal is ${view.status}.`;
+  const what = `a count of ${countedThings(summary)}`;
+  if (view.undoState === "undone") return `This message already led to ${what}. It was confirmed and then undone, so that count was reversed.`;
+  if (view.status === "pending") return `Here’s ${what} to check. Nothing in stock changes until you confirm it.`;
+  if (view.status === "executed") return `This message already led to ${what}, and it was confirmed.`;
+  return `This message already led to ${what}. ${endedText(view.status)}`;
 }
 
 type Refused = Extract<TurnResult, { kind: "refused" }>;

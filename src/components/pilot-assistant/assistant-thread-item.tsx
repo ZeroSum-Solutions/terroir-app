@@ -1,14 +1,12 @@
 "use client";
 
-import { FileText } from "lucide-react";
-
 import type { AnyProposalSummary, AnyProposalView } from "@/domains/agents";
-import type { EvidenceGroup, TurnResult } from "@/domains/agents/conversation";
+import type { EvidenceGroup, ReadLabels, TurnResult } from "@/domains/agents/conversation";
 import type { AssistantScope } from "./assistant-api";
 import { AssistantProposalInline } from "./assistant-proposal-inline";
 import styles from "./pilot-assistant.module.css";
 
-export type ReadStateBadge = "complete" | "lower_bound" | "unavailable";
+export type ReadStateBadge = "complete" | "lower_bound" | "unavailable" | "no_read";
 
 export type AssistantThreadEntry = {
   id: string;
@@ -21,19 +19,14 @@ export type AssistantThreadEntry = {
   reloadedProposal?: { id: string; status: string | null };
 };
 
-const BADGE_LABEL: Record<ReadStateBadge, string> = {
-  complete: "Complete read",
-  lower_bound: "Lower bound",
-  unavailable: "Read unavailable",
+/** Only a reply a person should be careful with carries a label; a full answer or plain help needs none. */
+const BADGE: Partial<Record<ReadStateBadge, { label: string; tone: "hold" | "risk" }>> = {
+  lower_bound: { label: "Partial list", tone: "hold" },
+  unavailable: { label: "Couldn’t check", tone: "risk" },
 };
 
-const BADGE_TONE: Record<ReadStateBadge, "ready" | "hold" | "risk"> = {
-  complete: "ready",
-  lower_bound: "hold",
-  unavailable: "risk",
-};
-
-export function classifyReadStateBadge(result: TurnResult): ReadStateBadge | undefined {
+/** An answer on the wire also says how many lookups failed (`ReadLabels`), though `TurnResult` doesn’t list it. */
+export function classifyReadStateBadge(result: TurnResult & Pick<ReadLabels, "lookupFaults">): ReadStateBadge | undefined {
   if (result.kind === "failed") return "unavailable";
   if (result.kind === "refused") return "unavailable";
   if (result.kind !== "answer") return undefined;
@@ -41,12 +34,12 @@ export function classifyReadStateBadge(result: TurnResult): ReadStateBadge | und
   const unavailableRead =
     result.readState === "failed" ||
     result.readState === "refused" ||
-    result.readState === "no_read" ||
-    (!result.grounded && result.evidence.length === 0);
+    (result.readState === undefined && !result.grounded && result.evidence.length === 0);
   if (unavailableRead) return "unavailable";
+  if (result.readState === "no_read") return "no_read";
 
   const hasPartialRead =
-    result.evidenceTrimmed ||
+    result.evidenceTrimmed || (result.lookupFaults ?? 0) > 0 || result.refusals.length > 0 ||
     Boolean(result.reads?.some((read) => read.truncated || read.uncounted !== undefined));
   return hasPartialRead ? "lower_bound" : "complete";
 }
@@ -62,8 +55,20 @@ function summarizeEvidence(groups: readonly EvidenceGroup[]): { labels: string[]
       labels.push(text);
     }
   }
-  const MAX = 3;
+  const MAX = 12;
   return { labels: labels.slice(0, MAX), overflow: Math.max(0, labels.length - MAX) };
+}
+
+const RELOADED_NOTE: Record<string, string> = {
+  pending: "This is waiting for a decision. You can confirm or reject it on Today.",
+  executed: "This was confirmed. The details are on Today.",
+  rejected: "This was rejected, so stock didn’t change.",
+  failed: "This couldn’t be saved, so stock didn’t change.",
+  stale: "Something changed before this was confirmed, so it wasn’t saved.",
+};
+
+function reloadedNote(status: string | null): string {
+  return (status ? RELOADED_NOTE[status] : undefined) ?? "The details are on Today.";
 }
 
 type Props = {
@@ -73,10 +78,11 @@ type Props = {
 };
 
 export function AssistantThreadItem({ entry, scope, onProposalUpdated }: Props) {
+  const badge = entry.readStateBadge ? BADGE[entry.readStateBadge] : undefined;
   const evidence = entry.evidence && entry.evidence.length > 0 ? summarizeEvidence(entry.evidence) : null;
 
   return (
-    <li className={styles.turnGroup} data-turn={entry.turn}>
+    <li className={styles.turnGroup} data-turn={entry.turn} data-read-state={entry.readStateBadge}>
       <div className={styles.personBubble} data-bubble="user" aria-label="You asked">
         <span className={styles.turnRole}>You</span>
         <p className={styles.bubbleText}>{entry.personText}</p>
@@ -86,33 +92,21 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated }: Props) 
         <div className={styles.assistantMetaRow}>
           <span className={styles.assistantRoleWrap}>
             <span className={styles.orbMini} aria-hidden="true" />
-            <span className={styles.turnRole}>Terroir Assistant</span>
+            <span className={styles.turnRole}>Ask Terroir</span>
           </span>
-          {entry.readStateBadge ? (
-            <span
-              className={styles.statusChip}
-              data-read-state={entry.readStateBadge}
-              data-tone={BADGE_TONE[entry.readStateBadge]}
-            >
-              {BADGE_LABEL[entry.readStateBadge]}
-            </span>
-          ) : null}
+          {badge ? <span className={styles.statusChip} data-tone={badge.tone}>{badge.label}</span> : null}
         </div>
 
         <p className={styles.bubbleText}>{entry.replyText}</p>
 
         {evidence && evidence.labels.length > 0 ? (
-          <div className={styles.evidenceList} aria-label="Evidence sources">
-            {evidence.labels.map((label) => (
-              <span key={label} className={styles.evidenceChip}>
-                <FileText className={styles.evidenceIcon} strokeWidth={1.9} aria-hidden="true" />
-                <span>{label}</span>
-              </span>
-            ))}
-            {evidence.overflow > 0 ? (
-              <span className={styles.evidenceChip}>+{evidence.overflow} more</span>
-            ) : null}
-          </div>
+          <details className={styles.evidence}>
+            <summary className={styles.evidenceSummary}>Records looked at ({evidence.labels.length + evidence.overflow})</summary>
+            <ul className={styles.evidenceList}>
+              {evidence.labels.map((label) => <li key={label}>{label}</li>)}
+              {evidence.overflow > 0 ? <li>and {evidence.overflow} more</li> : null}
+            </ul>
+          </details>
         ) : null}
 
         {entry.proposal ? (
@@ -123,7 +117,7 @@ export function AssistantThreadItem({ entry, scope, onProposalUpdated }: Props) 
           />
         ) : entry.reloadedProposal ? (
           <p className={styles.reloadedProposalNote} role="status">
-            Proposal {entry.reloadedProposal.status ?? "recorded"} · Review on Today to inspect full details.
+            {reloadedNote(entry.reloadedProposal.status)}
           </p>
         ) : null}
       </div>

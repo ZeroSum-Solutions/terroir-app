@@ -91,19 +91,19 @@ function normalizeRoute(route: string): string {
 function classifyFailure(status: number, body: unknown): AssistantApiErrorOutcome {
   const parsed = messageSchema.safeParse(body);
   const serverMessage = parsed.success ? parsed.data.message : null;
-  if (status === 401) return { kind: "signed-out", status, message: serverMessage ?? "Sign in required to use Ask Terroir." };
-  if (status === 403) return { kind: "denied", status, message: serverMessage ?? "Ask Terroir is not enabled for your role on this venue." };
+  if (status === 401) return { kind: "signed-out", status, message: serverMessage ?? "Sign in to use Ask Terroir." };
+  if (status === 403) return { kind: "denied", status, message: serverMessage ?? "Your account can’t use Ask Terroir at this venue." };
   if (status === 400 || status === 404 || status === 409 || status === 422) {
-    return { kind: "conflict", status, message: serverMessage ?? "This thread or proposal changed. Reload and try again." };
+    return { kind: "conflict", status, message: serverMessage ?? "This chat changed somewhere else. Reload and try again." };
   }
-  return { kind: "unavailable", status, message: serverMessage ?? "Ask Terroir is temporarily unavailable." };
+  return { kind: "unavailable", status, message: serverMessage ?? "Ask Terroir isn’t available right now." };
 }
 
 function networkUnavailable(): AssistantApiErrorOutcome {
   const offline = typeof navigator !== "undefined" && navigator.onLine === false;
   return {
     kind: "unavailable",
-    message: offline ? "You appear to be offline. Reconnect and retry." : "Ask Terroir is temporarily unavailable. Please retry.",
+    message: offline ? "You’re offline. Reconnect, then try again." : "Ask Terroir isn’t available right now. Try again in a moment.",
   };
 }
 
@@ -141,12 +141,12 @@ export async function sendAgentTurn(params: SendAgentTurnParams): Promise<Assist
   const raw = res.body && typeof res.body === "object" ? (res.body as Record<string, unknown>) : null;
   const conv = raw?.conversation && typeof raw.conversation === "object" ? (raw.conversation as Record<string, unknown>) : null;
   if (!raw || !conv || typeof conv.id !== "string" || typeof conv.turn !== "number" || typeof raw.message !== "string") {
-    return { kind: "unavailable", message: "Received an unexpected assistant response." };
+    return { kind: "unavailable", message: "Ask Terroir’s answer couldn’t be read. Try again." };
   }
   const hasReplay = raw.replay === true && Boolean(raw.turn && typeof raw.turn === "object");
   const hasResult = !raw.replay && Boolean(raw.result && typeof raw.result === "object" && "kind" in (raw.result as object));
   if (hasReplay || hasResult) return { kind: "ok", data: raw as unknown as TurnSuccessData };
-  return { kind: "unavailable", message: "Received an unexpected assistant response." };
+  return { kind: "unavailable", message: "Ask Terroir’s answer couldn’t be read. Try again." };
 }
 
 export async function reloadConversation(params: {
@@ -156,7 +156,7 @@ export async function reloadConversation(params: {
   const res = await fetchJson(url, { method: "GET" }, params.signal);
   if (!res.ok) return res.outcome;
   const parsed = reloadResponseSchema.safeParse(res.body);
-  return parsed.success ? { kind: "ok", data: parsed.data } : { kind: "unavailable", message: "Could not read saved conversation." };
+  return parsed.success ? { kind: "ok", data: parsed.data } : { kind: "unavailable", message: "This chat couldn’t be loaded." };
 }
 
 export async function forgetConversation(params: {
@@ -166,7 +166,7 @@ export async function forgetConversation(params: {
   const res = await fetchJson(url, { method: "DELETE" }, params.signal);
   if (!res.ok) return res.outcome;
   const parsed = forgetResponseSchema.safeParse(res.body);
-  return parsed.success ? { kind: "ok", data: parsed.data } : { kind: "unavailable", message: "Could not clear conversation." };
+  return parsed.success ? { kind: "ok", data: parsed.data } : { kind: "unavailable", message: "This chat couldn’t be cleared." };
 }
 
 export async function loadProposalDetail(params: {
@@ -176,7 +176,7 @@ export async function loadProposalDetail(params: {
   const res = await fetchJson(`/api/pilot/agent/proposals${query}`, { method: "GET" }, params.signal);
   if (!res.ok) return res.outcome;
   const parsed = proposalResponseSchema.safeParse(res.body);
-  return parsed.success ? { kind: "ok", data: parsed.data } : { kind: "unavailable", message: "Proposal details could not be loaded." };
+  return parsed.success ? { kind: "ok", data: parsed.data } : { kind: "unavailable", message: "The details couldn’t be loaded. Try again." };
 }
 
 export async function decideProposal(params: {
@@ -198,5 +198,5 @@ export async function decideProposal(params: {
   }, params.signal);
   if (!res.ok) return res.outcome;
   const parsed = proposalResponseSchema.safeParse(res.body);
-  return parsed.success ? { kind: "ok", data: parsed.data } : { kind: "unavailable", message: "Proposal update could not be verified." };
+  return parsed.success ? { kind: "ok", data: parsed.data } : { kind: "unavailable", message: "We couldn’t confirm whether that was saved. Check Today before trying again." };
 }

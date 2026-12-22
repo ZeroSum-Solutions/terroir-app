@@ -272,7 +272,7 @@ describe("a count turn, proposed through the turn route and reloaded", () => {
     const response = await get();
     expect(response.status).toBe(200);
     expect((await response.json()).turns).toEqual([{ turn: 1, status: "answered", personText: "Count the reserve on the shelf.",
-      replyText: "I proposed an exact count of 2 items (1 open bottle, 1 sealed lot). Nothing in stock changes until you confirm it.",
+      replyText: "Here’s a count of 1 open bottle and sealed stock to check. Nothing in stock changes until you confirm it.",
       resultKind: "proposal", proposalId, proposalStatus: "executed" }]);
     expect(person.rpcCalls).toEqual([
       { name: "pilot_agent_list_proposals", args: { p_tenant_id: FAKE_BUSINESS_A, p_venue_id: FAKE_VENUE_A1 } },

@@ -108,10 +108,10 @@ describe("demo-model variance handler", () => {
 
     const withoutTool = handleVarianceStep(baseInput({ tools: [] }));
     expect(withoutTool.kind).toBe("say");
-    if (withoutTool.kind === "say") expect(withoutTool.text).toContain("not available");
+    if (withoutTool.kind === "say") expect(withoutTool.text).toContain("Your account can’t compare counts here");
   });
 
-  it("formats grounded expected/counted/attributed/unexplained figures and evidence IDs on step 2", () => {
+  it("says what differs, by how much and what may explain it, in plain words without record ids", () => {
     const step = handleVarianceStep(baseInput({
       messages: [
         { role: "user", text: "Why are we short?" },
@@ -123,13 +123,46 @@ describe("demo-model variance handler", () => {
     expect(step.kind).toBe("say");
     if (step.kind !== "say") return;
     expect(step.text.length).toBeLessThanOrEqual(MAX_VARIANCE_REPLY_CHARS);
-    expect(step.text).toContain("expected 6750 ml");
-    expect(step.text).toContain("counted 4500 ml");
-    expect(step.text).toContain("variance -2250 ml");
-    expect(step.text).toContain("attributed -1500 ml");
-    expect(step.text).toContain("unexplained -750 ml");
-    expect(step.text).toContain(id(302));
-    expect(step.text).toContain(id(202));
+    expect(step.text).toBe([
+      "1 wine of 1 differs between the counts on Dec 20, 4:00 PM and Dec 20, 11:30 PM.",
+      "- Domaine Test · Reserve Pinot · 2021 · 750 ml: 2,250 ml short. Expected 6,750 ml, counted 4,500 ml.",
+      "  May be a pour with no matching sale: 750 ml.",
+      "  May be a voided or refunded sale: 750 ml.",
+      "  Not explained yet: 750 ml.",
+    ].join("\n"));
+    expect(step.text).not.toContain(id(302));
+  });
+
+  it("answers when no till is connected, when nothing can be compared yet, and when the answer can't be read", () => {
+    const reply = (payload: unknown) => {
+      const step = handleVarianceStep(baseInput({
+        messages: [
+          { role: "user", text: "Why are we short?" },
+          { role: "assistant", callId: VARIANCE_CALL_ID, text: JSON.stringify({ tool: EXPLAIN_VARIANCE_TOOL, input: {} }) },
+          { role: "tool", callId: VARIANCE_CALL_ID, text: JSON.stringify(payload) },
+        ],
+      }));
+      if (step.kind !== "say") throw new Error(`asked again instead of answering: ${step.kind}`);
+      return step.text;
+    };
+    const { data } = shortagePayload(), [pkg] = data.packages;
+    const unknown = (reason: string) => ({ status: "unavailable", packageId: pkg.packageId, wineId: pkg.wineId, label: pkg.label, vintageYear: 2021, packageVolumeMl: 750,
+      expectedMl: null, countedMl: 4500, varianceMl: null, attributedMl: null, unexplainedMl: null, reason, message: "Not shown to people.", citations: [] });
+    expect(reply({ truncated: false, data: { ...data, unmappedCount: null } })).toContain("Sales that aren’t matched to a wine couldn’t be checked.");
+    expect(reply({ truncated: false, data: { ...data, status: "unavailable", unmappedCount: null, packages: [] } })).toContain("There’s nothing to compare yet.");
+    expect(reply({ truncated: false, data: { ...data, status: "unavailable", packages: [unknown("incomplete_history")] } })).toContain("There’s nothing to compare yet.");
+    expect(reply({ truncated: false, data: { ...data, status: "unavailable", posIncluded: false, packages: [unknown("incomplete_history")] } })).toContain("Your account can’t see sales here");
+    expect(reply({ truncated: false, data: { ...data, status: "unavailable", packages: [unknown("ambiguous_revision")] } })).toContain("some sales records for this time don’t agree");
+    const cut = reply({ truncated: true, data: { ...data, unmappedCount: 2, status: "unavailable", packages: [unknown("incomplete_history")] } });
+    expect(cut).toContain("None of the wines this could read can be compared yet.");
+    expect(cut).toContain("2 sales aren’t matched to a wine yet."); expect(cut).toContain("This isn’t everything");
+    const same = { ...pkg, varianceMl: 0, countedMl: 6750, attributedMl: 0, unexplainedMl: 0, candidates: [] };
+    const mixed = reply({ truncated: false, data: { ...data, status: "partial", packages: [same, unknown("incomplete_history"), unknown("ambiguous_revision")] } });
+    expect(mixed).toContain("Everything that could be compared matches: 1 wine");
+    expect(mixed).toContain("1 wine couldn’t be compared, because the two counts don’t both cover it fully.");
+    expect(mixed).toContain("1 wine couldn’t be compared, because the sales records for it don’t agree with each other.");
+    expect(reply({ truncated: true, data: { ...data, packages: [same] } })).toContain("Every wine this could read and compare matches: 1 wine");
+    expect(reply({ truncated: false, data: { surprise: true } })).toBe("The counts couldn’t be compared just now. Ask again in a moment.");
   });
 
   it("handles refused tool output, missing POS access, and enforces <= 6,000 char ceiling on large payloads", () => {
@@ -140,7 +173,7 @@ describe("demo-model variance handler", () => {
         { role: "tool", callId: VARIANCE_CALL_ID, text: JSON.stringify({ refused: "forbidden" }) },
       ],
     }));
-    expect(refused).toEqual({ kind: "say", text: "Closing-shift reconciliation was refused (forbidden). Nothing was read." });
+    expect(refused).toEqual({ kind: "say", text: "Your account can’t compare counts here. Ask the restaurant’s owner if you need it." });
 
     const bigPackages = Array.from({ length: 40 }, (_, i) => ({
       ...shortagePayload().data.packages[0],
@@ -157,7 +190,7 @@ describe("demo-model variance handler", () => {
     expect(bigStep.kind).toBe("say");
     if (bigStep.kind !== "say") return;
     expect(bigStep.text.length).toBeLessThanOrEqual(6000);
-    expect(bigStep.text).toContain("omitted");
-    expect(bigStep.text).toContain("Result truncated");
+    expect(bigStep.text).toMatch(/\d+ more differences aren’t shown\./);
+    expect(bigStep.text).toContain("This isn’t everything");
   });
 });

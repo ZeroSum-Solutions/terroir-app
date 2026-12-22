@@ -6,7 +6,6 @@ export {
 export {
   CountProposalCard,
   countStatusText,
-  formatCountItemDelta,
 } from "./count-proposal-card";
 
 export {

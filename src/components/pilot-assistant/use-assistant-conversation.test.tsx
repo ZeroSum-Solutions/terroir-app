@@ -93,6 +93,16 @@ describe("useAssistantConversation session change isolation", () => {
     expect(container.textContent).toContain("Actor B fresh stock reply.");
   });
 
+  it("sends one question once when it is submitted twice in the same moment, and can send the next", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(answerPayload(CONV_A, "6 sealed.")));
+    act(() => root.render(<Harness onState={(state) => { latest = state; }} />));
+    await act(async () => { latest.sendText("What is in stock?"); latest.sendText("What is in stock?"); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(latest.entries).toHaveLength(1);
+    await act(async () => { latest.sendText("Which bottles are open?"); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("aborts in-flight requests and ignores late responses on terroir:session-changed", async () => {
     let capturedSignal: AbortSignal | undefined;
     let resolveFetch!: (response: Response) => void;

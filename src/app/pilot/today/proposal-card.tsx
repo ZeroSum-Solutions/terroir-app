@@ -10,7 +10,7 @@ import { formatVenueTime } from "./venue-time";
 
 const STATUS_TEXT: Record<ProposalView["status"], string> = {
   pending: "Waiting for a decision", executed: "Received", rejected: "Rejected",
-  failed: "Refused by stock", stale: "Out of date: the product or draft changed",
+  failed: "Not saved", stale: "Out of date: the product or draft changed",
 };
 
 export function statusText(proposal: ProposalView): string {
@@ -113,7 +113,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
       </div>
       <p className="break-words rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
         {formatStockEffect(proposal)}
-        Reference: {summary.sourceRef ?? "not given"}. {proposal.proposer === "agent" ? "Suggested by the Terroir assistant." : "Sent for a decision by a team member."}
+        Reference: {summary.sourceRef ?? "not given"}. {proposal.proposer === "agent" ? "Suggested by Ask Terroir." : "Sent for a decision by a team member."}
       </p>
       {proposal.failureCode ? (
         <p role="status" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">

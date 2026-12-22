@@ -3,7 +3,7 @@ import { COUNT_PROPOSAL_KIND, isProposalError, type ProposalView } from "../prop
 import { proposeReceiving, receivingIntentSchema, type ReceivingIntent } from "../receiving-role";
 import { canonicalId, deriveTurnIdentity, type TurnIdentity } from "./ids";
 import type { TurnContext, TurnInput, TurnResult } from "./ports";
-import { proposeCountFromTurn, type OfferedCountItem } from "./propose-count-step";
+import { endedText, proposeCountFromTurn, type OfferedCountItem } from "./propose-count-step";
 
 /**
  * The capabilities `pilot_agent_propose` (0170) checks before it records a
@@ -90,10 +90,10 @@ export function proposalText(view: ProposalView): string {
   const vintage = summary.vintageKind === "year" && summary.vintageYear !== null ? ` ${summary.vintageYear}` : "";
   const wine = summary.wineName ? `${summary.wineName}${vintage}` : "the selected wine";
   const what = `${plural(summary.packageCount, summary.packageKind ?? "package")} of ${wine}`;
-  if (view.undoState === "undone") return `This turn already proposed receiving ${what}. It was confirmed and then undone, so that stock was reversed.`;
-  if (view.status === "pending") return `I proposed receiving ${what}. Nothing is in stock until you confirm it.`;
-  if (view.status === "executed") return `This turn already proposed receiving ${what}, and it was confirmed.`;
-  return `This turn already proposed receiving ${what}. That proposal is ${view.status}.`;
+  if (view.undoState === "undone") return `This message already led to a delivery of ${what}. It was confirmed and then undone, so that stock was reversed.`;
+  if (view.status === "pending") return `Here’s a delivery of ${what} to check. Nothing is in stock until you confirm it.`;
+  if (view.status === "executed") return `This message already led to a delivery of ${what}, and it was confirmed.`;
+  return `This message already led to a delivery of ${what}. ${endedText(view.status, "The wine or its draft")}`;
 }
 
 /**

@@ -3,11 +3,11 @@ import type { TurnFailure, TurnRefusal, TurnResult } from "./ports";
 import { readNotice, withNotice } from "./read-labels";
 
 const REFUSALS: Partial<Record<TurnRefusal, string>> = {
-  capability_missing: "Receiving is not assigned to you here, so I cannot propose it.",
-  intent_invalid: "I can only propose receiving stock, and that request did not fit a receipt.",
-  intent_identity_supplied: "I could not prepare that proposal. Ask again.",
-  intent_ids_not_looked_up: "I can only propose a wine I looked up for this message, so I did not make that proposal. Ask again.",
-  scope_mismatch: "That proposal pointed at another venue, so I did not make it.",
+  capability_missing: "Receiving is not assigned to you here, so a delivery can’t be prepared.",
+  intent_invalid: "That didn’t fit a delivery or a count, so nothing was prepared.",
+  intent_identity_supplied: "That couldn’t be prepared. Ask again.",
+  intent_ids_not_looked_up: "That wine wasn’t looked up for this message, so nothing was prepared. Ask again.",
+  scope_mismatch: "That was for another venue, so nothing was prepared.",
 };
 
 /**
@@ -15,22 +15,22 @@ const REFUSALS: Partial<Record<TurnRefusal, string>> = {
  * receiving; a refusal not listed here falls back to the shared text above.
  */
 const COUNT_REFUSALS: Partial<Record<TurnRefusal, string>> = {
-  intent_invalid: "I can only propose an exact count of items I looked up, and that request did not fit a count.",
-  intent_ids_not_looked_up: "I can only count an item I looked up for this message, so I did not make that proposal. Ask again.",
+  intent_invalid: "That didn’t fit a count, so nothing was prepared.",
+  intent_ids_not_looked_up: "That bottle wasn’t looked up for this message, so no count was prepared. Ask again.",
 };
 
 /** The capability a count lacks, named by what it lets a person do. */
 const COUNT_CAPABILITY_NAMES: Readonly<Record<string, string>> = {
   can_count: "Counting",
-  can_view_catalog: "Viewing the catalog",
+  can_view_catalog: "Looking up wines",
 };
 
 /** Names exactly the missing count capabilities; an unknown or absent list gets a sentence that names none. */
 function countCapabilityMessage(missing: readonly string[] | undefined): string {
   const names = (missing ?? []).map((capability) => COUNT_CAPABILITY_NAMES[capability]);
-  if (names.length === 0 || names.some((name) => name === undefined)) return "A permission a count needs is not assigned to you here, so I cannot propose a count.";
+  if (names.length === 0 || names.some((name) => name === undefined)) return "Something a count needs is not assigned to you here, so no count was prepared.";
   const subject = names.length === 1 ? `${names[0]} is` : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!.toLowerCase()} are`;
-  return `${subject} not assigned to you here, so I cannot propose a count.`;
+  return `${subject} not assigned to you here, so no count was prepared.`;
 }
 
 function refusalMessage(result: Extract<TurnResult, { kind: "refused" }>): string {
@@ -43,15 +43,15 @@ function refusalMessage(result: Extract<TurnResult, { kind: "refused" }>): strin
 }
 
 const FAILURES: Record<TurnFailure, string> = {
-  tool_call_limit: "I could not finish within the lookups I am allowed for one message. Try a narrower request.",
-  step_limit: "I could not finish this request. Try a narrower request.",
-  invalid_step: "I could not finish this request. Nothing was changed.",
-  unknown_tool: "I could not finish this request. Nothing was changed.",
-  tool_error: "I could not finish because a lookup failed. Nothing was changed.",
-  model_unavailable: "The assistant is temporarily unavailable. Retry the same message.",
-  proposal_unavailable: "Proposals are temporarily unavailable. Retry the same message.",
-  context_invalid: "The assistant is temporarily unavailable. Retry the same message.",
-  tools_unavailable: "The assistant is temporarily unavailable. Retry the same message.",
+  tool_call_limit: "That needs too many lookups for one message. Ask about one wine or place.",
+  step_limit: "That couldn’t be finished. Ask about one wine or place.",
+  invalid_step: "That couldn’t be finished. Nothing was changed.",
+  unknown_tool: "That couldn’t be finished. Nothing was changed.",
+  tool_error: "A lookup failed, so that couldn’t be finished. Nothing was changed.",
+  model_unavailable: "Ask Terroir isn’t available right now. Send the same message again in a moment.",
+  proposal_unavailable: "That couldn’t be prepared right now. Send the same message again in a moment.",
+  context_invalid: "Ask Terroir isn’t available right now. Send the same message again in a moment.",
+  tools_unavailable: "Ask Terroir isn’t available right now. Send the same message again in a moment.",
 };
 
 /**

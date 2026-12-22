@@ -29,4 +29,5 @@ export type {
 } from "./ports";
 export { RECEIVE_CAPABILITIES, proposalText } from "./propose-step";
 export { FAULT_BUDGET, TOOL_CALL_CEILING, runTurn } from "./run-turn";
+export type { ReadLabels } from "./read-labels";
 export { AUTHORIZATION_REFUSALS, classifyToolError, type ToolCallRefusal, type ToolErrorOutcome } from "./tool-outcome";

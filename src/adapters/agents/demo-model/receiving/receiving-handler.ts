@@ -6,15 +6,17 @@ import { PACKAGE_KINDS, type CatalogSearchInput, type CatalogSearchOutput } from
 
 export const CATALOG_TOOL_NAME = "catalog_search" as const;
 export const CATALOG_CALL_ID = "guided-catalog-1" as const;
-export const DEFAULT_RECEIVE_SOURCE_REF = "Guided assistant delivery";
+export const DEFAULT_RECEIVE_SOURCE_REF = "Ask Terroir";
 
 const MAX_PACKAGE_COUNT = 2_147_483_647;
 const RECEIVE_REQUIRED_CAPABILITIES = [...RECEIVE_CAPABILITIES["receive.commit"], "can_view_catalog"] as const;
 
 const CAPABILITY_LABELS: Readonly<Record<string, string>> = {
   can_receive: "Receiving",
-  can_view_catalog: "Viewing the catalog",
+  can_view_catalog: "Looking up wines",
 };
+
+const PLURAL_KIND: Readonly<Record<string, string>> = { bottle: "bottles", can: "cans", keg: "kegs", bag_in_box: "boxes" };
 
 export type ReceivingUnit = "bottle" | "case";
 export type ReceivingPackageKind = (typeof PACKAGE_KINDS)[number];
@@ -142,7 +144,10 @@ function readCurrentTurnCatalog(messages: readonly ModelMessage[]): CatalogTurnR
     if (msg.role !== "tool") continue;
     const matched = msg.callId !== undefined && callIds.has(msg.callId);
     const parsed = safeParseJson(msg.text);
-    if (!parsed || typeof parsed !== "object") continue;
+    if (!parsed || typeof parsed !== "object") {
+      if (matched) latest = { status: "error", error: "unreadable" };
+      continue;
+    }
     const record = parsed as Record<string, unknown>;
     const ok = catalogEnvelopeSchema.safeParse(record);
     if (ok.success && (matched || callIds.size === 0)) {
@@ -154,6 +159,9 @@ function readCurrentTurnCatalog(messages: readonly ModelMessage[]): CatalogTurnR
       latest = { status: "refused", code: record.refused, ...(typeof record.note === "string" ? { note: record.note } : {}) };
     } else if (typeof record.error === "string") {
       latest = { status: "error", error: record.error };
+    } else {
+      // An answer this reader can't follow is still an answer: asking again would only return it again.
+      latest = { status: "error", error: "unreadable" };
     }
   }
   return latest;
@@ -169,7 +177,7 @@ function missingPermissionText(missing: readonly string[]): string {
   const subject = labels.length === 1
     ? `${labels[0]} is`
     : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)!.toLowerCase()} are`;
-  return `${subject} not assigned to you here, so I cannot propose a receipt.`;
+  return `${subject} not assigned to you here, so a delivery can’t be prepared. Ask the restaurant’s owner if you need it.`;
 }
 
 function catalogSearchInput(intent: ReceivingIntentDraft): CatalogSearchInput {
@@ -204,37 +212,37 @@ export function handleReceivingStep(input: ModelInput, intent: ReceivingIntentDr
   const missing = missingReceiveCapabilities(input.context.actor.capabilities);
   if (missing.length > 0) return { kind: "say", text: missingPermissionText(missing) };
   if (catalog.status === "refused") {
-    return { kind: "say", text: `Catalog search was refused (${catalog.code}), so I could not prepare a receiving proposal.` };
+    return { kind: "say", text: "The wine list couldn’t be read, so no delivery was prepared." };
   }
   if (catalog.status === "error") {
-    return { kind: "say", text: `Catalog search failed (${catalog.error}), so I could not prepare a receiving proposal.` };
+    return { kind: "say", text: "The wine list couldn’t be read just now, so no delivery was prepared. Try again in a moment." };
   }
   if (!Number.isInteger(intent.quantity) || intent.quantity < 1 || intent.quantity > MAX_PACKAGE_COUNT) {
-    return { kind: "say", text: "Please give a positive whole number of packages to receive. I did not prepare a receiving proposal." };
+    return { kind: "say", text: "Say how many arrived as a whole number, 1 or more. No delivery was prepared." };
   }
 
-  const { wines, asOf, matched, match } = catalog.output;
+  const { wines, matched, match } = catalog.output;
   if (wines.length === 0) {
-    return { kind: "say", text: `No approved catalog wine matched "${intent.wineQuery}" (as of ${asOf}), so I did not prepare a receiving proposal. Please check the wine name or vintage.` };
+    return { kind: "say", text: `Nothing on your wine list matches “${intent.wineQuery}”, so no delivery was prepared. Check the name or vintage, or add the wine to your list first.` };
   }
   if (catalog.truncated || matched > wines.length) {
     const options = wines.slice(0, 6).map((item) => `- ${item.wine}`).join("\n");
-    return { kind: "say", text: `Catalog search results were truncated (${wines.length} of ${matched} shown). Please clarify the exact producer, wine, vintage, and bottle size before I prepare a receiving proposal:\n${options}` };
+    return { kind: "say", text: `${matched} wines match that. Which one arrived? Say it again with the producer, vintage and bottle size:\n${options}` };
   }
   if (wines.length > 1) {
     const options = wines.slice(0, 6).map((item) => `- ${item.wine}`).join("\n");
-    return { kind: "say", text: `Multiple approved wines match "${intent.wineQuery}". Please clarify the exact wine, vintage, and format:\n${options}` };
+    return { kind: "say", text: `More than one wine matches “${intent.wineQuery}”. Which one arrived? Say it again with the vintage and bottle size:\n${options}` };
   }
 
   const target = wines[0];
   if (fieldDisagrees(intent, target)) {
-    return { kind: "say", text: `The closest approved catalog match is ${target.wine}, which differs from the vintage, size, or package you specified. Please confirm the exact wine and format before I propose receiving it.` };
+    return { kind: "say", text: `The closest wine on your list is ${target.wine}, but its vintage, size or container differs from what you said. Say it again with the exact wine to go ahead.` };
   }
   if (match !== "close") {
-    return { kind: "say", text: `Only a partial approved catalog match was found for "${intent.wineQuery}": ${target.wine}. Please confirm the exact wine, vintage, and format before I propose receiving it.` };
+    return { kind: "say", text: `The closest wine on your list is ${target.wine}, which only partly matches “${intent.wineQuery}”. Say it again with the exact wine to go ahead.` };
   }
   if (intent.unit === "case") {
-    return { kind: "say", text: `Matched ${target.wine} (${target.packageKind}, ${target.volumeMl} ml). Because case pack sizes vary (for example 6 or 12 bottles), please specify the exact number of ${target.packageKind}s to receive.` };
+    return { kind: "say", text: `That’s ${target.wine}. Cases hold different numbers, so say how many ${PLURAL_KIND[target.packageKind] ?? "of them"} arrived.` };
   }
 
   return {

@@ -9,11 +9,11 @@ const counted = (reason: TurnRefusal, missingCapabilities?: string[]) =>
 
 /** The receiving sentences, byte for byte as they were before count refusals got their own words. */
 const RECEIVING: [TurnRefusal, string][] = [
-  ["capability_missing", "Receiving is not assigned to you here, so I cannot propose it."],
-  ["intent_invalid", "I can only propose receiving stock, and that request did not fit a receipt."],
-  ["intent_identity_supplied", "I could not prepare that proposal. Ask again."],
-  ["intent_ids_not_looked_up", "I can only propose a wine I looked up for this message, so I did not make that proposal. Ask again."],
-  ["scope_mismatch", "That proposal pointed at another venue, so I did not make it."],
+  ["capability_missing", "Receiving is not assigned to you here, so a delivery can’t be prepared."],
+  ["intent_invalid", "That didn’t fit a delivery or a count, so nothing was prepared."],
+  ["intent_identity_supplied", "That couldn’t be prepared. Ask again."],
+  ["intent_ids_not_looked_up", "That wine wasn’t looked up for this message, so nothing was prepared. Ask again."],
+  ["scope_mismatch", "That was for another venue, so nothing was prepared."],
   ["STOCK_PERMISSION_DENIED", "This action is not assigned to you here."],
 ];
 
@@ -23,11 +23,11 @@ describe("refusal sentences", () => {
   });
 
   it.each([
-    [["can_count"], "Counting is not assigned to you here, so I cannot propose a count."],
-    [["can_view_catalog"], "Viewing the catalog is not assigned to you here, so I cannot propose a count."],
-    [["can_count", "can_view_catalog"], "Counting and viewing the catalog are not assigned to you here, so I cannot propose a count."],
-    [undefined, "A permission a count needs is not assigned to you here, so I cannot propose a count."],
-    [["can_fly"], "A permission a count needs is not assigned to you here, so I cannot propose a count."],
+    [["can_count"], "Counting is not assigned to you here, so no count was prepared."],
+    [["can_view_catalog"], "Looking up wines is not assigned to you here, so no count was prepared."],
+    [["can_count", "can_view_catalog"], "Counting and looking up wines are not assigned to you here, so no count was prepared."],
+    [undefined, "Something a count needs is not assigned to you here, so no count was prepared."],
+    [["can_fly"], "Something a count needs is not assigned to you here, so no count was prepared."],
   ])("names the missing count permission %j truthfully, never receiving", (missing, sentence) => {
     const message = turnResultMessage(counted("capability_missing", missing));
     expect(message).toBe(sentence);
@@ -36,15 +36,15 @@ describe("refusal sentences", () => {
 
   it("speaks of counting for a count that did not fit or named an item it did not look up", () => {
     expect(turnResultMessage(counted("intent_invalid")))
-      .toBe("I can only propose an exact count of items I looked up, and that request did not fit a count.");
+      .toBe("That didn’t fit a count, so nothing was prepared.");
     expect(turnResultMessage(counted("intent_ids_not_looked_up")))
-      .toBe("I can only count an item I looked up for this message, so I did not make that proposal. Ask again.");
+      .toBe("That bottle wasn’t looked up for this message, so no count was prepared. Ask again.");
   });
 
   it("uses the shared sentence for a count refusal with no count wording of its own", () => {
-    expect(turnResultMessage(counted("scope_mismatch"))).toBe("That proposal pointed at another venue, so I did not make it.");
+    expect(turnResultMessage(counted("scope_mismatch"))).toBe("That was for another venue, so nothing was prepared.");
     expect(turnResultMessage(counted("AGENT_COUNT_ITEM_UNAVAILABLE")))
-      .toBe("One of these items cannot be counted here now. Read the stock again and propose a new count.");
+      .toBe("One of these bottles can’t be counted here now. Look at stock again, then count again.");
   });
 
   it("never gives a count refusal a receiving sentence", () => {

@@ -15,14 +15,14 @@ export async function GET(request: Request): Promise<Response> {
     const params = new URL(request.url).searchParams;
     const kind = params.get("kind");
     const id = params.get("proposalId");
-    if (kind !== null && id !== null) return pilotJson("Check the proposal details.", 400);
+    if (kind !== null && id !== null) return pilotJson("Something in this doesn’t fit. Check the details.", 400);
     if (id !== null) {
       const parsed = agentId.safeParse(id);
-      if (!parsed.success) return pilotJson("Check the proposal details.", 400);
+      if (!parsed.success) return pilotJson("Something in this doesn’t fit. Check the details.", 400);
       return proposalJson({ scope, proposal: await createAnyProposalDesk(client).view(scope, parsed.data) });
     }
     if (kind !== null) {
-      if (kind !== COUNT_PROPOSAL_KIND) return pilotJson("Check the proposal details.", 400);
+      if (kind !== COUNT_PROPOSAL_KIND) return pilotJson("Something in this doesn’t fit. Check the details.", 400);
       const { proposals, skipped } = await createAnyProposalDesk(client).listByKind(scope, [COUNT_PROPOSAL_KIND]);
       return proposalJson({ scope, proposals, skipped });
     }
@@ -39,11 +39,11 @@ export async function POST(request: Request): Promise<Response> {
     const body = await readPilotJson(request);
     if (body !== null && typeof body === "object" && (body as { kind?: unknown }).kind === COUNT_PROPOSAL_KIND) {
       const count = countIntentSchema.safeParse(body);
-      if (!count.success) return pilotJson("Check the proposal details.", 400);
+      if (!count.success) return pilotJson("Something in this doesn’t fit. Check the details.", 400);
       return proposalJson({ scope, proposal: await proposeCount(await createProposalOnlyWriter(), scope, count.data) });
     }
     const parsed = receivingIntentSchema.safeParse(body);
-    if (!parsed.success) return pilotJson("Check the proposal details.", 400);
+    if (!parsed.success) return pilotJson("Something in this doesn’t fit. Check the details.", 400);
     const proposal = await proposeReceiving(await createProposalOnlyWriter(), scope, parsed.data);
     return proposalJson({ scope, proposal });
   });

@@ -141,21 +141,21 @@ export function isProposalError(error: unknown): error is ProposalError {
 const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   STOCK_AUTH_REQUIRED: "Sign in required.",
   STOCK_PERMISSION_DENIED: "This action is not assigned to you here.",
-  STOCK_COMMAND_INVALID: "Check the proposal details.",
-  AGENT_PROPOSAL_SCOPE_UNSUPPORTED: "Proposals need a venue.",
-  AGENT_PROPOSAL_DIGEST_MISMATCH: "This proposal changed since you reviewed it. Reload and review it again.",
-  AGENT_PROPOSAL_CLOSED: "This proposal is already decided.",
-  AGENT_PROPOSAL_ALREADY_UNDONE: "This proposal was already undone.",
-  AGENT_PROPOSAL_NOT_EXECUTED: "Only a received proposal can be undone.",
+  STOCK_COMMAND_INVALID: "Something in this doesn’t fit. Check the details.",
+  AGENT_PROPOSAL_SCOPE_UNSUPPORTED: "Choose a venue first.",
+  AGENT_PROPOSAL_DIGEST_MISMATCH: "This changed after you looked at it. Reload and check it again.",
+  AGENT_PROPOSAL_CLOSED: "This is already closed. Reload to see how it ended.",
+  AGENT_PROPOSAL_ALREADY_UNDONE: "This was already undone.",
+  AGENT_PROPOSAL_NOT_EXECUTED: "Only a confirmed delivery can be undone.",
   STOCK_APPROVAL_UNAVAILABLE: "This product is no longer approved for this venue.",
-  STOCK_OPERATION_CONFLICT: "This proposal conflicts with stock that was already recorded.",
+  STOCK_OPERATION_CONFLICT: "Something different was already recorded for this, so it wasn’t saved.",
   STOCK_ALREADY_REVERSED: "This receipt was already reversed.",
-  STOCK_RECEIPT_UNAVAILABLE: "The receipt this proposal recorded is no longer available here.",
+  STOCK_RECEIPT_UNAVAILABLE: "The delivery this recorded is no longer available here.",
   STOCK_LOCATION_UNAVAILABLE: "The receiving location for this venue is not available.",
   STOCK_ACCOUNT_UNAVAILABLE: "The stock account for this venue is not available.",
   STOCK_REVERSAL_UNAVAILABLE: "Bottles from this receipt were already used or moved, so it cannot be undone.",
-  AGENT_COUNT_ITEM_UNAVAILABLE: "One of these items cannot be counted here now. Read the stock again and propose a new count.",
-  AGENT_COUNT_BASIS_CHANGED: "The stock changed since this count was proposed. Propose a new count.",
+  AGENT_COUNT_ITEM_UNAVAILABLE: "One of these bottles can’t be counted here now. Look at stock again, then count again.",
+  AGENT_COUNT_BASIS_CHANGED: "Stock changed after this count was made, so it wasn’t saved. Count again.",
   AGENT_COUNT_UNDO_UNAVAILABLE: "These items were counted or moved after this count, so it cannot be undone.",
   AGENT_COUNT_NOT_EXECUTED: "Only a confirmed count can be undone.",
 };
@@ -167,7 +167,7 @@ export function proposalRefusalMessage(code: ProposalErrorCode): string | undefi
 
 /** Plain sentence for a stored or returned proposal refusal code. */
 export function proposalFailureMessage(code: string): string {
-  return FAILURE_MESSAGES[code as ProposalErrorCode] ?? "Stock refused this proposal.";
+  return FAILURE_MESSAGES[code as ProposalErrorCode] ?? "This couldn’t be saved, so stock didn’t change.";
 }
 
 /** A person's decision. The digest pins the exact proposal they reviewed. */

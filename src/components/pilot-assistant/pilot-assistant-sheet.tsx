@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
-import { Activity, ArrowUp, ChevronRight, ClipboardCheck, Plus, RotateCcw, Sparkles, Wine, X } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowUp, ChevronRight, ClipboardCheck, GlassWater, Plus, RotateCcw, Sparkles, Wine, X } from "lucide-react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
@@ -11,9 +11,9 @@ import { useAssistantConversation } from "./use-assistant-conversation";
 import styles from "./pilot-assistant.module.css";
 
 const STARTER_PROMPTS = [
-  { prompt: "What's in stock here?", title: "What's in stock here?", subtitle: "Inspect bottles, vintages, and current counts on hand", icon: Wine },
-  { prompt: "Count bottles", title: "Count bottles", subtitle: "Draft open bottle levels and sealed cases for review", icon: ClipboardCheck },
-  { prompt: "Explain shift variance", title: "Explain shift variance", subtitle: "Trace missing bottles and unexpected cellar movement", icon: Activity },
+  { prompt: "What's in stock here?", title: "What's in stock here?", chip: "In stock", subtitle: "Every wine, how many bottles, and where they are", icon: Wine },
+  { prompt: "Which bottles are open?", title: "Which bottles are open?", chip: "Open bottles", subtitle: "Open bottles and how much is left in each", icon: GlassWater },
+  { prompt: "Why are we short?", title: "Why are we short?", chip: "Why are we short?", subtitle: "Where the last count and the records don’t agree", icon: ClipboardCheck },
 ] as const;
 
 export type PilotAssistantSheetProps = {
@@ -24,16 +24,18 @@ export type PilotAssistantSheetProps = {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** False while the panel around this sheet is hidden, when nothing can be scrolled into place. */
+  visible?: boolean;
 };
 
 function formatRouteLabel(route: string): string {
   const segment = route.split(/[?#]/, 1)[0]?.split("/").filter(Boolean).at(-1);
-  if (!segment) return "Pilot";
+  if (!segment || segment === "pilot") return "Terroir";
   return segment.replace(/[-_]+/g, " ").replace(/^\w/, (ch) => ch.toUpperCase());
 }
 
 export function PilotAssistantSheet({
-  scope, route, selectedEntity = null, onProposalChanged, open, defaultOpen = true, onOpenChange,
+  scope, route, selectedEntity = null, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
 }: PilotAssistantSheetProps) {
   const headingId = useId();
   const inputId = useId();
@@ -65,6 +67,16 @@ export function PilotAssistantSheet({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, open, onOpenChange]);
 
+  // A new turn opens at its question, so a long answer is read from its first line. Reading back is never interrupted.
+  const threadRef = useRef<HTMLDivElement>(null);
+  const latestTurn = state.entries.at(-1)?.id, openedTurn = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const thread = threadRef.current, turn = thread?.querySelector("[data-turn]:last-child");
+    if (!visible || !isOpen || openedTurn.current === latestTurn) return;
+    openedTurn.current = latestTurn;
+    if (thread && turn && latestTurn) thread.scrollTop += turn.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12;
+  }, [latestTurn, visible, isOpen]);
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     state.sendText(state.draft);
@@ -95,17 +107,16 @@ export function PilotAssistantSheet({
         <div className={styles.headerTop}>
           <div className={styles.statusPill}>
             <span className={styles.orbMini} aria-hidden="true" />
-            <h2 id={headingId} className={styles.title}>Terroir Assistant</h2>
-            <span className={styles.venueBadge} data-testid="assistant-venue-badge">{venueLabel}</span>
+            <h2 id={headingId} className={styles.title}>Ask Terroir</h2>
           </div>
 
           <div className={styles.headerActions}>
-            <button type="button" className={styles.iconButton} onClick={() => void state.reload()} disabled={!state.conversationId || locked} aria-label="Reload conversation" title="Reload conversation">
+            <button type="button" className={styles.iconButton} onClick={() => void state.reload()} disabled={!state.conversationId || locked} aria-label="Reload chat" title="Reload chat">
               <RotateCcw className={styles.icon} aria-hidden="true" />
             </button>
-            <button type="button" className={styles.newThreadBtn} onClick={() => void state.forget()} disabled={(!state.conversationId && isEmpty) || locked} aria-label="New thread" title="Forget and start a new thread">
+            <button type="button" className={styles.newThreadBtn} onClick={() => void state.forget()} disabled={(!state.conversationId && isEmpty) || locked} aria-label="New chat" title="Clear this chat and start a new one">
               <Plus className={styles.icon} aria-hidden="true" />
-              <span>New thread</span>
+              <span>New chat</span>
             </button>
             {onOpenChange ? (
               <button type="button" className={styles.iconButton} onClick={() => setSheetOpen(false)} aria-label="Close Ask Terroir">
@@ -116,6 +127,7 @@ export function PilotAssistantSheet({
         </div>
 
         <div className={styles.contextRow}>
+          <span className={styles.venueBadge} data-testid="assistant-venue-badge">{venueLabel}</span>
           <span className={styles.contextChip} data-testid="assistant-context-badge">
             {formatRouteLabel(route)}{entityLabel ? ` · ${entityLabel}` : ""}
           </span>
@@ -140,7 +152,7 @@ export function PilotAssistantSheet({
         </div>
       ) : null}
 
-      <div className={styles.threadWrap} role="log" aria-live="polite" aria-label="Ask Terroir conversation">
+      <div ref={threadRef} className={styles.threadWrap} role="log" aria-live="polite" aria-label="Ask Terroir conversation">
         {isEmpty ? (
           <div className={styles.heroWrap}>
             <div className={styles.orbBadge} aria-hidden="true">
@@ -149,7 +161,7 @@ export function PilotAssistantSheet({
             <div className={styles.heroCopy}>
               <h3 className={styles.heroTitle}>What&apos;s on your mind in the cellar?</h3>
               <p className={styles.emptyState}>
-                Ask about stock on hand, open bottles, or propose a count for <strong>{venueLabel}</strong>. Nothing changes stock until you confirm.
+                Ask what’s in stock or what’s open at <strong>{venueLabel}</strong>, or tell me what you counted or received. Stock only changes when you confirm.
               </p>
             </div>
             <div className={styles.starterGrid} role="group" aria-label="Quick starter questions">
@@ -190,7 +202,7 @@ export function PilotAssistantSheet({
 
       {!isEmpty ? (
         <div className={styles.quickStrip} role="group" aria-label="Quick starter questions">
-          {STARTER_PROMPTS.map(({ prompt, title }) => (
+          {STARTER_PROMPTS.map(({ prompt, chip }) => (
             <button
               key={prompt}
               type="button"
@@ -198,7 +210,7 @@ export function PilotAssistantSheet({
               disabled={locked}
               onClick={() => state.sendText(prompt)}
             >
-              {title}
+              {chip}
             </button>
           ))}
         </div>
@@ -215,7 +227,7 @@ export function PilotAssistantSheet({
             maxLength={4000}
             placeholder={`Ask about ${venueLabel}…`}
             onChange={(event) => state.setDraft(event.target.value)}
-            disabled={locked}
+            readOnly={locked}
           />
           <button
             type="submit"

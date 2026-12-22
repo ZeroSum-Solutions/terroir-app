@@ -106,7 +106,7 @@ describe("POST /api/pilot/agent/turn", () => {
     const identity = await deriveTurnIdentity(placed());
     expect(body.result.kind).toBe("proposal");
     expect(body.result.proposal).toMatchObject({ id: identity.proposalId, status: "pending" });
-    expect(body.message).toBe("I proposed receiving 6 bottles of Sample Reserve 2019. Nothing is in stock until you confirm it.");
+    expect(body.message).toBe("Here’s a delivery of 6 bottles of Sample Reserve 2019 to check. Nothing is in stock until you confirm it.");
     expect(buildContext).toHaveBeenCalledWith(expect.objectContaining({
       pilot: expect.objectContaining({ actorUserId: FAKE_USER, actorId: FAKE_ACTOR, context: expect.objectContaining({ businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 }) }),
       conversation: { id: ISSUED, turn: 1 }, screen: { route: "/pilot/today" } }));

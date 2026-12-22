@@ -121,8 +121,13 @@ export function useAssistantConversation(params: {
     return () => window.removeEventListener("terroir:session-changed", onSessionChanged);
   }, []);
 
+  // Set before React can redraw, so a second Enter in the same moment finds the first request and stops.
+  const underWay = () => abortRef.current !== null;
+  function settle(signal: AbortSignal) {
+    if (abortRef.current?.signal === signal) abortRef.current = null;
+  }
+
   function startController(): { epoch: number; signal: AbortSignal } {
-    abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     return { epoch: epochRef.current, signal: controller.signal };
@@ -164,12 +169,14 @@ export function useAssistantConversation(params: {
     } catch {
       if (epochRef.current !== epoch) return;
       setBusy(false);
+    } finally {
+      settle(signal);
     }
   }
 
   function sendText(rawText: string) {
     const message = rawText.trim();
-    if (!message || busy || reloading || forgetting) return;
+    if (!message || underWay() || busy || reloading || forgetting) return;
     const screen: AssistantScreen = selectedEntity
       ? { route, entity: { kind: selectedEntity.kind, id: selectedEntity.id } }
       : { route };
@@ -184,7 +191,7 @@ export function useAssistantConversation(params: {
   }
 
   async function reload(targetId = conversationId) {
-    if (!targetId || busy || reloading || forgetting) return;
+    if (!targetId || underWay() || busy || reloading || forgetting) return;
     const { epoch, signal } = startController();
     setReloading(true);
     setAlert(null);
@@ -204,11 +211,13 @@ export function useAssistantConversation(params: {
     } catch {
       if (epochRef.current !== epoch) return;
       setReloading(false);
+    } finally {
+      settle(signal);
     }
   }
 
   async function forget() {
-    if (busy || reloading || forgetting) return;
+    if (underWay() || busy || reloading || forgetting) return;
     if (!conversationId) {
       setStartKey(createAssistantUuid());
       setNextTurn(1);
@@ -236,11 +245,13 @@ export function useAssistantConversation(params: {
     } catch {
       if (epochRef.current !== epoch) return;
       setForgetting(false);
+    } finally {
+      settle(signal);
     }
   }
 
   function retry() {
-    if (!failedAttempt) return;
+    if (!failedAttempt || underWay() || busy || reloading || forgetting) return;
     if (failedAttempt.kind === "turn") void submitTurn(failedAttempt);
     else void reload(failedAttempt.conversationId);
   }
