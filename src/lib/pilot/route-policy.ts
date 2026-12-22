@@ -7,7 +7,7 @@ export type PilotRouteKind =
 const CANDIDATE_PAGES = new Set([
   "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
-  "/pilot/today", "/pilot/tour",
+  "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/team",
 ]);
 
 const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
@@ -51,6 +51,12 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/discovery/advice", new Set(["POST"])],
   ["/api/pilot/discovery/recheck", new Set(["POST"])],
   ["/api/pilot/discovery/facts", new Set(["POST"])],
+  // Restaurant onboarding (0175): the signed-in account's setup, owner-only venues, wine list and team.
+  ["/api/pilot/setup", new Set(["GET", "POST"])],
+  ["/api/pilot/setup/venues", new Set(["POST"])],
+  ["/api/pilot/setup/wines", new Set(["POST"])],
+  ["/api/pilot/team", new Set(["GET", "POST"])],
+  ["/api/pilot/team/revoke", new Set(["POST"])],
 ]);
 
 const REQUIRED_ASSETS = new Set([

@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 143,
+    "extensionDiscoveredCount": 150,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -865,6 +865,30 @@
       "semanticAliasContext": []
     },
     {
+      "operationId": "api:GET:/api/pilot/setup",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/setup",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/setup/venues",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/setup/wines",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
       "operationId": "api:GET:/api/pilot/stock",
       "classification": "extension",
       "concreteRequirementId": null,
@@ -872,6 +896,24 @@
     },
     {
       "operationId": "api:GET:/api/pilot/stock/export",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/team",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/team",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/team/revoke",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []
