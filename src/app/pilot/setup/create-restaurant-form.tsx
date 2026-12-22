@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { createRestaurantResultSchema, SETUP_PLACE_LIMIT, setupNameSchema, setupPlacesSchema } from "@/domains/setup/onboarding-contract";
-import { CARD, finishRequestKey, INPUT, placeLines, readDraft, requestKeyFor, saveDraft, sendSetup, useLeaveGuard } from "./setup-api";
+import { CARD, INPUT, placeLines, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useLeaveGuard } from "./setup-api";
 
 type Draft = { businessName: string; venueName: string; places: string };
 const EMPTY: Draft = { businessName: "", venueName: "", places: "" };
@@ -57,8 +57,8 @@ export function CreateRestaurantForm({ onCreated }: { onCreated: () => void }) {
     setMessage(null);
     const sent = await sendSetup("/api/pilot/setup", createRestaurantResultSchema, { body: { requestKey: requestKeyFor("create", body), ...body } });
     setBusy(false);
+    settleRequestKey("create", sent);
     if (sent.ok || sent.code === "SETUP_ALREADY_OWNS") {
-      finishRequestKey("create");
       saveDraft("create", null);
       setDraft(EMPTY);
       onCreated();

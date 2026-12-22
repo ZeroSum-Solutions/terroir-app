@@ -4,7 +4,7 @@ import { useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { addWinesResultSchema, SETUP_WINE_BATCH_LIMIT, wineLineSchema, type AddWinesResult, type WineLine } from "@/domains/setup/onboarding-contract";
 import { describeVintage, describeVolume, parseWineList, wineIdentity, type WineProblem } from "@/domains/setup/wine-csv";
-import { finishRequestKey, INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, useLeaveGuard } from "./setup-api";
+import { INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useLeaveGuard } from "./setup-api";
 import { WineLineForm } from "./wine-line-form";
 
 type Reviewed = { line: WineLine; assumedSize: boolean };
@@ -74,8 +74,8 @@ export function WineEntry({ businessId, venueId, venueName, onSaved }: { busines
     setMessage(null);
     const sent = await sendSetup("/api/pilot/setup/wines", addWinesResultSchema, { body: { requestKey: requestKeyFor(slot, body), ...body } });
     setBusy(false);
+    settleRequestKey(slot, sent);
     if (!sent.ok) { setMessage(sent.message); return; }
-    finishRequestKey(slot);
     setDraft({ paste: "", review: [] });
     setProblems([]);
     setResult(sent.data);

@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SETUP_VENUE_LIMIT, setupNameSchema, venueResultSchema, type SetupStatus } from "@/domains/setup/onboarding-contract";
 import { placesProblem } from "./create-restaurant-form";
-import { finishRequestKey, INPUT, placeLines, requestKeyFor, sendSetup, useLeaveGuard } from "./setup-api";
+import { INPUT, placeLines, requestKeyFor, sendSetup, settleRequestKey, useLeaveGuard } from "./setup-api";
 
 type Venue = SetupStatus["owned"][number]["venues"][number];
 
@@ -72,8 +72,8 @@ export function AddVenueForm({ businessId, venueCount, onAdded }: { businessId: 
     setMessage(null);
     const sent = await sendSetup("/api/pilot/setup/venues", venueResultSchema, { body: { ...body, requestKey: requestKeyFor(`venue:${businessId}`, body) } });
     setBusy(false);
+    settleRequestKey(`venue:${businessId}`, sent);
     if (!sent.ok) { setMessage(sent.message); return; }
-    finishRequestKey(`venue:${businessId}`);
     setName("");
     setRooms("");
     onAdded(sent.data.venueId);

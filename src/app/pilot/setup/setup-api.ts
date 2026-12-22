@@ -67,6 +67,17 @@ export function finishRequestKey(slot: string): void {
   } catch { /* Nothing to keep. */ }
 }
 
+/**
+ * After an answer: a refusal the server gave for this request ends its key, so the same body is sent fresh next time
+ * (a stored answer is never given back once access is lost). The key stays only when the outcome is unknown:
+ * no answer, a sign-in answer (the route checks the session again after the work, so the change may be saved),
+ * a timeout, a busy or failed server, or an answer the page could not read.
+ */
+export function settleRequestKey(slot: string, sent: Sent<unknown>): void {
+  if (!sent.ok && (sent.status === 0 || sent.status === 401 || sent.status === 408 || sent.status === 429 || sent.status >= 500)) return;
+  finishRequestKey(slot);
+}
+
 export function readDraft(slot: string): string | null {
   try { return sessionStorage.getItem(`terroir:pilot-setup:draft:${slot}`); } catch { return null; }
 }
