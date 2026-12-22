@@ -8,7 +8,8 @@
 // cross-tenant reads to refuse it, with the stock ledger left unchanged. The
 // one write it may make is its own chat state through the three 0171
 // conversation functions (see ALLOWED_CONVERSATION_FUNCTIONS), and only for
-// its own conversation in its own venue.
+// its own conversation in its own venue. Like any signed-in account it may also
+// open a restaurant of its own (see OWN_RESTAURANT_FUNCTION), never change this one.
 //
 // Runs only through `pnpm verify:phase <this file>`, which verifies the local
 // stack and hands over the live variables with its marker; live variables
@@ -35,8 +36,16 @@ const PILOT_WRITERS = [
   "pilot_agent_undo", "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_collection", "pilot_commit_count",
   "pilot_commit_physical_service", "pilot_commit_pos", "pilot_commit_pos_import", "pilot_commit_pos_mapping",
   "pilot_commit_prepared_receiving_cost", "pilot_commit_receipt", "pilot_commit_venue_place",
-  "pilot_materialize_bottles", "pilot_read_receiving_cost_draft", "pilot_write_receiving_cost_draft",
+  "pilot_materialize_bottles", "pilot_read_receiving_cost_draft", "pilot_setup_add_venue", "pilot_setup_add_wines",
+  "pilot_setup_update_venue", "pilot_team_list", "pilot_team_revoke", "pilot_team_set_access", "pilot_write_receiving_cost_draft",
 ] as const;
+
+/**
+ * 0175 lets any signed-in account open one restaurant of its own. It names no
+ * business, so it cannot reach the one the agent views; not called here because a
+ * restaurant is never deleted. The onboarding live suite covers it.
+ */
+const OWN_RESTAURANT_FUNCTION = "pilot_setup_create_restaurant";
 
 /**
  * The 0171 conversation functions, the only non-read-only pilot functions the
@@ -182,6 +191,20 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
       return { ...physical, p_command: {
         version: 1, kind: "create", placeId: randomUUID(), parentId: randomUUID(), placeKind: "room", name: "Agent denial room",
       } };
+    case "pilot_setup_add_venue":
+      return { p_request_key: randomUUID(), p_business_id: business, p_venue_name: "Agent denial venue", p_places: [] };
+    case "pilot_setup_update_venue":
+      return { p_business_id: business, p_venue_id: venue, p_venue_name: "Agent denial venue", p_places: [] };
+    case "pilot_setup_add_wines":
+      return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_wines: [
+        { producerName: "Agent denial", wineName: "Agent denial", vintageKind: "non_vintage", vintageYear: null, volumeMl: 750, packageKind: "bottle" },
+      ] };
+    case "pilot_team_list":
+      return { p_business_id: business };
+    case "pilot_team_revoke":
+      return { p_business_id: business, p_grant_id: randomUUID() };
+    case "pilot_team_set_access":
+      return { p_business_id: business, p_venue_id: venue, p_email: fixture.actors.agent.email, p_role: "manager" };
     default:
       return physical;
   }
@@ -199,11 +222,13 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
   }, 30_000);
 
   test("the pinned writer list matches every non-read-only pilot function or procedure authenticated can execute", () => {
-    const executable = ownerQuery(`
+    const all = ownerQuery(`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname like 'pilot\\_%' and p.prokind in ('f', 'p') and p.provolatile = 'v'
         and has_function_privilege('authenticated', p.oid, 'EXECUTE')
       order by 1`);
+    expect(all).toContain(OWN_RESTAURANT_FUNCTION);
+    const executable = all.filter((name) => name !== OWN_RESTAURANT_FUNCTION);
     const migrationFunctions = createdPilotFunctions(readFileSync(CONVERSATION_MIGRATION, "utf8"));
     expect(writerPinProblems(executable, PILOT_WRITERS, ALLOWED_CONVERSATION_FUNCTIONS, migrationFunctions)).toEqual([]);
     expect(executable).toEqual([...PILOT_WRITERS, ...ALLOWED_CONVERSATION_FUNCTIONS].sort());
@@ -276,7 +301,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     const result = await agent.rpc(name, writerCall(name));
     expect(result.data ?? null).toBeNull();
     expect(result.error?.code).toBe("42501");
-    expect(result.error?.message).toMatch(/_DENIED$/);
+    expect(result.error?.message).toMatch(/^pilot_(setup|team)_/.test(name) ? /^SETUP_NOT_OWNER$/ : /_DENIED$/);
     expect(mutableRowCounts()).toEqual(before);
   });
 
