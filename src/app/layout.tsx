@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./lit-rack-fonts.css";
 import "./globals.css";
 import "./lit-rack.css";
+import { THEME_COLORS } from "@/lib/theme/theme-colors";
 
 export const metadata: Metadata = {
   title: {
@@ -22,8 +23,8 @@ export const viewport: Viewport = {
   maximumScale: 5,
   userScalable: true,
   themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#0A0C11" },
-    { media: "(prefers-color-scheme: light)", color: "#F4F5F8" },
+    { media: "(prefers-color-scheme: dark)", color: THEME_COLORS.dark },
+    { media: "(prefers-color-scheme: light)", color: THEME_COLORS.light },
   ],
   viewportFit: "cover",
 };
@@ -35,9 +36,9 @@ export const viewport: Viewport = {
  * the prefers-color-scheme blocks in globals.css. An explicit choice
  * also overrides both theme-color metas so browser/PWA chrome matches
  * the page rather than the system scheme (ThemeToggle keeps them in
- * sync on later changes; hexes hand-synced with viewport.themeColor).
+ * sync on later changes). Colours come from the shared theme module.
  */
-const themeInitScript = `try{var t=localStorage.getItem("terroir-theme");if(t==="light"||t==="dark"){document.documentElement.dataset.theme=t;var c=t==="dark"?"#0A0C11":"#F4F5F8";document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.setAttribute("content",c)})}}catch(e){}`;
+const themeInitScript = `try{var t=localStorage.getItem("terroir-theme");if(t==="light"||t==="dark"){document.documentElement.dataset.theme=t;var c=t==="dark"?${JSON.stringify(THEME_COLORS.dark)}:${JSON.stringify(THEME_COLORS.light)};document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.setAttribute("content",c)})}}catch(e){}`;
 
 export default function RootLayout({
   children,

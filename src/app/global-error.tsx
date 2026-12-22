@@ -10,22 +10,23 @@
  *
  * Styling is inline because this component renders its own <html>
  * and <body> — Tailwind + the root-layout font classes don't apply
- * when the root layout itself crashed. Colors mirror the DESIGN.md
- * ("Terroir — Cantina") tokens and must be hand-synced when the
- * contract changes. Both modes are carried by the --ge-* vars below;
+ * when the root layout itself crashed. Colors come from the DESIGN.md
+ * tokens in src/lib/theme/theme-colors.ts, which a test keeps in step. Both modes are carried by the --ge-* vars below;
  * the init script re-applies a stored explicit choice because React
  * re-renders <html> here, dropping the boot script's data-theme.
  */
 
 import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
+import { STANDALONE_PALETTE, type StandalonePalette } from "@/lib/theme/theme-colors";
 
 const themeInitScript = `try{var t=localStorage.getItem("terroir-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
 
+const vars = (p: StandalonePalette) => `--ge-canvas:${p.canvas};--ge-ink:${p.ink};--ge-grey:${p.grey};--ge-primary:${p.primary};--ge-primary-ink:${p.primaryInk}`;
 const palette = `
-:root{--ge-canvas:#F4F5F6;--ge-ink:#0B0D10;--ge-grey:#626B72;--ge-primary:#96122A;color-scheme:light}
-[data-theme="dark"]{--ge-canvas:#07080A;--ge-ink:#EEF1F4;--ge-grey:#79838B;--ge-primary:#D01A3C;color-scheme:dark}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]):not([data-theme="dark"]){--ge-canvas:#07080A;--ge-ink:#EEF1F4;--ge-grey:#79838B;--ge-primary:#D01A3C;color-scheme:dark}}
+:root{${vars(STANDALONE_PALETTE.light)};color-scheme:light}
+[data-theme="dark"]{${vars(STANDALONE_PALETTE.dark)};color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]):not([data-theme="dark"]){${vars(STANDALONE_PALETTE.dark)};color-scheme:dark}}
 `;
 
 export default function GlobalError({
@@ -105,7 +106,7 @@ export default function GlobalError({
             style={{
               display: "inline-block",
               background: "var(--ge-primary)",
-              color: "#ffffff",
+              color: "var(--ge-primary-ink)",
               padding: "12px 24px",
               borderRadius: "999px",
               fontSize: "14px",

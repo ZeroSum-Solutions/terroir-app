@@ -1,11 +1,7 @@
 /* Shared Pilot Shell — Global Ask Terroir trigger & drawer (Prism Silky Slate + Merlot Red). */
-.triggerWrap {
-  position: fixed;
-  z-index: var(--z-chrome);
-  inset-inline-end: calc(16px + env(safe-area-inset-right, 0px));
-  inset-block-end: calc(var(--safe-bottom) + 16px);
-}
-.triggerWrap[data-has-tabs="true"] { inset-block-end: calc(var(--chrome-tabbar-total) + 12px); }
+/* The drawer's own trigger sits in flow wherever the drawer is mounted; the
+   pilot shell places AskTerroirButton in its navigation instead. */
+.triggerWrap { display: inline-flex; }
 
 .triggerButton {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -134,13 +130,6 @@
     padding: 0; border-radius: 24px;
     border: 1px solid color-mix(in srgb, var(--t-rule-strong) 84%, rgba(255, 255, 255, 0.16));
     animation: askDrawerIn var(--motion-normal) var(--ease-standard);
-  }
-}
-
-@media (min-width: 1024px) {
-  .triggerWrap, .triggerWrap[data-has-tabs="true"] {
-    inset-block-end: calc(var(--safe-bottom) + 24px);
-    inset-inline-end: calc(24px + env(safe-area-inset-right, 0px));
   }
 }
 

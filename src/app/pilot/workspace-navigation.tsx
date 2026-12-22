@@ -1,52 +1,42 @@
 "use client";
 
 import Link from "next/link";
-import { Archive, Compass, ListChecks, PackageOpen, SlidersHorizontal, Sun, Wine } from "lucide-react";
+import { LogIn, Map as MapIcon, SlidersHorizontal } from "lucide-react";
 import { LitRackMark } from "@/components/terroir-ui/lit-rack-mark";
 import { ThemeToggle } from "@/app/(app)/theme-toggle";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext, type WorkspacePath } from "@/domains/personas/workspace-context";
+import { useEffect, useState, type MouseEvent } from "react";
+import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { installPilotSessionBridge, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
-import { GlobalAskDrawer } from "./shell";
+import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, manageEntries, workEntries, type NavigationEntry } from "./shell";
+import { useSettingsMenu } from "./shell/settings-menu";
+import { useWideLayout } from "./shell/use-wide-layout";
+import { VenueSwitcher } from "./shell/venue-switcher";
+import { homeRedirect } from "./home/home-destination";
 
 type NavigationState = { kind: "ready"; sessionRevision: number; contexts: WorkspaceContext[] } | { kind: "loading" | "signed-out" | "unavailable" };
 
-function firstPath(context: WorkspaceContext): WorkspacePath {
-  if (context.kind === "personal") return context.capabilities.collection ? "/pilot/collection" : "/pilot/discovery";
-  return "/pilot/today";
+/** Client navigation that first asks open screens whether leaving is safe. */
+function guarded(href: string) {
+  return (event: MouseEvent<HTMLAnchorElement>) => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); };
 }
 
-function sections(context: WorkspaceContext): { path: WorkspacePath; label: string }[] {
-  if (context.kind === "personal") return [
-    ...(context.capabilities.collection ? [{ path: "/pilot/collection" as const, label: "Collection" }] : []),
-    { path: "/pilot/discovery", label: "Discover" },
-  ];
-  return [
-    { path: "/pilot/today", label: "Today" },
-    ...(context.capabilities.service ? [{ path: "/pilot/service" as const, label: "Service" }] : []),
-    ...(context.capabilities.receive || context.capabilities.correct ? [{ path: "/pilot/receiving" as const, label: "Receive" }] : []),
-    ...(context.capabilities.count ? [{ path: "/pilot/count" as const, label: "Count" }] : []),
-    { path: "/pilot/discovery", label: "Discover" },
-  ];
-}
-
-function SectionIcon({ path }: { path: WorkspacePath }) {
-  const Icon = path === "/pilot/today" ? Sun
-    : path === "/pilot/service" ? Wine
-    : path === "/pilot/receiving" ? PackageOpen
-    : path === "/pilot/count" ? ListChecks
-    : path === "/pilot/collection" ? Archive
-    : Compass;
-  return <Icon size={22} strokeWidth={1.75} aria-hidden="true" />;
+function EntryLinks({ entries, pathname }: { entries: NavigationEntry[]; pathname: string }) {
+  return entries.map(({ pathname: path, href, label, Icon }) => (
+    <Link key={path} href={href} onClick={guarded(href)} aria-current={pathname === path ? "page" : undefined} className="focus-ring">
+      <Icon size={22} strokeWidth={1.75} aria-hidden="true" /><span>{label}</span>
+    </Link>
+  ));
 }
 
 export function WorkspaceNavigation() {
   const pathname = usePathname();
   const params = useSearchParams();
   const router = useRouter();
+  const wide = useWideLayout();
   const [state, setState] = useState<NavigationState>({ kind: "loading" });
   const [sessionRevision, setSessionRevision] = useState(0);
+  const settings = useSettingsMenu(`${sessionRevision}:${pathname}?${params.toString()}`);
 
   useEffect(() => {
     const disposeBridge = installPilotSessionBridge();
@@ -68,49 +58,54 @@ export function WorkspaceNavigation() {
     return () => controller.abort();
   }, [pathname, sessionRevision]);
 
+  const ready = state.kind === "ready" && state.sessionRevision === sessionRevision;
+  const contexts = ready ? state.contexts : [];
+  const destination = ready ? homeRedirect(pathname, contexts) : null;
+  useEffect(() => { if (destination && requestWorkspaceNavigation(destination)) router.replace(destination); }, [destination, router]);
+
   if (pathname === "/pilot/design" || pathname.startsWith("/pilot/design/")) return null;
-  const contexts = state.kind === "ready" && state.sessionRevision === sessionRevision ? state.contexts : [];
   const current = selectedWorkspace(contexts, params);
-  const showTourLink = pathname !== "/pilot/tour"
-    && !pathname.startsWith("/pilot/tour/")
+  const onTour = pathname === "/pilot/tour" || pathname.startsWith("/pilot/tour/");
+  const showTourLink = !onTour
     && (state.kind === "signed-out" || (state.kind === "ready" && (!current || pathname === "/pilot/discovery")));
+  const askAvailable = ready && isAskAvailable(pathname, contexts);
+  const manage = current ? manageEntries(current) : [];
+  const ask = askAvailable ? <AskTerroirButton className="lit-rack-ask focus-ring" /> : null;
+  const choose = (next: WorkspaceContext) => {
+    const href = workspaceHref(firstPath(next), next);
+    if (requestWorkspaceNavigation(href)) router.push(href);
+  };
+  const personalize = current ? workspaceHref("/pilot/start", current) : null;
 
   return (
     <>
-      <header className="lit-rack-workspace">
-        <div>
+      <header className="lit-rack-workspace" data-has-venue={current ? "true" : "false"}>
+        <div className="lit-rack-rail">
           <div className="lit-rack-bar">
-            <Link href="/pilot" onClick={(event) => { if (!requestWorkspaceNavigation("/pilot")) event.preventDefault(); }} className="lit-rack-brand focus-ring" aria-label="Terroir home"><LitRackMark /> <span>terroir</span></Link>
-            {current ? (
-              <label className="lit-rack-workspace-picker">
-                <span className="sr-only">Authenticated workspace</span>
-                <select value={workspaceKey(current)} onChange={(event) => {
-                  const next = contexts.find((context) => workspaceKey(context) === event.target.value);
-                  if (next) { const href = workspaceHref(firstPath(next), next); if (requestWorkspaceNavigation(href)) router.push(href); }
-                }} className="focus-ring">
-                  {contexts.map((context) => <option key={workspaceKey(context)} value={workspaceKey(context)}>{context.kind === "business" ? `${context.venueName} · ${context.tenantName}` : `${context.tenantName} · Personal`}</option>)}
-                </select>
-              </label>
-            ) : null}
-            {current ? <Link href={workspaceHref("/pilot/start", current)} onClick={(event) => { if (!requestWorkspaceNavigation(workspaceHref("/pilot/start", current))) event.preventDefault(); }} className="lit-rack-personalize focus-ring" aria-label="Personalize"><SlidersHorizontal size={20} aria-hidden="true" /><span className="lit-rack-personalize-label">Personalize</span></Link> : null}
-          </div>
-          <div className="lit-rack-theme flex flex-wrap items-center justify-between gap-xs">
-            <ThemeToggle />
-            {showTourLink ? (
-              <Link
-                href="/pilot/tour"
-                onClick={(event) => { if (!requestWorkspaceNavigation("/pilot/tour")) event.preventDefault(); }}
-                className="inline-flex min-h-11 items-center rounded-md px-sm text-body-sm text-ink-soft hover:bg-wash focus-ring"
-              >
-                Sample tour
-              </Link>
-            ) : null}
+            <Link href="/pilot" onClick={guarded("/pilot")} className="lit-rack-brand focus-ring" aria-label="Terroir home"><LitRackMark /> <span className="lit-rack-wordmark">terroir</span></Link>
+            {current ? <VenueSwitcher contexts={contexts} current={current} onChoose={choose} /> : <span className="lit-rack-bar-spacer" />}
+            {wide ? null : ask}
+            {settings.toggle}
           </div>
           {current ? <nav aria-label="Workspace sections" className="lit-rack-tabs">
-            {sections(current).map(({ path, label }) => <Link key={path} href={workspaceHref(path, current)} onClick={(event) => { if (!requestWorkspaceNavigation(workspaceHref(path, current))) event.preventDefault(); }} aria-current={pathname === path ? "page" : undefined} className="focus-ring"><SectionIcon path={path} /><span>{label}</span></Link>)}
-          </nav> : contexts.length > 0 ? <nav aria-label="Choose an authenticated workspace" className="lit-rack-chooser">
-            {contexts.map((context) => <Link key={workspaceKey(context)} href={workspaceHref(firstPath(context), context)} onClick={(event) => { if (!requestWorkspaceNavigation(workspaceHref(firstPath(context), context))) event.preventDefault(); }} className="focus-ring">{context.tenantName}{context.kind === "business" ? ` · ${context.venueName}` : " · Personal"}</Link>)}
-          </nav> : state.kind === "unavailable" ? <div className="lit-rack-chooser"><p className="text-control text-grey">Workspace navigation is unavailable.</p><button type="button" className="mt-xs min-h-11 rounded-pill border border-rule px-md text-control focus-ring" onClick={() => setSessionRevision((value) => value + 1)}>Retry navigation</button></div> : null}
+            <EntryLinks entries={workEntries(current)} pathname={pathname} />
+          </nav> : contexts.length > 0 ? <nav aria-label="Choose a workspace" className="lit-rack-chooser">
+            {contexts.map((context) => { const href = workspaceHref(firstPath(context), context); return <Link key={workspaceKey(context)} href={href} onClick={guarded(href)} className="focus-ring">{context.kind === "business" ? `${context.venueName} · ${context.tenantName}` : `${context.tenantName} · Personal`}</Link>; })}
+          </nav> : state.kind === "unavailable" ? <div className="lit-rack-chooser"><p>Workspace navigation is unavailable.</p><button type="button" className="focus-ring" onClick={() => setSessionRevision((value) => value + 1)}>Try again</button></div> : null}
+          {wide ? ask : null}
+          {settings.panel(<>
+            {manage.length > 0 ? <nav aria-label="Manage" className="lit-rack-manage">
+              <p className="lit-rack-section-label">Manage</p>
+              <EntryLinks entries={manage} pathname={pathname} />
+            </nav> : null}
+            <div className="lit-rack-settings-links">
+              {personalize ? <Link href={personalize} onClick={guarded(personalize)} className="focus-ring" aria-current={pathname === "/pilot/start" ? "page" : undefined}><SlidersHorizontal size={20} strokeWidth={1.75} aria-hidden="true" /><span>Personalize</span></Link> : null}
+              {showTourLink ? <Link href="/pilot/tour" onClick={guarded("/pilot/tour")} className="focus-ring"><MapIcon size={20} strokeWidth={1.75} aria-hidden="true" /><span>Sample tour</span></Link> : null}
+              {/* Plain link: /login is a document-only entrance. */}
+              {state.kind === "signed-out" ? <a href="/login" onClick={guarded("/login")} className="focus-ring"><LogIn size={20} strokeWidth={1.75} aria-hidden="true" /><span>Sign in</span></a> : null}
+            </div>
+            <ThemeToggle className="lit-rack-theme" />
+          </>)}
         </div>
       </header>
       <GlobalAskDrawer
@@ -118,6 +113,7 @@ export function WorkspaceNavigation() {
         contexts={contexts}
         current={current}
         sessionRevision={sessionRevision}
+        showTrigger={false}
       />
     </>
   );
