@@ -1,0 +1,52 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { clearSetupStorage, readDraft, requestKeyFor, saveDraft, settleRequestKey, type Sent } from "./setup-api";
+
+const ACCOUNT = "00000000-0000-4000-8000-0000000000a1";
+const OTHER = "00000000-0000-4000-8000-0000000000b2";
+
+const body = { businessName: "North", venueName: "Bar", places: [] };
+const refused = (status: number, code: string): Sent<unknown> => ({ ok: false, status, code, message: "" });
+
+afterEach(() => sessionStorage.clear());
+
+describe("request keys after an answer", () => {
+  it("drops the key after a refusal, so a lost-access replay is never sent again", () => {
+    const first = requestKeyFor(ACCOUNT, "create", body);
+    settleRequestKey(ACCOUNT, "create", refused(403, "SETUP_NOT_OWNER"));
+    expect(requestKeyFor(ACCOUNT, "create", body)).not.toBe(first);
+  });
+
+  it("drops the key after a success", () => {
+    const first = requestKeyFor(ACCOUNT, "create", body);
+    settleRequestKey(ACCOUNT, "create", { ok: true, data: {} });
+    expect(requestKeyFor(ACCOUNT, "create", body)).not.toBe(first);
+  });
+
+  it.each([
+    [0, "OFFLINE"], [401, "HTTP_401"], [408, "SETUP_REQUEST_TIMEOUT"], [429, "HTTP_429"], [502, "SETUP_UNREADABLE"], [503, "SETUP_BUSY"], [503, "SETUP_UNAVAILABLE"],
+  ])("keeps the key while the outcome is unknown (%i %s)", (status, code) => {
+    const first = requestKeyFor(ACCOUNT, "create", body);
+    settleRequestKey(ACCOUNT, "create", refused(status, code));
+    expect(requestKeyFor(ACCOUNT, "create", body)).toBe(first);
+  });
+});
+
+describe("storage per account", () => {
+  it("keeps each account's typing and keys apart", () => {
+    saveDraft(ACCOUNT, "create", "first");
+    const key = requestKeyFor(ACCOUNT, "create", body);
+    expect(readDraft(OTHER, "create")).toBeNull();
+    expect(requestKeyFor(OTHER, "create", body)).not.toBe(key);
+  });
+
+  it("removes what other accounts and older unscoped entries left, and keeps the named account's", () => {
+    saveDraft(ACCOUNT, "create", "mine");
+    saveDraft(OTHER, "create", "theirs");
+    requestKeyFor(OTHER, "create", body);
+    sessionStorage.setItem("terroir:pilot-setup:draft:create", "unscoped");
+    sessionStorage.setItem("terroir:other", "kept");
+    clearSetupStorage(ACCOUNT);
+    expect(readDraft(ACCOUNT, "create")).toBe("mine");
+    expect(Array.from({ length: sessionStorage.length }, (_, index) => sessionStorage.key(index)).sort()).toEqual(["terroir:other", `terroir:pilot-setup:${ACCOUNT}:draft:create`]);
+  });
+});

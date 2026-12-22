@@ -39,6 +39,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/agent_stock_summary.test.sql",
   "supabase/tests/descriptor_families.test.sql",
   "supabase/tests/identity_merge.test.sql",
+  "supabase/tests/restaurant_onboarding.test.sql",
   "supabase/tests/shared_runtime_behaviors.sql",
   "supabase/tests/wine_profile_cellar_context.test.sql",
   "supabase/tests/wine_profile_house_profile.test.sql",
@@ -77,17 +78,21 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0174_agent_stock_summary", up: "supabase/migrations/0174_agent_stock_summary.sql",
   down: "supabase/migrations/down/0174_agent_stock_summary.down.sql",
+}, {
+  name: "0175_restaurant_onboarding", up: "supabase/migrations/0175_restaurant_onboarding.sql",
+  down: "supabase/migrations/down/0175_restaurant_onboarding.down.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */
 export const CONCURRENCY_CONTRACT_SUITES = [
   "supabase/tests/0164-concurrency/source_contract.test.py", "supabase/tests/0168-exact-count/source_contract.test.py",
-  "supabase/tests/0169-abandon-prepared/source_contract.test.py",
+  "supabase/tests/0169-abandon-prepared/source_contract.test.py", "supabase/tests/0175-concurrency/source_contract.test.py",
 ];
 
 /** Directories holding multi-session concurrency helper SQL or included fixtures. */
 export const CONCURRENCY_HELPER_DIRS = [
   "supabase/tests/0153-concurrency", "supabase/tests/0164-concurrency", "supabase/tests/0168-exact-count", "supabase/tests/0169-abandon-prepared",
+  "supabase/tests/0175-concurrency",
 ];
 export const FIXTURE_DIR = "supabase/tests/fixtures";
 

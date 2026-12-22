@@ -1,6 +1,6 @@
 # Pilot action map
 
-Assistant can propose: 2 of 22 write actions.
+Assistant can propose: 2 of 27 write actions.
 
 Each row of the table below is marked "assistant can propose: yes" or "no". This file is generated from
 `src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,
@@ -63,6 +63,11 @@ The receiving route is a person's direct commit, so it is `no`. `confirm`, `reje
 | Recheck advice candidates | `src/app/api/pilot/discovery/recheck/route.ts` | POST | other | `readAdviceCandidates` | `/pilot/discovery` | no |  | Read in effect; no database write seen. |
 | Sign in | `src/app/api/pilot/session/route.ts` | POST | permissions | Supabase `createClient` | `/login` (`src/app/login/password-form.tsx`), `/pilot` | no |  | Sets the session cookie. |
 | Sign out | `src/app/api/pilot/session/route.ts` | DELETE | permissions | Supabase `createClient` | `/pilot` | no |  | Clears the session cookie. |
+| Create a restaurant | `src/app/api/pilot/setup/route.ts` | POST | permissions, other | `createRestaurant` (`pilot_setup_create_restaurant`) | `/pilot/setup` | no |  | Person action; one business, its first venue and places, and the creator's owner access. Keyed for retries. |
+| Add or rename a venue | `src/app/api/pilot/setup/venues/route.ts` | POST | other | `addVenue`, `updateVenue` (`pilot_setup_add_venue`, `pilot_setup_update_venue`) | `/pilot/setup` | no |  | Owner only. |
+| Add wines to the list | `src/app/api/pilot/setup/wines/route.ts` | POST | catalog | `addWines` (`pilot_setup_add_wines`) | `/pilot/setup` | no |  | Owner only; up to 200 wines, approved at one venue. |
+| Give or change access | `src/app/api/pilot/team/route.ts` | POST | permissions | `setTeamAccess` (`pilot_team_set_access`) | `/pilot/team` | no |  | Owner only; existing accounts by email. |
+| Remove access | `src/app/api/pilot/team/revoke/route.ts` | POST | permissions | `revokeTeamAccess` (`pilot_team_revoke`) | `/pilot/team` | no |  | Owner only; never the last owner. |
 | Run an assistant turn | `src/app/api/pilot/agent/turn/route.ts` | POST | other | `createProposalOnlyWriter` | `/pilot/today`, `/pilot/count` | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates at most one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |
 | Forget a conversation | `src/app/api/pilot/agent/conversations/[id]/route.ts` | DELETE | other | `createConversationStore` (`pilot_agent_conversation_forget`) | `/pilot/today`, `/pilot/count` | no |  | Person action; deletes the caller's own conversation and its turns. Proposals and stock are untouched. |
 | Create a proposal | `src/app/api/pilot/agent/proposals/route.ts` | POST | other | `proposeReceiving`, `proposeCount`, `createProposalDesk` | none on main | yes | `receive.commit`, `receive.commit_prepared_cost`, `count.commit` | Creates one proposal row through the propose-only writer, a receive or an exact count (`count.commit`, outside `PROPOSAL_KINDS`). No stock change. |

@@ -107,6 +107,8 @@ describe("candidate route policy", () => {
     ["/pilot/count", "candidate-page"],
     ["/pilot/collection", "candidate-page"],
     ["/pilot/discovery", "candidate-page"],
+    ["/pilot/setup", "candidate-page"],
+    ["/pilot/team", "candidate-page"],
     ["/api/pilot/collection", "candidate-api"],
     ["/api/pilot/collection/photo", "candidate-api"],
     ["/api/pilot/discovery", "candidate-api"],
@@ -333,5 +335,22 @@ it("admits exact lowercase agent conversation prefix with case-insensitive UUID 
   }
   for (const path of [`/API/pilot/agent/conversations/${lowerUuid}`, `/api/pilot/agent/CONVERSATIONS/${lowerUuid}`, `/api/pilot/agent/conversations/${lowerUuid}/`]) {
     for (const method of ["GET", "DELETE"]) expect(classifyPilotRoute(path, method)).toBe("denied");
+  }
+});
+
+it("admits only the exact restaurant setup and team methods", () => {
+  const routes: Record<string, string[]> = {
+    "/api/pilot/setup": ["GET", "POST"], "/api/pilot/setup/venues": ["POST"], "/api/pilot/setup/wines": ["POST"],
+    "/api/pilot/team": ["GET", "POST"], "/api/pilot/team/revoke": ["POST"],
+  };
+  for (const [path, allowed] of Object.entries(routes)) {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      expect(classifyPilotRoute(path, method)).toBe(allowed.includes(method) ? "candidate-api" : "denied");
+    }
+    for (const variant of [path + "/", path.toUpperCase(), path + "/export"]) expect(classifyPilotRoute(variant, "POST")).toBe("denied");
+  }
+  for (const page of ["/pilot/setup", "/pilot/team"]) {
+    expect(classifyPilotRoute(page, "POST")).toBe("denied");
+    expect(classifyPilotRoute(page + "/", "GET")).toBe("denied");
   }
 });

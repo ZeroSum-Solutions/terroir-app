@@ -3229,6 +3229,49 @@ export type Database = {
           },
         ]
       }
+      pilot_setup_requests: {
+        Row: {
+          actor_id: string
+          business_id: string
+          created_at: string
+          kind: string
+          request: Json
+          request_key: string
+          result: Json
+        }
+        Insert: {
+          actor_id: string
+          business_id: string
+          created_at?: string
+          kind: string
+          request: Json
+          request_key: string
+          result: Json
+        }
+        Update: {
+          actor_id?: string
+          business_id?: string
+          created_at?: string
+          kind?: string
+          request?: Json
+          request_key?: string
+          result?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_setup_requests_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_setup_requests_business_id_fkey"
+            columns: ["business_id"]
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pilot_venue_place_creations: {
         Row: {
           actor_id: string
@@ -6500,6 +6543,43 @@ export type Database = {
         Args: { p_business_id: string; p_id?: string; p_venue_id: string }
         Returns: Json
       }
+      pilot_setup_add_venue: {
+        Args: {
+          p_business_id: string
+          p_places: Json
+          p_request_key: string
+          p_venue_name: string
+        }
+        Returns: Json
+      }
+      pilot_setup_add_wines: {
+        Args: {
+          p_business_id: string
+          p_request_key: string
+          p_venue_id: string
+          p_wines: Json
+        }
+        Returns: Json
+      }
+      pilot_setup_create_restaurant: {
+        Args: {
+          p_business_name: string
+          p_places: Json
+          p_request_key: string
+          p_venue_name: string
+        }
+        Returns: Json
+      }
+      pilot_setup_status: { Args: never; Returns: Json }
+      pilot_setup_update_venue: {
+        Args: {
+          p_business_id: string
+          p_places: Json
+          p_venue_id: string
+          p_venue_name: string
+        }
+        Returns: Json
+      }
       pilot_stock_scope_visible: {
         Args: { p_tenant_id: string; p_venue_id: string }
         Returns: boolean
@@ -6509,6 +6589,20 @@ export type Database = {
           p_after: string
           p_business_id: string
           p_limit: number
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_team_list: { Args: { p_business_id: string }; Returns: Json }
+      pilot_team_revoke: {
+        Args: { p_business_id: string; p_grant_id: string }
+        Returns: Json
+      }
+      pilot_team_set_access: {
+        Args: {
+          p_business_id: string
+          p_email: string
+          p_role: string
           p_venue_id: string
         }
         Returns: Json
