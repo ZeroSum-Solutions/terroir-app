@@ -53,8 +53,8 @@ export function entryOutdated(row: LocatedBottle, draft: BottleForm | undefined)
 
 /** The entry form for the chosen bottle: what happened, how much, then one button that records it.
     A `recorded` entry is finished: choosing what happened next starts a new one. */
-export function ServiceActionForm({ row, draft, recorded, locked, busy, undoable, clearDisabled, onChange, onSubmit, onClear }: {
-  row: LocatedBottle; draft: BottleForm | undefined; recorded: boolean; locked: boolean; busy: boolean; undoable: boolean; clearDisabled: boolean;
+export function ServiceActionForm({ row, draft, recorded, stockBehind, locked, busy, undoable, clearDisabled, onChange, onSubmit, onClear }: {
+  row: LocatedBottle; draft: BottleForm | undefined; recorded: boolean; stockBehind: boolean; locked: boolean; busy: boolean; undoable: boolean; clearDisabled: boolean;
   onChange: (patch: Partial<BottleForm>) => void; onSubmit: () => void; onClear: () => void;
 }) {
   const action = recorded ? "" : draft?.action ?? "";
@@ -74,7 +74,7 @@ export function ServiceActionForm({ row, draft, recorded, locked, busy, undoable
       {action === "waste" ? <label className="block text-control">Why was it wasted?<input className={`${INPUT} mt-xs`} maxLength={500} disabled={locked} value={draft?.reason ?? ""} onChange={event => onChange({ reason: event.target.value })} /></label> : null}
       {action === "close" ? <p className="text-control">This bottle is empty. Closing it takes it off the open list.</p> : null}
       {action === "undo" ? <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" checked={draft?.sameBottlePresent ?? false} disabled={locked} onChange={event => onChange({ sameBottlePresent: event.target.checked })} />This same bottle is in front of me</label> : null}
-      {recorded ? <p className="text-control">Your last entry for this bottle is recorded.{choices.length ? " Choose what happened next." : ""}</p> : null}
+      {recorded || stockBehind ? <p className="text-control">Your last entry for this bottle is recorded.{stockBehind ? " Refresh stock to see the new level before recording more." : choices.length ? " Choose what happened next." : ""}</p> : null}
       {outdated && draft ? <p className="text-control text-risk-ink">This bottle changed since you started this entry (it had {draft.bottle.remainingMl} ml, now {row.bottle.remainingMl} ml), so it can’t be recorded. Cancel and start again.</p> : null}
       <div className="flex flex-wrap gap-sm">
         <PressButton type="submit" tone="primary" busy={busy} disabled={locked || !action || outdated}>{SUBMIT_NAME[action]}</PressButton>

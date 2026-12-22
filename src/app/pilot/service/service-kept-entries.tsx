@@ -21,20 +21,24 @@ function entryWords({ action, amount }: BottleForm): string {
   return action === "open" ? "Open bottle" : action === "close" ? "Close empty bottle" : action === "undo" ? "Undo last" : "Unfinished entry";
 }
 
-/** Without Service access the bottle cards are gone, so this is the only way to see and remove entries left on the device. */
-export function ServiceKeptEntries({ forms, last, bottles, refText, disabled, onRemove }: {
-  forms: ServiceForm["forms"]; last: ServiceCommand | null; bottles: LocatedBottle[]; refText: (id: string) => string;
-  disabled: boolean; onRemove: (bottleId: string) => void;
+/** Entries with no bottle card to finish or cancel them on: every one without Service access, otherwise those
+    whose bottle is finished or no longer listed. This is the only place they can be seen and removed. */
+export function ServiceKeptEntries({ forms, selectedId, denied, confirmed, unanswered, bottles, refText, disabled, onRemove }: {
+  forms: ServiceForm["forms"]; selectedId: string | null; denied: boolean; confirmed: ServiceCommand | null; unanswered: ServiceCommand | null;
+  bottles: LocatedBottle[]; refText: (id: string) => string; disabled: boolean; onRemove: (bottleId: string) => void;
 }) {
-  const kept = Object.entries(forms).filter(([, form]) => serviceFormMeaningful(form));
+  const rowOf = (id: string) => bottles.find(row => row.bottle.bottleId === id);
+  const onCard = (id: string) => { const row = rowOf(id); return !denied && !!row && (id === selectedId || row.bottle.status !== "closed"); };
+  const kept = Object.entries(forms).filter(([id, form]) => serviceFormMeaningful(form) && !onCard(id));
   if (!kept.length) return null;
+  const state = (form: BottleForm) => entryMatchesCommand(form, confirmed) ? "recorded" : entryMatchesCommand(form, unanswered) ? "waiting for confirmation" : "not recorded";
   return <section aria-label="Entries kept on this device" className="rounded-card border border-edge bg-surface p-md">
     <h3 className="font-serif text-subheading">Entries kept on this device</h3>
-    <p className="mt-xs text-control text-ink-soft">These were started before Service access changed. Removing one only clears it from this device. It doesn’t change stock.</p>
+    <p className="mt-xs text-control text-ink-soft">{denied ? "These were started before Service access changed." : "These bottles are finished or no longer listed here, so nothing more can be recorded on them."} Removing one only clears it from this device. It doesn’t change stock.</p>
     <ul className="mt-sm space-y-sm">{kept.map(([id, form]) => {
-      const name = `${bottles.find(row => row.bottle.bottleId === id)?.identity.wineName ?? "Bottle no longer listed"}, bottle ${refText(id)}`;
+      const name = `${rowOf(id)?.identity.wineName ?? "Bottle no longer listed"}, bottle ${refText(id)}`;
       return <li key={id} className="flex flex-wrap items-center justify-between gap-sm">
-        <p className="text-control"><span className="font-medium">{name}</span><span className="block text-ink-soft">{entryWords(form)} · {entryMatchesCommand(form, last) ? "recorded" : "not recorded"}</span></p>
+        <p className="text-control"><span className="font-medium">{name}</span><span className="block text-ink-soft">{entryWords(form)} · {state(form)}</span></p>
         <PressButton aria-label={`Remove entry: ${name}`} disabled={disabled} onClick={() => onRemove(id)}>Remove entry</PressButton>
       </li>;
     })}</ul>

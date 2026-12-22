@@ -217,6 +217,39 @@ describe("real-data service workflow", () => {
     const saved = Object.keys(localStorage).map(key => JSON.parse(localStorage.getItem(key)!)).find(value => "forms" in value);
     expect(saved).toMatchObject({ selectedId: secondBottle.bottleId, forms: {} });
   });
+  it("says an entry is recorded even when stock can't refresh, and takes nothing more until it does", async () => {
+    let stock = workspace, down = false; const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return down ? new Response("{}", { status: 503 }) : Response.json(stock);
+      sent.push(String(init.body)); const request = physicalRequestSchema.parse(JSON.parse(String(init.body)));
+      if (request.action !== "service") throw new Error("fixture");
+      const postState = previewServiceCommand(request.command, bottle, scope); down = true;
+      stock = { ...stock, bottles: stock.bottles.map(row => row.bottle.bottleId === bottle.bottleId ? { ...row, bottle: postState } : row) };
+      return Response.json({ actorUserId: request.actorUserId, scope, operationKey: request.operationKey, canonicalRequest: canonicalPhysicalRequest(request),
+        receipt: { version: 1, kind: "physical_service", ...scope, operationKey: request.operationKey,
+          canonicalPayload: canonicalServicePayload(request.command), eventId: id(24), replayed: false, postState } });
+    }));
+    const { container } = await mount(); await selectPour(container); await click(button(container, "Record pour"));
+    await vi.waitFor(() => expect(container.textContent).toContain("Stock couldn’t refresh"));
+    expect(card(container).textContent).toContain("Your last entry for this bottle is recorded. Refresh stock to see the new level");
+    expect(container.textContent).not.toContain("Not recorded yet"); expect(button(container, "Pour").disabled).toBe(true);
+    await click(button(container, "Done")); expect(card(container).textContent).toContain("Refresh stock to see the new level");
+    expect(button(container, "Pour").disabled).toBe(true); expect(sent).toHaveLength(1);
+    down = false; await click(button(container, "Refresh stock"));
+    await vi.waitFor(() => expect(button(container, "Pour").disabled).toBe(false));
+    expect(card(container).textContent).toContain(`${bottle.remainingMl - 125} ml left`);
+  });
+  it("lists an entry whose bottle was finished by someone else, so it can be removed", async () => {
+    const draft = { bottle, action: "pour" as const, amount: "75", reason: "", sameBottlePresent: false, preservationMethod: "none" as const };
+    saveServiceForm(localStorage, { version: 1, actorUserId: workspace.actorUserId, scope, selectedId: secondBottle.bottleId, forms: { [bottle.bottleId]: draft } });
+    const finished = { ...workspace, bottles: workspace.bottles.map(row => row.bottle.bottleId === bottle.bottleId ? { ...row, bottle: { ...bottle, status: "closed", remainingMl: 0 } } : row) };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(finished)));
+    const { container } = await mount();
+    const kept = () => container.querySelector('[aria-label="Entries kept on this device"]');
+    expect(kept()!.textContent).toContain("nothing more can be recorded"); expect(kept()!.textContent).toContain("Pour, 75 ml · not recorded");
+    await click(button(container, "Remove entry")); expect(kept()).toBeNull();
+    expect(Object.keys(localStorage).map(key => JSON.parse(localStorage.getItem(key)!)).find(value => "forms" in value)).toMatchObject({ forms: {} });
+  });
   it("lists a finished chosen bottle apart from the open ones", async () => {
     saveServiceForm(localStorage, { version: 1, actorUserId: workspace.actorUserId, scope, selectedId: bottle.bottleId, forms: {} });
     const closed = { ...workspace, bottles: [{ ...workspace.bottles[0], bottle: { ...bottle, status: "closed", remainingMl: 0 } }] };
@@ -233,15 +266,17 @@ describe("real-data service workflow", () => {
     expect(button(last, "Discard and reload stock").disabled).toBe(false);
   });
   it("prevents double-submit while async admission digest verification is in flight and releases the lock afterward", async () => {
-    const sent: string[] = [];
+    let stock = workspace; const sent: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method !== "POST") return Response.json(workspace);
+      if (init?.method !== "POST") return Response.json(stock);
       sent.push(String(init.body));
       const request = physicalRequestSchema.parse(JSON.parse(String(init.body)));
       if (request.action !== "service") throw new Error("fixture");
+      const before = stock.bottles.find(row => row.bottle.bottleId === bottle.bottleId)!.bottle, postState = previewServiceCommand(request.command, before, scope);
+      stock = { ...stock, bottles: stock.bottles.map(row => row.bottle.bottleId === bottle.bottleId ? { ...row, bottle: postState } : row) };
       return Response.json({ actorUserId: request.actorUserId, scope, operationKey: request.operationKey, canonicalRequest: canonicalPhysicalRequest(request),
         receipt: { version: 1, kind: "physical_service", ...scope, operationKey: request.operationKey,
-          canonicalPayload: canonicalServicePayload(request.command), eventId: id(22), replayed: false, postState: previewServiceCommand(request.command, bottle, scope) } });
+          canonicalPayload: canonicalServicePayload(request.command), eventId: id(22), replayed: false, postState } });
     }));
     const placeRequest = venuePlaceRequestSchema.parse({
       actorUserId: workspace.actorUserId, scope, operationKey: id(70),
@@ -295,7 +330,8 @@ describe("real-data service workflow", () => {
     expect(sent).toHaveLength(1);
     expect(container.textContent).toContain("Recorded.");
 
-    // Lock was released in finally; a subsequent edit + submit succeeds.
+    // Lock was released in finally; the next entry can be made and sent.
+    await vi.waitFor(() => expect(button(container, "Pour").disabled).toBe(false)); await click(button(container, "Pour"));
     await type(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!, "75");
     await click(button(container, "Record pour"));
     await vi.waitFor(() => expect(sent).toHaveLength(2));

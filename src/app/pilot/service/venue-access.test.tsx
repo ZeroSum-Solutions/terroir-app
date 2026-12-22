@@ -96,6 +96,7 @@ describe("service access on the screen", () => {
     service = false; await act(async () => window.dispatchEvent(new Event("terroir:session-changed")));
     await vi.waitFor(() => expect(container.textContent).toContain("You can’t record pours"));
     expect(retry().disabled).toBe(true); await act(async () => retry().click());
+    expect(container.querySelector('[aria-label="Entries kept on this device"]')!.textContent).toContain("Pour, 100 ml · waiting for confirmation");
     expect(sent).toHaveLength(1); expect(container.textContent).toContain("sending it again needs Service access"); expect(JSON.stringify(localStorage)).toBe(kept);
   });
   it("lets someone who lost Service access see and remove what they had started, which frees moving bottles", async () => {

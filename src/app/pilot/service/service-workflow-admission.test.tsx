@@ -190,7 +190,7 @@ describe("two visible clients and absent/delayed storage events", () => {
     await act(async () => ack.resolve({ kind: "confirmed", receipt: realReceipt(captured) }));
     expect(a.textContent).toContain("Recorded."); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
     expect(readPhysicalJournal(localStorage, user, scope, "service")).toMatchObject({ ok: true, journal: { status: "confirmed" } });
-    await click(a, "Cancel"); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
+    await click(a, "Done"); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
     expect(a.textContent).toContain("couldn’t save the entry");
     expect(readServiceForm(localStorage, user, scope)!.forms[other.bottleId].amount).toBe("125");
   });  it("settles a dispatched placement ACK after B saves a service form without discarding either", async () => {
@@ -233,7 +233,7 @@ describe("two visible clients and absent/delayed storage events", () => {
     send.mockImplementation(async (request: PhysicalRequest, _count: unknown, beforeSend: () => boolean) => { expect(beforeSend()).toBe(true); return { kind: "confirmed", receipt: realReceipt(request) }; });
     await click(a, "Record pour");
     expect(a.textContent).toContain("Recorded."); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(formRaw);
-    await click(a, "Cancel");
+    await click(a, "Done");
     expect(readServiceForm(localStorage, user, scope)!.forms).toEqual({});
     expect(readPhysicalJournal(localStorage, user, scope, "service")).toMatchObject({ ok: true, journal: { status: "confirmed" } });
   });
