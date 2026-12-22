@@ -10,6 +10,7 @@ const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 export const setupNameSchema = z.string().trim().min(1).max(200).refine((value) => !CONTROL.test(value));
 export const SETUP_PLACE_LIMIT = 20;
+export const SETUP_VENUE_LIMIT = 20;
 export const SETUP_WINE_BATCH_LIMIT = 200;
 
 export const setupPlacesSchema = z.array(setupNameSchema).max(SETUP_PLACE_LIMIT)
@@ -85,9 +86,11 @@ export const addWinesResultSchema = z.object({
   version: z.literal(1), kind: z.literal("add_wines"), businessId: UUID, venueId: UUID,
   wines: z.array(z.object({
     line: z.number().int().positive(), producer: z.string(), wine: z.string(), vintageKind: vintageKindSchema,
-    vintageYear: z.number().int().nullable(), volumeMl: z.number().int(), packageId: UUID, approvalId: UUID, added: z.boolean(),
+    vintageYear: z.number().int().nullable(), volumeMl: z.number().int(), packageId: UUID, approvalId: UUID,
+    outcome: z.enum(["added", "already_listed", "listed_again"]),
   }).strict()),
-  added: z.number().int().nonnegative(), alreadyListed: z.number().int().nonnegative(), replayed: z.boolean(),
+  added: z.number().int().nonnegative(), alreadyListed: z.number().int().nonnegative(), listedAgain: z.number().int().nonnegative(),
+  replayed: z.boolean(),
 }).strict();
 export type AddWinesResult = z.infer<typeof addWinesResultSchema>;
 
@@ -132,6 +135,7 @@ export const SETUP_REFUSALS = {
   SETUP_KEY_CONFLICT: { status: 409, message: "This form was already sent with other details. Reload the page and try again." },
   SETUP_ALREADY_OWNS: { status: 409, message: "This account already has a restaurant." },
   SETUP_VENUE_NAME_TAKEN: { status: 409, message: "Another venue already has that name." },
+  SETUP_VENUE_LIMIT: { status: 409, message: "A restaurant can have up to 20 venues here." },
   TEAM_ACCOUNT_UNAVAILABLE: { status: 422, message: "That email can't be given access. Check the spelling, or ask for an account to be set up for it." },
   TEAM_SELF: { status: 400, message: "You can't change your own access here. Ask another owner." },
   TEAM_LAST_OWNER: { status: 409, message: "A restaurant needs at least one owner. Add another owner first." },

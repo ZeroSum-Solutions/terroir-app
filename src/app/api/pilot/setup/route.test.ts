@@ -134,6 +134,13 @@ describe("venues and wines", () => {
     expect(mocks.rpc).toHaveBeenCalledWith("pilot_setup_update_venue", { p_business_id: id(1), p_venue_id: id(2), p_venue_name: "Garden", p_places: [] });
   });
 
+  it("refuses a 21st venue with a plain limit", async () => {
+    mocks.rpc.mockResolvedValue(refusal("54000", "SETUP_VENUE_LIMIT"));
+    const response = await VENUES(post("/api/pilot/setup/venues", { action: "add", requestKey: id(9), businessId: id(1), venueName: "Annex", places: [] }));
+    expect(response.status).toBe(409);
+    expect((await response.json()).message).toBe("A restaurant can have up to 20 venues here.");
+  });
+
   it("refuses a non-owner with the owner message", async () => {
     mocks.rpc.mockResolvedValue(refusal("42501", "SETUP_NOT_OWNER"));
     const response = await VENUES(post("/api/pilot/setup/venues", { action: "update", businessId: id(1), venueId: id(2), venueName: "Garden", places: [] }));
@@ -143,8 +150,8 @@ describe("venues and wines", () => {
 
   const wine = { producer: "Clos Test", wine: "Rouge", vintageKind: "year", vintageYear: 2019, volumeMl: 750 };
   it("adds wines and returns what was added", async () => {
-    const result = { version: 1, kind: "add_wines", businessId: id(1), venueId: id(2), added: 1, alreadyListed: 0, replayed: false,
-      wines: [{ line: 1, producer: "Clos Test", wine: "Rouge", vintageKind: "year", vintageYear: 2019, volumeMl: 750, packageId: id(5), approvalId: id(6), added: true }] };
+    const result = { version: 1, kind: "add_wines", businessId: id(1), venueId: id(2), added: 1, alreadyListed: 0, listedAgain: 0, replayed: false,
+      wines: [{ line: 1, producer: "Clos Test", wine: "Rouge", vintageKind: "year", vintageYear: 2019, volumeMl: 750, packageId: id(5), approvalId: id(6), outcome: "added" }] };
     mocks.rpc.mockResolvedValue({ data: result, error: null });
     const response = await WINES(post("/api/pilot/setup/wines", { requestKey: id(9), businessId: id(1), venueId: id(2), wines: [wine] }));
     expect(response.status).toBe(200);

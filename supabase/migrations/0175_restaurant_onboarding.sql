@@ -22,7 +22,8 @@
 -- public sign-up being off for any shared deployment: with sign-up open, anyone who can sign up can create one
 -- restaurant. The cap: an actor who already owns a business is refused (SETUP_ALREADY_OWNS).
 --
--- Serialization. Every keyed function first takes a blocking transaction lock on the caller's auth user id, so a
+-- Serialization. Venue names and wine approvals are also serialized per business by a lock on its tenant row, so two
+-- owners never race to a raw unique violation. Every keyed function first takes a blocking transaction lock on the caller's auth user id, so a
 -- double submit waits for the first and then replays its stored result. Grant writers then take 0164's grant gate
 -- exclusively (a NON-blocking try lock: it raises 40001 SCOPE_GRANTS_RETRY_TRANSACTION while any receive holds it
 -- shared; callers retry), before reading the owner count, the one-business cap or a replay row, so last-owner and
@@ -54,7 +55,9 @@
 --   23505 SETUP_KEY_CONFLICT       a reused request key with a different request
 --   23505 SETUP_ALREADY_OWNS       the caller already owns a business
 --   23505 SETUP_VENUE_NAME_TAKEN   another venue of the business has that name
---   22023 TEAM_ACCOUNT_UNAVAILABLE no single usable account for that email (unknown, deleted, anonymous, disabled):
+--   54000 SETUP_VENUE_LIMIT        the business already has 20 open venues (the most setup shows)
+--   22023 TEAM_ACCOUNT_UNAVAILABLE no single usable account for that email (unknown, unconfirmed, deleted, anonymous,
+--                                  disabled):
 --                                  one neutral message, never which
 --   22023 TEAM_SELF                an owner changing their own access through set_access
 --   55000 TEAM_LAST_OWNER          the change would leave the business without an enabled owner
@@ -66,8 +69,9 @@
 -- same business: the same producer name (case and spacing ignored) is one producer row, the same wine name under it
 -- one wine row, and release and package rows are reused through their identity indexes. Rows of another business,
 -- personal collection rows and private packages are never reused: 0151 says name similarity is never an identity
--- decision across sources. Approvals are per venue (0151); a wine already active at the venue is reported as already
--- listed. approved_by is the caller's auth user id. No cost row is written.
+-- decision across sources. Approvals are per venue (0151). Each line reports 'added', 'already_listed' (an approval
+-- in force today) or 'listed_again' (an approval that had ended or not yet started is withdrawn by this owner and
+-- replaced by one in force from today). approved_by and withdrawn_by are the caller's auth user id. No cost is written.
 do $$begin
  if to_regprocedure('scope_internal.grant_membership_gate(boolean)') is null
  or to_regprocedure('stock_internal.venue_place_name(text)') is null
@@ -306,6 +310,8 @@ begin
  prior:=setup_internal.replay(a,'add_venue',p_request_key,req);
  if prior is not null then return prior;end if;
  perform 1 from public.tenants t where t.id=p_business_id for no key update;
+ if (select count(*) from public.venues v where v.business_id=p_business_id and v.archived_at is null)>=20 then
+  raise exception using errcode='54000',message='SETUP_VENUE_LIMIT';end if;
  venue:=setup_internal.new_venue(p_business_id,p_venue_name);
  places:=setup_internal.make_places(p_business_id,venue,names);
  result_value:=jsonb_build_object('version',1,'kind','add_venue','businessId',p_business_id,'venueId',venue,'venueName',p_venue_name,'places',places,'replayed',false);
@@ -325,6 +331,7 @@ begin
  if p_venue_name is not null and not setup_internal.valid_name(to_jsonb(p_venue_name)) then
   raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
  names:=setup_internal.place_names(coalesce(p_places,'[]'::jsonb));
+ perform 1 from public.tenants t where t.id=p_business_id for no key update;
  select v.name into current_name from public.venues v where v.id=p_venue_id for no key update;
  if p_venue_name is not null and p_venue_name is distinct from current_name then
   if exists(select 1 from public.venues x where x.business_id=p_business_id and x.id<>p_venue_id and lower(btrim(x.name))=lower(btrim(p_venue_name))) then
@@ -340,8 +347,8 @@ end $$;
 create function public.pilot_setup_add_wines(p_request_key uuid,p_business_id uuid,p_venue_id uuid,p_wines jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare a uuid;uid uuid:=auth.uid();req jsonb;prior jsonb;w jsonb;i integer:=0;ns text:='owner-entry/'||p_business_id::text;
- producer uuid;wine uuid;release uuid;package uuid;approval uuid;added boolean;kind text;yr smallint;vol integer;
- lines jsonb:='[]'::jsonb;added_count integer:=0;result_value jsonb;
+ producer uuid;wine uuid;release uuid;package uuid;approval uuid;in_force boolean;outcome text;kind text;yr smallint;vol integer;
+ lines jsonb:='[]'::jsonb;added_count integer:=0;listed_count integer:=0;relisted_count integer:=0;result_value jsonb;
 begin
  perform setup_internal.serialize_caller();
  perform scope_internal.grant_membership_gate(false);
@@ -353,6 +360,8 @@ begin
  req:=jsonb_build_object('businessId',p_business_id,'venueId',p_venue_id,'wines',p_wines);
  prior:=setup_internal.replay(a,'add_wines',p_request_key,req);
  if prior is not null then return prior;end if;
+ -- Owners of one business add wines one at a time, so two of them never race for the same approval.
+ perform 1 from public.tenants t where t.id=p_business_id for no key update;
  for w in select value from jsonb_array_elements(p_wines) loop
   i:=i+1;kind:=w->>'vintageKind';yr:=case when kind='year' then (w->>'vintageYear')::smallint end;vol:=(w->>'volumeMl')::integer;
   insert into public.pilot_producers(canonical_key,source_system,source_id,name)
@@ -375,20 +384,28 @@ begin
   select p.id into package from public.pilot_packages p where p.release_id=release and p.package_kind='bottle' and p.volume_ml=vol and p.private_owner_tenant_id is null;
   if producer is null or wine is null or release is null or package is null then
    raise exception using errcode='23514',message='SETUP_CATALOG_IDENTITY';end if;
-  insert into public.pilot_catalog_approvals(package_id,business_id,venue_id,source_system,source_ref,approved_by)
-   values(package,p_business_id,p_venue_id,'owner_entry','Added by the owner',uid)
-   on conflict (package_id,venue_id) where withdrawn_at is null do nothing returning id into approval;
-  added:=approval is not null;
-  if not added then
-   select x.id into approval from public.pilot_catalog_approvals x where x.package_id=package and x.venue_id=p_venue_id and x.withdrawn_at is null;
+  -- One approval per bottle and venue is not withdrawn (0151). One that has ended or not yet started is not on the
+  -- list today: it is withdrawn by this owner and replaced by one in force from today, and reported as listed again.
+  select x.id,(x.effective_from<=current_date and (x.effective_to is null or x.effective_to>=current_date)) into approval,in_force
+   from public.pilot_catalog_approvals x where x.package_id=package and x.venue_id=p_venue_id and x.withdrawn_at is null for update;
+  if approval is not null and in_force then
+   outcome:='already_listed';
+  else
+   outcome:=case when approval is null then 'added' else 'listed_again' end;
+   if approval is not null then
+    update public.pilot_catalog_approvals set withdrawn_at=greatest(clock_timestamp(),approved_at),withdrawn_by=uid where id=approval;
+   end if;
+   insert into public.pilot_catalog_approvals(package_id,business_id,venue_id,source_system,source_ref,approved_by)
+    values(package,p_business_id,p_venue_id,'owner_entry','Added by the owner',uid) returning id into approval;
   end if;
-  if added then added_count:=added_count+1;end if;
   lines:=lines||jsonb_build_object('line',i,'producer',w->>'producer','wine',w->>'wine','vintageKind',kind,'vintageYear',yr,
-   'volumeMl',vol,'packageId',package,'approvalId',approval,'added',added);
-  approval:=null;
+   'volumeMl',vol,'packageId',package,'approvalId',approval,'outcome',outcome);
+  added_count:=added_count+(outcome='added')::integer;listed_count:=listed_count+(outcome='already_listed')::integer;
+  relisted_count:=relisted_count+(outcome='listed_again')::integer;
+  approval:=null;in_force:=null;
  end loop;
  result_value:=jsonb_build_object('version',1,'kind','add_wines','businessId',p_business_id,'venueId',p_venue_id,'wines',lines,
-  'added',added_count,'alreadyListed',i-added_count,'replayed',false);
+  'added',added_count,'alreadyListed',listed_count,'listedAgain',relisted_count,'replayed',false);
  insert into public.pilot_setup_requests(actor_id,kind,request_key,business_id,request,result) values(a,'add_wines',p_request_key,p_business_id,req,result_value);
  return result_value;
 end $$;
@@ -407,7 +424,7 @@ begin
   raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
  if p_venue_id is not null then perform setup_internal.business_venue(p_business_id,p_venue_id);end if;
  select count(*),min(u.id::text)::uuid into matches,target_user from auth.users u
-  where lower(u.email)=lower(btrim(p_email)) and u.deleted_at is null and not coalesce(u.is_anonymous,false);
+  where lower(u.email)=lower(btrim(p_email)) and u.deleted_at is null and u.email_confirmed_at is not null and not coalesce(u.is_anonymous,false);
  if matches<>1 then raise exception using errcode='22023',message='TEAM_ACCOUNT_UNAVAILABLE';end if;
  if target_user=auth.uid() then raise exception using errcode='22023',message='TEAM_SELF';end if;
  select x.id,x.disabled_at into target,target_disabled from public.actors x where x.auth_user_id=target_user for update;

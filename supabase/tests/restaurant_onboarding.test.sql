@@ -13,11 +13,12 @@ create function pg_temp.key(i integer) returns uuid language sql immutable as $$
 create function pg_temp.as_user(i integer) returns void language sql as $$
  select set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.user_id(i),'role','authenticated')::text,true) $$;
 
--- 1 owner, 2 staff, 3 disabled, 4 second owner, 5 no actor, 6 owner of another business, 7 deleted account.
-insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at,deleted_at)
+-- 1 owner, 2 staff, 3 disabled, 4 second owner, 5 no actor, 6 owner of another business, 7 deleted account,
+-- 8 an address that was never confirmed.
+insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at,deleted_at,email_confirmed_at)
 select pg_temp.user_id(i),'authenticated','authenticated','setup-'||i||'@example.test','{}','{"restaurant_name":"Synthetic legacy"}',now(),now(),
- case when i=7 then now() end
-from generate_series(1,7) i;
+ case when i=7 then now() end,case when i<>8 then now() end
+from generate_series(1,8) i;
 insert into public.actors(auth_user_id,disabled_at) values(pg_temp.user_id(3),now());
 
 create temporary table s_ids(name text primary key,id uuid not null);
@@ -75,6 +76,26 @@ select is((public.pilot_setup_add_venue(pg_temp.key(3),(select id from s_ids whe
 select is(public.pilot_setup_update_venue((select id from s_ids where name='create'),(select id from s_ids where name='venue2'),'Garden terrace',null)->>'venueName','Garden terrace','an owner renames a venue');
 select throws_ok(format($$select public.pilot_setup_update_venue(%L,%L,'Main room',null)$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue2')),'23505','SETUP_VENUE_NAME_TAKEN','a rename cannot take another venue name');
 
+-- At most 20 open venues; the 21st is refused with its own code.
+reset role;
+insert into public.venues(business_id,name) select (select id from s_ids where name='create'),'Filler '||n from generate_series(1,18) n;
+set local role authenticated;
+select pg_temp.as_user(1);
+select throws_ok(format($$select public.pilot_setup_add_venue(pg_temp.key(11),%L,'Annex',null)$$,(select id from s_ids where name='create')),'54000','SETUP_VENUE_LIMIT','a 21st venue is refused');
+reset role;
+update public.venues set archived_at=now() where business_id=(select id from s_ids where name='create') and name='Filler 1';
+set local role authenticated;
+select pg_temp.as_user(1);
+select lives_ok(format($$select public.pilot_setup_add_venue(pg_temp.key(11),%L,'Annex',null)$$,(select id from s_ids where name='create')),'an archived venue frees a place');
+-- Renames and wine adds of one business are serialized on its tenant row (the race itself is in the live suite).
+reset role;
+select ok(pg_get_functiondef('public.pilot_setup_update_venue(uuid,uuid,text,jsonb)'::regprocedure) ~ 'from public\.tenants t where t\.id=p_business_id for no key update',
+ 'a rename locks the business before it checks the name');
+select ok(pg_get_functiondef('public.pilot_setup_add_wines(uuid,uuid,uuid,jsonb)'::regprocedure) ~ 'from public\.tenants t where t\.id=p_business_id for no key update',
+ 'adding wines locks the business');
+set local role authenticated;
+select pg_temp.as_user(1);
+
 -- Wines.
 select throws_ok(format($$select public.pilot_setup_add_wines(pg_temp.key(4),%L,%L,'[{"producer":"Clos Test","wine":"Rouge","vintageKind":"year","volumeMl":750}]')$$,
  (select id from s_ids where name='create'),(select id from s_ids where name='venue1')),'22023','SETUP_REQUEST_INVALID','a year needs its vintage');
@@ -89,6 +110,7 @@ create temporary table s_wines as select public.pilot_setup_add_wines(pg_temp.ke
    {"producer":"Clos Test","wine":"Rouge","vintageKind":"year","vintageYear":2019,"volumeMl":750}]') r;
 select is((select (r->>'added')::integer from s_wines),3,'three wines are added');
 select is((select (r->>'alreadyListed')::integer from s_wines),1,'a repeated line is already listed');
+select is((select r#>>'{wines,3,outcome}' from s_wines),'already_listed','the repeated line says so');
 select is((select r#>>'{wines,0,packageId}' from s_wines),(select r#>>'{wines,3,packageId}' from s_wines),'a repeated line names the same bottle');
 select is((public.pilot_setup_add_wines(pg_temp.key(4),(select id from s_ids where name='create'),(select id from s_ids where name='venue1'),
  '[{"producer":"Clos Test","wine":"Rouge","vintageKind":"year","vintageYear":2019,"volumeMl":750},
@@ -107,9 +129,27 @@ select is((select v->>'listedWines' from jsonb_array_elements(public.pilot_setup
 select ok(exists(select 1 from public.pilot_catalog_approvals a where a.id=(select (r#>>'{wines,0,approvalId}')::uuid from s_wines)
  and a.venue_id=(select id from s_ids where name='venue1') and a.withdrawn_at is null and a.effective_from<=current_date),'the approval is active today and visible to the owner');
 
--- Team: unknown, deleted and disabled accounts get one neutral refusal.
+-- An approval that has ended is not on the list: adding the wine again replaces it and says so.
+reset role;
+update public.pilot_catalog_approvals set effective_from=current_date-10,effective_to=current_date-1 where id=(select (r#>>'{wines,2,approvalId}')::uuid from s_wines);
+set local role authenticated;
+select pg_temp.as_user(1);
+create temporary table s_relist as select public.pilot_setup_add_wines(pg_temp.key(10),(select id from s_ids where name='create'),(select id from s_ids where name='venue1'),
+ '[{"producer":"Clos Test","wine":"Blanc","vintageKind":"non_vintage","volumeMl":750}]') r;
+select is((select r#>>'{wines,0,outcome}' from s_relist),'listed_again','an ended approval is listed again, not reported as listed');
+select is((select (r->>'listedAgain')::integer from s_relist),1,'the count says one was listed again');
+reset role;
+select ok((select withdrawn_at is not null and withdrawn_by=pg_temp.user_id(1) from public.pilot_catalog_approvals where id=(select (r#>>'{wines,2,approvalId}')::uuid from s_wines)),
+ 'the ended approval is withdrawn by the owner');
+select ok((select effective_from<=current_date and effective_to is null and withdrawn_at is null from public.pilot_catalog_approvals where id=(select (r#>>'{wines,0,approvalId}')::uuid from s_relist)),
+ 'the new approval is in force today');
+set local role authenticated;
+select pg_temp.as_user(1);
+
+-- Team: unknown, unconfirmed, deleted and disabled accounts get one neutral refusal.
 select throws_ok(format($$select public.pilot_team_set_access(%L,%L,'nobody-0175@example.test','server')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),'22023','TEAM_ACCOUNT_UNAVAILABLE','an unknown email is neutral');
 select throws_ok(format($$select public.pilot_team_set_access(%L,%L,'setup-7@example.test','server')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),'22023','TEAM_ACCOUNT_UNAVAILABLE','a deleted account is neutral');
+select throws_ok(format($$select public.pilot_team_set_access(%L,%L,'setup-8@example.test','server')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),'22023','TEAM_ACCOUNT_UNAVAILABLE','an unconfirmed address is neutral');
 select throws_ok(format($$select public.pilot_team_set_access(%L,%L,'setup-3@example.test','server')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),'22023','TEAM_ACCOUNT_UNAVAILABLE','a disabled account is neutral');
 select throws_ok(format($$select public.pilot_team_set_access(%L,%L,'SETUP-1@example.test','server')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),'22023','TEAM_SELF','an owner cannot change their own access');
 select throws_ok(format($$select public.pilot_team_set_access(%L,null,'setup-2@example.test','server')$$,(select id from s_ids where name='create')),'22023','SETUP_REQUEST_INVALID','a venue role needs a venue');
