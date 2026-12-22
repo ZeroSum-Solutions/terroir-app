@@ -15,7 +15,7 @@ import { readableTime, refsFor, shortRef } from "../service/service-words";
 import { PosImportPanel } from "./pos-import-panel";
 import { PosMappingPanel } from "./pos-mapping-panel";
 import { PosMappingImportPanel } from "./pos-mapping-import-panel";
-const INPUT="mt-xs min-h-12 w-full rounded-[14px] border border-rule bg-surface px-sm py-xs text-base focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
+const INPUT="mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm py-xs text-base focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 const posGranted=(value:PosWorkspace)=>value.permission;
 export function PosPanel({actorUserId,scope}:{actorUserId:string;scope:CustodyScope}){
  const {actorId,tenantId,venueId}=scope;

@@ -1,4 +1,5 @@
 "use client";
+import { packageWord } from "@/lib/pilot/package-words";
 import styles from "../service/pilot-flow.module.css";
 
 import type { FormEvent, RefObject } from "react";
@@ -41,7 +42,7 @@ export function PendingReceipt({ pending, venueName }: { pending: NonNullable<Re
     <section aria-label="Receipt waiting to be sent again" className={PANEL}>
       <p className="break-words text-control font-medium">{pending.candidate.producerName} {pending.candidate.wineName}</p>
       <p className="mt-xs break-words text-control">
-        {count} {count === 1 ? "package" : "packages"} of {pending.submission.packageVolumeMl} ml into {venueName}
+        {count} {packageWord(pending.candidate.packageKind, count)} of {pending.submission.packageVolumeMl} ml into {venueName}
       </p>
       <p className="mt-xs break-words text-control">Invoice or note {pending.submission.sourceRef}</p>
       <p className="mt-xs text-control text-grey">These details stay locked until the save is confirmed.</p>
@@ -149,7 +150,7 @@ export function RecordedReceipt({ receiving, scope, headingRef, onAnother }: { r
       <h2 className="focus-ring font-serif text-heading-sm" id="receiving-recorded-heading" ref={headingRef} tabIndex={-1}>Saved to stock</h2>
       <p className="mt-xs break-words text-body text-grey">
         {balance
-          ? `${balance.packageCount} ${balance.packageCount === 1 ? "package" : "packages"} of ${balance.packageVolumeMl} ml ${balance.packageCount === 1 ? "is" : "are"} now in stock at ${scope.venueName}.`
+          ? `${scope.venueName} now has ${balance.packageCount} × ${balance.packageVolumeMl} ml of this wine in stock.`
           : "The receipt is saved. The new stock level can’t be shown here yet."}
       </p>
       {cost.canExposePrivate ? <ReceivingCostAcknowledgement canonical={recorded.canonicalSubmission} /> : null}

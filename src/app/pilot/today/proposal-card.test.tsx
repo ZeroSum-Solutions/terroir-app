@@ -47,7 +47,7 @@ describe("ProposalCard", () => {
     const fetchMock = vi.fn().mockResolvedValue(answer(200, { scope, proposal: executed }));
     vi.stubGlobal("fetch", fetchMock);
     const onChange = await render();
-    expect(container.textContent).toContain("Receive 2 packages");
+    expect(container.textContent).toContain("Receive 2 bottles");
     expect(container.textContent).toContain("Sample Estate · Sample Reserve · 2019 · 750 ml bottle");
     expect(container.textContent).toContain("Synthetic Venue A1");
     expect(container.textContent).toContain("Adds +2 to venue stock when confirmed.");

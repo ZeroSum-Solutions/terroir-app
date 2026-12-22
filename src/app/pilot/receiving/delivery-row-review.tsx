@@ -20,6 +20,6 @@ export function DeliveryRowReview({ delivery, disabled }: { delivery: ReturnType
     {row.status === "legacy_pending" ? <p role="status" className="text-body-sm text-grey">An earlier save is kept as it was. Send it again with the same numbers; what was ordered and arrived stays unknown.</p>
       : <><ul className="space-y-xs text-body-sm text-risk-ink" aria-label="Delivery review issues">{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
       <PressButton disabled={locked || issues.length > 0} onClick={() => delivery.confirm()}>{row.confirmedRevision === row.revision ? "Numbers checked" : "These numbers are right"}</PressButton></>}
-    <p className="text-body-sm text-grey">Only accepted packages go into stock. Turned-away packages add nothing and create no return.</p>
+    <p className="text-body-sm text-grey">Only what you accept goes into stock. What you turn away adds nothing and creates no return.</p>
   </fieldset>;
 }

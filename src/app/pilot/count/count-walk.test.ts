@@ -100,7 +100,7 @@ describe("signedCountDifference", () => {
   it("signs the difference and uses ml for bottles and packages for lots", () => {
     expect(signedCountDifference("bottle", 50)).toBe("+50 ml");
     expect(signedCountDifference("bottle", -25)).toBe("−25 ml");
-    expect(signedCountDifference("lot", -1)).toBe("−1 package");
-    expect(signedCountDifference("lot", 3)).toBe("+3 packages");
+    expect(signedCountDifference("lot", -1)).toBe("−1 bottle");
+    expect(signedCountDifference("lot", 3)).toBe("+3 bottles");
   });
 });

@@ -42,7 +42,7 @@ const SELECTS = [
 /** Records wine facts from a named source. Saved facts are permanent, so it asks for a tick and a typed word. */
 export function FactsForm(p: FormProps) {
   const off = p.blocked || p.busy;
-  return <ActionIsland title="Record wine facts from a source" label="Record wine facts" dirty={p.blocked} blockedMessage="Keep these facts until the save is confirmed.">
+  return <ActionIsland title="Record wine facts from a source" label="Record wine facts" hint="Note what a label, a tasting or the producer says about a wine." dirty={p.blocked} blockedMessage="Keep these facts until the save is confirmed.">
     <div className="space-y-sm">
       <p>Saved facts can&apos;t be edited later. They record what your source says on the date you noted it, not a universal truth.</p>
       <p className="break-words">{p.selected ? wineLabel(p.selected) : "Choose a wine in the stock list first."}</p>

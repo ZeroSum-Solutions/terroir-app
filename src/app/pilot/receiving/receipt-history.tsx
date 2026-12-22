@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SECTION_ROW_SURFACE, SectionRow } from "@/components/terroir-ui/section-row";
 import { receivingScopeSchema } from "@/domains/pilot/receiving/review-draft";
 import type { receiptHistorySchema } from "@/domains/pilot/receiving/history";
 import type { z } from "zod";
@@ -17,7 +18,7 @@ export function ReceiptHistory({ scope, candidate }: { scope: PilotScopeView; ca
     void loadReceiptHistory(partition, controller.signal).then((data) => { if (!controller.signal.aborted) { setResult({ revision, scopeKey, data }); setUnavailable(false); } })
       .catch(() => { if (!controller.signal.aborted) setUnavailable(true); }); return () => controller.abort();
   }, [opened, revision, partition, scopeKey]);
-  if (!opened) return <PressButton onClick={() => setOpened(true)}>Past receipts and corrections</PressButton>;
+  if (!opened) return <SectionRow className={SECTION_ROW_SURFACE} label="Past receipts and corrections" hint="Look up a saved receipt, correct it or download the list." onClick={() => setOpened(true)} />;
   const data = result?.revision === revision && result.scopeKey === scopeKey ? result.data : null;
   if (!data) return <section><p role="status" className="text-control">{unavailable ? "Past receipts can’t load right now, so nothing can be corrected yet." : "Loading past receipts…"}</p>{unavailable ? <PressButton className="mt-sm" onClick={() => setRevision((value) => value + 1)}>Try again</PressButton> : null}</section>;
   return <section className="space-y-md"><h2 className="break-words font-serif text-heading-sm">Past receipts · {scope.venueName}</h2>
