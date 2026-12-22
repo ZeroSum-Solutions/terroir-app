@@ -112,6 +112,12 @@ export const setupStatusSchema = z.object({
   otherAccess: z.boolean(),
 }).strict();
 export type SetupStatus = z.infer<typeof setupStatusSchema>;
+/**
+ * The status as the setup route answers it: the database status plus the verified account it was read for. Pages
+ * keep unsent typing and request keys under that account, so a later sign-in in the same tab never sees them.
+ */
+export const setupStatusViewSchema = setupStatusSchema.extend({ accountId: UUID }).strict();
+export type SetupStatusView = z.infer<typeof setupStatusViewSchema>;
 
 export const teamMemberSchema = z.object({
   grantId: UUID, email: z.string().nullable(), role: memberRoleSchema, scope: z.enum(["business", "venue"]),

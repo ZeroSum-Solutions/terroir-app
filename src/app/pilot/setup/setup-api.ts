@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 
@@ -35,35 +35,39 @@ export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: {
 }
 
 /**
- * A request key belongs to one exact request body. Retrying the same body reuses the key, so a lost answer is
- * replayed by the server instead of creating a second copy; any edit gets a new key.
+ * Unsent typing and request keys live in this tab's session storage under the account the server named, so another
+ * account signing in here never sees or reuses them. A request key belongs to one exact request body: retrying the
+ * same body reuses the key, so a lost answer is replayed by the server instead of creating a second copy; any edit
+ * gets a new key.
  */
-const KEY_STORE = "terroir:pilot-setup:keys:v1";
+const PREFIX = "terroir:pilot-setup:";
+const keyStore = (account: string) => `${PREFIX}${account}:keys:v1`;
+const draftName = (account: string, slot: string) => `${PREFIX}${account}:draft:${slot}`;
 type KeyRecord = Record<string, { key: string; body: string }>;
 
-function readKeys(): KeyRecord {
+function readKeys(account: string): KeyRecord {
   try {
-    const parsed: unknown = JSON.parse(sessionStorage.getItem(KEY_STORE) ?? "{}");
+    const parsed: unknown = JSON.parse(sessionStorage.getItem(keyStore(account)) ?? "{}");
     return parsed && typeof parsed === "object" ? parsed as KeyRecord : {};
   } catch { return {}; }
 }
 
-export function requestKeyFor(slot: string, body: unknown): string {
+export function requestKeyFor(account: string, slot: string, body: unknown): string {
   const text = JSON.stringify(body);
-  const keys = readKeys();
+  const keys = readKeys(account);
   const existing = keys[slot];
   if (existing && existing.body === text && typeof existing.key === "string") return existing.key;
   const key = crypto.randomUUID();
-  try { sessionStorage.setItem(KEY_STORE, JSON.stringify({ ...keys, [slot]: { key, body: text } })); } catch { /* The key still covers this attempt. */ }
+  try { sessionStorage.setItem(keyStore(account), JSON.stringify({ ...keys, [slot]: { key, body: text } })); } catch { /* The key still covers this attempt. */ }
   return key;
 }
 
-export function finishRequestKey(slot: string): void {
-  const keys = readKeys();
+export function finishRequestKey(account: string, slot: string): void {
+  const keys = readKeys(account);
   delete keys[slot];
   try {
-    if (Object.keys(keys).length === 0) sessionStorage.removeItem(KEY_STORE);
-    else sessionStorage.setItem(KEY_STORE, JSON.stringify(keys));
+    if (Object.keys(keys).length === 0) sessionStorage.removeItem(keyStore(account));
+    else sessionStorage.setItem(keyStore(account), JSON.stringify(keys));
   } catch { /* Nothing to keep. */ }
 }
 
@@ -73,28 +77,32 @@ export function finishRequestKey(slot: string): void {
  * no answer, a sign-in answer (the route checks the session again after the work, so the change may be saved),
  * a timeout, a busy or failed server, or an answer the page could not read.
  */
-export function settleRequestKey(slot: string, sent: Sent<unknown>): void {
+export function settleRequestKey(account: string, slot: string, sent: Sent<unknown>): void {
   if (!sent.ok && (sent.status === 0 || sent.status === 401 || sent.status === 408 || sent.status === 429 || sent.status >= 500)) return;
-  finishRequestKey(slot);
+  finishRequestKey(account, slot);
 }
 
-export function readDraft(slot: string): string | null {
-  try { return sessionStorage.getItem(`terroir:pilot-setup:draft:${slot}`); } catch { return null; }
+export function readDraft(account: string, slot: string): string | null {
+  try { return sessionStorage.getItem(draftName(account, slot)); } catch { return null; }
 }
 
-export function saveDraft(slot: string, value: string | null): void {
+export function saveDraft(account: string, slot: string, value: string | null): void {
   try {
-    if (value === null || value === "") sessionStorage.removeItem(`terroir:pilot-setup:draft:${slot}`);
-    else sessionStorage.setItem(`terroir:pilot-setup:draft:${slot}`, value);
+    if (value === null || value === "") sessionStorage.removeItem(draftName(account, slot));
+    else sessionStorage.setItem(draftName(account, slot), value);
   } catch { /* The draft stays on screen for this visit. */ }
 }
 
-/** Drafts and keys belong to the account that typed them; a different sign-in starts clean. */
-export function clearSetupStorage(): void {
+/**
+ * Removes stored setup typing and keys. With an account, only that account's are kept: what another account left in
+ * this tab (or an older unscoped entry) is removed before anything is shown.
+ */
+export function clearSetupStorage(keepAccount?: string): void {
+  const keep = keepAccount === undefined ? null : `${PREFIX}${keepAccount}:`;
   try {
     for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
       const name = sessionStorage.key(index);
-      if (name?.startsWith("terroir:pilot-setup:")) sessionStorage.removeItem(name);
+      if (name?.startsWith(PREFIX) && (keep === null || !name.startsWith(keep))) sessionStorage.removeItem(name);
     }
   } catch { /* Storage is optional. */ }
 }
@@ -115,6 +123,28 @@ export function useSessionRevision(): { checks: number; changes: number } {
     return () => window.removeEventListener("terroir:session-changed", changed);
   }, []);
   return revision;
+}
+
+/**
+ * Late answers: call the returned function just before sending, and act on the answer only while the check it gives
+ * back is still true. It turns false on a real session change or when the form leaves the page, so an answer meant
+ * for the previous account never touches the next one's screen, typing or request keys.
+ */
+export function useAnswerGuard(): () => () => boolean {
+  const epoch = useRef(0);
+  useEffect(() => {
+    const counter = epoch;
+    const changed = (event: Event) => { if (!isPilotVisibilityCheck(event)) counter.current += 1; };
+    window.addEventListener("terroir:session-changed", changed);
+    return () => {
+      window.removeEventListener("terroir:session-changed", changed);
+      counter.current += 1;
+    };
+  }, []);
+  return useCallback(() => {
+    const at = epoch.current;
+    return () => epoch.current === at;
+  }, []);
 }
 
 /** Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. */

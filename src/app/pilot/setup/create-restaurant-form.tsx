@@ -3,14 +3,14 @@
 import { useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { createRestaurantResultSchema, SETUP_PLACE_LIMIT, setupNameSchema, setupPlacesSchema } from "@/domains/setup/onboarding-contract";
-import { CARD, INPUT, placeLines, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useLeaveGuard } from "./setup-api";
+import { CARD, INPUT, placeLines, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard } from "./setup-api";
 
 type Draft = { businessName: string; venueName: string; places: string };
 const EMPTY: Draft = { businessName: "", venueName: "", places: "" };
 
-function storedDraft(): Draft {
+function storedDraft(account: string): Draft {
   try {
-    const parsed: unknown = JSON.parse(readDraft("create") ?? "null");
+    const parsed: unknown = JSON.parse(readDraft(account, "create") ?? "null");
     if (parsed && typeof parsed === "object") {
       const value = parsed as Partial<Draft>;
       return { businessName: String(value.businessName ?? ""), venueName: String(value.venueName ?? ""), places: String(value.places ?? "") };
@@ -30,8 +30,9 @@ export function placesProblem(text: string): string | null {
   return null;
 }
 
-export function CreateRestaurantForm({ onCreated }: { onCreated: () => void }) {
-  const [draft, setDraft] = useState<Draft>(storedDraft);
+export function CreateRestaurantForm({ account, onCreated }: { account: string; onCreated: () => void }) {
+  const [draft, setDraft] = useState<Draft>(() => storedDraft(account));
+  const answerGuard = useAnswerGuard();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
@@ -41,7 +42,7 @@ export function CreateRestaurantForm({ onCreated }: { onCreated: () => void }) {
   function edit(change: Partial<Draft>) {
     const next = { ...draft, ...change };
     setDraft(next);
-    saveDraft("create", Object.values(next).every((value) => value === "") ? null : JSON.stringify(next));
+    saveDraft(account, "create", Object.values(next).every((value) => value === "") ? null : JSON.stringify(next));
   }
 
   const businessBad = !setupNameSchema.safeParse(draft.businessName).success;
@@ -55,16 +56,21 @@ export function CreateRestaurantForm({ onCreated }: { onCreated: () => void }) {
     const body = { businessName: draft.businessName.trim(), venueName: draft.venueName.trim(), places: placeLines(draft.places) };
     setBusy(true);
     setMessage(null);
-    const sent = await sendSetup("/api/pilot/setup", createRestaurantResultSchema, { body: { requestKey: requestKeyFor("create", body), ...body } });
+    const current = answerGuard();
+    const sent = await sendSetup("/api/pilot/setup", createRestaurantResultSchema, { body: { requestKey: requestKeyFor(account, "create", body), ...body } });
+    if (!current()) return;
     setBusy(false);
-    settleRequestKey("create", sent);
-    if (sent.ok || sent.code === "SETUP_ALREADY_OWNS") {
-      saveDraft("create", null);
+    settleRequestKey(account, "create", sent);
+    if (sent.ok) {
+      saveDraft(account, "create", null);
       setDraft(EMPTY);
       onCreated();
       return;
     }
-    setMessage(sent.message);
+    if (sent.code !== "SETUP_ALREADY_OWNS") { setMessage(sent.message); return; }
+    // A restaurant made in another tab takes over the page on the re-read. The typing stays in case it does not.
+    setMessage(`${sent.message} If it doesn't appear here in a moment, ask whoever set up your account to check its access.`);
+    onCreated();
   }
 
   return (

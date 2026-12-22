@@ -4,16 +4,22 @@ import { useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SETUP_VENUE_LIMIT, setupNameSchema, venueResultSchema, type SetupStatus } from "@/domains/setup/onboarding-contract";
 import { placesProblem } from "./create-restaurant-form";
-import { INPUT, placeLines, requestKeyFor, sendSetup, settleRequestKey, useLeaveGuard } from "./setup-api";
+import { INPUT, placeLines, requestKeyFor, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard } from "./setup-api";
 
 type Venue = SetupStatus["owned"][number]["venues"][number];
 
-/** Rename the chosen venue and add rooms to it. Existing rooms are never removed here. */
+/**
+ * Rename the chosen venue and add rooms to it. Existing rooms are never removed here. The name field shows the saved
+ * name until someone types in it, so a rename made elsewhere shows up on the next read instead of being sent back.
+ */
 export function VenueEditor({ businessId, venue, onSaved }: { businessId: string; venue: Venue; onSaved: () => void }) {
-  const [name, setName] = useState(venue.venueName);
+  const [edited, setEdited] = useState<string | null>(null);
   const [rooms, setRooms] = useState("");
   const [busy, setBusy] = useState(false);
+  const [tried, setTried] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "risk"; text: string } | null>(null);
+  const answerGuard = useAnswerGuard();
+  const name = edited ?? venue.venueName;
   const renamed = name.trim() !== venue.venueName;
   useLeaveGuard(busy || renamed || rooms.trim() !== "");
   const roomsBad = placesProblem(rooms);
@@ -21,23 +27,28 @@ export function VenueEditor({ businessId, venue, onSaved }: { businessId: string
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    setTried(true);
     if (busy || nameBad || roomsBad || (!renamed && placeLines(rooms).length === 0)) return;
     setBusy(true);
     setMessage(null);
+    const current = answerGuard();
     const sent = await sendSetup("/api/pilot/setup/venues", venueResultSchema, {
       body: { action: "update", businessId, venueId: venue.venueId, venueName: renamed ? name.trim() : null, places: placeLines(rooms) },
     });
+    if (!current()) return;
     setBusy(false);
     if (!sent.ok) { setMessage({ tone: "risk", text: sent.message }); return; }
     setRooms("");
-    setName(sent.data.venueName);
+    setEdited(null);
+    setTried(false);
     setMessage({ tone: "ok", text: "Saved." });
     onSaved();
   }
 
   return (
     <form onSubmit={(event) => void submit(event)} noValidate className="grid gap-sm">
-      <label className="block text-control">Venue name<input className={INPUT} value={name} maxLength={200} aria-invalid={nameBad} disabled={busy} onChange={(event) => setName(event.target.value)} /></label>
+      <label className="block text-control">Venue name<input className={INPUT} value={name} maxLength={200} aria-invalid={nameBad} disabled={busy} onChange={(event) => setEdited(event.target.value)} /></label>
+      {tried && nameBad ? <p role="alert" className="text-control text-risk-ink">Give the venue a name.</p> : null}
       <div className="text-control">
         <p>Rooms</p>
         {venue.places.length > 0
@@ -54,11 +65,12 @@ export function VenueEditor({ businessId, venue, onSaved }: { businessId: string
   );
 }
 
-export function AddVenueForm({ businessId, venueCount, onAdded }: { businessId: string; venueCount: number; onAdded: (venueId: string) => void }) {
+export function AddVenueForm({ account, businessId, venueCount, onAdded }: { account: string; businessId: string; venueCount: number; onAdded: (venueId: string) => void }) {
   const [name, setName] = useState("");
   const [rooms, setRooms] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const answerGuard = useAnswerGuard();
   useLeaveGuard(busy || name.trim() !== "" || rooms.trim() !== "");
   const roomsBad = placesProblem(rooms);
   if (venueCount >= SETUP_VENUE_LIMIT) return <p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>;
@@ -70,9 +82,12 @@ export function AddVenueForm({ businessId, venueCount, onAdded }: { businessId: 
     const body = { action: "add" as const, businessId, venueName: name.trim(), places: placeLines(rooms) };
     setBusy(true);
     setMessage(null);
-    const sent = await sendSetup("/api/pilot/setup/venues", venueResultSchema, { body: { ...body, requestKey: requestKeyFor(`venue:${businessId}`, body) } });
+    const slot = `venue:${businessId}`;
+    const current = answerGuard();
+    const sent = await sendSetup("/api/pilot/setup/venues", venueResultSchema, { body: { ...body, requestKey: requestKeyFor(account, slot, body) } });
+    if (!current()) return;
     setBusy(false);
-    settleRequestKey(`venue:${businessId}`, sent);
+    settleRequestKey(account, slot, sent);
     if (!sent.ok) { setMessage(sent.message); return; }
     setName("");
     setRooms("");

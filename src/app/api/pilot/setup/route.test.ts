@@ -22,12 +22,12 @@ beforeEach(() => {
 });
 
 describe("setup status", () => {
-  it("returns the validated status with no-store", async () => {
+  it("returns the validated status for the verified account, with no-store", async () => {
     mocks.rpc.mockResolvedValue({ data: { version: 1, actor: "none", owned: [], otherAccess: false }, error: null });
     const response = await GET(new Request("http://localhost/api/pilot/setup"));
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.json()).toEqual({ version: 1, actor: "none", owned: [], otherAccess: false });
+    expect(await response.json()).toEqual({ version: 1, actor: "none", owned: [], otherAccess: false, accountId: USER });
     expect(mocks.rpc).toHaveBeenCalledWith("pilot_setup_status", {});
   });
 

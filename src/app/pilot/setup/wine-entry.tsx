@@ -4,15 +4,15 @@ import { useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { addWinesResultSchema, SETUP_WINE_BATCH_LIMIT, wineLineSchema, type AddWinesResult, type WineLine } from "@/domains/setup/onboarding-contract";
 import { describeVintage, describeVolume, parseWineList, wineIdentity, type WineProblem } from "@/domains/setup/wine-csv";
-import { INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useLeaveGuard } from "./setup-api";
+import { INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard } from "./setup-api";
 import { WineLineForm } from "./wine-line-form";
 
 type Reviewed = { line: WineLine; assumedSize: boolean };
 type Draft = { paste: string; review: Reviewed[] };
 
-function storedDraft(slot: string): Draft {
+function storedDraft(account: string, slot: string): Draft {
   try {
-    const parsed = JSON.parse(readDraft(slot) ?? "null") as Partial<Draft> | null;
+    const parsed = JSON.parse(readDraft(account, slot) ?? "null") as Partial<Draft> | null;
     const review = Array.isArray(parsed?.review) ? parsed.review.flatMap((item: Reviewed) => {
       const line = wineLineSchema.safeParse(item?.line);
       return line.success ? [{ line: line.data, assumedSize: item.assumedSize === true }] : [];
@@ -30,9 +30,28 @@ function resultLine(result: AddWinesResult): string {
   return `Saved to the wine list: ${parts.join(", ")}.`;
 }
 
-export function WineEntry({ businessId, venueId, venueName, onSaved }: { businessId: string; venueId: string; venueName: string; onSaved: () => void }) {
+/**
+ * Rows that were not added stay in the paste box, numbered as they now stand there, so each can be fixed and read
+ * again. A repeat of a wine already taken is only reported.
+ */
+function keptRows(problems: WineProblem[]): { paste: string; problems: WineProblem[] } {
+  let line = 1;
+  const kept: string[] = [];
+  const numbered = problems.map((problem) => {
+    if (!problem.retry) return { ...problem, row: 0 };
+    kept.push(problem.text);
+    const row = line;
+    line += problem.text.split(/\r\n|\n|\r/).length;
+    return { ...problem, row };
+  });
+  return { paste: kept.join("\n"), problems: numbered };
+}
+
+export function WineEntry({ account, businessId, venueId, venueName, onSaved }: { account: string; businessId: string; venueId: string; venueName: string; onSaved: () => void }) {
   const slot = `wines:${venueId}`;
-  const [draft, setDraftState] = useState<Draft>(() => storedDraft(slot));
+  const [draft, setDraftState] = useState<Draft>(() => storedDraft(account, slot));
+  const [typeOpen] = useState(() => draft.review.length === 0);
+  const answerGuard = useAnswerGuard();
   const [problems, setProblems] = useState<WineProblem[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -41,20 +60,20 @@ export function WineEntry({ businessId, venueId, venueName, onSaved }: { busines
 
   function setDraft(next: Draft) {
     setDraftState(next);
-    saveDraft(slot, next.review.length === 0 && next.paste === "" ? null : JSON.stringify(next));
+    saveDraft(account, slot, next.review.length === 0 && next.paste === "" ? null : JSON.stringify(next));
   }
 
-  function addToReview(items: Reviewed[]): WineProblem[] {
+  function addToReview(items: Reviewed[], paste: string): WineProblem[] {
     const seen = new Set(draft.review.map((item) => wineIdentity(item.line)));
     const duplicates: WineProblem[] = [];
     const fresh = items.filter((item) => {
       const identity = wineIdentity(item.line);
-      if (seen.has(identity)) { duplicates.push({ row: 0, text: `${item.line.producer}, ${item.line.wine}`, reason: "Already in the review list." }); return false; }
+      if (seen.has(identity)) { duplicates.push({ row: 0, text: `${item.line.producer}, ${item.line.wine}`, reason: "Already in the review list.", retry: false }); return false; }
       seen.add(identity);
       return true;
     });
     setResult(null);
-    setDraft({ paste: "", review: [...draft.review, ...fresh] });
+    setDraft({ paste, review: [...draft.review, ...fresh] });
     return duplicates;
   }
 
@@ -62,8 +81,15 @@ export function WineEntry({ businessId, venueId, venueName, onSaved }: { busines
     const parsed = parseWineList(draft.paste);
     if (parsed.wines.length === 0 && parsed.problems.length === 0) { setProblems([]); setMessage("Paste at least one row first."); return; }
     setMessage(null);
-    const duplicates = addToReview(parsed.wines.map((wine) => ({ line: wine.line, assumedSize: wine.assumedSize })));
-    setProblems([...parsed.problems, ...duplicates]);
+    const kept = keptRows(parsed.problems);
+    const duplicates = addToReview(parsed.wines.map((wine) => ({ line: wine.line, assumedSize: wine.assumedSize })), kept.paste);
+    setProblems([...kept.problems, ...duplicates]);
+  }
+
+  /** A wine typed by hand never clears the list of rows still to fix; it only adds a note if it was a repeat. */
+  function addTyped(line: WineLine, assumedSize: boolean) {
+    const duplicates = addToReview([{ line, assumedSize }], draft.paste);
+    setProblems((current) => [...current.filter((problem) => problem.retry), ...duplicates]);
   }
 
   async function send() {
@@ -72,12 +98,14 @@ export function WineEntry({ businessId, venueId, venueName, onSaved }: { busines
     const body = { businessId, venueId, wines: draft.review.map((item) => item.line) };
     setBusy(true);
     setMessage(null);
-    const sent = await sendSetup("/api/pilot/setup/wines", addWinesResultSchema, { body: { requestKey: requestKeyFor(slot, body), ...body } });
+    const current = answerGuard();
+    const sent = await sendSetup("/api/pilot/setup/wines", addWinesResultSchema, { body: { requestKey: requestKeyFor(account, slot, body), ...body } });
+    if (!current()) return;
     setBusy(false);
-    settleRequestKey(slot, sent);
+    settleRequestKey(account, slot, sent);
     if (!sent.ok) { setMessage(sent.message); return; }
-    setDraft({ paste: "", review: [] });
-    setProblems([]);
+    setDraft({ paste: draft.paste, review: [] });
+    setProblems((items) => items.filter((problem) => problem.retry));
     setResult(sent.data);
     onSaved();
   }
@@ -85,9 +113,9 @@ export function WineEntry({ businessId, venueId, venueName, onSaved }: { busines
   const over = draft.review.length > SETUP_WINE_BATCH_LIMIT;
   return (
     <div className="grid gap-lg">
-      <details className="rounded-card border border-rule p-md" open={draft.review.length === 0}>
+      <details className="rounded-card border border-rule p-md" open={typeOpen}>
         <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Type one wine</summary>
-        <div className="mt-sm"><WineLineForm disabled={busy} onAdd={(line, assumedSize) => setProblems(addToReview([{ line, assumedSize }]))} /></div>
+        <div className="mt-sm"><WineLineForm disabled={busy} onAdd={addTyped} /></div>
       </details>
       <details className="rounded-card border border-rule p-md">
         <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Paste a list</summary>
@@ -100,7 +128,8 @@ export function WineEntry({ businessId, venueId, venueName, onSaved }: { busines
 
       {problems.length > 0 ? (
         <section aria-labelledby="wine-problems" className="rounded-card border border-risk-ink bg-risk-wash p-md">
-          <h4 id="wine-problems" className="text-control font-medium text-risk-ink">{problems.length === 1 ? "1 row was not added" : `${problems.length} rows were not added`}</h4>
+          <h3 id="wine-problems" className="text-control font-medium text-risk-ink">{problems.length === 1 ? "1 row was not added" : `${problems.length} rows were not added`}</h3>
+          {problems.some((problem) => problem.retry) ? <p className="text-control text-ink-soft">Rows to fix are left in the box above, numbered as they are there. Fix them and read them again.</p> : null}
           <ul className="mt-xs grid gap-2xs text-control">
             {problems.map((problem, index) => <li key={`${problem.row}:${index}`}>{problem.row > 0 ? `Row ${problem.row}: ` : ""}<span className="break-words">{problem.text}</span> — {problem.reason}</li>)}
           </ul>
@@ -109,7 +138,7 @@ export function WineEntry({ businessId, venueId, venueName, onSaved }: { busines
 
       {draft.review.length > 0 ? (
         <section aria-labelledby="wine-review">
-          <h4 id="wine-review" className="font-serif text-subheading">Check before saving · {draft.review.length} {draft.review.length === 1 ? "wine" : "wines"}</h4>
+          <h3 id="wine-review" className="font-serif text-subheading">Check before saving · {draft.review.length} {draft.review.length === 1 ? "wine" : "wines"}</h3>
           <p className="text-control text-ink-soft">Nothing is saved until you press the button below. These go on the list for {venueName}.</p>
           <ul className="mt-sm border-t border-rule">
             {draft.review.map((item, index) => (

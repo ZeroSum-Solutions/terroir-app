@@ -1,7 +1,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { nextStepsPlan } from "./next-steps-plan";
 import { SetupClient } from "./setup-client";
 
@@ -9,14 +9,14 @@ vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, u
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const venue = { venueId: id(2), venueName: "Dining room", places: ["Cellar"], listedWines: 0 };
-const owned = { version: 1, actor: "active", owned: [{ businessId: id(1), businessName: "Synthetic Bistro", venues: [venue] }], otherAccess: false };
-const empty = { version: 1, actor: "none", owned: [], otherAccess: false };
+const owned = { version: 1, actor: "active", owned: [{ businessId: id(1), businessName: "Synthetic Bistro", venues: [venue] }], otherAccess: false, accountId: id(90) };
+const empty = { version: 1, actor: "none", owned: [], otherAccess: false, accountId: id(90) };
 const context = { kind: "business", tenantId: id(1), tenantName: "Synthetic Bistro", venueId: id(2), venueName: "Dining room", capabilities: { receive: true, correct: true, service: true, count: true, collection: false } };
 const created = { version: 1, kind: "create_restaurant", businessId: id(1), businessName: "Synthetic Bistro", venueId: id(2), venueName: "Dining room", places: [{ placeId: id(3), name: "Cellar" }], replayed: false };
 
 type Call = { url: string; body: unknown };
 const calls: Call[] = [];
-let routes: Record<string, (body: unknown) => Response> = {};
+let routes: Record<string, (body: unknown) => Response | Promise<Response>> = {};
 const roots: Root[] = [];
 
 beforeEach(() => {
@@ -53,6 +53,13 @@ function type(element: Element | null, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 const button = (container: Element, text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent?.includes(text))!;
+const field = (container: Element, label: string) => [...container.querySelectorAll("label")].find((item) => item.textContent?.startsWith(label))!.querySelector("input, textarea, select")! as HTMLInputElement;
+const visibilityCheck = () => window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } }));
+const setupGets = () => calls.filter((call) => call.url === "/api/pilot/setup" && !call.body).length;
+async function leavePage() {
+  for (const root of roots.splice(0)) await act(async () => root.unmount());
+  document.body.innerHTML = "";
+}
 
 describe("restaurant setup", () => {
   it("creates a restaurant and keeps the same request key when the same details are sent again", async () => {
@@ -111,7 +118,8 @@ describe("restaurant setup", () => {
     await act(async () => { type(container.querySelector("textarea[placeholder]"), "Domaine Example,Rouge,2020,750\nExample Estate,Blanc,2020,\n,No producer,2020,750"); });
     await act(async () => { button(container, "Read these rows").click(); });
     expect(container.textContent).toContain("1 row was not added");
-    expect(container.textContent).toContain("Row 3");
+    expect(container.textContent).toContain("Row 1: ,No producer,2020,750");
+    expect((container.querySelector("textarea[placeholder]") as HTMLTextAreaElement).value).toBe(",No producer,2020,750");
     expect(container.textContent).toContain("size not given, 750 ml used");
     expect(calls.some((call) => call.url === "/api/pilot/setup/wines")).toBe(false);
     await act(async () => { button(container, "Save 2 wines to the list").click(); });
@@ -142,6 +150,117 @@ describe("restaurant setup", () => {
     await settle();
     expect(sessionStorage.length).toBe(0);
     expect((container.querySelector("input") as HTMLInputElement).value).toBe("");
+  });
+
+  it("never shows one account's unsent restaurant to the next account in the same tab", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(empty) };
+    let container = await mount();
+    await act(async () => { type(container.querySelector("input"), "First account's bistro"); });
+    await leavePage();
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...empty, accountId: id(91) }) };
+    container = await mount();
+    expect((container.querySelector("input") as HTMLInputElement).value).toBe("");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("starts the forms over when a return to the tab finds another account", async () => {
+    let account = id(90);
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...empty, accountId: account }) };
+    const container = await mount();
+    await act(async () => { type(container.querySelector("input"), "First account's bistro"); });
+    account = id(91);
+    await act(async () => { visibilityCheck(); });
+    await settle();
+    expect((container.querySelector("input") as HTMLInputElement).value).toBe("");
+  });
+
+  it("ignores a late answer for the previous account, and keeps the next account's typing and request key", async () => {
+    let account = id(90);
+    let answer!: (response: Response) => void;
+    let posts = 0;
+    routes = {
+      "GET /api/pilot/setup": () => Response.json({ ...empty, accountId: account }),
+      "POST /api/pilot/setup": () => {
+        posts += 1;
+        return posts === 1 ? new Promise<Response>((done) => { answer = done; }) : Response.json({ code: "SETUP_BUSY", message: "The restaurant was busy for a moment." }, { status: 503 });
+      },
+    };
+    const container = await mount();
+    await act(async () => { type(field(container, "Restaurant name"), "First bistro"); type(field(container, "First venue"), "Bar"); });
+    await act(async () => { button(container, "Create my restaurant").click(); });
+    account = id(91);
+    await act(async () => { announcePilotSessionChange(); });
+    await settle();
+    await act(async () => { type(field(container, "Restaurant name"), "Second bistro"); type(field(container, "First venue"), "Room"); });
+    await act(async () => { button(container, "Create my restaurant").click(); });
+    await settle();
+    const stored = () => Array.from({ length: sessionStorage.length }, (_, index) => sessionStorage.key(index)).sort();
+    const before = stored();
+    expect(before).toEqual([`terroir:pilot-setup:${id(91)}:draft:create`, `terroir:pilot-setup:${id(91)}:keys:v1`]);
+    const gets = setupGets();
+    await act(async () => { answer(Response.json(created)); });
+    await settle();
+    expect(field(container, "Restaurant name").value).toBe("Second bistro");
+    expect(container.textContent).toContain("The restaurant was busy for a moment.");
+    expect(stored()).toEqual(before);
+    expect(setupGets()).toBe(gets);
+  });
+
+  it("keeps the typing and says why when the account already has a restaurant", async () => {
+    routes = {
+      "GET /api/pilot/setup": () => Response.json(empty),
+      "POST /api/pilot/setup": () => Response.json({ code: "SETUP_ALREADY_OWNS", message: "This account already has a restaurant." }, { status: 409 }),
+    };
+    const container = await mount();
+    await act(async () => { type(field(container, "Restaurant name"), "North"); type(field(container, "First venue"), "Bar"); });
+    const gets = setupGets();
+    await act(async () => { button(container, "Create my restaurant").click(); });
+    await settle();
+    expect(container.textContent).toContain("This account already has a restaurant.");
+    expect(field(container, "Restaurant name").value).toBe("North");
+    expect(setupGets()).toBe(gets + 1);
+  });
+
+  it("shows a rename made elsewhere, and says so when the venue name is cleared", async () => {
+    let status: unknown = owned;
+    routes = { "GET /api/pilot/setup": () => Response.json(status), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const container = await mount();
+    status = { ...owned, owned: [{ ...owned.owned[0], venues: [{ ...venue, venueName: "Main room" }] }] };
+    await act(async () => { visibilityCheck(); });
+    await settle();
+    expect(field(container, "Venue name").value).toBe("Main room");
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    await act(async () => { type(field(container, "Venue name"), " "); });
+    await act(async () => { button(container, "Save venue changes").click(); });
+    expect(container.textContent).toContain("Give the venue a name.");
+    expect(calls.some((call) => call.url === "/api/pilot/setup/venues")).toBe(false);
+  });
+
+  it("keeps the rows still to fix when one wine is typed by hand, and keeps that form open", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const container = await mount();
+    await act(async () => { type(container.querySelector("textarea[placeholder]"), "A,Red,2019,750\n,No producer,2020,750\nB,,2020,750"); });
+    await act(async () => { button(container, "Read these rows").click(); });
+    expect(container.textContent).toContain("2 rows were not added");
+    await act(async () => { type(field(container, "Producer"), "Typed House"); type(field(container, "Wine"), "Blanc"); });
+    await act(async () => { button(container, "Add to the review list").click(); });
+    expect(container.textContent).toContain("2 rows were not added");
+    expect(container.textContent).toContain("Check before saving · 2 wines");
+    expect([...container.querySelectorAll("details")].find((item) => item.querySelector("summary")?.textContent === "Type one wine")!.open).toBe(true);
+  });
+
+  it("lets an owner of two restaurants choose which one to set up, and names it", async () => {
+    const second = { businessId: id(4), businessName: "Second Table", venues: [{ ...venue, venueId: id(5), venueName: "Patio" }] };
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, owned: [...owned.owned, second] }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const container = await mount();
+    expect(container.querySelector("#setup-restaurant")?.textContent).toBe("Synthetic Bistro");
+    await act(async () => {
+      const select = field(container, "Restaurant") as unknown as HTMLSelectElement;
+      select.value = id(4);
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.querySelector("#setup-restaurant")?.textContent).toBe("Second Table");
+    expect(container.textContent).toContain("Add the wines you buy for Patio.");
   });
 
   it("sends a signed-out visitor to sign in", async () => {

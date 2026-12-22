@@ -31,7 +31,7 @@ export function WineLineForm({ disabled, onAdd }: { disabled: boolean; onAdd: (l
       <label className="block text-control">Producer<input className={INPUT} value={fields.producer} maxLength={200} disabled={disabled} onChange={(event) => setFields({ ...fields, producer: event.target.value })} /></label>
       <label className="block text-control">Wine<input className={INPUT} value={fields.wine} maxLength={200} disabled={disabled} onChange={(event) => setFields({ ...fields, wine: event.target.value })} /></label>
       <label className="block text-control">Vintage<span className="block text-caption text-ink-soft">A year, NV, or blank if not known</span>
-        <input className={INPUT} value={fields.vintage} inputMode="numeric" maxLength={20} disabled={disabled} onChange={(event) => setFields({ ...fields, vintage: event.target.value })} />
+        <input className={INPUT} value={fields.vintage} maxLength={20} disabled={disabled} onChange={(event) => setFields({ ...fields, vintage: event.target.value })} />
       </label>
       <label className="block text-control">Bottle size<span className="block text-caption text-ink-soft">Such as 750 ml, 375 ml or 1.5 L</span>
         <input className={INPUT} value={fields.size} maxLength={20} disabled={disabled} onChange={(event) => setFields({ ...fields, size: event.target.value })} />
