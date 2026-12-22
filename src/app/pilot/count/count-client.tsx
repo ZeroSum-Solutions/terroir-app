@@ -11,7 +11,7 @@ import {countRequestFromForm,countRequestMatchesForm,readCountConflictSnapshot,c
 import {captureFrozenCountPrestate,recoverFrozenCount} from "./count-frozen-recovery";
 import {useCountObservations} from "./use-count-observations";
 import { PosPanel } from "./pos-panel";
-import { CountProgressPanel, CountSessionCard, CountSteps } from "./count-session-view";
+import { COUNT_HEADING_ID, CountProgressPanel, CountSessionCard, CountSteps } from "./count-session-view";
 import { AccessNote, useVenueAbility } from "../service/venue-access";
 import { CountBottleLine, CountLotLine, countFormTails } from "./count-lines";
 import { ArchiveBlockedPanel, ConflictingObservations, FrozenAttemptPanel } from "./count-recovery-panels";
@@ -368,7 +368,7 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
   return <div className="space-y-lg"><header><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2>{canOpenService ? <Link href={serviceHref} className="inline-flex min-h-11 items-center text-control underline focus-ring" onClick={(event) => { if (!requestWorkspaceNavigation(serviceHref)) event.preventDefault(); if (form && !currentFormRetained()) { event.preventDefault(); setNotice({ message: "Keep this tab open: some numbers aren’t saved on this device yet.", tone: "risk" }); } }}>Back to Service</Link> : null}</header>
     {ability.state === "denied" && !form ? null : <CountSteps step={step} />}
     <AccessNote ability={ability} task="count" selection={{ businessId: tenantId, venueId }} />
-    <OperationRecovery saidBelow={!!form} journal={operation.journal} busy={operation.busy} blocked={!canAct||operation.blocked||archiveBlocked||attemptMismatch||!!countAttempt&&operation.pending&&!progress.complete} notice={operation.notice} retry={() => { if (!canAct||archiveBlocked||!archiveCurrent())return; if (operation.journal) void operation.submit(operation.journal.request, requestGuard(operation.journal.request)); }} abandon={() => {
+    <OperationRecovery saidBelow={form ? COUNT_HEADING_ID : undefined} journal={operation.journal} busy={operation.busy} blocked={!canAct||operation.blocked||archiveBlocked||attemptMismatch||!!countAttempt&&operation.pending&&!progress.complete} notice={operation.notice} retry={() => { if (!canAct||archiveBlocked||!archiveCurrent())return; if (operation.journal) void operation.submit(operation.journal.request, requestGuard(operation.journal.request)); }} abandon={() => {
       if(!canAct||archiveBlocked||!archiveCurrent())return;
       const saved = operation.journal;
       try {

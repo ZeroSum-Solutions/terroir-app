@@ -22,6 +22,10 @@ export function readDeliveryDraftSnapshot(scope: ReceivingScope, uuid: () => str
   if ((before !== null && before !== raw) || (raw !== null && JSON.stringify(deliveryDraftSchema.parse(JSON.parse(raw))) !== JSON.stringify(value))) throw new Error("delivery_storage_changed");
   return mintSnapshot(target, key, raw, value);
 }
+/** True when this device's delivery list already holds the receipt as saved, or as a row with none accepted. */
+export function isFinishedReceipt(scope: ReceivingScope, operationKey: string): boolean {
+  try { return readDeliveryDraft(scope, () => crypto.randomUUID()).rows.some(row => row.operationKey === operationKey && ["recorded", "legacy_recorded", "zero"].includes(row.status)); } catch { return false; }
+}
 export function saveDeliveryDraftAgainst(snapshot: DeliveryDraftSnapshot, draft: DeliveryDraft,
   target: DraftStorage | null = receivingStorage(), allowReset = false): DeliveryDraftSnapshot | null {
   try {

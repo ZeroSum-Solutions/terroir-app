@@ -13,7 +13,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 
 const entry = (status: PhysicalJournal["status"], action: "service" | "begin_count" | "materialize", kind = "pour") =>
   ({ status, request: { action, command: { kind } } }) as unknown as PhysicalJournal;
-async function show(journal: PhysicalJournal | null, props: { summary?: string; busy?: boolean; notice?: string; saidBelow?: boolean } = {}) {
+async function show(journal: PhysicalJournal | null, props: { summary?: string; busy?: boolean; notice?: string; saidBelow?: string } = {}) {
   await act(async () => root.render(<OperationRecovery journal={journal} busy={false} blocked={false} notice="" retry={() => {}} abandon={() => {}} {...props} />));
 }
 const said = () => host.querySelector('[role="status"]')!.textContent;
@@ -50,7 +50,20 @@ it("keeps the page at the bottle for a pour, and comes up only when it was not c
 
 it("only announces an outcome the screen already shows, and still shows one that needs a next step", async () => {
   const card = () => host.querySelector('[aria-label="Last entry"]')!.className;
-  await show(entry("confirmed", "begin_count"), { saidBelow: true, notice: "Count started." });
+  await show(entry("confirmed", "begin_count"), { saidBelow: "count", notice: "Count started." });
   expect(card()).toBe("sr-only"); expect(said()).toBe("Count started.");
-  await show(entry("uncertain", "begin_count"), { saidBelow: true }); expect(card()).toContain("border-risk-ink");
+  await show(entry("uncertain", "begin_count"), { saidBelow: "count" }); expect(card()).toContain("border-risk-ink");
+  await show(null, { saidBelow: "count", notice: "Discarded. Stock is reloading; enter it again once it shows." });
+  expect(card()).not.toContain("sr-only"); expect(said()).toContain("Discarded.");
+});
+
+it("moves focus to the screen's own card when the outcome is shown there, never leaving it on hidden words", async () => {
+  const heading = document.createElement("h3"); heading.id = "count"; heading.tabIndex = -1; document.body.append(heading);
+  try {
+    await show(entry("confirmed", "begin_count"), { saidBelow: "count" });
+    await show(entry("confirmed", "begin_count"), { saidBelow: "count", busy: true });
+    expect(document.activeElement).toBe(host.querySelector('[role="status"]')); expect(host.querySelector("section")!.className).not.toContain("sr-only");
+    await show(entry("confirmed", "service"), { saidBelow: "count", notice: "Recorded." });
+    expect(document.activeElement).toBe(heading);
+  } finally { heading.remove(); }
 });
