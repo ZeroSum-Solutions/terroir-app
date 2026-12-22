@@ -18,7 +18,7 @@ import {
 type CountBasisItem = CountProposalView["items"][number];
 
 const COUNT_STATUS_TEXT: Record<CountProposalSummary["status"], string> = {
-  pending: "Waiting for you",
+  pending: "Waiting for a decision",
   executed: "Count confirmed",
   rejected: "Rejected",
   failed: "Refused by stock",

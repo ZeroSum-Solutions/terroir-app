@@ -97,7 +97,7 @@ describe("TodayClient unified inbox", () => {
     }));
 
     await renderToday();
-    expect(container.querySelector("[role='status']")?.textContent).toBe("3 items need your decision.");
+    expect(container.querySelector("[role='status']")?.textContent).toBe("3 items need a decision.");
     expect(cardOrder()).toEqual([id(3), id(1), id(2), id(4), id(5)]);
     // No duplicate local assistant sheet is mounted inside TodayClient.
     expect(container.querySelector("[aria-label='Ask Terroir']")).toBeNull();
@@ -196,7 +196,7 @@ describe("TodayClient unified inbox", () => {
     }));
 
     await renderToday();
-    expect(container.querySelector("[role='status']")?.textContent).not.toContain("Nothing needs your decision.");
+    expect(container.querySelector("[role='status']")?.textContent).not.toContain("Nothing needs a decision.");
     expect(container.querySelector("[role='alert']")?.textContent).toContain("Count reviews can't load right now.");
 
     const summary = countProposalSummary({ id: id(30), status: "pending" });
@@ -226,7 +226,7 @@ describe("TodayClient unified inbox", () => {
     access.next = { receive: true, correct: false, service: true, count: false, collection: false };
     await renderToday();
     await act(async () => { await Promise.resolve(); });
-    expect(container.querySelector("[role='status']")?.textContent).toBe("Nothing needs your decision.");
+    expect(container.querySelector("[role='status']")?.textContent).toBe("Nothing needs a decision.");
     expect(container.textContent).toContain("Deliveries saved on the Receive screen go straight into stock");
     expect(container.textContent).not.toMatch(/nothing (was|has been) received/i);
     const receive = container.querySelector<HTMLAnchorElement>("a[href^='/pilot/receiving']");

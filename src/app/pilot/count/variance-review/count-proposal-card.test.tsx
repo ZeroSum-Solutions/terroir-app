@@ -95,7 +95,7 @@ describe("CountProposalCard", () => {
 
     const onChange = await renderCard();
     const text = container.textContent ?? "";
-    expect(text).toContain("Waiting for you");
+    expect(text).toContain("Waiting for a decision");
     expect(text).toContain("Synthetic Venue A1");
     expect(text).toContain("Sample Reserve · Synthetic shelf · Bottle 000001");
     expect(text).toContain("Expected 500 ml → Observed 400 ml (-100 ml)");

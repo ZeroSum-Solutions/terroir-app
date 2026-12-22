@@ -107,8 +107,10 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
           <CsvReview delivery={delivery} onClear={receiveAnother} canClose={() => cost.canLeave() && delivery.canLeave()} guarded={guarded}
             locked={busy || recoveryBlocked || Boolean(cost.draft)} />
         </div>
-        {history}
-        <PressButton size="sm" disabled={busy || guarded} onClick={() => void reloadContext()}>Check my access again</PressButton>
+        <div className="flex flex-col items-start gap-sm">
+          {history}
+          <PressButton size="sm" disabled={busy || guarded} onClick={() => void reloadContext()}>Check my access again</PressButton>
+        </div>
       </section>
     </div>
   );

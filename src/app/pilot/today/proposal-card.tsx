@@ -8,7 +8,7 @@ import { loadCost, postDecision, type ActionOutcome, type VenueSelection } from 
 import { formatVenueTime } from "./venue-time";
 
 const STATUS_TEXT: Record<ProposalView["status"], string> = {
-  pending: "Waiting for you", executed: "Received", rejected: "Rejected",
+  pending: "Waiting for a decision", executed: "Received", rejected: "Rejected",
   failed: "Refused by stock", stale: "Out of date: the product or draft changed",
 };
 

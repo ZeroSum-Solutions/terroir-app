@@ -9,15 +9,15 @@ import { scopeQuery, type VenueSelection } from "./today-api";
 
 const LINK = "inline-flex min-h-11 items-center rounded-pill border border-rule bg-surface-raised px-md text-body-sm font-medium text-ink transition-colors hover:border-mark/50 focus-ring";
 
-function itemsNeed(n: number) { return `${n} ${n === 1 ? "item needs" : "items need"} your decision.`; }
+function itemsNeed(n: number) { return `${n} ${n === 1 ? "item needs" : "items need"} a decision.`; }
 
 export function summaryText(waitingReceiving: number, waitingCounts: number, countsLoaded: boolean): string {
   if (!countsLoaded) {
-    const receipts = waitingReceiving === 0 ? "No receipts need your decision." : `${waitingReceiving} ${waitingReceiving === 1 ? "receipt needs" : "receipts need"} your decision.`;
+    const receipts = waitingReceiving === 0 ? "No receipts need a decision." : `${waitingReceiving} ${waitingReceiving === 1 ? "receipt needs" : "receipts need"} a decision.`;
     return `${receipts} Counts can't be checked right now.`;
   }
   const total = waitingReceiving + waitingCounts;
-  return total === 0 ? "Nothing needs your decision." : itemsNeed(total);
+  return total === 0 ? "Nothing needs a decision." : itemsNeed(total);
 }
 
 /** The one line a manager reads first, with the only Ask Terroir trigger on this screen. */
