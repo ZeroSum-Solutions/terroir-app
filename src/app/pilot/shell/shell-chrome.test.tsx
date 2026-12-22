@@ -87,6 +87,30 @@ describe("pilot shell chrome", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it("closes the settings menu when focus moves on to the page", async () => {
+    const container = await mount([longVenue]);
+    const outside = document.createElement("button"); document.body.append(outside);
+    await act(async () => container.querySelector<HTMLButtonElement>(".lit-rack-settings-toggle")!.click());
+    const panel = container.querySelector<HTMLElement>(".lit-rack-settings")!;
+    expect(panel.dataset.open).toBe("true");
+    await act(async () => outside.focus());
+    expect(panel.dataset.open).toBe("false");
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it("keeps Tab inside the venue picker while Ask Terroir is open", async () => {
+    route.query = `tenantId=${personal.tenantId}`;
+    const container = await mount([personal, longVenue, second]);
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="global-ask-trigger"]')!.click());
+    const stops = [...container.querySelectorAll<HTMLElement>('[data-testid="global-ask-drawer"] button')];
+    expect(stops.length).toBeGreaterThan(1);
+    const tab = (shiftKey: boolean) => act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, cancelable: true })); });
+    stops.at(-1)!.focus(); await tab(false);
+    expect(document.activeElement).toBe(stops[0]);
+    await tab(true);
+    expect(document.activeElement).toBe(stops.at(-1));
+  });
+
   it("offers sign-in as a plain document link when signed out", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
     const container = document.createElement("div"); document.body.append(container);

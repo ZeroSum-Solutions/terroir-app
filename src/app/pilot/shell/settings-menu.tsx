@@ -30,9 +30,15 @@ export function useSettingsMenu(resetKey: string) {
       const target = event.target as Node | null;
       if (target && !panelRef.current?.contains(target) && !toggleRef.current?.contains(target)) setOpen(false);
     };
+    // Tabbing out of the menu closes it, so it never sits over content or takes Escape from another control.
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as Node | null;
+      if (target && !panelRef.current?.contains(target) && !toggleRef.current?.contains(target)) setOpen(false);
+    };
+    document.addEventListener("focusin", onFocusIn);
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("pointerdown", onPointerDown);
-    return () => { document.removeEventListener("keydown", onKeyDown); document.removeEventListener("pointerdown", onPointerDown); };
+    return () => { document.removeEventListener("focusin", onFocusIn); document.removeEventListener("keydown", onKeyDown); document.removeEventListener("pointerdown", onPointerDown); };
   }, [open]);
 
   const toggle = (

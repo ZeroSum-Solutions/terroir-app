@@ -18,7 +18,7 @@
 .lit-rack-venue[data-single="true"] { border-color: transparent; background: none; box-shadow: none; padding-inline: 4px; }
 .lit-rack-venue:has(select:focus-visible) { outline: 2px solid var(--t-focus); outline-offset: 2px; }
 .lit-rack-venue-text { display: grid; min-inline-size: 0; flex: 1; }
-.lit-rack-venue-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; line-height: 1.25; }
+.lit-rack-venue-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; line-height: 1.25; }
 .lit-rack-venue-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t-ink-soft); font-size: 12px; line-height: 1.35; }
 .lit-rack-venue-chevron { flex-shrink: 0; color: var(--t-ink-soft); }
 .lit-rack-venue-select { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; cursor: pointer; font-size: 16px; appearance: none; }
