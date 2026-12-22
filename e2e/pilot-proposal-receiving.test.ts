@@ -133,7 +133,7 @@ test.describe("pilot receiving proposal", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     const pending = card(page, intent.sourceRef);
-    await expect(pending).toContainText("Receive 2 packages");
+    await expect(pending).toContainText("Receive 2 bottles");
     await expect(pending).toContainText("Waiting for a decision");
     await expect(page.getByText("1 waiting for you.")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

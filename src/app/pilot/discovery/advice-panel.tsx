@@ -1,5 +1,6 @@
 "use client";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import type { AdviceCandidate, adviceResultSchema } from "@/domains/pilot/advice/contract";
 import type { AdviceDraft } from "@/domains/pilot/advice/recovery";
 import type { z } from "zod";
@@ -20,13 +21,13 @@ type Props = {
  */
 export function AdvicePanel(p: Props) {
   const chosen = p.selectionIds.length;
-  return <section aria-labelledby="discovery-advice-heading" className="rounded-card border border-rule p-md">
+  return <section aria-labelledby="discovery-advice-heading" className="rounded-card border border-rule bg-surface p-md shadow-card">
     <h2 id="discovery-advice-heading" className="font-serif text-subheading">What are you serving?</h2>
     <label className="mt-sm block">Advice for
-      <select aria-label="Advice for" className={INPUT} value={p.draft?.task ?? "pairing"} disabled={p.blocked || p.busy} onChange={e => p.onChange({ task: e.target.value as "pairing" | "occasion" })}>
+      <SelectField aria-label="Advice for" className={INPUT} value={p.draft?.task ?? "pairing"} disabled={p.blocked || p.busy} onChange={e => p.onChange({ task: e.target.value as "pairing" | "occasion" })}>
         <option value="pairing">A dish</option>
         <option value="occasion">An occasion</option>
-      </select>
+      </SelectField>
     </label>
     <label className="mt-sm block">The dish or occasion, and what the guest likes
       <textarea aria-label="Dish or occasion" className={INPUT} maxLength={500} value={p.draft?.query ?? ""} disabled={p.blocked || p.busy} onChange={e => p.onChange({ query: e.target.value })} />
@@ -55,7 +56,7 @@ export function AdvicePanel(p: Props) {
 export function AdviceResult({ result, recommended }: { result: Result; recommended: AdviceCandidate | null | undefined }) {
   const heading = result.status === "recommendation" ? "Suggestion" : result.status !== "manual_review" ? "Advice unavailable"
     : result.reason === "missing_evidence" || result.reason === "conflicting_evidence" ? "More wine facts needed" : "No clear suggestion";
-  return <section aria-live="polite" className="rounded-card border border-rule p-md">
+  return <section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
     <h2 className="font-serif text-subheading">{heading}</h2>
     <p className="mt-xs break-words">{recommended ? wineLabel(recommended) : "No wine was ranked. Choose from the stock list yourself."}</p>
     <p className="mt-xs text-control">{reasonWords(result.reason)}{result.confidence !== null ? ` Confidence ${Math.round(result.confidence * 100)}%.` : ""}</p>

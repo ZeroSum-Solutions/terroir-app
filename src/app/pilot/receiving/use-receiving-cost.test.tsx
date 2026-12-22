@@ -123,6 +123,7 @@ async function fullCost() {
 }
 describe("C8 reviewed private retention boundary", () => {
   it("guards full ReceivingClient, ActionIsland, navigation, unload and reload until the latest failed queued value is retained", async () => {
+    access.read = async () => { throw new Error("access read failed"); };
     await fullCost(); await click("Paste a delivery list");
     const gate = deferredResponse(); let delayed: { raw: string | URL | Request; init?: RequestInit } | null = null; let failed = false;
     vi.mocked(fetch).mockImplementation(async (raw, init) => {
@@ -361,6 +362,15 @@ describe("C8 captured ownership after every asynchronous intent boundary", () =>
     await replaceActor(id(99)); const before = JSON.stringify(value.cost.record), writeCount = writes.length;
     await act(async () => { held.resolve(response({})); await result; });
     expect(JSON.stringify(value.cost.record)).toBe(before); expect(writes).toHaveLength(writeCount); expect(value.cost.phase).toBe("idle"); expect(submissions).toEqual([]);
+  });
+});
+describe("checking access again", () => {
+  const again = () => [...host.querySelectorAll("button")].some(button => button.textContent === "Check my access again");
+  it("is offered only while receiving access is not confirmed", async () => {
+    await mount(true); expect(again()).toBe(false);
+    await act(async () => root!.unmount()); root = null; host.remove();
+    access.read = async () => { throw new Error("access read failed"); };
+    await mount(true); expect(again()).toBe(true);
   });
 });
 describe("receiving access that ends while a private review is not kept", () => {

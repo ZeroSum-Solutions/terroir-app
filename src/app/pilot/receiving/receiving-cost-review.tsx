@@ -1,5 +1,6 @@
 "use client";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import { COST_CURRENCY_EXPONENTS, formatReceiptCost, parseReceiptCost, costCurrencySchema } from "@/domains/pilot/receiving/cost";
 import type { useReceivingCost } from "./use-receiving-cost";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
@@ -21,14 +22,14 @@ export function ReceivingCostReview({ cost, disabled, canDiscard = false }: { co
   const locked = disabled || cost.blocked || cost.record?.state !== "draft";
   return <div>{cost.retentionUncertain ? <p role="status" className="mb-sm text-body-sm text-risk-ink">The latest private review is still being retained or recovered. Keep this page open.</p> : null}<fieldset className="space-y-md rounded-card border border-rule p-md" disabled={locked}>
     <legend className="px-xs text-control font-medium">Cost per package</legend>
-    <p className="text-body-sm text-grey">Optional. This amount applies to each package, not the whole delivery. Costs are retained privately on the server.</p>
+    <p className="text-body-sm text-grey">Optional. Enter the price of one bottle, not of a case or the whole delivery. Costs are kept private on the server.</p>
     <label className="block text-control font-medium" htmlFor="receiving-cost-amount">Cost per package
       <input className={INPUT} id="receiving-cost-amount" type="text" inputMode="decimal" maxLength={24} value={cost.draft.costAmount} onChange={event => cost.setAmount(event.target.value)} />
     </label>
     <label className="block text-control font-medium" htmlFor="receiving-cost-currency">Currency
-      <select className={INPUT} id="receiving-cost-currency" value={cost.draft.costCurrency} onChange={event => cost.setCurrency(costCurrencySchema.parse(event.target.value))}>
+      <SelectField className={INPUT} id="receiving-cost-currency" value={cost.draft.costCurrency} onChange={event => cost.setCurrency(costCurrencySchema.parse(event.target.value))}>
         {Object.keys(COST_CURRENCY_EXPONENTS).map(currency => <option key={currency} value={currency}>{currency}</option>)}
-      </select>
+      </SelectField>
     </label>
     <p className="text-body-sm text-grey" role="status">{summary}</p>
     <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" className="focus-ring h-5 w-5" disabled={locked || !valid} checked={cost.draft.costConfirmed} onChange={event => cost.setConfirmed(event.target.checked)} />I reviewed the cost per package and currency.</label>

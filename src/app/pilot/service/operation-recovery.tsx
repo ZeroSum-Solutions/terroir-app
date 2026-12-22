@@ -21,7 +21,7 @@ export function OperationRecovery({ journal, busy, blocked, retryBlocked = false
   const pending = journal && journal.status !== "confirmed";
   const rejected = journal?.status === "stale" || journal?.status === "conflict";
   const visible = !!journal || !!notice;
-  return <section aria-label="Last entry" className={visible ? `my-md rounded-card border bg-surface p-md ${pending ? "border-risk-ink" : "border-edge"}` : ""}>
+  return <section aria-label="Last entry" className={visible ? `my-md rounded-card border bg-surface p-md ${pending ? "border-risk-ink" : "border-rule shadow-card"}` : ""}>
     {journal ? <p className="text-control font-medium">{heading(journal)}</p> : null}
     <p ref={status} tabIndex={-1} role="status" className="text-control text-ink-soft">{notice}</p>
     {pending ? <div className="mt-sm flex flex-wrap gap-sm">

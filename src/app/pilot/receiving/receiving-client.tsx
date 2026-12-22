@@ -114,10 +114,8 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
           <CsvReview delivery={delivery} onClear={receiveAnother} canClose={() => cost.canLeave() && delivery.canLeave()} guarded={guarded}
             locked={busy || recoveryBlocked || denied || Boolean(cost.draft)} />
         </div>
-        <div className="flex flex-col items-start gap-sm">
-          {history}
-          <PressButton size="sm" disabled={busy || guarded} onClick={() => void reloadContext()}>Check my access again</PressButton>
-        </div>
+        {history}
+        {access.kind === "known" && access.canReceive ? null : <button type="button" className="inline-flex min-h-11 items-center text-control text-ink-soft underline focus-ring disabled:text-ink-disabled" disabled={busy || guarded} onClick={() => void reloadContext()}>Check my access again</button>}
       </section>
     </div>
   );

@@ -9,6 +9,8 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 
 type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "ready"; contexts: WorkspaceContext[] };
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card sm:p-xl";
+/** On a phone the home page is already a stack of cards, so the frame around them only appears on wider screens. */
+const HOME_FRAME = "sm:rounded-card sm:border sm:border-rule sm:bg-surface sm:p-xl sm:shadow-card";
 const INPUT =
   "mt-xs min-h-11 w-full rounded-pill border border-edge bg-surface-raised px-md text-base text-ink transition-colors placeholder:text-grey hover:border-mark/50 focus:bg-surface focus-ring";
 
@@ -54,7 +56,7 @@ export function PilotClient() {
         return;
       }
       if (epoch !== generation.current) return;
-      if (response.status === 401 || response.status === 400) setState({ kind: "signed-out", message: "Email or password was not recognized." });
+      if (response.status === 401 || response.status === 400) setState({ kind: "signed-out", message: "That email and password don’t match. Check both and try again." });
       else if (!response.ok) setState({ kind: "unavailable" });
 
     } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
@@ -73,15 +75,15 @@ export function PilotClient() {
   if (state.kind === "loading") {
     return (
       <section className={CARD}>
-        <p role="status" className="text-control text-ink-soft">Checking your workspaces…</p>
+        <p role="status" className="text-control text-ink-soft">Opening your venues…</p>
       </section>
     );
   }
   if (state.kind === "signed-out") {
     return (
       <section className={CARD}>
-        <h2 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign in to Terroir</h2>
-        <p className="mt-xs text-control text-ink-soft">Use the pilot account assigned to you.</p>
+        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign in to Terroir</h1>
+        <p className="mt-xs text-control text-ink-soft">Use the email and password you were given.</p>
         <form className="mt-lg space-y-md" onSubmit={signIn}>
           <label className="block text-body-sm font-medium text-ink" htmlFor="pilot-email">
             Email
@@ -106,8 +108,8 @@ export function PilotClient() {
   if (state.kind === "unavailable") {
     return (
       <section className={CARD}>
-        <h2 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Your workspaces are temporarily unavailable</h2>
-        <p className="mt-xs text-control text-ink-soft">Retry to check your current account access.</p>
+        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Your venues are temporarily unavailable</h1>
+        <p className="mt-xs text-control text-ink-soft">Nothing has changed. Try again in a moment.</p>
         <PressButton className="mt-lg" onClick={() => { interacted.current = true; void load(); }}>Try again</PressButton>
       </section>
     );
@@ -115,8 +117,8 @@ export function PilotClient() {
   if (state.kind === "denied" || (state.kind === "ready" && state.contexts.length === 0)) {
     return (
       <section className={CARD}>
-        <h2 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>No workspace is assigned</h2>
-        <p className="mt-xs text-control text-ink-soft">This account has no available wine workspace.</p>
+        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>No venue is assigned to you yet</h1>
+        <p className="mt-xs text-control text-ink-soft">Ask the person who runs your wine list to give you access, then come back.</p>
         <PressButton className="mt-lg" disabled={submitting} onClick={() => void signOut()}>Sign out</PressButton>
       </section>
     );
@@ -124,7 +126,7 @@ export function PilotClient() {
   if (state.kind !== "ready") return null;
   const current = state.contexts.find(c => workspaceKey(c) === selection) ?? (state.contexts.length === 1 ? state.contexts[0] : null);
   return (
-    <div className={CARD}>
+    <div className={HOME_FRAME}>
       <WorkspaceHome contexts={state.contexts} current={current} headingRef={headingRef} submitting={submitting} signOut={() => void signOut()} choose={(context) => { if (requestWorkspaceNavigation(`home:${workspaceKey(context)}`)) { interacted.current = true; setSelection(workspaceKey(context)); } }} />
     </div>
   );

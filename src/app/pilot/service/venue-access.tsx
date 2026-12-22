@@ -39,7 +39,8 @@ export function VenueAccessProvider({ children }: { children: ReactNode }) {
   return <VenueAccessContext.Provider value={{ read, retry }}>{children}</VenueAccessContext.Provider>;
 }
 
-export type VenueAbility = { state: "allowed" } | { state: "checking" } | { state: "unavailable"; retry: () => void }
+/** `capabilities` is missing or null when what this person may do elsewhere at the venue is not known. */
+export type VenueAbility = { state: "allowed"; capabilities?: Capabilities } | { state: "checking" } | { state: "unavailable"; retry: () => void }
   | { state: "denied"; capabilities: Capabilities | null };
 
 /** Without a provider (component tests, embedded use) the screen defers wholly to the server. */
@@ -50,7 +51,7 @@ export function useVenueAbility(tenantId: string, venueId: string, capability: "
   if (read.state === "checking") return { state: "checking" };
   if (read.state === "unavailable") return { state: "unavailable", retry };
   const match = read.contexts.find(context => context.kind === "business" && context.tenantId === tenantId && context.venueId === venueId);
-  if (match?.capabilities[capability]) return { state: "allowed" };
+  if (match?.capabilities[capability]) return { state: "allowed", capabilities: match.capabilities };
   return { state: "denied", capabilities: match?.capabilities ?? null };
 }
 
@@ -63,14 +64,14 @@ export function AccessNote({ ability, task, selection, viewOnly }: {
 }) {
   if (ability.state === "allowed") return null;
   if (ability.state === "checking") return <p role="status" className="text-control text-ink-soft">Checking what you can do here…</p>;
-  if (ability.state === "unavailable") return <div className="rounded-card border border-edge bg-surface p-md">
+  if (ability.state === "unavailable") return <div className="rounded-card border border-rule bg-surface shadow-card p-md">
     <p role="status" className="text-control">We couldn&rsquo;t check what you can do at this venue, so {task === "service" ? "pours and bottle changes" : "counting"} are hidden for now.</p>
     <PressButton className="mt-sm" onClick={ability.retry}>Check again</PressButton>
   </div>;
   const caps = ability.capabilities;
   const others = (Object.keys(LINKS) as (keyof typeof LINKS)[]).filter(key => key !== task && caps?.[key]);
   const what = task === "service" ? "record pours, waste, or open and close bottles" : "count stock";
-  return <section aria-label="Your access" className="rounded-card border border-edge bg-surface p-md">
+  return <section aria-label="Your access" className="rounded-card border border-rule bg-surface shadow-card p-md">
     <h3 className="font-serif text-subheading">You can&rsquo;t {what} here</h3>
     <p className="mt-xs text-control text-ink-soft">Your account at this venue doesn&rsquo;t include {task === "service" ? "Service" : "Stock count"}.{viewOnly ? " You can still look up stock below." : ""} Ask a manager if you need it.</p>
     {others.length ? <nav aria-label="What you can do" className="mt-sm flex flex-wrap gap-md">

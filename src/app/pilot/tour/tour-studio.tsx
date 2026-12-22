@@ -259,7 +259,6 @@ export function TourStudio({ currentYear }: { currentYear: number }) {
             onClick={() => props.ask()}
             className="focus-ring prism-merlot-btn inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-pill px-[18px] text-sm font-semibold text-white transition-all lg:order-3"
           >
-            <span aria-hidden="true" className="prism-orb-sm h-4 w-4 shrink-0" />
             <Sparkles size={15} aria-hidden="true" className="shrink-0" />
             <span>Ask Terroir</span>
           </button>

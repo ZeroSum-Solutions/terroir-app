@@ -182,7 +182,7 @@ test.describe("pilot receiving journey", () => {
     const recorded = page.locator("[data-pilot-receiving-recorded]");
     await expect(recorded).toBeVisible();
     await expect(recorded).toContainText("Recorded");
-    await expect(recorded).toContainText("6 packages of 750 ml");
+    await expect(recorded).toContainText("6 × 750 ml");
     // The attempt is closed: there is nothing left to confirm twice.
     await expect(page.locator("[data-pilot-receiving-confirm]")).toHaveCount(0);
     // Everything this click wrote is now permanent on the fresh profile — see

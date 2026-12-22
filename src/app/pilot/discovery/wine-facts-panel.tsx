@@ -1,5 +1,6 @@
 "use client";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import type { AdviceDraft } from "@/domains/pilot/advice/recovery";
@@ -14,7 +15,7 @@ type Assertion = AdviceDraft["assertion"];
 export function FactsOutcome({ journal, busy, blocked, canAssert, onRetry, onClear }: { journal: Journal; busy: boolean; blocked: boolean; canAssert: boolean; onRetry: () => void; onClear: () => void }) {
   const pending = journal.status === "uncertain";
   const command = journal.request.command;
-  return <section aria-live="polite" className="rounded-card border border-rule p-md">
+  return <section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
     <h2 className="font-serif text-subheading">{pending ? "Not sure the wine facts were saved" : journal.status === "confirmed" ? "Wine facts saved" : "Wine facts not saved"}</h2>
     <p className="mt-xs break-words">{journal.label}</p>
     <p className="mt-xs break-words text-control">{sourceKindLabel(command.sourceKind)} · {command.sourceRef} · noted {formatVenueTime(command.observedAt) ?? "on an unknown date"}</p>
@@ -42,16 +43,16 @@ const SELECTS = [
 /** Records wine facts from a named source. Saved facts are permanent, so it asks for a tick and a typed word. */
 export function FactsForm(p: FormProps) {
   const off = p.blocked || p.busy;
-  return <ActionIsland title="Record wine facts from a source" label="Record wine facts" dirty={p.blocked} blockedMessage="Keep these facts until the save is confirmed.">
+  return <ActionIsland title="Record wine facts from a source" label="Record wine facts" hint="Note what a label, a tasting or the producer says about a wine." dirty={p.blocked} blockedMessage="Keep these facts until the save is confirmed.">
     <div className="space-y-sm">
       <p>Saved facts can&apos;t be edited later. They record what your source says on the date you noted it, not a universal truth.</p>
       <p className="break-words">{p.selected ? wineLabel(p.selected) : "Choose a wine in the stock list first."}</p>
       <label className="block">Where it came from
-        <select aria-label="Where it came from" className={INPUT} disabled={off} value={p.assertion.sourceKind} onChange={e => p.onChange({ sourceKind: e.target.value as Assertion["sourceKind"] })}>
+        <SelectField aria-label="Where it came from" className={INPUT} disabled={off} value={p.assertion.sourceKind} onChange={e => p.onChange({ sourceKind: e.target.value as Assertion["sourceKind"] })}>
           <option value="owner_label">Label</option>
           <option value="owner_tasting">Team tasting</option>
           <option value="producer_document">Producer document</option>
-        </select>
+        </SelectField>
       </label>
       <label className="block">Which label, tasting or document
         <input aria-label="Which label, tasting or document" className={INPUT} maxLength={1000} value={p.assertion.sourceRef} disabled={off} onChange={e => p.onChange({ sourceRef: e.target.value })} />
@@ -63,10 +64,10 @@ export function FactsForm(p: FormProps) {
         <input aria-label="Grapes, separated by commas" className={INPUT} maxLength={2000} value={p.assertion.grapes} disabled={off} onChange={e => p.onChange({ grapes: e.target.value })} />
       </label>
       {SELECTS.map(([field, label, values]) => <label key={field} className="block">{label}
-        <select aria-label={label} className={INPUT} value={p.assertion[field]} disabled={off} onChange={e => p.onChange({ [field]: e.target.value })}>
+        <SelectField aria-label={label} className={INPUT} value={p.assertion[field]} disabled={off} onChange={e => p.onChange({ [field]: e.target.value })}>
           <option value="">Not known</option>
           {values.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-        </select>
+        </SelectField>
       </label>)}
       <label className="flex min-h-11 items-start gap-sm">
         <input type="checkbox" className="mt-xs size-5 shrink-0" checked={p.consent} disabled={off} onChange={e => p.onConsent(e.target.checked)} />

@@ -21,10 +21,10 @@ function RecoveryPanel({ context }: { context: WorkspaceContext }) {
     return () => controller.abort();
   }, [context, revision]);
   const rows = loaded?.revision === revision ? loaded.rows : null;
-  return <div className="grid gap-md"><p className="text-control text-ink-soft">This overview reads your current workspace and checked browser stores. It does not send, retry or discard operations. Keep the original task for confirmation and repair.</p>
-      <div aria-live="polite">{!rows ? <p>Checking access and retained work…</p> : loaded?.unavailable ? <p>Recovery overview is unavailable. Recheck it or open your original task from Home.</p> : <ul aria-label="Recovery tasks" className="grid gap-sm">{rows.map(row => <li key={row.label} className="rounded-lg border border-edge p-md"><h3 className="text-control font-medium">{row.label}</h3><p className="mt-xs text-control text-ink-soft" >{row.message}</p><Link href={row.href} onClick={event => { if (!requestWorkspaceNavigation(row.href)) event.preventDefault(); }} className="mt-sm inline-flex min-h-11 items-center rounded-pill border border-edge px-md text-control focus-ring">Open {row.label === "POS observations" ? "POS observations" : row.label.toLowerCase()}</Link></li>)}</ul>}</div>
-      <PressButton onClick={() => setRevision(value => value + 1)}>Recheck recovery overview</PressButton>
+  return <div className="grid gap-md"><p className="text-control text-ink-soft">Entries you started on this device but may not have sent. Looking here doesn’t send or remove anything.</p>
+      <div aria-live="polite">{!rows ? <p>Checking this device…</p> : loaded?.unavailable ? <p>We couldn’t check for unsent work. Check again, or open the task itself.</p> : <ul aria-label="Work on this device" className="grid gap-sm">{rows.map(row => <li key={row.label} className="rounded-lg border border-rule p-md"><h3 className="text-control font-medium">{row.label}</h3><p className="mt-xs text-control text-ink-soft" >{row.message}</p><Link href={row.href} onClick={event => { if (!requestWorkspaceNavigation(row.href)) event.preventDefault(); }} className="mt-sm inline-flex min-h-11 items-center rounded-pill border border-edge px-md text-control focus-ring">Open {row.label.toLowerCase()}</Link></li>)}</ul>}</div>
+      <PressButton onClick={() => setRevision(value => value + 1)}>Check again</PressButton>
     </div>;
 }
 
-export function RecoveryOverview({context}:{context:WorkspaceContext}) { return <ActionIsland label="Review retained work" title="Retained work on this browser"><RecoveryPanel context={context}/></ActionIsland>; }
+export function RecoveryOverview({context}:{context:WorkspaceContext}) { return <ActionIsland label="Check for unsent work" hint="Entries started on this device that may not have been sent." title="Work started on this device"><RecoveryPanel context={context}/></ActionIsland>; }

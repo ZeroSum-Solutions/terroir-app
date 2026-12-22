@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import type { BottleForm } from "@/domains/custody/service-form";
 import type { LocatedBottle } from "@/domains/custody/stock-read";
 import { BottleActionPanel } from "./bottle-action-panel";
@@ -34,9 +35,10 @@ export function ServiceBottleCard({ row, refText, selected, canAct, quickDisable
     <p className={styles.location}>{row.locationLabel}</p>
     <h4 className={`mt-sm ${styles.wineTitle}`}>{identity.wineName}</h4>
     <p className="mt-xs text-control text-ink-soft">{identity.producerName} · {vintageWord(identity)} · {identity.volumeMl} ml</p>
-    <div className={styles.bottleRead}><BottleGauge remainingMl={bottle.remainingMl} capacityMl={bottle.capturedCapacityMl} />
+    <div className={styles.bottleRead}>
       <div><p className={styles.remaining}>{bottle.remainingMl} <small>ml left</small></p>
-        <p className="mt-xs text-control text-ink-soft">{bottleStatusWord(bottle.status)} · bottle <span className={styles.mono}>{refText}</span></p></div></div>
+        <p className="mt-xs text-control text-ink-soft">{bottleStatusWord(bottle.status)} · bottle <span className={styles.mono}>{refText}</span></p></div>
+      <BottleGauge remainingMl={bottle.remainingMl} capacityMl={bottle.capturedCapacityMl} /></div>
     {canAct && !selected ? <div role="group" aria-label={`Actions for ${name}`} className="flex flex-wrap gap-sm">
       {actions.map(action => <PressButton key={action} tone={action === "pour" || action === "open" ? "primary" : "secondary"} data-bottle-action={action}
         aria-label={`${ACTION_NAME[action]}: ${name}`} disabled={quickDisabled} onClick={() => onPick(action)}>{ACTION_NAME[action]}</PressButton>)}
@@ -68,8 +70,8 @@ export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind,
         {choices.map(choice => <PressButton key={choice} aria-pressed={action === choice} className={action === choice ? styles.selectedButton : ""}
           disabled={locked} onClick={() => onChange({ action: choice })}>{ACTION_NAME[choice]}</PressButton>)}
       </div> : null}
-      {action === "open" ? <label className="block text-control">Kept fresh with<select className={`${INPUT} mt-xs`} disabled={locked} value={draft?.preservationMethod ?? "none"} onChange={event => onChange({ preservationMethod: event.target.value as BottleForm["preservationMethod"] })}>
-        <option value="none">Nothing</option><option value="coravin">Coravin</option><option value="argon">Argon</option><option value="vacuum">Vacuum stopper</option></select></label> : null}
+      {action === "open" ? <label className="block text-control">Kept fresh with<SelectField className={`${INPUT} mt-xs`} disabled={locked} value={draft?.preservationMethod ?? "none"} onChange={event => onChange({ preservationMethod: event.target.value as BottleForm["preservationMethod"] })}>
+        <option value="none">Nothing</option><option value="coravin">Coravin</option><option value="argon">Argon</option><option value="vacuum">Vacuum stopper</option></SelectField></label> : null}
       {action === "pour" || action === "waste" ? <label className="block text-control">{action === "pour" ? "Amount poured (ml)" : "Amount wasted (ml)"}
         <input type="text" inputMode="numeric" autoComplete="off" maxLength={10} className={`${INPUT} mt-xs`} disabled={locked} value={draft?.amount ?? ""} onChange={event => onChange({ amount: event.target.value })} />
         <span className="mt-xs block text-ink-soft">{row.bottle.remainingMl} ml left in this bottle.</span></label> : null}

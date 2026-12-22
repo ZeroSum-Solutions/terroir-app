@@ -34,7 +34,7 @@ export function formatCountItemDelta(item: CountBasisItem): string {
     ? item.countedRemainingMl - item.expectedRemainingMl
     : item.countedPackages - item.expectedPackages;
   if (diff === 0) return "Match";
-  const unit = item.kind === "bottle" ? "ml" : Math.abs(diff) === 1 ? "pkg" : "pkgs";
+  const unit = item.kind === "bottle" ? "ml" : "sealed";
   return `${diff > 0 ? "+" : ""}${diff} ${unit}`;
 }
 
@@ -164,10 +164,10 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
             const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
             const expectedText = item.kind === "bottle"
               ? `${item.expectedRemainingMl} ml`
-              : `${item.expectedPackages} pkg`;
+              : `${item.expectedPackages} sealed`;
             const observedText = item.kind === "bottle"
               ? `${item.countedRemainingMl} ml`
-              : `${item.countedPackages} pkg`;
+              : `${item.countedPackages} sealed`;
             const versionTag = item.kind === "bottle" ? `v${item.stateVersion}` : `v${item.postingVersion}`;
             return (
               <li key={key} className="rounded-lg border border-rule bg-surface-raised/90 p-sm text-sm">
@@ -197,7 +197,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
         </p>
       ) : null}
       {undoable && summary.undoRestoresWithNewBottles ? (
-        <p className="text-sm text-ink-soft">Undoing restores sealed packages as new bottle rows.</p>
+        <p className="text-sm text-ink-soft">Undoing puts the sealed bottles back as new entries in stock.</p>
       ) : null}
       {waiting && !pending ? (
         <p className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
@@ -219,7 +219,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
         <label className="flex flex-col gap-xs text-body-sm font-medium text-ink">
           <span>{pending ? "Reason, if you reject" : "Reason, if you undo"}</span>
           <input
-            className="min-h-11 rounded-pill border border-rule-strong bg-surface-raised px-md text-base font-normal text-ink transition-colors hover:border-mark/50 focus:bg-surface focus-ring"
+            className="min-h-12 rounded-[14px] border border-edge bg-surface px-md text-base font-normal text-ink focus-ring"
             value={reason}
             maxLength={1000}
             onChange={(event) => setReason(event.target.value)}

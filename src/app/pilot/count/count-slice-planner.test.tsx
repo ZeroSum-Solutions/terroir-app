@@ -41,8 +41,25 @@ describe("C10 review and controlled asynchronous boundaries", () => {
     await act(async () => beginButton(container).click()); expect(start).toHaveBeenCalledOnce(); expect(start.mock.calls[0][0].bottleIds).toHaveLength(100);
     const changed = workspace(1); changed.bottles[0].bottle.bottleId = id(900);
     await act(async () => root.render(<CountSlicePlanner data={changed} disabled={false} begin={start} />));
-    expect(localStorage.getItem(countPlanKey(data.actorUserId, scope))).toBe(before); expect(container.textContent).toContain("of 101 countable lines");
+    expect(localStorage.getItem(countPlanKey(data.actorUserId, scope))).toBe(before); expect(container.textContent).toContain("of 101 lines counted so far");
     expect(readCountPlan(localStorage, data.actorUserId, scope).plan?.slices[1].selector.bottleIds).toHaveLength(1);
+  });
+  it("counts sealed bottles by their place, so it only warns about stock that can’t be counted", async () => {
+    const data = workspace(3);
+    data.bottles[1].bottle = { ...data.bottles[1].bottle, status: "sealed", remainingMl: 750 };
+    data.bottles[2].bottle = { ...data.bottles[2].bottle, status: "closed", remainingMl: 0 };
+    const lot = { lotId: bottle.lotId, tenantId: scope.tenantId, venueId: scope.venueId, custodyLocationId: id(15), locationLabel: "Repeated place", packageCount: 1, packageVolumeMl: 750, materializedCount: 3, identity };
+    data.lots = [lot];
+    const { container } = await mount(<CountSlicePlanner data={data} disabled={false} begin={vi.fn()} />);
+    expect(container.textContent).toContain("0 of 2 lines counted so far");
+    expect(container.textContent).toContain("This covers every open and sealed bottle Terroir has on record here.");
+    expect(container.textContent).toContain("What’s in this count (2 lines)");
+    expect(container.textContent).not.toMatch(/uncounted|Can’t be counted|parts of up to/);
+    localStorage.clear();
+    const other = { ...data, lots: [lot, { ...lot, lotId: id(70), materializedCount: 0 }] };
+    const { container: second } = await mount(<CountSlicePlanner data={other} disabled={false} begin={vi.fn()} />);
+    expect(second.textContent).toContain("1 line can’t be counted here and stays uncounted, so this isn’t a count of the whole venue.");
+    expect(second.textContent).toContain("Not set up yet");
   });
   it("invalidates account generation while recovery SHA is held, before any POST or journal write", async () => {
     let user = id(90); const transport = vi.fn(async () => Response.json({ ...workspace(), actorUserId: user })); vi.stubGlobal("fetch", transport);

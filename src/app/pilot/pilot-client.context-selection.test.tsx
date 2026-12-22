@@ -29,7 +29,7 @@ describe("capability-aware pilot home", () => {
   });
   it("requires a choice for multiple authorized workspaces and preserves scope links", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready([venue, personal]))); const container = await mount();
-    expect(container.textContent).toContain("Choose your workspace"); expect(container.querySelector('a[href^="/pilot/service"]')).toBeNull();
+    expect(container.textContent).toContain("Where are you working?"); expect(container.querySelector('a[href^="/pilot/service"]')).toBeNull();
     await act(async () => button(container, "Dining room · Business").click());
     const href = container.querySelector<HTMLAnchorElement>('a[href^="/pilot/receiving"]')!.href;
     expect(href).toContain(`businessId=${venue.tenantId}`); expect(href).toContain(`venueId=${venue.venueId}`);
@@ -56,7 +56,7 @@ describe("capability-aware pilot home", () => {
   it("guards navigation without changing the workspace", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready([venue, personal]))); const container = await mount();
     const guard = (event: Event) => event.preventDefault(); window.addEventListener("terroir:workspace-navigation", guard);
-    try { await act(async () => button(container, "Dining room · Business").click()); expect(container.textContent).toContain("Choose your workspace"); } finally { window.removeEventListener("terroir:workspace-navigation", guard); }
+    try { await act(async () => button(container, "Dining room · Business").click()); expect(container.textContent).toContain("Where are you working?"); } finally { window.removeEventListener("terroir:workspace-navigation", guard); }
   });
   it("signs out and clears private destinations", async () => {
     const fetch = vi.fn().mockResolvedValueOnce(ready([personal])).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(new Response(null, { status: 401 })); vi.stubGlobal("fetch", fetch);
@@ -85,6 +85,6 @@ describe("capability-aware pilot home", () => {
   });
   it("does not render malformed, revoked or absent workspace data", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ contexts: [{ ...personal, tenantId: "bad" }] })).mockResolvedValueOnce(ready([]))); const container = await mount();
-    expect(container.textContent).toContain("temporarily unavailable"); await act(async () => button(container, "Try again").click()); expect(container.textContent).toContain("No workspace is assigned");
+    expect(container.textContent).toContain("temporarily unavailable"); await act(async () => button(container, "Try again").click()); expect(container.textContent).toContain("No venue is assigned to you yet");
   });
 });

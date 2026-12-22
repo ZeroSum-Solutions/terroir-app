@@ -53,7 +53,7 @@ describe("explicit preservation before draft reset", () => {
     const request = { version: 1 as const, actorUserId: data.actorUserId, scope: data.scope, operationKey: id(20), command: { version: 1 as const, kind: "location" as const, name: "Room", locationKind: "personal_cellar" as const, parentLocationId: null } };
     beginCollectionOperation(localStorage, request, null); advanceCollectionOutcome(localStorage, request, { status: "uncertain" });
     const journal = localStorage.getItem(base); await expect(repair()).rejects.toThrow("pending_operation");
-    expect(collectionDraftRepairFailure(new Error("draft_repair_pending_operation"), "form")).toContain("Resolve the retained collection operation");
+    expect(collectionDraftRepairFailure(new Error("draft_repair_pending_operation"), "form")).toContain("Finish the change that’s waiting");
     expect(localStorage.getItem(base)).toBe(journal); expect(localStorage.getItem(key)).toBe(raw); expect(localStorage.length).toBe(2);
   });
   it("never overwrites the original if preserved-copy readback fails", async () => {

@@ -168,7 +168,7 @@ describe("ReceivingClient", () => {
     await search(container, "foucault");
     await act(async () => setValue(container.querySelector<HTMLInputElement>("#receiving-source")!, "INV-42"));
     await confirmReceipt(container);
-    expect(container.querySelector("[data-pilot-receiving-recorded]")?.textContent).toContain("1 package of 750 ml is now in stock at Venue A1.");
+    expect(container.querySelector("[data-pilot-receiving-recorded]")?.textContent).toContain("Venue A1 now has 1 × 750 ml of this wine in stock.");
     expect(bodyOf(transport.mock.calls[2])).toMatchObject({ packageCount: 1, operationKey: KEYS[0] });
   });
   it("loads the venue carried by the receiving page link", async () => {
@@ -303,7 +303,7 @@ describe("ReceivingClient", () => {
     const recorded = container.querySelector("[data-pilot-receiving-recorded]");
     expect(recorded).not.toBeNull();
     expect(recorded?.textContent).toContain("Saved to stock");
-    expect(recorded?.textContent).toContain("6 packages of 750 ml");
+    expect(recorded?.textContent).toContain("Venue A1 now has 6 × 750 ml");
     expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull();
 
     const submitted = bodyOf(fetchMock.mock.calls[2]);

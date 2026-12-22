@@ -6,6 +6,7 @@ import { Field } from "@/components/field";
 import { IconButton } from "@/components/icon-button";
 import { StatusChip } from "@/components/status-chip";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import { useTerroirReducedMotion } from "@/components/terroir-ui/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import { completeText } from "./change-log";
@@ -318,7 +319,7 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
               required
             >
               {(a11y) => (
-                <select
+                <SelectField
                   {...a11y}
                   required
                   disabled={done}
@@ -330,7 +331,7 @@ export function CountPanel({ wines, propose, openWine, go, entries, setEntries, 
                   {COUNT_REASONS.map((reason) => (
                     <option key={reason}>{reason}</option>
                   ))}
-                </select>
+                </SelectField>
               )}
             </Field>
           ) : null}

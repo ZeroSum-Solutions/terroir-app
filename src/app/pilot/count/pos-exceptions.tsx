@@ -1,6 +1,7 @@
 "use client";
 import { useId, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import type { PosWorkspace } from "@/domains/pilot/pos/contract";
 import { readableTime, shortRef } from "../service/service-words";
 import { buildPosExceptions, filterPosExceptions, POS_EXCEPTION_FILTERS, type PosExceptionFilter, type PosEvidenceRow } from "@/domains/pilot/pos/exceptions";
@@ -37,7 +38,7 @@ export function PosExceptions({workspace}:{workspace:PosWorkspace}) {
   return <section aria-label="Sales and pours" className="min-w-0 space-y-sm">
     <h4 className="font-serif text-subheading">Sales and pours side by side</h4>
     <p className="text-control">Filters only change what you see. Looking here doesn’t match anything or change stock.</p>
-    <label htmlFor={selectId} className="block text-control">Show sales and pours<select id={selectId} aria-label="Show sales and pours" value={filter} onChange={e=>setFilter(e.target.value as PosExceptionFilter)} className="mt-xs min-h-12 w-full rounded-[14px] border border-rule bg-surface px-sm py-xs text-base focus-ring">{POS_EXCEPTION_FILTERS.map(value=><option key={value} value={value}>{LABELS[value]} ({summary.counts[value]})</option>)}</select></label>
+    <label htmlFor={selectId} className="block text-control">Show sales and pours<SelectField id={selectId} aria-label="Show sales and pours" value={filter} onChange={e=>setFilter(e.target.value as PosExceptionFilter)} className="mt-xs min-h-12 w-full rounded-[14px] border border-rule bg-surface px-sm py-xs text-base focus-ring">{POS_EXCEPTION_FILTERS.map(value=><option key={value} value={value}>{LABELS[value]} ({summary.counts[value]})</option>)}</SelectField></label>
     <p role="status" className="text-control">{rows.length} {rows.length === 1 ? "record" : "records"} · {LABELS[filter]}</p>
     {!summary.rows.length ? <p className="text-control">No sales or pours are recorded at this venue yet.</p> : !rows.length ? <p className="text-control">Nothing matches this filter.</p> : <div className="space-y-sm">{rows.map(row=><EvidenceRow key={row.key} row={row} workspace={workspace}/>)}</div>}
     {filter !== "all" && <PressButton onClick={()=>setFilter("all")}>Clear filters</PressButton>}

@@ -27,7 +27,7 @@ export function summaryText(waitingReceiving: number, waitingCounts: number, cou
   return partial ? "None of the newest items needs a decision." : "Nothing needs a decision.";
 }
 
-/** The one line a manager reads first, with the only Ask Terroir trigger on this screen. */
+/** The one line a manager reads first, with a quiet way to ask about it. */
 export function TodaySummary({ text, partial = false, waiting, countsLoaded, onAsk, onRetry }: {
   text: string; partial?: boolean; waiting: boolean; countsLoaded: boolean; onAsk: () => void; onRetry: () => void;
 }) {
@@ -38,7 +38,7 @@ export function TodaySummary({ text, partial = false, waiting, countsLoaded, onA
           <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${waiting || partial ? "bg-lit" : "bg-ready"}`} />
           <p role="status" className="text-body-sm font-medium text-ink sm:text-control">{text}</p>
         </div>
-        <PressButton tone="primary" size="md" onClick={onAsk}>
+        <PressButton onClick={onAsk}>
           <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
           Ask Terroir
         </PressButton>

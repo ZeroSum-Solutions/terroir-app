@@ -6,8 +6,10 @@ import { useTerroirReducedMotion } from "./use-reduced-motion";
 import { ChevronDown, X } from "lucide-react";
 import { PressButton } from "./press-button";
 import { motionTransition } from "./motion";
+import { SECTION_ROW_SURFACE, SectionRow } from "./section-row";
 
-export function ActionIsland({ label, title, children, dirty = false, defaultOpen = false, blockedMessage = "Your draft stays here. Resolve it before closing." }: { label: string; title: string; children: ReactNode; dirty?: boolean; defaultOpen?: boolean; blockedMessage?: string }) {
+/** Give `hint` when it stands as its own page section: closed, it is then a full-width row like the sections around it. */
+export function ActionIsland({ label, title, hint, children, dirty = false, defaultOpen = false, blockedMessage = "Your draft stays here. Resolve it before closing." }: { label: string; title: string; hint?: string; children: ReactNode; dirty?: boolean; defaultOpen?: boolean; blockedMessage?: string }) {
   const [open, setOpen] = useState(defaultOpen);
   const [blocked, setBlocked] = useState(false);
   const [lastDirty, setLastDirty] = useState(dirty);
@@ -53,21 +55,21 @@ export function ActionIsland({ label, title, children, dirty = false, defaultOpe
         onPointerDownCapture={() => { keyboardIntent.current = false; }}
         onLayoutAnimationComplete={() => frame.postRender(keepKeyboardFocusVisible)}
         data-motion={reduced ? "none" : "spring"}
-        animate={{ borderRadius: open ? "var(--radius-card)" : "var(--radius-pill)" }}
+        animate={{ borderRadius: open || hint ? "var(--radius-card)" : "var(--radius-pill)" }}
         transition={motionTransition(reduced)}
         onKeyDown={(event) => { if (event.key === "Escape" && open && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close(); } }}
-        className={`border border-edge bg-surface-raised shadow-card ${open ? "w-full max-w-(--container-prose)" : "w-fit max-w-full"}`}
+        className={hint ? `w-full ${SECTION_ROW_SURFACE}` : `border border-edge bg-surface-raised shadow-card ${open ? "w-full max-w-(--container-prose)" : "w-fit max-w-full"}`}
       >
-        <button ref={trigger} type="button" aria-expanded={open} aria-controls={panelId} onClick={() => open ? close() : setOpen(true)} className="flex min-h-11 w-full items-center justify-center gap-xs rounded-pill px-lg py-sm text-control font-medium text-ink focus-ring">
+        {hint ? <SectionRow ref={trigger} label={label} hint={hint} expanded={open} controls={panelId} onClick={() => open ? close() : setOpen(true)} /> : <button ref={trigger} type="button" aria-expanded={open} aria-controls={panelId} onClick={() => open ? close() : setOpen(true)} className="flex min-h-11 w-full items-center justify-center gap-xs rounded-pill px-lg py-sm text-control font-medium text-ink focus-ring">
           {!open ? <motion.span data-continuity-marker="" aria-hidden="true" layoutId={reduced ? undefined : `${panelId}-continuity`} transition={motionTransition(reduced)} className="size-2 shrink-0 rounded-full bg-ink" /> : null}
           {label}<ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" />
-        </button>
-        {!open && dirty ? <p className="px-lg pb-xs text-center text-caption text-ink-soft">Draft retained · open to resume</p> : null}
+        </button>}
+        {!open && dirty ? <p className={`pb-xs text-caption text-ink-soft ${hint ? "px-md" : "px-lg text-center"}`}>Draft retained · open to resume</p> : null}
         {open ? (
-          <div ref={panel} id={panelId} role="region" aria-labelledby={titleId} className="px-lg pb-lg">
+          <div ref={panel} id={panelId} role="region" aria-labelledby={titleId} className={hint ? "px-md pb-md" : "px-lg pb-lg"}>
             <div className="mb-md flex items-start justify-between gap-md border-t border-rule pt-md">
               <h3 id={titleId} ref={heading} tabIndex={-1} className="inline-flex items-center gap-xs font-serif text-subheading text-ink focus-ring">
-                <motion.span data-continuity-marker="" aria-hidden="true" layoutId={reduced ? undefined : `${panelId}-continuity`} transition={motionTransition(reduced)} className="size-2 shrink-0 rounded-full bg-ink" />
+                {hint ? null : <motion.span data-continuity-marker="" aria-hidden="true" layoutId={reduced ? undefined : `${panelId}-continuity`} transition={motionTransition(reduced)} className="size-2 shrink-0 rounded-full bg-ink" />}
                 {title}
               </h3>
               <PressButton aria-label="Close action panel" onClick={close} className="shrink-0 p-xs"><X size={20} strokeWidth={1.75} aria-hidden="true" /></PressButton>

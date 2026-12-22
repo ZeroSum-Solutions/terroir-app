@@ -1,4 +1,5 @@
 "use client";
+import { packageWord } from "@/lib/pilot/package-words";
 import { useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -24,7 +25,7 @@ export function formatProposalWine(summary: ProposalView["summary"]): string {
     ? String(summary.vintageYear)
     : summary.vintageKind === "non_vintage" ? "NV" : "Vintage unknown";
   const format = summary.volumeMl !== null
-    ? `${summary.volumeMl} ml${summary.packageKind ? ` ${summary.packageKind}` : ""}`
+    ? `${summary.volumeMl} ml${summary.packageKind ? ` ${packageWord(summary.packageKind, 1)}` : ""}`
     : "Format unknown";
   return [...names, vintage, format].join(" · ");
 }
@@ -71,7 +72,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
   const undoPermissionBlocked = executedActive && proposal.undoEligible && !proposal.canUndo;
   const quantityLabel = summary.packageCount === null
     ? "Receive unknown quantity"
-    : `Receive ${summary.packageCount} ${summary.packageCount === "1" ? "package" : "packages"}`;
+    : `Receive ${summary.packageCount} ${packageWord(summary.packageKind, summary.packageCount)}`;
 
   async function act(action: "confirm" | "reject" | "undo") {
     if (action !== "confirm" && reason.trim() === "") { setNotice("Add a short reason first."); return; }
@@ -112,7 +113,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
       </div>
       <p className="break-words rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
         {formatStockEffect(proposal)}
-        Invoice or note {summary.sourceRef ?? "not given"}. {proposal.proposer === "agent" ? "Suggested by the Terroir assistant." : "Sent for a decision by a team member."}
+        Reference: {summary.sourceRef ?? "not given"}. {proposal.proposer === "agent" ? "Suggested by the Terroir assistant." : "Sent for a decision by a team member."}
       </p>
       {proposal.failureCode ? (
         <p role="status" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
@@ -141,7 +142,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
         <label className="flex flex-col gap-xs text-body-sm font-medium text-ink">
           <span>{pending ? "Reason, if you reject" : "Reason, if you undo"}</span>
           <input
-            className="min-h-11 rounded-pill border border-edge bg-surface-raised px-md text-base font-normal text-ink transition-colors hover:border-mark/50 focus:bg-surface focus-ring"
+            className="min-h-12 rounded-[14px] border border-edge bg-surface px-md text-base font-normal text-ink focus-ring"
             value={reason}
             maxLength={1000}
             onChange={(event) => setReason(event.target.value)}

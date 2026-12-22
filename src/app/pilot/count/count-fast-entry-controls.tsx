@@ -66,7 +66,7 @@ export function CountRecentStrip({ entries, visibleKeys, disabled = false }: {
   const [hidden, setHidden] = useState<string | null>(null);
   if (entries.length === 0) return null;
   const showHiddenNotice = hidden !== null && entries.some(entry => entry.key === hidden) && (!visibleKeys || !visibleKeys.has(hidden));
-  return <nav aria-label="Recently entered counts" className="mt-md rounded-card border border-edge p-md">
+  return <nav aria-label="Recently entered counts" className="mt-md rounded-card border border-rule p-md">
     <p className="text-control text-ink-soft">Recently entered · tap one to go back to that line</p>
     <ul className={ROW}>
       {entries.map(entry => <li key={entry.key} className="min-w-0 max-w-full">

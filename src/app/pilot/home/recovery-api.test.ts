@@ -47,7 +47,7 @@ describe("recovery overview fresh authorization", () => {
     const scope = { actorId: id(3), tenantId: id(1), venueId: id(4) }; const stock = { actorUserId: id(2), scope, context: { businessName: "Business", venueName: "Venue" }, bottles: [], lots: [] };
     const pos = { actorUserId: mismatch === "actor" ? id(99) : id(2), scope: mismatch === "scope" ? { ...scope, actorId: id(99) } : scope, permission: true, packages: [], observations: [], events: [], links: [] };
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => Promise.resolve(url.startsWith("/api/pilot/stock") ? Response.json(stock) : url.startsWith("/api/pilot/pos") ? Response.json(pos) : new Response(null, { status: 403 }))));
-    const read = vi.spyOn(Storage.prototype, "getItem"); const rows = await run(context); expect(rows.find(r => r.label === "POS observations")?.status).toBe("unknown");
+    const read = vi.spyOn(Storage.prototype, "getItem"); const rows = await run(context); expect(rows.find(r => r.label === "Sales records")?.status).toBe("unknown");
     expect(read.mock.calls.some(([key]) => key.startsWith("terroir:pos:") || key.includes(id(99)))).toBe(false);
   });
   it("requires a freshly validated receiving actor before any storage read", async () => {

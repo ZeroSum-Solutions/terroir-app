@@ -42,12 +42,18 @@ describe("count access on the screen", () => {
     expect(container.querySelector('[aria-label="Your access"]')).toBeNull();
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Start a count");
   });
+  it.each([[true, 1], [false, 0]])("links back to Service only for someone who can use it (%s)", async (service, links) => {
+    const answer = contexts(true); answer.contexts[0]!.capabilities.service = service;
+    transport(async () => Response.json(answer)); await mount();
+    expect([...container.querySelectorAll("a")].filter(link => link.textContent === "Back to Service")).toHaveLength(links);
+  });
   it("explains a missing Stock count grant with a way back and offers no count action", async () => {
     const fetch = transport(async () => Response.json(contexts(false))); await mount();
     const note = container.querySelector('[aria-label="Your access"]')!;
     expect(note.textContent).toContain("You can’t count stock here");
     expect(note.querySelector("a")?.textContent).toBe("Go to Receive stock");
     expect(container.querySelector('[aria-label="Count plan"]')).toBeNull();
+    expect(container.querySelector('[aria-current="step"]')).toBeNull();
     expect(container.querySelector("input[data-count-slice-review]")).toBeNull();
     expect(buttonNamed("Record count")).toBeNull();
     expect(posts(fetch)).toHaveLength(0);

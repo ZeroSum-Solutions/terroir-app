@@ -131,7 +131,7 @@ export function ExactBottleDrilldown({
   return (
     <section
       aria-label={`Exact bottles for ${wineLabel}`}
-      className="mt-sm min-w-0 space-y-sm rounded-card border border-edge bg-surface-raised p-sm"
+      className="mt-sm min-w-0 space-y-sm rounded-card border border-rule bg-surface-raised p-sm"
     >
       <div className="flex flex-wrap items-center justify-between gap-sm">
         <h4 className="min-w-0 break-words font-serif text-subheading">Exact bottles · {wineLabel}</h4>
@@ -164,7 +164,7 @@ export function ExactBottleDrilldown({
           <div className="space-y-sm">
             <ul aria-label="Exact physical bottles" className="grid gap-sm">
               {current.bottles.map((bottle) => (
-                <li key={bottle.bottleId} className="min-w-0 rounded-card border border-edge bg-surface p-sm">
+                <li key={bottle.bottleId} className="min-w-0 rounded-card border border-rule bg-surface shadow-card p-sm">
                   <p className="break-all text-control">
                     Bottle <span className="font-mono">{bottle.bottleId}</span>
                   </p>

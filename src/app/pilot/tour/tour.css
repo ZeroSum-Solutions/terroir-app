@@ -183,23 +183,6 @@ body:has(.tour-sheet[open]) { overflow: hidden; }
   box-shadow: var(--tour-merlot-shadow);
 }
 
-/* Solid Merlot Red indicator badge for Ask Terroir (no gradients). */
-.prism-orb,
-.skyai-orb {
-  position: relative;
-  border-radius: 999px;
-  background: #881532;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: var(--t-shadow-card);
-}
-
-.prism-orb-sm,
-.skyai-orb-sm {
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-}
-
 .tour-disclosure summary { list-style: none; }
 .tour-disclosure summary::-webkit-details-marker { display: none; }
 .tour-disclosure[open] .tour-chevron { transform: rotate(180deg); }
@@ -207,12 +190,6 @@ body:has(.tour-sheet[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .tour-sheet[open] { animation: tour-rise var(--motion-normal) cubic-bezier(0.22, 1, 0.36, 1); }
   @keyframes tour-rise { from { transform: translateY(24px); opacity: 0; } }
-  .prism-orb,
-  .skyai-orb { animation: prism-orb-breathe 5.5s ease-in-out infinite; }
-  @keyframes prism-orb-breathe {
-    0%, 100% { transform: translateY(0) scale(1); }
-    50% { transform: translateY(-2px) scale(1.025); }
-  }
   .tour-bento {
     transition: transform var(--motion-fast) var(--ease-standard),
       border-color var(--motion-fast) var(--ease-standard),
