@@ -2,7 +2,6 @@
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { createWorkspaceAccess, WorkspaceAccessContext, useWorkspaceAccess } from "../service/workspace-access";
 import styles from "../service/pilot-flow.module.css";
-import Link from "next/link";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState, useMemo, useLayoutEffect, startTransition } from "react";
 import { z } from "zod";
@@ -11,6 +10,7 @@ import { collectionStorageKey,readCollectionJournal } from "@/domains/pilot/coll
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import { canonicalCollectionRequest,collectionRequestSchema, collectionWorkspaceSchema, type CollectionCommand, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
+import { CollectionGate, type CollectionBlock } from "./collection-gate";
 import { CollectionForms, COLLECTION_INPUT } from "./collection-forms";
 import { useCollectionOperation } from "./use-collection-operation";
 const detailSchema = z.strictObject({ selected: collectionScopeSchema.shape.tenantId.nullable(), destination: z.string(), expectedVersion: z.number().int().nonnegative().nullable(), photoKind: z.enum(["exact_bottle", "label", "representative"]), photoRights: z.boolean(), photoTime: z.string() });
@@ -22,6 +22,7 @@ export function CollectionClient({ selector }: {
 }) {
     const [data, setData] = useState<{ identity: object; value: CollectionWorkspace } | null>(null);
     const [notice, setNotice] = useState("Loading your private collection…");
+    const [block, setBlock] = useState<CollectionBlock | null>(null);
     const [request, setRequest] = useState({ revision: 0, session: 0, visibility: false });
     const identity = useMemo(() => ({ selector, session: request.session }), [selector, request.session]);
     const access = useMemo(() => createWorkspaceAccess(identity), [identity]);
@@ -29,7 +30,7 @@ export function CollectionClient({ selector }: {
     const surface = useRef<HTMLDivElement>(null);
     const lastContext = useRef<Pick<CollectionWorkspace, "actorUserId" | "scope"> | null>(null);
     const [retained, setRetained] = useState(false);
-    const refresh = useCallback(() => { access.invalidate(); setRequest(value => ({ ...value, revision: value.revision + 1 })); }, [access]);
+    const refresh = useCallback(() => { access.invalidate(); setBlock(null); setRequest(value => ({ ...value, revision: value.revision + 1 })); }, [access]);
     useEffect(() => {
         const changed = (event: Event) => {
             access.invalidate();
@@ -40,7 +41,7 @@ export function CollectionClient({ selector }: {
                 catch { setRetained(true); }
                 setData(null);
             }
-            setNotice("Checking your access…");
+            setNotice("Checking your access…"); setBlock(null);
             setRequest(value => ({ revision: value.revision + 1, session: value.session + (visibility ? 0 : 1), visibility }));
         };
         window.addEventListener("terroir:session-changed", changed);
@@ -65,9 +66,9 @@ export function CollectionClient({ selector }: {
             } else {
                 if (response.status === 401 || response.status === 403) setData(null);
                 setResolved({ identity, revision: request.revision, current: false });
-                setNotice(response.status === 401 ? "Sign in to open your collection." : response.status === 403 ? "Your account can’t open this collection." : "Collection data is temporarily unavailable.");
+                setBlock(response.status === 401 ? "signed-out" : response.status === 403 ? "denied" : "unavailable"); setNotice("Your collection didn’t load. Nothing was changed.");
             }
-        }).catch(() => { if (current()) { setResolved({ identity, revision: request.revision, current: false }); setNotice("Collection data is temporarily unavailable."); } });
+        }).catch(() => { if (current()) { setResolved({ identity, revision: request.revision, current: false }); setBlock("unavailable"); setNotice("Your collection didn’t load. Nothing was changed."); } });
         return () => abort.abort();
     }, [selector, request.revision, identity, access]);
     const available = resolved?.identity === identity && resolved.revision === request.revision && resolved.current;
@@ -75,7 +76,7 @@ export function CollectionClient({ selector }: {
     useLayoutEffect(() => { access.grant(available); }, [access, available, generation]);
     const lease = useMemo(() => ({ access, generation, allowed: available }), [access, generation, available]);
     if (!data || data.identity !== identity)
-        return <section className="grid gap-md"><p role="status" aria-atomic="true">{data ? "Loading your private collection…" : notice}</p>{retained && <p>An unconfirmed change from your previous session is kept on this device. Sign back in to the same account to confirm it.</p>}<div className="flex flex-wrap gap-sm"><PressButton onClick={refresh}>Try again</PressButton><Link className="min-h-11 rounded-pill px-md py-sm focus-ring" href="/pilot">Sign in</Link></div></section>;
+        return <CollectionGate block={data ? null : block} retained={retained} refresh={refresh}/>;
     const hidden = request.visibility && !available;
     return <><section hidden={available}><p role="status">{notice || "Checking your access…"}</p>{resolved?.revision === request.revision && <PressButton onClick={refresh}>Try again</PressButton>}</section>
         <div ref={surface} hidden={hidden} inert={hidden} aria-hidden={hidden || undefined}>

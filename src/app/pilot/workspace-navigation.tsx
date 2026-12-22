@@ -67,7 +67,7 @@ export function WorkspaceNavigation() {
   const current = selectedWorkspace(contexts, params);
   const onTour = pathname === "/pilot/tour" || pathname.startsWith("/pilot/tour/");
   const showTourLink = !onTour
-    && (state.kind === "signed-out" || (state.kind === "ready" && (!current || pathname === "/pilot/discovery")));
+    && (state.kind === "signed-out" || (state.kind === "ready" && !current));
   const askAvailable = ready && isAskAvailable(pathname, contexts);
   const manage = current ? manageEntries(current) : [];
   const ask = askAvailable ? <AskTerroirButton className="lit-rack-ask focus-ring" /> : null;

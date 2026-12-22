@@ -110,7 +110,8 @@ describe("private collection transitions", () => {
   expect(container.textContent).not.toContain("Private Cuvée");
   expect(container.querySelector("img")).toBeNull();
   await act(async () => resolve(Response.json({ message: "denied" }, { status: 403 })));
-  expect(container.textContent).toContain("can’t open this collection");
+  expect(container.querySelector("h1")?.textContent).toBe("You can’t open this collection");
+  expect(container.querySelector('a[href="/login"]')).toBeNull();
  });
 
  it("cannot restore an old account response arriving in the session-change batch", async () => {
@@ -127,7 +128,8 @@ describe("private collection transitions", () => {
   });
   expect(container.textContent).not.toContain("Private Cuvée");
   await act(async () => current(Response.json({ message: "signed out" }, { status: 401 })));
-  expect(container.textContent).toContain("Sign in");
+  expect(container.querySelector("h1")?.textContent).toBe("Sign in to open your collection");
+  expect(container.querySelector('a[href="/login"]')?.textContent).toBe("Sign in");
  });
 
  it("retains the exact photo retry when its reselected file cannot be read", async () => {

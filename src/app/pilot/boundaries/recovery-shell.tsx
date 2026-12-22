@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 
 export const DRAFT_SAFETY_NOTE =
-  "Any receiving, service, or count drafts retained in this browser remain safe locally. Nothing was lost or silently submitted.";
+  "Any delivery, pour or count you had started is still saved in this browser. Nothing was sent without you.";
 
 export const BOUNDARY_LINK_PRIMARY =
-  "inline-flex min-h-11 min-w-11 items-center justify-center rounded-pill border border-transparent bg-primary px-md py-xs text-control font-medium text-seal-ink transition-colors hover:bg-primary-hover focus-ring";
+  "inline-flex min-h-11 min-w-11 items-center justify-center rounded-pill [background:var(--t-merlot-gradient)] [box-shadow:var(--t-shadow-merlot)] px-lg py-xs text-control font-semibold text-white transition-colors hover:[background:var(--t-merlot-gradient-hover)] focus-ring";
 
 export const BOUNDARY_LINK_SECONDARY =
   "inline-flex min-h-11 min-w-11 items-center justify-center rounded-pill border border-edge bg-surface px-md py-xs text-control font-medium text-ink transition-colors hover:bg-surface-raised focus-ring";
