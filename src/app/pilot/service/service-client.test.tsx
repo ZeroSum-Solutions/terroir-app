@@ -182,6 +182,10 @@ describe("real-data service workflow", () => {
     const form = container.querySelector("form")!;
     await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     expect(sent).toHaveLength(1); expect(container.textContent).toContain("couldn’t confirm this was recorded");
+    // It may already be recorded, so nothing on the screen may say it isn't.
+    await type(serviceSearch(container), "No matching wine");
+    expect(container.querySelector('[aria-label="Bottle search results"]')!.textContent).toContain("The chosen bottle stays visible");
+    expect(container.textContent).not.toContain("Not recorded yet"); expect(container.textContent).not.toContain("unsent entry");
     await click(button(container, "Check and send again"));
     expect(sent).toHaveLength(2); expect(sent[1]).toBe(sent[0]); expect(container.textContent).toContain("Recorded.");
   });
@@ -218,13 +222,13 @@ describe("real-data service workflow", () => {
     expect(saved).toMatchObject({ selectedId: secondBottle.bottleId, forms: {} });
   });
   it("says an entry is recorded even when stock can't refresh, and takes nothing more until it does", async () => {
-    let stock = workspace, down = false; const sent: string[] = [];
+    let stock = workspace, moved = workspace, down = false; const sent: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
       if (init?.method !== "POST") return down ? new Response("{}", { status: 503 }) : Response.json(stock);
       sent.push(String(init.body)); const request = physicalRequestSchema.parse(JSON.parse(String(init.body)));
       if (request.action !== "service") throw new Error("fixture");
       const postState = previewServiceCommand(request.command, bottle, scope); down = true;
-      stock = { ...stock, bottles: stock.bottles.map(row => row.bottle.bottleId === bottle.bottleId ? { ...row, bottle: postState } : row) };
+      moved = { ...stock, bottles: stock.bottles.map(row => row.bottle.bottleId === bottle.bottleId ? { ...row, bottle: postState } : row) };
       return Response.json({ actorUserId: request.actorUserId, scope, operationKey: request.operationKey, canonicalRequest: canonicalPhysicalRequest(request),
         receipt: { version: 1, kind: "physical_service", ...scope, operationKey: request.operationKey,
           canonicalPayload: canonicalServicePayload(request.command), eventId: id(24), replayed: false, postState } });
@@ -233,9 +237,17 @@ describe("real-data service workflow", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("Stock couldn’t refresh"));
     expect(card(container).textContent).toContain("Your last entry for this bottle is recorded. Refresh stock to see the new level");
     expect(container.textContent).not.toContain("Not recorded yet"); expect(button(container, "Pour").disabled).toBe(true);
-    await click(button(container, "Done")); expect(card(container).textContent).toContain("Refresh stock to see the new level");
-    expect(button(container, "Pour").disabled).toBe(true); expect(sent).toHaveLength(1);
+    const forms = () => Object.keys(localStorage).map(key => JSON.parse(localStorage.getItem(key)!)).find(value => "forms" in value).forms;
+    // While stock is out of date nothing can be saved here, so no button offers to.
+    expect(button(container, "Done").disabled).toBe(true); expect(quick(container, "pour", secondBottle.bottleId).disabled).toBe(true);
+    expect(Object.keys(forms())).toEqual([bottle.bottleId]);
+    // Stock loads, but from before the pour: the entry can be cleared and the bottle still takes nothing new.
     down = false; await click(button(container, "Refresh stock"));
+    await vi.waitFor(() => expect(button(container, "Done").disabled).toBe(false));
+    await click(button(container, "Done")); expect(forms()).toEqual({});
+    expect(card(container).textContent).toContain("Refresh stock to see the new level");
+    expect(button(container, "Pour").disabled).toBe(true); expect(sent).toHaveLength(1);
+    stock = moved; await click(button(container, "Refresh stock"));
     await vi.waitFor(() => expect(button(container, "Pour").disabled).toBe(false));
     expect(card(container).textContent).toContain(`${bottle.remainingMl - 125} ml left`);
   });

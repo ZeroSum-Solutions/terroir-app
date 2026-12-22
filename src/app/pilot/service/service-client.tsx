@@ -56,7 +56,10 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const operation = usePhysicalOperation(data, "service", () => refresh());
   const selected = data.bottles.find(({ bottle }) => bottle.bottleId === selectedId);
   const anyServiceDraft = Object.values(form.forms).some(serviceFormMeaningful);
-  const baseLocked = operation.pending || operation.busy || operation.blocked || storageBlocked || readState !== "current";
+  /** Entries can't be saved, removed or sent while stock is refreshing or out of date, so no button offers it. */
+  const readBehind = readState !== "current";
+  const frozen = operation.pending || operation.busy || storageBlocked || readBehind;
+  const baseLocked = frozen || operation.blocked;
   const selection = { businessId: data.scope.tenantId, venueId: data.scope.venueId };
   const sent = operation.journal?.request.action === "service" ? operation.journal.request.command : null;
   const last = operation.journal?.status === "confirmed" ? sent : null;
@@ -66,6 +69,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   /** The chosen bottle still shows its level from before the last confirmed entry, so nothing can be based on it yet. */
   const stockBehind = !!selected && last?.bottleId === selectedId && last.expectedVersion === selected.bottle.stateVersion;
   const locked = baseLocked || placementDirty || !canAct || stockBehind;
+  /** Sent, but no answer came back: it may already be recorded, so nothing may call it unsent. */
+  const awaiting = !!draft && entryMatchesCommand(draft, unanswered);
   const dirty = draft ? serviceFormMeaningful(draft) && !recorded : false;
   const activeDirty = dirty || operation.pending;
   const bottleRef = refsFor(data.bottles.map(row => row.bottle.bottleId));
@@ -180,18 +185,18 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       <AvailabilityPanel data={data} refresh={refresh} readState={readState} />
       <nav aria-label="Other tasks at this venue" className="flex flex-wrap gap-md">{([["Receive stock", "/pilot/receiving"], ["Stock count", "/pilot/count"]] as const).map(([label, path]) => <Link key={path} className="inline-flex min-h-11 items-center text-control underline focus-ring" href={`${path}${scopeQuery(selection)}`} onClick={leave(path)}>{label}</Link>)}</nav></header>
     <AccessNote ability={ability} task="service" viewOnly selection={selection} />
-    {canAct || ability.state === "denied" ? <ServiceKeptEntries forms={form.forms} selectedId={selectedId} denied={!canAct} confirmed={last} unanswered={unanswered} bottles={data.bottles} refText={bottleRef} disabled={storageBlocked || operation.pending || operation.busy}
+    {canAct || ability.state === "denied" ? <ServiceKeptEntries forms={form.forms} selectedId={selectedId} denied={!canAct} confirmed={last} unanswered={unanswered} bottles={data.bottles} refText={bottleRef} disabled={frozen}
       onRemove={id => { removeEntry(id); statusRef.current?.focus(); }} /> : null}
-    <OperationRecovery journal={operation.journal} busy={operation.busy} blocked={operation.blocked || placementDirty || storageBlocked} retryBlocked={!canAct}
+    <OperationRecovery journal={operation.journal} busy={operation.busy} blocked={operation.blocked || placementDirty || storageBlocked || readBehind} retryBlocked={!canAct}
       notice={ability.state === "denied" && operation.pending ? "We couldn’t confirm this entry was recorded, and sending it again needs Service access. It is kept on this device." : placementDirty ? "A place change is still open under “Places and moving bottles”. Finish or clear it before recording pours." : operation.notice} retry={() => { if (canAct && editor.current() && !placementDirty && operation.journal) void submitScoped(operation.journal.request); }} abandon={() => { if (editor.current() && !placementDirty) operation.abandonRejected(); }} />
-    {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
-      quickDisabled={storageBlocked || operation.pending || operation.busy} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
+    {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
+      quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
       {selected && selected.bottle.bottleId === row.bottle.bottleId ? <>
-        <ServiceActionForm key={selectedId} row={selected} draft={draft} recorded={recorded} stockBehind={stockBehind} locked={locked} busy={operation.busy} undoable={!!reversible} clearDisabled={storageBlocked || operation.pending || operation.busy} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
+        <ServiceActionForm key={selectedId} row={selected} draft={draft} recorded={recorded} stockBehind={stockBehind} locked={locked} busy={operation.busy} undoable={!!reversible} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
         <div className="mt-sm"><ActionIsland key={`${selectedId}:${historyFor === selectedId}`} defaultOpen={historyFor === selectedId} label="Bottle history" title="This bottle’s history" dirty={operation.pending}><BottleHistory actorUserId={actorUserId} scope={data.scope} bottleId={selected.bottle.bottleId} stateVersion={selected.bottle.stateVersion} locked={locked || dirty} onUndo={undoHistory} /></ActionIsland></div>
       </> : null}</ServiceBottleCard>} /> : null}
-    <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{editor.recoveryNotice || (recorded && formNotice.message === SAVED ? "" : formNotice.message)}</p>
-    <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} onNotice={setFormNotice} />
+    <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{editor.recoveryNotice || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
+    <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} disabled={readBehind} onNotice={setFormNotice} />
     <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={locked || dirty} onPrepare={lotId => void prepare(lotId)}
       places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, onCommitted: refresh, onDirty: setPlacementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
   </div>;
