@@ -1,0 +1,135 @@
+"use client";
+
+import { useState } from "react";
+import { PressButton } from "@/components/terroir-ui/press-button";
+import { addWinesResultSchema, SETUP_WINE_BATCH_LIMIT, wineLineSchema, type AddWinesResult, type WineLine } from "@/domains/setup/onboarding-contract";
+import { describeVintage, describeVolume, parseWineList, wineIdentity, type WineProblem } from "@/domains/setup/wine-csv";
+import { finishRequestKey, INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, useLeaveGuard } from "./setup-api";
+import { WineLineForm } from "./wine-line-form";
+
+type Reviewed = { line: WineLine; assumedSize: boolean };
+type Draft = { paste: string; review: Reviewed[] };
+
+function storedDraft(slot: string): Draft {
+  try {
+    const parsed = JSON.parse(readDraft(slot) ?? "null") as Partial<Draft> | null;
+    const review = Array.isArray(parsed?.review) ? parsed.review.flatMap((item: Reviewed) => {
+      const line = wineLineSchema.safeParse(item?.line);
+      return line.success ? [{ line: line.data, assumedSize: item.assumedSize === true }] : [];
+    }) : [];
+    return { paste: typeof parsed?.paste === "string" ? parsed.paste : "", review };
+  } catch { return { paste: "", review: [] }; }
+}
+
+function resultLine(result: AddWinesResult): string {
+  const parts = [
+    result.added > 0 ? `${result.added} added` : null,
+    result.listedAgain > 0 ? `${result.listedAgain} put back on the list` : null,
+    result.alreadyListed > 0 ? `${result.alreadyListed} were already on the list` : null,
+  ].filter(Boolean);
+  return `Saved to the wine list: ${parts.join(", ")}.`;
+}
+
+export function WineEntry({ businessId, venueId, venueName, onSaved }: { businessId: string; venueId: string; venueName: string; onSaved: () => void }) {
+  const slot = `wines:${venueId}`;
+  const [draft, setDraftState] = useState<Draft>(() => storedDraft(slot));
+  const [problems, setProblems] = useState<WineProblem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [result, setResult] = useState<AddWinesResult | null>(null);
+  useLeaveGuard(busy || draft.review.length > 0 || draft.paste.trim() !== "");
+
+  function setDraft(next: Draft) {
+    setDraftState(next);
+    saveDraft(slot, next.review.length === 0 && next.paste === "" ? null : JSON.stringify(next));
+  }
+
+  function addToReview(items: Reviewed[]): WineProblem[] {
+    const seen = new Set(draft.review.map((item) => wineIdentity(item.line)));
+    const duplicates: WineProblem[] = [];
+    const fresh = items.filter((item) => {
+      const identity = wineIdentity(item.line);
+      if (seen.has(identity)) { duplicates.push({ row: 0, text: `${item.line.producer}, ${item.line.wine}`, reason: "Already in the review list." }); return false; }
+      seen.add(identity);
+      return true;
+    });
+    setResult(null);
+    setDraft({ paste: "", review: [...draft.review, ...fresh] });
+    return duplicates;
+  }
+
+  function readPaste() {
+    const parsed = parseWineList(draft.paste);
+    if (parsed.wines.length === 0 && parsed.problems.length === 0) { setProblems([]); setMessage("Paste at least one row first."); return; }
+    setMessage(null);
+    const duplicates = addToReview(parsed.wines.map((wine) => ({ line: wine.line, assumedSize: wine.assumedSize })));
+    setProblems([...parsed.problems, ...duplicates]);
+  }
+
+  async function send() {
+    if (busy || draft.review.length === 0) return;
+    if (draft.review.length > SETUP_WINE_BATCH_LIMIT) { setMessage(`Send up to ${SETUP_WINE_BATCH_LIMIT} wines at a time. Remove some and send them next.`); return; }
+    const body = { businessId, venueId, wines: draft.review.map((item) => item.line) };
+    setBusy(true);
+    setMessage(null);
+    const sent = await sendSetup("/api/pilot/setup/wines", addWinesResultSchema, { body: { requestKey: requestKeyFor(slot, body), ...body } });
+    setBusy(false);
+    if (!sent.ok) { setMessage(sent.message); return; }
+    finishRequestKey(slot);
+    setDraft({ paste: "", review: [] });
+    setProblems([]);
+    setResult(sent.data);
+    onSaved();
+  }
+
+  const over = draft.review.length > SETUP_WINE_BATCH_LIMIT;
+  return (
+    <div className="grid gap-lg">
+      <details className="rounded-card border border-rule p-md" open={draft.review.length === 0}>
+        <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Type one wine</summary>
+        <div className="mt-sm"><WineLineForm disabled={busy} onAdd={(line, assumedSize) => setProblems(addToReview([{ line, assumedSize }]))} /></div>
+      </details>
+      <details className="rounded-card border border-rule p-md">
+        <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Paste a list</summary>
+        <p className="mt-sm text-control text-ink-soft">Copy rows from a spreadsheet or a CSV file. Columns in this order: producer, wine, vintage, bottle size. A blank size is read as 750 ml; a blank vintage as not known.</p>
+        <label className="mt-sm block text-control">Rows to read
+          <textarea className={`${INPUT} min-h-40 py-xs font-mono text-control`} value={draft.paste} disabled={busy} placeholder={"Producer, Wine, Vintage, Size\nDomaine Example, Village Rouge, 2020, 750 ml"} onChange={(event) => setDraft({ ...draft, paste: event.target.value })} />
+        </label>
+        <PressButton className="mt-sm" disabled={busy || draft.paste.trim() === ""} onClick={readPaste}>Read these rows</PressButton>
+      </details>
+
+      {problems.length > 0 ? (
+        <section aria-labelledby="wine-problems" className="rounded-card border border-risk-ink bg-risk-wash p-md">
+          <h4 id="wine-problems" className="text-control font-medium text-risk-ink">{problems.length === 1 ? "1 row was not added" : `${problems.length} rows were not added`}</h4>
+          <ul className="mt-xs grid gap-2xs text-control">
+            {problems.map((problem, index) => <li key={`${problem.row}:${index}`}>{problem.row > 0 ? `Row ${problem.row}: ` : ""}<span className="break-words">{problem.text}</span> — {problem.reason}</li>)}
+          </ul>
+        </section>
+      ) : null}
+
+      {draft.review.length > 0 ? (
+        <section aria-labelledby="wine-review">
+          <h4 id="wine-review" className="font-serif text-subheading">Check before saving · {draft.review.length} {draft.review.length === 1 ? "wine" : "wines"}</h4>
+          <p className="text-control text-ink-soft">Nothing is saved until you press the button below. These go on the list for {venueName}.</p>
+          <ul className="mt-sm border-t border-rule">
+            {draft.review.map((item, index) => (
+              <li key={wineIdentity(item.line)} className="flex items-center justify-between gap-sm border-b border-rule py-xs">
+                <span className="min-w-0 text-control">
+                  <span className="block break-words font-medium">{item.line.producer} · {item.line.wine}</span>
+                  <span className="block text-ink-soft">{describeVintage(item.line)} · {describeVolume(item.line.volumeMl)}{item.assumedSize ? " (size not given, 750 ml used)" : ""}</span>
+                </span>
+                <PressButton size="sm" disabled={busy} aria-label={`Remove ${item.line.producer} ${item.line.wine}`} onClick={() => setDraft({ ...draft, review: draft.review.filter((_, at) => at !== index) })}>Remove</PressButton>
+              </li>
+            ))}
+          </ul>
+          {over ? <p role="alert" className="mt-sm text-control text-risk-ink">Send up to {SETUP_WINE_BATCH_LIMIT} wines at a time. Remove {draft.review.length - SETUP_WINE_BATCH_LIMIT} and send them next.</p> : null}
+          <PressButton tone="primary" size="lg" className="mt-md" busy={busy} disabled={over} onClick={() => void send()}>
+            {busy ? "Saving…" : `Save ${draft.review.length} ${draft.review.length === 1 ? "wine" : "wines"} to the list`}
+          </PressButton>
+        </section>
+      ) : null}
+      {message ? <p role="alert" className="text-control text-risk-ink">{message}</p> : null}
+      {result ? <p role="status" className="rounded-card border border-ready-ink bg-ready-wash p-md text-control text-ready-ink">{resultLine(result)}</p> : null}
+    </div>
+  );
+}

@@ -1,0 +1,127 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { z } from "zod";
+import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+
+export const INPUT = "mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
+export const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
+export const PRIMARY_LINK = "inline-flex min-h-11 items-center gap-sm rounded-pill border border-edge bg-primary px-md text-control text-seal-ink hover:bg-primary-hover focus-ring";
+
+export type Sent<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: number; code: string; message: string };
+
+const OFFLINE = "We couldn't reach Terroir. Check the connection and try again. Nothing new was saved unless the page says so.";
+
+/** Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. */
+export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<Sent<T>> {
+  try {
+    const response = await fetch(url, options.body === undefined
+      ? { cache: "no-store", signal: options.signal }
+      : { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal });
+    const payload: unknown = await response.json().catch(() => null);
+    if (response.ok) {
+      const parsed = schema.safeParse(payload);
+      return parsed.success ? { ok: true, data: parsed.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: "Terroir sent an answer this page can't read. Reload to see what was saved." };
+    }
+    const body = (payload && typeof payload === "object" ? payload : {}) as { code?: unknown; message?: unknown; error?: unknown };
+    const message = typeof body.message === "string" ? body.message : typeof body.error === "string" ? body.error : response.status === 401 ? "Sign in again to continue." : "Setup is unavailable right now. Try again in a moment.";
+    return { ok: false, status: response.status, code: typeof body.code === "string" ? body.code : `HTTP_${response.status}`, message };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return { ok: false, status: 0, code: "ABORTED", message: "" };
+    return { ok: false, status: 0, code: "OFFLINE", message: OFFLINE };
+  }
+}
+
+/**
+ * A request key belongs to one exact request body. Retrying the same body reuses the key, so a lost answer is
+ * replayed by the server instead of creating a second copy; any edit gets a new key.
+ */
+const KEY_STORE = "terroir:pilot-setup:keys:v1";
+type KeyRecord = Record<string, { key: string; body: string }>;
+
+function readKeys(): KeyRecord {
+  try {
+    const parsed: unknown = JSON.parse(sessionStorage.getItem(KEY_STORE) ?? "{}");
+    return parsed && typeof parsed === "object" ? parsed as KeyRecord : {};
+  } catch { return {}; }
+}
+
+export function requestKeyFor(slot: string, body: unknown): string {
+  const text = JSON.stringify(body);
+  const keys = readKeys();
+  const existing = keys[slot];
+  if (existing && existing.body === text && typeof existing.key === "string") return existing.key;
+  const key = crypto.randomUUID();
+  try { sessionStorage.setItem(KEY_STORE, JSON.stringify({ ...keys, [slot]: { key, body: text } })); } catch { /* The key still covers this attempt. */ }
+  return key;
+}
+
+export function finishRequestKey(slot: string): void {
+  const keys = readKeys();
+  delete keys[slot];
+  try {
+    if (Object.keys(keys).length === 0) sessionStorage.removeItem(KEY_STORE);
+    else sessionStorage.setItem(KEY_STORE, JSON.stringify(keys));
+  } catch { /* Nothing to keep. */ }
+}
+
+export function readDraft(slot: string): string | null {
+  try { return sessionStorage.getItem(`terroir:pilot-setup:draft:${slot}`); } catch { return null; }
+}
+
+export function saveDraft(slot: string, value: string | null): void {
+  try {
+    if (value === null || value === "") sessionStorage.removeItem(`terroir:pilot-setup:draft:${slot}`);
+    else sessionStorage.setItem(`terroir:pilot-setup:draft:${slot}`, value);
+  } catch { /* The draft stays on screen for this visit. */ }
+}
+
+/** Drafts and keys belong to the account that typed them; a different sign-in starts clean. */
+export function clearSetupStorage(): void {
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
+      const name = sessionStorage.key(index);
+      if (name?.startsWith("terroir:pilot-setup:")) sessionStorage.removeItem(name);
+    }
+  } catch { /* Storage is optional. */ }
+}
+
+/**
+ * Counts session events. `checks` grows on every one (a return to the tab only re-reads); `changes` grows only on a
+ * real session change, which also clears stored drafts so another account never inherits them.
+ */
+export function useSessionRevision(): { checks: number; changes: number } {
+  const [revision, setRevision] = useState({ checks: 0, changes: 0 });
+  useEffect(() => {
+    const changed = (event: Event) => {
+      const real = !isPilotVisibilityCheck(event);
+      if (real) clearSetupStorage();
+      setRevision((value) => ({ checks: value.checks + 1, changes: value.changes + (real ? 1 : 0) }));
+    };
+    window.addEventListener("terroir:session-changed", changed);
+    return () => window.removeEventListener("terroir:session-changed", changed);
+  }, []);
+  return revision;
+}
+
+/** Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. */
+export function useLeaveGuard(dirty: boolean): void {
+  useEffect(() => {
+    if (!dirty) return;
+    const guard = (event: Event) => event.preventDefault();
+    const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("terroir:workspace-navigation", guard);
+    window.addEventListener("beforeunload", unload);
+    return () => {
+      window.removeEventListener("terroir:workspace-navigation", guard);
+      window.removeEventListener("beforeunload", unload);
+    };
+  }, [dirty]);
+}
+
+/** One place name per line; blank lines are ignored. */
+export function placeLines(text: string): string[] {
+  return text.split(/\r\n|\n|\r/).map((line) => line.trim()).filter((line) => line !== "");
+}
