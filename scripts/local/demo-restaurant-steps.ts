@@ -1,8 +1,9 @@
-// The two steps of `pnpm demo:restaurant` (see ./demo-restaurant.mjs).
+// The two steps of `pnpm demo:restaurant` (see ./demo-restaurant.mjs). Every client here
+// comes from the live fixture's guardedOps, so each write is checked like a live suite's.
 import { randomBytes, randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { commitPhysicalRequest } from "../../src/adapters/pilot/physical-ledger";
 import { readPhysicalStock } from "../../src/adapters/pilot/physical-stock";
@@ -17,21 +18,24 @@ import { parseServiceReceipt } from "../../src/domains/custody/physical-request"
 import { createVenueMoveRequest } from "../../src/domains/custody/venue-place-contract";
 import { parseReceiveCommand } from "../../src/domains/pilot/receiving/receipt-command";
 import { receive } from "../../src/domains/pilot/receiving/receive";
-import { assertHttpStillVerified, loadFreshRuntimeEnv, type VerifiedRuntime } from "../../src/test/fixtures/pilot-fresh-env";
+import { guardedOps, type GuardedOps, type PilotFreshDeps } from "../../src/test/fixtures/pilot-fresh-guarded";
+import { removePilotFreshWitnesses } from "../../src/test/fixtures/pilot-fresh-witnesses";
 
 import { replaceRunRecord, writeExclusive } from "./agent-viewer-files.mjs";
 import { DEMO_DELIVERIES, DEMO_PEOPLE, DEMO_RESTAURANT, DEMO_SERVICE, DEMO_STAFF, DEMO_WINES, type DemoPerson } from "./demo-restaurant-data";
-import { DEMO_KIND, demoEmail, readDemoRecord } from "./demo-restaurant-files.mjs";
+import { DEMO_KIND, demoEmail, readDemoRecord, recordDemoWitness } from "./demo-restaurant-files.mjs";
 
 type Login = { person: DemoPerson; email: string; password: string };
 type Person = { client: SupabaseClient; userId: string; scope: { actorId: string; tenantId: string; venueId: string } };
 type People = Record<DemoPerson, Person>;
 
-const newClient = (runtime: VerifiedRuntime, key: string) =>
-  createClient(runtime.apiUrl, key, { auth: { persistSession: false, autoRefreshToken: false } });
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-async function signIn(runtime: VerifiedRuntime, login: Login): Promise<{ client: SupabaseClient; userId: string }> {
-  const client = newClient(runtime, runtime.publishableKey);
+/** Each witness token is in the record before its witness is written. */
+const demoOps = (path: string, deps: PilotFreshDeps) => guardedOps({ ...deps, onWitness: (token) => recordDemoWitness(path, token) });
+
+async function signIn(ops: GuardedOps, login: Login): Promise<{ client: SupabaseClient; userId: string }> {
+  const client = ops.anon();
   const { data, error } = await client.auth.signInWithPassword({ email: login.email, password: login.password });
   if (error || !data.user) throw new Error(`the demo ${login.person} could not sign in`);
   return { client, userId: data.user.id };
@@ -141,76 +145,100 @@ async function describeWines(people: People, packages: Map<string, string>): Pro
   }
 }
 
-export async function provisionDemo(path: string): Promise<void> {
-  const runtime = loadFreshRuntimeEnv();
-  const run = randomBytes(6).toString("hex");
-  const logins: Login[] = DEMO_PEOPLE.map((person) => ({ person, email: demoEmail(person, run), password: randomBytes(18).toString("base64url") }));
-  const record = { kind: DEMO_KIND, state: "pending", run, systemIdentifier: runtime.verification.systemIdentifier, people: logins };
-  writeExclusive(path, record);
-  try {
-    const admin = newClient(runtime, runtime.serviceRoleKey).auth.admin;
+async function build(path: string, run: string, logins: Login[], ops: GuardedOps): Promise<void> {
+  const sessions = await ops.withWitness(async () => {
     for (const login of logins) {
-      assertHttpStillVerified(runtime);
-      const { error } = await admin.createUser({ email: login.email, password: login.password, email_confirm: true });
+      const { error } = await ops.admin().createUser({ email: login.email, password: login.password, email_confirm: true });
       if (error) throw new Error(`the demo ${login.person} account was not made`);
     }
-    const sessions = await Promise.all(logins.map((login) => signIn(runtime, login)));
-    const signedIn = (person: DemoPerson) => sessions[DEMO_PEOPLE.indexOf(person)];
-    assertHttpStillVerified(runtime);
-    const owner = signedIn("owner").client;
-    const { businessId, venueId } = await createRestaurant(owner, { requestKey: randomUUID(), ...DEMO_RESTAURANT, places: [...DEMO_RESTAURANT.places] });
-    for (const { person, role } of DEMO_STAFF) {
-      await setTeamAccess(owner, { businessId, venueId, email: demoEmail(person, run), role });
-    }
-    const people = Object.fromEntries(await Promise.all(DEMO_PEOPLE.map(async (person) => {
-      const session = signedIn(person);
-      return [person, { ...session, scope: { actorId: await actorId(session.client, businessId), tenantId: businessId, venueId } }] as const;
-    }))) as People;
-    const packages = await receiveDeliveries(people);
-    await putAway(people, packages);
-    await serve(people, packages);
-    await describeWines(people, packages);
-    replaceRunRecord(path, { ...record, state: "complete", businessId, venueId });
-    console.log(`demo:restaurant made ${DEMO_RESTAURANT.businessName} (business ${businessId}, venue ${venueId})`);
-    console.log(`demo:restaurant sign-ins for ${DEMO_PEOPLE.join(", ")} are in ${path} (mode 0600)`);
+    return Promise.all(logins.map((login) => signIn(ops, login)));
+  });
+  const signedIn = (person: DemoPerson) => sessions[DEMO_PEOPLE.indexOf(person)];
+  const owner = signedIn("owner").client;
+  const { businessId, venueId } = await createRestaurant(owner, { requestKey: randomUUID(), ...DEMO_RESTAURANT, places: [...DEMO_RESTAURANT.places] });
+  for (const { person, role } of DEMO_STAFF) {
+    await setTeamAccess(owner, { businessId, venueId, email: demoEmail(person, run), role });
+  }
+  const people = Object.fromEntries(await Promise.all(DEMO_PEOPLE.map(async (person) => {
+    const session = signedIn(person);
+    return [person, { ...session, scope: { actorId: await actorId(session.client, businessId), tenantId: businessId, venueId } }] as const;
+  }))) as People;
+  const packages = await receiveDeliveries(people);
+  await putAway(people, packages);
+  await serve(people, packages);
+  await describeWines(people, packages);
+  replaceRunRecord(path, { ...readDemoRecord(path), state: "complete", businessId, venueId });
+  console.log(`demo:restaurant made ${DEMO_RESTAURANT.businessName} (business ${businessId}, venue ${venueId})`);
+  console.log(`demo:restaurant sign-ins for ${DEMO_PEOPLE.join(", ")} are in ${path} (mode 0600)`);
+}
+
+/** A run that fails part way is retired at once; its record stays only if that fails too. */
+export async function provisionDemo(path: string, deps: PilotFreshDeps = {}): Promise<void> {
+  const ops = demoOps(path, deps);
+  const run = randomBytes(6).toString("hex");
+  const logins: Login[] = DEMO_PEOPLE.map((person) => ({ person, email: demoEmail(person, run), password: randomBytes(18).toString("base64url") }));
+  writeExclusive(path, { kind: DEMO_KIND, state: "pending", run, systemIdentifier: ops.runtime.verification.systemIdentifier, people: logins, witnesses: [] });
+  try {
+    await build(path, run, logins, ops);
   } catch (error) {
-    throw new Error(`${error instanceof Error ? error.message : String(error)}. The demo is unfinished; clear it with: pnpm demo:restaurant retire`, { cause: error });
+    const reason = message(ops.takeRefusal() ?? error);
+    try {
+      await retireDemo(path, deps);
+    } catch (retire) {
+      throw new Error(`${reason}. The unfinished demo could not be cleared (${message(retire)}); run: pnpm demo:restaurant retire`, { cause: error });
+    }
+    throw new Error(`${reason}. The unfinished demo was retired, so none of its sign-ins work`, { cause: error });
   }
 }
 
-/** Blocks every sign-in this record made and takes the staff access away. Stock history stays. */
-export async function retireDemo(path: string): Promise<void> {
+/**
+ * Takes the staff access away, then blocks every sign-in this record made. Stock history
+ * stays. The owner is blocked last and only after the access is gone, so a retire that
+ * stops anywhere can be run again from the same record.
+ */
+export async function retireDemo(path: string, deps: PilotFreshDeps = {}): Promise<void> {
   const record = readDemoRecord(path) as { systemIdentifier: string; people: Login[] };
-  const runtime = loadFreshRuntimeEnv();
-  const admin = newClient(runtime, runtime.serviceRoleKey).auth.admin;
-  if (record.systemIdentifier !== runtime.verification.systemIdentifier) {
+  const ops = demoOps(path, deps);
+  if (record.systemIdentifier !== ops.runtime.verification.systemIdentifier) {
     // The stack was rebuilt since: neither the accounts nor the restaurant exist any more.
     rmSync(path, { force: true });
     console.log("demo:restaurant belonged to an earlier local database; its record was removed");
     return;
   }
-  const emails = new Set(record.people.map((login) => login.email));
-  const accounts: { id: string; banned: boolean }[] = [];
-  for (let page = 1; ; page += 1) {
-    const { data, error } = await admin.listUsers({ page, perPage: 500 });
-    if (error) throw new Error("the demo accounts could not be read; nothing was changed");
-    accounts.push(...data.users.filter((user) => user.email && emails.has(user.email))
-      .map((user) => ({ id: user.id, banned: Boolean(user.banned_until && Date.parse(user.banned_until) > Date.now()) })));
-    if (data.users.length === 0) break;
-  }
-  assertHttpStillVerified(runtime);
-  const owner = await signIn(runtime, record.people[0]).catch(() => null);
-  for (const { businessId } of owner ? (await readSetupStatus(owner.client)).owned : []) {
-    for (const member of (await readTeam(owner!.client, businessId)).members) {
-      if (!member.self) await revokeTeamAccess(owner!.client, { businessId, grantId: member.grantId });
+  const accounts = await demoAccounts(ops, record.people);
+  const ownerLogin = record.people[0];
+  if (accounts.some((account) => account.email === ownerLogin.email && !account.banned)) {
+    const { client } = await signIn(ops, ownerLogin).catch((error) => {
+      throw new Error(`${message(ops.takeRefusal() ?? error)}, so the staff access was not taken away; nothing was changed`);
+    });
+    for (const { businessId } of (await readSetupStatus(client)).owned) {
+      for (const member of (await readTeam(client, businessId)).members) {
+        if (!member.self) await revokeTeamAccess(client, { businessId, grantId: member.grantId });
+      }
     }
   }
-  for (const account of accounts) {
-    if (account.banned) continue;
-    assertHttpStillVerified(runtime);
-    const { error } = await admin.updateUserById(account.id, { ban_duration: "876000h" });
-    if (error) throw new Error(`a demo account was not blocked; the record stays at ${path}, run retire again`);
-  }
+  const open = accounts.filter((account) => !account.banned).sort((a, b) => Number(a.email === ownerLogin.email) - Number(b.email === ownerLogin.email));
+  if (open.length > 0) await ops.withWitness(async () => {
+    for (const account of open) {
+      const { error } = await ops.admin().updateUserById(account.id, { ban_duration: "876000h" });
+      if (error) throw new Error(`a demo account was not blocked; the record stays at ${path}, run retire again`);
+    }
+  });
+  await removePilotFreshWitnesses((readDemoRecord(path) as { witnesses: string[] }).witnesses, deps);
   rmSync(path, { force: true });
   console.log(`demo:restaurant retired: ${accounts.length} sign-in(s) blocked. Its stock history stays in the local database, because no role can delete it.`);
+}
+
+/** The accounts of this record that Auth holds, and whether each is blocked already. */
+async function demoAccounts(ops: GuardedOps, people: Login[]): Promise<{ id: string; email: string; banned: boolean }[]> {
+  const emails = new Set(people.map((login) => login.email));
+  const accounts: { id: string; email: string; banned: boolean }[] = [];
+  for (let page = 1; ; page += 1) {
+    const { data, error } = await ops.admin().listUsers({ page, perPage: 500 });
+    if (error) throw new Error("the demo accounts could not be read; nothing was changed");
+    for (const user of data.users) {
+      if (user.email && emails.has(user.email)) accounts.push({ id: user.id, email: user.email, banned: Boolean(user.banned_until && Date.parse(user.banned_until) > Date.now()) });
+    }
+    if (data.users.length === 0) return accounts;
+  }
 }

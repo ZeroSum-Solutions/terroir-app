@@ -19,6 +19,8 @@ export function fakeStack(home: string) {
   const run = verifiedRun(home);
   const db = {
     users: new Map<string, string>(),
+    /** Users an Auth update blocked: they are listed as banned and cannot sign in. */
+    banned: new Set<string>(),
     restaurants: new Map<string, Restaurant>(),
     /** Grants the exact revoke statement revoked. */
     revokedGrants: new Set<string>(),
@@ -38,6 +40,12 @@ export function fakeStack(home: string) {
     /** Auth answers from another database: created users are invisible to the owner session. */
     authElsewhere: false,
     createStatus: (_n: number): number => 200,
+    /** Return an error status to fail one password sign-in. */
+    signInStatus: (_email: string): number => 200,
+    /** Return an error status to fail one Auth user update. */
+    updateStatus: (_email: string): number => 200,
+    /** Answers one database function; undefined (the default) is a missing function. */
+    rpc: (_name: string, _args: Record<string, unknown>): unknown => undefined,
     /** Runs before each Auth admin read of a user, with its 1-based number. */
     authRead: (_n: number): void => undefined,
   };
@@ -145,15 +153,31 @@ export function fakeStack(home: string) {
       if (email === undefined) return json({ msg: "User not found" }, 404);
       return json({ id: read[1], email, aud: "authenticated" });
     }
+    if (method === "GET" && url.pathname === "/auth/v1/admin/users") {
+      const users = [...db.users].map(([id, email]) => ({ id, email, aud: "authenticated", ...(db.banned.has(id) ? { banned_until: "2999-01-01T00:00:00Z" } : {}) }));
+      return json({ users: Number(url.searchParams.get("page") ?? "1") > 1 ? [] : users, aud: "authenticated" });
+    }
+    if (method === "PUT" && read) {
+      const email = db.users.get(read[1]) ?? "";
+      const status = hooks.updateStatus(email);
+      if (status !== 200) return json({ msg: "update failed" }, status);
+      if ((JSON.parse(String(init?.body)) as { ban_duration?: string }).ban_duration) db.banned.add(read[1]);
+      return json({ id: read[1], email, aud: "authenticated" });
+    }
+    const rpc = url.pathname.match(/^\/rest\/v1\/rpc\/([a-z_]+)$/);
+    if (method === "POST" && rpc) {
+      const answer = hooks.rpc(rpc[1], JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return answer === undefined ? json({ code: "PGRST202", message: "no such function" }, 404) : json(answer);
+    }
     if (method === "POST" && url.pathname === "/auth/v1/admin/users") {
       created += 1;
       const status = hooks.createStatus(created);
       if (status !== 200) return json({ msg: "create failed" }, status);
-      const body = JSON.parse(String(init?.body)) as { email: string; user_metadata: { restaurant_name: string } };
+      const body = JSON.parse(String(init?.body)) as { email: string; user_metadata?: { restaurant_name: string } };
       const id = uuid("8000", created);
       if (!hooks.authElsewhere) {
         db.users.set(id, body.email);
-        db.restaurants.set(uuid("9000", created), { name: body.user_metadata.restaurant_name, member: id });
+        db.restaurants.set(uuid("9000", created), { name: body.user_metadata?.restaurant_name ?? "My restaurant", member: id });
       }
       hooks.created(created);
       return json({ id, email: body.email, aud: "authenticated", app_metadata: {}, user_metadata: body.user_metadata });
@@ -162,7 +186,9 @@ export function fakeStack(home: string) {
     if (method === "POST" && url.pathname === "/auth/v1/token") {
       const body = JSON.parse(String(init?.body)) as { email: string };
       const id = [...db.users].find(([, email]) => email === body.email)?.[0];
-      if (id === undefined || hooks.authElsewhere) return json({ error: "invalid_grant" }, 400);
+      if (id === undefined || hooks.authElsewhere || db.banned.has(id)) return json({ error: "invalid_grant" }, 400);
+      const status = hooks.signInStatus(body.email);
+      if (status !== 200) return json({ msg: "sign-in failed" }, status);
       const user = { id, email: body.email, aud: "authenticated", app_metadata: {}, user_metadata: {} };
       return json({ access_token: `fake-token-${id}`, token_type: "bearer", expires_in: 3600, refresh_token: "fake-refresh", user });
     }

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { assertCleanProcessEnvironment } from "./candidate-target.mjs";
 import { appEnvironment, probeAppPort, verifiedCandidateStatus } from "./dev-local.mjs";
 
+const TAILNET_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/u;
 const MODULE_PATH = fileURLToPath(import.meta.url.split("?")[0]);
 /** Its own port, so the development app on 3140 can run at the same time. */
 export const PRIVATE_PORT = 3145;
@@ -19,7 +20,7 @@ export function parsePrivateOrigin(args) {
   const match = args.length === 1 ? /^--origin=(.+)$/u.exec(args[0]) : null;
   let url = null;
   try { url = match ? new URL(match[1]) : null; } catch { url = null; }
-  if (!url || url.protocol !== "https:" || !url.hostname.endsWith(".ts.net") || url.origin !== match[1]) {
+  if (!url || url.protocol !== "https:" || !TAILNET_NAME.test(url.hostname) || url.port === "0" || url.origin !== match[1]) {
     throw new Error("REFUSING: pass only --origin=https://<name>.ts.net[:port], a private tailnet origin.");
   }
   return url.origin;

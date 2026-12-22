@@ -75,8 +75,8 @@ export type PilotFreshDeps = {
   onWitness?: (token: string) => void | Promise<void>;
 };
 
-/** The Auth admin calls this fixture makes. */
-export type AdminAuth = Pick<SupabaseClient["auth"]["admin"], "createUser" | "deleteUser">;
+/** The Auth admin calls this fixture makes, and the two `pnpm demo:restaurant` adds. */
+export type AdminAuth = Pick<SupabaseClient["auth"]["admin"], "createUser" | "deleteUser" | "listUsers" | "updateUserById">;
 
 type Witness = { userId: string; email: string; name: string; restaurantId: string };
 

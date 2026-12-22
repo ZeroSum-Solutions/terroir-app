@@ -136,8 +136,9 @@ as a live suite.
 - The sign-ins are in `~/.cache/terroir-rebuild/demo-restaurant.json` (mode 0600). They
   are never printed. One demo at a time: a second `provision` is refused.
 - `pnpm demo:restaurant retire` takes the staff access away, blocks the four sign-ins and
-  removes that file. Someone already signed in can keep reading until their session
-  expires, up to about an hour. It also clears a run that stopped half way.
+  removes that file. Staff lose access at once. An owner who is already signed in can keep
+  working, changes included, until that session expires, up to about an hour. A
+  `provision` that fails part way retires itself; `retire` also clears one that was killed.
 - Stock history cannot be deleted by any role, so the restaurant's rows stay after
   `retire`. Only `pnpm db:bootstrap --recreate` empties the local database, and it
   empties everything else in it too.

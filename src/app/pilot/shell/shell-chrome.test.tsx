@@ -161,6 +161,20 @@ describe("running the business", () => {
     await mount([]); expect(route.replace).toHaveBeenCalledWith("/pilot/setup");
   });
 
+  it("asks an open screen once, not on every return to the tab, and again when the session changes", async () => {
+    route.pathname = "/pilot"; route.query = "";
+    const stay = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener("terroir:workspace-navigation", stay);
+    try {
+      await mount([]);
+      expect(stay).toHaveBeenCalledOnce(); expect(route.replace).not.toHaveBeenCalled();
+      await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+      expect(stay).toHaveBeenCalledOnce();
+      await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+      expect(stay).toHaveBeenCalledTimes(2); expect(route.replace).not.toHaveBeenCalled();
+    } finally { window.removeEventListener("terroir:workspace-navigation", stay); }
+  });
+
   it("treats a refused access read as nothing yet, and a failed one as unavailable", async () => {
     route.pathname = "/pilot"; route.query = "";
     const answer = async (status: number) => {

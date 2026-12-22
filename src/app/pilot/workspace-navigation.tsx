@@ -7,7 +7,7 @@ import { ThemeToggle } from "@/app/(app)/theme-toggle";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
-import { installPilotSessionBridge, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, manageEntries, workEntries, type NavigationEntry } from "./shell";
 import { useSettingsMenu } from "./shell/settings-menu";
 import { useWideLayout } from "./shell/use-wide-layout";
@@ -39,11 +39,16 @@ export function WorkspaceNavigation() {
   const wide = useWideLayout();
   const [state, setState] = useState<NavigationState>({ kind: "loading" });
   const [sessionRevision, setSessionRevision] = useState(0);
+  const attempted = useRef<string | null>(null);
   const settings = useSettingsMenu(`${sessionRevision}:${pathname}?${params.toString()}`);
 
   useEffect(() => {
     const disposeBridge = installPilotSessionBridge();
-    const changed = () => { setState({ kind: "loading" }); setSessionRevision((value) => value + 1); };
+    const changed = (event: Event) => {
+      // Someone else may be signed in now, so the home page may be left again.
+      if (!isPilotVisibilityCheck(event)) attempted.current = null;
+      setState({ kind: "loading" }); setSessionRevision((value) => value + 1);
+    };
     window.addEventListener("terroir:session-changed", changed);
     return () => { disposeBridge(); window.removeEventListener("terroir:session-changed", changed); };
   }, []);
@@ -67,7 +72,6 @@ export function WorkspaceNavigation() {
   const contexts = ready ? state.contexts : [];
   const destination = ready ? homeRedirect(pathname, contexts) : null;
   // One attempt per visit: a screen that refuses to be left is not asked again on every access re-check.
-  const attempted = useRef<string | null>(null);
   useEffect(() => { attempted.current = null; }, [pathname]);
   useEffect(() => {
     if (!destination || attempted.current === destination) return;

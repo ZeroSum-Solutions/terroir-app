@@ -185,7 +185,7 @@ test("the private server refuses a public, plain or malformed origin", () => {
   assert.equal(parsePrivateOrigin([`--origin=${PRIVATE_ORIGIN}`]), PRIVATE_ORIGIN);
   for (const args of [[], ["--origin="], ["--origin=http://studio.example.ts.net"], ["--origin=https://terroir.example.com"],
     ["--origin=https://studio.example.ts.net/"], ["--origin=https://studio.example.ts.net/pilot"], ["--origin=https://user:pw@studio.example.ts.net"],
-    ["--origin=https://evil.example/.ts.net"], ["--origin=https://notts.net"], [`--origin=${PRIVATE_ORIGIN}`, "--port=1"]]) {
+    ["--origin=https://evil.example/.ts.net"], ["--origin=https://notts.net"], ["--origin=https://.ts.net"], ["--origin=https://a..ts.net"], ["--origin=https://studio.example.ts.net:0"], [`--origin=${PRIVATE_ORIGIN}`, "--port=1"]]) {
     assert.throws(() => parsePrivateOrigin(args), /REFUSING/, JSON.stringify(args));
   }
 });

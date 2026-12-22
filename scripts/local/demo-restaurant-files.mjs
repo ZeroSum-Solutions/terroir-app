@@ -3,10 +3,12 @@
 // the first Auth write, in a "pending" state, so a killed run can still be retired.
 import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { replaceRunRecord } from "./agent-viewer-files.mjs";
 
 export const DEMO_KIND = "terroir-demo-restaurant";
 export const DEMO_PEOPLE = ["owner", "manager", "receiver", "server"];
 const RUN = /^[0-9a-f]{12}$/;
+const WITNESS_TOKEN = /^[0-9a-f]{24}$/;
 
 /** @param {string} home */
 export function demoPath(home) {
@@ -43,9 +45,20 @@ export function readDemoRecord(path) {
   const people = value?.people;
   const valid = value?.kind === DEMO_KIND && ["pending", "complete"].includes(value.state) &&
     typeof value.run === "string" && RUN.test(value.run) && typeof value.systemIdentifier === "string" &&
+    (value.witnesses === undefined || (Array.isArray(value.witnesses) && value.witnesses.every((token) => typeof token === "string" && WITNESS_TOKEN.test(token)))) &&
     Array.isArray(people) && people.length === DEMO_PEOPLE.length &&
     DEMO_PEOPLE.every((person, index) => people[index]?.person === person &&
       people[index].email === demoEmail(person, value.run) && typeof people[index].password === "string");
   if (!valid) throw new Error(`REFUSING: ${path} is not a record written by pnpm demo:restaurant.`);
-  return value;
+  return { ...value, witnesses: value.witnesses ?? [] };
+}
+
+/**
+ * Adds one Auth witness token before that witness is written, so a retire after a
+ * kill can remove it (src/test/fixtures/pilot-fresh-witnesses.ts).
+ * @param {string} path @param {string} token
+ */
+export function recordDemoWitness(path, token) {
+  const record = readDemoRecord(path);
+  replaceRunRecord(path, { ...record, witnesses: [...record.witnesses, token] });
 }

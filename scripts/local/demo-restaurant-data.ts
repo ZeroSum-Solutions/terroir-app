@@ -1,6 +1,6 @@
 // The made-up restaurant `pnpm demo:restaurant provision` builds (docs/runbooks/local-stack.md).
 // Every name here is invented: no real producer, wine, supplier or person. Plain data
-// only, so the plan can be checked without a database (demo-restaurant.test.ts).
+// only, so the plan can be checked without a database (src/test/contracts/demo-restaurant-command.test.ts).
 import type { AccessRole, WineLine } from "../../src/domains/setup/onboarding-contract";
 import type { AssertionRequest } from "../../src/domains/pilot/advice/contract";
 
