@@ -1,4 +1,5 @@
 "use client";
+import { NOTE } from "./receiving-notes";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { costDraftSchema, preparedCostSubmissionSchema, costFreeDraft, upgradeCostDraft, type CostDraft, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
@@ -21,7 +22,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
   useEffect(() => { restoreRef.current = restore; getDraftRef.current = getDraft; lostRef.current = onAccessLost; legacyRef.current = legacyPending; });
   const update = useCallback((patch: Partial<typeof state>) => { current.current = { ...current.current, ...patch }; setState(current.current); }, []);
   const cancelIdentity = useCallback(() => { ++generation.current; ++validation.current; authorization.current.release(); authorization.current = gate(); }, []);
-  const purge = useCallback(() => { cancelIdentity(); lostRef.current(); recordId.current = null; update({ identity: null, verification: "denied", checking: false, allowed: false, blocked: true, record: null, draft: null, notice: "Private receipt access changed.", outstanding: 0, retentionUncertain: false, boundPending: false, phase: "idle" }); }, [cancelIdentity, update]);
+  const purge = useCallback(() => { cancelIdentity(); lostRef.current(); recordId.current = null; update({ identity: null, verification: "denied", checking: false, allowed: false, blocked: true, record: null, draft: null, notice: "Your access to costs changed.", outstanding: 0, retentionUncertain: false, boundPending: false, phase: "idle" }); }, [cancelIdentity, update]);
   const suspendAccess = useCallback(() => {
     ++validation.current;
     if (current.current.verification === "verified") authorization.current = gate();
@@ -44,13 +45,13 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         const partition = receivingScopeSchema.parse({ actorUserId, businessId, venueId });
         const allowed = await loadCostPermission(partition); if (token !== generation.current || epoch !== validation.current) return;
         const pointer = readCostPointer(partition);
-        if (!allowed) { initialRecoveryComplete.current = true; lostRef.current(); update({ verification: "denied", checking: false, allowed: false, blocked: pointer !== null, notice: pointer ? "A private receipt is retained. Restore cost access before recovering it." : null }); return; }
+        if (!allowed) { initialRecoveryComplete.current = true; lostRef.current(); update({ verification: "denied", checking: false, allowed: false, blocked: pointer !== null, notice: pointer ? "A receipt with a cost is waiting here. You need access to costs before it can be finished." : null }); return; }
         const record = await readPrivateCost(partition, pointer?.id); if (token !== generation.current || epoch !== validation.current) return;
         if (pointer && !record) throw new Error("cost_record_missing");
         if (record && record.state !== "abandoned") {
           if (legacyRef.current || !saveCostPointer(record)) throw new Error("cost_recovery_conflict");
           recordId.current = record.id; restoreRef.current(costFreeDraft(record.draft));
-          update({ verification: "verified", checking: false, allowed: true, record, draft: record.draft, boundPending: record.state !== "draft", notice: "Recovered your private cost review." });
+          update({ verification: "verified", checking: false, allowed: true, record, draft: record.draft, boundPending: record.state !== "draft", notice: NOTE.costBack });
         } else {
           if (record?.state === "abandoned" && pointer && !clearCostPointer(partition, pointer)) throw new Error("cost_pointer_unavailable");
           update({ verification: "verified", checking: false, allowed: true });
@@ -58,7 +59,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         initialRecoveryComplete.current = true; authorization.current.release();
       } catch (error) {
         if (token !== generation.current || epoch !== validation.current) return;
-        lostRef.current(); update({ verification: error instanceof CostAccessError ? "denied" : "unavailable", checking: false, allowed: false, blocked: true, record: null, draft: null, notice: "Private receiving recovery is unavailable. Check access before continuing." });
+        lostRef.current(); update({ verification: error instanceof CostAccessError ? "denied" : "unavailable", checking: false, allowed: false, blocked: true, record: null, draft: null, notice: "We couldn’t check for a receipt with a cost. Check your access before continuing." });
       }
     });
     return cancelIdentity;
@@ -84,22 +85,22 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         }
         initialRecoveryComplete.current = true;
       }
-      update({ verification: "verified", checking: false, allowed: true, notice: current.current.blocked ? "Retry retaining the latest private review." : null });
+      update({ verification: "verified", checking: false, allowed: true, notice: current.current.blocked ? "The latest cost isn’t kept yet. Try keeping it again." : null });
       authorization.current.release(); return true;
     } catch (error) {
       if (!matches()) return false;
       if (error instanceof CostAccessError) purge();
-      else update({ verification: "unavailable", checking: false, notice: "Access checking is unavailable. Private values remain hidden." });
+      else update({ verification: "unavailable", checking: false, notice: "We can’t check your access right now, so costs stay hidden." });
       return false;
     }
   }
-  function unavailableAccess() { update({ verification: "unavailable", checking: false, notice: "Access checking is unavailable. Private values remain hidden." }); }
+  function unavailableAccess() { update({ verification: "unavailable", checking: false, notice: "We can’t check your access right now, so costs stay hidden." }); }
   const canExposePrivate = state.identity === identity && identity !== null && state.verification === "verified" && state.allowed;
   const live = canExposePrivate ? state : { ...state, allowed: false, checking: state.verification === "checking", record: null, draft: null, blocked: true };
   function fail(error: unknown, token: number, epoch?: number) {
     if (token !== generation.current || epoch !== undefined && epoch !== validation.current) return;
     if (error instanceof CostAccessError) purge();
-    else update({ blocked: true, retentionUncertain: true, notice: "The latest private review is only in memory. Keep this page open and retry retaining it." });
+    else update({ blocked: true, retentionUncertain: true, notice: "The latest cost is only on this page. Keep it open and try keeping the cost again." });
   }
   function settle(token: number) {
     if (token !== generation.current) return;
@@ -136,7 +137,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
   function canLeave() {
     const value = current.current;
     if (value.outstanding || value.retentionUncertain || value.phase !== "idle" || value.verification !== "verified" && (value.draft || value.boundPending)) {
-      update({ notice: "Keep this page open until the latest private review is retained or recovered." }); return false;
+      update({ notice: "Keep this page open until the latest cost is kept." }); return false;
     } return true;
   }
   useEffect(() => {
@@ -203,13 +204,13 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         if (JSON.stringify(remote.draft) !== JSON.stringify(desired)) throw new Error("cost_prepared_review_conflict");
         if (remote.state === "abandoned") {
           const pointer = readCostPointer(intent.partition); if (pointer && !clearCostPointer(intent.partition, pointer)) throw new Error("cost_pointer_unavailable");
-          recordId.current = null; localVersion.current = 0; savedVersion.current = 0; update({ record: null, draft: null, blocked: false, boundPending: false, notice: "The unsubmitted private review was abandoned on the server." });
-        } else { if (!saveCostPointer(remote)) throw new Error("cost_pointer_unavailable"); update({ record: remote, draft: remote.draft, blocked: false, boundPending: true, notice: "Recovered the exact prepared private request." }); }
+          recordId.current = null; localVersion.current = 0; savedVersion.current = 0; update({ record: null, draft: null, blocked: false, boundPending: false, notice: NOTE.costDiscarded });
+        } else { if (!saveCostPointer(remote)) throw new Error("cost_pointer_unavailable"); update({ record: remote, draft: remote.draft, blocked: false, boundPending: true, notice: NOTE.sendingBack }); }
         savedVersion.current = localVersion.current; return true;
       }
       intent.check(); const retained = await writePrivateCost(intent.partition, { action: "save", id: intent.id, expectedRevision: remote?.revision ?? 0, draft: desired }); intent.check();
       if (!saveCostPointer(retained)) throw new Error("cost_pointer_unavailable");
-      savedVersion.current = localVersion.current; update({ record: retained, draft: desired, blocked: false, boundPending: false, notice: "Latest private review retained." }); return true;
+      savedVersion.current = localVersion.current; update({ record: retained, draft: desired, blocked: false, boundPending: false, notice: NOTE.costKept }); return true;
     } catch (error) { fail(error, intent.token, intent.epoch); return false; }
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }
   }

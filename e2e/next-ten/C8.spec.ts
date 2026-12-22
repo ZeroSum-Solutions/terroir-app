@@ -20,7 +20,7 @@ for (const matrix of MATRIX) test(`C8 server private null and exact zero receipt
     const nullState = await c.read(); oneOperation(before, nullState, key);
     const nullReceipts = appended(before.receipts, nullState.receipts); expect(nullReceipts.length).toBe(1);
     expect(nullState.money.some(m => m.receiptId === nullReceipts[0].id)).toBe(false);
-    expect((await page.locator("[data-pilot-receiving-recorded]").innerText()).includes("No cost entered (null).")).toBe(true);
+    expect((await page.locator("[data-pilot-receiving-recorded]").innerText()).includes("No cost entered.")).toBe(true);
     await noPrivateBrowserStorage(c);
     await keyActivate(page.getByRole("button", { name: "Receive another", exact: true }));
     await choose(c, input.search); await keyFill(page.getByLabel("Delivery reference", { exact: true }), input.sourceRef + "-zero");

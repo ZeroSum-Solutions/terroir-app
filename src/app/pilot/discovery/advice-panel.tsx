@@ -4,7 +4,7 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import type { AdviceCandidate, adviceResultSchema } from "@/domains/pilot/advice/contract";
 import type { AdviceDraft } from "@/domains/pilot/advice/recovery";
 import type { z } from "zod";
-import { formatVenueTime } from "../today/venue-time";
+import { venueTimeInSentence } from "../today/venue-time";
 import { SHORTLIST_LIMIT } from "./shortlist";
 import { INPUT, factsLine, reasonWords, sourceKindLabel, wineLabel } from "./discovery-words";
 
@@ -36,7 +36,7 @@ export function AdvicePanel(p: Props) {
       <summary className="min-h-11 cursor-pointer py-xs">What will be shared · {chosen} of {SHORTLIST_LIMIT} wines</summary>
       {p.shortlist?.map(c => <div key={c.packageId} data-advice-package-id={c.packageId} className="mt-xs break-words">
         <p>{wineLabel(c)}</p>
-        {c.evidence.map(e => <p key={e.assertionId} data-advice-assertion-id={e.assertionId}>{sourceKindLabel(e.sourceKind)} · noted {formatVenueTime(e.observedAt) ?? "on an unknown date"} · {factsLine(e.facts)}</p>)}
+        {c.evidence.map(e => <p key={e.assertionId} data-advice-assertion-id={e.assertionId}>{sourceKindLabel(e.sourceKind)} · noted {venueTimeInSentence(e.observedAt) ?? "on an unknown date"} · {factsLine(e.facts)}</p>)}
         {!c.evidence.length && <p>No wine facts recorded</p>}
       </div>)}
       <p className="mt-xs">The type of source and its date are shared; which label, tasting or document you named stays in Terroir. How long Typesafe JEV keeps a request is not known yet.</p>

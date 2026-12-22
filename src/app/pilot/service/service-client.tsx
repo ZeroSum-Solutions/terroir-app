@@ -1,7 +1,5 @@
 "use client";
-import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
@@ -14,7 +12,7 @@ import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { AvailabilityPanel } from "./availability-panel";
 import { BottleHistory } from "./bottle-history";
 import { OperationRecovery } from "./operation-recovery";
-import { scopeQuery, type VenueSelection } from "./physical-client-api";
+import type { VenueSelection } from "./physical-client-api";
 import { ServiceActionForm, ServiceBottleCard, entryOutdated, type ServiceAction } from "./service-bottle-card";
 import { ServiceBottleList } from "./service-bottle-list";
 import { ServiceKeptEntries, entryHasDetails, entryMatchesCommand, entryWords } from "./service-kept-entries";
@@ -23,13 +21,12 @@ import { ServiceStorageControls, type ServiceNotice } from "./service-storage-co
 import { StockWorkspaceLoader } from "./stock-workspace";
 import { useServiceEditor } from "./use-service-editor";
 import { operationStorage, usePhysicalOperation } from "./use-physical-operation";
-import { refsFor } from "./service-words";
+import { entrySummary, refsFor } from "./service-words";
 import { AccessNote, useVenueAbility } from "./venue-access";
 
 export const SAVED = "Saved on this device. Not recorded yet.";
 export const NOT_SAVED = "This device couldn’t save the entry, so it can’t be sent yet. Try saving again.";
 
-const TASKS = [["receive", "Receive stock", "/pilot/receiving"], ["count", "Stock count", "/pilot/count"]] as const;
 export function ServiceClient({ initialScope }: { initialScope?: VenueSelection }) {
   return <StockWorkspaceLoader initialScope={initialScope} preserveOnRefresh>{(data, refresh, readState) => <ServiceWorkspace data={data} refresh={refresh} readState={readState} />}</StockWorkspaceLoader>;
 }
@@ -67,6 +64,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const selection = { businessId: data.scope.tenantId, venueId: data.scope.venueId };
   const sent = operation.journal?.request.action === "service" ? operation.journal.request.command : null;
   const last = operation.journal?.status === "confirmed" ? sent : null;
+  const lastRow = last ? data.bottles.find(({ bottle }) => bottle.bottleId === last.bottleId) : undefined;
   const unanswered = operation.journal?.status === "prepared" || operation.journal?.status === "uncertain" ? sent : null;
   /** The entry left on the card says what the server just confirmed, whether or not stock has refreshed since. */
   const recorded = !!selected && !!draft && entryMatchesCommand(draft, last);
@@ -190,21 +188,13 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope,
       operationKey: crypto.randomUUID(), action: "materialize", command: { version: 1, lotId } });
   }
-  const leave = (path: string) => (event: { preventDefault: () => void }) => {
-    if (!requestWorkspaceNavigation(`${path}${scopeQuery(selection)}`) || storageBlocked) { event.preventDefault(); setFormNotice({ message: "Finish or check the last entry before leaving this page.", tone: "risk" }); }
-  };
-  const caps = ability.state === "allowed" ? ability.capabilities : null;
-  // Someone without Service rights gets their links from the access note; an unknown right shows none.
-  const otherTasks = ability.state === "allowed" ? TASKS.filter(([key]) => !caps || caps[key]) : [];
   const setupLots = data.lots.filter((lot) => lot.materializedCount === 0 && lot.packageCount > 0);
   return <div className="space-y-lg">
-    <header className="space-y-sm"><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2>
-      <AvailabilityPanel data={data} refresh={refresh} readState={readState} />
-      {otherTasks.length ? <nav aria-label="Other tasks at this venue" className="flex flex-wrap gap-md">{otherTasks.map(([, label, path]) => <Link key={path} className="inline-flex min-h-11 items-center text-control underline focus-ring" href={`${path}${scopeQuery(selection)}`} onClick={leave(path)}>{label}</Link>)}</nav> : null}</header>
+    <header><AvailabilityPanel data={data} refresh={refresh} readState={readState}><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2></AvailabilityPanel></header>
     <AccessNote ability={ability} task="service" viewOnly selection={selection} />
     {canAct || ability.state === "denied" ? <ServiceKeptEntries forms={form.forms} selectedId={selectedId} denied={!canAct} confirmed={last} unanswered={unanswered} bottles={data.bottles} refText={bottleRef} disabled={frozen}
       onRemove={id => { removeEntry(id); statusRef.current?.focus(); }} /> : null}
-    <OperationRecovery journal={operation.journal} busy={operation.busy} blocked={operation.blocked || placementDirty || storageBlocked || readBehind} retryBlocked={!canAct}
+    <OperationRecovery journal={operation.journal} summary={last && lastRow ? entrySummary(last, lastRow.identity.wineName) : ""} busy={operation.busy} blocked={operation.blocked || placementDirty || storageBlocked || readBehind} retryBlocked={!canAct}
       notice={ability.state === "denied" && operation.pending ? "We couldn’t confirm this entry was recorded, and sending it again needs Service access. It is kept on this device." : placementDirty ? "A place change is still open under “Places and moving bottles”. Finish or clear it before recording pours." : operation.notice} retry={() => { if (canAct && editor.current() && !placementDirty && operation.journal) void submitScoped(operation.journal.request); }} abandon={() => { if (editor.current() && !placementDirty) operation.abandonRejected(); }} />
     {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
       quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>

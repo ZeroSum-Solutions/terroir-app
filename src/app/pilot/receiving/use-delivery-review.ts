@@ -19,7 +19,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   const retain = useCallback((draft: DeliveryDraft, allowReset = false, basis = ref.current.snapshot) => {
     if (suspended.current) return false;
     const saved = basis ? saveDeliveryDraftAgainst(basis, draft, undefined, allowReset) : null;
-    update({ ...ref.current, draft, snapshot: saved ?? basis, blocked: !saved, notice: saved ? "" : "Delivery review could not be retained. Resolve storage before receiving or changing rows." }); return saved !== null;
+    update({ ...ref.current, draft, snapshot: saved ?? basis, blocked: !saved, notice: saved ? "" : "This browser couldn’t keep your delivery entries, so nothing can be saved or changed yet." }); return saved !== null;
   }, [update]);
   useEffect(() => {
     const epoch = ++generation.current; suspended.current = false; hidden.current = null;
@@ -42,7 +42,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
         if (!retain(draft, false, snapshot)) return;
         const selected = draft.rows.find(row => row.id === draft.activeRowId);
         if (selected) restoreRef.current(selected);
-      } catch { update({ identity, draft: null, snapshot: null, blocked: true, notice: "Saved delivery review cannot be safely recovered. It has not been replaced." }); }
+      } catch { update({ identity, draft: null, snapshot: null, blocked: true, notice: "Your saved delivery entries can’t be read. They haven’t been replaced." }); }
     });
     return invalidateGeneration;
   }, [identity, actor, business, venue, retain, update, invalidateGeneration]);
@@ -54,7 +54,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       try {
         const draft = adoptLegacyPending(ref.current.draft, { ...pending, submission: safeDeliverySubmission(pending.submission) });
         if (draft !== ref.current.draft) retain(draft);
-      } catch { update({ ...ref.current, blocked: true, notice: "The saved receipt does not match its delivery row. Retry the original request; do not replace its quantities." }); }
+      } catch { update({ ...ref.current, blocked: true, notice: "The saved receipt doesn’t match its row in the list. Send the saved receipt again and don’t change its numbers." }); }
     });
   }, [pending, identity, retain, update]);
   useEffect(() => {
@@ -110,10 +110,12 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     ++generation.current; suspended.current = false; hidden.current = null; update(saved);
   }
   function purgeAccess() { ++generation.current; suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
-  return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null, bind, edit, select, prepare, release, acknowledge,
+  return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
+    /** A pasted list is open but no row is chosen, so a wine has nowhere to go. */
+    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, prepare, release, acknowledge,
     confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },
     zero: () => { try { const draft = current(), row = active(); return row ? retain({ ...draft, activeRowId: null, rows: draft.rows.map(item => item.id === row.id ? zeroDeliveryRow(row) : item) }) : false; } catch { return false; } },
-    importText: (text: string) => { try { const draft = current(); if (draft.rows.length) return false; return retain(importDeliveryCsv(draft.scope, text, () => crypto.randomUUID())); } catch { if (!suspended.current) update({ ...ref.current, notice: "Check the bounded delivery CSV headers and row values." }); return false; } },
+    importText: (text: string) => { try { const draft = current(); if (draft.rows.length) return false; return retain(importDeliveryCsv(draft.scope, text, () => crypto.randomUUID())); } catch { if (!suspended.current) update({ ...ref.current, notice: "Check the column names and row values, then load the list again." }); return false; } },
     clear: () => { try { const draft = current(); if (draft.rows.some(row => ["prepared", "legacy_pending"].includes(row.status))) return false;
       if (!retain(emptyDelivery(draft.scope), true)) { update({ ...ref.current, draft }); return false; } return true;
     } catch { return false; } },

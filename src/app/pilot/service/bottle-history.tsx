@@ -6,7 +6,7 @@ import { bottleHistorySchema, createHistoryUndoRequest, historyUndoEligibility, 
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { scopeQuery } from "./physical-client-api";
-import { bottleStatusWord, readableTime, refsFor, shortRef } from "./service-words";
+import { bottleStatusWord, readableTime, refsFor, shortRef, timeInSentence } from "./service-words";
 
 type Read = { identity: { key: string }; kind: "loaded"; history: History } | { identity: { key: string }; kind: "unavailable" | "denied" };
 type Props = { actorUserId: string; scope: CustodyScope; bottleId: string } & (
@@ -79,7 +79,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
     {history ? <>
       <p className="text-control text-ink-soft">Now: {bottleStatusWord(history.bottle.status)} · {history.bottle.remainingMl} of {history.bottle.capturedCapacityMl} ml left{history.retired ? " · no longer in stock" : ""}.</p>
       {readOnly ? <p className="text-control text-ink-soft">Looking at history doesn’t change the bottle you chose or any unsent entry.</p> : null}
-      <p className="break-words text-control text-grey">Loaded <time dateTime={history.observation.completedAt}>{readableTime(history.observation.completedAt)}</time>. {readOnly ? "Refresh to see later changes." : "Each undo is checked again when you send it; a change made since can stop it."}</p>
+      <p className="break-words text-control text-grey">Loaded <time dateTime={history.observation.completedAt}>{timeInSentence(history.observation.completedAt)}</time>. {readOnly ? "Refresh to see later changes." : "Each undo is checked again when you send it; a change made since can stop it."}</p>
       {!history.events.length ? <p className="text-control">Nothing recorded for this bottle yet.</p> : <ol ref={eventsList} aria-label="Bottle history, newest first" className="grid gap-sm">
         {[...history.events].reverse().slice(0, shown).map(event => {
           const eligible = historyUndoEligibility(history, event);
@@ -90,9 +90,9 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
             {event.reversesEventId ? <p className="text-control text-ink-soft">This undid an earlier entry.</p> : null}
             {reversal ? <p className="text-control text-ink-soft">Undone later. This entry stays in the history.</p> : null}
             <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">Reference for support</summary>
-              <p className="break-all font-mono">Entry {entryRef(event.eventId)} · recorded <time dateTime={event.recordedAt}>{readableTime(event.recordedAt)}</time></p>
+              <p className="break-all font-mono">Entry {entryRef(event.eventId)} · recorded <time dateTime={event.recordedAt}>{timeInSentence(event.recordedAt)}</time></p>
             </details>
-            {!readOnly && eligible.eligible ? <PressButton disabled={locked} aria-label={`Undo ${eligible.restoreMl} ml ${EVENT_WORD[event.kind].toLowerCase()} from ${readableTime(event.occurredAt)}, entry ${entryRef(event.eventId)}`} onClick={() => setReview({ binding, eventId: event.eventId, confirmed: false })}>Undo {eligible.restoreMl} ml {EVENT_WORD[event.kind].toLowerCase()}</PressButton>
+            {!readOnly && eligible.eligible ? <PressButton disabled={locked} aria-label={`Undo ${eligible.restoreMl} ml ${EVENT_WORD[event.kind].toLowerCase()} from ${timeInSentence(event.occurredAt)}, entry ${entryRef(event.eventId)}`} onClick={() => setReview({ binding, eventId: event.eventId, confirmed: false })}>Undo {eligible.restoreMl} ml {EVENT_WORD[event.kind].toLowerCase()}</PressButton>
               : !eligible.eligible && !readOnly && (event.kind === "pour" || event.kind === "waste") ? <p className="text-control text-ink-soft">{reasonWords(eligible.reason)}</p> : null}
           </li>;
         })}
@@ -103,7 +103,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
       }}>Show earlier entries ({history.events.length - shown} more)</PressButton> : null}
       {!readOnly && chosen && eligibility?.eligible && activeReview ? <section aria-label="Check the undo" className="rounded-card border border-rule p-md">
         <h4 className="font-serif text-subheading">Undo this {EVENT_WORD[chosen.kind].toLowerCase()}</h4>
-        <p className="text-control">Puts {eligibility.restoreMl} ml back in this bottle ({readableTime(chosen.occurredAt)}). The original entry stays in the history and the undo is recorded as a new one.</p>
+        <p className="text-control">Puts {eligibility.restoreMl} ml back in this bottle ({timeInSentence(chosen.occurredAt)}). The original entry stays in the history and the undo is recorded as a new one.</p>
         <label className="mt-sm flex min-h-11 items-center gap-sm text-control"><input type="checkbox" disabled={locked} checked={activeReview.confirmed}
           onChange={event => setReview({ ...activeReview, confirmed: event.target.checked })} />This same bottle is in front of me.</label>
         <PressButton className="mt-sm" tone="primary" disabled={locked || !activeReview.confirmed} onClick={() => void submit()}>Put {eligibility.restoreMl} ml back</PressButton>

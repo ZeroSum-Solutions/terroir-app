@@ -33,8 +33,8 @@
 .location { display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; padding: 4px 12px; border: 1px solid color-mix(in srgb, var(--t-mark) 28%, var(--t-rule)); border-radius: 999px; background: color-mix(in srgb, var(--t-mark) 8%, var(--t-surface-raised)); box-shadow: inset 0 1px 0 var(--t-card-highlight); color: var(--t-mark); font: 560 12px/1.4 var(--font-mono); letter-spacing: 0.01em; overflow-wrap: anywhere; }
 .wineTitle { font-family: var(--font-serif); font-size: 24px; line-height: 1.2; letter-spacing: -0.015em; }
 .bottleRead { display: grid; gap: 12px; margin-block: 16px; }
-.remaining { font: 500 28px/1.15 var(--font-mono); letter-spacing: -0.04em; }
-.remaining small { font-size: 14px; letter-spacing: 0; }
+.remaining { font: 500 28px/1.15 var(--font-mono); letter-spacing: -0.04em; word-spacing: -0.3em; }
+.remaining small { font-size: 14px; letter-spacing: 0; word-spacing: 0; }
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .gauge { inline-size: 100%; block-size: 10px; overflow: hidden; border-radius: 999px; border: 1px solid var(--t-rule-strong); background: var(--t-surface-sunken); }
 .gaugeFill { block-size: 100%; background: var(--t-mark); transform-origin: left; transition: transform 260ms cubic-bezier(.2,.8,.2,1); }

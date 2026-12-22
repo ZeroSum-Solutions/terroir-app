@@ -47,6 +47,7 @@ describe("C9 actual receiving hook with synthetic HTTP", () => {
     expect(state.delivery.draft!.rows).toHaveLength(3); expect(state.delivery.draft!.rows[0].candidate).toBeNull();
     await choose(0); await act(async () => state.confirm(event)); expect(bodies[0]).toMatchObject({ packageCount: 4, packageId: deliveryCandidate.packageId, sourceRef: "INV-1" });
     await choose(1); await act(async () => state.confirm(event)); expect(bodies).toHaveLength(1); expect(state.delivery.draft!.rows[1].status).toBe("zero");
+    expect({ query: state.query, count: state.packageCount, ref: state.sourceRef }).toEqual({ query: "", count: "1", ref: "" });
     await choose(2, true); await act(async () => state.confirm(event)); expect(bodies[1]).toMatchObject({ packageCount: 1, packageId: id(90), packageVolumeMl: 1500, sourceRef: "INV-3" });
     expect(state.delivery.draft!.rows.map(row => row.status)).toEqual(["recorded", "zero", "recorded"]);
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Paste a delivery list")?.click());
@@ -68,11 +69,30 @@ describe("C9 actual receiving hook with synthetic HTTP", () => {
     await act(async () => state.setQuery("Another unreviewed replacement")); expect(state.delivery.row!.candidate).toBeNull();
     await act(async () => state.delivery.confirm()); await act(async () => state.confirm(event)); expect(bodies).toEqual([]);
   });
+  it("asks for a row, not for storage, when a wine is found before a row of the list is chosen", async () => {
+    await mount(); await act(async () => state.delivery.importText(csv)); await act(async () => state.setQuery("Wine")); await act(async () => state.search(event));
+    expect(state.notice).toBe("Choose this wine’s row in the delivery list first, or clear the list."); expect(bodies).toEqual([]);
+    expect({ blocked: state.recoveryBlocked, attempt: state.attempt }).toEqual({ blocked: false, attempt: null });
+    const choices = [...host.querySelectorAll<HTMLButtonElement>("button")].filter(button => /^Match row|^Clear this list/.test(button.textContent ?? ""));
+    expect(choices.every(button => !button.disabled)).toBe(true);
+    await choose(0); expect(state.attempt).not.toBeNull(); expect(state.recoveryBlocked).toBe(false);
+  });
   it("hides previous account review on denial/switch and leaves retained exact scope untouched", async () => {
     await mount(); await act(async () => state.delivery.importText(csv)); await choose(0); denied = true;
     await act(async () => state.search(event)); expect(state.context.kind).toBe("denied"); expect(state.delivery.draft).toBeNull(); expect(bodies).toEqual([]);
     denied = false; actor = id(99); await act(async () => window.dispatchEvent(new Event("terroir:session-changed")));
     expect(state.delivery.draft?.rows).toEqual([]); expect(localStorage.getItem(scopeStorageKey(deliveryScope, "delivery"))).toContain("one broken and one missing");
+  });
+  it("does not bring a finished receipt back as unfinished when the browser couldn't clear its entry", async () => {
+    await mount(); await act(async () => state.delivery.importText(csv)); await choose(0);
+    const storage = localStorage, originalSet = storage.setItem.bind(storage), draftKey = scopeStorageKey(deliveryScope, "draft"); let failDraft = false;
+    vi.spyOn(storage, "setItem").mockImplementation((key, value) => { if (failDraft && key === draftKey) throw new Error("full"); originalSet(key, value); });
+    expect(storage.getItem(draftKey)).toContain("INV-1"); failDraft = true;
+    await act(async () => state.confirm(event)); expect(state.recorded).not.toBeNull(); expect(state.recoveryBlocked).toBe(true); expect(state.notice).toContain("The receipt is in stock");
+    failDraft = false; await act(async () => root!.unmount()); root = null; await mount();
+    expect({ attempt: state.attempt, query: state.query, count: state.packageCount, ref: state.sourceRef, notice: state.notice, blocked: state.recoveryBlocked })
+      .toEqual({ attempt: null, query: "", count: "1", ref: "", notice: "", blocked: false });
+    expect(storage.getItem(draftKey)).not.toContain("INV-1"); expect(bodies).toHaveLength(1);
   });
   it("retains pending recovery if the row acknowledgement cannot be durably saved", async () => {
     await mount(); await act(async () => state.delivery.importText(csv)); await choose(0);
@@ -86,7 +106,7 @@ describe("C9 actual receiving hook with synthetic HTTP", () => {
     });
     await act(async () => state.confirm(event)); expect(bodies).toHaveLength(1); expect(state.pending).not.toBeNull(); expect(state.recoveryBlocked).toBe(true);
     failDelivery = false; original.mockImplementation(fetcher); await act(async () => root!.unmount()); root = null; await mount();
-    expect({ blocked: state.recoveryBlocked, notice: state.notice, deliveryNotice: state.delivery.notice, context: state.context.kind }).toEqual({ blocked: false, notice: "Restored your reviewed receiving draft.", deliveryNotice: "", context: "ready" });
+    expect({ blocked: state.recoveryBlocked, notice: state.notice, deliveryNotice: state.delivery.notice, context: state.context.kind }).toEqual({ blocked: false, notice: "Your unfinished receipt is back.", deliveryNotice: "", context: "ready" });
     await act(async () => state.confirm(event)); expect(bodies[1]).toEqual(bodies[0]); expect(state.pending).toBeNull();
   });
 });

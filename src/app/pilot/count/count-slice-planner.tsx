@@ -7,7 +7,7 @@ import { readCountPlan, saveCountPlan, replaceResolvedCountPlan } from "@/domain
 import { countSelectorKeys, type ExactCountSelector } from "@/domains/custody/count-selector";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { operationStorage } from "../service/use-physical-operation";
-import { plural, readableTime, shortRef } from "../service/service-words";
+import { plural, timeInSentence, shortRef } from "../service/service-words";
 
 const REASONS: Record<string, string> = {
   "Open bottle: count remaining ml": "Open bottle: count the ml left.",
@@ -59,7 +59,7 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
     <h3 className="font-serif text-subheading">Start a count</h3>
     {slice ? <p className="text-body-lg">Part {slice.index + 1} of {plan.slices.length} · {plural(included.size, "line")} · {STATUS[slice.status] ?? slice.status}</p>
       : <p role="status" className="text-control">{plan.slices.length ? "Every part of this count is done or set aside." : "Nothing here can be counted yet."}</p>}
-    <p className="text-control">{coverage.counted} of {plural(coverage.planned, skipped ? "countable line" : "line")} counted so far. Stock as of {readableTime(plan.observedAt)}.</p>
+    <p className="text-control">{coverage.counted} of {plural(coverage.planned, skipped ? "countable line" : "line")} counted so far. Stock as of {timeInSentence(plan.observedAt)}.</p>
     <p className="text-control text-ink-soft">{plan.slices.length > 1 ? "Larger stock is counted in parts of up to 100 lines, and each part is recorded on its own. " : ""}{skipped ? `${plural(skipped, "line")} can’t be counted here and ${skipped === 1 ? "stays" : "stay"} uncounted, so this isn’t a count of the whole venue.` : "This covers every open and sealed bottle Terroir has on record here."} Refreshing the page keeps this plan.</p>
     {slice && <><label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" data-count-slice-review checked={slice.reviewed} disabled={disabled || slice.status !== "planned"} onChange={event => review(event.target.checked)} />{skipped ? "I looked over what’s in this part and what isn’t counted." : "I looked over what’s in this part."}</label>
       <PressButton tone="primary" disabled={disabled || !slice.reviewed || state.raw === null || slice.status !== "planned"} onClick={() => { if (accessCurrent() && state.raw) begin(slice.selector, slice.beginOperationKey, state.raw); }}>Start counting ({plural(included.size, "line")})</PressButton></>}

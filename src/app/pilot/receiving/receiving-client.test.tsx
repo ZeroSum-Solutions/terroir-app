@@ -168,8 +168,25 @@ describe("ReceivingClient", () => {
     await search(container, "foucault");
     await act(async () => setValue(container.querySelector<HTMLInputElement>("#receiving-source")!, "INV-42"));
     await confirmReceipt(container);
-    expect(container.querySelector("[data-pilot-receiving-recorded]")?.textContent).toContain("Venue A1 now has 1 × 750 ml of this wine in stock.");
+    expect(container.querySelector("[data-pilot-receiving-recorded]")?.textContent).toContain("1 × 750 ml added to stock at Venue A1.");
     expect(bodyOf(transport.mock.calls[2])).toMatchObject({ packageCount: 1, operationKey: KEYS[0] });
+  });
+  it("fills an ordinary delivery in one tap, keeps the check explicit and stops offering it once a number is typed", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(EXACT()));
+    const container = await mount(<ReceivingClient />); await search(container, "foucault");
+    const find = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === text);
+    const box = container.querySelector("fieldset")!, list = () => box.querySelector('[aria-label="Still to do"]');
+    expect(box.textContent).not.toMatch(/row 1|unknown|than ordered/); expect(list()!.parentElement!.className).toContain("text-grey");
+    await act(async () => setValue(container.querySelector<HTMLInputElement>("#receiving-count")!, "6"));
+    await act(async () => setValue(container.querySelector<HTMLInputElement>("#receiving-source")!, "INV-42"));
+    await act(async () => find("All 6 arrived as ordered")!.click());
+    expect(["planned", "arrived", "excluded"].map(name => container.querySelector<HTMLInputElement>(`#delivery-${name}`)!.value)).toEqual(["6", "6", "0"]);
+    expect(find("All 6 arrived as ordered")).toBeUndefined(); expect(list()).toBeNull();
+    expect(container.querySelector<HTMLButtonElement>("[data-pilot-receiving-confirm]")!.disabled).toBe(true);
+    await act(async () => find("These numbers are right")!.click());
+    expect(container.querySelector<HTMLButtonElement>("[data-pilot-receiving-confirm]")!.disabled).toBe(false);
+    await act(async () => setValue(container.querySelector<HTMLInputElement>("#delivery-arrived")!, "4"));
+    expect(box.textContent).toContain("Arrived: 2 fewer than ordered. Accepted: as ordered."); expect(list()!.parentElement!.className).toContain("text-risk-ink");
   });
   it("loads the venue carried by the receiving page link", async () => {
     const { default: ReceivingPage } = await import("./page");
@@ -303,7 +320,7 @@ describe("ReceivingClient", () => {
     const recorded = container.querySelector("[data-pilot-receiving-recorded]");
     expect(recorded).not.toBeNull();
     expect(recorded?.textContent).toContain("Saved to stock");
-    expect(recorded?.textContent).toContain("Venue A1 now has 6 × 750 ml");
+    expect(recorded?.textContent).toContain("6 × 750 ml added to stock at Venue A1.");
     expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull();
 
     const submitted = bodyOf(fetchMock.mock.calls[2]);
@@ -609,6 +626,28 @@ describe("ReceivingClient", () => {
     expect(pendingCount()).toBe(0);
   });
 
+  it("leaves nothing of a saved receipt to save twice when the person comes back", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(EXACT()).mockResolvedValueOnce(RECORDED(KEYS[0], 6)).mockResolvedValueOnce(CONTEXT_OK()));
+    let container = await mount(<ReceivingClient />); await search(container, "foucault");
+    expect(container.querySelector("[data-pilot-receiving-search]")!.className).not.toContain("merlot");
+    await act(async () => setValue(container.querySelector("#receiving-count") as HTMLInputElement, "6")); await confirmReceipt(container);
+    expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
+    expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe("");
+    await act(async () => roots.pop()?.unmount()); container.remove();
+    container = await mount(<ReceivingClient />);
+    expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe("");
+    expect(container.querySelector("[data-pilot-receiving-notice]")).toBeNull();
+    expect(container.querySelector("[data-pilot-receiving-search]")!.className).toContain("merlot");
+  });
+
+  it("brings an unfinished receipt back as a note, not as a warning", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(EXACT()).mockResolvedValueOnce(CONTEXT_OK()));
+    let container = await mount(<ReceivingClient />); await search(container, "foucault");
+    await act(async () => roots.pop()?.unmount()); container.remove();
+    container = await mount(<ReceivingClient />); const note = container.querySelector("[data-pilot-receiving-notice]")!;
+    expect(note.textContent).toBe("Your unfinished receipt is back."); expect(note.getAttribute("role")).toBe("status"); expect(note.className).not.toContain("risk");
+  });
+
   it("keeps an unanswered receipt reachable after receiving access ends, and offers no new one", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(EXACT())
       .mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce(CONTEXT_OK()));
@@ -720,7 +759,7 @@ describe("ReceivingClient", () => {
     failStorage("setItem");
     await confirmReceipt(container);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(container.textContent).toContain("cannot retain your draft");
+    expect(container.textContent).toContain("couldn’t keep that change");
     expect((container.querySelector("[data-pilot-receiving-search]") as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -732,7 +771,7 @@ describe("ReceivingClient", () => {
     const form = reference.closest("form");
     await act(async () => form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(fetchMock).toHaveBeenCalledTimes(2); expect(reference.disabled).toBe(false);
-    expect(container.textContent).toContain("valid delivery reference");
+    expect(container.textContent).toContain("Enter a whole number and the invoice or delivery note number.");
     await confirmReceipt(container); expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
@@ -751,7 +790,7 @@ describe("ReceivingClient", () => {
     const container = await mount(<ReceivingClient />); await search(container, "foucault");
     failStorage("removeItem");
     await confirmReceipt(container);
-    expect(container.textContent).toContain("could not clear its saved retry");
+    expect(container.textContent).toContain("couldn’t clear its own copy");
     expect((container.querySelector("[data-pilot-receiving-search]") as HTMLButtonElement).disabled).toBe(true);
     expect((container.querySelector("[data-pilot-receiving-confirm]") as HTMLButtonElement).disabled).toBe(true);
     expect(pendingCount()).toBe(1);

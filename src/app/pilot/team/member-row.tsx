@@ -72,12 +72,12 @@ export function MemberRow({ member, venues, busy, onAction }: {
         <div className="min-w-0 text-control">
           <p className="break-words font-medium">{who}{member.self ? " (you)" : ""}</p>
           <p className="text-ink-soft">{ROLE_LABELS[member.role]} · {where}</p>
-          <p className="text-caption text-ink-soft">Since {readingTime(member.grantedAt)}{member.disabled ? " · This account is turned off" : ""}</p>
+          <p className="text-caption text-ink-soft">Since {readingTime(member.grantedAt).replace(/^(Today|Yesterday),/, (word) => word.toLowerCase())}{member.disabled ? " · This account is turned off" : ""}</p>
         </div>
         {mode === "view" && !member.self ? (
           <div className="flex flex-wrap gap-xs">
             {canEdit ? <PressButton ref={changeButton} size="sm" disabled={busy} aria-label={`Change access for ${who}`} onClick={startChange}>Change access</PressButton> : null}
-            <PressButton ref={removeButton} size="sm" tone="danger" disabled={busy} aria-label={`Remove access for ${who}`} onClick={() => setMode("remove")}>Remove access</PressButton>
+            <PressButton ref={removeButton} size="sm" disabled={busy} aria-label={`Remove access for ${who}`} onClick={() => setMode("remove")}>Remove access</PressButton>
           </div>
         ) : null}
       </div>

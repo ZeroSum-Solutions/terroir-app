@@ -41,13 +41,13 @@ export function emptyDelivery(scope: ReceivingScope): DeliveryDraft { return { v
 export function wholeCount(text: string): number | null { return /^(0|[1-9][0-9]{0,9})$/.test(text) && Number(text) <= 2147483647 ? Number(text) : null; }
 export function deliveryIssues(row: DeliveryRow): string[] {
   const issues: string[] = [], planned = wholeCount(row.planned), arrived = wholeCount(row.arrived), accepted = wholeCount(row.accepted), excluded = wholeCount(row.excluded);
-  if ([planned, arrived, accepted, excluded].some(value => value === null)) issues.push("Enter nonnegative whole planned, arrived, accepted and excluded package counts.");
-  if (arrived !== null && accepted !== null && excluded !== null && accepted + excluded !== arrived) issues.push("Every arrived package must be accepted or explicitly excluded.");
-  if (!row.product.trim()) issues.push("Enter a source product description.");
-  if (!row.candidate || !row.operationKey) issues.push("Review the exact approved package identity, including substitutions.");
-  if (!isLedgerText(row.sourceRef.trim(), 400)) issues.push("Enter a valid delivery reference.");
-  if (excluded !== null && excluded > 0 && row.disposition === "none" || planned !== null && arrived !== null && planned !== arrived && row.disposition === "none") issues.push("Choose a discrepancy disposition.");
-  if (row.disposition !== "none" && !isLedgerText(row.note.trim(), 400)) issues.push("Record the exclusion, damage, substitution or delivery difference reason.");
+  if ([planned, arrived, accepted, excluded].some(value => value === null)) issues.push("Enter whole numbers for ordered, arrived, accepted and turned away. Use 0 for none.");
+  if (arrived !== null && accepted !== null && excluded !== null && accepted + excluded !== arrived) issues.push("What you accept and what you turn away must add up to what arrived.");
+  if (!row.product.trim()) issues.push("Enter the wine as the supplier wrote it.");
+  if (!row.candidate || !row.operationKey) issues.push("Choose the wine that came.");
+  if (!isLedgerText(row.sourceRef.trim(), 400)) issues.push("Enter the invoice or delivery note number.");
+  if (excluded !== null && excluded > 0 && row.disposition === "none" || planned !== null && arrived !== null && planned !== arrived && row.disposition === "none") issues.push("Choose what differs.");
+  if (row.disposition !== "none" && !isLedgerText(row.note.trim(), 400)) issues.push("Say why it differs.");
   return issues;
 }
 export function deliveryDeltas(row: DeliveryRow) {

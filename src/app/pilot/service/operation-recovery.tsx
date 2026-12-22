@@ -12,18 +12,35 @@ function heading(journal: PhysicalJournal): string {
 }
 
 /** What happened to the last entry sent from this device, with the only safe next steps. Empty while nothing needs attention. */
-export function OperationRecovery({ journal, busy, blocked, retryBlocked = false, notice, retry, abandon }: {
-  journal: PhysicalJournal | null; busy: boolean; blocked: boolean; retryBlocked?: boolean; notice: string;
+export function OperationRecovery({ journal, summary = "", busy, blocked, retryBlocked = false, saidBelow, notice, retry, abandon }: {
+  journal: PhysicalJournal | null; summary?: string; busy: boolean; blocked: boolean; retryBlocked?: boolean; saidBelow?: string; notice: string;
   retry: () => void; abandon: () => void;
 }) {
   const status = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { if (busy) status.current?.focus(); }, [busy]);
-  const pending = journal && journal.status !== "confirmed";
+  const card = useRef<HTMLElement>(null);
+  const wasBusy = useRef(false);
+  const pending = !!journal && journal.status !== "confirmed";
+  // A pour, waste or undo is entered on a bottle further down, and its card there says what happened. The page
+  // stays at that bottle and comes up here only when the entry was not confirmed and needs a next step.
+  const stays = journal?.request.action === "service" && ["pour", "waste", "undo"].includes(journal.request.command.kind);
+  useEffect(() => {
+    if (busy && !wasBusy.current) status.current?.focus({ preventScroll: stays });
+    else if (!busy && wasBusy.current && stays && (pending || blocked)) card.current?.scrollIntoView?.({ block: "nearest" });
+    wasBusy.current = busy;
+  }, [busy, stays, pending, blocked]);
+  // The screen's own card, named by the id of its heading, already shows this outcome, so it is only announced here.
+  const quiet = !!saidBelow && !busy && !blocked && journal?.status === "confirmed";
+  useEffect(() => {
+    if (quiet && saidBelow && document.activeElement === status.current) document.getElementById(saidBelow)?.focus();
+  }, [quiet, saidBelow]);
   const rejected = journal?.status === "stale" || journal?.status === "conflict";
   const visible = !!journal || !!notice;
-  return <section aria-label="Last entry" className={visible ? `my-md rounded-card border bg-surface p-md ${pending ? "border-risk-ink" : "border-rule shadow-card"}` : ""}>
-    {journal ? <p className="text-control font-medium">{heading(journal)}</p> : null}
-    <p ref={status} tabIndex={-1} role="status" className="text-control text-ink-soft">{notice}</p>
+  const title = journal ? heading(journal) : "";
+  const said = journal?.status === "confirmed" && summary && ["", "Recorded.", "Already recorded."].includes(notice)
+    ? `${summary}. ${notice || "Recorded."}` : notice;
+  return <section ref={card} aria-label="Last entry" className={quiet ? "sr-only" : visible ? `my-md rounded-card border bg-surface p-md ${pending ? "border-risk-ink" : "border-rule shadow-card"}` : ""}>
+    {title && said === notice && !notice.startsWith(title) ? <p className="text-control font-medium">{title}</p> : null}
+    <p ref={status} tabIndex={-1} role="status" className={`rounded-sm text-control focus-ring ${said === notice ? "text-ink-soft" : "font-medium"}`}>{said}</p>
     {pending ? <div className="mt-sm flex flex-wrap gap-sm">
       {rejected ? <PressButton disabled={busy || blocked} onClick={abandon}>Discard and reload stock</PressButton>
         : <PressButton tone="primary" busy={busy} disabled={busy || blocked || retryBlocked} onClick={retry}>Check and send again</PressButton>}

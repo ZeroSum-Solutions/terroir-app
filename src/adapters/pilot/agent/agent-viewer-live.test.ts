@@ -197,7 +197,7 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
       return { p_business_id: business, p_venue_id: venue, p_venue_name: "Agent denial venue", p_places: [] };
     case "pilot_setup_add_wines":
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_wines: [
-        { producerName: "Agent denial", wineName: "Agent denial", vintageKind: "non_vintage", vintageYear: null, volumeMl: 750, packageKind: "bottle" },
+        { producer: "Agent denial", wine: "Agent denial", vintageKind: "non_vintage", volumeMl: 750 },
       ] };
     case "pilot_team_list":
       return { p_business_id: business };

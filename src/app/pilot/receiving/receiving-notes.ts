@@ -1,0 +1,12 @@
+/** Messages that report something that went well. The screen shows them as notes; everything else is a warning. */
+export const NOTE = {
+  receiptBack: "Your unfinished receipt is back.",
+  costBack: "The cost you were entering is back.",
+  sendingBack: "The receipt you were sending is back, exactly as it was.",
+  costKept: "The latest cost is kept.",
+  costDiscarded: "The unsent cost was discarded.",
+  noneAccepted: "None accepted. Nothing was added to stock.",
+} as const;
+
+const NOTES = new Set<string>(Object.values(NOTE));
+export const isNote = (notice: string) => NOTES.has(notice);

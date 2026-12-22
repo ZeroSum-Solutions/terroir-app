@@ -93,6 +93,8 @@ describe("C8 actual receiving hook private lifecycle", () => {
     await mount(); await startCost(); loseAck = true; await act(async () => value.confirm(event));
     allowed = false; await act(async () => value.confirm(event));
     expect(value.cost.allowed).toBe(false); expect(value.cost.draft).toBeNull(); expect(value.cost.record).toBeNull(); expect(host.textContent).not.toContain("USD 0.00");
+    // The first try did reach stock, so the message must not say otherwise.
+    expect(value.notice).toContain("An earlier try may already be in stock"); expect(value.notice).not.toContain("nothing was saved");
     expect(submissions.length).toBe(1); expect(record?.state).toBe("recorded");
     expect(Array.from({ length: localStorage.length }, (_, n) => localStorage.getItem(localStorage.key(n)!)).join()).not.toMatch(/USD|costMinor|0\.00/);
   });
@@ -147,9 +149,9 @@ describe("C8 reviewed private retention boundary", () => {
     expect(vi.mocked(fetch).mock.calls.filter(call => String(call[0]).includes("/catalog"))).toHaveLength(1);
     await act(async () => gate.resolve(await fetcher(delayed!.raw, delayed!.init)));
     expect(failed).toBe(true); expect(record?.draft.costAmount).toBe("1.00"); expect((host.querySelector("#receiving-cost-amount") as HTMLInputElement).value).toBe("2.00");
-    expect(reload.disabled).toBe(true); expect(host.textContent).toContain("Retry retaining private review");
+    expect(reload.disabled).toBe(true); expect(host.textContent).toContain("Try keeping the cost again");
     const rawStores = Array.from({ length: localStorage.length }, (_, index) => localStorage.getItem(localStorage.key(index)!)).join(); expect(rawStores).not.toMatch(/1\.00|2\.00|costAmount|costMinor|costCurrency/);
-    vi.mocked(fetch).mockImplementation(fetcher); await click("Retry retaining private review"); expect(record?.draft.costAmount).toBe("2.00"); expect(reload.disabled).toBe(false);
+    vi.mocked(fetch).mockImplementation(fetcher); await click("Try keeping the cost again"); expect(record?.draft.costAmount).toBe("2.00"); expect(reload.disabled).toBe(false);
     expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close action panel"]')!.click()); expect(host.querySelector('[aria-expanded="true"]')).toBeNull();
     await click("Check my access again"); expect((host.querySelector("#receiving-cost-amount") as HTMLInputElement).value).toBe("2.00");
@@ -255,7 +257,7 @@ describe("C8/C9 actual visibility bridge continuity", () => {
     expect(host.querySelector("#receiving-cost-amount")).toBeNull(); await act(async () => held.reject(new Error("offline")));
     expect(host.textContent).toContain("Retry checking access"); expect(host.textContent).not.toContain("USD 2.00");
     vi.mocked(fetch).mockImplementation(fetcher); await click("Retry checking access");
-    expect(host.querySelector<HTMLInputElement>("#receiving-cost-amount")!.value).toBe("2.00"); expect(host.textContent).toContain("Retry retaining private review"); expect(record?.draft.costAmount).toBe("1.00");
+    expect(host.querySelector<HTMLInputElement>("#receiving-cost-amount")!.value).toBe("2.00"); expect(host.textContent).toContain("Try keeping the cost again"); expect(record?.draft.costAmount).toBe("1.00");
   });
   it("cancels an outer confirmation at visibility even after matching identity is verified", async () => {
     await mount(); await startCost(); const held = interceptOnce(url => url.includes("cost-permission"));
@@ -323,7 +325,7 @@ describe("C8 discard when the delivery row cannot be released", () => {
     const failing = vi.spyOn(localStorage, "setItem").mockImplementation((key: string, data: string) => { if (key.includes(":delivery:")) throw new Error("quota"); return set(key, data); });
     try { await act(async () => { await value.cost.abandon(); }); } finally { failing.mockRestore(); }
     expect(record).toMatchObject({ state: "abandoned", submission: null });
-    expect(value.recoveryBlocked).toBe(true); expect(value.notice).toContain("could not be returned to review");
+    expect(value.recoveryBlocked).toBe(true); expect(value.notice).toContain("couldn’t open its row for changes again");
     expect(value.delivery.blocked).toBe(true); expect(submissions).toHaveLength(1);
     // Pin setRecoveryBlocked(true) itself: once storage recovers and the delivery review is unblocked, only that branch keeps receiving blocked.
     await act(async () => { value.delivery.retryRetention(); }); expect(value.delivery.blocked).toBe(false); expect(value.recoveryBlocked).toBe(true);
@@ -387,7 +389,7 @@ describe("receiving access that ends while a private review is not kept", () => 
     await click("Add optional cost per package");
     await act(async () => { deny(); });
     const confirm = () => host.querySelector("[data-pilot-receiving-confirm]");
-    const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry retaining private review");
+    const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Try keeping the cost again");
     expect(host.textContent).toContain("Keep this page open until your entries below are kept.");
     expect(confirm()).toBeNull(); expect(host.querySelector<HTMLInputElement>("#receiving-query")?.disabled).toBe(true);
     expect(host.querySelector<HTMLInputElement>("#receiving-count")?.disabled).toBe(true);
@@ -407,7 +409,7 @@ describe("receiving access that ends while a private review is not kept", () => 
     let failing = true;
     vi.mocked(fetch).mockImplementation(async (raw, init) => failing && String(raw).includes("cost-draft") && init?.method === "POST" ? response({}, 503) : fetcher(raw, init));
     await input("#receiving-query", "Another wine"); await act(async () => { deny(); });
-    const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry retaining private review");
+    const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Try keeping the cost again");
     expect(host.querySelector("#receiving-source")).toBeNull(); expect(requestWorkspaceNavigation("/pilot/today")).toBe(false);
     expect(retry()?.disabled).toBe(false);
     failing = false; await act(async () => retry()!.click());

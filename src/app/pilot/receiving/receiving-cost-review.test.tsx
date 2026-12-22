@@ -30,15 +30,15 @@ describe("C8 cost review licensed controls", () => {
     const draft = { ...upgradeCostDraft({ version: 1, scope, query: "", packageCount: "1", sourceRef: "", attempt: null }), costAmount: "1.00", costConfirmed: true };
     const abandon = vi.fn(), record = (state: "draft" | "prepared") => ({ id, revision: 2, state, scope, draft, submission: null }) as unknown as ReturnType<typeof useReceivingCost>["record"];
     const render = async (cost: ReturnType<typeof useReceivingCost>, canDiscard: boolean) => { const host = document.createElement("div"), root = createRoot(host); await act(async () => root.render(<ReceivingCostReview cost={cost} disabled canDiscard={canDiscard} />)); return { host, root }; };
-    const draftOnly = await render(view({ draft, record: record("draft"), abandon }), true); expect(draftOnly.host.textContent).not.toContain("Discard unsent"); await act(async () => draftOnly.root.unmount());
+    const draftOnly = await render(view({ draft, record: record("draft"), abandon }), true); expect(draftOnly.host.textContent).not.toContain("Discard if not in stock"); await act(async () => draftOnly.root.unmount());
     const locked = await render(view({ draft, record: record("prepared"), abandon }), false); expect(locked.host.querySelector("button")?.disabled).toBe(true); await act(async () => locked.root.unmount());
     const open = await render(view({ draft, record: record("prepared"), abandon }), true); const button = open.host.querySelector("button")!;
-    expect(button.textContent).toContain("Discard unsent private cost request"); expect(button.disabled).toBe(false); await act(async () => button.click()); expect(abandon).toHaveBeenCalledTimes(1); await act(async () => open.root.unmount());
+    expect(button.textContent).toBe("Discard if not in stock"); expect(open.host.textContent).toContain("isn’t confirmed as in stock yet"); expect(open.host.textContent).not.toContain("haven’t been saved to stock"); expect(button.disabled).toBe(false); await act(async () => button.click()); expect(abandon).toHaveBeenCalledTimes(1); await act(async () => open.root.unmount());
   });
   it("carries basis and null/zero distinction through the authorized acknowledgement label", () => {
     const submission = { operationKey: id, approvalId: id, packageId: id, packageCount: 1, packageVolumeMl: 750, sourceRef: "ref", expectedActorUserId: id };
     expect(renderToStaticMarkup(<ReceivingCostAcknowledgement canonical={JSON.stringify({ ...submission, cost: { costMinor: "0", currency: "JPY", basis: "per_package" } })} />)).toContain("JPY 0 per package");
-    expect(renderToStaticMarkup(<ReceivingCostAcknowledgement canonical={JSON.stringify({ ...submission, cost: null })} />)).toContain("No cost entered (null).");
+    expect(renderToStaticMarkup(<ReceivingCostAcknowledgement canonical={JSON.stringify({ ...submission, cost: null })} />)).toContain("No cost entered.");
     expect(renderToStaticMarkup(<ReceivingCostAcknowledgement canonical={JSON.stringify(submission)} />)).toBe("");
   });
 });

@@ -6,7 +6,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { parseHistoricalBottlePage, type HistoricalBottlePage, type HistoricalBottleSummary } from "@/domains/custody/bottle-history-catalog";
 import { BottleHistory } from "./bottle-history";
-import { bottleStatusWord, plural, readableTime, refsFor, vintageWord } from "./service-words";
+import { bottleStatusWord, plural, refsFor, timeInSentence, vintageWord } from "./service-words";
 import { scopeQuery } from "./physical-client-api";
 
 const INACTIVE_CONTROL = "aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:bg-surface aria-disabled:text-ink-disabled";
@@ -64,7 +64,7 @@ function HistoricalBottleList({ actorUserId, scope }: { actorUserId: string; sco
     {state?.kind === "unavailable" ? <p role="status" className="text-control text-risk-ink">The bottle list couldn’t load. Refresh the list to try again.</p> : null}
     {page ? <>
       <p role="status" className="text-control text-ink-soft">{page.bottles.length ? `${plural(page.bottles.length, "bottle")} on this page.` : after ? "No more bottles. Earlier pages are still there." : "No bottles recorded here yet."}</p>
-      <p className="break-words text-control text-grey">Loaded <time dateTime={page.observation.completedAt}>{readableTime(page.observation.completedAt)}</time>. Bottles can change between pages.</p>
+      <p className="break-words text-control text-grey">Loaded <time dateTime={page.observation.completedAt}>{timeInSentence(page.observation.completedAt)}</time>. Bottles can change between pages.</p>
       <ul aria-label="Bottles with history" className="grid gap-sm">
         {page.bottles.map(row => <li key={row.bottleId} className="min-w-0 rounded-card border border-rule p-sm">
           <p className="break-words font-serif text-subheading">{row.identity.wineName}</p>

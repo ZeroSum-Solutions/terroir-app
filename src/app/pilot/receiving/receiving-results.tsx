@@ -3,6 +3,7 @@ import { packageWord } from "@/lib/pilot/package-words";
 import styles from "../service/pilot-flow.module.css";
 
 import type { FormEvent, RefObject } from "react";
+import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { DeliveryRowReview } from "./delivery-row-review";
 import { CostRetentionRetry, ReceivingCostReview, ReceivingCostAcknowledgement } from "./receiving-cost-review";
@@ -144,17 +145,18 @@ export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headin
 export function RecordedReceipt({ receiving, scope, headingRef, onAnother }: { receiving: Receiving; scope: PilotScopeView; headingRef: RefObject<HTMLHeadingElement | null>; onAnother: () => void }) {
   const { recorded, cost } = receiving;
   if (!recorded) return null;
-  const balance = recorded.balance;
+  const added = receiptSubmissionSchema.parse(JSON.parse(recorded.canonicalSubmission));
   return (
     <section className={PANEL} data-pilot-receiving-recorded aria-labelledby="receiving-recorded-heading">
       <h2 className="focus-ring font-serif text-heading-sm" id="receiving-recorded-heading" ref={headingRef} tabIndex={-1}>Saved to stock</h2>
       <p className="mt-xs break-words text-body text-grey">
-        {balance
-          ? `${scope.venueName} now has ${balance.packageCount} × ${balance.packageVolumeMl} ml of this wine in stock.`
-          : "The receipt is saved. The new stock level can’t be shown here yet."}
+        {added.packageCount} × {added.packageVolumeMl} ml added to stock at {scope.venueName}.
+      </p>
+      <p className="mt-xs break-words text-body text-grey">
+        Someone with Service access sets them up on Service before they can be poured or counted.
       </p>
       {cost.canExposePrivate ? <ReceivingCostAcknowledgement canonical={recorded.canonicalSubmission} /> : null}
-      <PressButton className="mt-md" onClick={onAnother}>Receive another wine</PressButton>
+      <PressButton className="mt-md" disabled={receiving.recoveryBlocked} onClick={onAnother}>Receive another wine</PressButton>
     </section>
   );
 }

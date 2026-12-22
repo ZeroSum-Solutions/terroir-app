@@ -1,4 +1,5 @@
 "use client";
+import { isNote } from "./receiving-notes";
 import { useRef, useState } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import { PressButton } from "@/components/terroir-ui/press-button";
@@ -34,6 +35,6 @@ export function CsvReview({ delivery, locked, onClear, canClose = () => true, gu
             : <PressButton className="mt-sm" aria-pressed={draft?.activeRowId === row.id} disabled={locked || delivery.blocked || pending} onClick={() => delivery.select(row.id)}>Match row {row.sourceRow} to a wine</PressButton>}
       </article>; })}</div>
       {rows.length ? <PressButton className="mt-md" disabled={locked || pending || delivery.blocked} onClick={() => { if (delivery.clear()) { ++revision.current; setText(""); onClear(); } }}>Clear this list</PressButton> : null}
-      <p role="status" className="mt-sm text-control text-risk-ink">{notice || delivery.notice}</p>{delivery.blocked ? <PressButton onClick={() => delivery.retryRetention()}>Try saving the list again</PressButton> : null}
+      <p role="status" className={`mt-sm text-control ${isNote(notice || delivery.notice) ? "text-ink-soft" : "text-risk-ink"}`}>{notice || delivery.notice}</p>{delivery.blocked ? <PressButton onClick={() => delivery.retryRetention()}>Try saving the list again</PressButton> : null}
     </ActionIsland></section>;
 }

@@ -4,7 +4,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
-import { formatVenueTime } from "../today/venue-time";
+import { venueTimeInSentence } from "../today/venue-time";
 import { SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
 import { FILTER_OPTIONS, INPUT, evidenceWords, factsLine, plural, sourceKindLabel, wineLabel } from "./discovery-words";
 
@@ -53,7 +53,7 @@ function WineCard({ c, ...p }: Props & { c: AdviceCandidate }) {
   const status = evidenceStatus(c, p.task);
   const included = p.selectionIds.includes(c.packageId);
   const vintage = c.vintageYear !== null ? null : c.vintageKind === "non_vintage" ? "NV" : "Vintage unknown";
-  const checkedAt = p.availability?.packageId === c.packageId ? formatVenueTime(p.availability.checkedAt) : null;
+  const checkedAt = p.availability?.packageId === c.packageId ? venueTimeInSentence(p.availability.checkedAt) : null;
   return <article className="break-words rounded-card border border-rule bg-surface p-md shadow-card">
     <div>
         <h3 className={styles.wineTitle}>{c.wineName}</h3>
@@ -72,7 +72,7 @@ function WineCard({ c, ...p }: Props & { c: AdviceCandidate }) {
       <p className={`mt-xs text-control ${status !== "ready" ? styles.riskNote : ""}`}>Wine facts: {evidenceWords(status)}{status !== "ready" ? ". Advice can't rank this wine for this request." : ""}</p>
     </>}
     {c.evidence.map(e => <div key={e.assertionId} className="mt-xs break-words text-control text-grey">
-      <p>{sourceKindLabel(e.sourceKind)} · {e.sourceRef} · noted {formatVenueTime(e.observedAt) ?? "on an unknown date"}</p>
+      <p>{sourceKindLabel(e.sourceKind)} · {e.sourceRef} · noted {venueTimeInSentence(e.observedAt) ?? "on an unknown date"}</p>
       <p>{factsLine(e.facts)}</p>
     </div>)}
     {!c.evidence.length && <p className="mt-xs text-control text-ink-soft">No wine facts recorded yet.</p>}
