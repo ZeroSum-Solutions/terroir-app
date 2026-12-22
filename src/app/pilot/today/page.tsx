@@ -11,16 +11,9 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   return (
     <main className={styles.flow}>
       <div className={`${styles.content} ${styles.prose}`}>
-        <header className="mb-lg rounded-card border border-rule bg-surface p-lg shadow-card sm:p-xl">
-          <div className="space-y-xs">
-            <p className="inline-flex items-center rounded-pill border border-rule-strong [background:var(--t-btn-glass-bg)] px-sm py-3xs text-caption font-medium uppercase tracking-widest text-ink-soft backdrop-blur-md">
-              Operations inbox
-            </p>
-            <h1 className="font-serif text-ink">Today</h1>
-            <p className="max-w-[54ch] text-body-sm text-ink-soft">
-              Proposals waiting for a person. Nothing changes stock until you confirm.
-            </p>
-          </div>
+        <header className={styles.pageHead}>
+          <h1 className="font-serif">Today</h1>
+          <p>What needs a decision at this venue, and what happened recently. Nothing here changes stock until someone confirms it.</p>
         </header>
         <TodayClient initialScope={initialScope} />
       </div>

@@ -36,8 +36,8 @@ afterEach(async () => {
 const button = (name: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === name);
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
-async function render(proposal = proposalView(), onChange = vi.fn()) {
-  await act(async () => root.render(<ProposalCard proposal={proposal} scope={scope} onChange={onChange} />));
+async function render(proposal = proposalView(), onChange = vi.fn(), canDecide?: boolean) {
+  await act(async () => root.render(<ProposalCard proposal={proposal} scope={scope} onChange={onChange} canDecide={canDecide} />));
   return onChange;
 }
 
@@ -81,7 +81,7 @@ describe("ProposalCard", () => {
     }));
     expect(button("Undo receipt")).toBeUndefined();
     expect(container.textContent).toContain("Added +2 to venue stock.");
-    expect(container.textContent).toContain("Undo requires correction permission on this venue.");
+    expect(container.textContent).toContain("Only someone who can correct receipts at this venue can undo this.");
   });
 
   it("asks for a reason before undo, and retries undo with the same key", async () => {
@@ -128,5 +128,29 @@ describe("ProposalCard", () => {
     expect(formatCost({ costMinor: "1250", currency: "USD", basis: "bad" })).toBeNull();
     expect(formatCost(null)).toBeNull();
     expect(formatProposalWine({ ...proposalView().summary, producerName: null, wineName: null })).toBe("Unknown wine");
+  });
+
+  it("offers no confirm or reject to someone known to lack receiving, and says who decides", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await render(proposalView(), vi.fn(), false);
+    expect(button("Confirm receipt")).toBeUndefined();
+    expect(button("Reject")).toBeUndefined();
+    expect(container.querySelector("input")).toBeNull();
+    expect(container.textContent).toContain("Someone with receiving access confirms or rejects this.");
+    expect(container.textContent).toContain("Adds +2 to venue stock when confirmed.");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("shows when it was sent in the venue's reading style, never as a raw timestamp", async () => {
+    await render(proposalView({ createdAt: "2026-03-03T14:05:00Z" }));
+    expect(container.textContent).not.toContain("2026-03-03T");
+    expect(container.textContent).toMatch(/Mar [34]/);
+  });
+
+  it("keeps decisions on a prepared-cost proposal, which its creator decides under the private grant", async () => {
+    await render(proposalView({ kind: "receive.commit_prepared_cost", createdByMe: true }), vi.fn(), false);
+    expect(button("Confirm receipt")).toBeDefined();
+    expect(container.textContent).not.toContain("Someone with receiving access");
   });
 });

@@ -121,16 +121,25 @@ type TodayInboxProps = {
   proposals: readonly ProposalView[];
   countProposals: readonly CountProposalItem[];
   scope: VenueSelection;
+  /** False only when this person is known to lack the receive grant. */
+  canDecideReceiving: boolean;
+  /** False only when this person is known to lack the count grant. */
+  canDecideCounts: boolean;
   onReplaceReceiving: (next: ProposalView) => void;
   onReplaceCount: (next: CountProposalView) => void;
   onReload: () => void;
 };
 
-/** Unified, stably-ordered inbox for receiving and exact-count proposals with kind/status/search filters. */
+/** Below this many items the whole list fits on a phone screen, so filters would only be clutter. */
+export const FILTER_MIN_ITEMS = 4;
+
+/** Decisions first, then what happened, in one stable order. Filters appear once the list is long. */
 export function TodayInbox({
   proposals,
   countProposals,
   scope,
+  canDecideReceiving,
+  canDecideCounts,
   onReplaceReceiving,
   onReplaceCount,
   onReload,
@@ -146,6 +155,10 @@ export function TodayInbox({
     [proposals, countProposals, kindFilter, statusFilter, search],
   );
   const filtersActive = kindFilter !== "all" || statusFilter !== "all" || search.trim() !== "";
+  // An active filter keeps its controls, so a shrinking list never hides an item with no way back.
+  const showFilters = totalCount >= FILTER_MIN_ITEMS || filtersActive;
+  const waiting = entries.filter((entry) => entry.proposal.status === "pending");
+  const recent = entries.filter((entry) => entry.proposal.status !== "pending");
 
   function clearFilters() {
     setKindFilter("all");
@@ -153,87 +166,96 @@ export function TodayInbox({
     setSearch("");
   }
 
+  const card = (entry: InboxEntry) => (entry.kind === "count" ? (
+    <CountProposalCard
+      key={`count:${entry.proposal.id}`}
+      proposal={entry.proposal}
+      scope={scope}
+      onChange={onReplaceCount}
+      onReload={onReload}
+      canDecide={canDecideCounts}
+    />
+  ) : (
+    <ProposalCard
+      key={`receiving:${entry.proposal.id}`}
+      proposal={entry.proposal}
+      scope={scope}
+      onChange={onReplaceReceiving}
+      canDecide={canDecideReceiving}
+    />
+  ));
+
   return (
-    <div className="flex min-w-0 flex-col gap-md">
-      <div className="flex min-w-0 flex-col gap-md rounded-card border border-rule bg-surface p-md shadow-card sm:p-lg">
-        <div className="flex flex-col gap-xs">
-          <span className="text-caption font-medium uppercase tracking-wider text-ink-soft">Kind</span>
-          <div role="group" aria-label="Filter by proposal kind" className={PILL_TRACK}>
-            {KIND_OPTIONS.map((option) => {
-              const active = kindFilter === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={active}
-                  className={`${PILL_ITEM} ${active ? PILL_ACTIVE : PILL_IDLE}`}
-                  onClick={() => setKindFilter(option.value)}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
+    <div className="flex min-w-0 flex-col gap-lg" data-testid="unified-today-inbox">
+      {showFilters ? (
+        <details className="group min-w-0 rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
+          <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium text-ink focus-ring">
+            Filter or search {totalCount} items{filtersActive ? " · filters on" : ""}
+          </summary>
+          <div className="mt-sm flex min-w-0 flex-col gap-md">
+            <PillGroup label="Type" groupLabel="Filter by proposal kind" options={KIND_OPTIONS} value={kindFilter} onChange={setKindFilter} />
+            <PillGroup label="Status" groupLabel="Filter by proposal status" options={STATUS_OPTIONS} value={statusFilter} onChange={setStatusFilter} />
+            <label htmlFor={searchId} className="flex flex-col gap-xs">
+              <span className="text-caption font-medium uppercase tracking-wider text-ink-soft">Search</span>
+              <input
+                id={searchId}
+                type="search"
+                value={search}
+                placeholder="Wine, producer or invoice number"
+                onChange={(event) => setSearch(event.target.value)}
+                className="min-h-11 w-full rounded-pill border border-edge bg-surface-raised px-md text-base text-ink transition-colors placeholder:text-grey hover:border-mark/50 focus:bg-surface focus-ring"
+              />
+            </label>
           </div>
-        </div>
+        </details>
+      ) : null}
 
-        <div className="flex flex-col gap-xs">
-          <span className="text-caption font-medium uppercase tracking-wider text-ink-soft">Status</span>
-          <div role="group" aria-label="Filter by proposal status" className={PILL_TRACK}>
-            {STATUS_OPTIONS.map((option) => {
-              const active = statusFilter === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={active}
-                  className={`${PILL_ITEM} ${active ? PILL_ACTIVE : PILL_IDLE}`}
-                  onClick={() => setStatusFilter(option.value)}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+      {waiting.length > 0 ? (
+        <section aria-labelledby="today-waiting-heading" className="flex min-w-0 flex-col gap-md">
+          <h2 id="today-waiting-heading" className="font-serif text-subheading text-ink">Needs a decision</h2>
+          {waiting.map(card)}
+        </section>
+      ) : null}
 
-        <label htmlFor={searchId} className="flex flex-col gap-xs">
-          <span className="text-caption font-medium uppercase tracking-wider text-ink-soft">Search proposals</span>
-          <input
-            id={searchId}
-            type="search"
-            value={search}
-            placeholder="Search wine, summary, or proposal ID…"
-            onChange={(event) => setSearch(event.target.value)}
-            className="min-h-11 w-full rounded-pill border border-edge bg-surface-raised px-md text-base text-ink transition-colors placeholder:text-grey hover:border-mark/50 focus:bg-surface focus-ring"
-          />
-        </label>
-      </div>
+      {recent.length > 0 ? (
+        <section aria-labelledby="today-recent-heading" className="flex min-w-0 flex-col gap-md">
+          <h2 id="today-recent-heading" className="font-serif text-subheading text-ink">Already decided</h2>
+          {recent.map(card)}
+        </section>
+      ) : null}
 
-      {entries.length > 0 ? (
-        <div className="flex min-w-0 flex-col gap-md" data-testid="unified-today-inbox">
-          {entries.map((entry) => (entry.kind === "count" ? (
-            <CountProposalCard
-              key={`count:${entry.proposal.id}`}
-              proposal={entry.proposal}
-              scope={scope}
-              onChange={onReplaceCount}
-              onReload={onReload}
-            />
-          ) : (
-            <ProposalCard
-              key={`receiving:${entry.proposal.id}`}
-              proposal={entry.proposal}
-              scope={scope}
-              onChange={onReplaceReceiving}
-            />
-          )))}
-        </div>
-      ) : totalCount > 0 && filtersActive ? (
+      {entries.length === 0 && totalCount > 0 && filtersActive ? (
         <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
-          <p className="text-control text-ink-soft">No proposals match the current filters.</p>
+          <p className="text-control text-ink-soft">Nothing matches these filters.</p>
           <PressButton size="sm" onClick={clearFilters}>Clear filters</PressButton>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function PillGroup<T extends string>({ label, groupLabel, options, value, onChange }: {
+  label: string; groupLabel: string; options: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-xs">
+      <span className="text-caption font-medium uppercase tracking-wider text-ink-soft">{label}</span>
+      <div role="group" aria-label={groupLabel} className={PILL_TRACK}>
+        {options.map((option) => {
+          const active = value === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={active}
+              className={`${PILL_ITEM} ${active ? PILL_ACTIVE : PILL_IDLE}`}
+              onClick={() => onChange(option.value)}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

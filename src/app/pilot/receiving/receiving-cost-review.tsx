@@ -5,6 +5,12 @@ import type { useReceivingCost } from "./use-receiving-cost";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 import { INPUT } from "./receiving-styles";
 
+/** The way out of a private review the server has not kept. The page cannot be left without it, so it never depends on a chosen wine. */
+export function CostRetentionRetry({ cost }: { cost: ReturnType<typeof useReceivingCost> }) {
+  if (!cost.blocked || !cost.draft) return null;
+  return <PressButton className="mt-sm" disabled={cost.outstanding > 0 || cost.phase !== "idle"} onClick={() => void cost.retryRetention()}>Retry retaining private review</PressButton>;
+}
+
 export function ReceivingCostReview({ cost, disabled, canDiscard = false }: { cost: ReturnType<typeof useReceivingCost>; disabled: boolean; canDiscard?: boolean }) {
   if (!cost.allowed || cost.checking) return null;
   if (!cost.draft) return <PressButton disabled={disabled || cost.blocked} onClick={() => void cost.enable()}>Add optional cost per package</PressButton>;
@@ -26,7 +32,7 @@ export function ReceivingCostReview({ cost, disabled, canDiscard = false }: { co
     </label>
     <p className="text-body-sm text-grey" role="status">{summary}</p>
     <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" className="focus-ring h-5 w-5" disabled={locked || !valid} checked={cost.draft.costConfirmed} onChange={event => cost.setConfirmed(event.target.checked)} />I reviewed the cost per package and currency.</label>
-  </fieldset>{cost.record?.state === "prepared" ? <div className="mt-sm"><p className="text-body-sm text-grey">This private request was prepared but not recorded. If it can no longer be submitted, discard it. Its delivery row returns to review: re-confirm the counts and package, and add a cost again if you want one. Confirming without a cost records the receipt without cost. A request that already recorded a receipt cannot be discarded.</p><PressButton className="mt-xs" disabled={!canDiscard || cost.blocked || cost.outstanding > 0 || cost.phase !== "idle"} onClick={() => void cost.abandon()}>Discard unsent private cost request</PressButton></div> : null}{cost.blocked && cost.draft ? <PressButton className="mt-sm" disabled={cost.outstanding > 0 || cost.phase !== "idle"} onClick={() => void cost.retryRetention()}>Retry retaining private review</PressButton> : null}</div>;
+  </fieldset>{cost.record?.state === "prepared" ? <div className="mt-sm"><p className="text-body-sm text-grey">This private request was prepared but not recorded. If it can no longer be submitted, discard it. Its delivery row returns to review: re-confirm the counts and package, and add a cost again if you want one. Confirming without a cost records the receipt without cost. A request that already recorded a receipt cannot be discarded.</p><PressButton className="mt-xs" disabled={!canDiscard || cost.blocked || cost.outstanding > 0 || cost.phase !== "idle"} onClick={() => void cost.abandon()}>Discard unsent private cost request</PressButton></div> : null}<CostRetentionRetry cost={cost} /></div>;
 }
 
 /** Cost acknowledgement remains in authorized memory only; ordinary receipt/history DTOs stay cost-free. */

@@ -5,9 +5,10 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { proposalFailureMessage, type ProposalView } from "@/domains/agents";
 import { formatReceiptCost, receiptCostSchema } from "@/domains/pilot/receiving/cost";
 import { loadCost, postDecision, type ActionOutcome, type VenueSelection } from "./today-api";
+import { formatVenueTime } from "./venue-time";
 
 const STATUS_TEXT: Record<ProposalView["status"], string> = {
-  pending: "Waiting for you", executed: "Received", rejected: "Rejected",
+  pending: "Waiting for a decision", executed: "Received", rejected: "Rejected",
   failed: "Refused by stock", stale: "Out of date: the product or draft changed",
 };
 
@@ -47,10 +48,11 @@ export function formatCost(cost: unknown): string | null {
   return parsed.success ? formatReceiptCost(parsed.data) : null;
 }
 
-type Props = { proposal: ProposalView; scope: VenueSelection; onChange: (proposal: ProposalView) => void };
+/** `canDecide` is false only when this person is known to lack the receive grant the server checks on confirm and reject. */
+type Props = { proposal: ProposalView; scope: VenueSelection; onChange: (proposal: ProposalView) => void; canDecide?: boolean };
 
 /** One proposal and the decisions a person can take on it. */
-export function ProposalCard({ proposal, scope, onChange }: Props) {
+export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Props) {
   const [busy, setBusy] = useState(false);
   const [loadingCost, setLoadingCost] = useState(false);
   const [notice, setNotice] = useState("");
@@ -59,7 +61,10 @@ export function ProposalCard({ proposal, scope, onChange }: Props) {
   // Retained across retries: a repeated undo with this key replays, never doubles.
   const undoKey = useRef<string | null>(null);
   const { summary } = proposal;
-  const pending = proposal.status === "pending";
+  const waiting = proposal.status === "pending";
+  // A prepared-cost proposal is decided by its creator under the private grant, not the receive grant (0172, agent_internal.authorize).
+  const pending = waiting && (canDecide || proposal.kind === "receive.commit_prepared_cost");
+  const created = formatVenueTime(proposal.createdAt);
   const undoable = proposal.canUndo;
   const executedActive = proposal.status === "executed" && proposal.undoState === "not_undone";
   const undoStockBlocked = executedActive && !proposal.undoEligible;
@@ -95,18 +100,19 @@ export function ProposalCard({ proposal, scope, onChange }: Props) {
     <article
       className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-lg shadow-card"
       data-proposal-id={proposal.id}
-      aria-label={`Proposal ${summary.sourceRef ?? proposal.id}`}
+      aria-label={`Receipt: ${formatProposalWine(summary)}`}
     >
-      <p className="inline-flex w-fit max-w-full items-center rounded-pill border border-rule-strong/70 bg-surface-raised px-3 py-1 font-mono text-xs font-medium text-ink-soft">
-        {statusText(proposal)}{summary.venueName ? ` · ${summary.venueName}` : ""}
+      <p className="break-words text-body-sm text-ink-soft">
+        <span className="font-medium text-ink">{statusText(proposal)}</span>
+        {summary.venueName ? ` · ${summary.venueName}` : ""}{created ? ` · ${created}` : ""}
       </p>
       <div className="space-y-2xs">
-        <h2 className="font-serif text-xl text-ink">{quantityLabel}</h2>
-        <p className="font-medium text-ink">{formatProposalWine(summary)}</p>
+        <h3 className="font-serif text-xl text-ink">{quantityLabel}</h3>
+        <p className="break-words font-medium text-ink">{formatProposalWine(summary)}</p>
       </div>
-      <p className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
+      <p className="break-words rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
         {formatStockEffect(proposal)}
-        Reference {summary.sourceRef ?? "not given"}. Proposed by the {proposal.agentRole} {proposal.proposer === "agent" ? "agent" : "person"}.
+        Invoice or note {summary.sourceRef ?? "not given"}. {proposal.proposer === "agent" ? "Suggested by the Terroir assistant." : "Sent for a decision by a team member."}
       </p>
       {proposal.failureCode ? (
         <p role="status" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
@@ -123,7 +129,12 @@ export function ProposalCard({ proposal, scope, onChange }: Props) {
       ) : null}
       {undoPermissionBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
-          Undo requires correction permission on this venue.
+          Only someone who can correct receipts at this venue can undo this.
+        </p>
+      ) : null}
+      {waiting && !pending ? (
+        <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
+          Someone with receiving access confirms or rejects this. Ask an owner if it should be you.
         </p>
       ) : null}
       {pending || undoable ? (

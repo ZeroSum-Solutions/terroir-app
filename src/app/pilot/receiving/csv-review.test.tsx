@@ -2,6 +2,8 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
+// Receiving is granted here; the access gate has its own tests.
+vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: async () => ({ canReceive: true, canCorrect: true }) }));
 // Legacy no-cost interactions: the new separately tested cost capability is absent.
 vi.mock("./cost-api", async (original) => ({ ...await original<typeof import("./cost-api")>(), loadCostPermission: async () => false }));
 import { id } from "@/domains/custody/fixtures.test-helper";
@@ -24,31 +26,31 @@ describe("reviewed CSV rows in actual receiving workflow", () => {
       if (url.includes("/lookup")) return Response.json({ scope, result: { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: [candidate, { ...candidate, packageId: id(32), approvalId: id(33), volumeMl: 1500 }] } });
       return Response.json({ scope });
     }));
-    await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await click("Review delivery CSV");
+    await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await click("Paste a delivery list");
     await type(container.querySelector("textarea")!, 'product,package_count,source_ref\nUncertain label,6,INV-1\nAnother label,2,INV-2');
-    await click("Retain all delivery rows");
-    await click("Review row 2 against approved products"); expect(writes).toHaveLength(0);
-    await click("Search"); expect(container.querySelector('[data-pilot-receiving-confirm]')).toBeNull();
-    await click(`Review this approved package ${candidate.packageId}`);
+    await click("Load the list");
+    await click("Match row 2 to a wine"); expect(writes).toHaveLength(0);
+    await click("Find wine"); expect(container.querySelector('[data-pilot-receiving-confirm]')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>(`[data-pilot-receiving-choose="${candidate.packageId}"]`)!.click());
     expect(container.textContent).toContain("750 ml");
     await type(container.querySelector<HTMLInputElement>("#receiving-count")!, "6");
     await type(container.querySelector<HTMLInputElement>("#delivery-arrived")!, "6");
     await type(container.querySelector<HTMLInputElement>("#delivery-excluded")!, "0");
-    await click("Confirm delivery comparison");
-    await click("Confirm receipt"); expect(writes).toHaveLength(1);
+    await click("These numbers are right");
+    await click("Save to stock"); expect(writes).toHaveLength(1);
     const sent = JSON.parse(writes[0]); expect(sent.packageId).toBe(candidate.packageId); expect(sent.packageCount).toBe(6); expect(sent.sourceRef).toBe("INV-1");
-    expect(container.textContent).toContain("1 recorded · 0 zero accepted · 0 awaiting confirmation · 1 not recorded");
-    expect(container.textContent).toContain("Invoice and label OCR is not configured");
+    expect(container.textContent).toContain("1 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet");
+    expect(container.textContent).toContain("Photos of invoices can’t be read yet.");
   });
   it("retains unsent row edits while moving between imported rows", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ scope })));
-    await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await click("Review delivery CSV");
+    await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await click("Paste a delivery list");
     await type(container.querySelector("textarea")!, 'product,package_count,source_ref\nFirst label,6,INV-1\nSecond label,2,INV-2');
-    await click("Retain all delivery rows");
-    await click("Review row 2 against approved products");
+    await click("Load the list");
+    await click("Match row 2 to a wine");
     await type(container.querySelector<HTMLInputElement>("#receiving-query")!, "Edited first label");
-    await click("Review row 3 against approved products"); await click("Review row 2 against approved products");
+    await click("Match row 3 to a wine"); await click("Match row 2 to a wine");
     expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe("Edited first label");
-    expect(container.textContent).toContain("0 recorded");
+    expect(container.textContent).toContain("0 saved");
   });
 });
