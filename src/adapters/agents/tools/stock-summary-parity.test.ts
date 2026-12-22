@@ -26,10 +26,16 @@ async function outcome(run: () => Promise<unknown>) {
   }
 }
 
-/** Every answer the stock tools give over one client: a fresh port per call, as a fresh turn would have. */
-async function answers(venue: Venue, summary: "missing" | "present") {
+/**
+ * Every answer the stock tools give over one client. By default each call gets a
+ * fresh port, as a fresh turn would have. With `oneTurn` every call shares one
+ * port, which reads the venue once and keeps the snapshot for the turn: the same
+ * answers are compared, without reading a large venue again for each of them.
+ */
+async function answers(venue: Venue, summary: "missing" | "present", oneTurn: boolean) {
   const { client, rpcCalls } = venueClient(venue, { summary });
-  const port = () => createStockReadPort(client, now);
+  const turnPort = createStockReadPort(client, now);
+  const port = () => (oneTurn ? turnPort : createStockReadPort(client, now));
   const registry = () => createReadToolRegistry({ ...fakePorts({}).ports, stock: port(), now });
   const wines = [...new Set(venue.lots.map((lot) => lot.identity.wine_id))].sort();
   const packageIds = [...new Set(venue.lots.map((lot) => lot.identity.package_id))].sort();
@@ -56,9 +62,9 @@ async function answers(venue: Venue, summary: "missing" | "present") {
   return { out, summaryCalls: rpcCalls.length, proposed: writer.propose.mock.calls };
 }
 
-async function expectParity(venue: Venue) {
-  const viaSummary = await answers(venue, "present");
-  const viaFull = await answers(venue, "missing");
+async function expectParity(venue: Venue, { oneTurn = false } = {}) {
+  const viaSummary = await answers(venue, "present", oneTurn);
+  const viaFull = await answers(venue, "missing", oneTurn);
   expect(viaSummary.out).toEqual(viaFull.out);
   expect(viaSummary.proposed).toEqual(viaFull.proposed);
   expect(viaSummary.summaryCalls).toBeGreaterThan(0);
@@ -106,6 +112,7 @@ describe("agent stock answers: the database summary against the full read", () =
     const { client, rpcCalls } = venueClient(venue, { summary: "present" });
     await createStockReadPort(client, now).readStock({ businessId: BUSINESS, venueId: VENUE, actorId: BUSINESS, actorUserId: VENUE });
     expect(rpcCalls.length).toBeGreaterThan(1);
-    await expectParity(venue);
+    const out = await expectParity(venue, { oneTurn: true });
+    expect(Object.keys(out).length).toBeGreaterThan(venue.bottles.length + venue.balances.length);
   });
 });
