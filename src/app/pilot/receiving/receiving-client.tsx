@@ -92,8 +92,8 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       {notice ? <p className="break-words text-body-sm text-risk-ink" data-pilot-receiving-notice role="alert">{notice}</p> : null}
       {pending || recoveryBlocked ? (
         <p role="status" className="text-body-sm text-grey">
-          {recoveryBlocked ? "A receipt saved in this browser can’t be checked. Sort it out before receiving more stock."
-            : "The last save didn’t get an answer. Send it again before starting another receipt."}
+          {recoveryBlocked ? "This browser couldn’t keep or check your receiving entries, so nothing more can be sent yet."
+            : "The receipt below isn’t confirmed as recorded. Send it again before starting another."}
         </p>
       ) : null}
       {pending ? <PendingReceipt pending={pending} venueName={scope.venueName} /> : null}

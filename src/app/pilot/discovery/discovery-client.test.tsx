@@ -47,6 +47,11 @@ describe("actual discovery consent/recovery/handoff UI",()=>{
   await type(container.querySelector("textarea")!,"A family meal");await act(async()=>consent().click());await click("Get advice");
   expect(writes).toHaveLength(1);expect(writes[0]).toMatchObject({context:[{packageId:id(28),assertionIds:[id(48)]}]});expect(container.textContent).toContain("More wine facts needed");
  });
+ it("says there is no clear suggestion, not that facts are missing, when the advice is uncertain",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method!=="POST")return Response.json({...workspace,candidates:[{...candidate,wineName:"Wine 1"}]});const answer=await fallback(JSON.parse(String(init.body))).json();return Response.json({...answer,reason:"low_confidence"});}));
+  await act(async()=>root.render(<DiscoveryClient/>));await include("Wine 1");await type(container.querySelector("textarea")!,"Dinner");await act(async()=>consent().click());await click("Get advice");
+  expect(container.textContent).toContain("No clear suggestion");expect(container.textContent).not.toContain("More wine facts needed");
+ });
  it("caps at eight, preserves filtered selections and invalidates consent/results for changes",async()=>{
   const stock=Array.from({length:9},(_,i)=>({...candidate,packageId:id(20+i),wineName:`Wine ${i+1}`}));vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>init?.method==="POST"?fallback(JSON.parse(String(init.body))):Response.json({...workspace,candidates:stock})));
   await act(async()=>root.render(<DiscoveryClient/>));for(let i=1;i<=8;i++)await include(`Wine ${i}`);

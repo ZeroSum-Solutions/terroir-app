@@ -53,7 +53,8 @@ export function AdvicePanel(p: Props) {
 }
 
 export function AdviceResult({ result, recommended }: { result: Result; recommended: AdviceCandidate | null | undefined }) {
-  const heading = result.status === "recommendation" ? "Suggestion" : result.status === "manual_review" ? "More wine facts needed" : "Advice unavailable";
+  const heading = result.status === "recommendation" ? "Suggestion" : result.status !== "manual_review" ? "Advice unavailable"
+    : result.reason === "missing_evidence" || result.reason === "conflicting_evidence" ? "More wine facts needed" : "No clear suggestion";
   return <section aria-live="polite" className="rounded-card border border-rule p-md">
     <h2 className="font-serif text-subheading">{heading}</h2>
     <p className="mt-xs break-words">{recommended ? wineLabel(recommended) : "No wine was ranked. Choose from the stock list yourself."}</p>

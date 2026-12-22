@@ -709,7 +709,7 @@ describe("ReceivingClient", () => {
     const fetchMock = vi.fn().mockResolvedValue(CONTEXT_OK()); vi.stubGlobal("fetch", fetchMock);
     const container = await mount(<ReceivingClient />);
     expect((container.querySelector("[data-pilot-receiving-search]") as HTMLButtonElement).disabled).toBe(true);
-    expect(container.textContent).toContain("A receipt saved in this browser can’t be checked");
+    expect(container.textContent).toContain("This browser couldn’t keep or check your receiving entries");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -762,7 +762,7 @@ describe("ReceivingClient", () => {
     sessionStorage.setItem(key, "not JSON");
     const fetchMock = vi.fn().mockResolvedValue(CONTEXT_OK()); vi.stubGlobal("fetch", fetchMock);
     const container = await mount(<ReceivingClient />);
-    expect(container.textContent).toContain("A receipt saved in this browser can’t be checked");
+    expect(container.textContent).toContain("This browser couldn’t keep or check your receiving entries");
     expect((container.querySelector("[data-pilot-receiving-search]") as HTMLButtonElement).disabled).toBe(true);
     expect(sessionStorage.getItem(key)).toBe("not JSON"); expect(fetchMock).toHaveBeenCalledTimes(1);
   });
