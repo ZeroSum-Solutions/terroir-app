@@ -89,9 +89,11 @@ select pg_temp.as_user(1);
 select lives_ok(format($$select public.pilot_setup_add_venue(pg_temp.key(11),%L,'Annex',null)$$,(select id from s_ids where name='create')),'an archived venue frees a place');
 -- Renames and wine adds of one business are serialized on its tenant row (the race itself is in the live suite).
 reset role;
-select ok(pg_get_functiondef('public.pilot_setup_update_venue(uuid,uuid,text,jsonb)'::regprocedure) ~ 'from public\.tenants t where t\.id=p_business_id for no key update',
+select ok(pg_get_functiondef('setup_internal.lock_business(uuid)'::regprocedure) ~ 'from public\.tenants t where t\.id=p_business_id [^;]*t\.archived_at is null for no key update',
+ 'the business lock takes the tenant row and checks it is open under the lock');
+select ok(pg_get_functiondef('public.pilot_setup_update_venue(uuid,uuid,text,jsonb)'::regprocedure) ~ 'setup_internal\.lock_business\(p_business_id\);\s+select v\.name into current_name',
  'a rename locks the business before it checks the name');
-select ok(pg_get_functiondef('public.pilot_setup_add_wines(uuid,uuid,uuid,jsonb)'::regprocedure) ~ 'from public\.tenants t where t\.id=p_business_id for no key update',
+select ok(pg_get_functiondef('public.pilot_setup_add_wines(uuid,uuid,uuid,jsonb)'::regprocedure) ~ 'setup_internal\.lock_business\(p_business_id\)',
  'adding wines locks the business');
 set local role authenticated;
 select pg_temp.as_user(1);
@@ -397,5 +399,60 @@ select throws_ok(format($$select public.pilot_setup_add_wines(pg_temp.key(42),%L
  (select id from s_ids where name='create'),(select id from s_ids where name='venue2')),'42501','SETUP_NOT_OWNER','wines cannot be listed at an archived venue');
 select throws_ok(format($$select public.pilot_team_set_access(%L,%L,'setup-15@example.test','receiver')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue2')),'42501','SETUP_NOT_OWNER','no access is given at an archived venue');
 reset role;
+
+-- The owner check made before a row lock is made again under it: a business or venue archived after the first check
+-- and before the lock (another session's archive committing in between) is refused, and nothing is written. The hooks
+-- below stand in for that archive: they replace the step each function runs between its first check and its lock.
+reset role;
+create or replace function setup_internal.replay(p_actor uuid,p_kind text,p_key uuid,p_request jsonb) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare hook text:=current_setting('terroir.setup_archive_hook',true);
+begin
+ if hook like 'business:%' then update public.tenants set archived_at=now() where id=substr(hook,10)::uuid;
+ elsif hook like 'venue:%' then update public.venues set archived_at=now() where id=substr(hook,7)::uuid;end if;
+ return null;
+end $$;
+create or replace function setup_internal.place_names(p jsonb) returns text[]
+language plpgsql volatile security definer set search_path='' as $$
+declare hook text:=current_setting('terroir.setup_archive_hook',true);
+begin
+ if hook like 'business:%' then update public.tenants set archived_at=now() where id=substr(hook,10)::uuid;
+ elsif hook like 'venue:%' then update public.venues set archived_at=now() where id=substr(hook,7)::uuid;end if;
+ return '{}'::text[];
+end $$;
+create function pg_temp.archive_between(what text) returns void language sql as $$
+ select set_config('terroir.setup_archive_hook',case what when 'business' then 'business:'||(select id from s_ids where name='create')
+  when 'venue' then 'venue:'||(select id from s_ids where name='venue1') else '' end,true) $$;
+-- Each case starts open again, so one late write that got through cannot hide the next case behind the first check.
+create function pg_temp.reopen() returns void language sql security definer as $$
+ update public.tenants set archived_at=null where id=(select id from s_ids where name='create');
+ update public.venues set archived_at=null where id=(select id from s_ids where name='venue1') $$;
+grant execute on function pg_temp.archive_between(text),pg_temp.reopen() to authenticated;
+set local role authenticated;
+select pg_temp.as_user(1);
+select pg_temp.archive_between('business');
+select throws_ok(format($$select public.pilot_setup_add_venue(pg_temp.key(50),%L,'Late annex',null)$$,(select id from s_ids where name='create')),
+ '42501','SETUP_NOT_OWNER','adding a venue re-checks the business under its lock');
+select pg_temp.reopen();
+select pg_temp.archive_between('business');
+select throws_ok(format($$select public.pilot_setup_update_venue(%L,%L,'Late rename',null)$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),
+ '42501','SETUP_NOT_OWNER','renaming a venue re-checks the business under its lock');
+select pg_temp.reopen();
+select pg_temp.archive_between('business');
+select throws_ok(format($$select public.pilot_setup_add_wines(pg_temp.key(51),%L,%L,'[{"producer":"P","wine":"Late","vintageKind":"unknown","volumeMl":750}]')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),
+ '42501','SETUP_NOT_OWNER','listing wines re-checks the business under its lock');
+select pg_temp.reopen();
+select pg_temp.archive_between('venue');
+select throws_ok(format($$select public.pilot_setup_update_venue(%L,%L,'Late rename',null)$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),
+ '42501','SETUP_NOT_OWNER','renaming a venue re-checks the venue under its lock');
+select pg_temp.reopen();
+select pg_temp.archive_between('venue');
+select throws_ok(format($$select public.pilot_setup_add_wines(pg_temp.key(52),%L,%L,'[{"producer":"P","wine":"Late","vintageKind":"unknown","volumeMl":750}]')$$,(select id from s_ids where name='create'),(select id from s_ids where name='venue1')),
+ '42501','SETUP_NOT_OWNER','listing wines re-checks the venue under its lock');
+select pg_temp.reopen();
+select pg_temp.archive_between('none');
+reset role;
+select is((select count(*)::integer from public.venues where business_id=(select id from s_ids where name='create') and name in ('Late annex','Late rename'))
+ +(select count(*)::integer from public.pilot_wines where name='Late'),0,'a refused late write leaves nothing behind');
 
 select * from finish();

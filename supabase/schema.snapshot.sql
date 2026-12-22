@@ -20871,6 +20871,15 @@ begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pilot_setup:'||auth.uid()::text,175));
 end $$;
 
+-- Serializes owner writes of one business on its tenant row, and checks again under the lock that the business is
+-- still open: a business archived after owner_actor read it is refused, as if it had been archived first.
+create function setup_internal.lock_business(p_business_id uuid) returns void
+language plpgsql volatile security definer set search_path='' as $$
+begin
+ perform 1 from public.tenants t where t.id=p_business_id and t.kind='business' and t.archived_at is null for no key update;
+ if not found then raise exception using errcode='42501',message='SETUP_NOT_OWNER';end if;
+end $$;
+
 -- A stored result for this key, or null. Raises when the key was used for another request.
 create function setup_internal.replay(p_actor uuid,p_kind text,p_key uuid,p_request jsonb) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
@@ -21040,7 +21049,7 @@ begin
  req:=jsonb_build_object('businessId',p_business_id,'venueName',p_venue_name,'places',to_jsonb(names));
  prior:=setup_internal.replay(a,'add_venue',p_request_key,req);
  if prior is not null then return prior;end if;
- perform 1 from public.tenants t where t.id=p_business_id for no key update;
+ perform setup_internal.lock_business(p_business_id);
  if (select count(*) from public.venues v where v.business_id=p_business_id and v.archived_at is null)>=20 then
   raise exception using errcode='54000',message='SETUP_VENUE_LIMIT';end if;
  venue:=setup_internal.new_venue(p_business_id,p_venue_name);
@@ -21062,8 +21071,9 @@ begin
  if p_venue_name is not null and not setup_internal.valid_name(to_jsonb(p_venue_name)) then
   raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
  names:=setup_internal.place_names(coalesce(p_places,'[]'::jsonb));
- perform 1 from public.tenants t where t.id=p_business_id for no key update;
- select v.name into current_name from public.venues v where v.id=p_venue_id for no key update;
+ perform setup_internal.lock_business(p_business_id);
+ select v.name into current_name from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for no key update;
+ if not found then raise exception using errcode='42501',message='SETUP_NOT_OWNER';end if;
  if p_venue_name is not null and p_venue_name is distinct from current_name then
   if exists(select 1 from public.venues x where x.business_id=p_business_id and x.id<>p_venue_id and lower(btrim(x.name))=lower(btrim(p_venue_name))) then
    raise exception using errcode='23505',message='SETUP_VENUE_NAME_TAKEN';end if;
@@ -21092,7 +21102,10 @@ begin
  prior:=setup_internal.replay(a,'add_wines',p_request_key,req);
  if prior is not null then return prior;end if;
  -- Owners of one business add wines one at a time, so two of them never race for the same approval.
- perform 1 from public.tenants t where t.id=p_business_id for no key update;
+ perform setup_internal.lock_business(p_business_id);
+ -- SHARE keeps the venue open (an archive waits) and still admits the KEY SHARE of a stock write.
+ perform 1 from public.venues v where v.id=p_venue_id and v.business_id=p_business_id and v.archived_at is null for share;
+ if not found then raise exception using errcode='42501',message='SETUP_NOT_OWNER';end if;
  for w in select value from jsonb_array_elements(p_wines) loop
   i:=i+1;kind:=w->>'vintageKind';yr:=case when kind='year' then (w->>'vintageYear')::smallint end;vol:=(w->>'volumeMl')::integer;
   insert into public.pilot_producers(canonical_key,source_system,source_id,name)
