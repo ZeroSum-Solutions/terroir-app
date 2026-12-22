@@ -5,7 +5,7 @@ import { LogIn, Map as MapIcon, SlidersHorizontal } from "lucide-react";
 import { LitRackMark } from "@/components/terroir-ui/lit-rack-mark";
 import { ThemeToggle } from "@/app/(app)/theme-toggle";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { installPilotSessionBridge, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, manageEntries, workEntries, type NavigationEntry } from "./shell";
@@ -16,9 +16,12 @@ import { homeRedirect } from "./home/home-destination";
 
 type NavigationState = { kind: "ready"; sessionRevision: number; contexts: WorkspaceContext[] } | { kind: "loading" | "signed-out" | "unavailable" };
 
-/** Client navigation that first asks open screens whether leaving is safe. */
+/** Client navigation that first asks open screens whether leaving is safe. A click that opens a new tab leaves nothing. */
 function guarded(href: string) {
-  return (event: MouseEvent<HTMLAnchorElement>) => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); };
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    if (!requestWorkspaceNavigation(href)) event.preventDefault();
+  };
 }
 
 function EntryLinks({ entries, pathname }: { entries: NavigationEntry[]; pathname: string }) {
@@ -61,7 +64,14 @@ export function WorkspaceNavigation() {
   const ready = state.kind === "ready" && state.sessionRevision === sessionRevision;
   const contexts = ready ? state.contexts : [];
   const destination = ready ? homeRedirect(pathname, contexts) : null;
-  useEffect(() => { if (destination && requestWorkspaceNavigation(destination)) router.replace(destination); }, [destination, router]);
+  // One attempt per visit: a screen that refuses to be left is not asked again on every access re-check.
+  const attempted = useRef<string | null>(null);
+  useEffect(() => { attempted.current = null; }, [pathname]);
+  useEffect(() => {
+    if (!destination || attempted.current === destination) return;
+    attempted.current = destination;
+    if (requestWorkspaceNavigation(destination)) router.replace(destination);
+  }, [destination, router]);
 
   if (pathname === "/pilot/design" || pathname.startsWith("/pilot/design/")) return null;
   const current = selectedWorkspace(contexts, params);

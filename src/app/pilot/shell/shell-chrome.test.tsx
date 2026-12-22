@@ -125,7 +125,19 @@ describe("pilot shell chrome", () => {
       await act(async () => { link.dispatchEvent(click); });
       expect(keepWork).toHaveBeenCalledOnce();
       expect(click.defaultPrevented).toBe(true);
+      const newTab = new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true });
+      await act(async () => { link.dispatchEvent(newTab); });
+      expect(keepWork).toHaveBeenCalledOnce();
     } finally { window.removeEventListener("terroir:workspace-navigation", keepWork); }
+  });
+
+  it("closes the settings menu when the session changes", async () => {
+    const container = await mount([longVenue]);
+    await act(async () => container.querySelector<HTMLButtonElement>(".lit-rack-settings-toggle")!.click());
+    const panel = container.querySelector<HTMLElement>(".lit-rack-settings")!;
+    expect(panel.dataset.open).toBe("true");
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    expect(panel.dataset.open).toBe("false");
   });
 });
 
