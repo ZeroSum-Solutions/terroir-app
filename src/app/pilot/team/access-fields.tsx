@@ -1,6 +1,7 @@
 "use client";
 
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, type AccessRole, type TeamList } from "@/domains/setup/onboarding-contract";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import { INPUT } from "../setup/setup-api";
 
 export const ROLES: AccessRole[] = ["server", "receiver", "manager", "owner"];
@@ -32,10 +33,10 @@ export function AccessFields({ idPrefix, role, venueId, venues, disabled, onChan
       </fieldset>
       {role === "owner" ? null : fixedVenue !== undefined ? <p className="text-control">At <span className="font-medium break-words">{fixedVenue}</span>. To give access at another venue, use the form above.</p> : (
         <label className="block text-control">Venue
-          <select className={INPUT} value={venueId} disabled={disabled} onChange={(event) => onChange({ venueId: event.target.value })}>
+          <SelectField className={INPUT} value={venueId} disabled={disabled} onChange={(event) => onChange({ venueId: event.target.value })}>
             {venueId === "" ? <option value="" disabled>Choose a venue</option> : null}
             {venues.map((venue) => <option key={venue.venueId} value={venue.venueId}>{venue.venueName}</option>)}
-          </select>
+          </SelectField>
         </label>
       )}
     </>

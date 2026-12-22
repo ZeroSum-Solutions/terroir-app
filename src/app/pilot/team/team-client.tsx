@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import { useEffect, useState } from "react";
 import { setupStatusViewSchema, teamListSchema, type SetupStatusView, type TeamList } from "@/domains/setup/onboarding-contract";
 import { CARD, INPUT, PRIMARY_LINK, sendSetup, useSessionRevision } from "../setup/setup-api";
@@ -8,7 +9,7 @@ import { TeamPanel } from "./team-panel";
 
 type Owned = SetupStatusView["owned"];
 type Load =
-  | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-restaurant" } | { kind: "disabled" }
+  | { kind: "loading" } | { kind: "signed-out" } | { kind: "no-restaurant"; works: boolean } | { kind: "disabled" }
   | { kind: "unavailable"; message: string }
   | { kind: "ready"; account: string; owned: Owned; businessName: string; team: TeamList; session: number; version: number };
 
@@ -31,7 +32,7 @@ export function TeamClient() {
       if (status.data.actor === "disabled") { setLoad({ kind: "disabled" }); return; }
       const owned = status.data.owned;
       const business = owned.find((item) => item.businessId === businessId) ?? owned[0];
-      if (!business) { setLoad({ kind: "no-restaurant" }); return; }
+      if (!business) { setLoad({ kind: "no-restaurant", works: status.data.otherAccess }); return; }
       const team = await sendSetup(`/api/pilot/team?businessId=${encodeURIComponent(business.businessId)}`, teamListSchema, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (!team.ok) { setLoad(team.status === 401 ? { kind: "signed-out" } : { kind: "unavailable", message: team.message }); return; }
@@ -48,11 +49,15 @@ export function TeamClient() {
   if (load.kind === "unavailable") return <p role="alert" className="text-control text-risk-ink">{load.message} Reload the page to try again.</p>;
   if (load.kind === "disabled") return <p role="alert" className={CARD}>This account is turned off. Ask the restaurant&apos;s owner to check it.</p>;
   if (load.kind === "no-restaurant") {
-    return (
+    return load.works ? (
       <section className={CARD}>
         <p className="text-control">Only the restaurant&apos;s owner can change who has access. Ask them if something here should be different for you.</p>
         <Link href="/pilot" className={`mt-md ${PRIMARY_LINK}`}>Back to your venue</Link>
-        <p className="mt-md text-control text-ink-soft">Opening your own restaurant? <Link href="/pilot/setup" className="underline focus-ring">Set it up here</Link>.</p>
+      </section>
+    ) : (
+      <section className={CARD}>
+        <p className="text-control">You can give people access once your restaurant is set up.</p>
+        <Link href="/pilot/setup" className={`mt-md ${PRIMARY_LINK}`}>Set up your restaurant</Link>
       </section>
     );
   }
@@ -60,9 +65,9 @@ export function TeamClient() {
     <div className="grid gap-xl">
       {load.owned.length > 1 ? (
         <label className="block text-control">Restaurant
-          <select className={INPUT} value={load.owned.some((item) => item.businessId === businessId) ? businessId! : load.team.businessId} onChange={(event) => setBusinessId(event.target.value)}>
+          <SelectField className={INPUT} value={load.owned.some((item) => item.businessId === businessId) ? businessId! : load.team.businessId} onChange={(event) => setBusinessId(event.target.value)}>
             {load.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
-          </select>
+          </SelectField>
         </label>
       ) : null}
       <TeamPanel key={`${load.account}:${load.team.businessId}`} businessName={load.businessName} team={load.team} version={load.version}
