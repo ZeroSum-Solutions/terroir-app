@@ -39,7 +39,8 @@ export function VenueAccessProvider({ children }: { children: ReactNode }) {
   return <VenueAccessContext.Provider value={{ read, retry }}>{children}</VenueAccessContext.Provider>;
 }
 
-export type VenueAbility = { state: "allowed" } | { state: "checking" } | { state: "unavailable"; retry: () => void }
+/** `capabilities` is missing or null when what this person may do elsewhere at the venue is not known. */
+export type VenueAbility = { state: "allowed"; capabilities?: Capabilities } | { state: "checking" } | { state: "unavailable"; retry: () => void }
   | { state: "denied"; capabilities: Capabilities | null };
 
 /** Without a provider (component tests, embedded use) the screen defers wholly to the server. */
@@ -50,7 +51,7 @@ export function useVenueAbility(tenantId: string, venueId: string, capability: "
   if (read.state === "checking") return { state: "checking" };
   if (read.state === "unavailable") return { state: "unavailable", retry };
   const match = read.contexts.find(context => context.kind === "business" && context.tenantId === tenantId && context.venueId === venueId);
-  if (match?.capabilities[capability]) return { state: "allowed" };
+  if (match?.capabilities[capability]) return { state: "allowed", capabilities: match.capabilities };
   return { state: "denied", capabilities: match?.capabilities ?? null };
 }
 

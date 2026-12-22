@@ -29,6 +29,7 @@ import { AccessNote, useVenueAbility } from "./venue-access";
 export const SAVED = "Saved on this device. Not recorded yet.";
 export const NOT_SAVED = "This device couldn’t save the entry, so it can’t be sent yet. Try saving again.";
 
+const TASKS = [["receive", "Receive stock", "/pilot/receiving"], ["count", "Stock count", "/pilot/count"]] as const;
 export function ServiceClient({ initialScope }: { initialScope?: VenueSelection }) {
   return <StockWorkspaceLoader initialScope={initialScope} preserveOnRefresh>{(data, refresh, readState) => <ServiceWorkspace data={data} refresh={refresh} readState={readState} />}</StockWorkspaceLoader>;
 }
@@ -192,11 +193,14 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const leave = (path: string) => (event: { preventDefault: () => void }) => {
     if (!requestWorkspaceNavigation(`${path}${scopeQuery(selection)}`) || storageBlocked) { event.preventDefault(); setFormNotice({ message: "Finish or check the last entry before leaving this page.", tone: "risk" }); }
   };
+  const caps = ability.state === "allowed" ? ability.capabilities : null;
+  // Someone without Service rights gets their links from the access note; an unknown right shows none.
+  const otherTasks = ability.state === "allowed" ? TASKS.filter(([key]) => !caps || caps[key]) : [];
   const setupLots = data.lots.filter((lot) => lot.materializedCount === 0 && lot.packageCount > 0);
   return <div className="space-y-lg">
     <header className="space-y-sm"><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2>
       <AvailabilityPanel data={data} refresh={refresh} readState={readState} />
-      {ability.state === "denied" ? null : <nav aria-label="Other tasks at this venue" className="flex flex-wrap gap-md">{([["Receive stock", "/pilot/receiving"], ["Stock count", "/pilot/count"]] as const).map(([label, path]) => <Link key={path} className="inline-flex min-h-11 items-center text-control underline focus-ring" href={`${path}${scopeQuery(selection)}`} onClick={leave(path)}>{label}</Link>)}</nav>}</header>
+      {otherTasks.length ? <nav aria-label="Other tasks at this venue" className="flex flex-wrap gap-md">{otherTasks.map(([, label, path]) => <Link key={path} className="inline-flex min-h-11 items-center text-control underline focus-ring" href={`${path}${scopeQuery(selection)}`} onClick={leave(path)}>{label}</Link>)}</nav> : null}</header>
     <AccessNote ability={ability} task="service" viewOnly selection={selection} />
     {canAct || ability.state === "denied" ? <ServiceKeptEntries forms={form.forms} selectedId={selectedId} denied={!canAct} confirmed={last} unanswered={unanswered} bottles={data.bottles} refText={bottleRef} disabled={frozen}
       onRemove={id => { removeEntry(id); statusRef.current?.focus(); }} /> : null}

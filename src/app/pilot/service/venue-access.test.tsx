@@ -41,6 +41,8 @@ describe("service access on the screen", () => {
     expect(container.querySelector(`[data-bottle-id="${bottle.bottleId}"] [data-bottle-action="pour"]`)).not.toBeNull();
     expect(container.textContent).not.toContain("You can’t");
     expect(posts(fetch)).toHaveLength(0);
+    // This person may receive but not count, so only the page that will open for them is linked.
+    expect([...container.querySelectorAll('[aria-label="Other tasks at this venue"] a')].map((link) => link.textContent)).toEqual(["Receive stock"]);
   });
   it("explains a missing Service grant, offers a way to what the person can do and keeps stock view-only", async () => {
     const fetch = transport(async () => Response.json(contexts(false))); await mount();

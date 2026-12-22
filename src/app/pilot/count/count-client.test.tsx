@@ -336,7 +336,7 @@ describe("frozen open and sealed count workflow", () => {
       lots: Array.from({ length: 30 }, (_, index) => ({ ...workspace.lots[0], lotId: id(200 + index) })) };
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(many))); const first = await mount();
     expect(button(first.container, "Start counting (70 lines)").disabled).toBe(true);
-    expect(first.container.textContent).toContain("of 70 countable lines");
+    expect(first.container.textContent).toContain("of 70 lines counted");
     await click(first.container.querySelector<HTMLInputElement>('input[data-count-slice-review]')!);
     expect(button(first.container, "Start counting (70 lines)").disabled).toBe(false);
     await act(async () => first.root.unmount()); roots.splice(roots.indexOf(first.root), 1);
