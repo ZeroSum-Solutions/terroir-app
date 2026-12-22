@@ -241,7 +241,7 @@ describe("real-data service workflow", () => {
     expect(container.textContent).not.toContain("Not recorded yet"); expect(button(container, "Pour").disabled).toBe(true);
     const forms = () => Object.keys(localStorage).map(key => JSON.parse(localStorage.getItem(key)!)).find(value => "forms" in value).forms;
     // While stock is out of date nothing can be saved here, so no button offers to.
-    expect(container.querySelector('form [type="submit"]')!.getAttribute("aria-busy")).not.toBe("true");
+    expect(container.querySelector('form [type="submit"]')).toBeNull();
     expect(button(container, "Done").disabled).toBe(true); expect(quick(container, "pour", secondBottle.bottleId).disabled).toBe(true);
     expect(Object.keys(forms())).toEqual([bottle.bottleId]);
     // Stock loads, but from before the pour: the entry can be cleared and the bottle still takes nothing new.

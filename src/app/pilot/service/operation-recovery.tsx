@@ -12,8 +12,8 @@ function heading(journal: PhysicalJournal): string {
 }
 
 /** What happened to the last entry sent from this device, with the only safe next steps. Empty while nothing needs attention. */
-export function OperationRecovery({ journal, summary = "", busy, blocked, retryBlocked = false, notice, retry, abandon }: {
-  journal: PhysicalJournal | null; summary?: string; busy: boolean; blocked: boolean; retryBlocked?: boolean; notice: string;
+export function OperationRecovery({ journal, summary = "", busy, blocked, retryBlocked = false, saidBelow = false, notice, retry, abandon }: {
+  journal: PhysicalJournal | null; summary?: string; busy: boolean; blocked: boolean; retryBlocked?: boolean; saidBelow?: boolean; notice: string;
   retry: () => void; abandon: () => void;
 }) {
   const status = useRef<HTMLParagraphElement>(null);
@@ -33,9 +33,11 @@ export function OperationRecovery({ journal, summary = "", busy, blocked, retryB
   const title = journal ? heading(journal) : "";
   const said = journal?.status === "confirmed" && summary && ["", "Recorded.", "Already recorded."].includes(notice)
     ? `${summary}. ${notice || "Recorded."}` : notice;
-  return <section ref={card} aria-label="Last entry" className={visible ? `my-md rounded-card border bg-surface p-md ${pending ? "border-risk-ink" : "border-rule shadow-card"}` : ""}>
+  // The screen's own card already shows this outcome, so it is only announced here.
+  const quiet = saidBelow && !pending && !blocked;
+  return <section ref={card} aria-label="Last entry" className={quiet ? "sr-only" : visible ? `my-md rounded-card border bg-surface p-md ${pending ? "border-risk-ink" : "border-rule shadow-card"}` : ""}>
     {title && said === notice && !notice.startsWith(title) ? <p className="text-control font-medium">{title}</p> : null}
-    <p ref={status} tabIndex={-1} role="status" className={`text-control ${said === notice ? "text-ink-soft" : "font-medium"}`}>{said}</p>
+    <p ref={status} tabIndex={-1} role="status" className={`rounded-sm text-control focus-ring ${said === notice ? "text-ink-soft" : "font-medium"}`}>{said}</p>
     {pending ? <div className="mt-sm flex flex-wrap gap-sm">
       {rejected ? <PressButton disabled={busy || blocked} onClick={abandon}>Discard and reload stock</PressButton>
         : <PressButton tone="primary" busy={busy} disabled={busy || blocked || retryBlocked} onClick={retry}>Check and send again</PressButton>}

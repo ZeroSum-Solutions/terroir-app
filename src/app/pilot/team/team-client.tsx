@@ -51,7 +51,7 @@ export function TeamClient() {
   if (load.kind === "no-restaurant") {
     return load.works ? (
       <section className={CARD}>
-        <p className="text-control">Only the restaurant&apos;s owner can change who has access. Ask them if something here should be different for you.</p>
+        <p className="text-control">Only the restaurant’s owner can change who has access. Ask them if something here should be different for you.</p>
         <Link href="/pilot" className={`mt-md ${PRIMARY_LINK}`}>Back to your venue</Link>
       </section>
     ) : (

@@ -29,3 +29,8 @@ export function formatVenueTime(
     : { timeZone, day: "numeric", month: "short", year: "numeric" }).format(at);
   return `${date}, ${time}`;
 }
+
+/** The same time inside a sentence: "today, 6:42 PM". */
+export function venueTimeInSentence(iso: string, now: Date = new Date()): string | null {
+  return formatVenueTime(iso, now)?.replace(/^(Today|Yesterday),/, word => word.toLowerCase()) ?? null;
+}

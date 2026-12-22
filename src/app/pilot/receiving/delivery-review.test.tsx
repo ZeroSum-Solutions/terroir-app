@@ -68,6 +68,10 @@ describe("C9 actual receiving hook with synthetic HTTP", () => {
     await act(async () => state.setQuery("Another unreviewed replacement")); expect(state.delivery.row!.candidate).toBeNull();
     await act(async () => state.delivery.confirm()); await act(async () => state.confirm(event)); expect(bodies).toEqual([]);
   });
+  it("asks for a row, not for storage, when a wine is found before a row of the list is chosen", async () => {
+    await mount(); await act(async () => state.delivery.importText(csv)); await act(async () => state.setQuery("Wine")); await act(async () => state.search(event));
+    expect(state.notice).toBe("Choose the row of the delivery list this wine belongs to first."); expect(bodies).toEqual([]);
+  });
   it("hides previous account review on denial/switch and leaves retained exact scope untouched", async () => {
     await mount(); await act(async () => state.delivery.importText(csv)); await choose(0); denied = true;
     await act(async () => state.search(event)); expect(state.context.kind).toBe("denied"); expect(state.delivery.draft).toBeNull(); expect(bodies).toEqual([]);

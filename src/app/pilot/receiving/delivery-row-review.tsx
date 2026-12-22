@@ -16,7 +16,7 @@ export function DeliveryRowReview({ delivery, disabled }: { delivery: ReturnType
     <legend className="px-xs text-control font-medium">What arrived{listed ? ` · row ${row.sourceRow}` : ""}</legend>
     {listed || !row.candidate ? <p className="break-words text-body-sm text-grey">{row.sourceProduct || row.product}</p> : null}
     {row.legacyReview ? <p className="text-body-sm text-grey">Count entered earlier: {row.legacyReview.packageCount}. Enter what was ordered and what arrived.</p> : null}
-    {allArrived && !locked ? <PressButton onClick={() => delivery.edit({ planned: allArrived, arrived: allArrived, excluded: "0" })}>Ordered {allArrived}, arrived {allArrived}, none turned away</PressButton> : null}
+    {allArrived && !locked ? <PressButton onClick={() => delivery.edit({ planned: allArrived, arrived: allArrived, excluded: "0" })}>All {allArrived} arrived as ordered</PressButton> : null}
     {([ ["planned", "Ordered"], ["arrived", "Arrived"], ["excluded", "Turned away"] ] as const).map(([field, label]) => <label className="block text-control font-medium" key={field} htmlFor={`delivery-${field}`}>{label}<input id={`delivery-${field}`} className={INPUT} type="text" inputMode="numeric" maxLength={10} value={row[field]} onChange={event => delivery.edit({ [field]: event.target.value })} /></label>)}
     {deltas.arrivedMinusPlanned !== null && deltas.acceptedMinusPlanned !== null ? <p className="text-body-sm text-grey">Arrived: {againstOrder(deltas.arrivedMinusPlanned)}. Accepted: {againstOrder(deltas.acceptedMinusPlanned)}.</p> : null}
     {listed && row.candidate ? <p className="break-words text-body-sm text-grey">Matched to {row.candidate.producerName} {row.candidate.wineName} · {row.candidate.volumeMl} ml each.</p> : null}

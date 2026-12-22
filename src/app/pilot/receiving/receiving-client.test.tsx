@@ -179,9 +179,9 @@ describe("ReceivingClient", () => {
     expect(box.textContent).not.toMatch(/row 1|unknown|than ordered/); expect(list()!.parentElement!.className).toContain("text-grey");
     await act(async () => setValue(container.querySelector<HTMLInputElement>("#receiving-count")!, "6"));
     await act(async () => setValue(container.querySelector<HTMLInputElement>("#receiving-source")!, "INV-42"));
-    await act(async () => find("Ordered 6, arrived 6, none turned away")!.click());
+    await act(async () => find("All 6 arrived as ordered")!.click());
     expect(["planned", "arrived", "excluded"].map(name => container.querySelector<HTMLInputElement>(`#delivery-${name}`)!.value)).toEqual(["6", "6", "0"]);
-    expect(find("Ordered 6, arrived 6, none turned away")).toBeUndefined(); expect(list()).toBeNull();
+    expect(find("All 6 arrived as ordered")).toBeUndefined(); expect(list()).toBeNull();
     expect(container.querySelector<HTMLButtonElement>("[data-pilot-receiving-confirm]")!.disabled).toBe(true);
     await act(async () => find("These numbers are right")!.click());
     expect(container.querySelector<HTMLButtonElement>("[data-pilot-receiving-confirm]")!.disabled).toBe(false);
@@ -624,6 +624,28 @@ describe("ReceivingClient", () => {
     expect(bodyOf(fetchMock.mock.calls[4])).toEqual(submitted);
     expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
     expect(pendingCount()).toBe(0);
+  });
+
+  it("leaves nothing of a saved receipt to save twice when the person comes back", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(EXACT()).mockResolvedValueOnce(RECORDED(KEYS[0], 6)).mockResolvedValueOnce(CONTEXT_OK()));
+    let container = await mount(<ReceivingClient />); await search(container, "foucault");
+    expect(container.querySelector("[data-pilot-receiving-search]")!.className).not.toContain("merlot");
+    await act(async () => setValue(container.querySelector("#receiving-count") as HTMLInputElement, "6")); await confirmReceipt(container);
+    expect(container.querySelector("[data-pilot-receiving-recorded]")).not.toBeNull();
+    expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe("");
+    await act(async () => roots.pop()?.unmount()); container.remove();
+    container = await mount(<ReceivingClient />);
+    expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe("");
+    expect(container.querySelector("[data-pilot-receiving-notice]")).toBeNull();
+    expect(container.querySelector("[data-pilot-receiving-search]")!.className).toContain("merlot");
+  });
+
+  it("brings an unfinished receipt back as a note, not as a warning", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(CONTEXT_OK()).mockResolvedValueOnce(EXACT()).mockResolvedValueOnce(CONTEXT_OK()));
+    let container = await mount(<ReceivingClient />); await search(container, "foucault");
+    await act(async () => roots.pop()?.unmount()); container.remove();
+    container = await mount(<ReceivingClient />); const note = container.querySelector("[data-pilot-receiving-notice]")!;
+    expect(note.textContent).toBe("Your unfinished receipt is back."); expect(note.getAttribute("role")).toBe("status"); expect(note.className).not.toContain("risk");
   });
 
   it("keeps an unanswered receipt reachable after receiving access ends, and offers no new one", async () => {

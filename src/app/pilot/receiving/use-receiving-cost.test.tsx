@@ -93,6 +93,8 @@ describe("C8 actual receiving hook private lifecycle", () => {
     await mount(); await startCost(); loseAck = true; await act(async () => value.confirm(event));
     allowed = false; await act(async () => value.confirm(event));
     expect(value.cost.allowed).toBe(false); expect(value.cost.draft).toBeNull(); expect(value.cost.record).toBeNull(); expect(host.textContent).not.toContain("USD 0.00");
+    // The first try did reach stock, so the message must not say otherwise.
+    expect(value.notice).toContain("An earlier try may already be in stock"); expect(value.notice).not.toContain("nothing was saved");
     expect(submissions.length).toBe(1); expect(record?.state).toBe("recorded");
     expect(Array.from({ length: localStorage.length }, (_, n) => localStorage.getItem(localStorage.key(n)!)).join()).not.toMatch(/USD|costMinor|0\.00/);
   });

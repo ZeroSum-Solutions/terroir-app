@@ -29,7 +29,7 @@ describe("stock freshness line", () => {
     const refresh = vi.fn(); const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
     await act(async () => root.render(<AvailabilityPanel data={data} refresh={refresh} />));
     expect(container.querySelectorAll("li")).toHaveLength(0);
-    expect(freshness()).toMatch(/^Stock as of Today, /);
+    expect(freshness()).toMatch(/^Stock as of today, /);
     expect(container.textContent).not.toContain("2026-10-14T"); expect(container.textContent).not.toContain(id(30));
     const button = container.querySelector("button")!;
     expect(button.textContent).toBe("Refresh stock");

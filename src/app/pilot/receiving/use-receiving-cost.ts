@@ -1,4 +1,5 @@
 "use client";
+import { NOTE } from "./receiving-notes";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { costDraftSchema, preparedCostSubmissionSchema, costFreeDraft, upgradeCostDraft, type CostDraft, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
@@ -50,7 +51,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         if (record && record.state !== "abandoned") {
           if (legacyRef.current || !saveCostPointer(record)) throw new Error("cost_recovery_conflict");
           recordId.current = record.id; restoreRef.current(costFreeDraft(record.draft));
-          update({ verification: "verified", checking: false, allowed: true, record, draft: record.draft, boundPending: record.state !== "draft", notice: "The cost you were entering is back." });
+          update({ verification: "verified", checking: false, allowed: true, record, draft: record.draft, boundPending: record.state !== "draft", notice: NOTE.costBack });
         } else {
           if (record?.state === "abandoned" && pointer && !clearCostPointer(partition, pointer)) throw new Error("cost_pointer_unavailable");
           update({ verification: "verified", checking: false, allowed: true });
@@ -203,13 +204,13 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         if (JSON.stringify(remote.draft) !== JSON.stringify(desired)) throw new Error("cost_prepared_review_conflict");
         if (remote.state === "abandoned") {
           const pointer = readCostPointer(intent.partition); if (pointer && !clearCostPointer(intent.partition, pointer)) throw new Error("cost_pointer_unavailable");
-          recordId.current = null; localVersion.current = 0; savedVersion.current = 0; update({ record: null, draft: null, blocked: false, boundPending: false, notice: "The unsent cost was discarded." });
-        } else { if (!saveCostPointer(remote)) throw new Error("cost_pointer_unavailable"); update({ record: remote, draft: remote.draft, blocked: false, boundPending: true, notice: "The receipt you were sending is back, exactly as it was." }); }
+          recordId.current = null; localVersion.current = 0; savedVersion.current = 0; update({ record: null, draft: null, blocked: false, boundPending: false, notice: NOTE.costDiscarded });
+        } else { if (!saveCostPointer(remote)) throw new Error("cost_pointer_unavailable"); update({ record: remote, draft: remote.draft, blocked: false, boundPending: true, notice: NOTE.sendingBack }); }
         savedVersion.current = localVersion.current; return true;
       }
       intent.check(); const retained = await writePrivateCost(intent.partition, { action: "save", id: intent.id, expectedRevision: remote?.revision ?? 0, draft: desired }); intent.check();
       if (!saveCostPointer(retained)) throw new Error("cost_pointer_unavailable");
-      savedVersion.current = localVersion.current; update({ record: retained, draft: desired, blocked: false, boundPending: false, notice: "The latest cost is kept." }); return true;
+      savedVersion.current = localVersion.current; update({ record: retained, draft: desired, blocked: false, boundPending: false, notice: NOTE.costKept }); return true;
     } catch (error) { fail(error, intent.token, intent.epoch); return false; }
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }
   }

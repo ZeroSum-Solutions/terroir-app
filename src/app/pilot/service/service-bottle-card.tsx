@@ -21,7 +21,7 @@ export function actionsFor(row: LocatedBottle, undoable: boolean): Exclude<Servi
     .filter((value): value is "pour" | "waste" | "close" | "undo" => value !== null);
 }
 const ACTION_NAME: Record<Exclude<ServiceAction, "">, string> = { open: "Open bottle", pour: "Pour", waste: "Waste", close: "Close empty bottle", undo: "Undo last" };
-const SUBMIT_NAME: Record<ServiceAction, string> = { "": "Choose what happened", open: "Open this bottle", pour: "Record pour", waste: "Record waste", close: "Close bottle", undo: "Undo last pour or waste" };
+const SUBMIT_NAME: Record<Exclude<ServiceAction, "">, string> = { open: "Open this bottle", pour: "Record pour", waste: "Record waste", close: "Close bottle", undo: "Undo last pour or waste" };
 
 /** One bottle with its quick actions. The chosen bottle shows its entry form below. */
 export function ServiceBottleCard({ row, refText, selected, canAct, quickDisabled, undoable, onPick, children }: {
@@ -66,6 +66,7 @@ export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind,
   const choices = actionsFor(row, undoable);
   return <BottleActionPanel label="Bottle actions" bottleId={row.bottle.bottleId}>
     <form className="space-y-md" onSubmit={event => { event.preventDefault(); onSubmit(); }}>
+      {choices.length && !action && !recorded && !stockBehind ? <p className="text-control">Choose what happened.</p> : null}
       {choices.length ? <div role="group" aria-label="What happened" className="flex flex-wrap gap-sm">
         {choices.map(choice => <PressButton key={choice} aria-pressed={action === choice} className={action === choice ? styles.selectedButton : ""}
           disabled={locked} onClick={() => onChange({ action: choice })}>{ACTION_NAME[choice]}</PressButton>)}
@@ -83,7 +84,7 @@ export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind,
       {outdated && draft ? <p className="text-control text-risk-ink">This bottle changed since you started this entry (it had {draft.bottle.remainingMl} ml, now {row.bottle.remainingMl} ml), so it can’t be recorded as it is. Check this bottle’s history, then cancel and enter it again only if it’s missing.</p> : null}
       {undoGone ? <p className="text-control text-risk-ink">Another entry was recorded since, so “Undo last” no longer applies. Cancel, then undo it from this bottle’s history.</p> : null}
       <div className="flex flex-wrap gap-sm">
-        <PressButton type="submit" tone="primary" busy={busy} disabled={locked || !action || outdated || undoGone}>{SUBMIT_NAME[action]}</PressButton>
+        {action ? <PressButton type="submit" tone="primary" busy={busy} disabled={locked || outdated || undoGone}>{SUBMIT_NAME[action]}</PressButton> : null}
         <PressButton disabled={clearDisabled} onClick={onClear}>{recorded ? "Done" : "Cancel"}</PressButton>
       </div>
     </form>

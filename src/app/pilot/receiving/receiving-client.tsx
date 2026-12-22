@@ -5,11 +5,12 @@ import { useEffect, useRef } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { CsvReview } from "./csv-review";
 import { ReceiptHistory } from "./receipt-history";
+import { isNote } from "./receiving-notes";
 import { useReceiving } from "./use-receiving";
 import { useReceiveAccess } from "./receive-access";
 import { ContextChoicePanel, DeniedPanel, NoReceivePanel, SignedOutPanel, UnavailablePanel } from "./receiving-states";
 import { MatchList, PendingReceipt, ReceiptForm, RecordedReceipt } from "./receiving-results";
-import { INPUT, PANEL, PRIMARY } from "./receiving-styles";
+import { INPUT, PANEL, PRIMARY, SECONDARY } from "./receiving-styles";
 
 /**
  * Receiving, job first: find the wine that arrived, say how many, save. The
@@ -84,12 +85,12 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
             onChange={(event) => setQuery(event.target.value)} placeholder="Producer, wine, vintage or size" value={query} />
         </label>
         <p className="text-body-sm text-grey" id="receiving-query-hint">Type it from the invoice or label. Photos of invoices can’t be read yet.</p>
-        <button aria-busy={busy} className={`${PRIMARY} w-full sm:w-auto`} data-pilot-receiving-search disabled={searchLocked} type="submit">
+        <button aria-busy={busy} className={`${attempt ? SECONDARY : PRIMARY} w-full sm:w-auto`} data-pilot-receiving-search disabled={searchLocked} type="submit">
           {busy ? "Working…" : "Find wine"}
         </button>
       </form>
 
-      {notice ? <p className="break-words text-body-sm text-risk-ink" data-pilot-receiving-notice role="alert">{notice}</p> : null}
+      {notice ? <p className={`break-words text-body-sm ${isNote(notice) ? "text-ink-soft" : "text-risk-ink"}`} data-pilot-receiving-notice role={isNote(notice) ? "status" : "alert"}>{notice}</p> : null}
       {pending || recoveryBlocked ? (
         <p role="status" className="text-body-sm text-grey">
           {recoveryBlocked ? "This browser couldn’t keep or check your receiving entries, so nothing more can be sent yet."

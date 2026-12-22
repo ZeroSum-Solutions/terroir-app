@@ -31,7 +31,7 @@ const render = (input: StockWorkspace) => act(async () => root.render(<VenueWine
 const rows = () => [...container.querySelectorAll<HTMLLIElement>("li")];
 const status = () => container.querySelector('[role="status"]')!.textContent;
 const control = <T extends HTMLElement>(labelStart: string) => [...container.querySelectorAll("label")].find((node) => node.textContent?.startsWith(labelStart))!.querySelector<T>("input, select")!;
-async function type(value: string) { await act(async () => { const input = control<HTMLInputElement>("Filter by");
+async function type(value: string) { await act(async () => { const input = control<HTMLInputElement>("Filter wines");
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); }); }
 async function choose(labelStart: string, value: string) { await act(async () => { const select = control<HTMLSelectElement>(labelStart);
   select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); }); }
@@ -85,7 +85,7 @@ describe("read-only venue wine view", () => {
     const clear = [...container.querySelectorAll("button")].find((node) => node.textContent === "Clear filters")!;
     expect(clear.className).toContain("min-h-11");
     await act(async () => clear.click());
-    expect(control<HTMLInputElement>("Filter by").value).toBe(""); expect(control<HTMLSelectElement>("Place").value).toBe("");
+    expect(control<HTMLInputElement>("Filter wines").value).toBe(""); expect(control<HTMLSelectElement>("Place").value).toBe("");
     expect(control<HTMLSelectElement>("Sort by").value).toBe("name");
     // Each wine row now has its own detail toggle, so only Clear filters must be gone.
     expect(status()).toBe("Showing 2 of 2 wines"); expect(button("Clear filters")).toBeUndefined();

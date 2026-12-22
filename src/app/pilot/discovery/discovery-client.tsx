@@ -8,7 +8,7 @@ import { readAdviceDraft,readAdviceDraftSnapshot,saveAdviceDraft,beginAdviceJour
 import { availableCandidates, searchCandidates, selectedCandidates, shortlistContext, consentBinding, SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
 import { loadDiscovery,requestAdvice,recheckWine,submitAssertion } from "./discovery-api";
 import type { z } from "zod";
-import { formatVenueTime } from "../today/venue-time";
+import { venueTimeInSentence } from "../today/venue-time";
 import { wineLabel } from "./discovery-words";
 import { StockList } from "./stock-list";
 import { AdvicePanel, AdviceResult } from "./advice-panel";
@@ -80,7 +80,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  const adviceOn=workspace.providerStatus==="configured";
  const chooseForFacts=(c:AdviceCandidate)=>{if(draftRef.current)change({assertion:{...draftRef.current.assertion,packageId:c.packageId}});};
  const clearRejected=()=>{if(busyRef.current||blocked)return;try{if(draftRef.current?.journal){const retained=clearAdviceJournal(draftRef.current.journal);if(retained){const snapshot=readAdviceDraftSnapshot(retained.scope);draftRef.current=snapshot.draft;draftRawRef.current=snapshot.raw;setDraft(snapshot.draft);resetAdvice();}else setBlocked(true);}}catch{setBlocked(true);setError("Saved work changed. Nothing was overwritten; check saved work again before editing.");}};
- const checkedAt=formatVenueTime(workspace.observedAt);
+ const checkedAt=venueTimeInSentence(workspace.observedAt);
  const stockList=<StockList stock={stock} visible={visible} task={draft?.task??"pairing"} adviceOn={adviceOn} canFilter={canFilter} selectionIds={selectionIds} selectionNotice={selectionNotice} query={stockQuery} filter={evidenceFilter} busy={busy} blocked={blocked} destination={workspace.scope.venueId===null?"collection":"service"} availability={availability} canChooseForFacts={workspace.canAssertFacts&&!pending} onQuery={v=>{setStockQuery(v);resetAdvice();}} onFilter={v=>{setEvidenceFilter(v);resetAdvice();}} onRefresh={()=>setRevision(v=>v+1)} onToggle={toggleWine} onCheck={c=>void check(c)} onContinue={c=>void continueWine(c)} onChooseForFacts={chooseForFacts}/>;
  return <div className="space-y-md">
 <p className="break-words text-control text-ink-soft"><span className="font-medium text-ink">{workspace.title}</span>{checkedAt?<span className="block">Stock as of {checkedAt}. Looking here doesn’t reserve a bottle.</span>:null}</p>
