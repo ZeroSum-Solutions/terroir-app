@@ -104,9 +104,25 @@ restore its old all-in-one behavior or follow the inherited teardown/reset recip
 [Node launcher](../../scripts/local/dev-local.mjs) are prepared for a later admitted
 start. They require clean execution, verify API/SQL values returned by local status,
 check the database container's project label and loopback-only SQL bindings, and reserve app
-port 3140 without accepting port overrides. Their startup tests use mocked CLIs;
-no actual Next.js, Docker or Supabase launch is proved. Their existence does not
-admit application startup or browser E2E.
+port 3140 without accepting port overrides. Their startup tests use mocked CLIs,
+so a passing test does not prove an actual Next.js, Docker or Supabase launch.
+
+## Private production-mode address
+
+[scripts/local/serve-private.sh](../../scripts/local/serve-private.sh) builds this
+checkout and serves it with `next start` on `127.0.0.1:3145`, against the same
+verified local stack. It takes one flag, the private HTTPS origin people will open:
+
+```bash
+bash scripts/local/serve-private.sh --origin=https://<name>.ts.net:<port>
+tailscale serve --bg --https=<port> http://127.0.0.1:3145
+```
+
+- The origin is fixed when the app is built. A different address needs a new start.
+- Use `tailscale serve` only. Never use `tailscale funnel`: it makes the address public.
+- Put `TERROIR_AGENT_MODEL=guided-demo` in front to answer Ask Terroir from the keyless demo.
+- The database is the shared local stack: `pnpm db:bootstrap --recreate` empties this site too.
+- Synthetic data only. This is a private preview, not a production release.
 
 **Phase 0 commands** (`pnpm db:bootstrap [--recreate]`, `pnpm db:types [--check]`,
 `pnpm verify:phase <paths> [--project=<name>]`) share one host-wide lock,
