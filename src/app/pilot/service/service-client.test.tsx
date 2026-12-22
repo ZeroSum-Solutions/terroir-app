@@ -32,6 +32,7 @@ beforeEach(() => {
 });
 afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function mount() { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(<ServiceClient initialScope={{ businessId: scope.tenantId, venueId: scope.venueId }} />)); return { container, root }; }
+function labelled(container: ParentNode, start: string, end = "") { const found = [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) => { const label = item.getAttribute("aria-label") ?? ""; return label.startsWith(start) && label.endsWith(end); }); if (!found) throw new Error(`Missing button labelled ${start}…${end}`); return found; }
 function button(container: ParentNode, text: string) { const found = [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === text); if (!found) throw new Error(`Missing button ${text}`); return found; }
 async function click(element: HTMLElement) { await act(async () => element.click()); }
 async function type(element: HTMLInputElement, value: string) { await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value); element.dispatchEvent(new Event("input", { bubbles: true })); }); }
@@ -44,7 +45,7 @@ describe("real-data service workflow", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...workspace, bottles: [] })));
     const { container } = await mount();
     expect(container.querySelector('[aria-pressed="true"]')).toBeNull();
-    expect(button(container, "Browse bottle history")).toBeDefined();
+    expect(button(container, "Past bottles and their history")).toBeDefined();
     expect(localStorage.length).toBe(0);
   });
   it("browses a historical bottle without changing the selected service bottle or its retained draft", async () => {
@@ -59,14 +60,14 @@ describe("real-data service workflow", () => {
     vi.stubGlobal("fetch", transport); const { container } = await mount(); await selectPour(container);
     const before = Object.fromEntries(Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!).map(key => [key, localStorage.getItem(key)]));
     const form = container.querySelector("form");
-    await click(button(container, "Browse bottle history"));
-    await click(button(container, `Inspect bottle history · ${historicalId.slice(-8)}`));
+    await click(button(container, "Past bottles and their history"));
+    await click(labelled(container, "Show history:", `bottle ${historicalId.slice(-6)}`));
     expect(container.querySelector("form")).toBe(form);
     expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("125");
     expect(card(container).querySelector("form")).toBe(form);
     expect(Object.fromEntries(Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!).map(key => [key, localStorage.getItem(key)]))).toEqual(before);
-    const historical = container.querySelector('[aria-label="Historical bottle discovery"]')!;
-    expect(historical.textContent).toContain(historicalId); expect(historical.querySelector('input[type="checkbox"]')).toBeNull();
+    const historical = container.querySelector('[aria-label="Past bottles"]')!;
+    expect(historical.textContent).toContain(historicalId.slice(-6)); expect(historical.querySelector('input[type="checkbox"]')).toBeNull();
     expect(transport.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   });
   it("attaches the single reviewed action to its pressed bottle card and keeps its draft visible through search", async () => {
@@ -308,9 +309,9 @@ it("loads history after reload and retries a historical undo with the exact reta
         eventId:id(900),replayed:true,postState:previewServiceCommand(request.command,history.bottle,scope)}});
   }));
   const {container}=await mount(); await click(quick(container,"history")); await click(button(container,"Bottle history"));
-  await click(button(container,`Review undo of 125 ml · ${history.events[0].eventId.slice(-6)}`));
+  await click(labelled(container,"Undo 125 ml pour",`entry ${history.events[0].eventId.slice(-6)}`));
   await click(container.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
-  await click(button(container,"Retain and record historical undo")); expect(sent).toHaveLength(1); expect(container.textContent).toContain("couldn’t confirm this was recorded");
+  await click(button(container,"Put 125 ml back")); expect(sent).toHaveLength(1); expect(container.textContent).toContain("couldn’t confirm this was recorded");
   await click(button(container,"Check and send again")); expect(sent).toHaveLength(2); expect(sent[1]).toBe(sent[0]);
   expect(container.textContent).toContain("Recorded.");
   const command=physicalRequestSchema.parse(JSON.parse(sent[0]));expect(command.command).toMatchObject({kind:"undo",expectedVersion:4,restoreMl:125,reversalOfOperationKey:history.events[0].operationKey});

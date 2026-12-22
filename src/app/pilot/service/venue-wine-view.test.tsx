@@ -42,16 +42,16 @@ describe("read-only venue wine view", () => {
   it("rolls fixture stock into one labelled row per wine and format without fetching", async () => {
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
     await render(data);
-    expect(container.querySelector("h3")!.textContent).toBe("Wines in this venue");
+    expect(container.querySelector("h3")!.textContent).toBe("Every wine here");
     expect(rows()).toHaveLength(2);
     const [first, second] = rows();
     expect(first.textContent).toContain("Coastal Cellars"); expect(first.textContent).toContain("NV · 750 ml");
     expect(value(first, "On hand")).toBe("6"); expect(value(first, "Places")).toBe("Cellar");
     expect(second.textContent).toContain("Syrah Réserve"); expect(second.textContent).toContain("2019 · 750 ml");
-    expect(value(second, "On hand")).toBe("7"); expect(value(second, "Sealed packages")).toBe("6"); expect(value(second, "Unprepared packages")).toBe("6");
-    expect(value(second, "Open bottles")).toBe("1 · 300 ml remaining"); expect(value(second, "Places")).toBe("Bar, Cellar");
+    expect(value(second, "On hand")).toBe("7"); expect(value(second, "Sealed bottles")).toBe("6"); expect(value(second, "Not set up yet")).toBe("6");
+    expect(value(second, "Open bottles")).toBe("1 · 300 ml left"); expect(value(second, "Places")).toBe("Bar, Cellar");
     expect(status()).toBe("Showing 2 of 2 wines");
-    expect(container.textContent).toContain("2 wines · Sealed packages 12 · Open bottles 1 with 300 ml remaining");
+    expect(container.textContent).toContain("2 wines · Sealed bottles 12 · Open bottles 1 with 300 ml left");
     for (const node of container.querySelectorAll("input, select")) expect(node.className).toContain("min-h-12");
     expect(container.textContent).not.toMatch(/cost|price|\$/i);
     expect(fetch).not.toHaveBeenCalled();
@@ -63,9 +63,9 @@ describe("read-only venue wine view", () => {
     await type("");
     await choose("Place", bar);
     expect(rows()).toHaveLength(1);
-    expect(value(rows()[0], "Sealed packages")).toBe("2"); expect(value(rows()[0], "On hand")).toBe("3"); expect(value(rows()[0], "Places")).toBe("Bar");
+    expect(value(rows()[0], "Sealed bottles")).toBe("2"); expect(value(rows()[0], "On hand")).toBe("3"); expect(value(rows()[0], "Places")).toBe("Bar");
     expect(status()).toBe("Showing 1 of 1 wine");
-    expect(container.textContent).toContain("1 wine · Sealed packages 2");
+    expect(container.textContent).toContain("1 wine · Sealed bottles 2");
     expect([...control<HTMLSelectElement>("Place").options].map((option) => option.text)).toEqual(["All places", "Bar", "Cellar"]);
   });
   it("re-sorts by quantity and by vintage", async () => {
@@ -78,7 +78,7 @@ describe("read-only venue wine view", () => {
   });
   it("shows no-stock and no-match states, and Clear filters resets every control", async () => {
     await render({ ...data, bottles: [], lots: [] });
-    expect(status()).toBe("No current stock records observed."); expect(rows()).toHaveLength(0);
+    expect(status()).toBe("No stock recorded here yet."); expect(rows()).toHaveLength(0);
     await render(data);
     await choose("Place", cellar); await choose("Sort by", "vintage"); await type("nothing like this");
     expect(status()).toBe("No wine matches these filters."); expect(rows()).toHaveLength(0);
@@ -95,13 +95,13 @@ describe("read-only venue wine view", () => {
     const unknownOpen: LocatedBottle = { ...open, custodyLocationId: id(33), locationLabel: "Pass", identity: brut, bottle: { ...open.bottle, bottleId: id(102), wineId: brut.wineId } };
     await render({ ...data, bottles: [open, sealedAtShelf, unknownOpen] });
     const [brutRow, syrahRow] = rows();
-    expect(value(brutRow, "On hand")).toBe("Unknown"); expect(value(brutRow, "Sealed packages")).toBe("Unknown");
-    expect(syrahRow.textContent).toContain("Records changed during the read. Refresh."); expect(value(syrahRow, "On hand")).toBe("Unknown");
-    expect(container.textContent).toContain("Sealed packages Unknown");
+    expect(value(brutRow, "On hand")).toBe("Unknown"); expect(value(brutRow, "Sealed bottles")).toBe("Unknown");
+    expect(syrahRow.textContent).toContain("Stock changed while loading. Refresh stock."); expect(value(syrahRow, "On hand")).toBe("Unknown");
+    expect(container.textContent).toContain("Sealed bottles Unknown");
   });
   it("shows the unavailable message and no quantities when identities conflict", async () => {
     await render({ ...data, bottles: [], lots: [lot(syrah, cellar, "Cellar", 4, bottle.lotId), lot({ ...syrah, wineName: "Other" }, bar, "Bar", 2, id(23))] });
-    expect(status()).toBe("Wine view unavailable: records do not agree. Refresh the stock read.");
+    expect(status()).toBe("Wines can’t be listed: stock changed while it was loading. Refresh stock.");
     expect(rows()).toHaveLength(0); expect(container.querySelector("select")).toBeNull();
   });
 });
@@ -117,32 +117,32 @@ describe("read-only wine detail", () => {
   it("opens one wine at a time with per-place quantities and prepared bottles, and closes it", async () => {
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
     await render(withSealed);
-    const toggle = button("Inspect details", wineRow(syrah.packageId))!;
+    const toggle = button("Show places", wineRow(syrah.packageId))!;
     expect(toggle.className).toContain("min-h-11"); expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.textContent).toContain("Hillside Grower Syrah Réserve 2019 750 ml");
     await click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true"); expect(toggle.textContent).toMatch(/^Hide details/);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true"); expect(toggle.textContent).toMatch(/^Hide places/);
     expect(document.getElementById(toggle.getAttribute("aria-controls")!)).toBe(panel());
     expect(panel()!.querySelector("h5")!.textContent).toBe("Syrah Réserve");
     expect(panel()!.textContent).toContain("Hillside Grower"); expect(panel()!.textContent).toContain("2019 · 750 ml");
     expect([...panel()!.querySelectorAll("h6")].map((node) => node.textContent)).toEqual(["Bar", "Cellar"]);
-    expect(value(place(bar), "Sealed packages")).toBe("2"); expect(value(place(bar), "Unprepared packages")).toBe("1");
-    expect(value(place(bar), "Open bottles")).toBe("1 · 300 ml remaining");
+    expect(value(place(bar), "Sealed bottles")).toBe("2"); expect(value(place(bar), "Not set up yet")).toBe("1");
+    expect(value(place(bar), "Open bottles")).toBe("1 · 300 ml left");
     expect([...place(bar).querySelectorAll("li[data-bottle-id]")].map((node) => node.getAttribute("data-bottle-id"))).toEqual([id(100), id(103)]);
     expect(place(bar).querySelector(`li[data-bottle-id="${id(100)}"]`)!.textContent).toContain("Open · 300 of 750 ml");
     expect(place(bar).querySelector('[role="meter"]')!.getAttribute("aria-valuetext")).toBe("300 of 750 ml remaining");
     expect(place(bar).querySelector(`li[data-bottle-id="${id(103)}"]`)!.textContent).toContain("Sealed · 750 of 750 ml");
     expect(place(bar).querySelectorAll('[role="meter"]')).toHaveLength(1);
-    expect(value(place(cellar), "Sealed packages")).toBe("4");
-    expect(place(cellar).textContent).toContain("No individually tracked bottles in this place.");
+    expect(value(place(cellar), "Sealed bottles")).toBe("4");
+    expect(place(cellar).textContent).toContain("No bottles set up one by one in this place.");
     for (const node of panel()!.querySelectorAll("button")) expect(node.className).toContain("min-h-11");
     expect(container.textContent).not.toMatch(/cost|price|\$/i);
     // Opening another wine closes the first one.
-    await click(button("Inspect details", wineRow(brut.packageId))!);
+    await click(button("Show places", wineRow(brut.packageId))!);
     expect(container.querySelectorAll('section[id*="-detail-"]')).toHaveLength(1);
     expect(panel()!.querySelector("h5")!.textContent).toBe("Brut"); expect(toggle.getAttribute("aria-expanded")).toBe("false");
     await click(button("Close", panel()!)!);
-    expect(panel()).toBeNull(); expect(document.activeElement).toBe(button("Inspect details", wineRow(brut.packageId)));
+    expect(panel()).toBeNull(); expect(document.activeElement).toBe(button("Show places", wineRow(brut.packageId)));
     await click(toggle); await click(toggle);
     expect(panel()).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
@@ -151,23 +151,23 @@ describe("read-only wine detail", () => {
     const sealedAtShelf: LocatedBottle = { ...open, bottle: { ...open.bottle, bottleId: id(101), status: "sealed", remainingMl: 750 }, custodyLocationId: id(32), locationLabel: "Shelf" };
     const unknownOpen: LocatedBottle = { ...open, custodyLocationId: id(33), locationLabel: "Pass", identity: brut, bottle: { ...open.bottle, bottleId: id(102), wineId: brut.wineId } };
     await render({ ...data, bottles: [open, sealedAtShelf, unknownOpen] });
-    await click(button("Inspect details", wineRow(brut.packageId))!);
-    expect(value(place(id(33)), "Sealed packages")).toBe("Unknown"); expect(value(place(id(33)), "Unprepared packages")).toBe("Unknown");
-    await click(button("Inspect details", wineRow(syrah.packageId))!);
-    expect(place(id(32)).textContent).toBe("ShelfRecords changed during the read. Refresh.");
+    await click(button("Show places", wineRow(brut.packageId))!);
+    expect(value(place(id(33)), "Sealed bottles")).toBe("Unknown"); expect(value(place(id(33)), "Not set up yet")).toBe("Unknown");
+    await click(button("Show places", wineRow(syrah.packageId))!);
+    expect(place(id(32)).textContent).toBe("ShelfStock changed while loading. Refresh stock.");
     expect(place(id(32)).textContent).not.toMatch(/\d/);
     expect(place(id(32)).querySelector("dl")).toBeNull();
     expect(place(id(32)).querySelector("li[data-bottle-id]")).toBeNull();
-    expect(value(place(cellar), "Sealed packages")).toBe("4");
+    expect(value(place(cellar), "Sealed bottles")).toBe("4");
   });
   it("disambiguates detail button names when two packages share a description", async () => {
     const duplicate: StockIdentity = { ...syrah, packageId: id(99) };
     await render({ ...data, lots: [...data.lots, { ...data.lots[0], lotId: id(98), identity: duplicate }] });
-    const first = button("Inspect details", wineRow(syrah.packageId))!.textContent;
-    const second = button("Inspect details", wineRow(duplicate.packageId))!.textContent;
+    const first = button("Show places", wineRow(syrah.packageId))!.textContent;
+    const second = button("Show places", wineRow(duplicate.packageId))!.textContent;
     expect(first).not.toBe(second);
-    expect(first).toContain(syrah.packageId);
-    expect(second).toContain(duplicate.packageId);
+    expect(first).toContain(syrah.packageId.slice(-6));
+    expect(second).toContain(duplicate.packageId.slice(-6));
   });
   it("mounts read-only history for exactly the chosen bottle only when it is picked", async () => {
     const chosen = { ...bottle, bottleId: id(100) };
@@ -175,7 +175,7 @@ describe("read-only wine detail", () => {
     const fetch = vi.fn(async () => Response.json(historyFixture({ events, bottle: { ...chosen, remainingMl: 300, stateVersion: 2 } })));
     vi.stubGlobal("fetch", fetch);
     await render(withSealed);
-    await click(button("Inspect details", wineRow(syrah.packageId))!);
+    await click(button("Show places", wineRow(syrah.packageId))!);
     expect(fetch).not.toHaveBeenCalled();
     const view = button("View history", place(bar).querySelector(`li[data-bottle-id="${id(100)}"]`)!)!;
     expect(view.className).toContain("min-h-11"); expect(view.getAttribute("aria-expanded")).toBe("false");
@@ -183,23 +183,23 @@ describe("read-only wine detail", () => {
     expect(fetch).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledWith(`/api/pilot/physical/history?businessId=${scope.tenantId}&venueId=${scope.venueId}&bottleId=${id(100)}`, expect.objectContaining({ cache: "no-store" }));
     expect(view.getAttribute("aria-expanded")).toBe("true"); expect(view.textContent).toMatch(/^Hide history/);
-    const history = container.querySelector('section[aria-label="Exact bottle event history"]')!;
+    const history = container.querySelector('section[aria-label="Bottle history entries"]')!;
     expect(history.closest(`li[data-bottle-id="${id(100)}"]`)).not.toBeNull();
-    expect(history.textContent).toContain("History browsing is read-only");
-    expect(button("Review undo", history)).toBeUndefined(); expect(history.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(history.textContent).toContain("Looking at history doesn’t change");
+    expect(button("Undo", history)).toBeUndefined(); expect(history.querySelector('input[type="checkbox"]')).toBeNull();
     await click(view);
-    expect(container.querySelector('section[aria-label="Exact bottle event history"]')).toBeNull();
+    expect(container.querySelector('section[aria-label="Bottle history entries"]')).toBeNull();
     expect(fetch).toHaveBeenCalledOnce();
   });
   it("closes a detail panel when a filter hides its wine and keeps it closed when the wine returns", async () => {
     await render(withSealed);
-    await click(button("Inspect details", wineRow(brut.packageId))!);
+    await click(button("Show places", wineRow(brut.packageId))!);
     expect(panel()).not.toBeNull();
     await type("syrah");
     expect(panel()).toBeNull();
     await type("");
-    expect(panel()).toBeNull(); expect(button("Inspect details", wineRow(brut.packageId))!.getAttribute("aria-expanded")).toBe("false");
-    await click(button("Inspect details", wineRow(syrah.packageId))!);
+    expect(panel()).toBeNull(); expect(button("Show places", wineRow(brut.packageId))!.getAttribute("aria-expanded")).toBe("false");
+    await click(button("Show places", wineRow(syrah.packageId))!);
     await choose("Place", bar);
     expect([...panel()!.querySelectorAll("h6")].map((node) => node.textContent)).toEqual(["Bar"]);
     await choose("Place", cellar);

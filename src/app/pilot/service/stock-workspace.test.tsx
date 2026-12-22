@@ -25,7 +25,7 @@ describe("stock workspace request provenance", () => {
     const next = deferred(); transport.load.mockResolvedValueOnce({ kind: "loaded", data: workspace }).mockReturnValueOnce(next.promise);
     await act(async () => root.render(render())); expect(container.textContent).toContain("Write A");
     await act(async () => root.render(render(selectionB)));
-    expect(container.textContent).not.toContain("Write A"); expect(container.textContent).toContain("Loading authorized");
+    expect(container.textContent).not.toContain("Write A"); expect(container.textContent).toContain("Loading stock");
     await act(async () => next.resolve({ kind: "loaded", data: { ...workspace, context: { businessName: "B", venueName: "B" }, scope: { ...scope, tenantId: selectionB.businessId, venueId: selectionB.venueId } } }));
     expect(container.textContent).toContain("Write B");
   });
@@ -90,7 +90,7 @@ it("requires a new authorized read on A -> B -> A and ignores the departed scope
   await act(async () => root.render(view(selectionA))); expect(container.textContent).not.toContain("Private A");
   await act(async () => departed.resolve({ kind: "loaded", data: { ...workspace, context: { businessName: "B", venueName: "B" }, scope: { ...scope, tenantId: selectionB.businessId, venueId: selectionB.venueId } } }));
   expect(container.textContent).not.toContain("Private B"); expect(container.textContent).not.toContain("Private A");
-  await act(async () => returned.resolve({ kind: "denied" })); expect(container.textContent).toContain("Access is not assigned");
+  await act(async () => returned.resolve({ kind: "denied" })); expect(container.textContent).toContain("doesn’t have access to this venue");
 });
 
 

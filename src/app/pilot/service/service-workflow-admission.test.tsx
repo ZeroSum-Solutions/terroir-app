@@ -65,11 +65,11 @@ async function value(element: HTMLInputElement | HTMLSelectElement, text: string
 function quick(c: HTMLElement, bottleId: string, kind = "history") { const b = c.querySelector<HTMLButtonElement>(`[data-bottle-id="${bottleId}"] [data-bottle-action="${kind}"]`); if (!b) throw new Error(`Missing ${kind} for ${bottleId}`); return b; }
 async function choose(c: HTMLElement, bottleId: string) { await act(async () => quick(c, bottleId).click()); }
 async function selectPour(c: HTMLElement, target = open) { await act(async () => quick(c, target.bottleId, "pour").click()); await value(c.querySelector<HTMLInputElement>('form input[inputmode="numeric"]')!, "125"); }
-async function placement() { const c = await mount(<VenuePlacesPanel actorUserId={user} scope={scope} selected={null} locked={false} onCommitted={() => {}} />); await click(c, "Venue places and sealed placement"); return c; }
+async function placement() { const c = await mount(<VenuePlacesPanel actorUserId={user} scope={scope} selected={null} locked={false} onCommitted={() => {}} />); await click(c, "Places and moving bottles"); return c; }
 async function create(c: HTMLElement) {
   await value(c.querySelector<HTMLSelectElement>('[aria-label="Parent place"]')!, id(11));
   await value(c.querySelector<HTMLInputElement>('[aria-label="Place name"]')!, "New room review");
-  await act(async () => c.querySelector<HTMLInputElement>('[aria-label="I reviewed the exact placement"]')!.click());
+  await act(async () => c.querySelector<HTMLInputElement>('[aria-label="I checked this place change"]')!.click());
 }
 function realReceipt(request: PhysicalRequest) {
   if (request.action !== "service") throw new Error("Service fixture required");
@@ -147,7 +147,7 @@ describe("two visible clients and absent/delayed storage events", () => {
     });
     const actual = admission.assertWorkflowAdmissionCurrent;
     vi.spyOn(admission, "assertWorkflowAdmissionCurrent").mockImplementation((...args) => { try { return actual(...args); } finally { checked.resolve(); } });
-    await click(a, "Retain and record placement"); await entered.promise;
+    await click(a, "Add place"); await entered.promise;
     if (mode === "form") await selectPour(b, other); // B's form was absent from A's loaded stock.
     else {
       await selectPour(b); const saved = readServiceForm(localStorage, user, scope)!;
@@ -158,7 +158,7 @@ describe("two visible clients and absent/delayed storage events", () => {
     const serviceRaw = localStorage.getItem(serviceFormKey(user, scope)), journalRaw = localStorage.getItem(physicalRecoveryKey(user, scope, "service"));
     await act(async () => { await finish(); await checked.promise; });
     expect(readVenuePlaceRecovery(user, scope).journal?.status).toBe("uncertain");
-    expect(a.textContent).toContain("Keep the original request and current text");
+    expect(a.textContent).toContain("Your text is still here; reload the page");
     expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(serviceRaw);
     expect(localStorage.getItem(physicalRecoveryKey(user, scope, "service"))).toBe(journalRaw);
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
@@ -200,12 +200,12 @@ describe("two visible clients and absent/delayed storage events", () => {
       if (init?.method === "POST") { body = String(init.body); dispatched.resolve(); return ack.promise; }
       return Response.json(url.startsWith("/api/pilot/places") ? places : data);
     }));
-    await click(a, "Retain and record placement"); await dispatched.promise;
+    await click(a, "Add place"); await dispatched.promise;
     await selectPour(b, other); const y = localStorage.getItem(serviceFormKey(user, scope));
     const request = JSON.parse(body) as typeof createRequest;
     const response = Response.json({ actorUserId: user, scope, canonicalRequest: body, requestSha256: await venuePlaceSha256(body), receipt: placeReceipt(request) });
     await act(async () => ack.resolve(response));
-    expect(a.textContent).toContain("Placement confirmed"); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
+    expect(a.textContent).toContain("Place change recorded"); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
     expect(readVenuePlaceRecovery(user, scope).journal?.status).toBe("confirmed");
   });
   it("preserves its own completed form and receipt until an explicit exact-byte clear", async () => {

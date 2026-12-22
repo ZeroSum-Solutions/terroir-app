@@ -86,5 +86,5 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
   }
   const matched = editor.identity === identity;
   return { editor, form: matched ? editor.form : empty, ready: matched && editor.status === "ready", current, save, retry, reload, getServiceWork,
-    recoveryNotice: matched && editor.status === "unavailable" ? "Bottle forms could not be recovered. No new request can submit." : "" };
+    recoveryNotice: matched && editor.status === "unavailable" ? "Saved entries on this device couldn’t be read, so nothing new can be sent. Reload the page." : "" };
 }

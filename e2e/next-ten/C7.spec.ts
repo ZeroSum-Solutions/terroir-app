@@ -8,7 +8,7 @@ for (const matrix of MATRIX) test(`C7 fresh additive private-free inventory CSV 
     const [download, response] = await Promise.all([
       page.waitForEvent("download"),
       page.waitForResponse(r => new URL(r.url()).pathname === "/api/pilot/stock/export" && r.request().method() === "GET"),
-      keyActivate(page.getByRole("button", { name: "Export current inventory", exact: true })),
+      keyActivate(page.getByRole("button", { name: "Download stock list", exact: true })),
     ]);
     expect(response.ok()).toBe(true);
     expect(download.suggestedFilename()).toMatch(new RegExp(`^terroir-inventory-${c.bound.scope.venueId}-[0-9]{8}T[0-9]{6}Z\\.csv$`));

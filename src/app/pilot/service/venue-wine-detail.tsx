@@ -8,9 +8,10 @@ import { buildVenueWineDetail, type VenueWineDetailBottle, type VenueWineDetailP
 import { vintageText } from "@/domains/custody/venue-wines";
 import { BottleGauge } from "./bottle-gauge";
 import { BottleHistory } from "./bottle-history";
+import { shortRef } from "./service-words";
 
 const known = (value: number | null) => value ?? "Unknown";
-const CONFLICT = "Records changed during the read. Refresh.";
+const CONFLICT = "Stock changed while loading. Refresh stock.";
 
 type Props = {
   data: StockWorkspace; rows: AvailabilityRow[]; packageId: string; placeId: string;
@@ -37,7 +38,7 @@ export function VenueWineDetail({ data, rows, packageId, placeId, panelId, place
       </div>
       <PressButton onClick={onClose}>Close<span className="sr-only"> wine detail</span></PressButton>
     </div>
-    <p className="mt-xs text-control text-grey">Read-only. Quantities come from the current stock read.</p>
+    <p className="mt-xs text-control text-grey">For looking only. Numbers are from the stock loaded on this page.</p>
     <ul aria-label="Places holding this wine" className="mt-sm grid gap-sm">
       {detail.places.map((place) => <DetailPlace key={place.custodyLocationId} place={place} panelId={panelId}
         label={placeText.get(place.custodyLocationId) ?? place.label} data={data} bottleId={bottleShown ? bottleId : null}
@@ -54,12 +55,12 @@ function DetailPlace({ place, label, panelId, data, bottleId, toggle }: {
     <h6 className="break-words text-body-lg font-medium text-mark">{label}</h6>
     {place.conflicting ? <p role="status" className="mt-xs text-control text-risk-ink">{CONFLICT}</p> : <>
       <dl className="mt-xs grid grid-cols-2 gap-sm text-control">
-        <div><dt className="text-ink-soft">Sealed packages</dt><dd className="font-mono">{known(place.sealedPackages)}</dd></div>
-        <div><dt className="text-ink-soft">Unprepared packages</dt><dd className="font-mono">{known(place.unpreparedPackages)}</dd></div>
-        <div className="col-span-2"><dt className="text-ink-soft">Open bottles</dt><dd><span className="font-mono">{place.openBottles}</span> · {place.remainingOpenMl} ml remaining</dd></div>
+        <div><dt className="text-ink-soft">Sealed bottles</dt><dd className="font-mono">{known(place.sealedPackages)}</dd></div>
+        <div><dt className="text-ink-soft">Not set up yet</dt><dd className="font-mono">{known(place.unpreparedPackages)}</dd></div>
+        <div className="col-span-2"><dt className="text-ink-soft">Open bottles</dt><dd><span className="font-mono">{place.openBottles}</span> · {place.remainingOpenMl} ml left</dd></div>
       </dl>
-      {place.bottles.length === 0 ? <p className="mt-sm text-control text-ink-soft">No individually tracked bottles in this place.</p>
-        : <ul aria-label={`Prepared bottles in ${label}`} className="mt-sm grid gap-sm">
+      {place.bottles.length === 0 ? <p className="mt-sm text-control text-ink-soft">No bottles set up one by one in this place.</p>
+        : <ul aria-label={`Set-up bottles in ${label}`} className="mt-sm grid gap-sm">
           {place.bottles.map((item) => <DetailBottle key={item.bottleId} item={item} data={data} historyId={`${panelId}-history-${item.bottleId}`}
             expanded={bottleId === item.bottleId} toggle={() => toggle(item.bottleId)} />)}
         </ul>}
@@ -75,9 +76,9 @@ function DetailBottle({ item, data, historyId, expanded, toggle }: {
       {item.status === "open" ? <BottleGauge remainingMl={item.remainingMl} capacityMl={item.capturedCapacityMl} /> : null}
       <div className="min-w-0 flex-1">
         <p className="text-control font-medium">{item.status === "open" ? "Open" : "Sealed"} · {item.remainingMl} of {item.capturedCapacityMl} ml</p>
-        <p className="break-all font-mono text-control text-ink-soft">{item.bottleId}</p>
+        <p className="font-mono text-control text-ink-soft">Bottle {shortRef(item.bottleId)}</p>
         <PressButton className="mt-xs" aria-expanded={expanded} aria-controls={expanded ? historyId : undefined} onClick={toggle}>
-          {expanded ? "Hide history" : "View history"}<span className="sr-only"> of bottle {item.bottleId}</span>
+          {expanded ? "Hide history" : "View history"}<span className="sr-only"> of bottle {shortRef(item.bottleId)}</span>
         </PressButton>
       </div>
     </div>

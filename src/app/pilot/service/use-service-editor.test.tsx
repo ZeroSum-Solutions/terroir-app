@@ -100,7 +100,7 @@ describe("committed service editor capability", () => {
     await render();
     expect(current.ready).toBe(false);
     expect(current.editor.status).toBe("unavailable");
-    expect(current.recoveryNotice).toContain("could not be recovered");
+    expect(current.recoveryNotice).toContain("couldn’t be read");
 
     getItem.mockRestore();
     await act(async () => { expect(current.retry()).toBe("saved"); });

@@ -7,6 +7,7 @@ import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { filterVenueWines, sortVenueWines, summarizeVenueWines, venuePlaces, venueWineTotals, vintageText,
   type VenuePlaceOption, type VenueWine, type VenueWineOrder } from "@/domains/custody/venue-wines";
 import { VenueWineDetail } from "./venue-wine-detail";
+import { shortRef } from "./service-words";
 
 // Same input classes as the service search and action controls.
 const INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
@@ -43,8 +44,8 @@ export function VenueWineView({ data }: { data: StockWorkspace }) {
   const view = useMemo(() => summary && { ...summary, shown: sortVenueWines(filterVenueWines(summary.inPlace, query), order) }, [summary, query, order]);
   const clear = () => { setQuery(""); setPlaceId(""); setOrder("name"); };
   return <section aria-labelledby="venue-wines-heading" className="@container rounded-card border border-edge bg-surface p-md">
-    <h3 id="venue-wines-heading" className="font-serif text-subheading">Wines in this venue</h3>
-    {!view ? <p role="status" className="mt-sm text-control text-risk-ink">Wine view unavailable: records do not agree. Refresh the stock read.</p>
+    <h3 id="venue-wines-heading" className="font-serif text-subheading">Every wine here</h3>
+    {!view ? <p role="status" className="mt-sm text-control text-risk-ink">Wines can’t be listed: stock changed while it was loading. Refresh stock.</p>
       : <VenueWineList data={data} view={view} query={query} order={order} setQuery={setQuery} setPlaceId={setPlaceId} setOrder={setOrder} clear={clear} />}
   </section>;
 }
@@ -68,11 +69,11 @@ function VenueWineList({ data, view, query, order, setQuery, setPlaceId, setOrde
   for (const wine of view.shown) { const desc = wineDesc(wine); descCounts.set(desc, (descCounts.get(desc) ?? 0) + 1); }
   const buttonLabel = (wine: VenueWine) => {
     const desc = wineDesc(wine);
-    return (descCounts.get(desc) ?? 0) > 1 ? `${desc} (${wine.packageId})` : desc;
+    return (descCounts.get(desc) ?? 0) > 1 ? `${desc} (${shortRef(wine.packageId)})` : desc;
   };
   return <>
     {empty ? null : <>
-      <p aria-label="Totals for the wines shown" className="mt-xs text-control text-grey">{totals.wines} {totals.wines === 1 ? "wine" : "wines"} · Sealed packages {known(totals.sealedPackages)} · Open bottles {totals.openBottles} with {totals.remainingOpenMl} ml remaining</p>
+      <p aria-label="Totals for the wines shown" className="mt-xs text-control text-grey">{totals.wines} {totals.wines === 1 ? "wine" : "wines"} · Sealed bottles {known(totals.sealedPackages)} · Open bottles {totals.openBottles} with {totals.remainingOpenMl} ml left</p>
       <div className="mt-md grid gap-sm sm:grid-cols-3">
         <label className="block text-control font-medium">Filter by producer, wine, vintage, format or place<input type="search" maxLength={200} className={`${INPUT} mt-xs`} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <label className="block text-control font-medium">Place<select className={`${INPUT} mt-xs`} value={view.activePlace} onChange={(event) => setPlaceId(event.target.value)}>
@@ -81,12 +82,12 @@ function VenueWineList({ data, view, query, order, setQuery, setPlaceId, setOrde
           {ORDERS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
       </div>
     </>}
-    <p role="status" aria-label="Wine view results" className="mt-md text-control text-ink-soft">{empty ? "No current stock records observed."
+    <p role="status" aria-label="Wine view results" className="mt-md text-control text-ink-soft">{empty ? "No stock recorded here yet."
       : view.shown.length === 0 ? "No wine matches these filters." : `Showing ${view.shown.length} of ${view.inPlace.length} ${view.inPlace.length === 1 ? "wine" : "wines"}`}</p>
     {!empty && view.shown.length === 0 ? <PressButton className="mt-sm" onClick={clear}>Clear filters</PressButton> : null}
     {view.shown.length > 0 ? <>
       <div aria-hidden="true" className={`mt-md hidden border-b border-rule pb-xs text-caption font-semibold uppercase text-ink-soft ${ROW}`}>
-        <span>Wine</span><span className={COLUMNS}><span>On hand</span><span>Sealed packages</span><span>Unprepared packages</span><span>Open bottles</span><span>Places</span></span>
+        <span>Wine</span><span className={COLUMNS}><span>On hand</span><span>Sealed bottles</span><span>Not set up yet</span><span>Open bottles</span><span>Places</span></span>
       </div>
       <ul aria-label="Wines by bottle format" className="mt-sm grid gap-sm @4xl:mt-0 @4xl:gap-0">
         {view.shown.map((wine) => <li key={wine.packageId} data-package-id={wine.packageId} className={`min-w-0 rounded-card border border-rule p-sm @4xl:rounded-none @4xl:border-0 @4xl:border-b @4xl:px-0 @4xl:py-sm ${ROW}`}>
@@ -97,17 +98,17 @@ function VenueWineList({ data, view, query, order, setQuery, setPlaceId, setOrde
           </div>
           <dl className={`mt-sm text-control @4xl:mt-0 ${COLUMNS}`}>
             <div><dt className={LABEL}>On hand</dt><dd className="font-mono">{known(wine.onHand)}</dd></div>
-            {wine.conflicting ? <div className="col-span-2"><dt className="sr-only">Sealed packages</dt><dd className="text-risk-ink">Records changed during the read. Refresh.</dd></div> : <>
-              <div><dt className={LABEL}>Sealed packages</dt><dd className="font-mono">{known(wine.sealedPackages)}</dd></div>
-              <div><dt className={LABEL}>Unprepared packages</dt><dd className="font-mono">{known(wine.unpreparedPackages)}</dd></div>
+            {wine.conflicting ? <div className="col-span-2"><dt className="sr-only">Sealed bottles</dt><dd className="text-risk-ink">Stock changed while loading. Refresh stock.</dd></div> : <>
+              <div><dt className={LABEL}>Sealed bottles</dt><dd className="font-mono">{known(wine.sealedPackages)}</dd></div>
+              <div><dt className={LABEL}>Not set up yet</dt><dd className="font-mono">{known(wine.unpreparedPackages)}</dd></div>
             </>}
-            <div><dt className={LABEL}>Open bottles</dt><dd><span className="font-mono">{wine.openBottles}</span> · {wine.remainingOpenMl} ml remaining</dd></div>
+            <div><dt className={LABEL}>Open bottles</dt><dd><span className="font-mono">{wine.openBottles}</span> · {wine.remainingOpenMl} ml left</dd></div>
             <div className="col-span-2 min-w-0 @4xl:col-span-1"><dt className={LABEL}>Places</dt><dd className="break-words text-mark">{wine.places.map((place) => placeText.get(place.custodyLocationId) ?? place.label).join(", ")}</dd></div>
           </dl>
           <PressButton id={toggleId(wine.packageId)} className="mt-sm @4xl:col-span-2 @4xl:justify-self-start" aria-expanded={selected === wine.packageId}
             aria-controls={selected === wine.packageId ? `${prefix}-detail-${wine.packageId}` : undefined}
             onClick={() => setSelected((current) => current === wine.packageId ? null : wine.packageId)}>
-            {selected === wine.packageId ? "Hide details" : "Inspect details"}<span className="sr-only"> for {buttonLabel(wine)}</span>
+            {selected === wine.packageId ? "Hide places" : "Show places"}<span className="sr-only"> for {buttonLabel(wine)}</span>
           </PressButton>
           {selected === wine.packageId ? <VenueWineDetail data={data} rows={view.rows} packageId={wine.packageId} placeId={view.activePlace}
             panelId={`${prefix}-detail-${wine.packageId}`} placeText={placeText} onClose={() => close(wine.packageId)} /> : null}

@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function transport(workspaces: () => Promise<Response>) {
-  const fetch = vi.fn(async (url: string) => url.startsWith("/api/pilot/workspaces") ? workspaces() : Response.json(workspace));
+  const fetch = vi.fn(async (url: string, _init?: RequestInit) => url.startsWith("/api/pilot/workspaces") ? workspaces() : Response.json(workspace));
   vi.stubGlobal("fetch", fetch); return fetch;
 }
 const mount = () => act(async () => root.render(<VenueAccessProvider><ServiceClient initialScope={{ businessId: scope.tenantId, venueId: scope.venueId }} /></VenueAccessProvider>));
@@ -53,7 +53,7 @@ describe("service access on the screen", () => {
     expect(link.getAttribute("href")).toBe(`/pilot/receiving?businessId=${scope.tenantId}&venueId=${scope.venueId}`);
     expect(container.textContent).not.toMatch(/Set up received bottles/);
     expect(container.querySelector<HTMLDetailsElement>("details")?.open).toBe(true);
-    expect(container.textContent).toContain("Wines in this venue");
+    expect(container.textContent).toContain("Every wine here");
     expect(posts(fetch)).toHaveLength(0);
   });
   it("offers no action while access is still being checked", async () => {
