@@ -10,8 +10,8 @@ describe("PWA manifest contract", () => {
       description: "Wine management for upscale restaurants.",
       start_url: "/",
       display: "standalone",
-      background_color: "#F4F5F6",
-      theme_color: "#F4F5F6",
+      background_color: "#edf0f5",
+      theme_color: "#edf0f5",
       icons: [
         {
           src: "/icons/icon-192.png",
