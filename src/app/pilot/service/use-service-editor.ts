@@ -2,13 +2,25 @@
 import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CustodyScope } from "@/domains/custody/contract";
 import type { LocalServiceWork } from "@/domains/custody/workflow-admission";
-import { readServiceFormSnapshot, saveServiceFormAgainst, serviceFormKey, type ServiceForm, type ServiceFormSnapshot } from "@/domains/custody/service-form";
+import { readServiceFormSnapshot, saveServiceFormAgainst, serviceFormKey, serviceFormMeaningful, type ServiceForm, type ServiceFormSnapshot } from "@/domains/custody/service-form";
+import { readPhysicalJournalSnapshot } from "@/domains/custody/physical-recovery";
+import { entryMatchesCommand } from "./service-kept-entries";
 import { useWorkspaceAccess } from "./workspace-access";
 import { operationStorage } from "./use-physical-operation";
 
 type Identity = Readonly<{ actorUserId: string; scope: CustodyScope }>;
 type Editor = Readonly<{ identity: Identity; generation: number; revision: number; form: ServiceForm;
-  snapshot: ServiceFormSnapshot | null; status: "recovering" | "ready" | "unsaved" | "unavailable" }>;
+  snapshot: ServiceFormSnapshot | null; status: "recovering" | "ready" | "unsaved" | "unavailable"; conflict?: boolean }>;
+
+/** Whether taking over the stored record would change an entry still being filled in here. One the server has
+    already confirmed is finished, so replacing it loses nothing. */
+function interruptsEntry(shown: ServiceForm, stored: ServiceForm | null, identity: Identity): boolean {
+  const id = shown.selectedId, mine = id ? shown.forms[id] : undefined;
+  if (!id || !mine || !serviceFormMeaningful(mine)) return false;
+  if (stored?.selectedId === id && JSON.stringify(stored.forms[id]) === JSON.stringify(mine)) return false;
+  const journal = readPhysicalJournalSnapshot(operationStorage(), identity.actorUserId, identity.scope, "service").journal;
+  return !(journal?.status === "confirmed" && journal.request.action === "service" && entryMatchesCommand(mine, journal.request.command));
+}
 
 /** The displayed form and its original minted storage token commit together. */
 export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
@@ -17,6 +29,7 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
   const identity = useMemo<Identity>(() => ({ actorUserId, scope: { actorId, tenantId, venueId } }), [actorUserId, actorId, tenantId, venueId]);
   const empty = useMemo<ServiceForm>(() => ({ version: 1, actorUserId, scope: identity.scope, selectedId: null, forms: {} }), [identity, actorUserId]);
   const [editor, setEditor] = useState<Editor>(() => ({ identity, generation: 0, revision: 0, form: empty, snapshot: null, status: "recovering" }));
+  const [adoptions, setAdoptions] = useState(0);
   const generation = useRef(0), active = useRef<{ identity: Identity; generation: number } | null>(null);
   const permission = useRef<Editor | null>(null);
   const recoverable = useRef<Editor | null>(null);
@@ -45,8 +58,8 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
     // No writable snapshot/ref is published before this complete payload commits.
     startTransition(() => setEditor(recovered));
   }, [identity, actorUserId, empty]);
-  // Another window on this device shares these entries. Everything shown by a ready editor is already saved, so
-  // taking over the newer record loses nothing; an unsaved or unreadable editor is left alone for its own recovery.
+  // Another window on this device shares these entries. An idle window follows what was saved there. One with an
+  // unfinished entry keeps it on screen and says so; it can't save or send over the other window's record.
   useEffect(() => {
     const key = serviceFormKey(actorUserId, identity.scope);
     const adopt = (event: StorageEvent) => {
@@ -56,6 +69,8 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
         const snapshot = readServiceFormSnapshot(operationStorage(), actorUserId, identity.scope);
         if (snapshot.raw === shown.snapshot?.raw) return;
         permission.current = null;
+        if (interruptsEntry(shown.form, snapshot.value, identity)) { setEditor({ ...shown, revision: shown.revision + 1, status: "unsaved", conflict: true }); return; }
+        setAdoptions(count => count + 1);
         setEditor({ ...shown, revision: shown.revision + 1, form: snapshot.value ?? empty, snapshot });
       } catch { /* The next save still compares with what is stored and refuses. */ }
     };
@@ -82,7 +97,7 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
     recoverable.current = null;
     try {
       const snapshot = readServiceFormSnapshot(operationStorage(), actorUserId, identity.scope);
-      setEditor({ ...editor, revision: editor.revision + 1, form: snapshot.value ?? empty, snapshot, status: "ready" });
+      setEditor({ ...editor, revision: editor.revision + 1, form: snapshot.value ?? empty, snapshot, status: "ready", conflict: false });
       return "ready";
     } catch {
       setEditor({ ...editor, revision: editor.revision + 1, form: empty, snapshot: null, status: "unavailable" });
@@ -90,7 +105,7 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
     }
   }
   function retry(): "saved" | "unsaved" | "unavailable" | "blocked" {
-    if (!canRecover()) return "blocked";
+    if (!canRecover() || editor.conflict) return "blocked";
     if (editor.status === "unavailable") return reload() === "ready" ? "saved" : "unavailable";
     recoverable.current = null;
     const snapshot = editor.snapshot ? saveServiceFormAgainst(operationStorage(), editor.snapshot, editor.form) : null;
@@ -101,6 +116,7 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
     return current() ? { form: editor.form, failedSave: false } : { form: null, failedSave: true };
   }
   const matched = editor.identity === identity;
-  return { editor, form: matched ? editor.form : empty, ready: matched && editor.status === "ready", current, save, retry, reload, getServiceWork,
-    recoveryNotice: matched && editor.status === "unavailable" ? "Saved entries on this device couldn’t be read, so nothing new can be sent. Reload the page." : "" };
+  return { editor, adoptions, form: matched ? editor.form : empty, ready: matched && editor.status === "ready", current, save, retry, reload, getServiceWork,
+    recoveryNotice: matched && editor.status === "unavailable" ? "Saved entries on this device couldn’t be read, so nothing new can be sent. Reload the page."
+      : matched && editor.conflict ? "These entries were changed in another window on this device, so what’s shown here can’t be saved or sent. Load the other window’s entries, then check them." : "" };
 }

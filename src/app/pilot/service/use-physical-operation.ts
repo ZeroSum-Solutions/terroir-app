@@ -61,8 +61,16 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    setNotice(next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count started. Stock has not changed yet.":request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.")
     :next.journal?.status==="uncertain"?"We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.":next.journal?.status==="stale"?"Not recorded: stock changed since you started. Discard it and reload to try again.":"Not recorded: this entry doesn’t match what is stored. Discard it and reload to try again.");
    if(next.journal?.status==="confirmed")callback.current(next.journal.request);
-  }catch{if(accessCurrent()&&epoch===generation.current){setBlocked(true);setNotice(channel==="count"?"The saved count changed in another tab or couldn’t be checked. Nothing more can be sent; reload the page to get it back.":"This device couldn’t keep track of the entry. It is still saved; reload the page, then check and send again.");}}
+  }catch{if(accessCurrent()&&epoch===generation.current&&!settledElsewhere(request)){setBlocked(true);setNotice(channel==="count"?"The saved count changed in another tab or couldn’t be checked. Nothing more can be sent; reload the page to get it back.":"This device couldn’t keep track of the entry. It is still saved; reload the page, then check and send again.");}}
   finally{if(accessCurrent()&&epoch===generation.current){busyRef.current=false;setBusy(false);}}
+ }
+ /** Another window sent the same saved service entry and stored its answer first: take that answer instead of blocking. */
+ function settledElsewhere(request:PhysicalRequest){
+  if(channel!=="service")return false;
+  try{const storage=operationStorage(),token=readPhysicalJournalSnapshot(storage,actorUserId,{actorId,tenantId,venueId},channel),stored=token.journal;
+   if(!stored||!["confirmed","stale","conflict"].includes(stored.status)||stored.canonicalRequest!==canonicalPhysicalRequest(request))return false;
+   restore(token,storage);setNotice(stored.status==="confirmed"?"Recorded.":"");if(stored.status==="confirmed")callback.current(stored.request);return true;
+  }catch{return false;}
  }
  function abandonRejected(){if(!accessCurrent()||busyRef.current||!snapshot.current)return;try{const next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice("Discarded. Stock is reloading; enter it again once it shows.");callback.current();}catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");}}
  function isRetainedCurrent(){try{if(!accessCurrent()||!snapshot.current)return false;assertPhysicalSnapshot(operationStorage(),snapshot.current);return true;}catch{return false;}}

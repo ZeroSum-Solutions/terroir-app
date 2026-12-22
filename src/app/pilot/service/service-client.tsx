@@ -47,6 +47,9 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const reason = draft?.reason ?? "";
   const sameBottlePresent = draft?.sameBottlePresent ?? false;
   const [formNotice, setFormNotice] = useState<{ message: string; tone: "risk" | "retained" }>({ message: "", tone: "retained" });
+  // A note about this window's own entry no longer applies once another window's entries replace it.
+  const [adoptions, setAdoptions] = useState(editor.adoptions);
+  if (adoptions !== editor.adoptions) { setAdoptions(editor.adoptions); setFormNotice({ message: "", tone: "retained" }); }
   const submittingRef = useRef(false);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);

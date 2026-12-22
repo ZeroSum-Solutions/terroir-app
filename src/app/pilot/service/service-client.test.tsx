@@ -40,6 +40,8 @@ function serviceSearch(container: ParentNode) { return container.querySelector<H
 function quick(container: ParentNode, kind: string, bottleId = bottle.bottleId) { const found = container.querySelector<HTMLButtonElement>(`[data-bottle-id="${bottleId}"] [data-bottle-action="${kind}"]`); if (!found) throw new Error(`Missing ${kind} for ${bottleId}`); return found; }
 const card = (container: ParentNode, bottleId = bottle.bottleId) => container.querySelector<HTMLLIElement>(`li[data-bottle-id="${bottleId}"]`)!;
 async function selectPour(container: HTMLElement) { await click(quick(container, "pour")); await type(container.querySelector('input[inputmode="numeric"]')!, "125"); }
+/** Browsers tell every other window about each stored change; jsdom has one window, and one that is up to date ignores it. */
+const tellWindows = () => act(async () => { for (const key of Object.keys(localStorage)) window.dispatchEvent(new StorageEvent("storage", { key })); });
 describe("real-data service workflow", () => {
   it("offers historical bottle discovery after a fresh session without selecting service stock", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...workspace, bottles: [] })));
@@ -299,18 +301,54 @@ describe("real-data service workflow", () => {
     }));
     const one = (await mount()).container; await selectPour(one);
     const two = (await mount()).container; expect(two.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("125");
-    const tell = () => act(async () => { for (const key of Object.keys(localStorage)) window.dispatchEvent(new StorageEvent("storage", { key })); });
     await click(button(one, "Record pour")); await vi.waitFor(() => expect(card(one).textContent).toContain("Your last entry for this bottle is recorded."));
-    await tell(); expect(two.querySelector('[aria-label="Last entry"]')!.textContent).toContain("Recorded");
+    await tellWindows(); expect(two.querySelector('[aria-label="Last entry"]')!.textContent).toContain("Recorded");
     await click(button(two, "Refresh stock")); await vi.waitFor(() => expect(card(two).textContent).toContain(`${bottle.remainingMl - 125} ml left`));
     expect(card(two).textContent).toContain("Your last entry for this bottle is recorded."); expect(two.textContent).not.toContain("This bottle changed since");
     await type(serviceSearch(two), "No matching wine"); expect(two.textContent).not.toContain("unsent entry");
-    await click(button(one, "Done")); await tell();
+    await click(button(one, "Done")); await tellWindows();
     // Cleared and replaced elsewhere: this window shows the new entry and can still save to it.
-    await click(quick(one, "pour", secondBottle.bottleId)); await type(one.querySelector('input[inputmode="numeric"]')!, "50"); await tell();
+    await click(quick(one, "pour", secondBottle.bottleId)); await type(one.querySelector('input[inputmode="numeric"]')!, "50"); await tellWindows();
     expect(two.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("50");
     await type(two.querySelector('input[inputmode="numeric"]')!, "60"); expect(two.textContent).not.toContain("couldn’t save");
     expect(button(two, "Record pour").disabled).toBe(false);
+  });
+  it("keeps an entry being typed when another window changes it, and saves nothing over that window", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(workspace)));
+    const amount = (root: HTMLElement) => root.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!;
+    const one = (await mount()).container; await selectPour(one);
+    const two = (await mount()).container; await type(amount(two), "50"); const theirs = JSON.stringify(localStorage);
+    await tellWindows();
+    expect(amount(one).value).toBe("125"); expect(one.textContent).toContain("changed in another window"); expect(button(one, "Record pour").disabled).toBe(true);
+    await type(amount(one), "1251"); expect(JSON.stringify(localStorage)).toBe(theirs);
+    await click(button(one, "Load the other window’s entries")); expect(amount(one).value).toBe("50"); expect(one.textContent).not.toContain("changed in another window");
+    await type(amount(one), "60"); expect(button(one, "Record pour").disabled).toBe(false);
+  });
+  it("drops its own “not recorded yet” note once another window has recorded and cleared the entry", async () => {
+    let stock = workspace;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(stock);
+      const { postState, response } = answer(physicalRequestSchema.parse(JSON.parse(String(init.body)))); stock = withBottle(postState); return response();
+    }));
+    const one = (await mount()).container; await selectPour(one); expect(one.textContent).toContain("Not recorded yet");
+    const two = (await mount()).container; await click(button(two, "Record pour")); await vi.waitFor(() => expect(card(two).textContent).toContain("is recorded."));
+    await tellWindows(); await click(button(two, "Done")); await tellWindows();
+    expect(one.textContent).not.toContain("Not recorded yet"); expect(one.querySelector('input[inputmode="numeric"]')).toBeNull(); expect(one.textContent).not.toContain("changed in another window");
+  });
+  it("takes the answer another window already stored when both check the same unanswered pour", async () => {
+    let stock = workspace; const waiting: Array<() => void> = []; let lost = false;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(stock);
+      if (!lost) { lost = true; throw new Error("lost"); }
+      const { postState, response } = answer(physicalRequestSchema.parse(JSON.parse(String(init.body)))); await new Promise<void>(resolve => waiting.push(resolve)); stock = withBottle(postState); return response();
+    }));
+    const one = (await mount()).container; await selectPour(one); await click(button(one, "Record pour")); await vi.waitFor(() => expect(one.textContent).toContain("Check and send again"));
+    const two = (await mount()).container;
+    await click(button(one, "Check and send again")); await click(button(two, "Check and send again")); await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    await act(async () => waiting[0]()); await vi.waitFor(() => expect(one.querySelector('[aria-label="Last entry"]')!.textContent).toContain("Recorded"));
+    await tellWindows(); await act(async () => waiting[1]());
+    await vi.waitFor(() => expect(two.querySelector('[aria-label="Last entry"]')!.textContent).toContain("Recorded")); expect(two.textContent).not.toContain("reload the page");
+    await vi.waitFor(() => expect(button(two, "Done").disabled).toBe(false));
   });
   it("won't offer a saved Undo last once another entry has been recorded", async () => {
     let stock = workspace; const sent: string[] = [];

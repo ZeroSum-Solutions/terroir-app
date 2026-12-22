@@ -11,14 +11,14 @@ export function ServiceStorageControls({ editor, storageBlocked, disabled, onNot
 }) {
   if (!storageBlocked) return null;
   if (editor.editor.status === "unsaved") return <div className="flex flex-wrap gap-sm">
-    <PressButton disabled={disabled} onClick={() => {
+    {editor.editor.conflict ? null : <PressButton disabled={disabled} onClick={() => {
       const result = editor.retry();
       if (result === "saved") onNotice({ message: "Saved on this device. Not recorded yet.", tone: "retained" });
       else if (result === "unsaved") onNotice({ message: "Still couldn’t save on this device. Storage may be full or changed in another tab.", tone: "risk" });
-    }}>Try saving again</PressButton>
+    }}>Try saving again</PressButton>}
     <PressButton disabled={disabled} onClick={() => {
       if (editor.reload() === "ready") onNotice({ message: "Loaded the entries saved on this device.", tone: "retained" });
-    }}>Reload saved entries</PressButton>
+    }}>{editor.editor.conflict ? "Load the other window’s entries" : "Reload saved entries"}</PressButton>
   </div>;
   if (editor.editor.status === "unavailable") return <div className="flex flex-wrap gap-sm">
     <PressButton disabled={disabled} onClick={() => {
