@@ -175,6 +175,14 @@ describe("CountProposalCard", () => {
     expect(container.textContent).not.toContain("Someone with count access");
   });
 
+  it("offers the latest when someone else already closed the count", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(answer(409, { code: "AGENT_PROPOSAL_CLOSED", message: "This is already closed." })));
+    await renderCard();
+    await act(async () => button("Confirm count")!.click());
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("This is already closed.");
+    expect(button("Show the latest")).toBeDefined();
+  });
+
   it("displays stale-version conflict errors clearly and reloads fresh proposal on demand", async () => {
     const fresh = viewFixture({ status: "stale" });
     const fetchMock = vi.fn()

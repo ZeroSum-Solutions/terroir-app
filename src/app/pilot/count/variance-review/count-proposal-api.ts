@@ -39,6 +39,7 @@ const refusalSchema = z.object({ code: z.string().optional(), message: z.string(
 export const STALE_VERSION_CODES = new Set<string>([
   "AGENT_COUNT_BASIS_CHANGED",
   "AGENT_PROPOSAL_DIGEST_MISMATCH",
+  "AGENT_PROPOSAL_CLOSED",
 ]);
 
 export function buildProposalQuery(selection?: VenueSelection, extra?: Record<string, string>): string {
