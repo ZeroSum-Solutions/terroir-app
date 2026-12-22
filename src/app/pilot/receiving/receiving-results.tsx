@@ -90,16 +90,19 @@ type AttemptProps = {
   receiving: Receiving;
   scope: PilotScopeView;
   rowLocked: boolean;
+  ended?: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onConfirm: (event: FormEvent<HTMLFormElement>) => void;
 };
 
-/** The quantity, the reference and the save: the receipt itself. */
-export function ReceiptForm({ receiving, scope, rowLocked, headingRef, onConfirm }: AttemptProps) {
+/** The quantity, the reference and the save: the receipt itself.
+    With `ended` (receiving access gone) it only recovers: nothing new can be entered or saved. */
+export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headingRef, onConfirm }: AttemptProps) {
   const { attempt, packageCount, setPackageCount, sourceRef, setSourceRef, cost, delivery, busy, pending, recoveryBlocked } = receiving;
   if (!attempt) return null;
   const kind = attempt.candidate.packageKind;
-  const fieldLocked = pending !== null || recoveryBlocked || rowLocked;
+  const fieldLocked = pending !== null || recoveryBlocked || rowLocked || ended;
+  const canSend = !ended || pending !== null || rowLocked;
   const label = busy ? "Saving…" : pending ? "Retry saved receipt" : packageCount === "0" ? "Keep the row: none accepted"
     : delivery.row?.status === "prepared" ? "Send the saved receipt again" : "Save to stock";
   return (
@@ -127,11 +130,11 @@ export function ReceiptForm({ receiving, scope, rowLocked, headingRef, onConfirm
         <DeliveryRowReview delivery={delivery} disabled={busy || fieldLocked} />
         <ReceivingCostReview cost={cost} canDiscard={!busy && !recoveryBlocked} disabled={busy || fieldLocked} />
         {packageCount === "0" && cost.draft ? <p className="text-body-sm text-grey">Keeping a row with none accepted drops its unsent cost. The cost already saved stays on the server.</p> : null}
-        <button aria-busy={busy} className={`${PRIMARY} w-full sm:w-auto`} data-pilot-receiving-confirm
+        {canSend ? <button aria-busy={busy} className={`${PRIMARY} w-full sm:w-auto`} data-pilot-receiving-confirm
           disabled={busy || recoveryBlocked || Boolean(packageCount !== "0" && cost.draft && !cost.draft.costConfirmed) || Boolean(!pending && (!delivery.row || delivery.row.confirmedRevision !== delivery.row.revision))}
           type="submit">
           {label}
-        </button>
+        </button> : null}
       </form>
     </section>
   );

@@ -8,7 +8,8 @@ import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { ReceivingCostReview } from "./receiving-cost-review";
 import { privateCostRecordSchema, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
-vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: async () => ({ canReceive: true, canCorrect: true }) }));
+const access = vi.hoisted(() => ({ read: async () => ({ canReceive: true, canCorrect: true }) }));
+vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: () => access.read() }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/receiving", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/app/(app)/theme-toggle", () => ({ ThemeToggle: () => null }));
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -71,6 +72,7 @@ async function startCost() {
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear(); sessionStorage.clear(); record = null; allowed = true; actor = scope.actorUserId; loseAck = false; submissions = []; writes = []; deferCommit = null;
+  access.read = async () => ({ canReceive: true, canCorrect: true });
   let key = 30; vi.stubGlobal("crypto", { randomUUID: () => id(key++) }); vi.stubGlobal("fetch", vi.fn(fetcher));
 });
 afterEach(async () => { if (root) await act(async () => root!.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -359,5 +361,29 @@ describe("C8 captured ownership after every asynchronous intent boundary", () =>
     await replaceActor(id(99)); const before = JSON.stringify(value.cost.record), writeCount = writes.length;
     await act(async () => { held.resolve(response({})); await result; });
     expect(JSON.stringify(value.cost.record)).toBe(before); expect(writes).toHaveLength(writeCount); expect(value.cost.phase).toBe("idle"); expect(submissions).toEqual([]);
+  });
+});
+describe("receiving access that ends while a private review is not kept", () => {
+  it("keeps the retry within reach, saves nothing new, and closes once the review is kept", async () => {
+    // A finished review from before keeps the screen open while access is still being read.
+    await mount(true); await input("#receiving-query", "Wine"); await click("Find wine");
+    await act(async () => root!.unmount()); root = null; host.remove();
+    let deny: () => void = () => {};
+    access.read = () => new Promise((resolve) => { deny = () => resolve({ canReceive: false, canCorrect: false }); });
+    await mount(true);
+    if (!host.querySelector("#receiving-source")) { await input("#receiving-query", "Wine"); await click("Find wine"); }
+    let failing = true;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => failing && String(raw).includes("cost-draft") && init?.method === "POST" ? response({}, 503) : fetcher(raw, init));
+    await click("Add optional cost per package");
+    await act(async () => { deny(); });
+    const confirm = () => host.querySelector("[data-pilot-receiving-confirm]");
+    const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry retaining private review");
+    expect(host.textContent).toContain("Keep this page open until your entries below are kept.");
+    expect(confirm()).toBeNull(); expect(host.querySelector<HTMLInputElement>("#receiving-query")?.disabled).toBe(true);
+    expect(host.querySelector<HTMLInputElement>("#receiving-count")?.disabled).toBe(true);
+    expect(retry()?.disabled).toBe(false); expect(requestWorkspaceNavigation("/pilot/today")).toBe(false);
+    failing = false; await act(async () => retry()!.click());
+    expect(host.querySelector("[data-pilot-receiving-no-receive]")).not.toBeNull();
+    expect(requestWorkspaceNavigation("/pilot/today")).toBe(true); expect(submissions).toEqual([]);
   });
 });

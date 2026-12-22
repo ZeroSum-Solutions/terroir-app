@@ -101,8 +101,10 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       {lookup?.kind === "not_found" ? (
         <p className="text-body text-grey" role="status">No wine in this venue’s catalog matches that search. Try the producer’s name alone.</p>
       ) : null}
-      {denied ? <p role="status" className="text-body-sm text-grey">Your receiving access at this venue has ended. The save below may already be in stock. Ask an owner to restore your access, then send it again.</p> : null}
-      {denied && !pending && !rowLocked && !cost.boundPending ? null : <ReceiptForm receiving={receiving} scope={scope} rowLocked={rowLocked} headingRef={resultHeadingRef} onConfirm={confirm} />}
+      {denied ? <p role="status" className="text-body-sm text-grey">Your receiving access at this venue has ended. {pending || rowLocked || cost.boundPending
+        ? "The save below may already be in stock. Ask an owner to restore your access, then send it again."
+        : "Keep this page open until your entries below are kept."}</p> : null}
+      <ReceiptForm receiving={receiving} scope={scope} rowLocked={rowLocked} ended={denied} headingRef={resultHeadingRef} onConfirm={confirm} />
       <RecordedReceipt receiving={receiving} scope={scope} headingRef={resultHeadingRef}
         onAnother={() => { receiveAnother(); document.getElementById("receiving-query")?.focus(); }} />
 

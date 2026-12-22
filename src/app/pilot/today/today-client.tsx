@@ -192,11 +192,12 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
   const countsLoaded = load.countStatus === "loaded";
   const empty = load.proposals.length + load.countProposals.length === 0;
 
+  const partial = load.proposals.length >= LIST_LIMIT || load.countProposals.length >= LIST_LIMIT;
   return (
     <div className="flex min-w-0 flex-col gap-lg">
       <TodaySummary
-        text={summaryText(waitingReceiving, waitingCounts, countsLoaded)}
-        partial={load.proposals.length >= LIST_LIMIT || load.countProposals.length >= LIST_LIMIT}
+        text={summaryText(waitingReceiving, waitingCounts, countsLoaded, partial)}
+        partial={partial}
         waiting={waitingReceiving + waitingCounts > 0}
         countsLoaded={countsLoaded}
         onAsk={openAssistant}

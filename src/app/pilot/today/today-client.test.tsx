@@ -299,6 +299,8 @@ describe("TodayClient unified inbox", () => {
       : Promise.resolve(json(200, { scope, proposals })))));
     await renderToday();
     expect(container.textContent).toContain("so older items may still be waiting");
+    expect(container.querySelector("[role='status']")?.textContent).toBe("None of the newest items needs a decision.");
+    expect(container.textContent).not.toContain("Nothing needs a decision.");
     await act(async () => root.unmount());
     root = createRoot(container);
     proposals = full.slice(1);

@@ -12,15 +12,19 @@ const LINK = "inline-flex min-h-11 items-center rounded-pill border border-rule 
 /** The server returns at most this many receipts and this many counts, newest first (0172). */
 export const LIST_LIMIT = 100;
 
-function itemsNeed(n: number) { return `${n} ${n === 1 ? "item needs" : "items need"} a decision.`; }
-
-export function summaryText(waitingReceiving: number, waitingCounts: number, countsLoaded: boolean): string {
+/**
+ * `partial`: a list came back full, so older items may exist. The line then speaks
+ * only for what is listed and never gives an all-clear.
+ */
+export function summaryText(waitingReceiving: number, waitingCounts: number, countsLoaded: boolean, partial = false): string {
+  const need = (n: number, one: string, many: string) => `${partial ? "At least " : ""}${n} ${n === 1 ? `${one} needs` : `${many} need`} a decision.`;
   if (!countsLoaded) {
-    const receipts = waitingReceiving === 0 ? "No receipts need a decision." : `${waitingReceiving} ${waitingReceiving === 1 ? "receipt needs" : "receipts need"} a decision.`;
-    return `${receipts} Counts can't be checked right now.`;
+    const none = partial ? "None of the newest receipts needs a decision." : "No receipts need a decision.";
+    return `${waitingReceiving === 0 ? none : need(waitingReceiving, "receipt", "receipts")} Counts can't be checked right now.`;
   }
   const total = waitingReceiving + waitingCounts;
-  return total === 0 ? "Nothing needs a decision." : itemsNeed(total);
+  if (total > 0) return need(total, "item", "items");
+  return partial ? "None of the newest items needs a decision." : "Nothing needs a decision.";
 }
 
 /** The one line a manager reads first, with the only Ask Terroir trigger on this screen. */
@@ -31,7 +35,7 @@ export function TodaySummary({ text, partial = false, waiting, countsLoaded, onA
     <div className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
       <div className="flex flex-wrap items-center justify-between gap-md">
         <div className="flex min-w-0 items-center gap-sm">
-          <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${waiting ? "bg-lit" : "bg-ready"}`} />
+          <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${waiting || partial ? "bg-lit" : "bg-ready"}`} />
           <p role="status" className="text-body-sm font-medium text-ink sm:text-control">{text}</p>
         </div>
         <PressButton tone="primary" size="md" onClick={onAsk}>
