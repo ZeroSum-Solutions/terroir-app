@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { SetupRefusal, SetupUnavailable } from "@/adapters/pilot/setup/onboarding";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
-import { pilotBodyResponse, readPilotJson } from "@/lib/pilot/request-body";
+import { PilotBodyError, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
 import { createClient } from "@/lib/supabase/server";
 
@@ -43,8 +43,15 @@ export async function setupRoute<T>(work: (session: Session) => Promise<T>, resp
 }
 
 export function setupErrorResponse(error: unknown): Response {
-  const body = pilotBodyResponse(error);
-  if (body) return body;
+  if (error instanceof PilotBodyError) {
+    // The same codes and headers as every other setup answer; never the submitted body.
+    const [status, code, message] = error.reason === "too_large"
+      ? [413, "SETUP_REQUEST_TOO_LARGE", "That is too much to send at once. Send up to 200 wines at a time."] as const
+      : error.reason === "timeout"
+        ? [408, "SETUP_REQUEST_TIMEOUT", "The request did not finish sending. Try again."] as const
+        : [400, "SETUP_REQUEST_INVALID", SETUP_REFUSALS.SETUP_REQUEST_INVALID.message] as const;
+    return Response.json({ code, message }, { status, headers: NO_STORE });
+  }
   if (error instanceof SetupInputError) return Response.json({ code: "SETUP_REQUEST_INVALID", message: SETUP_REFUSALS.SETUP_REQUEST_INVALID.message }, { status: 400, headers: NO_STORE });
   if (error instanceof SetupRefusal) {
     const refusal = SETUP_REFUSALS[error.code];

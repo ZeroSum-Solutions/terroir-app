@@ -111,6 +111,14 @@ describe("create a restaurant", () => {
     expect(mocks.rpc).toHaveBeenCalledTimes(4);
   });
 
+  it("treats a refused isolation level as a server fault, not a retry or a sign-in", async () => {
+    mocks.rpc.mockResolvedValue(refusal("25001", "SETUP_READ_COMMITTED_REQUIRED"));
+    const response = await POST(post("/api/pilot/setup", body));
+    expect(response.status).toBe(503);
+    expect((await response.json()).code).toBe("SETUP_UNAVAILABLE");
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+  });
+
   it("treats an unknown database error as unconfirmed", async () => {
     mocks.rpc.mockResolvedValue(refusal("XX000", "boom"));
     const response = await POST(post("/api/pilot/setup", body));
@@ -208,10 +216,49 @@ describe("team", () => {
     expect(json.message).not.toMatch(/exist|found|disabled|deleted/i);
   });
 
+  it.each([
+    ["22023", "TEAM_ACCOUNT_UNAVAILABLE"], ["22023", "TEAM_SELF"], ["42501", "SETUP_NOT_OWNER"], ["55000", "TEAM_LAST_OWNER"], ["XX000", "boom"],
+  ])("never echoes the submitted email (%s %s)", async (code, message) => {
+    mocks.rpc.mockResolvedValue(refusal(code, message));
+    const response = await SET_ACCESS(post("/api/pilot/team", { businessId: id(1), venueId: id(2), email: "Private.Person@example.test", role: "server" }));
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect((await response.text()).toLowerCase()).not.toContain("private.person");
+  });
+
+  it("does not echo an invalid email either", async () => {
+    const response = await SET_ACCESS(post("/api/pilot/team", { businessId: id(1), venueId: id(2), email: "Private.Person", role: "server" }));
+    expect(response.status).toBe(400);
+    expect((await response.text()).toLowerCase()).not.toContain("private.person");
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
   it("refuses removing the last owner", async () => {
     mocks.rpc.mockResolvedValue(refusal("55000", "TEAM_LAST_OWNER"));
     const response = await REVOKE(post("/api/pilot/team/revoke", { businessId: id(1), grantId: id(7) }));
     expect(response.status).toBe(409);
     expect((await response.json()).message).toBe("A restaurant needs at least one owner. Add another owner first.");
+  });
+});
+
+describe("request bodies", () => {
+  it("answers an oversized body with 413, a code, no-store and Vary: Cookie, before the database", async () => {
+    const wines = Array.from({ length: 200 }, () => ({ producer: "P".repeat(700), wine: "W", vintageKind: "unknown", volumeMl: 750 }));
+    const response = await WINES(post("/api/pilot/setup/wines", { requestKey: id(9), businessId: id(1), venueId: id(2), wines }));
+    expect(response.status).toBe(413);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("vary")).toBe("Cookie");
+    const json = await response.json();
+    expect(json.code).toBe("SETUP_REQUEST_TOO_LARGE");
+    expect(json.message).not.toMatch(/operation|retained/i);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it("answers broken JSON with a code and the setup headers", async () => {
+    const response = await SET_ACCESS(post("/api/pilot/team", "{\"email\":\"private.person@example.test\""));
+    expect(response.status).toBe(400);
+    expect(response.headers.get("vary")).toBe("Cookie");
+    const text = await response.text();
+    expect(JSON.parse(text).code).toBe("SETUP_REQUEST_INVALID");
+    expect(text).not.toContain("private.person");
   });
 });
