@@ -4,7 +4,12 @@
 // security, with ordinary signed-in clients only: a restaurant created by an account with no grants,
 // a concurrent double submit with one request key, the workspace and receiving catalogue it unlocks,
 // owner-only refusals for the wrong user, another business and a venue-scoped "owner" label, a disabled
-// actor, an account with no actor, concurrent venue writes, and team access given, changed and removed.
+// actor, an account with no actor, concurrent venue writes, team access given, changed and removed, and two owners
+// removing each other at the same moment (one owner always remains).
+//
+// NOT HERE: a REPEATABLE READ caller and a stock write holding the owner's actor row. PostgREST always runs
+// READ COMMITTED, and the owner SQL helper runs one guarded transaction at a time, so neither can be staged from this
+// file. The SQL suite checks the source shape of both; the review drills ran them against the local stack.
 // The SQL suite supabase/tests/restaurant_onboarding.test.sql covers the remaining refusals, the
 // last-owner rule and the role map row by row.
 //
@@ -183,6 +188,38 @@ describe.skipIf(!runLive).sequential("restaurant onboarding against the live sch
     expect((await revokeTeamAccess(owner, { businessId: business.businessId, grantId })).outcome).toBe("unchanged");
     expect(await refusal(revokeTeamAccess(member, { businessId: business.businessId, grantId }))).toBe("SETUP_NOT_OWNER");
   }, 60_000);
+
+  test("two owners removing each other at once always leave one owner", async () => {
+    const first = await signIn(fixture, "noGrant");
+    const [business] = (await readSetupStatus(first)).owned;
+    const second = await signIn(fixture, "a2");
+    const ownerGrantOf = async (client: typeof first, email: string) =>
+      (await readTeam(client, business.businessId)).members.find((row) => row.role === "owner" && row.email?.toLowerCase() === email.toLowerCase())!.grantId;
+    const liveOwners = () => ownerQuery(`select count(*) from public.scope_grants where tenant_id = ${sqlLiteral(business.businessId)}
+      and scope_kind = 'business_all' and role_label = 'owner' and revoked_at is null`);
+    for (let round = 0; round < 3; round += 1) {
+      await setTeamAccess(first, { businessId: business.businessId, venueId: null, email: fixture.actors.a2.email, role: "owner" });
+      expect(liveOwners()).toEqual(["2"]);
+      const firstGrant = await ownerGrantOf(first, fixture.actors.noGrant.email);
+      const secondGrant = await ownerGrantOf(first, fixture.actors.a2.email);
+      const outcomes = await Promise.allSettled([
+        revokeTeamAccess(first, { businessId: business.businessId, grantId: secondGrant }),
+        revokeTeamAccess(second, { businessId: business.businessId, grantId: firstGrant }),
+      ]);
+      expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+      const lost = outcomes.find((outcome) => outcome.status === "rejected");
+      const code = lost?.status === "rejected" && lost.reason instanceof SetupRefusal ? lost.reason.code : String(lost?.status === "rejected" && lost.reason);
+      expect(["SETUP_NOT_OWNER", "TEAM_LAST_OWNER"]).toContain(code);
+      expect(liveOwners()).toEqual(["1"]);
+      // Put the first account back as the only owner for the tests after this one.
+      if (outcomes[1].status === "fulfilled") {
+        await setTeamAccess(second, { businessId: business.businessId, venueId: null, email: fixture.actors.noGrant.email, role: "owner" });
+        await revokeTeamAccess(first, { businessId: business.businessId, grantId: secondGrant });
+      }
+      expect((await readSetupStatus(first)).owned.map((row) => row.businessId)).toEqual([business.businessId]);
+    }
+    expect(liveOwners()).toEqual(["1"]);
+  }, 120_000);
 
   test("a disabled owner is refused everything but reading its own status", async () => {
     const restore = disableActor(fixture, "noGrant");
