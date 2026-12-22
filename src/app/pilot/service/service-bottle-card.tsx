@@ -59,6 +59,8 @@ export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind,
 }) {
   const action = recorded ? "" : draft?.action ?? "";
   const outdated = !recorded && !awaiting && entryOutdated(row, draft);
+  /** A saved “Undo last” whose pour is no longer the last entry has nothing to undo. */
+  const undoGone = action === "undo" && !undoable && !awaiting && !outdated;
   const choices = actionsFor(row, undoable);
   return <BottleActionPanel label="Bottle actions" bottleId={row.bottle.bottleId}>
     <form className="space-y-md" onSubmit={event => { event.preventDefault(); onSubmit(); }}>
@@ -77,8 +79,9 @@ export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind,
       {recorded || stockBehind ? <p className="text-control">Your last entry for this bottle is recorded.{stockBehind ? " Refresh stock to see the new level before recording more." : choices.length ? " Choose what happened next, or press Done." : ""}</p> : null}
       {awaiting && !busy ? <p className="text-control">Sent, but not confirmed yet. It may already be recorded, so don’t enter it again: use “Check and send again” above.</p> : null}
       {outdated && draft ? <p className="text-control text-risk-ink">This bottle changed since you started this entry (it had {draft.bottle.remainingMl} ml, now {row.bottle.remainingMl} ml), so it can’t be recorded as it is. Check this bottle’s history, then cancel and enter it again only if it’s missing.</p> : null}
+      {undoGone ? <p className="text-control text-risk-ink">Another entry was recorded since, so “Undo last” no longer applies. Cancel, then undo it from this bottle’s history.</p> : null}
       <div className="flex flex-wrap gap-sm">
-        <PressButton type="submit" tone="primary" busy={busy} disabled={locked || !action || outdated}>{SUBMIT_NAME[action]}</PressButton>
+        <PressButton type="submit" tone="primary" busy={busy} disabled={locked || !action || outdated || undoGone}>{SUBMIT_NAME[action]}</PressButton>
         <PressButton disabled={clearDisabled} onClick={onClear}>{recorded ? "Done" : "Cancel"}</PressButton>
       </div>
     </form>

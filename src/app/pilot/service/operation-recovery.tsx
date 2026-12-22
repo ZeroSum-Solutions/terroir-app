@@ -5,7 +5,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
 
 function heading(journal: PhysicalJournal): string {
-  if (journal.status === "confirmed") return "Recorded";
+  if (journal.status === "confirmed") return journal.request.action === "begin_count" ? "Count started" : journal.request.action === "materialize" ? "Bottles set up" : "Recorded";
   if (journal.status === "stale") return "Not recorded: stock changed first";
   if (journal.status === "conflict") return "Not recorded: this entry was refused";
   return "Waiting for confirmation";

@@ -2,7 +2,7 @@
 import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CustodyScope } from "@/domains/custody/contract";
 import type { LocalServiceWork } from "@/domains/custody/workflow-admission";
-import { readServiceFormSnapshot, saveServiceFormAgainst, type ServiceForm, type ServiceFormSnapshot } from "@/domains/custody/service-form";
+import { readServiceFormSnapshot, saveServiceFormAgainst, serviceFormKey, type ServiceForm, type ServiceFormSnapshot } from "@/domains/custody/service-form";
 import { useWorkspaceAccess } from "./workspace-access";
 import { operationStorage } from "./use-physical-operation";
 
@@ -44,6 +44,22 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
     } catch { recovered = { ...current, revision: 0, form: empty, snapshot: null, status: "unavailable" }; }
     // No writable snapshot/ref is published before this complete payload commits.
     startTransition(() => setEditor(recovered));
+  }, [identity, actorUserId, empty]);
+  // Another window on this device shares these entries. Everything shown by a ready editor is already saved, so
+  // taking over the newer record loses nothing; an unsaved or unreadable editor is left alone for its own recovery.
+  useEffect(() => {
+    const key = serviceFormKey(actorUserId, identity.scope);
+    const adopt = (event: StorageEvent) => {
+      const shown = permission.current;
+      if (event.key !== null && event.key !== key || !shown || shown.identity !== identity) return;
+      try {
+        const snapshot = readServiceFormSnapshot(operationStorage(), actorUserId, identity.scope);
+        if (snapshot.raw === shown.snapshot?.raw) return;
+        permission.current = null;
+        setEditor({ ...shown, revision: shown.revision + 1, form: snapshot.value ?? empty, snapshot });
+      } catch { /* The next save still compares with what is stored and refuses. */ }
+    };
+    window.addEventListener("storage", adopt); return () => window.removeEventListener("storage", adopt);
   }, [identity, actorUserId, empty]);
   function current() {
     return accessCurrent() && permission.current === editor && editor.identity === identity && active.current?.identity === identity

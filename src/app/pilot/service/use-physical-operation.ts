@@ -3,7 +3,7 @@ import {startTransition,useEffect,useRef,useState,useLayoutEffect} from "react";
 import type {StockWorkspace} from "@/domains/custody/stock-read";
 import {prepareCountDispatch,countDispatchCurrent} from "@/domains/custody/count-dispatch";
 import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/physical-request";
-import {assertPhysicalSnapshot,clearPhysicalSnapshot,freezePhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
+import {assertPhysicalSnapshot,clearPhysicalSnapshot,freezePhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
 import {useWorkspaceAccess} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
 export function operationStorage():RecoveryStorage|null{try{return window.localStorage;}catch{return null;}}
@@ -19,6 +19,18 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
   try{const token=readPhysicalJournalSnapshot(operationStorage(),actorUserId,{actorId,tenantId,venueId},channel);snapshot.current=token;startTransition(()=>{setBusy(false);setBlocked(false);setPresentation({journal:token.journal,snapshot:token});setNotice("");});}
   catch{snapshot.current=null;startTransition(()=>{setBusy(false);setBlocked(true);setPresentation({journal:null,snapshot:null});setNotice("This device can’t read its saved entries, so nothing new can be sent. Reload the page.");});}
   return invalidate;
+ },[actorUserId,actorId,tenantId,venueId,channel]);
+ // Another window on this device may send or confirm the shared service entry. An idle window adopts what is
+ // stored, so it never calls a recorded entry unsent. Counts keep their own stricter cross-window checks.
+ useEffect(()=>{
+  if(channel!=="service")return;
+  const scope={actorId,tenantId,venueId},key=physicalRecoveryKey(actorUserId,scope,channel);
+  const adopt=(event:StorageEvent)=>{
+   if(event.key!==null&&event.key!==key||busyRef.current||!snapshot.current)return;
+   try{const token=readPhysicalJournalSnapshot(operationStorage(),actorUserId,scope,channel);if(token.raw===snapshot.current.raw)return;snapshot.current=token;setPresentation({journal:token.journal,snapshot:token});setNotice("");}
+   catch{/* The next send still compares with what is stored and refuses. */}
+  };
+  window.addEventListener("storage",adopt);return()=>window.removeEventListener("storage",adopt);
  },[actorUserId,actorId,tenantId,venueId,channel]);
  useEffect(()=>{if(accessCurrent()){busyRef.current=false;startTransition(()=>setBusy(false));}},[accessCurrent]);
  function restore(token:PhysicalSnapshot,storage:RecoveryStorage|null){assertPhysicalSnapshot(storage,token);snapshot.current=token;setPresentation({journal:token.journal,snapshot:token});}
