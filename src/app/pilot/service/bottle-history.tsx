@@ -101,7 +101,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
         if (event.detail === 0 && document.activeElement === event.currentTarget) revealFocus.current = { identity: requestIdentity, offset: shown };
         setShown(value => value + 20);
       }}>Show earlier entries ({history.events.length - shown} more)</PressButton> : null}
-      {!readOnly && chosen && eligibility?.eligible && activeReview ? <section aria-label="Check the undo" className="rounded-card border border-edge p-md">
+      {!readOnly && chosen && eligibility?.eligible && activeReview ? <section aria-label="Check the undo" className="rounded-card border border-rule p-md">
         <h4 className="font-serif text-subheading">Undo this {EVENT_WORD[chosen.kind].toLowerCase()}</h4>
         <p className="text-control">Puts {eligibility.restoreMl} ml back in this bottle ({readableTime(chosen.occurredAt)}). The original entry stays in the history and the undo is recorded as a new one.</p>
         <label className="mt-sm flex min-h-11 items-center gap-sm text-control"><input type="checkbox" disabled={locked} checked={activeReview.confirmed}

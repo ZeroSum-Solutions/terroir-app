@@ -83,12 +83,12 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  const checkedAt=formatVenueTime(workspace.observedAt);
  const stockList=<StockList stock={stock} visible={visible} task={draft?.task??"pairing"} adviceOn={adviceOn} selectionIds={selectionIds} selectionNotice={selectionNotice} query={stockQuery} filter={evidenceFilter} busy={busy} blocked={blocked} destination={workspace.scope.venueId===null?"collection":"service"} availability={availability} canChooseForFacts={workspace.canAssertFacts&&!pending} onQuery={v=>{setStockQuery(v);resetAdvice();}} onFilter={v=>{setEvidenceFilter(v);resetAdvice();}} onRefresh={()=>setRevision(v=>v+1)} onToggle={toggleWine} onCheck={c=>void check(c)} onContinue={c=>void continueWine(c)} onChooseForFacts={chooseForFacts}/>;
  return <div className="space-y-md">
-<p className="break-words text-body text-ink-soft">{workspace.title}{checkedAt?` · stock as of ${checkedAt}`:""}. Looking here never holds or uses up a bottle.</p>
+<p className="break-words text-control text-ink-soft">{workspace.title}{checkedAt?` · stock as of ${checkedAt}`:""}. Looking here never holds or uses up a bottle.</p>
  {(blocked||unretained)&&<section role="alert" className="rounded-card border border-rule p-md">
 <p>{unretained?UNRETAINED:"This browser's saved work can't be read. Nothing saved is changed or deleted. You can still look through stock, switch to another stock list or sign out, but new requests and wine facts are paused. Saved work may hold wine facts that were sent but never confirmed; restore it from a backup before trying again."}</p>
 <PressButton disabled={busy} onClick={()=>void retryStorage()}>Check saved work again</PressButton>
 </section>}
- {adviceOn?<AdvicePanel draft={draft} shortlist={shortlist} selectionIds={selectionIds} hasConsent={hasConsent} busy={busy} blocked={blocked} onChange={change} onConsent={checked=>{setConsent(checked);setConsentedBinding(checked?currentBinding:null);}} onEvaluate={()=>void evaluate()}/>:<p className="text-control text-grey">Pairing advice isn&apos;t connected yet, so wines are listed without a ranking.</p>}
+ {adviceOn?<AdvicePanel draft={draft} shortlist={shortlist} selectionIds={selectionIds} hasConsent={hasConsent} busy={busy} blocked={blocked} onChange={change} onConsent={checked=>{setConsent(checked);setConsentedBinding(checked?currentBinding:null);}} onEvaluate={()=>void evaluate()}/>:null}
  {error&&<p role="alert" className="break-words">{error}</p>}{result&&<AdviceResult result={result} recommended={recommended}/>}
  {stockList}
  {draft?.journal&&<FactsOutcome journal={draft.journal} busy={busy} blocked={blocked} canAssert={workspace.canAssertFacts} onRetry={()=>void assertFacts()} onClear={clearRejected}/>}

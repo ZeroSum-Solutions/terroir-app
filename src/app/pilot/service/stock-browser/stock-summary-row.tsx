@@ -28,7 +28,7 @@ export function StockSummaryRow({
   onSelectExactBottle?: (bottle: ExactBottleItem) => void;
 }) {
   return (
-    <li className="min-w-0 rounded-card border border-edge p-sm">
+    <li className="min-w-0 rounded-card border border-rule p-sm">
       <p className="break-words font-serif text-subheading">{item.identity.wineName}</p>
       <p className="break-words text-control">
         {item.identity.producerName} · {formatVintage(item)} · {item.identity.volumeMl} ml

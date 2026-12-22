@@ -37,7 +37,7 @@ export function ServiceKeptEntries({ forms, selectedId, denied, confirmed, unans
   const kept = Object.entries(forms).filter(([id, form]) => serviceFormMeaningful(form) && !onCard(id));
   if (!kept.length) return null;
   const state = (form: BottleForm) => entryMatchesCommand(form, confirmed) ? "recorded" : entryMatchesCommand(form, unanswered) ? "waiting for confirmation" : "not recorded";
-  return <section aria-label="Entries kept on this device" className="rounded-card border border-edge bg-surface p-md">
+  return <section aria-label="Entries kept on this device" className="rounded-card border border-rule bg-surface shadow-card p-md">
     <h3 className="font-serif text-subheading">Entries kept on this device</h3>
     <p className="mt-xs text-control text-ink-soft">{denied ? "These were started before Service access changed." : "These bottles are finished or no longer listed here, so nothing more can be recorded on them."} Removing one only clears it from this device. It doesn’t change stock.</p>
     <ul className="mt-sm space-y-sm">{kept.map(([id, form]) => {

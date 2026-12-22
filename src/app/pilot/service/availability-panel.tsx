@@ -34,7 +34,7 @@ export function AvailabilityPanel({ data, refresh, readState = "current" }: {
   let rows: ReturnType<typeof summarizeAvailability> | undefined;
   try { rows = summarizeAvailability(data); } catch { /* Conflicting identities never become zero stock. */ }
   const as = data.observation ? readableTime(data.observation.completedAt, new Date(now || data.observation.completedAt)) : "";
-  return <section aria-label="Stock freshness" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-edge bg-surface px-md py-sm">
+  return <section aria-label="Stock freshness" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface shadow-card px-md py-sm">
     <p role="status" aria-label="Availability freshness" className={`min-w-0 text-control ${freshness === "stale" || !rows ? "text-risk-ink" : "text-ink-soft"}`}>
       {!rows ? "Stock can’t be shown: records changed while loading. Refresh stock."
         : freshness === "stale" ? `Stock may be out of date${as ? ` (loaded ${as})` : ""}. Refresh before relying on it.`

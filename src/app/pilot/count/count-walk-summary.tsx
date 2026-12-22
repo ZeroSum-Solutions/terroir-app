@@ -91,7 +91,7 @@ export function CountWalkControls({ lines, visibleKeys, query, place, view, disa
       <PressButton type="button" className="min-h-11 px-sm" disabled={disabled || remaining === 0} onClick={jump}>Next to check</PressButton>
     </div>
     {remaining === 0 && ordered.length > 0 ? <p className="text-control text-ink-soft">Every line is checked. Changing a number clears its tick.</p> : null}
-    {hiddenLine ? <div role="status" className="grid gap-xs rounded-card border border-edge p-sm text-control">
+    {hiddenLine ? <div role="status" className="grid gap-xs rounded-card border border-rule p-sm text-control">
       <p>The next line to check, {hiddenLine.wine} at {hiddenLine.location}, is hidden by {activeFilters(query, place, view)}.</p>
       <PressButton type="button" className="min-h-11 justify-self-start px-sm" disabled={disabled} onClick={revealHidden}>Show everything and go to it</PressButton>
     </div> : null}
@@ -159,7 +159,7 @@ export function CountEndSummary({ lines, tails, status = "editing" }: {
             : summary.ready
               ? `All ${summary.total} lines are checked. Look over any differences below, then record the count.`
               : `${summary.reviewed} of ${summary.total} checked. Check every line before recording the count.`;
-  return <div role="region" aria-labelledby={headingId} className="space-y-sm rounded-card border border-edge bg-surface p-md">
+  return <div role="region" aria-labelledby={headingId} className="space-y-sm rounded-card border border-rule bg-surface shadow-card p-md">
     <h4 id={headingId} className="font-serif text-subheading">Count summary</h4>
     <p className="text-control text-ink-soft">Covers every line in this count, including hidden ones.{status === "editing" ? " Nothing changes stock until you record." : ""}</p>
     <dl className="grid grid-cols-2 gap-sm">

@@ -54,7 +54,7 @@ export function PilotClient() {
         return;
       }
       if (epoch !== generation.current) return;
-      if (response.status === 401 || response.status === 400) setState({ kind: "signed-out", message: "Email or password was not recognized." });
+      if (response.status === 401 || response.status === 400) setState({ kind: "signed-out", message: "That email and password don’t match. Check both and try again." });
       else if (!response.ok) setState({ kind: "unavailable" });
 
     } catch { if (epoch === generation.current) setState({ kind: "unavailable" }); }
@@ -73,15 +73,15 @@ export function PilotClient() {
   if (state.kind === "loading") {
     return (
       <section className={CARD}>
-        <p role="status" className="text-control text-ink-soft">Checking your workspaces…</p>
+        <p role="status" className="text-control text-ink-soft">Opening your venues…</p>
       </section>
     );
   }
   if (state.kind === "signed-out") {
     return (
       <section className={CARD}>
-        <h2 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign in to Terroir</h2>
-        <p className="mt-xs text-control text-ink-soft">Use the pilot account assigned to you.</p>
+        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign in to Terroir</h1>
+        <p className="mt-xs text-control text-ink-soft">Use the email and password you were given.</p>
         <form className="mt-lg space-y-md" onSubmit={signIn}>
           <label className="block text-body-sm font-medium text-ink" htmlFor="pilot-email">
             Email
@@ -106,8 +106,8 @@ export function PilotClient() {
   if (state.kind === "unavailable") {
     return (
       <section className={CARD}>
-        <h2 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Your workspaces are temporarily unavailable</h2>
-        <p className="mt-xs text-control text-ink-soft">Retry to check your current account access.</p>
+        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Your venues are temporarily unavailable</h1>
+        <p className="mt-xs text-control text-ink-soft">Nothing has changed. Try again in a moment.</p>
         <PressButton className="mt-lg" onClick={() => { interacted.current = true; void load(); }}>Try again</PressButton>
       </section>
     );
@@ -115,8 +115,8 @@ export function PilotClient() {
   if (state.kind === "denied" || (state.kind === "ready" && state.contexts.length === 0)) {
     return (
       <section className={CARD}>
-        <h2 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>No workspace is assigned</h2>
-        <p className="mt-xs text-control text-ink-soft">This account has no available wine workspace.</p>
+        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>No venue is assigned to you yet</h1>
+        <p className="mt-xs text-control text-ink-soft">Ask the person who runs your wine list to give you access, then come back.</p>
         <PressButton className="mt-lg" disabled={submitting} onClick={() => void signOut()}>Sign out</PressButton>
       </section>
     );

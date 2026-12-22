@@ -18,5 +18,5 @@ export function FrozenAttemptPanel({ attempt, disabled, onRecover }: { attempt: 
 
 /** Read-only view of a different set of numbers kept on this device. */
 export function ConflictingObservations({ form }: { form: CountForm }) {
-  return <details aria-label="Other saved numbers" className="rounded-card border border-edge p-md text-control"><summary className="min-h-11 focus-ring">Other numbers saved on this device</summary>{countLines(form,{}).map(line=><p key={line.key} className="break-words">{line.wine} at {line.location}, ref {shortRef(line.id)}: {line.value} {line.kind==="bottle"?"ml":"sealed"}</p>)}</details>;
+  return <details aria-label="Other saved numbers" className="rounded-card border border-rule p-md text-control"><summary className="min-h-11 focus-ring">Other numbers saved on this device</summary>{countLines(form,{}).map(line=><p key={line.key} className="break-words">{line.wine} at {line.location}, ref {shortRef(line.id)}: {line.value} {line.kind==="bottle"?"ml":"sealed"}</p>)}</details>;
 }

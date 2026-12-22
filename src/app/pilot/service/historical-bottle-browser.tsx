@@ -66,7 +66,7 @@ function HistoricalBottleList({ actorUserId, scope }: { actorUserId: string; sco
       <p role="status" className="text-control text-ink-soft">{page.bottles.length ? `${plural(page.bottles.length, "bottle")} on this page.` : after ? "No more bottles. Earlier pages are still there." : "No bottles recorded here yet."}</p>
       <p className="break-words text-control text-grey">Loaded <time dateTime={page.observation.completedAt}>{readableTime(page.observation.completedAt)}</time>. Bottles can change between pages.</p>
       <ul aria-label="Bottles with history" className="grid gap-sm">
-        {page.bottles.map(row => <li key={row.bottleId} className="min-w-0 rounded-card border border-edge p-sm">
+        {page.bottles.map(row => <li key={row.bottleId} className="min-w-0 rounded-card border border-rule p-sm">
           <p className="break-words font-serif text-subheading">{row.identity.wineName}</p>
           <p className="break-words text-control">{row.identity.producerName} · {vintageWord(row.identity)} · {row.identity.volumeMl} ml</p>
           <p className="text-control text-ink-soft">{bottleStatusWord(row.status)}{row.retired ? " · no longer in stock" : ""} · bottle <span className="font-mono">{bottleRef(row.bottleId)}</span></p>
