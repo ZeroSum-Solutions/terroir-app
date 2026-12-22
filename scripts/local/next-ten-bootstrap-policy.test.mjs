@@ -25,8 +25,11 @@ class NextResponse extends Response {
   static next() { return new NextResponse(null, { headers: { 'x-middleware-next': '1' } }); }
   static json(value, init) { return new NextResponse(JSON.stringify(value), init); }
 }
+const themeColors = compiled('src/lib/theme/theme-colors.ts');
+const notFoundDocument = compiled('src/lib/pilot/not-found-document.ts', { '@/lib/theme/theme-colors': themeColors });
 const { proxy } = compiled('src/proxy.ts', {
   'next/server': { NextResponse }, '@/lib/pilot/route-policy': policy,
+  '@/lib/pilot/not-found-document': notFoundDocument,
   '@/lib/auth/redirects': { getAppOrigin() { originCalls++; return 'http://127.0.0.1:3130'; } },
 });
 const request = (path, method = 'GET', headers = {}) => ({
