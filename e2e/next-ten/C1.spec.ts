@@ -12,7 +12,7 @@ for (const matrix of MATRIX) test(`C1 scoped exception evidence @${matrix} ${TAG
       await keySelect(panel.getByLabel("Show sales and pours"), filter);
       await expect(panel.locator("article[data-classification]")).toHaveCount(count);
       if (filter === "reversed_links") {
-        await expect(panel.getByText(/does not infer a commercial void/).first()).toBeVisible();
+        await expect(panel.getByText(/doesn’t mean the sale was voided/).first()).toBeVisible();
         for (const summary of await panel.locator("summary").all()) await keyActivate(summary);
         expect(await panel.innerText()).toContain("Link ");
       }

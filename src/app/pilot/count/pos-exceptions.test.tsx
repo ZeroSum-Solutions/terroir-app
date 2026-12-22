@@ -17,13 +17,13 @@ describe("read-only reconciliation view",()=>{
  it("filters counts and exact identities without fetch or storage changes, and clears to full evidence",async()=>{
   const fetch=vi.fn();vi.stubGlobal("fetch",fetch);const storage=vi.spyOn(Storage.prototype,"setItem");await act(async()=>root.render(<PosExceptions workspace={exceptionWorkspace()}/>));
   expect(container.querySelectorAll("article")).toHaveLength(11);await filter("reversed_links");expect(container.querySelectorAll("article")).toHaveLength(1);expect(container.textContent).toContain("later undone");expect(container.textContent).toContain(id(103).slice(-6));
-  await filter("ambiguous_revisions");expect(container.querySelectorAll("article")).toHaveLength(2);expect(container.textContent).toContain("current revision");await filter("commercial_status");expect(container.querySelectorAll("article")).toHaveLength(2);expect(container.textContent).not.toContain("PRIVATE_RAW_SOURCE_SENTINEL");
+  await filter("ambiguous_revisions");expect(container.querySelectorAll("article")).toHaveLength(2);expect(container.textContent).toContain("latest can’t be told apart");await filter("commercial_status");expect(container.querySelectorAll("article")).toHaveLength(2);expect(container.textContent).not.toContain("PRIVATE_RAW_SOURCE_SENTINEL");
   await click("Clear filters");expect(container.querySelectorAll("article")).toHaveLength(11);expect(fetch).not.toHaveBeenCalled();expect(storage).not.toHaveBeenCalled();
  });
  it("distinguishes scoped empty, no matches and unavailable evidence",async()=>{
   const w=exceptionWorkspace();await act(async()=>root.render(<PosExceptions workspace={{...w,observations:[],events:[],links:[]}}/>));expect(container.textContent).toContain("No sales or pours are recorded");
   await act(async()=>root.render(<PosExceptions workspace={{...w,links:[]}}/>));await filter("reversed_links");expect(container.textContent).toContain("Nothing matches this filter");await click("Clear filters");
-  await act(async()=>root.render(<PosExceptions workspace={{...w,permission:false}}/>));expect(container.textContent).toContain("access is not assigned");expect(container.querySelector("select")).toBeNull();expect(container.textContent).not.toContain("0 records");
+  await act(async()=>root.render(<PosExceptions workspace={{...w,permission:false}}/>));expect(container.textContent).toContain("don’t have access to sales records");expect(container.querySelector("select")).toBeNull();expect(container.textContent).not.toContain("0 records");
  });
  it("keeps a reviewed draft and retained ambiguous selection unchanged across every filter and reload",async()=>{
   const current=readPosRecovery(actorUserId,scope);savePosRecovery({...current,draft:{...current.draft,sourceEventId:"Unfinished review",sourceRevision:"kept",observationId:id(106),physicalEventId:id(203)}});
