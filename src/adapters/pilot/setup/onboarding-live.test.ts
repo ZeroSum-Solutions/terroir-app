@@ -9,7 +9,7 @@
 //
 // NOT HERE: a REPEATABLE READ caller and a stock write holding the owner's actor row. PostgREST always runs
 // READ COMMITTED, and the owner SQL helper runs one guarded transaction at a time, so neither can be staged from this
-// file. The SQL suite checks the source shape of both; the review drills ran them against the local stack.
+// file. The SQL suite checks the source shape of both; neither is proved at run time by a committed test.
 // The SQL suite supabase/tests/restaurant_onboarding.test.sql covers the remaining refusals, the
 // last-owner rule and the role map row by row.
 //

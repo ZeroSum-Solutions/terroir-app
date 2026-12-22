@@ -226,9 +226,9 @@ select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=
  'no API role executes an internal helper');
 
 -- READ COMMITTED only, and the actor row is held FOR SHARE, which a stock write's KEY SHARE on the same actor does not
--- wait for. Both need a second transaction to prove at run time, which this rollback-only suite cannot open (the
--- runner's header probe has already taken a snapshot, so SET TRANSACTION is refused here); the live suite and the
--- review's drills cover them. These checks keep the source from drifting.
+-- wait for. These are source-shape checks only: the run-time refusal needs a REPEATABLE READ transaction and the lock
+-- needs a second session, and neither can be opened here (the runner's header probe has already taken a snapshot, so
+-- SET TRANSACTION is refused) or from the live suite (PostgREST runs READ COMMITTED).
 select ok(position($q$current_setting('transaction_isolation')<>'read committed'$q$ in pg_get_functiondef('setup_internal.require_session()'::regprocedure))>0
  and position('setup_internal.require_session()' in pg_get_functiondef('setup_internal.caller_actor(boolean)'::regprocedure))>0,'every owner call checks the isolation level first');
 select ok(position($q$current_setting('transaction_isolation')<>'read committed'$q$ in pg_get_functiondef('public.pilot_setup_status()'::regprocedure))>0,'status checks the isolation level');
@@ -359,6 +359,15 @@ select is(setup_internal.other_owner_count((select id from s_ids where name='cre
 set local role authenticated;
 select pg_temp.as_user(14);
 select throws_ok(format($$select public.pilot_team_list(%L)$$,(select id from s_ids where name='create')),'42501','SETUP_ACTOR_DISABLED','a disabled owner is refused');
+
+-- The one-restaurant cap counts any open owner-labelled grant, complete or not, so an incomplete owner cannot start a
+-- second restaurant beside the one it cannot manage.
+reset role;
+update public.actors set disabled_at=null where auth_user_id=pg_temp.user_id(14);
+update public.scope_grants set view_cost=false where id=(select id from s_ids where name='grant14');
+set local role authenticated;
+select pg_temp.as_user(14);
+select throws_ok($$select public.pilot_setup_create_restaurant(pg_temp.key(43),'Second try','Bar',null)$$,'23505','SETUP_ALREADY_OWNS','an incomplete owner grant still holds the one-restaurant cap');
 
 -- Rooms: only an active room is reused, and the answer names the room as stored.
 reset role;
