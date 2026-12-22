@@ -24,6 +24,20 @@ export function isAskAvailable(pathname: string, contexts: readonly WorkspaceCon
   return !isExcludedPath(pathname) && contexts.some((context) => context.kind === "business");
 }
 
+const TABBABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
+
+/** The drawer is modal: Tab wraps inside it and never reaches the page behind. */
+function keepTabInside(event: KeyboardEvent, dialog: HTMLElement) {
+  const stops = [...dialog.querySelectorAll<HTMLElement>(TABBABLE)].filter((node) => !node.closest("[hidden], [inert]"));
+  const first = stops[0];
+  const last = stops.at(-1);
+  if (!first || !last) { event.preventDefault(); dialog.focus(); return; }
+  const active = document.activeElement;
+  const outside = !dialog.contains(active);
+  if (event.shiftKey && (outside || active === first || active === dialog)) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && (outside || active === last)) { event.preventDefault(); first.focus(); }
+}
+
 function isExcludedPath(pathname: string): boolean {
   return (
     pathname === "/pilot/design"
@@ -121,7 +135,9 @@ export function GlobalAskDrawer({
       if (event.key === "Escape") {
         event.preventDefault();
         closeDrawer(true);
+        return;
       }
+      if (event.key === "Tab" && dialogRef.current) keepTabInside(event, dialogRef.current);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
