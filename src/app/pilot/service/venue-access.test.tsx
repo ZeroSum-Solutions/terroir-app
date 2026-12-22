@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
+import { readServiceForm, saveServiceForm } from "@/domains/custody/service-form";
 import { ServiceClient } from "./service-client";
 import { VenueAccessProvider } from "./venue-access";
 
@@ -96,6 +97,23 @@ describe("service access on the screen", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("You can’t record pours"));
     expect(retry().disabled).toBe(true); await act(async () => retry().click());
     expect(sent).toHaveLength(1); expect(container.textContent).toContain("sending it again needs Service access"); expect(JSON.stringify(localStorage)).toBe(kept);
+  });
+  it("lets someone who lost Service access see and remove what they had started, which frees moving bottles", async () => {
+    const draft = { bottle, action: "pour" as const, amount: "75", reason: "", sameBottlePresent: false, preservationMethod: "none" as const };
+    saveServiceForm(localStorage, { version: 1, actorUserId: workspace.actorUserId, scope, selectedId: bottle.bottleId, forms: { [bottle.bottleId]: draft } });
+    const places = { actorUserId: workspace.actorUserId, scope, places: [{ placeId: id(11), parentId: null, kind: "venue", name: "Venue A", active: true }], permissions: { managePlaces: true, placeSealed: true } };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.startsWith("/api/pilot/workspaces") ? contexts(false) : url.startsWith("/api/pilot/places") ? places : workspace)));
+    await mount();
+    const kept = () => container.querySelector('[aria-label="Entries kept on this device"]');
+    await vi.waitFor(() => expect(kept()?.textContent).toContain("Pour, 75 ml · not recorded"));
+    const press = (text: string) => act(async () => [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === text)!.click());
+    await press("Places and moving bottles");
+    const action = () => container.querySelector<HTMLSelectElement>('[aria-label="Place action"]');
+    await vi.waitFor(() => expect(action()).not.toBeNull()); expect(action()!.disabled).toBe(true);
+    await press("Remove entry");
+    expect(kept()).toBeNull(); expect(readServiceForm(localStorage, workspace.actorUserId, scope)!.forms).toEqual({});
+    await vi.waitFor(() => expect(action()!.disabled).toBe(false));
+    expect(document.activeElement?.getAttribute("role")).toBe("status");
   });
   it("lets someone who may move sealed bottles, but not pour, choose one to move", async () => {
     const sealed = { ...bottle, status: "sealed", remainingMl: bottle.capturedCapacityMl }, root_ = id(11), bin = id(15), other = id(17);

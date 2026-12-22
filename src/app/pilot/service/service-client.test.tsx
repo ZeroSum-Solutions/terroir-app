@@ -202,6 +202,7 @@ describe("real-data service workflow", () => {
     await click(button(container, "Record pour"));
     await vi.waitFor(() => expect(card(container).textContent).toContain("Your last entry for this bottle is recorded."));
     expect(container.textContent).not.toContain("This bottle changed since");
+    expect(container.textContent).not.toContain("Not recorded yet"); expect(container.textContent).not.toContain("unsent entry");
     expect(card(container).querySelector('input[inputmode="numeric"]')).toBeNull();
     // A second submit of the finished entry sends nothing.
     await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));

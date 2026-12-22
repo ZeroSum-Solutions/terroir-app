@@ -208,6 +208,25 @@ describe("two visible clients and absent/delayed storage events", () => {
     expect(a.textContent).toContain("Place change recorded"); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
     expect(readVenuePlaceRecovery(user, scope).journal?.status).toBe("confirmed");
   });
+  it("never calls an entry edited in another tab recorded, even for the same bottle", async () => {
+    let stock = data;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.startsWith("/api/pilot/places") ? places : stock)));
+    const a = await service(); await selectPour(a); const b = await service();
+    const dispatched = deferred<void>(), ack = deferred<{ kind: "confirmed"; receipt: unknown }>();
+    let captured!: PhysicalRequest;
+    send.mockImplementation(async (request: PhysicalRequest, _count: unknown, beforeSend: () => boolean) => { expect(beforeSend()).toBe(true); captured = request; dispatched.resolve(); return ack.promise; });
+    await click(a, "Record pour"); await dispatched.promise;
+    await value(b.querySelector<HTMLInputElement>('form input[inputmode="numeric"]')!, "75");
+    const edited = localStorage.getItem(serviceFormKey(user, scope));
+    const receipt = realReceipt(captured) as { postState: typeof open };
+    stock = { ...data, bottles: data.bottles.map(row => row.bottle.bottleId === open.bottleId ? { ...row, bottle: receipt.postState } : row) };
+    await act(async () => ack.resolve({ kind: "confirmed", receipt }));
+    const reopened = await service();
+    await vi.waitFor(() => expect(reopened.textContent).toContain("This bottle changed since you started this entry"));
+    expect(reopened.textContent).not.toContain("Your last entry for this bottle is recorded");
+    expect(reopened.querySelector<HTMLInputElement>('form input[inputmode="numeric"]')!.value).toBe("75");
+    expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(edited);
+  });
   it("preserves its own completed form and receipt until an explicit exact-byte clear", async () => {
     const a = await service(); await selectPour(a);
     const formRaw = localStorage.getItem(serviceFormKey(user, scope));
