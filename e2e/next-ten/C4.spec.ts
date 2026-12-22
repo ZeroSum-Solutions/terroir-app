@@ -6,7 +6,7 @@ for (const matrix of MATRIX) test(`C4 complete retained synthetic import @${matr
   await runCase(page, info, "C4", matrix, async c => {
     const input = c.input("C4"), before = c.bound.before;
     expect(new Set(input.rows.map(r => r.disposition)).size).toBe(3);
-    await keyActivate(page.getByRole("button", { name: "Open manual POS corroboration", exact: true }));
+    await keyActivate(page.getByRole("button", { name: "Open sales records", exact: true }));
     await island(page, "Import sales evidence");
     await keyFill(page.getByLabel("Import file name", { exact: true }), input.fileName);
     await keyFill(page.getByLabel("Synthetic CSV content", { exact: true }), input.csv);
@@ -20,7 +20,7 @@ for (const matrix of MATRIX) test(`C4 complete retained synthetic import @${matr
       }
       await keyFill(page.getByLabel(`Row ${row.ordinal} review reason`, { exact: true }), row.reason);
     }
-    await c.reload(); await keyActivate(page.getByRole("button", { name: "Open manual POS corroboration", exact: true }));
+    await c.reload(); await keyActivate(page.getByRole("button", { name: "Open sales records", exact: true }));
     await island(page, "Import sales evidence");
     expect(await page.getByLabel("Synthetic CSV content", { exact: true }).inputValue() === input.csv, "Original source bytes survive reload").toBe(true);
     await keyCheck(page.getByLabel("I reviewed every import row", { exact: true }));

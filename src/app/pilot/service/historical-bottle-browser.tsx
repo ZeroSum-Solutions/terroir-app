@@ -6,13 +6,14 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { parseHistoricalBottlePage, type HistoricalBottlePage, type HistoricalBottleSummary } from "@/domains/custody/bottle-history-catalog";
 import { BottleHistory } from "./bottle-history";
+import { bottleStatusWord, plural, readableTime, refsFor, vintageWord } from "./service-words";
 import { scopeQuery } from "./physical-client-api";
 
 const INACTIVE_CONTROL = "aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:bg-surface aria-disabled:text-ink-disabled";
 
 export function HistoricalBottleBrowser(props: { actorUserId: string; scope: CustodyScope }) {
   const { actorUserId, scope: { actorId, tenantId, venueId } } = props;
-  return <ActionIsland key={`${actorUserId}:${actorId}:${tenantId}:${venueId}`} label="Browse bottle history" title="Find an exact bottle’s history">
+  return <ActionIsland key={`${actorUserId}:${actorId}:${tenantId}:${venueId}`} label="Past bottles and their history" title="Every bottle here, including finished ones">
     <HistoricalBottleList {...props} />
   </ActionIsland>;
 }
@@ -52,29 +53,26 @@ function HistoricalBottleList({ actorUserId, scope }: { actorUserId: string; sco
   }, [actorUserId, actorId, tenantId, venueId, after, identity]);
   const state = resolved?.identity === identity ? resolved : null;
   const page = state?.kind === "loaded" ? state.page : null;
+  const bottleRef = refsFor(page?.bottles.map(row => row.bottleId) ?? []);
   const chosen = selected?.identity === identity ? selected.bottle : null;
   function refresh() { setCursors([null]); setRevision(value => value + 1); }
-  return <section aria-label="Historical bottle discovery" className="min-w-0 space-y-md">
-    <p className="text-control text-ink-soft">Browse all bottle states, including closed and retired bottles. This list does not change service selection, stock or retained work.</p>
-    <PressButton className={INACTIVE_CONTROL} aria-disabled={!state} onClick={() => { if (state) refresh(); }}>Refresh bottle list</PressButton>
-    {!state ? <p role="status" className="text-control">Loading authenticated bottle identities…</p> : null}
-    {state?.kind === "denied" ? <p role="status" className="text-control text-risk-ink">Bottle history access is no longer assigned. Previous identities and history are hidden.</p> : null}
-    {state?.kind === "unavailable" ? <p role="status" className="text-control text-risk-ink">Bottle identities are unavailable. Refresh the bottle list to try again.</p> : null}
+  return <section aria-label="Past bottles" className="min-w-0 space-y-md">
+    <p className="text-control text-ink-soft">Look up any bottle, including finished ones. Looking doesn’t change stock, the bottle you chose or any unsent entry.</p>
+    <PressButton className={INACTIVE_CONTROL} aria-disabled={!state} onClick={() => { if (state) refresh(); }}>Refresh list</PressButton>
+    {!state ? <p role="status" className="text-control">Loading bottles…</p> : null}
+    {state?.kind === "denied" ? <p role="status" className="text-control text-risk-ink">You no longer have access to this list, so it is hidden.</p> : null}
+    {state?.kind === "unavailable" ? <p role="status" className="text-control text-risk-ink">The bottle list couldn’t load. Refresh the list to try again.</p> : null}
     {page ? <>
-      <p role="status" className="text-control text-ink-soft">{page.bottles.length ? `${page.bottles.length} bottle identities on this page.` : after ? "No later bottle identities observed. Previous pages remain available." : "No bottle identities observed in this venue."}</p>
-      <p className="break-words text-control text-grey">Observed across {page.observation.startedAt} to {page.observation.completedAt}. Records can change between pages.</p>
-      <ul aria-label="Bottles available for history" className="grid gap-sm">
+      <p role="status" className="text-control text-ink-soft">{page.bottles.length ? `${plural(page.bottles.length, "bottle")} on this page.` : after ? "No more bottles. Earlier pages are still there." : "No bottles recorded here yet."}</p>
+      <p className="break-words text-control text-grey">Loaded <time dateTime={page.observation.completedAt}>{readableTime(page.observation.completedAt)}</time>. Bottles can change between pages.</p>
+      <ul aria-label="Bottles with history" className="grid gap-sm">
         {page.bottles.map(row => <li key={row.bottleId} className="min-w-0 rounded-card border border-edge p-sm">
           <p className="break-words font-serif text-subheading">{row.identity.wineName}</p>
-          <p className="break-words text-control">{row.identity.producerName} · {row.identity.vintageKind === "non_vintage" ? "NV" : row.identity.vintageYear ?? "Vintage unknown"} · {row.identity.volumeMl} ml</p>
-          <p className="text-control text-ink-soft">{row.status}{row.retired ? " · retired" : ""}</p>
-          <p className="break-all text-control">Physical bottle <span className="font-mono">{row.bottleId}</span></p>
-          <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">Exact package, lot and location IDs</summary>
-            <p className="break-all font-mono">Package {row.identity.packageId}<br />Lot {row.lotId}<br />Location {row.custodyLocationId}</p>
-          </details>
+          <p className="break-words text-control">{row.identity.producerName} · {vintageWord(row.identity)} · {row.identity.volumeMl} ml</p>
+          <p className="text-control text-ink-soft">{bottleStatusWord(row.status)}{row.retired ? " · no longer in stock" : ""} · bottle <span className="font-mono">{bottleRef(row.bottleId)}</span></p>
           <PressButton className="mt-sm max-w-full whitespace-normal"
-            aria-label={`Inspect bottle history · ${row.bottleId.slice(-8)} (physical bottle ${row.bottleId})`}
-            onClick={() => setSelected({ identity, bottle: row })}>Inspect bottle history · {row.bottleId.slice(-8)}</PressButton>
+            aria-label={`Show history: ${row.identity.wineName}, bottle ${bottleRef(row.bottleId)}`}
+            onClick={() => setSelected({ identity, bottle: row })}>Show history</PressButton>
           {chosen?.bottleId === row.bottleId ? <div className="mt-md"><BottleHistory key={`${sessionEpoch}:${row.bottleId}`} actorUserId={actorUserId} scope={scope} bottleId={row.bottleId} readOnly /></div> : null}
         </li>)}
       </ul>
@@ -83,9 +81,9 @@ function HistoricalBottleList({ actorUserId, scope }: { actorUserId: string; sco
         aria-disabled + guarded handlers keep keyboard focus through loading and page edges. */}
     <nav aria-label="Bottle history pages" aria-busy={!state} className="flex flex-wrap gap-sm">
       <PressButton className={INACTIVE_CONTROL} aria-disabled={!state || cursors.length === 1}
-        onClick={() => { if (state && cursors.length > 1) setCursors(values => values.slice(0, -1)); }}>Previous bottle page</PressButton>
+        onClick={() => { if (state && cursors.length > 1) setCursors(values => values.slice(0, -1)); }}>Previous page</PressButton>
       <PressButton className={INACTIVE_CONTROL} aria-disabled={!page?.nextAfter}
-        onClick={() => { if (page?.nextAfter) setCursors(values => [...values, page.nextAfter]); }}>Next bottle page</PressButton>
+        onClick={() => { if (page?.nextAfter) setCursors(values => [...values, page.nextAfter]); }}>Next page</PressButton>
     </nav>
   </section>;
 }

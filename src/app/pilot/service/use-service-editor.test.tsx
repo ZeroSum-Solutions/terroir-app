@@ -95,12 +95,22 @@ describe("committed service editor capability", () => {
     expect(current.current()).toBe(true);
     expect(current.form.selectedId).toBe(id(904));
   });
+  it("keeps the shown entry recoverable when another window saves while the last request can't be read", async () => {
+    const key = forms.serviceFormKey(user, scope), theirs = JSON.stringify({ ...a, selectedId: id(905) });
+    localStorage.setItem(key, JSON.stringify(a)); await render();
+    localStorage.setItem(key, theirs);
+    const real = localStorage.getItem.bind(localStorage);
+    vi.spyOn(localStorage, "getItem").mockImplementation(name => { if (name !== key) throw new Error("blocked"); return real(name); });
+    await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key })); });
+    expect(current.editor.conflict).toBe(true); expect(current.form).toEqual(a); expect(current.recoveryNotice).toContain("another window");
+    await act(async () => { expect(current.reload()).toBe("ready"); }); expect(current.form.selectedId).toBe(id(905));
+  });
   it("recovers from initial unavailable storage via retry()", async () => {
     const getItem = vi.spyOn(localStorage, "getItem").mockImplementation(() => { throw new Error("blocked"); });
     await render();
     expect(current.ready).toBe(false);
     expect(current.editor.status).toBe("unavailable");
-    expect(current.recoveryNotice).toContain("could not be recovered");
+    expect(current.recoveryNotice).toContain("couldn’t be read");
 
     getItem.mockRestore();
     await act(async () => { expect(current.retry()).toBe("saved"); });

@@ -2,9 +2,19 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountLine, CountView } from "./count-progress";
-import { countWalkUnit, findNextUnreviewed, orderCountWalk, signedCountDifference, summarizeCountWalk, type CountWalkPlace } from "./count-walk";
+import { parseWholeCount } from "./count-fast-entry";
+import { findNextUnreviewed, orderCountWalk, summarizeCountWalk, type CountWalkPlace } from "./count-walk";
+import { differenceWords, plural } from "../service/service-words";
 
-const VIEW_NAMES: Record<CountView, string> = { all: "All observations", remaining: "Still to review", discrepancies: "Discrepancies" };
+const amount = (kind: CountLine["kind"], value: number) => kind === "bottle" ? `${value} ml` : plural(value, "sealed bottle");
+
+function invalidWords({ kind, value, max }: CountLine): string {
+  if (value === "") return "no value entered";
+  if ((parseWholeCount(value) ?? 0) > max) return kind === "bottle" ? `${value} ml is more than this ${max} ml bottle holds` : `${value} is more than the ${max} bottles one line can hold`;
+  return `“${value}” isn’t a whole number${kind === "bottle" ? " of ml" : " of bottles"}`;
+}
+
+export const VIEW_NAMES: Record<CountView, string> = { all: "Everything", remaining: "Not checked yet", discrepancies: "Different from expected" };
 
 function focusCountInput(key: string): boolean {
   const target = [...document.querySelectorAll<HTMLInputElement>("input[data-count-key]")].find(input => input.dataset.countKey === key);
@@ -15,12 +25,12 @@ function focusCountInput(key: string): boolean {
 
 /** Plain-language list of the filters that currently hide a line. */
 function activeFilters(query: string, place: string, view: CountView): string {
-  const parts = [query.trim() ? `search “${query.trim()}”` : "", place ? `place ${place}` : "", view !== "all" ? `view ${VIEW_NAMES[view]}` : ""];
+  const parts = [query.trim() ? `search “${query.trim()}”` : "", place ? `place ${place}` : "", view !== "all" ? `“${VIEW_NAMES[view]}”` : ""];
   return parts.filter(Boolean).join(", ") || "the current view";
 }
 
 /**
- * Quick walk controls. "Uncounted only" only switches the view filter; "Next unreviewed" only moves focus.
+ * Quick walk controls. "Not checked yet" only switches the view filter; "Next to check" only moves focus.
  * Neither changes a value, a review mark or what the whole count records.
  */
 export function CountWalkControls({ lines, visibleKeys, query, place, view, disabled, onView, onClearFilters }: {
@@ -75,15 +85,15 @@ export function CountWalkControls({ lines, visibleKeys, query, place, view, disa
     onClearFilters();
   }
   return <div className="grid gap-xs">
-    <div role="group" aria-label="Count walk shortcuts" className="flex flex-wrap gap-xs">
+    <div role="group" aria-label="Counting shortcuts" className="flex flex-wrap gap-xs">
       <PressButton type="button" className="min-h-11 px-sm" aria-pressed={view === "remaining"}
-        onClick={() => { pendingFocus.current = null; setHidden(null); onView(view === "remaining" ? "all" : "remaining"); }}>Uncounted only ({remaining})</PressButton>
-      <PressButton type="button" className="min-h-11 px-sm" disabled={disabled || remaining === 0} onClick={jump}>Next unreviewed</PressButton>
+        onClick={() => { pendingFocus.current = null; setHidden(null); onView(view === "remaining" ? "all" : "remaining"); }}>Not checked yet ({remaining})</PressButton>
+      <PressButton type="button" className="min-h-11 px-sm" disabled={disabled || remaining === 0} onClick={jump}>Next to check</PressButton>
     </div>
-    {remaining === 0 && ordered.length > 0 ? <p className="text-control text-ink-soft">Every observation is reviewed. Edit a value to review it again.</p> : null}
+    {remaining === 0 && ordered.length > 0 ? <p className="text-control text-ink-soft">Every line is checked. Changing a number clears its tick.</p> : null}
     {hiddenLine ? <div role="status" className="grid gap-xs rounded-card border border-edge p-sm text-control">
-      <p>The next unreviewed line, {hiddenLine.wine} at {hiddenLine.location}, is filtered out by {activeFilters(query, place, view)}. Filters stay as they are unless you clear them.</p>
-      <PressButton type="button" className="min-h-11 justify-self-start px-sm" disabled={disabled} onClick={revealHidden}>Clear filters and go to it</PressButton>
+      <p>The next line to check, {hiddenLine.wine} at {hiddenLine.location}, is hidden by {activeFilters(query, place, view)}.</p>
+      <PressButton type="button" className="min-h-11 justify-self-start px-sm" disabled={disabled} onClick={revealHidden}>Show everything and go to it</PressButton>
     </div> : null}
   </div>;
 }
@@ -94,7 +104,7 @@ export function CountPlaceGroup({ location, progress, children }: { location: st
   return <div role="group" aria-labelledby={headingId} className="space-y-md">
     <div className="border-b border-rule pb-xs">
       <h4 id={headingId} className="break-words font-serif text-subheading">{location}</h4>
-      {progress ? <p className="text-control text-ink-soft">{progress.reviewed} of {progress.total} reviewed in {location}{progress.discrepancies ? ` · ${progress.discrepancies} ${progress.discrepancies === 1 ? "discrepancy" : "discrepancies"}` : ""}{progress.invalid ? ` · ${progress.invalid} invalid` : ""}</p> : null}
+      {progress ? <p className="text-control text-ink-soft">{progress.reviewed} of {progress.total} checked in {location}{progress.discrepancies ? ` · ${progress.discrepancies} different from expected` : ""}{progress.invalid ? ` · ${progress.invalid} need a number` : ""}</p> : null}
     </div>
     {children}
   </div>;
@@ -113,7 +123,7 @@ function summaryRowLabel(
 ): string {
   const base = `${row.wine} · ${row.location}`;
   const tail = (counts.get(`${row.wine}\0${row.location}`) ?? 0) > 1 ? tails?.get(row.key) : undefined;
-  return tail ? `${base} · ID ${tail}` : base;
+  return tail ? `${base} · ref ${tail}` : base;
 }
 
 function labelCounts(rows: readonly { wine: string; location: string }[]): Map<string, number> {
@@ -137,46 +147,46 @@ export function CountEndSummary({ lines, tails, status = "editing" }: {
   const varianceCounts = labelCounts(summary.discrepancyLines);
   const invalidCounts = labelCounts(summary.invalidLines);
   const statusLine = status === "recorded"
-    ? "Count recorded with a matching receipt."
+    ? "Count recorded."
     : status === "rejected"
-      ? "The last recording attempt was rejected. Review the recovery notice above before continuing."
+      ? "The count wasn’t recorded because stock changed first. See the message at the top."
       : status === "pending"
-        ? "Submission in progress or awaiting confirmation. Check the recovery status above before retrying."
+        ? "Sending, or waiting to hear back. See the message at the top before trying again."
         : status === "blocked"
-          ? "Recording is currently blocked. Resolve the recovery notice above before continuing."
+          ? "Recording is paused. See the message at the top."
           : status === "retired"
-            ? "Retired cutoff. These observations are read-only."
+            ? "This count is finished. Its numbers can’t be changed."
             : summary.ready
-              ? `All ${summary.total} observations are reviewed and valid. Check any discrepancies below, then record when ready.`
-              : `${summary.reviewed} of ${summary.total} reviewed. Every observation must be valid and reviewed before the whole count can be recorded.`;
+              ? `All ${summary.total} lines are checked. Look over any differences below, then record the count.`
+              : `${summary.reviewed} of ${summary.total} checked. Check every line before recording the count.`;
   return <div role="region" aria-labelledby={headingId} className="space-y-sm rounded-card border border-edge bg-surface p-md">
-    <h4 id={headingId} className="font-serif text-subheading">Whole cutoff summary</h4>
-    <p className="text-control text-ink-soft">Covers every observation in this saved cutoff, including lines hidden by filters.{status === "editing" ? " Editing does not change stock." : ""}</p>
+    <h4 id={headingId} className="font-serif text-subheading">Count summary</h4>
+    <p className="text-control text-ink-soft">Covers every line in this count, including hidden ones.{status === "editing" ? " Nothing changes stock until you record." : ""}</p>
     <dl className="grid grid-cols-2 gap-sm">
-      <Stat label="Reviewed" value={summary.reviewed} />
-      <Stat label="Uncounted" value={summary.remaining} />
-      <Stat label="Discrepancies" value={summary.discrepancies} />
-      <Stat label="Invalid" value={summary.invalid} risk={summary.invalid > 0} />
+      <Stat label="Checked" value={summary.reviewed} />
+      <Stat label="Not checked" value={summary.remaining} />
+      <Stat label="Different" value={summary.discrepancies} />
+      <Stat label="Need a number" value={summary.invalid} risk={summary.invalid > 0} />
     </dl>
     <p className="text-control">{statusLine}</p>
     {summary.placeBreakdown.length > 0 ? <details className="text-control">
       <summary className="flex min-h-11 items-center focus-ring">Progress by place</summary>
       <ul className="space-y-xs">{summary.placeBreakdown.map(row => <li key={row.location} className="break-words">
-        {row.location}: {row.reviewed} of {row.total} reviewed · {row.discrepancies} {row.discrepancies === 1 ? "discrepancy" : "discrepancies"} · {row.invalid} invalid
+        {row.location}: {row.reviewed} of {row.total} checked · {row.discrepancies} different · {row.invalid} need a number
       </li>)}</ul>
     </details> : null}
     {summary.discrepancies > 0 ? <details className="text-control" open>
       <summary className="flex min-h-11 items-center focus-ring">{status === "editing"
-        ? `Check ${summary.discrepancies} ${summary.discrepancies === 1 ? "discrepancy" : "discrepancies"} before recording`
-        : `${summary.discrepancies} ${summary.discrepancies === 1 ? "discrepancy" : "discrepancies"} in this cutoff`}</summary>
-      <ul aria-label="Count discrepancies" className="space-y-xs">{summary.discrepancyLines.map(line => <li key={line.key} className="break-words">
-        {summaryRowLabel(line, varianceCounts, tails)}: expected {line.expected} {countWalkUnit(line.kind, line.expected)} → observed {line.observed} {countWalkUnit(line.kind, line.observed)} ({signedCountDifference(line.kind, line.difference)})
+        ? `Look over ${plural(summary.discrepancies, "difference")} before recording`
+        : `${plural(summary.discrepancies, "difference")} in this count`}</summary>
+      <ul aria-label="Differences from expected" className="space-y-xs">{summary.discrepancyLines.map(line => <li key={line.key} className="break-words">
+        {summaryRowLabel(line, varianceCounts, tails)}: expected {amount(line.kind, line.expected)}, counted {amount(line.kind, line.observed)} ({differenceWords(line.observed, line.expected, line.kind === "bottle" ? "ml" : "bottle").toLowerCase()})
       </li>)}</ul>
     </details> : null}
     {summary.invalid > 0 ? <div className="text-control text-risk-ink">
-      <p>{summary.invalid} invalid {summary.invalid === 1 ? "observation needs" : "observations need"} a valid whole number:</p>
-      <ul aria-label="Invalid count observations" className="space-y-xs">{summary.invalidLines.map(line => <li key={line.key} className="break-words">
-        {summaryRowLabel(line, invalidCounts, tails)}: {line.value === "" ? "no value entered" : `“${line.value}” is not a valid ${line.kind === "bottle" ? "ml" : "package"} count`}
+      <p>{summary.invalid === 1 ? "1 line needs" : `${summary.invalid} lines need`} a different number:</p>
+      <ul aria-label="Lines that need a number" className="space-y-xs">{summary.invalidLines.map(line => <li key={line.key} className="break-words">
+        {summaryRowLabel(line, invalidCounts, tails)}: {invalidWords(line)}
       </li>)}</ul>
     </div> : null}
   </div>;

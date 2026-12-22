@@ -6,13 +6,13 @@ for (const matrix of MATRIX) test(`C1 scoped exception evidence @${matrix} ${TAG
   await runCase(page, info, "C1", matrix, async c => {
     const expected = exceptionCounts(c.bound.before);
     for (const key of Object.keys(expected) as (keyof typeof expected)[]) expect(expected[key], `Actual fixture must exercise ${key}`).toBeGreaterThan(0);
-    await keyActivate(page.getByRole("button", { name: "Open manual POS corroboration", exact: true }));
-    const panel = page.getByRole("region", { name: "Reconciliation exceptions" });
+    await keyActivate(page.getByRole("button", { name: "Open sales records", exact: true }));
+    const panel = page.getByRole("region", { name: "Sales and pours" });
     for (const [filter, count] of Object.entries(expected)) {
-      await keySelect(panel.getByLabel("Evidence filter"), filter);
+      await keySelect(panel.getByLabel("Show sales and pours"), filter);
       await expect(panel.locator("article[data-classification]")).toHaveCount(count);
       if (filter === "reversed_links") {
-        await expect(panel.getByText(/does not infer a commercial void/).first()).toBeVisible();
+        await expect(panel.getByText(/doesn’t mean the sale was voided/).first()).toBeVisible();
         for (const summary of await panel.locator("summary").all()) await keyActivate(summary);
         expect(await panel.innerText()).toContain("Link ");
       }
@@ -20,9 +20,9 @@ for (const matrix of MATRIX) test(`C1 scoped exception evidence @${matrix} ${TAG
     }
     await keyActivate(panel.getByRole("button", { name: "Clear filters" }));
     const ids = c.bound.before.observations.map(o => o.id);
-    const text = await panel.innerText(); expect(ids.every(id => text.includes(id)), "All original observation identities remain inspectable").toBe(true);
-    await c.reload(); await keyActivate(page.getByRole("button", { name: "Open manual POS corroboration", exact: true }));
-    await expect(page.getByLabel("Evidence filter")).toHaveValue("all");
+    const text = await panel.innerText(); expect(ids.every(id => text.includes(`ref ${id.slice(-6)}`)), "Every original sale stays visible by its short ref").toBe(true);
+    await c.reload(); await keyActivate(page.getByRole("button", { name: "Open sales records", exact: true }));
+    await expect(page.getByLabel("Show sales and pours")).toHaveValue("all");
     await c.readonly(await c.read());
   });
 });

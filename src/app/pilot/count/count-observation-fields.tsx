@@ -4,27 +4,27 @@ import { CountFastEntryControls } from "./count-fast-entry-controls";
 
 export const INPUT = "mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 
-/** One observation's input, quick-entry taps and review mark, named from visible wine, place and ID tail text instead of full UUIDs. */
+/** One line's number, quick-entry taps and tick, named from the wine, the place and a short reference instead of full IDs. */
 export function CountObservationFields({ line, wine, place, tail, value, inputDisabled, reviewDisabled, onValue, onReview, children }: {
   line: Pick<CountLine, "kind" | "key" | "valid" | "reviewed" | "max">; wine: string; place: string; tail: string; value: string;
   inputDisabled: boolean; reviewDisabled: boolean; onValue: (value: string) => void; onReview: (checked: boolean) => void; children: ReactNode }) {
   const errorId = useId(); const bottle = line.kind === "bottle";
-  const subject = `${wine} at ${place}, ID ${tail}`;
-  const problem = bottle ? `Enter whole ml from 0 to ${line.max}.` : `Enter whole packages from 0 to ${line.max}.`;
+  const subject = `${wine} at ${place}, ref ${tail}`;
+  const problem = bottle ? `Enter whole ml from 0 to ${line.max}.` : `Enter a whole number of bottles from 0 to ${line.max}.`;
   return <>
-    <label className="mt-sm block text-control">{bottle ? "Observed ml" : "Observed sealed packages"}
-      <input aria-label={`${bottle ? "Observed ml" : "Observed sealed packages"} for ${subject}`} data-count-key={line.key} className={INPUT} type="text"
+    <label className="mt-sm block text-control">{bottle ? "ml left in the bottle" : "Sealed bottles counted"}
+      <input aria-label={`${bottle ? "ml left in the bottle" : "Sealed bottles counted"} for ${subject}`} data-count-key={line.key} className={INPUT} type="text"
         inputMode="numeric" maxLength={10} value={value} aria-invalid={!line.valid} aria-describedby={line.valid ? undefined : errorId}
         disabled={inputDisabled} onChange={event => onValue(event.target.value)} />
     </label>
     <CountFastEntryControls kind={line.kind} max={line.max} value={value} subject={subject} disabled={inputDisabled} onValue={onValue} />
-    {!line.valid && <p id={errorId} className="mt-xs text-control text-risk-ink">{problem} Marking this review is unavailable until the value is valid.</p>}
+    {!line.valid && <p id={errorId} className="mt-xs text-control text-risk-ink">{problem} You can tick it once the number is valid.</p>}
     {children}
     <label className="mt-sm flex min-h-11 items-center gap-sm text-control">
-      <input type="checkbox" aria-label={`${bottle ? "I checked this bottle and its observed ml" : "I checked this lot and its observed packages"}: ${subject}`}
+      <input type="checkbox" aria-label={`${bottle ? "I checked this bottle" : "I counted these sealed bottles"}: ${subject}`}
         data-count-review-key={line.key} aria-describedby={line.valid ? undefined : errorId} checked={line.reviewed} disabled={reviewDisabled}
         onChange={event => onReview(event.target.checked)} />
-      {bottle ? "I checked this bottle and its observed ml." : "I checked this lot and its observed packages."}
+      {bottle ? "I checked this bottle." : "I counted these sealed bottles."}
     </label>
   </>;
 }

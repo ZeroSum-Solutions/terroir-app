@@ -5,14 +5,14 @@ import { appended, oneOperation, parseCsv } from "./ledger";
 for (const matrix of MATRIX) test(`C5 immutable effective mapping and pinned CSV v2 @${matrix} ${TAGS}`, async ({ page }, info) => {
   await runCase(page, info, "C5", matrix, async c => {
     const input = c.input("C5"), before = c.bound.before;
-    await keyActivate(page.getByRole("button", { name: "Open manual POS corroboration", exact: true }));
+    await keyActivate(page.getByRole("button", { name: "Open sales records", exact: true }));
     await island(page, "Review effective source mappings");
     for (const [name, value] of [["Exact source item key", input.sourceItemId], ["Exact source unit", input.sourceUnit], ["New effective start (YYYY-MM-DDTHH:mm:ssZ)", input.effectiveFrom], ["Recipe numerator ml", input.numerator], ["Recipe denominator source units", input.denominator], ["Review evidence", input.evidence]]) await keyFill(page.getByLabel(name, { exact: true }), value);
     await keySelect(page.getByLabel("Exact approved target package", { exact: true }), input.packageId);
     await keyCheck(page.getByLabel("I reviewed this mapping version")); await keyFill(page.getByLabel("Type MAP to confirm"), "MAP");
     const key = await c.lostAck("/api/pilot/pos/mappings", () => keyActivate(page.getByRole("button", { name: "Retain and append mapping version" })), async () => {
       await expect(page.getByRole("heading", { name: "Mapping uncertain", exact: true })).toBeVisible();
-      await c.reload(); await keyActivate(page.getByRole("button", { name: "Open manual POS corroboration", exact: true }));
+      await c.reload(); await keyActivate(page.getByRole("button", { name: "Open sales records", exact: true }));
       await island(page, "Review effective source mappings");
       await keyActivate(page.getByRole("button", { name: "Retry exact saved mapping", exact: true }));
       await expect(page.getByRole("heading", { name: "Mapping confirmed", exact: true })).toBeVisible();

@@ -81,7 +81,7 @@ export function recordRecentCountEntry(entries: readonly RecentCountEntry[], nex
   return [next, ...entries.filter(entry => entry.key !== next.key)].slice(0, keep);
 }
 
-/** Visible value of a recent entry, such as `375 ml` or `6 pkg`. */
+/** Visible value of a recent entry, such as `375 ml` or `6 sealed`. */
 export function recentEntryValue(entry: Pick<RecentCountEntry, "value" | "unit">): string {
-  return entry.value === "" ? "blank" : `${entry.value} ${entry.unit}`;
+  return entry.value === "" ? "no number" : `${entry.value} ${entry.unit === "pkg" ? "sealed" : entry.unit}`;
 }

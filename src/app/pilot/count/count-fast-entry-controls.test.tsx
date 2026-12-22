@@ -114,10 +114,10 @@ describe("CountRecentStrip", () => {
       { key: "gone", wine: "Wine", place: "Bin", value: "6", unit: "pkg" as const, tail: "…00000002" },
     ];
     const { container, root } = await render(<><input data-count-key="lot:a" /><CountRecentStrip entries={entries} visibleKeys={new Set(["lot:a"])} /></>);
-    expect(container.textContent).toContain("Wine · 6 pkg");
-    await tap(named(container, "Go to Wine at Bin, ID …00000001, entered 6 pkg"));
+    expect(container.textContent).toContain("Wine · 6 sealed");
+    await tap(named(container, "Go to Wine at Bin, ref …00000001, entered 6 sealed"));
     expect(document.activeElement).toBe(container.querySelector('input[data-count-key="lot:a"]'));
-    await tap(named(container, "Go to Wine at Bin, ID …00000002, entered 6 pkg"));
+    await tap(named(container, "Go to Wine at Bin, ref …00000002, entered 6 sealed"));
     expect(container.textContent).toContain("hidden by the current filters");
     await act(async () => root.render(<><input data-count-key="lot:a" /><input data-count-key="gone" /><CountRecentStrip entries={entries} visibleKeys={new Set(["lot:a", "gone"])} /></>));
     expect(container.textContent).not.toContain("hidden by the current filters");
@@ -130,19 +130,19 @@ describe("fast entry on the count screen", () => {
   it("retains every tap before the next one, survives a remount and never marks a review", async () => {
     const first = await render(<CountClient initialScope={{ businessId: scope.tenantId, venueId: scope.venueId }} />);
     const review = document.querySelector<HTMLInputElement>("input[data-count-slice-review]"); if (review && !review.checked) await tap(review);
-    await tap([...first.container.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.startsWith("Retain and begin count"))!);
+    await tap([...first.container.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.startsWith("Start counting"))!);
     expect(lotInput(first.container).value).toBe("6"); expect(bottleInput(first.container).value).toBe("400");
     const stored = () => readCountForm(localStorage, workspace.actorUserId, scope)!;
     const lotKey = `${id(30)}:${id(31)}`;
-    await tap(starting(first.container, "+6 packages for Wine at Bin B1, ID …"));
+    await tap(starting(first.container, "+6 sealed bottles for Wine at Bin B1, ref …"));
     expect(stored().sealedTargets[lotKey]).toBe("12");
-    await tap(starting(first.container, "-1 package for Wine at Bin B1, ID …"));
+    await tap(starting(first.container, "-1 sealed bottle for Wine at Bin B1, ref …"));
     expect(stored().sealedTargets[lotKey]).toBe("11");
-    await tap(starting(first.container, "1/2 · 375 ml for Wine at Bin A5, ID …"));
+    await tap(starting(first.container, "1/2 · 375 ml for Wine at Bin A5, ref …"));
     expect(stored().openTargets[bottle.bottleId]).toBe("375");
     expect([...first.container.querySelectorAll<HTMLInputElement>("input[data-count-review-key]")].every(input => !input.checked)).toBe(true);
     expect(readCountReviews(localStorage, stored())).toEqual({});
-    expect(first.container.textContent).toContain("Wine · 375 ml"); expect(first.container.textContent).toContain("Wine · 11 pkg");
+    expect(first.container.textContent).toContain("Wine · 375 ml"); expect(first.container.textContent).toContain("Wine · 11 sealed");
     expect(sent).toHaveLength(1);
     const raw = localStorage.getItem(countFormKey(workspace.actorUserId, scope));
     await act(async () => first.root.unmount()); roots.splice(roots.indexOf(first.root), 1);

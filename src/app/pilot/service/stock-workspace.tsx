@@ -63,14 +63,14 @@ export function StockWorkspaceLoader({ initialScope, children, preserveOnRefresh
   const lease = useMemo(() => ({ access, generation: currentGeneration, allowed }), [access, currentGeneration, allowed]);
   if (data) {
     const readState = current?.kind === "loaded" ? "current" : current?.kind === "unavailable" ? "stale" : "refreshing";
-    return <><p role="status" hidden={!hidden}>Rechecking authorized venue access. Your unsaved work remains in this tab.{current?.kind === "unavailable" ? " Access check unavailable; retry before continuing." : ""}</p>{hidden && current?.kind === "unavailable" ? <PressButton onClick={refresh}>Retry access check</PressButton> : null}<div ref={surface} hidden={hidden} inert={hidden} aria-hidden={hidden || undefined} key={`${preserveOnRefresh ? request.sessionEpoch : request.version}:${data.actorUserId}:${data.scope.actorId}:${data.scope.tenantId}:${data.scope.venueId}`}>
+    return <><p role="status" hidden={!hidden}>Checking your access again. Anything you haven’t sent is still here.{current?.kind === "unavailable" ? " The check didn’t finish; try again before carrying on." : ""}</p>{hidden && current?.kind === "unavailable" ? <PressButton onClick={refresh}>Check access again</PressButton> : null}<div ref={surface} hidden={hidden} inert={hidden} aria-hidden={hidden || undefined} key={`${preserveOnRefresh ? request.sessionEpoch : request.version}:${data.actorUserId}:${data.scope.actorId}:${data.scope.tenantId}:${data.scope.venueId}`}>
       {readState !== "current" ? <p role="status" className="text-control text-ink-soft">{readState === "stale"
-        ? "Stock refresh unavailable. Previous observations remain visible; refresh before relying on these quantities."
-        : "Refreshing authorized stock. Previous observations remain visible."}</p> : null}
+        ? "Stock couldn’t refresh. You’re seeing the last stock loaded; refresh before relying on it."
+        : "Refreshing stock. You’re seeing the last stock loaded."}</p> : null}
       <WorkspaceAccessContext.Provider value={lease}>{children(data, refresh, readState)}</WorkspaceAccessContext.Provider>
     </div></>;
   }
-  if (!current) return <p role="status" className="text-body">Loading authorized venue stock…</p>;
-  if (current.kind === "choices") return <section><h2 className="font-serif text-subheading">Choose an assigned venue</h2><div className="mt-md grid gap-sm">{current.contexts.map((context) => <PressButton key={`${context.businessId}:${context.venueId}`} onClick={() => setChoice({ initialKey, selection: context })}>{context.businessName} · {context.venueName}</PressButton>)}</div></section>;
-  return <section><p role="status">{current.kind === "signed-out" ? "Sign in from the pilot workspace to view stock." : current.kind === "denied" ? "Access is not assigned to this venue." : "Stock is temporarily unavailable."}</p><PressButton className="mt-md" onClick={refresh}>Retry stock read</PressButton></section>;
+  if (!current) return <p role="status" className="text-body">Loading stock…</p>;
+  if (current.kind === "choices") return <section><h2 className="font-serif text-subheading">Choose a venue</h2><div className="mt-md grid gap-sm">{current.contexts.map((context) => <PressButton key={`${context.businessId}:${context.venueId}`} onClick={() => setChoice({ initialKey, selection: context })}>{context.businessName} · {context.venueName}</PressButton>)}</div></section>;
+  return <section><p role="status">{current.kind === "signed-out" ? "Sign in to see stock." : current.kind === "denied" ? "Your account doesn’t have access to this venue." : "Stock couldn’t load right now."}</p><PressButton className="mt-md" onClick={refresh}>Try again</PressButton></section>;
 }

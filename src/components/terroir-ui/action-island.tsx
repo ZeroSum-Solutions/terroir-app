@@ -7,8 +7,8 @@ import { ChevronDown, X } from "lucide-react";
 import { PressButton } from "./press-button";
 import { motionTransition } from "./motion";
 
-export function ActionIsland({ label, title, children, dirty = false, blockedMessage = "Your draft stays here. Resolve it before closing." }: { label: string; title: string; children: ReactNode; dirty?: boolean; blockedMessage?: string }) {
-  const [open, setOpen] = useState(false);
+export function ActionIsland({ label, title, children, dirty = false, defaultOpen = false, blockedMessage = "Your draft stays here. Resolve it before closing." }: { label: string; title: string; children: ReactNode; dirty?: boolean; defaultOpen?: boolean; blockedMessage?: string }) {
+  const [open, setOpen] = useState(defaultOpen);
   const [blocked, setBlocked] = useState(false);
   const [lastDirty, setLastDirty] = useState(dirty);
   const reduced = useTerroirReducedMotion();

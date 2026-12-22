@@ -66,21 +66,21 @@ describe("count walk", () => {
     const container = await mount();
     expect(keys(container)).toEqual(WALK);
     const headings = [...container.querySelectorAll("form h4")].map(heading => heading.textContent);
-    expect(headings).toEqual(["Shelf 2", "Shelf 10", "Whole cutoff summary"]);
-    expect(container.textContent).toContain("0 of 2 reviewed in Shelf 2");
+    expect(headings).toEqual(["Shelf 2", "Shelf 10", "Count summary"]);
+    expect(container.textContent).toContain("0 of 2 checked in Shelf 2");
     await click(review(container, WALK[0]));
-    expect(container.textContent).toContain("1 of 2 reviewed in Shelf 2");
-    expect(container.textContent).toContain("0 of 2 reviewed in Shelf 10");
+    expect(container.textContent).toContain("1 of 2 checked in Shelf 2");
+    expect(container.textContent).toContain("0 of 2 checked in Shelf 10");
   });
 
   it("toggles the uncounted-only view with a live remaining count and keeps the existing select in step", async () => {
     const container = await mount();
-    const toggle = button(container, /^Uncounted only/);
+    const toggle = button(container, /^Not checked yet/);
     expect(toggle.type).toBe("button"); expect(toggle.className).toContain("min-h-11");
-    expect(toggle.textContent).toBe("Uncounted only (4)"); expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.textContent).toBe("Not checked yet (4)"); expect(toggle.getAttribute("aria-pressed")).toBe("false");
     await click(review(container, WALK[0]));
     await click(toggle);
-    expect(toggle.getAttribute("aria-pressed")).toBe("true"); expect(toggle.textContent).toBe("Uncounted only (3)");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true"); expect(toggle.textContent).toBe("Not checked yet (3)");
     expect(selects(container)[1].value).toBe("remaining");
     expect(keys(container)).toEqual(WALK.slice(1));
     expect(container.textContent).toContain("Showing 3 of 4");
@@ -91,7 +91,7 @@ describe("count walk", () => {
 
   it("jumps to the next unreviewed line in walk order and wraps", async () => {
     const container = await mount();
-    const next = button(container, "Next unreviewed");
+    const next = button(container, "Next to check");
     expect(next.type).toBe("button"); expect(next.className).toContain("min-h-11");
     await click(next); expect(document.activeElement).toBe(input(container, WALK[0]));
     await click(next); expect(document.activeElement).toBe(input(container, WALK[1]));
@@ -100,22 +100,22 @@ describe("count walk", () => {
     await click(next); expect(document.activeElement).toBe(input(container, WALK[0]));
     for (const key of WALK) if (!review(container, key).checked) await click(review(container, key));
     expect(next.disabled).toBe(true);
-    expect(container.textContent).toContain("Every observation is reviewed.");
+    expect(container.textContent).toContain("Every line is checked.");
   });
 
   it("names the filter hiding the next unreviewed line and clears filters only when chosen", async () => {
     const container = await mount();
     await choose(selects(container)[0], "Shelf 2");
     await click(review(container, WALK[0])); await click(review(container, WALK[1]));
-    await click(button(container, "Next unreviewed"));
-    const notice = [...container.querySelectorAll('[role="status"]')].find(item => item.textContent?.includes("next unreviewed line"))!;
+    await click(button(container, "Next to check"));
+    const notice = [...container.querySelectorAll('[role="status"]')].find(item => item.textContent?.includes("next line to check"))!;
     expect(notice.textContent).toContain("Zinfandel at Shelf 10"); expect(notice.textContent).toContain("place Shelf 2");
     expect(selects(container)[0].value).toBe("Shelf 2");
     expect(container.querySelector(`input[data-count-key="${WALK[2]}"]`)).toBeNull();
-    await click(button(container, "Clear filters and go to it"));
+    await click(button(container, "Show everything and go to it"));
     expect(selects(container)[0].value).toBe(""); expect(selects(container)[1].value).toBe("all");
     expect(document.activeElement).toBe(input(container, WALK[2]));
-    expect(container.textContent).not.toContain("next unreviewed line");
+    expect(container.textContent).not.toContain("next line to check");
   });
 
   it("summarises the whole cutoff with discrepancy and invalid breakdowns even when filters hide lines", async () => {
@@ -126,18 +126,22 @@ describe("count walk", () => {
     await type(container.querySelector<HTMLInputElement>('input[type="search"]')!, "Barolo");
     expect(keys(container)).toEqual([WALK[1]]);
     const summary = container.querySelector('[role="region"][aria-labelledby]')!;
-    expect(summary.textContent).toContain("Whole cutoff summary");
-    expect(summary.textContent).toContain("including lines hidden by filters");
+    expect(summary.textContent).toContain("Count summary");
+    expect(summary.textContent).toContain("including hidden ones");
     const stats = Object.fromEntries([...summary.querySelectorAll("dt")].map(dt => [dt.textContent, dt.nextElementSibling?.textContent]));
-    expect(stats).toEqual({ Reviewed: "0", Uncounted: "4", Discrepancies: "2", Invalid: "1" });
-    const variances = [...summary.querySelectorAll('[aria-label="Count discrepancies"] li')].map(li => li.textContent);
+    expect(stats).toEqual({ Checked: "0", "Not checked": "4", Different: "2", "Need a number": "1" });
+    const variances = [...summary.querySelectorAll('[aria-label="Differences from expected"] li')].map(li => li.textContent);
     expect(variances).toEqual([
-      "Albarino · Shelf 2: expected 400 ml → observed 450 ml (+50 ml)",
-      "Barolo · Shelf 2: expected 6 packages → observed 4 packages (−2 packages)",
+      "Albarino · Shelf 2: expected 400 ml, counted 450 ml (50 ml more than expected)",
+      "Barolo · Shelf 2: expected 6 sealed bottles, counted 4 sealed bottles (2 bottles fewer than expected)",
     ]);
-    const invalid = summary.querySelector('[aria-label="Invalid count observations"]')!;
+    const invalid = summary.querySelector('[aria-label="Lines that need a number"]')!;
     expect(invalid.closest(".text-risk-ink")).not.toBeNull();
     expect(invalid.textContent).toContain("Zinfandel · Shelf 10");
+    expect(invalid.textContent).toContain("“abc” isn’t a whole number of ml");
+    await type(container.querySelector<HTMLInputElement>('input[type="search"]')!, "");
+    await type(input(container, WALK[2]), "800");
+    expect(summary.querySelector('[aria-label="Lines that need a number"]')!.textContent).toContain("800 ml is more than this 750 ml bottle holds");
     expect(summary.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
     expect(summary.textContent).not.toMatch(/stock (has )?changed/i);
   });
@@ -146,22 +150,22 @@ describe("count walk", () => {
     const container = await mount();
     const reviewKey = countReviewKey(form); const before = localStorage.getItem(reviewKey);
     await choose(selects(container)[0], "Shelf 10");
-    await click(button(container, /^Uncounted only/)); await click(button(container, "Next unreviewed")); await click(button(container, "Next unreviewed"));
-    await choose(selects(container)[0], "Shelf 2"); await click(button(container, "Uncounted only (4)"));
+    await click(button(container, /^Not checked yet/)); await click(button(container, "Next to check")); await click(button(container, "Next to check"));
+    await choose(selects(container)[0], "Shelf 2"); await click(button(container, "Not checked yet (4)"));
     expect(localStorage.getItem(reviewKey)).toBe(before);
     expect([...container.querySelectorAll<HTMLInputElement>("input[data-count-review-key]")].some(item => item.checked)).toBe(false);
-    await click(button(container, "Review count correction"));
-    expect(button(container, "Retain and record whole count").disabled).toBe(true);
+
+    expect(button(container, "Record count").disabled).toBe(true);
     expect(posts()).toHaveLength(0);
     await choose(selects(container)[0], "");
     for (const key of WALK) await click(review(container, key));
-    expect(button(container, "Retain and record whole count").disabled).toBe(false);
+    expect(button(container, "Record count").disabled).toBe(false);
     expect(posts()).toHaveLength(0);
   });
 
   it("renders an empty-safe summary without a ready claim and adapts wording to pending, recorded, and colliding rows", async () => {
     const empty = await render(<CountEndSummary lines={[]} />);
-    expect(empty.textContent).toContain("0 of 0 reviewed");
+    expect(empty.textContent).toContain("0 of 0 checked");
     expect(empty.querySelector("details")).toBeNull();
 
     const colliding = [
@@ -171,36 +175,36 @@ describe("count walk", () => {
     const tails = new Map([["bottle:a", "…00000001"], ["bottle:b", "…00000002"]]);
 
     const pending = await render(<CountEndSummary lines={colliding} tails={tails} status="pending" />);
-    expect(pending.textContent).toContain("awaiting confirmation");
-    expect(pending.textContent).not.toContain("record when ready");
-    expect(pending.textContent).not.toContain("does not change stock");
-    expect(pending.textContent).toContain("Albarino · Shelf 2 · ID …00000001");
-    expect(pending.textContent).toContain("Albarino · Shelf 2 · ID …00000002");
+    expect(pending.textContent).toContain("waiting to hear back");
+    expect(pending.textContent).not.toContain("then record the count");
+    expect(pending.textContent).not.toContain("Nothing changes stock until you record");
+    expect(pending.textContent).toContain("Albarino · Shelf 2 · ref …00000001");
+    expect(pending.textContent).toContain("Albarino · Shelf 2 · ref …00000002");
 
     const recorded = await render(<CountEndSummary lines={colliding} tails={tails} status="recorded" />);
-    expect(recorded.textContent).toContain("Count recorded with a matching receipt.");
-    expect(recorded.textContent).not.toContain("record when ready");
-    expect(recorded.textContent).not.toContain("before recording");
+    expect(recorded.textContent).toContain("Count recorded.");
+    expect(recorded.textContent).not.toContain("then record the count");
+    expect(recorded.textContent).not.toContain("before recording the count");
 
     const rejected = await render(<CountEndSummary lines={colliding} tails={tails} status="rejected" />);
-    expect(rejected.textContent).toContain("attempt was rejected");
-    expect(rejected.textContent).not.toContain("awaiting confirmation");
-    expect(rejected.textContent).not.toContain("record when ready");
+    expect(rejected.textContent).toContain("wasn’t recorded because stock changed first");
+    expect(rejected.textContent).not.toContain("waiting to hear back");
+    expect(rejected.textContent).not.toContain("then record the count");
 
     const blocked = await render(<CountEndSummary lines={colliding} tails={tails} status="blocked" />);
-    expect(blocked.textContent).toContain("Recording is currently blocked");
-    expect(blocked.textContent).not.toContain("record when ready");
-    expect(blocked.textContent).not.toContain("does not change stock");
+    expect(blocked.textContent).toContain("Recording is paused");
+    expect(blocked.textContent).not.toContain("then record the count");
+    expect(blocked.textContent).not.toContain("Nothing changes stock until you record");
   });
 
   it("clears a stale hidden-line notice permanently on filter-only changes without resurrecting it", async () => {
     const container = await mount();
     await choose(selects(container)[0], "Shelf 10");
-    await click(button(container, "Next unreviewed"));
+    await click(button(container, "Next to check"));
     expect(container.textContent).toContain("Albarino at Shelf 2");
     await choose(selects(container)[0], "");
-    expect(container.textContent).not.toContain("next unreviewed line");
+    expect(container.textContent).not.toContain("next line to check");
     await choose(selects(container)[0], "Shelf 10");
-    expect(container.textContent).not.toContain("next unreviewed line");
+    expect(container.textContent).not.toContain("next line to check");
   });
 });

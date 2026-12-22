@@ -10,7 +10,7 @@ const ROW = "mt-xs flex flex-wrap gap-xs";
 const CHIP = "px-sm";
 
 function packages(count: number): string {
-  return Math.abs(count) === 1 ? "package" : "packages";
+  return Math.abs(count) === 1 ? "sealed bottle" : "sealed bottles";
 }
 
 /**
@@ -24,13 +24,13 @@ export function CountFastEntryControls({ kind, max, value, subject, disabled, on
   const atZero = current === 0;
   const atMax = current !== null && current >= max;
   if (kind === "lot") {
-    return <div role="group" aria-label={`Quick package entry for ${subject}`} className={ROW}>
+    return <div role="group" aria-label={`Quick sealed bottle entry for ${subject}`} className={ROW}>
       {SEALED_STEPS.map(delta => {
         const text = delta < 0 ? `${delta}` : `+${delta}`;
         return <PressButton key={delta} type="button" className={CHIP} disabled={disabled || (delta < 0 ? atZero : atMax)}
           aria-label={`${text} ${packages(delta)} for ${subject}`} onClick={() => onValue(stepSealedCount(value, delta, max))}>{text}</PressButton>;
       })}
-      <PressButton type="button" className={CHIP} disabled={disabled} aria-label={`Set 0 packages for ${subject}`}
+      <PressButton type="button" className={CHIP} disabled={disabled} aria-label={`Set 0 sealed bottles for ${subject}`}
         onClick={() => onValue("0")}>Set 0</PressButton>
     </div>;
   }
@@ -67,11 +67,11 @@ export function CountRecentStrip({ entries, visibleKeys, disabled = false }: {
   if (entries.length === 0) return null;
   const showHiddenNotice = hidden !== null && entries.some(entry => entry.key === hidden) && (!visibleKeys || !visibleKeys.has(hidden));
   return <nav aria-label="Recently entered counts" className="mt-md rounded-card border border-edge p-md">
-    <p className="text-control text-ink-soft">Recently entered · tap to return to that line</p>
+    <p className="text-control text-ink-soft">Recently entered · tap one to go back to that line</p>
     <ul className={ROW}>
       {entries.map(entry => <li key={entry.key} className="min-w-0 max-w-full">
         <PressButton type="button" disabled={disabled} className={`${CHIP} max-w-full truncate`}
-          aria-label={`Go to ${entry.wine} at ${entry.place}${entry.tail ? `, ID ${entry.tail}` : ""}, entered ${recentEntryValue(entry)}`}
+          aria-label={`Go to ${entry.wine} at ${entry.place}${entry.tail ? `, ref ${entry.tail}` : ""}, entered ${recentEntryValue(entry)}`}
           onClick={() => setHidden(focusCountInput(entry.key) ? null : entry.key)}>{entry.wine} · {recentEntryValue(entry)}</PressButton>
       </li>)}
     </ul>

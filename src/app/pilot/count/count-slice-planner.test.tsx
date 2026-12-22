@@ -29,19 +29,19 @@ beforeEach(() => {
 });
 afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function mount(element: ReactNode) { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(element)); return { container, root }; }
-const beginButton = (container: HTMLElement) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.startsWith("Retain and begin count"))!;
+const beginButton = (container: HTMLElement) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.startsWith("Start counting"))!;
 async function review(container: HTMLElement) { await act(async () => container.querySelector<HTMLInputElement>('input[data-count-slice-review]')!.click()); }
 
 describe("C10 review and controlled asynchronous boundaries", () => {
   it("requires explicit review and preserves the exact101-target plan when refreshed data changes", async () => {
     const start = vi.fn(); const data = workspace(101); const { container, root } = await mount(<CountSlicePlanner data={data} disabled={false} begin={start} />);
     expect(beginButton(container).disabled).toBe(true); await act(async () => beginButton(container).click()); expect(start).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("Slice 1 of 2"); await review(container);
+    expect(container.textContent).toContain("Part 1 of 2"); await review(container);
     const before = localStorage.getItem(countPlanKey(data.actorUserId, scope));
     await act(async () => beginButton(container).click()); expect(start).toHaveBeenCalledOnce(); expect(start.mock.calls[0][0].bottleIds).toHaveLength(100);
     const changed = workspace(1); changed.bottles[0].bottle.bottleId = id(900);
     await act(async () => root.render(<CountSlicePlanner data={changed} disabled={false} begin={start} />));
-    expect(localStorage.getItem(countPlanKey(data.actorUserId, scope))).toBe(before); expect(container.textContent).toContain("101 planned");
+    expect(localStorage.getItem(countPlanKey(data.actorUserId, scope))).toBe(before); expect(container.textContent).toContain("of 101 countable lines");
     expect(readCountPlan(localStorage, data.actorUserId, scope).plan?.slices[1].selector.bottleIds).toHaveLength(1);
   });
   it("invalidates account generation while recovery SHA is held, before any POST or journal write", async () => {
@@ -68,7 +68,7 @@ describe("C10 review and controlled asynchronous boundaries", () => {
     await review(container); await act(async () => beginButton(container).click());
     const key = physicalRecoveryKey(data.actorUserId, scope, "count"); const changed = localStorage.getItem(key)! + "\n"; localStorage.setItem(key, changed);
     await act(async () => hold.resolve()); expect(localStorage.getItem(key)).toBe(changed);
-    expect(container.querySelector('input[inputmode="numeric"]')).toBeNull(); expect(container.textContent).toContain("Count recovery changed or failed verification");
+    expect(container.querySelector('input[inputmode="numeric"]')).toBeNull(); expect(container.textContent).toContain("The saved count changed in another tab");
     expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
 });
