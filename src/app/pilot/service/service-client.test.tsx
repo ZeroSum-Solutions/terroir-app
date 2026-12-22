@@ -157,7 +157,7 @@ describe("real-data service workflow", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(updated)));
     const second = await mount();
     expect((second.container.querySelector('input[inputmode="numeric"]') as HTMLInputElement).value).toBe("125");
-    expect(second.container.textContent).toContain(`This bottle changed since you started this entry (it had ${bottle.remainingMl} ml, now ${bottle.remainingMl - 1} ml), so it can’t be recorded.`);
+    expect(second.container.textContent).toContain(`This bottle changed since you started this entry (it had ${bottle.remainingMl} ml, now ${bottle.remainingMl - 1} ml), so it can’t be recorded as it is.`);
     // The server refuses a stale version, so the screen never sends one, by button or by Enter.
     expect(button(second.container, "Record pour").disabled).toBe(true);
     await act(async () => second.container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
@@ -251,6 +251,58 @@ describe("real-data service workflow", () => {
     stock = moved; await click(button(container, "Refresh stock"));
     await vi.waitFor(() => expect(button(container, "Pour").disabled).toBe(false));
     expect(card(container).textContent).toContain(`${bottle.remainingMl - 125} ml left`);
+  });
+  const answer = (request: ReturnType<typeof physicalRequestSchema.parse>, before = bottle) => {
+    if (request.action !== "service") throw new Error("fixture");
+    const postState = previewServiceCommand(request.command, before, scope);
+    return { postState, response: () => Response.json({ actorUserId: request.actorUserId, scope, operationKey: request.operationKey, canonicalRequest: canonicalPhysicalRequest(request),
+      receipt: { version: 1, kind: "physical_service", ...scope, operationKey: request.operationKey, canonicalPayload: canonicalServicePayload(request.command), eventId: id(25), replayed: false, postState } }) };
+  };
+  const withBottle = (next: typeof bottle): StockWorkspace => ({ ...workspace, bottles: workspace.bottles.map(row => row.bottle.bottleId === next.bottleId ? { ...row, bottle: next } : row) });
+  it("never tells anyone to enter a pour again while its confirmation is missing, even once stock shows it", async () => {
+    let stock = workspace;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(stock);
+      stock = withBottle(answer(physicalRequestSchema.parse(JSON.parse(String(init.body)))).postState);
+      throw new Error("lost ack");
+    }));
+    const { container } = await mount(); await selectPour(container); await click(button(container, "Record pour"));
+    await click(button(container, "Refresh stock"));
+    await vi.waitFor(() => expect(card(container).textContent).toContain(`${bottle.remainingMl - 125} ml left`));
+    expect(card(container).textContent).toContain("It may already be recorded, so don’t enter it again");
+    expect(container.textContent).not.toContain("This bottle changed since"); expect(container.textContent).not.toContain("enter it again only if");
+    expect(button(container, "Cancel").disabled).toBe(true); expect(button(container, "Check and send again").disabled).toBe(false);
+  });
+  it("keeps a recorded pour recorded: bottles can't be set up until Done clears it", async () => {
+    let stock: StockWorkspace = { ...workspace, lots: [{ lotId: id(40), tenantId: scope.tenantId, venueId: scope.venueId, packageVolumeMl: bottle.capturedCapacityMl, custodyLocationId: id(15), locationLabel: "Bin A5", identity: workspace.bottles[0].identity, packageCount: 2, materializedCount: 0 }] };
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(stock);
+      const request = physicalRequestSchema.parse(JSON.parse(String(init.body))); sent.push(request.action);
+      if (request.action === "materialize") throw new Error("lost ack");
+      const { postState, response } = answer(request); stock = { ...withBottle(postState), lots: stock.lots }; return response();
+    }));
+    const { container } = await mount(); await selectPour(container); await click(button(container, "Record pour"));
+    await vi.waitFor(() => expect(card(container).textContent).toContain("Your last entry for this bottle is recorded."));
+    expect(button(container, "Set up 2 bottles").disabled).toBe(true);
+    expect(container.textContent).toContain("Finish or clear the bottle entry above first.");
+    await click(button(container, "Done"));
+    expect(container.textContent).not.toContain("Finish or clear the bottle entry above first.");
+    await click(button(container, "Set up 2 bottles")); await vi.waitFor(() => expect(sent).toEqual(["service", "materialize"]));
+    expect(container.textContent).not.toContain("Not recorded yet"); expect(container.textContent).not.toContain("This bottle changed since");
+  });
+  it("offers Undo last only while that pour is the bottle's latest change", async () => {
+    let stock = workspace;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json(stock);
+      const { postState, response } = answer(physicalRequestSchema.parse(JSON.parse(String(init.body)))); stock = withBottle(postState); return response();
+    }));
+    const { container } = await mount(); await selectPour(container); await click(button(container, "Record pour"));
+    await vi.waitFor(() => expect(button(container, "Undo last").disabled).toBe(false));
+    // Someone else undoes it on another device.
+    stock = withBottle({ ...bottle, stateVersion: bottle.stateVersion + 2 }); await click(button(container, "Refresh stock"));
+    await vi.waitFor(() => expect(card(container).textContent).toContain(`${bottle.remainingMl} ml left`));
+    expect(() => button(container, "Undo last")).toThrow(); expect(button(container, "Pour").disabled).toBe(false);
   });
   it("offers no button that can't act when an ordinary refresh fails, and gives them back with the entry kept", async () => {
     let down = false;

@@ -154,7 +154,7 @@ describe("count walk", () => {
     await choose(selects(container)[0], "Shelf 2"); await click(button(container, "Not checked yet (4)"));
     expect(localStorage.getItem(reviewKey)).toBe(before);
     expect([...container.querySelectorAll<HTMLInputElement>("input[data-count-review-key]")].some(item => item.checked)).toBe(false);
-    
+
     expect(button(container, "Record count").disabled).toBe(true);
     expect(posts()).toHaveLength(0);
     await choose(selects(container)[0], "");

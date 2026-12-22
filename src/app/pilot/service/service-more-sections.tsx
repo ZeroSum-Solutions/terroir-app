@@ -13,8 +13,8 @@ import { VenueWineView } from "./venue-wine-view";
 type Places = { selected: LocatedBottle | null; choices: LocatedBottle[] | null; onChoose: (bottleId: string) => void; refText: (bottleId: string) => string; getServiceWork: () => LocalServiceWork; locked: boolean; onCommitted: () => void; onDirty: (value: boolean) => void; needsAttention: boolean };
 
 /** Everything that is not pouring: each part starts closed and stays mounted so its checks keep running. */
-export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, onPrepare, places }: {
-  data: StockWorkspace; canAct: boolean; viewOnly: boolean; setupLots: StockLot[]; setupDisabled: boolean;
+export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, setupHint, onPrepare, places }: {
+  data: StockWorkspace; canAct: boolean; viewOnly: boolean; setupLots: StockLot[]; setupDisabled: boolean; setupHint: string;
   onPrepare: (lotId: string) => void; places: Places;
 }) {
   const { actorUserId, scope } = data, { actorId, tenantId, venueId } = scope;
@@ -23,6 +23,7 @@ export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, 
     <h3 id="service-more" className="font-serif text-subheading">More</h3>
     <MoreSection title="Stock by wine" hint="Every wine here, with open and sealed bottles by place." defaultOpen={viewOnly}><VenueWineView data={data} /></MoreSection>
     {canAct ? <MoreSection title={`Set up received bottles (${setupLots.length})`} hint="Received bottles need setting up once before you can open or count them. This doesn’t change stock." forceOpen={false}>
+      {setupHint && setupLots.length ? <p role="status" className="mb-sm text-control text-ink-soft">{setupHint}</p> : null}
       {setupLots.length ? <ul aria-label="Received bottles to set up" className="grid gap-sm">{setupLots.map(lot => <li key={`${lot.lotId}:${lot.custodyLocationId}`} className="rounded-card border border-edge p-md">
         <p className="text-control font-medium">{lot.identity.wineName}</p>
         <p className="text-control text-ink-soft">{lot.identity.producerName} · {vintageWord(lot.identity)} · {lot.locationLabel} · {plural(lot.packageCount, "bottle")}</p>

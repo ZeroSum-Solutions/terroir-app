@@ -53,12 +53,12 @@ export function entryOutdated(row: LocatedBottle, draft: BottleForm | undefined)
 
 /** The entry form for the chosen bottle: what happened, how much, then one button that records it.
     A `recorded` entry is finished: choosing what happened next starts a new one. */
-export function ServiceActionForm({ row, draft, recorded, stockBehind, locked, busy, undoable, clearDisabled, onChange, onSubmit, onClear }: {
-  row: LocatedBottle; draft: BottleForm | undefined; recorded: boolean; stockBehind: boolean; locked: boolean; busy: boolean; undoable: boolean; clearDisabled: boolean;
+export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind, locked, busy, undoable, clearDisabled, onChange, onSubmit, onClear }: {
+  row: LocatedBottle; draft: BottleForm | undefined; recorded: boolean; awaiting: boolean; stockBehind: boolean; locked: boolean; busy: boolean; undoable: boolean; clearDisabled: boolean;
   onChange: (patch: Partial<BottleForm>) => void; onSubmit: () => void; onClear: () => void;
 }) {
   const action = recorded ? "" : draft?.action ?? "";
-  const outdated = !recorded && entryOutdated(row, draft);
+  const outdated = !recorded && !awaiting && entryOutdated(row, draft);
   const choices = actionsFor(row, undoable);
   return <BottleActionPanel label="Bottle actions" bottleId={row.bottle.bottleId}>
     <form className="space-y-md" onSubmit={event => { event.preventDefault(); onSubmit(); }}>
@@ -74,8 +74,9 @@ export function ServiceActionForm({ row, draft, recorded, stockBehind, locked, b
       {action === "waste" ? <label className="block text-control">Why was it wasted?<input className={`${INPUT} mt-xs`} maxLength={500} disabled={locked} value={draft?.reason ?? ""} onChange={event => onChange({ reason: event.target.value })} /></label> : null}
       {action === "close" ? <p className="text-control">This bottle is empty. Closing it takes it off the open list.</p> : null}
       {action === "undo" ? <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" checked={draft?.sameBottlePresent ?? false} disabled={locked} onChange={event => onChange({ sameBottlePresent: event.target.checked })} />This same bottle is in front of me</label> : null}
-      {recorded || stockBehind ? <p className="text-control">Your last entry for this bottle is recorded.{stockBehind ? " Refresh stock to see the new level before recording more." : choices.length ? " Choose what happened next." : ""}</p> : null}
-      {outdated && draft ? <p className="text-control text-risk-ink">This bottle changed since you started this entry (it had {draft.bottle.remainingMl} ml, now {row.bottle.remainingMl} ml), so it can’t be recorded. Cancel and start again.</p> : null}
+      {recorded || stockBehind ? <p className="text-control">Your last entry for this bottle is recorded.{stockBehind ? " Refresh stock to see the new level before recording more." : choices.length ? " Choose what happened next, or press Done." : ""}</p> : null}
+      {awaiting && !busy ? <p className="text-control">Sent, but not confirmed yet. It may already be recorded, so don’t enter it again: use “Check and send again” above.</p> : null}
+      {outdated && draft ? <p className="text-control text-risk-ink">This bottle changed since you started this entry (it had {draft.bottle.remainingMl} ml, now {row.bottle.remainingMl} ml), so it can’t be recorded as it is. Check this bottle’s history, then cancel and enter it again only if it’s missing.</p> : null}
       <div className="flex flex-wrap gap-sm">
         <PressButton type="submit" tone="primary" busy={busy} disabled={locked || !action || outdated}>{SUBMIT_NAME[action]}</PressButton>
         <PressButton disabled={clearDisabled} onClick={onClear}>{recorded ? "Done" : "Cancel"}</PressButton>

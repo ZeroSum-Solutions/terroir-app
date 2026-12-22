@@ -108,7 +108,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
           onChange={event => setReview({ ...activeReview, confirmed: event.target.checked })} />This same bottle is in front of me.</label>
         <PressButton className="mt-sm" tone="primary" disabled={locked || !activeReview.confirmed} onClick={() => void submit()}>Put {eligibility.restoreMl} ml back</PressButton>
       </section> : null}
-      {locked ? <p role="status" className="text-control text-ink-soft">Finish or cancel the current entry before undoing an earlier one.</p> : null}
+      {locked ? <p role="status" className="text-control text-ink-soft">Finish or clear the entry above before undoing an earlier one.</p> : null}
     </> : null}
   </section>;
 }

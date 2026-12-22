@@ -255,7 +255,7 @@ describe("frozen open and sealed count workflow", () => {
     expect(form.querySelector('button[type="submit"]')).toBeNull();
     await act(async () => { form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true })); });
     expect(sent).toHaveLength(0);
-    
+
     // A submit without the record button stays inert; Record count sits outside the form, so Enter in a field can never record.
     await act(async () => { form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true })); });
     expect(sent).toHaveLength(0);
@@ -291,7 +291,7 @@ describe("frozen open and sealed count workflow", () => {
     expect(second.container.textContent).toContain(readableTime("2026-10-11T23:00:00Z"));
     expect(second.container.textContent).toContain("Expected 400 ml · 50 ml less than expected");
     expect(second.container.textContent).toContain("Expected 6 sealed bottles · 1 bottle fewer than expected");
-    
+
     expect(second.container.textContent).toContain("If stock changed after the count started, nothing is recorded");
   });
   it("retires a confirmed cutoff before clearing and never restores it across reload", async () => {
@@ -395,7 +395,7 @@ describe("frozen open and sealed count workflow", () => {
     const sent: string[] = []; vi.stubGlobal("fetch", fetcher(sent, false)); const { container } = await mount();
     await click(button(container, "Start counting (2 lines)"));
     expect(container.textContent).toContain("0 of 2 checked · 2 to go");
-    
+
     expect(button(container, "Record count").disabled).toBe(true);
     await click(container.querySelector<HTMLInputElement>('input[data-count-review-key^="bottle:"]')!);
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
