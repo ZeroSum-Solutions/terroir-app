@@ -10,7 +10,7 @@ describe("C9 complete delivery comparison", () => {
   it("rejects negative/fractional/overflow counts, inconsistent totals and missing disposition/reason/identity", () => {
     for (const patch of [{ planned: "-1" }, { arrived: "1.5" }, { accepted: "2147483648" }, { accepted: "6" }, { disposition: "none" as const }, { note: "" }, { candidate: null }, { operationKey: null }]) expect(deliveryIssues(deliveryRow(patch)).length).toBeGreaterThan(0);
     expect(() => confirmDeliveryRow(deliveryRow({ accepted: "3" }))).toThrow();
-    expect(deliveryIssues(deliveryRow({ disposition: "substitution", excluded: "0", accepted: "5", candidate: null }))).toContain("Review the exact approved package identity, including substitutions.");
+    expect(deliveryIssues(deliveryRow({ disposition: "substitution", excluded: "0", accepted: "5", candidate: null }))).toContain("Choose the wine that came.");
   });
   it("invalidates every changed review field and freezes exact accepted quantities before receipt", () => {
     const row = confirmDeliveryRow(deliveryRow());

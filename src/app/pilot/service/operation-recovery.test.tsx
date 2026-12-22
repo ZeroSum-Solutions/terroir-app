@@ -1,0 +1,49 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
+import { OperationRecovery } from "./operation-recovery";
+
+let host: HTMLDivElement, root: Root;
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+
+const entry = (status: PhysicalJournal["status"], action: "service" | "begin_count" | "materialize", kind = "pour") =>
+  ({ status, request: { action, command: { kind } } }) as unknown as PhysicalJournal;
+async function show(journal: PhysicalJournal | null, props: { summary?: string; busy?: boolean; notice?: string } = {}) {
+  await act(async () => root.render(<OperationRecovery journal={journal} busy={false} blocked={false} notice="" retry={() => {}} abandon={() => {}} {...props} />));
+}
+const said = () => host.querySelector('[role="status"]')!.textContent;
+
+it("says once what was recorded, also after a reload when no message is left", async () => {
+  await show(entry("confirmed", "service"), { summary: "150 ml poured from Rosé", notice: "Recorded." });
+  expect(host.textContent).toBe("150 ml poured from Rosé. Recorded."); expect(said()).toBe(host.textContent);
+  await show(entry("confirmed", "service"), { summary: "150 ml poured from Rosé" });
+  expect(host.textContent).toBe("150 ml poured from Rosé. Recorded.");
+  await show(entry("confirmed", "begin_count"), { notice: "Count started. Stock has not changed yet." });
+  expect(host.textContent).toBe("Count started. Stock has not changed yet.");
+  await show(entry("confirmed", "materialize"));
+  expect(host.textContent).toBe("Bottles set up");
+});
+
+it("never calls an unanswered or refused entry recorded, whatever summary it is given", async () => {
+  for (const status of ["uncertain", "stale", "conflict"] as const) {
+    await show(entry(status, "service"), { summary: "150 ml poured from Rosé" });
+    expect(host.textContent).not.toMatch(/poured|Recorded\./);
+  }
+});
+
+it("keeps the page at the bottle for a pour, and comes up only when it was not confirmed", async () => {
+  const focus = vi.spyOn(HTMLElement.prototype, "focus"), scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  try {
+    await show(entry("uncertain", "service"), { busy: true, notice: "Sending…" });
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true }); expect(focus).toHaveBeenCalledTimes(1);
+    await show(entry("confirmed", "service"), { notice: "Recorded." }); expect(scroll).not.toHaveBeenCalled();
+    await show(entry("uncertain", "service"), { busy: true }); await show(entry("uncertain", "service")); expect(scroll).toHaveBeenCalledTimes(1);
+    await show(entry("uncertain", "service", "open"), { busy: true }); expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+});

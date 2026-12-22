@@ -154,7 +154,7 @@ export function fakeStack(home: string) {
       return json({ id: read[1], email, aud: "authenticated" });
     }
     if (method === "GET" && url.pathname === "/auth/v1/admin/users") {
-      const users = [...db.users].map(([id, email]) => ({ id, email, aud: "authenticated", ...(db.banned.has(id) ? { banned_until: "2999-01-01T00:00:00Z" } : {}) }));
+      const users = [...(hooks.authElsewhere ? [] : db.users)].map(([id, email]) => ({ id, email, aud: "authenticated", ...(db.banned.has(id) ? { banned_until: "2999-01-01T00:00:00Z" } : {}) }));
       return json({ users: Number(url.searchParams.get("page") ?? "1") > 1 ? [] : users, aud: "authenticated" });
     }
     if (method === "PUT" && read) {

@@ -89,6 +89,13 @@ describe("retire", () => {
     expect(stack.db.banned.size).toBe(4); expect(existsSync(path)).toBe(false);
   });
 
+  it("keeps the record and blocks nothing when Auth does not use the verified database", async () => {
+    const access = finished();
+    stack.hooks.authElsewhere = true;
+    await expect(retireDemo(path, stack.deps)).rejects.toThrow(/does not use the verified database/);
+    expect(existsSync(path)).toBe(true); expect(access.size).toBe(3); expect(stack.db.banned.size).toBe(0);
+  });
+
   it("only removes the record of an earlier local database", async () => {
     const access = finished("7400000000000000002");
     await retireDemo(path, stack.deps);

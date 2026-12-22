@@ -23,7 +23,7 @@ import { ServiceStorageControls, type ServiceNotice } from "./service-storage-co
 import { StockWorkspaceLoader } from "./stock-workspace";
 import { useServiceEditor } from "./use-service-editor";
 import { operationStorage, usePhysicalOperation } from "./use-physical-operation";
-import { refsFor } from "./service-words";
+import { entrySummary, refsFor } from "./service-words";
 import { AccessNote, useVenueAbility } from "./venue-access";
 
 export const SAVED = "Saved on this device. Not recorded yet.";
@@ -67,6 +67,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const selection = { businessId: data.scope.tenantId, venueId: data.scope.venueId };
   const sent = operation.journal?.request.action === "service" ? operation.journal.request.command : null;
   const last = operation.journal?.status === "confirmed" ? sent : null;
+  const lastRow = last ? data.bottles.find(({ bottle }) => bottle.bottleId === last.bottleId) : undefined;
   const unanswered = operation.journal?.status === "prepared" || operation.journal?.status === "uncertain" ? sent : null;
   /** The entry left on the card says what the server just confirmed, whether or not stock has refreshed since. */
   const recorded = !!selected && !!draft && entryMatchesCommand(draft, last);
@@ -204,7 +205,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     <AccessNote ability={ability} task="service" viewOnly selection={selection} />
     {canAct || ability.state === "denied" ? <ServiceKeptEntries forms={form.forms} selectedId={selectedId} denied={!canAct} confirmed={last} unanswered={unanswered} bottles={data.bottles} refText={bottleRef} disabled={frozen}
       onRemove={id => { removeEntry(id); statusRef.current?.focus(); }} /> : null}
-    <OperationRecovery journal={operation.journal} busy={operation.busy} blocked={operation.blocked || placementDirty || storageBlocked || readBehind} retryBlocked={!canAct}
+    <OperationRecovery journal={operation.journal} summary={last && lastRow ? entrySummary(last, lastRow.identity.wineName) : ""} busy={operation.busy} blocked={operation.blocked || placementDirty || storageBlocked || readBehind} retryBlocked={!canAct}
       notice={ability.state === "denied" && operation.pending ? "We couldn’t confirm this entry was recorded, and sending it again needs Service access. It is kept on this device." : placementDirty ? "A place change is still open under “Places and moving bottles”. Finish or clear it before recording pours." : operation.notice} retry={() => { if (canAct && editor.current() && !placementDirty && operation.journal) void submitScoped(operation.journal.request); }} abandon={() => { if (editor.current() && !placementDirty) operation.abandonRejected(); }} />
     {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
       quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>

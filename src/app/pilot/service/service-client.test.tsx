@@ -524,7 +524,7 @@ describe("real-data service workflow", () => {
       releaseDigest(await originalDigest(firstDigestArgs![0], firstDigestArgs![1]));
     });
     expect(sent).toHaveLength(1);
-    expect(container.textContent).toContain("Recorded.");
+    expect(container.querySelector('[aria-label="Last entry"]')!.textContent).toBe("125 ml poured from Wine. Recorded.");
 
     // Lock was released in finally; the next entry can be made and sent.
     await vi.waitFor(() => expect(button(container, "Pour").disabled).toBe(false)); await click(button(container, "Pour"));

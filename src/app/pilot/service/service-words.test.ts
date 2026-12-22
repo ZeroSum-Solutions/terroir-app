@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { bottleStatusWord, differenceWords, plural, readableTime, refsFor, shortRef, vintageWord } from "./service-words";
+import type { ServiceCommand } from "@/domains/custody/physical-command";
+import { bottleStatusWord, differenceWords, entrySummary, plural, readableTime, refsFor, shortRef, timeInSentence, vintageWord } from "./service-words";
 
 describe("plain service words", () => {
   const now = new Date(2026, 11, 22, 20, 0);
@@ -10,6 +11,18 @@ describe("plain service words", () => {
     expect(older).toContain("Dec"); expect(older).not.toContain("2026"); expect(older).not.toContain("T");
     expect(readableTime(new Date(2025, 0, 3, 12, 0).toISOString(), now)).toContain("2025");
     expect(readableTime(null, now)).toBe("time unknown"); expect(readableTime("not a time", now)).toBe("time unknown");
+  });
+  it("keeps a time lower case inside a sentence", () => {
+    expect(timeInSentence(new Date(2026, 11, 22, 18, 42).toISOString(), now)).toMatch(/^today, 6:42\s?PM$/i);
+    expect(timeInSentence(new Date(2026, 11, 22, 18, 42).toISOString(), now)).toContain("today,");
+    expect(timeInSentence(new Date(2026, 11, 14, 12, 0).toISOString(), now)).toContain("Dec");
+  });
+  it("says what a confirmed entry did", () => {
+    const words = (command: object) => entrySummary(command as ServiceCommand, "Rosé");
+    expect(words({ kind: "pour", amountMl: 150 })).toBe("150 ml poured from Rosé");
+    expect(words({ kind: "waste", amountMl: 30 })).toBe("30 ml of Rosé wasted");
+    expect(words({ kind: "undo", restoreMl: 150 })).toBe("150 ml put back in Rosé");
+    expect(words({ kind: "open" })).toBe("Rosé opened"); expect(words({ kind: "close" })).toBe("Rosé closed");
   });
   it("explains differences in words with the right unit", () => {
     expect(differenceWords(5, 5, "bottle")).toBe("As expected");

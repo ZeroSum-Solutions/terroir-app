@@ -86,7 +86,7 @@ describe("C9 actual receiving hook with synthetic HTTP", () => {
     });
     await act(async () => state.confirm(event)); expect(bodies).toHaveLength(1); expect(state.pending).not.toBeNull(); expect(state.recoveryBlocked).toBe(true);
     failDelivery = false; original.mockImplementation(fetcher); await act(async () => root!.unmount()); root = null; await mount();
-    expect({ blocked: state.recoveryBlocked, notice: state.notice, deliveryNotice: state.delivery.notice, context: state.context.kind }).toEqual({ blocked: false, notice: "Restored your reviewed receiving draft.", deliveryNotice: "", context: "ready" });
+    expect({ blocked: state.recoveryBlocked, notice: state.notice, deliveryNotice: state.delivery.notice, context: state.context.kind }).toEqual({ blocked: false, notice: "Your unfinished receipt is back.", deliveryNotice: "", context: "ready" });
     await act(async () => state.confirm(event)); expect(bodies[1]).toEqual(bodies[0]); expect(state.pending).toBeNull();
   });
 });

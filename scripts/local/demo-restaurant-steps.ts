@@ -151,7 +151,9 @@ async function build(path: string, run: string, logins: Login[], ops: GuardedOps
       const { error } = await ops.admin().createUser({ email: login.email, password: login.password, email_confirm: true });
       if (error) throw new Error(`the demo ${login.person} account was not made`);
     }
-    return Promise.all(logins.map((login) => signIn(ops, login)));
+    const opened: Awaited<ReturnType<typeof signIn>>[] = [];
+    for (const login of logins) opened.push(await signIn(ops, login));
+    return opened;
   });
   const signedIn = (person: DemoPerson) => sessions[DEMO_PEOPLE.indexOf(person)];
   const owner = signedIn("owner").client;
@@ -205,7 +207,9 @@ export async function retireDemo(path: string, deps: PilotFreshDeps = {}): Promi
     console.log("demo:restaurant belonged to an earlier local database; its record was removed");
     return;
   }
-  const accounts = await demoAccounts(ops, record.people);
+  // Read under a witness: an Auth server on another database would return no accounts, and
+  // the record of the ones still open here would be removed.
+  const accounts = await ops.withWitness(() => demoAccounts(ops, record.people));
   const ownerLogin = record.people[0];
   if (accounts.some((account) => account.email === ownerLogin.email && !account.banned)) {
     const { client } = await signIn(ops, ownerLogin).catch((error) => {
@@ -221,7 +225,7 @@ export async function retireDemo(path: string, deps: PilotFreshDeps = {}): Promi
   if (open.length > 0) await ops.withWitness(async () => {
     for (const account of open) {
       const { error } = await ops.admin().updateUserById(account.id, { ban_duration: "876000h" });
-      if (error) throw new Error(`a demo account was not blocked; the record stays at ${path}, run retire again`);
+      if (error) throw new Error(`${message(ops.takeRefusal() ?? new Error("a demo account was not blocked"))}; the record stays at ${path}, run retire again`);
     }
   });
   await removePilotFreshWitnesses((readDemoRecord(path) as { witnesses: string[] }).witnesses, deps);

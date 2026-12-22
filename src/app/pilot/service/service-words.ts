@@ -1,5 +1,7 @@
 /** Plain words shared by the Service and Count screens. One term per thing: bottle, open bottle, place, count, pour. */
 
+import type { ServiceCommand } from "@/domains/custody/physical-command";
+
 const DAY_MS = 86_400_000;
 
 function startOfDay(value: Date): number {
@@ -53,4 +55,20 @@ export function differenceWords(observed: number, expected: number, unit: "ml" |
 
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
+}
+
+/** What a confirmed entry did, for the card that reports it: "150 ml poured from Rosé". */
+export function entrySummary(command: ServiceCommand, wineName: string): string {
+  switch (command.kind) {
+    case "pour": return `${command.amountMl} ml poured from ${wineName}`;
+    case "waste": return `${command.amountMl} ml of ${wineName} wasted`;
+    case "undo": return `${command.restoreMl} ml put back in ${wineName}`;
+    case "open": return `${wineName} opened`;
+    case "close": return `${wineName} closed`;
+  }
+}
+
+/** The same time inside a sentence: "today, 6:42 PM". */
+export function timeInSentence(iso: string | null | undefined, now: Date = new Date()): string {
+  return readableTime(iso, now).replace(/^(Today|Yesterday),/, word => word.toLowerCase());
 }

@@ -66,7 +66,7 @@ describe("team access", () => {
     expect(container.textContent).toContain("Owner · All venues");
     expect(container.textContent).toContain("Server · Dining room");
     expect(container.textContent).not.toMatch(/2026-12-2\dT/);
-    expect(container.textContent).toMatch(/Since (Today|Yesterday|Dec \d+), \d/);
+    expect(container.textContent).toMatch(/Since (today|yesterday|Dec \d+), \d/);
     const rows = container.querySelectorAll("li");
     expect(rows[0].querySelectorAll("button")).toHaveLength(0);
     expect(rows[1].textContent).toContain("Change access");
