@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { THEME_COLORS } from "@/lib/theme/theme-colors";
 import { ThemeToggle } from "./theme-toggle";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -83,11 +84,11 @@ describe("ThemeToggle", () => {
       darkMeta = document.createElement("meta");
       darkMeta.name = "theme-color";
       darkMeta.media = "(prefers-color-scheme: dark)";
-      darkMeta.content = "#0A0C11";
+      darkMeta.content = THEME_COLORS.dark;
       lightMeta = document.createElement("meta");
       lightMeta.name = "theme-color";
       lightMeta.media = "(prefers-color-scheme: light)";
-      lightMeta.content = "#F4F5F8";
+      lightMeta.content = THEME_COLORS.light;
       document.head.append(darkMeta, lightMeta);
     });
 
@@ -99,23 +100,23 @@ describe("ThemeToggle", () => {
     it("forces both metas to the cellar color on an explicit dark choice", () => {
       render();
       press("Dark theme");
-      expect(darkMeta.content).toBe("#0A0C11");
-      expect(lightMeta.content).toBe("#0A0C11");
+      expect(darkMeta.content).toBe(THEME_COLORS.dark);
+      expect(lightMeta.content).toBe(THEME_COLORS.dark);
     });
 
     it("forces both metas to the tasting-room color on an explicit light choice", () => {
       render();
       press("Light theme");
-      expect(darkMeta.content).toBe("#F4F5F8");
-      expect(lightMeta.content).toBe("#F4F5F8");
+      expect(darkMeta.content).toBe(THEME_COLORS.light);
+      expect(lightMeta.content).toBe(THEME_COLORS.light);
     });
 
     it("restores each meta to its own media color on returning to system", () => {
       render();
       press("Dark theme");
       press("Match device theme");
-      expect(darkMeta.content).toBe("#0A0C11");
-      expect(lightMeta.content).toBe("#F4F5F8");
+      expect(darkMeta.content).toBe(THEME_COLORS.dark);
+      expect(lightMeta.content).toBe(THEME_COLORS.light);
     });
   });
 });

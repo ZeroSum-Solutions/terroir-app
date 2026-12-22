@@ -1,12 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { THEME_COLORS } from "@/lib/theme/theme-colors";
 
 const STORAGE_KEY = "terroir-theme";
-
-// Canvas colors for browser/PWA chrome — hand-synced with the DESIGN.md
-// tokens, viewport.themeColor in layout.tsx, and its themeInitScript.
-const THEME_COLORS = { light: "#F4F5F8", dark: "#0A0C11" } as const;
 
 type ThemeChoice = "light" | "dark" | "system";
 
@@ -63,7 +60,12 @@ const OPTIONS: Array<{
   { value: "system", label: "Match device theme", short: "Auto" },
 ];
 
-export function ThemeToggle() {
+/**
+ * Three equal segments that never shrink below their words: the group fills
+ * its container, and each option keeps a 44px target at every width.
+ */
+export function ThemeToggle({ className = "px-md py-sm" }: { className?: string }) {
+  const labelId = useId();
   const [choice, setChoice] = useState<ThemeChoice>("system");
   // The stored choice is only knowable on the client; render the neutral
   // default first so server and client markup agree.
@@ -72,11 +74,11 @@ export function ThemeToggle() {
   useEffect(() => setChoice(readStoredChoice()), []);
 
   return (
-    <div role="group" aria-label="Theme" className="px-md py-sm">
-      <span className="block text-[11px] font-medium uppercase tracking-[0.1em] text-grey">
+    <div role="group" aria-labelledby={labelId} className={className}>
+      <span id={labelId} className="block text-caption uppercase text-grey">
         Theme
       </span>
-      <div className="mt-xs flex items-stretch overflow-hidden rounded-pill border border-rule">
+      <div className="mt-xs grid w-full grid-cols-3 gap-2xs rounded-pill border border-rule p-2xs">
         {OPTIONS.map(({ value, label, short }) => (
           <button
             key={value}
@@ -87,10 +89,10 @@ export function ThemeToggle() {
               setChoice(value);
               applyChoice(value);
             }}
-            className={`min-h-11 flex-1 px-2xs text-[12px] font-medium transition-colors focus-ring-inset ${
+            className={`min-h-11 min-w-0 whitespace-nowrap rounded-pill px-xs text-body-sm font-medium transition-colors focus-ring ${
               choice === value
                 ? "bg-surface-inverse text-on-inverse"
-                : "text-grey hover:bg-wash hover:text-ink"
+                : "text-ink-soft hover:bg-wash hover:text-ink"
             }`}
           >
             {short}

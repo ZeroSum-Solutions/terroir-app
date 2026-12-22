@@ -35,7 +35,6 @@ describe("candidate proxy containment", () => {
   });
 
   it.each([
-    "/",
     "/api/inventory/save-scan",
     "/api/cellar",
     "/api/search",
@@ -55,6 +54,53 @@ describe("candidate proxy containment", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     await expect(response.text()).resolves.toBe("Not found.");
+  });
+
+  it("passes the root entrance as a document and denies router transport to it", async () => {
+    expect(proxy(new NextRequest("http://127.0.0.1:3100/")).headers.get("x-middleware-next")).toBe("1");
+    for (const name of ["Next-Action", "RSC", "Next-Router-State-Tree", "Next-Router-Prefetch", "Next-Router-Segment-Prefetch", "Next-Url"]) {
+      const response = proxy(new NextRequest("http://127.0.0.1:3100/", { headers: { [name]: "1" } }));
+      expect(response.status).toBe(404);
+      expect(response.headers.get("x-middleware-next")).toBeNull();
+      await expect(response.text()).resolves.toBe("Not found.");
+    }
+  });
+
+  it("gives a browser navigation the same branded 404 for every denied address", async () => {
+    const bodies = new Set<string>();
+    for (const pathname of ["/cellar", "/insights", "/no-such-page", "/pilot/receiving/confirm", "/pilot/cellar%2Fsecret", "/login/"]) {
+      const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { headers: { "Sec-Fetch-Dest": "document" } }));
+      expect(response.status).toBe(404);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+      expect(response.headers.get("x-middleware-next")).toBeNull();
+      const body = await response.text();
+      expect(body).not.toContain(pathname);
+      expect(body).toContain('href="/"');
+      bodies.add(body);
+    }
+    expect(bodies.size).toBe(1);
+  });
+
+  it.each([
+    ["GET", "/api/cellar", { "Sec-Fetch-Dest": "document" }],
+    ["GET", "/API/cellar", { "Sec-Fetch-Dest": "document" }],
+    ["GET", "/_next/image", { "Sec-Fetch-Dest": "document" }],
+    ["POST", "/cellar", { "Sec-Fetch-Dest": "document" }],
+    ["HEAD", "/cellar", { "Sec-Fetch-Dest": "document" }],
+    ["GET", "/cellar", { "Sec-Fetch-Dest": "empty" }],
+    ["GET", "/cellar", { "Sec-Fetch-Dest": "script" }],
+    ["GET", "/cellar", { "Sec-Fetch-Dest": "document", RSC: "1" }],
+    ["GET", "/login", { "Sec-Fetch-Dest": "document", "Next-Router-Prefetch": "1" }],
+  ] as const)("keeps the exact plain denial for %s %s %j", async (method, pathname, headers) => {
+    const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { method, headers }));
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(response.headers.get("content-security-policy")).toBeNull();
+    if (method !== "HEAD") await expect(response.text()).resolves.toBe("Not found.");
   });
 
   it("applies the write-method policy when a Next-Action header is present", async () => {

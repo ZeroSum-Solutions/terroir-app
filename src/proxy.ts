@@ -1,26 +1,55 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { getAppOrigin } from "@/lib/auth/redirects";
+import { NOT_FOUND_DOCUMENT, NOT_FOUND_DOCUMENT_CSP } from "@/lib/pilot/not-found-document";
 import { classifyPilotRoute } from "@/lib/pilot/route-policy";
+
+const ROUTER_TRANSPORT_HEADERS = [
+  "next-action", "rsc", "next-router-state-tree", "next-router-prefetch",
+  "next-router-segment-prefetch", "next-url",
+];
+// Document-only entrances: a router fetch or action against them stays denied.
+const DOCUMENT_ONLY_PAGES = new Set(["/login", "/"]);
+
+function hasRouterTransport(request: NextRequest): boolean {
+  return ROUTER_TRANSPORT_HEADERS.some((name) => request.headers.has(name));
+}
+
+/**
+ * A top-level browser navigation to a denied address gets the branded page;
+ * every API, asset, router, script or non-GET request keeps the plain denial.
+ * Both bodies are constants, so neither says which addresses exist.
+ */
+function isBrowserDocumentRequest(request: NextRequest): boolean {
+  return request.method === "GET"
+    && request.headers.get("sec-fetch-dest") === "document"
+    && !/^\/(api|_next)/i.test(request.nextUrl.pathname)
+    && !hasRouterTransport(request);
+}
+
+function notFound(request: NextRequest): NextResponse {
+  const headers = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (isBrowserDocumentRequest(request)) {
+    return new NextResponse(NOT_FOUND_DOCUMENT, {
+      status: 404,
+      headers: { ...headers, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": NOT_FOUND_DOCUMENT_CSP },
+    });
+  }
+  return new NextResponse("Not found.", {
+    status: 404,
+    headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
+  });
+}
 
 export function proxy(request: NextRequest) {
   const route = classifyPilotRoute(request.nextUrl.pathname, request.method);
 
-  const deniedLoginTransport = request.nextUrl.pathname === "/login" && [
-    "next-action", "rsc", "next-router-state-tree", "next-router-prefetch",
-    "next-router-segment-prefetch", "next-url",
-  ].some((name) => request.headers.has(name));
+  const deniedDocumentTransport = DOCUMENT_ONLY_PAGES.has(request.nextUrl.pathname) && hasRouterTransport(request);
 
-  if (route === "denied" || deniedLoginTransport) {
-    return new NextResponse("Not found.", {
-      status: 404,
-      headers: {
-        "Cache-Control": "no-store",
-        "Content-Type": "text/plain; charset=utf-8",
-        "X-Content-Type-Options": "nosniff",
-      },
-    });
-  }
+  if (route === "denied" || deniedDocumentTransport) return notFound(request);
 
   if (route === "candidate-api" && !["GET", "HEAD"].includes(request.method)) {
     let allowed = false;
