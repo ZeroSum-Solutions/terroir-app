@@ -6,7 +6,7 @@ import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 
 export const INPUT = "mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 export const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
-export const PRIMARY_LINK = "inline-flex min-h-11 items-center gap-sm rounded-pill border border-edge bg-primary px-md text-control text-seal-ink hover:bg-primary-hover focus-ring";
+export const PRIMARY_LINK = "inline-flex min-h-11 items-center gap-sm rounded-pill [background:var(--t-merlot-gradient)] [box-shadow:var(--t-shadow-merlot)] px-lg text-control font-semibold text-white transition-colors hover:[background:var(--t-merlot-gradient-hover)] focus-ring";
 
 export type Sent<T> =
   | { ok: true; data: T }
