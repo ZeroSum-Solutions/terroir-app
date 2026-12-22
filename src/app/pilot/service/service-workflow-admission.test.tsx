@@ -12,23 +12,18 @@ import { canonicalServicePayload, previewServiceCommand } from "@/domains/custod
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import * as admission from "@/domains/custody/workflow-admission";
 const { send, commitBarrier, committedForm } = vi.hoisted(() => ({ send: vi.fn(), commitBarrier: { hold: null as null | { bottleId: string; promise: Promise<void>; entered: () => void } }, committedForm: { submit: null as null | ((event: { preventDefault: () => void }) => void) } }));
-vi.mock("@/components/terroir-ui/action-island", async importOriginal => {
-  const actual = await importOriginal<typeof import("@/components/terroir-ui/action-island")>();
-  function contains(node: ReactNode, value: string): boolean {
-    if (typeof node === "string") return node.includes(value);
-    if (Array.isArray(node)) return node.some(child => contains(child, value));
-    return isValidElement<{ children?: ReactNode }>(node) && contains(node.props.children, value);
-  }
+vi.mock("./bottle-action-panel", async importOriginal => {
+  const actual = await importOriginal<typeof import("./bottle-action-panel")>();
   function submitHandler(node: ReactNode): ((event: { preventDefault: () => void }) => void) | null {
     if (Array.isArray(node)) return node.map(submitHandler).find(handler => handler !== null) ?? null;
     if (!isValidElement<{ children?: ReactNode; onSubmit?: (event: { preventDefault: () => void }) => void }>(node)) return null;
     return node.type === "form" && typeof node.props.onSubmit === "function" ? node.props.onSubmit : submitHandler(node.props.children);
   }
-  return { ...actual, ActionIsland: (props: ComponentProps<typeof actual.ActionIsland>) => {
-    useLayoutEffect(() => { if (props.label === "Open bottle actions") committedForm.submit = submitHandler(props.children); }, [props.label, props.children]);
+  return { ...actual, BottleActionPanel: (props: ComponentProps<typeof actual.BottleActionPanel>) => {
+    useLayoutEffect(() => { if (props.label === "Bottle actions") committedForm.submit = submitHandler(props.children); }, [props.label, props.children]);
     const hold = commitBarrier.hold;
-    if (hold && props.label === "Open bottle actions" && contains(props.children, hold.bottleId)) { hold.entered(); throw hold.promise; }
-    return createElement(actual.ActionIsland, props);
+    if (hold && props.label === "Bottle actions" && props.bottleId === hold.bottleId) { hold.entered(); throw hold.promise; }
+    return createElement(actual.BottleActionPanel, props);
   } };
 });
 vi.mock("./physical-client-api", async importOriginal => ({ ...await importOriginal<typeof import("./physical-client-api")>(), sendPhysicalRequest: send }));
@@ -67,7 +62,9 @@ function retainedClick(element: HTMLButtonElement) {
 }
 async function click(c: HTMLElement, label: string) { await act(async () => button(c, label).click()); }
 async function value(element: HTMLInputElement | HTMLSelectElement, text: string) { await act(async () => { Object.getOwnPropertyDescriptor(element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(element, text); element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); }); }
-async function selectPour(c: HTMLElement, target = open) { await click(c, `Physical bottle ${target.bottleId.slice(-6)}`); await click(c, "Open bottle actions"); await value(c.querySelector<HTMLSelectElement>('form select')!, "pour"); await value(c.querySelector<HTMLInputElement>('form input[inputmode="numeric"]')!, "125"); }
+function quick(c: HTMLElement, bottleId: string, kind = "history") { const b = c.querySelector<HTMLButtonElement>(`[data-bottle-id="${bottleId}"] [data-bottle-action="${kind}"]`); if (!b) throw new Error(`Missing ${kind} for ${bottleId}`); return b; }
+async function choose(c: HTMLElement, bottleId: string) { await act(async () => quick(c, bottleId).click()); }
+async function selectPour(c: HTMLElement, target = open) { await act(async () => quick(c, target.bottleId, "pour").click()); await value(c.querySelector<HTMLInputElement>('form input[inputmode="numeric"]')!, "125"); }
 async function placement() { const c = await mount(<VenuePlacesPanel actorUserId={user} scope={scope} selected={null} locked={false} onCommitted={() => {}} />); await click(c, "Venue places and sealed placement"); return c; }
 async function create(c: HTMLElement) {
   await value(c.querySelector<HTMLSelectElement>('[aria-label="Parent place"]')!, id(11));
@@ -91,22 +88,22 @@ describe("two visible clients and absent/delayed storage events", () => {
     // startTransition has already executed and rendered X. Its commit is held by
     // Suspense; the previously committed empty editor and Y button are still live.
     expect(c.textContent).not.toContain("Controlled suspended commit");
-    const staleY = retainedClick(button(c, `Physical bottle ${other.bottleId.slice(-6)}`));
+    const staleY = retainedClick(quick(c, other.bottleId));
     await act(async () => staleY()); // Also bypass disabled DOM presentation.
-    await click(c, `Physical bottle ${other.bottleId.slice(-6)}`);
+    await choose(c, other.bottleId);
     expect(localStorage.getItem(key)).toBe(rawX);
     expect(writes.mock.calls.filter(([target]) => target === key)).toHaveLength(0);
     expect(send).not.toHaveBeenCalled();
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
     await act(async () => { commitBarrier.hold = null; release.resolve(); });
-    await click(c, `Physical bottle ${other.bottleId.slice(-6)}`);
+    await choose(c, other.bottleId);
     expect(readServiceForm(localStorage, user, scope)).toMatchObject({ selectedId: other.bottleId, forms: { [open.bottleId]: saved.forms[open.bottleId] } });
     expect(writes.mock.calls.filter(([target]) => target === key)).toHaveLength(1);
   });
   it("two committed UI handlers before the next commit cannot reuse the returned CAS token", async () => {
     const c = await service(); await selectPour(c);
-    const chooseY = retainedClick(button(c, `Physical bottle ${other.bottleId.slice(-6)}`));
-    const clearX = retainedClick(button(c, "Clear unsubmitted form"));
+    const chooseY = retainedClick(quick(c, other.bottleId));
+    const clearX = retainedClick(button(c, "Cancel"));
     const key = serviceFormKey(user, scope), before = readServiceForm(localStorage, user, scope)!;
     const writes = vi.spyOn(localStorage, "setItem");
     await act(async () => { chooseY(); clearX(); chooseY(); });
@@ -118,19 +115,19 @@ describe("two visible clients and absent/delayed storage events", () => {
   });
   it.each(["selection", "edit", "clear"] as const)("independently preserves another window's Y against stale %s, without a storage event", async mode => {
     const a = await service(); await selectPour(a); const b = await service();
-    const staleClear = retainedClick(button(a, "Clear unsubmitted form"));
+    const staleClear = retainedClick(button(a, "Cancel"));
     await selectPour(b, other); const key = serviceFormKey(user, scope), y = localStorage.getItem(key);
-    if (mode === "selection") await click(a, `Physical bottle ${other.bottleId.slice(-6)}`);
+    if (mode === "selection") await choose(a, other.bottleId);
     else if (mode === "edit") await value(a.querySelector<HTMLInputElement>('form input[inputmode="numeric"]')!, "126");
     else await act(async () => staleClear());
-    expect(localStorage.getItem(key)).toBe(y); expect(a.textContent).toContain("bottle form could not be retained");
+    expect(localStorage.getItem(key)).toBe(y); expect(a.textContent).toContain("couldn’t save the entry");
     if (mode === "edit") expect(a.querySelector<HTMLInputElement>('form input[inputmode="numeric"]')!.value).toBe("126");
     await act(async () => staleClear());
     expect(localStorage.getItem(key)).toBe(y); expect(send).not.toHaveBeenCalled();
   });
   it("revokes old selection/submission handlers after an actual session remount, even when A returns unchanged", async () => {
     const c = await service(); await selectPour(c);
-    const oldChoose = retainedClick(button(c, `Physical bottle ${other.bottleId.slice(-6)}`));
+    const oldChoose = retainedClick(quick(c, other.bottleId));
     const oldSubmit = committedForm.submit;
     if (!oldSubmit) throw new Error("Missing layout-committed service submit handler");
     const key = serviceFormKey(user, scope), original = localStorage.getItem(key), writes = vi.spyOn(localStorage, "setItem");
@@ -138,7 +135,7 @@ describe("two visible clients and absent/delayed storage events", () => {
     await act(async () => { oldChoose(); oldSubmit({ preventDefault() {} }); });
     expect(localStorage.getItem(key)).toBe(original); expect(writes.mock.calls.filter(([target]) => target === key)).toHaveLength(0);
     expect(send).not.toHaveBeenCalled();
-    await click(c, `Physical bottle ${other.bottleId.slice(-6)}`);
+    await choose(c, other.bottleId);
     expect(readServiceForm(localStorage, user, scope)).toMatchObject({ selectedId: other.bottleId, forms: { [open.bottleId]: { amount: "125" } } });
   });
   it.each(["form", "journal"] as const)("blocks placement after B retains service %s during hashing, keeping both original records", async mode => {
@@ -174,12 +171,12 @@ describe("two visible clients and absent/delayed storage events", () => {
       try { if (beforeSend() !== true) return { kind: "blocked" }; posted++; return { kind: "uncertain" }; }
       catch { return { kind: "blocked" }; } finally { checked.resolve(); }
     });
-    await click(a, "Retain and record action"); await entered.promise;
+    await click(a, "Record pour"); await entered.promise;
     await create(b);
     if (mode === "journal") localStorage.setItem(venuePlaceRecoveryKey(user, scope), JSON.stringify({ version: 1, actorUserId: user, scope, draft: { ...emptyVenuePlaceDraft(), name: "New room review" }, journal: { request: createRequest, requestSha256: await venuePlaceSha256(JSON.stringify(createRequest)), status: "uncertain" } }));
     const placementRaw = localStorage.getItem(venuePlaceRecoveryKey(user, scope)), serviceRaw = localStorage.getItem(physicalRecoveryKey(user, scope, "service"));
     await act(async () => { release.resolve(); await checked.promise; });
-    expect(posted).toBe(0); expect(a.textContent).toContain("Receipt recovery storage changed");
+    expect(posted).toBe(0); expect(a.textContent).toContain("couldn’t keep track of the entry");
     expect(localStorage.getItem(venuePlaceRecoveryKey(user, scope))).toBe(placementRaw);
     expect(localStorage.getItem(physicalRecoveryKey(user, scope, "service"))).toBe(serviceRaw);
   });
@@ -188,13 +185,13 @@ describe("two visible clients and absent/delayed storage events", () => {
     const dispatched = deferred<void>(), ack = deferred<{ kind: "confirmed"; receipt: unknown }>();
     let captured!: PhysicalRequest;
     send.mockImplementation(async (request: PhysicalRequest, _count: unknown, beforeSend: () => boolean) => { expect(beforeSend()).toBe(true); captured = request; dispatched.resolve(); return ack.promise; });
-    await click(a, "Retain and record action"); await dispatched.promise;
+    await click(a, "Record pour"); await dispatched.promise;
     await selectPour(b, other); const y = localStorage.getItem(serviceFormKey(user, scope));
     await act(async () => ack.resolve({ kind: "confirmed", receipt: realReceipt(captured) }));
-    expect(a.textContent).toContain("Matching receipt retained"); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
+    expect(a.textContent).toContain("Recorded."); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
     expect(readPhysicalJournal(localStorage, user, scope, "service")).toMatchObject({ ok: true, journal: { status: "confirmed" } });
-    await click(a, "Clear unsubmitted form"); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
-    expect(a.textContent).toContain("bottle form could not be retained");
+    await click(a, "Cancel"); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
+    expect(a.textContent).toContain("couldn’t save the entry");
     expect(readServiceForm(localStorage, user, scope)!.forms[other.bottleId].amount).toBe("125");
   });  it("settles a dispatched placement ACK after B saves a service form without discarding either", async () => {
     const a = await placement(), b = await service(); await create(a);
@@ -215,9 +212,9 @@ describe("two visible clients and absent/delayed storage events", () => {
     const a = await service(); await selectPour(a);
     const formRaw = localStorage.getItem(serviceFormKey(user, scope));
     send.mockImplementation(async (request: PhysicalRequest, _count: unknown, beforeSend: () => boolean) => { expect(beforeSend()).toBe(true); return { kind: "confirmed", receipt: realReceipt(request) }; });
-    await click(a, "Retain and record action");
-    expect(a.textContent).toContain("Matching receipt retained"); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(formRaw);
-    await click(a, "Clear unsubmitted form");
+    await click(a, "Record pour");
+    expect(a.textContent).toContain("Recorded."); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(formRaw);
+    await click(a, "Cancel");
     expect(readServiceForm(localStorage, user, scope)!.forms).toEqual({});
     expect(readPhysicalJournal(localStorage, user, scope, "service")).toMatchObject({ ok: true, journal: { status: "confirmed" } });
   });

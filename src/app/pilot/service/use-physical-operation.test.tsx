@@ -29,9 +29,9 @@ describe("physical journal cross-instance lifecycle",()=>{
  it("preserves uncertainty after an obsolete receipt, then recovers through an active identical retry",async()=>{
   const settles:Array<(v:TransportOutcome)=>void>=[];send.mockImplementation(()=>new Promise<TransportOutcome>(resolve=>settles.push(resolve)));const a=await mount();await click(a.container,"First");await act(async()=>a.root.unmount());roots.splice(roots.indexOf(a.root),1);
   const b=await mount();await click(b.container,"Retry");await act(async()=>settles[0]({kind:"confirmed",receipt:receipt(first)}));await act(async()=>settles[1]({kind:"uncertain"}));
-  expect(b.container.textContent).toContain("response is uncertain");expect(readPhysicalJournal(localStorage,workspace.actorUserId,scope,"service")).toMatchObject({ok:true,journal:{status:"uncertain"}});
+  expect(b.container.textContent).toContain("couldn’t confirm this was recorded");expect(readPhysicalJournal(localStorage,workspace.actorUserId,scope,"service")).toMatchObject({ok:true,journal:{status:"uncertain"}});
   await click(b.container,"Retry");expect(send.mock.calls.map(call=>JSON.stringify(call[0]))).toEqual(Array(3).fill(JSON.stringify(first)));await act(async()=>settles[2]({kind:"confirmed",receipt:receipt(first)}));
-  expect(b.container.textContent).toContain("Matching receipt found");expect(readPhysicalJournal(localStorage,workspace.actorUserId,scope,"service")).toMatchObject({ok:true,journal:{status:"confirmed",receipt:receipt(first)}});
+  expect(b.container.textContent).toContain("Recorded.");expect(readPhysicalJournal(localStorage,workspace.actorUserId,scope,"service")).toMatchObject({ok:true,journal:{status:"confirmed",receipt:receipt(first)}});
  });
 });
 
@@ -46,7 +46,7 @@ describe("identity-bound operation lifecycle across stock refresh", () => {
     await act(async () => view.root.render(<Harness data={{ ...workspace, scope: { ...scope } }} onConfirmed={confirmed} />));
     expect(view.container.textContent).toContain("busy:true");
     await act(async () => settle({ kind: "confirmed", receipt: receipt(first) }));
-    expect(view.container.textContent).toContain("busy:false"); expect(view.container.textContent).toContain("Matching receipt found");
+    expect(view.container.textContent).toContain("busy:false"); expect(view.container.textContent).toContain("Recorded.");
     expect(confirmed).toHaveBeenCalledExactlyOnceWith(first);
   });
   it("keeps a late old-identity acknowledgement out of the new UI and its busy state", async () => {
@@ -63,10 +63,10 @@ describe("identity-bound operation lifecycle across stock refresh", () => {
     expect(send).toHaveBeenCalledTimes(2); expect(view.container.textContent).toContain("busy:true");
     await act(async () => settles[0]({ kind: "confirmed", receipt: receipt(first) }));
     expect(confirmed).not.toHaveBeenCalled(); expect(view.container.textContent).toContain("busy:true");
-    expect(view.container.textContent).not.toContain("Matching receipt");
+    expect(view.container.textContent).not.toContain("Recorded.");
     expect(readPhysicalJournal(localStorage, first.actorUserId, scope, "service")).toMatchObject({ ok: true, journal: { status: "uncertain" } });
     await act(async () => settles[1]({ kind: "uncertain" }));
-    expect(view.container.textContent).toContain("busy:false"); expect(view.container.textContent).toContain("response is uncertain");
+    expect(view.container.textContent).toContain("busy:false"); expect(view.container.textContent).toContain("couldn’t confirm this was recorded");
   });
 });
 function CountHarness({data=workspace,onConfirmed=()=>{}}:{data?:StockWorkspace;onConfirmed?:(request?:PhysicalRequest)=>void}){

@@ -24,45 +24,38 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
 const freshness = () => container.querySelector('[aria-label="Availability freshness"]')!.textContent;
-describe("read-only observed availability panel", () => {
-  it("shows separate exact places, unknown versus observed zero, units and multiquery time without any writer", async () => {
+describe("stock freshness line", () => {
+  it("shows when stock was loaded in plain words, with no duplicate stock list and no writer", async () => {
     const refresh = vi.fn(); const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
     await act(async () => root.render(<AvailabilityPanel data={data} refresh={refresh} />));
-    const rows = [...container.querySelectorAll("li")];
-    expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toContain(id(30)); expect(rows[1].textContent).toContain(id(31));
-    expect(rows[0].textContent).toContain("Unknown"); expect(rows[0].textContent).toContain("400 ml");
-    expect(rows[1].textContent).toContain("Sealed packages5"); expect(rows[1].textContent).toContain("Open bottles0");
-    expect(container.textContent).toContain("Records may change during these separate queries");
-    expect(container.querySelectorAll("time")).toHaveLength(2);
+    expect(container.querySelectorAll("li")).toHaveLength(0);
+    expect(freshness()).toMatch(/^Stock as of Today, /);
+    expect(container.textContent).not.toContain("2026-10-14T"); expect(container.textContent).not.toContain(id(30));
     const button = container.querySelector("button")!;
+    expect(button.textContent).toBe("Refresh stock");
     expect(button.className).toContain("min-h-11"); expect(button.className).toContain("focus-ring"); expect(button.dataset.motion).toBe("none");
     await act(async () => button.click()); expect(refresh).toHaveBeenCalledOnce(); expect(fetch).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
   it("ages a current observation, labels failed refresh stale and missing time unavailable", async () => {
     await act(async () => root.render(<AvailabilityPanel data={data} refresh={vi.fn()} />));
-    expect(freshness()).toContain("Current observation");
-    await act(async () => vi.advanceTimersByTime(60_000)); expect(freshness()).toContain("Stale observation");
+    expect(freshness()).toContain("Stock as of");
+    await act(async () => vi.advanceTimersByTime(60_000)); expect(freshness()).toContain("may be out of date");
     await act(async () => root.render(<AvailabilityPanel data={data} refresh={vi.fn()} readState="stale" />));
-    expect(freshness()).toContain("Stale observation"); expect(container.querySelectorAll("li")).toHaveLength(2);
+    expect(freshness()).toContain("may be out of date");
     await act(async () => root.render(<AvailabilityPanel data={{ ...data, observation: undefined }} refresh={vi.fn()} />));
-    expect(freshness()).toContain("Observation time unavailable");
+    expect(freshness()).toContain("Load time unknown");
   });
   it("shows refreshing separately, preserves values and prevents repeated refresh", async () => {
     await act(async () => root.render(<AvailabilityPanel data={data} refresh={vi.fn()} readState="refreshing" />));
-    expect(freshness()).toContain("previous observation"); expect(container.querySelector("button")!.disabled).toBe(true);
-    expect(container.textContent).toContain("400 ml");
+    expect(freshness()).toContain("stock you loaded before"); expect(container.querySelector("button")!.disabled).toBe(true);
   });
-  it("keeps empty and conflicting observations distinct from a known zero", async () => {
+  it("keeps empty and conflicting reads distinct", async () => {
     await act(async () => root.render(<AvailabilityPanel data={{ ...data, bottles: [], lots: [] }} refresh={vi.fn()} />));
-    expect(container.textContent).toContain("does not establish zero"); expect(container.querySelectorAll("li")).toHaveLength(0);
+    expect(freshness()).toContain("No stock recorded here yet");
     const bad = { ...data, bottles: [data.bottles[0], data.bottles[0]] };
     await act(async () => root.render(<AvailabilityPanel data={bad} refresh={vi.fn()} />));
-    expect(freshness()).toContain("Availability unavailable"); expect(container.querySelectorAll("li")).toHaveLength(0);
-    const zero = { ...data, bottles: [], lots: [{ ...data.lots[0], packageCount: 0 }] };
-    await act(async () => root.render(<AvailabilityPanel data={zero} refresh={vi.fn()} />));
-    expect(container.textContent).toContain("0 · observed zero");
+    expect(freshness()).toContain("Stock can’t be shown"); expect(freshness()).not.toContain("No stock");
   });
 });
 
@@ -72,5 +65,5 @@ it("resamples the clock on a new observation between periodic ticks", async () =
   vi.setSystemTime(new Date("2026-10-14T12:00:12.000Z"));
   const updated={...data,observation:{...observation,startedAt:"2026-10-14T12:00:10.000Z",completedAt:"2026-10-14T12:00:12.000Z"}};
   await act(async () => root.render(<AvailabilityPanel data={updated} refresh={vi.fn()} />));
-  expect(freshness()).toContain("Current observation"); expect(freshness()).not.toContain("Stale");
+  expect(freshness()).toContain("Stock as of"); expect(freshness()).not.toContain("out of date");
 });

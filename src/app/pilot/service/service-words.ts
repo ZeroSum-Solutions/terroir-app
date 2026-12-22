@@ -1,0 +1,48 @@
+/** Plain words shared by the Service and Count screens. One term per thing: bottle, open bottle, place, count, pour. */
+
+const DAY_MS = 86_400_000;
+
+function startOfDay(value: Date): number {
+  return new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+}
+
+/** "Today, 6:42 PM", "Yesterday, 9:10 AM" or "Mon 21 Dec, 6:42 PM" in the reader's own locale and time zone. */
+export function readableTime(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return "time unknown";
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "time unknown";
+  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const days = Math.round((startOfDay(now) - startOfDay(at)) / DAY_MS);
+  if (days === 0) return `Today, ${time}`;
+  if (days === 1) return `Yesterday, ${time}`;
+  const date = at.toLocaleDateString(undefined, {
+    weekday: "short", day: "numeric", month: "short", ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+  return `${date}, ${time}`;
+}
+
+export function bottleStatusWord(status: string): string {
+  return status === "open" ? "Open" : status === "sealed" ? "Sealed" : status === "closed" ? "Finished" : status;
+}
+
+export function vintageWord(identity: { vintageKind?: string; vintageYear?: number | null }): string {
+  return identity.vintageKind === "non_vintage" ? "NV" : identity.vintageYear ? String(identity.vintageYear) : "Vintage unknown";
+}
+
+/** Last characters of an ID, for telling two otherwise identical bottles apart. */
+export function shortRef(id: string): string {
+  return id.slice(-6);
+}
+
+/** "2 bottles more than expected", "1 bottle fewer than expected", "40 ml less than expected", "As expected". */
+export function differenceWords(observed: number, expected: number, unit: "ml" | "bottle"): string {
+  const diff = observed - expected;
+  if (diff === 0) return "As expected";
+  const size = Math.abs(diff);
+  if (unit === "ml") return `${size} ml ${diff > 0 ? "more" : "less"} than expected`;
+  return `${plural(size, "bottle")} ${diff > 0 ? "more" : "fewer"} than expected`;
+}
+
+export function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}

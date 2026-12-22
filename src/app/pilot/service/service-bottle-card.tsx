@@ -1,0 +1,79 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { PressButton } from "@/components/terroir-ui/press-button";
+import type { BottleForm } from "@/domains/custody/service-form";
+import type { LocatedBottle } from "@/domains/custody/stock-read";
+import { BottleActionPanel } from "./bottle-action-panel";
+import { BottleGauge } from "./bottle-gauge";
+import { bottleStatusWord, shortRef, vintageWord } from "./service-words";
+import styles from "./pilot-flow.module.css";
+
+export const INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
+export type ServiceAction = BottleForm["action"];
+
+/** What the server accepts for a bottle in this state. Close needs an empty bottle. */
+export function actionsFor(row: LocatedBottle, undoable: boolean): Exclude<ServiceAction, "">[] {
+  if (row.bottle.status === "sealed") return ["open"];
+  if (row.bottle.status !== "open") return [];
+  return [row.bottle.remainingMl > 0 ? "pour" : null, row.bottle.remainingMl > 0 ? "waste" : null, row.bottle.remainingMl === 0 ? "close" : null, undoable ? "undo" : null]
+    .filter((value): value is "pour" | "waste" | "close" | "undo" => value !== null);
+}
+const ACTION_NAME: Record<Exclude<ServiceAction, "">, string> = { open: "Open bottle", pour: "Pour", waste: "Waste", close: "Close empty bottle", undo: "Undo last" };
+const SUBMIT_NAME: Record<ServiceAction, string> = { "": "Choose what happened", open: "Open this bottle", pour: "Record pour", waste: "Record waste", close: "Close bottle", undo: "Undo last pour or waste" };
+
+/** One bottle with its quick actions. The chosen bottle shows its entry form below. */
+export function ServiceBottleCard({ row, selected, canAct, quickDisabled, undoable, onPick, children }: {
+  row: LocatedBottle; selected: boolean; canAct: boolean; quickDisabled: boolean; undoable: boolean;
+  onPick: (action?: Exclude<ServiceAction, "">) => void; children?: ReactNode;
+}) {
+  const { bottle, identity } = row;
+  const name = `${identity.wineName}, ${row.locationLabel}, bottle ${shortRef(bottle.bottleId)}`;
+  const actions = canAct ? actionsFor(row, undoable).filter(action => action !== "undo") : [];
+  return <li data-bottle-id={bottle.bottleId} className={`${styles.card} ${selected ? `${styles.selected} ${styles.selectedCard}` : ""}`}>
+    <p className={styles.location}>{row.locationLabel}</p>
+    <h4 className={`mt-sm ${styles.wineTitle}`}>{identity.wineName}</h4>
+    <p className="mt-xs text-control text-ink-soft">{identity.producerName} · {vintageWord(identity)} · {identity.volumeMl} ml</p>
+    <div className={styles.bottleRead}><BottleGauge remainingMl={bottle.remainingMl} capacityMl={bottle.capturedCapacityMl} />
+      <div><p className={styles.remaining}>{bottle.remainingMl} <small>ml left</small></p>
+        <p className="mt-xs text-control text-ink-soft">{bottleStatusWord(bottle.status)} · bottle <span className={styles.mono}>{shortRef(bottle.bottleId)}</span></p></div></div>
+    {canAct && !selected ? <div role="group" aria-label={`Actions for ${name}`} className="flex flex-wrap gap-sm">
+      {actions.map(action => <PressButton key={action} tone={action === "pour" || action === "open" ? "primary" : "secondary"} data-bottle-action={action}
+        aria-label={`${ACTION_NAME[action]}: ${name}`} disabled={quickDisabled} onClick={() => onPick(action)}>{ACTION_NAME[action]}</PressButton>)}
+      <PressButton data-bottle-action="history" aria-label={`History: ${name}`} disabled={quickDisabled} onClick={() => onPick()}>History</PressButton>
+    </div> : null}
+    {selected ? <><p className="mt-sm text-control font-medium">Chosen bottle</p>{children}</> : null}
+  </li>;
+}
+
+/** The entry form for the chosen bottle: what happened, how much, then one button that records it. */
+export function ServiceActionForm({ row, draft, locked, busy, undoable, clearDisabled, onChange, onSubmit, onClear }: {
+  row: LocatedBottle; draft: BottleForm | undefined; locked: boolean; busy: boolean; undoable: boolean; clearDisabled: boolean;
+  onChange: (patch: Partial<BottleForm>) => void; onSubmit: () => void; onClear: () => void;
+}) {
+  const action = draft?.action ?? "";
+  const savedAgainst = draft?.bottle;
+  const changed = savedAgainst && (savedAgainst.stateVersion !== row.bottle.stateVersion || savedAgainst.remainingMl !== row.bottle.remainingMl);
+  const choices = actionsFor(row, undoable);
+  return <BottleActionPanel label="Bottle actions" bottleId={row.bottle.bottleId}>
+    <form className="space-y-md" onSubmit={event => { event.preventDefault(); onSubmit(); }}>
+      {choices.length ? <div role="group" aria-label="What happened" className="flex flex-wrap gap-sm">
+        {choices.map(choice => <PressButton key={choice} aria-pressed={action === choice} className={action === choice ? styles.selectedButton : ""}
+          disabled={locked} onClick={() => onChange({ action: choice })}>{ACTION_NAME[choice]}</PressButton>)}
+      </div> : null}
+      {action === "open" ? <label className="block text-control">Kept fresh with<select className={`${INPUT} mt-xs`} disabled={locked} value={draft?.preservationMethod ?? "none"} onChange={event => onChange({ preservationMethod: event.target.value as BottleForm["preservationMethod"] })}>
+        <option value="none">Nothing</option><option value="coravin">Coravin</option><option value="argon">Argon</option><option value="vacuum">Vacuum stopper</option></select></label> : null}
+      {action === "pour" || action === "waste" ? <label className="block text-control">{action === "pour" ? "Amount poured (ml)" : "Amount wasted (ml)"}
+        <input type="text" inputMode="numeric" autoComplete="off" maxLength={10} className={`${INPUT} mt-xs`} disabled={locked} value={draft?.amount ?? ""} onChange={event => onChange({ amount: event.target.value })} />
+        <span className="mt-xs block text-ink-soft">{row.bottle.remainingMl} ml left in this bottle.</span></label> : null}
+      {action === "waste" ? <label className="block text-control">Why was it wasted?<input className={`${INPUT} mt-xs`} maxLength={500} disabled={locked} value={draft?.reason ?? ""} onChange={event => onChange({ reason: event.target.value })} /></label> : null}
+      {action === "close" ? <p className="text-control">This bottle is empty. Closing it takes it off the open list.</p> : null}
+      {action === "undo" ? <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" checked={draft?.sameBottlePresent ?? false} disabled={locked} onChange={event => onChange({ sameBottlePresent: event.target.checked })} />This same bottle is in front of me</label> : null}
+      {changed ? <p className="text-control text-risk-ink">This bottle changed since you started this entry (it had {savedAgainst.remainingMl} ml, now {row.bottle.remainingMl} ml). Recording it will be refused. Cancel and start again.</p> : null}
+      <div className="flex flex-wrap gap-sm">
+        <PressButton type="submit" tone="primary" busy={busy} disabled={locked || !action}>{SUBMIT_NAME[action]}</PressButton>
+        <PressButton disabled={clearDisabled} onClick={onClear}>Cancel</PressButton>
+      </div>
+    </form>
+  </BottleActionPanel>;
+}

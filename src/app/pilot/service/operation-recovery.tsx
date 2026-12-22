@@ -3,6 +3,14 @@
 import { useEffect, useRef } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
+
+function heading(journal: PhysicalJournal): string {
+  if (journal.status === "confirmed") return "Recorded";
+  if (journal.status === "stale" || journal.status === "conflict") return "Not recorded: stock changed first";
+  return "Waiting for confirmation";
+}
+
+/** What happened to the last entry sent from this device, with the only safe next steps. Empty while nothing needs attention. */
 export function OperationRecovery({ journal, busy, blocked, notice, retry, abandon }: {
   journal: PhysicalJournal | null; busy: boolean; blocked: boolean; notice: string;
   retry: () => void; abandon: () => void;
@@ -10,9 +18,14 @@ export function OperationRecovery({ journal, busy, blocked, notice, retry, aband
   const status = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (busy) status.current?.focus(); }, [busy]);
   const pending = journal && journal.status !== "confirmed";
-  return <section aria-label="Operation recovery" className="my-md rounded-card border border-edge bg-surface p-md">
-    {journal ? <><p className="text-control font-medium">{journal.status === "confirmed" ? "Matching receipt retained" : journal.status === "stale" || journal.status === "conflict" ? "Rejected attempt needs review" : "Exact attempt retained"}</p><p className="mt-xs break-all text-control text-grey">Operation {journal.request.operationKey}</p></> : null}
-    <p ref={status} tabIndex={-1} role="status" className="text-control text-ink-soft">{notice || "Each entry is saved on this browser before sending. If confirmation is interrupted, retry that saved entry."}</p>
-    {pending ? <div className="mt-sm flex flex-wrap gap-sm"><PressButton busy={busy} disabled={busy || blocked} onClick={retry}>Check receipt / retry exact attempt</PressButton>{journal.status === "stale" || journal.status === "conflict" ? <PressButton disabled={busy || blocked} onClick={abandon}>Clear rejected attempt and refresh</PressButton> : null}</div> : null}
+  const rejected = journal?.status === "stale" || journal?.status === "conflict";
+  const visible = !!journal || !!notice;
+  return <section aria-label="Last entry" className={visible ? `my-md rounded-card border bg-surface p-md ${pending ? "border-risk-ink" : "border-edge"}` : ""}>
+    {journal ? <p className="text-control font-medium">{heading(journal)}</p> : null}
+    <p ref={status} tabIndex={-1} role="status" className="text-control text-ink-soft">{notice}</p>
+    {pending ? <div className="mt-sm flex flex-wrap gap-sm">
+      <PressButton tone="primary" busy={busy} disabled={busy || blocked} onClick={retry}>Check and send again</PressButton>
+      {rejected ? <PressButton disabled={busy || blocked} onClick={abandon}>Discard and reload stock</PressButton> : null}
+    </div> : null}
   </section>;
 }

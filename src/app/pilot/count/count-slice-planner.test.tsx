@@ -68,7 +68,7 @@ describe("C10 review and controlled asynchronous boundaries", () => {
     await review(container); await act(async () => beginButton(container).click());
     const key = physicalRecoveryKey(data.actorUserId, scope, "count"); const changed = localStorage.getItem(key)! + "\n"; localStorage.setItem(key, changed);
     await act(async () => hold.resolve()); expect(localStorage.getItem(key)).toBe(changed);
-    expect(container.querySelector('input[inputmode="numeric"]')).toBeNull(); expect(container.textContent).toContain("Count recovery changed or failed verification");
+    expect(container.querySelector('input[inputmode="numeric"]')).toBeNull(); expect(container.textContent).toContain("The saved count changed in another tab");
     expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
 });

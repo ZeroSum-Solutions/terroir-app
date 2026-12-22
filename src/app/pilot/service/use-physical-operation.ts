@@ -17,15 +17,15 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
  useLayoutEffect(()=>{
   const invalidate=()=>{generation.current++;};invalidate();busyRef.current=false;
   try{const token=readPhysicalJournalSnapshot(operationStorage(),actorUserId,{actorId,tenantId,venueId},channel);snapshot.current=token;startTransition(()=>{setBusy(false);setBlocked(false);setPresentation({journal:token.journal,snapshot:token});setNotice("");});}
-  catch{snapshot.current=null;startTransition(()=>{setBusy(false);setBlocked(true);setPresentation({journal:null,snapshot:null});setNotice("Recovery storage is unavailable or damaged. No new operation can start.");});}
+  catch{snapshot.current=null;startTransition(()=>{setBusy(false);setBlocked(true);setPresentation({journal:null,snapshot:null});setNotice("This device can’t read its saved entries, so nothing new can be sent. Reload the page.");});}
   return invalidate;
  },[actorUserId,actorId,tenantId,venueId,channel]);
  useEffect(()=>{if(accessCurrent()){busyRef.current=false;startTransition(()=>setBusy(false));}},[accessCurrent]);
  function restore(token:PhysicalSnapshot,storage:RecoveryStorage|null){assertPhysicalSnapshot(storage,token);snapshot.current=token;setPresentation({journal:token.journal,snapshot:token});}
  async function submit(request:PhysicalRequest,beforeDispatch?:(outgoing:PhysicalRequest)=>boolean,finalTransportOnly?:(outgoing:PhysicalRequest,pending:PhysicalSnapshot)=>boolean){
   const expected=snapshot.current;if(!accessCurrent()||busyRef.current||blocked||!expected)return;
-  if(journal?.status==="confirmed"&&journal.canonicalRequest===canonicalPhysicalRequest(request)){setNotice("Matching receipt already retained.");return;}
-  if(journal&&["stale","conflict"].includes(journal.status)){setNotice("Resolve the rejected attempt before another request.");return;}
+  if(journal?.status==="confirmed"&&journal.canonicalRequest===canonicalPhysicalRequest(request)){setNotice("Already recorded.");return;}
+  if(journal&&["stale","conflict"].includes(journal.status)){setNotice("Deal with the refused entry above before sending another.");return;}
   const epoch=generation.current,storage=operationStorage(),guard=(outgoing:PhysicalRequest=request)=>accessCurrent()&&epoch===generation.current&&(beforeDispatch?beforeDispatch(outgoing)===true:true);
   busyRef.current=true;setBusy(true);
   try{
@@ -36,8 +36,8 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
     outcome=await sendPhysicalRequest(token.request,{token,guard:()=>countDispatchCurrent(storage,token,()=>guard(token.request))});
    }else{
     const prepared=freezePhysicalSnapshot(storage,expected,request);
-    if(prepared.journal?.status==="confirmed"){restore(prepared,storage);setNotice("Matching receipt already retained.");return;}
-    pending=settlePhysicalSnapshot(storage,prepared,request,"uncertain");pendingRequest=pending.journal!.request;restore(pending,storage);setNotice("Submitting the retained operation…");
+    if(prepared.journal?.status==="confirmed"){restore(prepared,storage);setNotice("Already recorded.");return;}
+    pending=settlePhysicalSnapshot(storage,prepared,request,"uncertain");pendingRequest=pending.journal!.request;restore(pending,storage);setNotice("Sending…");
     outcome=await sendPhysicalRequest(pendingRequest,undefined,()=>guard(pendingRequest)&&(!finalTransportOnly||finalTransportOnly(pendingRequest,pending)===true));
    }
    // Obsolete generations never read or mutate any recovery journal after ACK.
@@ -46,13 +46,13 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    if(!guard(pendingRequest))throw new Error("review_changed");
    const next=settlePhysicalSnapshot(storage,pending,pendingRequest,outcome.kind,outcome.kind==="confirmed"?outcome.receipt:undefined);
    restore(next,storage);
-   setNotice(next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count snapshot retained. Stock has not changed.":request.action==="materialize"?"Physical bottle identities prepared. Stock has not changed.":"Matching receipt found. Stock recorded.")
-    :next.journal?.status==="uncertain"?"The response is uncertain. Retry the retained operation to check its receipt.":"The server rejected this snapshot. Review and resolve it before another operation.");
+   setNotice(next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count started. Stock has not changed yet.":request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.")
+    :next.journal?.status==="uncertain"?"We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.":"Not recorded: stock changed since you started. Discard it and reload to try again.");
    if(next.journal?.status==="confirmed")callback.current(next.journal.request);
-  }catch{if(accessCurrent()&&epoch===generation.current){setBlocked(true);setNotice(channel==="count"?"Count recovery changed or failed verification. No further request can send; reload to recover its unchanged bytes.":"Receipt recovery storage changed or failed. Keep this attempt and retry its original identity after recovery.");}}
+  }catch{if(accessCurrent()&&epoch===generation.current){setBlocked(true);setNotice(channel==="count"?"The saved count changed in another tab or couldn’t be checked. Nothing more can be sent; reload the page to get it back.":"This device couldn’t keep track of the entry. It is still saved; reload the page, then check and send again.");}}
   finally{if(accessCurrent()&&epoch===generation.current){busyRef.current=false;setBusy(false);}}
  }
- function abandonRejected(){if(!accessCurrent()||busyRef.current||!snapshot.current)return;try{const next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice("Rejected attempt cleared. Refresh before making a new observation.");callback.current();}catch{setBlocked(true);setNotice("The attempt remains retained. Recovery storage could not confirm removal.");}}
+ function abandonRejected(){if(!accessCurrent()||busyRef.current||!snapshot.current)return;try{const next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice("Discarded. Stock is reloading; enter it again once it shows.");callback.current();}catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");}}
  function isRetainedCurrent(){try{if(!accessCurrent()||!snapshot.current)return false;assertPhysicalSnapshot(operationStorage(),snapshot.current);return true;}catch{return false;}}
  return {journal,snapshot:displayedSnapshot,notice,blocked,busy,submit,abandonRejected,isRetainedCurrent,pending:journal!==null&&journal.status!=="confirmed"};
 }
