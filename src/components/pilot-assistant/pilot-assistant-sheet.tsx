@@ -11,9 +11,9 @@ import { useAssistantConversation } from "./use-assistant-conversation";
 import styles from "./pilot-assistant.module.css";
 
 const STARTER_PROMPTS = [
-  { prompt: "What's in stock here?", title: "What's in stock here?", subtitle: "Every wine, how many bottles, and where they are", icon: Wine },
-  { prompt: "Which bottles are open?", title: "Which bottles are open?", subtitle: "Open bottles and how much is left in each", icon: GlassWater },
-  { prompt: "Why are we short?", title: "Why are we short?", subtitle: "Where the last count and the records don’t agree", icon: ClipboardCheck },
+  { prompt: "What's in stock here?", title: "What's in stock here?", chip: "In stock", subtitle: "Every wine, how many bottles, and where they are", icon: Wine },
+  { prompt: "Which bottles are open?", title: "Which bottles are open?", chip: "Open bottles", subtitle: "Open bottles and how much is left in each", icon: GlassWater },
+  { prompt: "Why are we short?", title: "Why are we short?", chip: "Why are we short?", subtitle: "Where the last count and the records don’t agree", icon: ClipboardCheck },
 ] as const;
 
 export type PilotAssistantSheetProps = {
@@ -24,6 +24,8 @@ export type PilotAssistantSheetProps = {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** False while the panel around this sheet is hidden, when nothing can be scrolled into place. */
+  visible?: boolean;
 };
 
 function formatRouteLabel(route: string): string {
@@ -33,7 +35,7 @@ function formatRouteLabel(route: string): string {
 }
 
 export function PilotAssistantSheet({
-  scope, route, selectedEntity = null, onProposalChanged, open, defaultOpen = true, onOpenChange,
+  scope, route, selectedEntity = null, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
 }: PilotAssistantSheetProps) {
   const headingId = useId();
   const inputId = useId();
@@ -67,11 +69,13 @@ export function PilotAssistantSheet({
 
   // A new turn opens at its question, so a long answer is read from its first line. Reading back is never interrupted.
   const threadRef = useRef<HTMLDivElement>(null);
-  const latestTurn = state.entries.at(-1)?.id;
+  const latestTurn = state.entries.at(-1)?.id, openedTurn = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const thread = threadRef.current, turn = thread?.querySelector("[data-turn]:last-child");
+    if (!visible || !isOpen || openedTurn.current === latestTurn) return;
+    openedTurn.current = latestTurn;
     if (thread && turn && latestTurn) thread.scrollTop += turn.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12;
-  }, [latestTurn]);
+  }, [latestTurn, visible, isOpen]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -104,11 +108,10 @@ export function PilotAssistantSheet({
           <div className={styles.statusPill}>
             <span className={styles.orbMini} aria-hidden="true" />
             <h2 id={headingId} className={styles.title}>Ask Terroir</h2>
-            <span className={styles.venueBadge} data-testid="assistant-venue-badge">{venueLabel}</span>
           </div>
 
           <div className={styles.headerActions}>
-            <button type="button" className={styles.iconButton} onClick={() => void state.reload()} disabled={!state.conversationId || locked} aria-label="Reload conversation" title="Reload conversation">
+            <button type="button" className={styles.iconButton} onClick={() => void state.reload()} disabled={!state.conversationId || locked} aria-label="Reload chat" title="Reload chat">
               <RotateCcw className={styles.icon} aria-hidden="true" />
             </button>
             <button type="button" className={styles.newThreadBtn} onClick={() => void state.forget()} disabled={(!state.conversationId && isEmpty) || locked} aria-label="New chat" title="Clear this chat and start a new one">
@@ -124,6 +127,7 @@ export function PilotAssistantSheet({
         </div>
 
         <div className={styles.contextRow}>
+          <span className={styles.venueBadge} data-testid="assistant-venue-badge">{venueLabel}</span>
           <span className={styles.contextChip} data-testid="assistant-context-badge">
             {formatRouteLabel(route)}{entityLabel ? ` · ${entityLabel}` : ""}
           </span>
@@ -198,7 +202,7 @@ export function PilotAssistantSheet({
 
       {!isEmpty ? (
         <div className={styles.quickStrip} role="group" aria-label="Quick starter questions">
-          {STARTER_PROMPTS.map(({ prompt, title }) => (
+          {STARTER_PROMPTS.map(({ prompt, chip }) => (
             <button
               key={prompt}
               type="button"
@@ -206,7 +210,7 @@ export function PilotAssistantSheet({
               disabled={locked}
               onClick={() => state.sendText(prompt)}
             >
-              {title}
+              {chip}
             </button>
           ))}
         </div>

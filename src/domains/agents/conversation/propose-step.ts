@@ -93,7 +93,7 @@ export function proposalText(view: ProposalView): string {
   if (view.undoState === "undone") return `This message already led to a delivery of ${what}. It was confirmed and then undone, so that stock was reversed.`;
   if (view.status === "pending") return `Here’s a delivery of ${what} to check. Nothing is in stock until you confirm it.`;
   if (view.status === "executed") return `This message already led to a delivery of ${what}, and it was confirmed.`;
-  return `This message already led to a delivery of ${what}. ${endedText(view.status)}`;
+  return `This message already led to a delivery of ${what}. ${endedText(view.status, "The wine or its draft")}`;
 }
 
 /**

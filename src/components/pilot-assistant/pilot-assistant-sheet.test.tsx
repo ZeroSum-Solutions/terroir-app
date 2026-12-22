@@ -169,6 +169,37 @@ describe("PilotAssistantSheet", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it("scrolls to an answer that arrived while the panel was hidden once the panel is shown", async () => {
+    let answer!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => { answer = resolve; }));
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return { top: this.hasAttribute("data-turn") ? 400 : 100 } as DOMRect;
+    });
+    renderSheet();
+    await submitQuestion("What's in stock here?");
+    renderSheet({ visible: false });
+    await act(async () => answer(jsonResponse(answerBody(CONV_A, VENUE, "6 sealed."))));
+    const thread = container.querySelector('[role="log"]')!;
+    expect(thread.scrollTop).toBe(0);
+    renderSheet({ visible: true });
+    expect(thread.scrollTop).toBe(288);
+    thread.scrollTop = 40;
+    renderSheet({ visible: false });
+    renderSheet({ visible: true });
+    expect(thread.scrollTop).toBe(40);
+  });
+
+  it("marks an answer as partial when another lookup failed or was refused", async () => {
+    for (const extra of [{ lookupFaults: 1 }, { refusals: [{ callId: "c2", tool: "explain_variance", code: "forbidden" }] }]) {
+      const body = answerBody(CONV_A, VENUE, "6 sealed.");
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ...body, result: { ...body.result, ...extra } }));
+      renderSheet();
+      await submitQuestion("What's in stock here?");
+      expect(container.querySelector("[data-turn]")?.getAttribute("data-read-state")).toBe("lower_bound");
+      act(() => root.render(null));
+    }
+  });
+
   it("clears previous venue conversation immediately when scope.venueId switches", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse(answerBody(CONV_A, VENUE, "Venue A secret Pinot Noir count is 12.", {
@@ -236,7 +267,7 @@ describe("PilotAssistantSheet", () => {
     await clickButton("Why are we short?");
     expect(container.textContent).toContain("Initial reply.");
 
-    await clickButton("Reload conversation");
+    await clickButton("Reload chat");
     expect(fetchMock.mock.calls[1][0]).toBe(`/api/pilot/agent/conversations/${CONV_A}?businessId=${BUSINESS}&venueId=${VENUE}`);
     expect(container.textContent).toContain("Reloaded server reply.");
 

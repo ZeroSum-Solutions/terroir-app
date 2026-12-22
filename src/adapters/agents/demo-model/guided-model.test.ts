@@ -76,7 +76,7 @@ describe("createGuidedDemoModel: stock reads", () => {
     expect(after.kind).toBe("answer");
     if (before.kind !== "answer" || after.kind !== "answer") return;
     expect(before.grounded).toBe(true);
-    expect(before.text).toContain("4 sealed and 1 open, with 450 ml left in the open ones.");
+    expect(before.text).toContain("4 sealed and 1 open, with 450 ml left in it.");
     expect(before.text).toMatch(/\nBin A\n- .*Reserve Barolo.*: 4 sealed, 1 open \(450 ml left\)$/);
     for (const code of ["active_places", "coverage", OBSERVED]) expect(before.text).not.toContain(code);
     expect(after.text).toContain(": 9 sealed");

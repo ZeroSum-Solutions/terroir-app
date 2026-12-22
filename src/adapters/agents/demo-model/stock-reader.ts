@@ -92,7 +92,10 @@ export function readCurrentTurnStock(messages: readonly ModelMessage[]): StockTu
     if (message.role !== "tool") continue;
     const matchedCall = message.callId !== undefined && stockCallIds.has(message.callId);
     const parsed = safeJsonParse(message.text);
-    if (!parsed || typeof parsed !== "object") continue;
+    if (!parsed || typeof parsed !== "object") {
+      if (matchedCall) latest = { status: "error", error: "unreadable" };
+      continue;
+    }
     const record = parsed as Record<string, unknown>;
 
     const ok = stockEnvelopeSchema.safeParse(record);

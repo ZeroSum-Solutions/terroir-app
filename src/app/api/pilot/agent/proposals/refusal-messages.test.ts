@@ -14,7 +14,7 @@ const RECEIVING: ReadonlyArray<[ProposalErrorCode, number, string]> = [
   ["STOCK_COMMAND_INVALID", 400, "Something in this doesn’t fit. Check the details."],
   ["AGENT_PROPOSAL_SCOPE_UNSUPPORTED", 400, "Choose a venue first."],
   ["AGENT_PROPOSAL_DIGEST_MISMATCH", 409, "This changed after you looked at it. Reload and check it again."],
-  ["AGENT_PROPOSAL_CLOSED", 409, "This was already confirmed or rejected."],
+  ["AGENT_PROPOSAL_CLOSED", 409, "This is already closed. Reload to see how it ended."],
   ["AGENT_PROPOSAL_ALREADY_UNDONE", 409, "This was already undone."],
   ["AGENT_PROPOSAL_NOT_EXECUTED", 409, "Only a confirmed delivery can be undone."],
   ["STOCK_APPROVAL_UNAVAILABLE", 409, "This product is no longer approved for this venue."],

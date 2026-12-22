@@ -151,7 +151,7 @@ describe("TodayClient unified inbox", () => {
     await typeSearch(id(13));
     expect(cardOrder()).toEqual([id(13)]);
 
-    await typeSearch("sealed wines");
+    await typeSearch("sealed stock");
     expect(cardOrder()).toEqual([id(13)]);
   });
 

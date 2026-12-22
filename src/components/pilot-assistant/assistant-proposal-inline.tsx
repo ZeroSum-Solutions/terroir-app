@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
-  COUNT_PROPOSAL_KIND, countBasisItemSchema, proposalFailureMessage,
+  COUNT_PROPOSAL_KIND, countBasisItemSchema, countDifference, countItemCode, countedThings, mlWords, proposalFailureMessage,
   type AnyProposalSummary, type AnyProposalView, type CountProposalView,
 } from "@/domains/agents";
 import {
@@ -33,9 +33,7 @@ function proposalStatusLabel(proposal: InlineProposal): string {
 
 function proposalHeadline(proposal: InlineProposal): string {
   if (proposal.kind === COUNT_PROPOSAL_KIND) {
-    const { itemCount, bottleCount, sealedCount } = proposal.summary;
-    const parts = [bottleCount ? `${bottleCount} open ${bottleCount === 1 ? "bottle" : "bottles"}` : "", sealedCount ? `${sealedCount} sealed ${sealedCount === 1 ? "wine" : "wines"}` : ""].filter(Boolean);
-    return `Save a count of ${parts.join(" and ") || `${itemCount} ${itemCount === 1 ? "item" : "items"}`}`;
+    return `Save a count of ${countedThings(proposal.summary)}`;
   }
   const { producerName, wineName, packageCount, vintageKind, vintageYear } = proposal.summary;
   const title = [producerName, wineName].filter((part): part is string => Boolean(part)).join(" ") || "Wine receipt";
@@ -59,14 +57,9 @@ function hasCountItems(proposal: InlineProposal): proposal is CountProposalView 
 }
 
 function formatCountQuantities(item: CountBasisItem): string {
-  if (item.kind === "bottle") {
-    const diff = item.countedRemainingMl - item.expectedRemainingMl;
-    const delta = diff === 0 ? "no difference" : `${Math.abs(diff)} ml ${diff > 0 ? "more" : "less"}`;
-    return `Records say ${item.expectedRemainingMl} ml, you counted ${item.countedRemainingMl} ml (${delta})`;
-  }
-  const diff = item.countedPackages - item.expectedPackages;
-  const delta = diff === 0 ? "no difference" : `${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"}`;
-  return `Records say ${item.expectedPackages} sealed, you counted ${item.countedPackages} (${delta})`;
+  const [records, counted] = item.kind === "bottle" ? [mlWords(item.expectedRemainingMl), mlWords(item.countedRemainingMl)]
+    : [`${item.expectedPackages} sealed`, `${item.countedPackages}`];
+  return `Records say ${records}, you counted ${counted} (${countDifference(item)})`;
 }
 
 function formatReceivingMeta(proposal: Extract<InlineProposal, { kind: "receive.commit" | "receive.commit_prepared_cost" }>): string | null {
@@ -184,7 +177,8 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
               const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
               const wine = item.wineName?.trim() || "Unknown wine";
               const place = item.locationLabel?.trim() || "Place not named";
-              const tag = item.kind === "bottle" ? "open bottle" : "sealed bottles";
+              const code = countItemCode(item, countItems);
+              const tag = `${item.kind === "bottle" ? "open bottle" : "sealed bottles"}${code ? ` ${code}` : ""}`;
               return (
                 <li key={key} className={styles.countItem}>
                   <div className={styles.countItemHead}>

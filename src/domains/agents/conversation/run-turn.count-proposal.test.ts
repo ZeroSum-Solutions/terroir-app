@@ -240,7 +240,7 @@ describe("the count reply comes from the stored view", () => {
     const done = await result;
     if (done.kind !== "proposal" || done.proposal.kind !== "count.commit") throw new Error(`expected a count proposal, got ${done.kind}`);
     expect(done.text).toBe(countProposalText(done.proposal));
-    expect(done.text).toBe("Here’s a count of 1 open bottle and 2 sealed wines to check. Nothing in stock changes until you confirm it.");
+    expect(done.text).toBe("Here’s a count of 1 open bottle and sealed stock (2 entries) to check. Nothing in stock changes until you confirm it.");
   });
 
   it.each([

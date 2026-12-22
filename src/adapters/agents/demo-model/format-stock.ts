@@ -1,6 +1,7 @@
 import type { AgentEntity } from "@/domains/agents/context";
 import type { StockGroup, StockOnHandOutput } from "@/domains/agents/tools/stock-on-hand";
 import type { StockIntent } from "./parse-intent";
+import { fitReply } from "./fit-reply";
 import { filterStockGroups, type StockTurnResult } from "./stock-reader";
 
 const MAX_DISPLAYED_GROUPS = 25;
@@ -17,7 +18,7 @@ function amounts(group: StockGroup, openOnly: boolean): string {
       ...(group.sealedPackagesAtLeast !== undefined && !openOnly ? [`${group.sealedPackagesAtLeast} sealed`] : []),
       ...(group.openBottlesAtLeast !== undefined ? [`${group.openBottlesAtLeast} open`] : []),
     ];
-    return least.length > 0 ? `at least ${least.join(" and ")}` : "some, but not all of it could be read";
+    return least.length > 0 ? `at least ${least.join(" and ")}` : openOnly ? "not all of it could be read" : "some, but not all of it could be read";
   }
   const parts = [
     ...(group.sealedPackages > 0 && !openOnly ? [`${group.sealedPackages} sealed`] : []),
@@ -63,35 +64,42 @@ export function formatStockAnswer(
   const unseen = unseenNote(output.uncountedBottles);
   const narrowed = intent.openOnly || intent.wineTokens.length > 0 || intent.placeTokens.length > 0 || (intent.isThisRef && entity !== undefined);
   const matched = byPlace(filterStockGroups(output.groups, intent.wineTokens, intent.placeTokens, { entity, isThisRef: intent.isThisRef })
-    .filter((group) => !intent.openOnly || (group.coverage === "complete" ? group.openBottles > 0 : group.openBottlesAtLeast !== undefined)));
-  const cut = truncated || matched.some((group) => group.coverage === "partial");
+    .filter((group) => !intent.openOnly || group.coverage === "partial" || group.openBottles > 0));
+  const partial = matched.some((group) => group.coverage === "partial");
+  const totals = output.totalsAtActivePlaces;
+  // Totals come back only when every covered place fitted, so with them the one thing left out is what `unseen` already says.
+  const unfitted = truncated && !(unseen && totals);
   const missing = "This isn’t everything: some records didn’t fit, so don’t read it as a full total.";
 
   if (matched.length === 0) {
     const asked = [...intent.wineTokens, ...intent.placeTokens].join(" ");
-    const none = output.groups.length === 0 ? "There’s no stock on record here."
-      : asked ? `Nothing${intent.openOnly ? " open" : ""} on record here matches “${asked}”.`
-        : intent.openOnly ? "No bottles are open here." : "Nothing on record here matches that.";
-    return [none, ...(unseen ? [unseen] : []), ...(truncated ? ["Some records didn’t fit in this lookup, so there may be more."] : [])].join("\n");
+    // With part of the stock unread, only the part that was read can be called empty.
+    const all = !unseen && !truncated;
+    const none = output.groups.length === 0 ? (all ? "There’s no stock on record here." : "No stock turned up in the places this could read.")
+      : asked ? `Nothing${intent.openOnly ? " open" : ""} ${all ? "on record here" : "this could read"} matches “${asked}”.`
+        : intent.openOnly ? (all ? "No bottles are open here." : "No open bottles turned up in the places this could read.")
+          : `Nothing ${all ? "on record here" : "this could read"} matches that.`;
+    return [none, ...(unseen ? [unseen] : []), ...(unfitted ? ["Some records didn’t fit in this lookup, so there may be more."] : [])].join("\n");
   }
 
-  const totals = output.totalsAtActivePlaces;
   const header = !narrowed && totals && !truncated
-    ? [`${totals.sealedPackages} sealed and ${totals.openBottles} open${totals.openBottles > 0 ? `, with ${ml(totals.openRemainingMl)} left in the open ones` : ""}.`, ""] : [];
+    ? [`${totals.sealedPackages} sealed and ${totals.openBottles} open${totals.openBottles > 0 ? `, with ${ml(totals.openRemainingMl)} left in ${totals.openBottles === 1 ? "it" : "them"}` : ""}.`, ""] : [];
   // Asked about one wine kept in several places, a person wants the sum first. Only whole reads are added up.
   const whole = matched.flatMap((group) => (group.coverage === "complete" ? [group] : []));
-  if (narrowed && !intent.openOnly && !truncated && whole.length > 1 && whole.length === matched.length) {
+  if (narrowed && !intent.openOnly && !truncated && !output.uncountedBottles && whole.length > 1 && whole.length === matched.length) {
     const sealed = whole.reduce((sum, group) => sum + group.sealedPackages, 0), open = whole.reduce((sum, group) => sum + group.openBottles, 0);
-    header.push(`${[...(sealed > 0 ? [`${sealed} sealed`] : []), ...(open > 0 ? [`${open} open`] : [])].join(" and ") || "None left"} in all.`, "");
+    if (sealed + open > 0) header.push(`${[...(sealed > 0 ? [`${sealed} sealed`] : []), ...(open > 0 ? [`${open} open`] : [])].join(" and ")} in all.`, "");
   }
-  const footer = [...(unseen ? [unseen] : []), ...(cut ? [missing] : [])];
+  const footer = [...(unseen ? [unseen] : []), ...(unfitted || partial ? [missing] : [])];
 
   const render = (shown: readonly StockGroup[]) => {
     const left = matched.length - shown.length;
-    const tail = [...(left > 0 ? [`${left} more ${left === 1 ? "line isn’t" : "lines aren’t"} shown. Ask about one wine or place to see it.`] : []), ...footer];
-    return [...header, ...lines(shown, intent.openOnly), ...(tail.length > 0 ? ["", ...tail] : [])].join("\n");
+    const notes = [...(left > 0 ? [`${left} more ${left === 1 ? "line isn’t" : "lines aren’t"} shown. Ask about one wine or place to see it.`] : []), ...footer];
+    return { body: [...header, ...lines(shown, intent.openOnly)].join("\n"), notes };
   };
+  const length = (reply: ReturnType<typeof render>) => reply.body.length + reply.notes.join("\n").length + 2;
   let shown = matched.slice(0, MAX_DISPLAYED_GROUPS);
-  while (shown.length > 1 && render(shown).length > MAX_ANSWER_CHARS) shown = shown.slice(0, -1);
-  return render(shown).slice(0, MAX_ANSWER_CHARS);
+  while (shown.length > 1 && length(render(shown)) > MAX_ANSWER_CHARS) shown = shown.slice(0, -1);
+  const { body, notes } = render(shown);
+  return fitReply(body, notes, MAX_ANSWER_CHARS);
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import type { AnyProposalSummary, AnyProposalView } from "@/domains/agents";
-import type { EvidenceGroup, TurnResult } from "@/domains/agents/conversation";
+import type { EvidenceGroup, ReadLabels, TurnResult } from "@/domains/agents/conversation";
 import type { AssistantScope } from "./assistant-api";
 import { AssistantProposalInline } from "./assistant-proposal-inline";
 import styles from "./pilot-assistant.module.css";
@@ -25,7 +25,8 @@ const BADGE: Partial<Record<ReadStateBadge, { label: string; tone: "hold" | "ris
   unavailable: { label: "Couldn’t check", tone: "risk" },
 };
 
-export function classifyReadStateBadge(result: TurnResult): ReadStateBadge | undefined {
+/** An answer on the wire also says how many lookups failed (`ReadLabels`), though `TurnResult` doesn’t list it. */
+export function classifyReadStateBadge(result: TurnResult & Pick<ReadLabels, "lookupFaults">): ReadStateBadge | undefined {
   if (result.kind === "failed") return "unavailable";
   if (result.kind === "refused") return "unavailable";
   if (result.kind !== "answer") return undefined;
@@ -38,7 +39,7 @@ export function classifyReadStateBadge(result: TurnResult): ReadStateBadge | und
   if (result.readState === "no_read") return "no_read";
 
   const hasPartialRead =
-    result.evidenceTrimmed ||
+    result.evidenceTrimmed || (result.lookupFaults ?? 0) > 0 || result.refusals.length > 0 ||
     Boolean(result.reads?.some((read) => read.truncated || read.uncounted !== undefined));
   return hasPartialRead ? "lower_bound" : "complete";
 }
@@ -63,7 +64,7 @@ const RELOADED_NOTE: Record<string, string> = {
   executed: "This was confirmed. The details are on Today.",
   rejected: "This was rejected, so stock didn’t change.",
   failed: "This couldn’t be saved, so stock didn’t change.",
-  stale: "Stock changed before this was confirmed, so it wasn’t saved.",
+  stale: "Something changed before this was confirmed, so it wasn’t saved.",
 };
 
 function reloadedNote(status: string | null): string {

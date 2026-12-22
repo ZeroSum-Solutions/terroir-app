@@ -3,6 +3,10 @@ import { useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
+  countDifference,
+  countItemCode,
+  countedThings,
+  mlWords,
   proposalFailureMessage,
   type CountProposalSummary,
   type CountProposalView,
@@ -30,33 +34,11 @@ export function countStatusText(proposal: CountProposalSummary): string {
   return proposal.undoState === "undone" ? "Undone" : COUNT_STATUS_TEXT[proposal.status];
 }
 
-export function formatCountItemDelta(item: CountBasisItem): string {
-  const diff = item.kind === "bottle"
-    ? item.countedRemainingMl - item.expectedRemainingMl
-    : item.countedPackages - item.expectedPackages;
-  if (diff === 0) return "no difference";
-  return item.kind === "bottle" ? `${Math.abs(diff).toLocaleString("en-US")} ml ${diff > 0 ? "more" : "less"}`
-    : `${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"}`;
-}
-
-function itemLabel(item: CountBasisItem): string {
-  return [item.wineName?.trim() || "Unknown wine", item.locationLabel, item.kind === "bottle" ? "open bottle" : "sealed bottles"].filter(Boolean).join(" · ");
-}
-
 /** A short code is added only when two counted things would otherwise read the same. */
 function formatItemLabel(item: CountBasisItem, items: readonly CountBasisItem[]): string {
-  const label = itemLabel(item);
-  if (items.filter((other) => itemLabel(other) === label).length < 2) return label;
-  return `${label} ${(item.kind === "bottle" ? item.bottleId : item.lotId).slice(-6)}`;
-}
-
-/** "1 open bottle and 2 sealed wines", naming only what was counted. */
-function countedThings({ bottleCount, sealedCount, itemCount }: CountProposalSummary["summary"]): string {
-  const parts = [
-    ...(bottleCount > 0 ? [`${bottleCount} open ${bottleCount === 1 ? "bottle" : "bottles"}`] : []),
-    ...(sealedCount > 0 ? [`${sealedCount} sealed ${sealedCount === 1 ? "wine" : "wines"}`] : []),
-  ];
-  return parts.join(" and ") || `${itemCount} ${itemCount === 1 ? "item" : "items"}`;
+  const code = countItemCode(item, items);
+  const label = [item.wineName?.trim() || "Unknown wine", item.locationLabel, item.kind === "bottle" ? "open bottle" : "sealed bottles"].filter(Boolean).join(" · ");
+  return code ? `${label} ${code}` : label;
 }
 
 type Props = {
@@ -123,7 +105,8 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
       setNotice({ text: outcome.message, isStale: outcome.isStale });
       return;
     }
-    setNotice({ text: "That didn’t go through. Try again: it can’t be saved twice.", isStale: false });
+    // No clear answer means it may have been saved, so the next step is to look, not to send it again.
+    setNotice({ text: "There was no clear answer, so this may already have gone through. Show the latest to check.", isStale: true });
   }
 
   async function fetchProposalDetail(errorText: string) {
@@ -168,7 +151,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
           Save a count of {countedThings(summary)}
         </h3>
         <p className="text-sm text-ink-soft">
-          Suggested by the Terroir assistant.
+          Suggested by Ask Terroir.
         </p>
       </div>
 
@@ -177,16 +160,16 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
           {items.map((item) => {
             const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
             const expectedText = item.kind === "bottle"
-              ? `${item.expectedRemainingMl} ml`
+              ? mlWords(item.expectedRemainingMl)
               : `${item.expectedPackages} sealed`;
             const observedText = item.kind === "bottle"
-              ? `${item.countedRemainingMl} ml`
+              ? mlWords(item.countedRemainingMl)
               : `${item.countedPackages} sealed`;
             return (
               <li key={key} className="rounded-lg border border-rule bg-surface-raised/90 p-sm text-sm">
                 <p className="break-words font-medium text-ink">{formatItemLabel(item, items)}</p>
                 <p className="mt-2xs text-ink-soft">
-                  Records say {expectedText}, counted {observedText} ({formatCountItemDelta(item)})
+                  Records say {expectedText}, counted {observedText} ({countDifference(item)})
                 </p>
               </li>
             );

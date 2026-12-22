@@ -130,7 +130,7 @@ describe("handleReceivingStep", () => {
       truncated: false,
     }), mismatchIntent);
     expect(mismatched.kind).toBe("say");
-    if (mismatched.kind === "say") expect(mismatched.text).toContain("its vintage or size differs from what you said");
+    if (mismatched.kind === "say") expect(mismatched.text).toContain("its vintage, size or container differs from what you said");
 
     const caseIntent = parseReceivingIntent("Received 2 cases of Chablis")!;
     const caseStep = handleReceivingStep(withCatalogResult(caseIntent.rawQuery, {

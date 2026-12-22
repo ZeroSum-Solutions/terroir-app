@@ -153,6 +153,15 @@ describe("demo-model variance handler", () => {
     expect(reply({ truncated: false, data: { ...data, status: "unavailable", packages: [unknown("incomplete_history")] } })).toContain("There’s nothing to compare yet.");
     expect(reply({ truncated: false, data: { ...data, status: "unavailable", posIncluded: false, packages: [unknown("incomplete_history")] } })).toContain("Your account can’t see sales here");
     expect(reply({ truncated: false, data: { ...data, status: "unavailable", packages: [unknown("ambiguous_revision")] } })).toContain("some sales records for this time don’t agree");
+    const cut = reply({ truncated: true, data: { ...data, unmappedCount: 2, status: "unavailable", packages: [unknown("incomplete_history")] } });
+    expect(cut).toContain("None of the wines this could read can be compared yet.");
+    expect(cut).toContain("2 sales aren’t matched to a wine yet."); expect(cut).toContain("This isn’t everything");
+    const same = { ...pkg, varianceMl: 0, countedMl: 6750, attributedMl: 0, unexplainedMl: 0, candidates: [] };
+    const mixed = reply({ truncated: false, data: { ...data, status: "partial", packages: [same, unknown("incomplete_history"), unknown("ambiguous_revision")] } });
+    expect(mixed).toContain("Everything that could be compared matches: 1 wine");
+    expect(mixed).toContain("1 wine couldn’t be compared, because the two counts don’t both cover it fully.");
+    expect(mixed).toContain("1 wine couldn’t be compared, because the sales records for it don’t agree with each other.");
+    expect(reply({ truncated: true, data: { ...data, packages: [same] } })).toContain("Every wine this could read and compare matches: 1 wine");
     expect(reply({ truncated: false, data: { surprise: true } })).toBe("The counts couldn’t be compared just now. Ask again in a moment.");
   });
 

@@ -170,7 +170,7 @@ describe("GlobalAskDrawer", () => {
     expect(events).toEqual([{ businessId: BUSINESS, venueId: VENUE }]);
     await clickButton("Confirm");
     await clickButton("Undo");
-    await clickButton("Which bottles are open?");
+    await clickButton("Open bottles");
     await clickButton("Reject");
     await clickButton("Why are we short?");
     expect(events).toHaveLength(5);
@@ -197,7 +197,7 @@ describe("GlobalAskDrawer", () => {
     await clickButton("Ask Terroir");
     expect(container.textContent).toContain("Venue A turn 1.");
 
-    await clickButton("Which bottles are open?");
+    await clickButton("Open bottles");
     await clickButton("Close Ask Terroir");
     await act(async () => {
       resolveInFlight(jsonResponse({

@@ -84,7 +84,7 @@
 }
 
 .launcherBtn:focus-visible, .iconButton:focus-visible, .newThreadBtn:focus-visible, .starterCard:focus-visible,
-.quickChip:focus-visible, .sendButton:focus-visible, .reasonInput:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+.quickChip:focus-visible, .evidenceSummary:focus-visible, .sendButton:focus-visible, .reasonInput:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
 
 .alertBanner {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
@@ -141,8 +141,8 @@
 .starterSubtitle { font-size: 12px; line-height: 1.35; color: var(--t-ink-soft); }
 .starterArrow { width: 16px; height: 16px; color: var(--t-grey); flex-shrink: 0; }
 
-.quickStrip { display: flex; gap: 6px; padding: 8px 14px 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; background: var(--t-canvas); flex-shrink: 0; }
-.quickChip { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 9999px; font-size: 13px; font-weight: 560; color: var(--t-ink-soft); }
+.quickStrip { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px 4px; background: var(--t-canvas); flex-shrink: 0; }
+.quickChip { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 13px; border-radius: 9999px; font-size: 13px; font-weight: 560; color: var(--t-ink-soft); }
 .quickChip:hover:not(:disabled) { color: var(--t-ink); }
 
 .threadList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
@@ -174,7 +174,7 @@
 .statusChip[data-tone="neutral"] { background: var(--t-wash); color: var(--t-ink-soft); }
 
 .evidence { margin-top: 10px; border-top: 1px solid var(--t-rule); }
-.evidenceSummary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-size: 13px; color: var(--t-ink-soft); }
+.evidenceSummary { min-height: 44px; padding: 12px 0; border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 20px; color: var(--t-ink-soft); }
 .evidenceList { margin: 0; padding: 0 0 4px; list-style: none; font-size: 13px; line-height: 1.6; color: var(--t-ink-soft); }
 
 .proposalCard {

@@ -144,7 +144,10 @@ function readCurrentTurnCatalog(messages: readonly ModelMessage[]): CatalogTurnR
     if (msg.role !== "tool") continue;
     const matched = msg.callId !== undefined && callIds.has(msg.callId);
     const parsed = safeParseJson(msg.text);
-    if (!parsed || typeof parsed !== "object") continue;
+    if (!parsed || typeof parsed !== "object") {
+      if (matched) latest = { status: "error", error: "unreadable" };
+      continue;
+    }
     const record = parsed as Record<string, unknown>;
     const ok = catalogEnvelopeSchema.safeParse(record);
     if (ok.success && (matched || callIds.size === 0)) {
@@ -233,13 +236,13 @@ export function handleReceivingStep(input: ModelInput, intent: ReceivingIntentDr
 
   const target = wines[0];
   if (fieldDisagrees(intent, target)) {
-    return { kind: "say", text: `The closest wine on your list is ${target.wine}, but its vintage or size differs from what you said. Say it again with the exact wine to go ahead.` };
+    return { kind: "say", text: `The closest wine on your list is ${target.wine}, but its vintage, size or container differs from what you said. Say it again with the exact wine to go ahead.` };
   }
   if (match !== "close") {
     return { kind: "say", text: `The closest wine on your list is ${target.wine}, which only partly matches “${intent.wineQuery}”. Say it again with the exact wine to go ahead.` };
   }
   if (intent.unit === "case") {
-    return { kind: "say", text: `That’s ${target.wine}. Cases hold different numbers of bottles, so say how many ${PLURAL_KIND[target.packageKind] ?? "of them"} arrived.` };
+    return { kind: "say", text: `That’s ${target.wine}. Cases hold different numbers, so say how many ${PLURAL_KIND[target.packageKind] ?? "of them"} arrived.` };
   }
 
   return {

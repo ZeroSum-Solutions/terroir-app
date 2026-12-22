@@ -143,7 +143,8 @@ describe("CountProposalCard", () => {
 
     await typeReason("Entered wrong shelf");
     await act(async () => button("Undo count")!.click());
-    expect(container.querySelector("[role=alert]")?.textContent).toContain("That didn’t go through. Try again");
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("this may already have gone through. Show the latest to check.");
+    expect(button("Show the latest")).toBeDefined();
 
     await act(async () => button("Undo count")!.click());
     const keys = fetchMock.mock.calls.map((call) => JSON.parse(call[1].body).undoKey);
@@ -151,6 +152,14 @@ describe("CountProposalCard", () => {
     expect(keys[0]).toBe(keys[1]);
     expect(fetchMock.mock.calls[1][0]).toBe(`/api/pilot/agent/proposals/undo?businessId=${BUSINESS}&venueId=${VENUE}`);
     expect(onChange).toHaveBeenCalledWith(undone);
+  });
+
+  it("tells two counted bottles of one wine in one place apart", async () => {
+    const [first] = viewFixture().items;
+    if (first.kind !== "bottle") throw new Error("fixture order changed");
+    await renderCard(viewFixture({ items: [first, { ...first, bottleId: "20000000-0000-4000-8000-0000000abcde" }] }));
+    const names = [...container.querySelectorAll("li p:first-child")].map((item) => item.textContent);
+    expect(names).toEqual([expect.stringContaining(first.bottleId.slice(-6)), expect.stringContaining("0abcde")]);
   });
 
   it("offers no decision to someone without count access, and keeps undo separate", async () => {
