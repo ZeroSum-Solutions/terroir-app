@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -111,8 +111,9 @@ describe("useReceiving standalone context changes", () => {
     vi.stubGlobal("fetch", fetchMock);
     let latest!: ReturnType<typeof useReceiving>;
     function ConfirmHarness() {
-      latest = useReceiving(scopeA);
-      return <output data-busy>{String(latest.busy)}</output>;
+      const current = useReceiving(scopeA);
+      useLayoutEffect(() => { latest = current; });
+      return <output data-busy>{String(current.busy)}</output>;
     }
     const container = document.createElement("div"); document.body.append(container); root = createRoot(container);
     await act(async () => root.render(<ConfirmHarness />));
