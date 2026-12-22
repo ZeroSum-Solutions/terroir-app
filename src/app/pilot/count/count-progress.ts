@@ -3,6 +3,8 @@ import { countLotTargetKey, type CountForm } from "@/domains/custody/count-form"
 import { custodyId, custodyScopeSchema } from "@/domains/custody/contract";
 import type { RecoveryStorage } from "@/domains/custody/physical-recovery";
 
+/** Names used when a saved count has no display name for a line. */
+export const OPEN = "Open bottle", SEALED = "Sealed bottles", PLACE = "Place not named";
 export type CountLine = { key: string; id: string; kind: "bottle" | "lot"; locationId: string; location: string;
   wine: string; value: string; expected: number; max: number; valid: boolean; reviewed: boolean; difference: number | null };
 export type CountReviews = Record<string, string>;
@@ -69,12 +71,12 @@ export function countLines(form: CountForm, reviewed: CountReviews): CountLine[]
   return [...form.session.bottles.map(b => {
     const display = form.session.display?.bottles.find(d => d.bottleId === b.bottleId);
     return finish({ key: `bottle:${b.bottleId}`, id: b.bottleId, kind: "bottle", locationId: "",
-      location: display?.locationLabel ?? "Retained snapshot location", wine: display?.wineName ?? "Physical bottle",
+      location: display?.locationLabel ?? PLACE, wine: display?.wineName ?? OPEN,
       value: form.openTargets[b.bottleId] ?? "", expected: b.remainingMl, max: b.capturedCapacityMl });
   }), ...form.session.lots.map(l => {
     const display = form.session.display?.lots.find(d => d.lotId === l.lotId && d.custodyLocationId === l.custodyLocationId);
     return finish({ key: `lot:${l.lotId}:${l.custodyLocationId}`, id: l.lotId, kind: "lot", locationId: l.custodyLocationId,
-      location: display?.locationLabel ?? "Retained snapshot location", wine: display?.wineName ?? "Sealed lot",
+      location: display?.locationLabel ?? PLACE, wine: display?.wineName ?? SEALED,
       value: form.sealedTargets[countLotTargetKey(l)] ?? "", expected: l.packageCount, max: 1000 });
   })];
 }

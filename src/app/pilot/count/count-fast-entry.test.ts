@@ -85,8 +85,8 @@ describe("recordRecentCountEntry", () => {
     expect(before.map(item => item.key)).toEqual(["f", "e", "d", "c", "b"]);
     expect(recordRecentCountEntry(entries, entry("z"), 2).map(item => item.key)).toEqual(["z", "c"]);
   });
-  it("formats ml and package values", () => {
-    expect(recentEntryValue({ value: "375", unit: "ml" })).toBe("375 ml"); expect(recentEntryValue({ value: "6", unit: "pkg" })).toBe("6 pkg");
-    expect(recentEntryValue({ value: "", unit: "pkg" })).toBe("blank");
+  it("formats ml and sealed bottle values", () => {
+    expect(recentEntryValue({ value: "375", unit: "ml" })).toBe("375 ml"); expect(recentEntryValue({ value: "6", unit: "pkg" })).toBe("6 sealed");
+    expect(recentEntryValue({ value: "", unit: "pkg" })).toBe("no number");
   });
 });

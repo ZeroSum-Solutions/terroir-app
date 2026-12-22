@@ -2,20 +2,21 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountForm } from "@/domains/custody/count-form";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { countLines } from "./count-progress";
+import { plural, shortRef } from "../service/service-words";
 
 type CountRequest = Extract<PhysicalRequest, { action: "count" }>;
 
 /** Shown when the copy of a different count kept on this device can't be checked. Everything else waits for it. */
 export function ArchiveBlockedPanel({ onRetry }: { onRetry: () => void }) {
-  return <section aria-label="Preserved count observations unavailable" className="space-y-sm rounded-card border border-risk-ink p-md"><p role="alert" className="text-control text-risk-ink">Preserved observations could not be verified. Review, retry, clearing and new cutoffs are blocked. The retained bytes remain unchanged.</p><PressButton onClick={onRetry}>Retry reading preserved observations</PressButton></section>;
+  return <section aria-label="Other saved count can’t be checked" className="space-y-sm rounded-card border border-risk-ink p-md"><p role="alert" className="text-control text-risk-ink">Another set of numbers for this count is saved on this device, and it couldn’t be checked. Until it can, nothing in this count can be ticked, sent or cleared. Nothing was changed.</p><PressButton onClick={onRetry}>Check the other saved numbers again</PressButton></section>;
 }
 
 /** The count that was sent differs from the numbers on screen. Both are kept; this restores the sent one for checking. */
 export function FrozenAttemptPanel({ attempt, disabled, onRecover }: { attempt: CountRequest; disabled: boolean; onRecover: () => void }) {
-  return <section aria-label="Frozen count attempt differs" className="space-y-sm rounded-card border border-risk-ink p-md"><p role="status" className="text-control text-risk-ink">The frozen count attempt differs from these retained observations. No retry or recorded label can use this form. Both versions remain saved.</p><details className="text-control"><summary className="min-h-11 focus-ring">Review original frozen count values</summary>{attempt.command.entries.map(entry=><p key={entry.bottleId} className="break-all">Bottle {entry.bottleId}: {entry.targetRemainingMl} ml · expected {entry.expectedRemainingMl} ml · version {entry.expectedVersion}</p>)}{attempt.command.sealedEntries.map(entry=><p key={`${entry.lotId}:${entry.custodyLocationId}`} className="break-all">Lot {entry.lotId} · location {entry.custodyLocationId}: {entry.targetPackages} packages · expected {entry.expectedPackages} · posting version {entry.expectedPostingVersion}</p>)}</details><PressButton disabled={disabled} onClick={onRecover}>Preserve this form and review frozen attempt</PressButton></section>;
+  return <section aria-label="Sent numbers differ" className="space-y-sm rounded-card border border-risk-ink p-md"><p role="status" className="text-control text-risk-ink">The numbers already sent for this count are different from the numbers on screen, so the screen ones can’t be sent or shown as recorded. Both sets are saved.</p><details className="text-control"><summary className="min-h-11 focus-ring">See the numbers that were sent</summary>{attempt.command.entries.map(entry=><p key={entry.bottleId} className="break-words">Open bottle, ref {shortRef(entry.bottleId)}: {entry.targetRemainingMl} ml (expected {entry.expectedRemainingMl} ml)</p>)}{attempt.command.sealedEntries.map(entry=><p key={`${entry.lotId}:${entry.custodyLocationId}`} className="break-words">Sealed bottles, ref {shortRef(entry.lotId)} in place ref {shortRef(entry.custodyLocationId)}: {plural(entry.targetPackages, "bottle")} (expected {entry.expectedPackages})</p>)}</details><PressButton disabled={disabled} onClick={onRecover}>Bring back the sent numbers to check</PressButton></section>;
 }
 
 /** Read-only view of a different set of numbers kept on this device. */
 export function ConflictingObservations({ form }: { form: CountForm }) {
-  return <details aria-label="Preserved different count observations" className="rounded-card border border-edge p-md text-control"><summary className="min-h-11 focus-ring">Different observations preserved on this browser</summary>{countLines(form,{}).map(line=><p key={line.key} className="break-all">{line.kind==="bottle"?"Bottle":"Lot"} {line.id}{line.locationId?` · location ${line.locationId}`:""}: {line.value} {line.kind==="bottle"?"ml":"packages"}</p>)}</details>;
+  return <details aria-label="Other saved numbers" className="rounded-card border border-edge p-md text-control"><summary className="min-h-11 focus-ring">Other numbers saved on this device</summary>{countLines(form,{}).map(line=><p key={line.key} className="break-words">{line.wine} at {line.location}, ref {shortRef(line.id)}: {line.value} {line.kind==="bottle"?"ml":"sealed"}</p>)}</details>;
 }

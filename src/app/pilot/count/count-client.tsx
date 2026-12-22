@@ -1,7 +1,6 @@
 "use client";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import { useWorkspaceAccess } from "../service/workspace-access";
-import styles from "../service/pilot-flow.module.css";
 
 import Link from "next/link";
 import { CountSlicePlanner } from "./count-slice-planner";
@@ -12,7 +11,8 @@ import {countRequestFromForm,countRequestMatchesForm,readCountConflictSnapshot,c
 import {captureFrozenCountPrestate,recoverFrozenCount} from "./count-frozen-recovery";
 import {useCountObservations} from "./use-count-observations";
 import { PosPanel } from "./pos-panel";
-import { INPUT } from "./count-observation-fields";
+import { CountProgressPanel, CountSessionCard, CountSteps } from "./count-session-view";
+import { AccessNote, useVenueAbility } from "../service/venue-access";
 import { CountBottleLine, CountLotLine, countFormTails } from "./count-lines";
 import { ArchiveBlockedPanel, ConflictingObservations, FrozenAttemptPanel } from "./count-recovery-panels";
 import { CountRecentStrip } from "./count-fast-entry-controls";
@@ -20,8 +20,8 @@ import { recordRecentCountEntry, type RecentCountEntry } from "./count-fast-entr
 import { CountEndSummary, CountPlaceGroup, CountWalkControls } from "./count-walk-summary"; import { groupWalkByPlace, summarizeCountWalk } from "./count-walk";
 import { countLines, countProgress, filterCountLines, readCountReviews, readCountReviewSnapshot, retainCountReviewSnapshot, countReviewKey, type CountLine, type CountView } from "./count-progress";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { plural } from "../service/service-words";
 import { startTransition, useCallback, useEffect, useRef, useState, useMemo, useLayoutEffect } from "react";
-import { ActionIsland } from "@/components/terroir-ui/action-island";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { countSessionSchema } from "@/domains/custody/count-session";
 import { clearCountForm, freshCountForm, readCountForm, readCountFormSnapshot, readCountRecoverySnapshot, saveCountFormAgainst, countFormKey, countLotTargetKey, isCountSessionRetired, retireCountSession, type CountForm } from "@/domains/custody/count-form";
@@ -33,8 +33,8 @@ import { operationStorage, usePhysicalOperation } from "../service/use-physical-
 
 function recoveryMessage(error: unknown): string {
   return error instanceof Error && error.message === "ambiguous_legacy_count_locations"
-    ? "This older count stores one value for a lot held in multiple places. Its original observations remain unchanged; recovery needs separate location counts. No count can submit."
-    : "The retained count form or cutoff could not be recovered. Its original bytes remain unchanged. No count can submit.";
+    ? "This older count saved one number for a wine kept in more than one place, so it can’t be recorded. Nothing was changed. Start a new count to count each place separately."
+    : "The count saved on this device couldn’t be read, so it can’t be recorded. Nothing was changed. Reload the page.";
 }
 export function CountClient({ initialScope }: { initialScope?: VenueSelection }) {
   return <StockWorkspaceLoader initialScope={initialScope} preserveOnRefresh>{(data, refresh, readState) => <CountWorkspace data={data} refresh={refresh} readState={readState} />}</StockWorkspaceLoader>;
@@ -63,6 +63,8 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
   const [notice, setNotice] = useState<{ message: string; tone: "risk" | "retained" }>({ message: "", tone: "retained" });
   const [recent, setRecent] = useState<{ sessionId: string; entries: RecentCountEntry[] }>({ sessionId: "", entries: [] });
   const operation = usePhysicalOperation(data, "count", refresh);
+  const ability = useVenueAbility(tenantId, venueId, "count");
+  const canAct = ability.state === "allowed";
   const unsupportedForm = form?.session.lots.some(lot => lot.packageCount > 1000) ?? false;
   const countAttempt=operation.journal?.request.action==="count"?operation.journal.request:null;
   const attemptMismatch=!!countAttempt&&!!form&&!countRequestMatchesForm(form,countAttempt);
@@ -75,8 +77,8 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
     try{if(archiveBlocked||!archiveGate.snapshot||!countConflictSnapshotCurrent(operationStorage(),archiveGate.snapshot,()=>identityCurrent(epoch)))throw new Error("archive_unverified");return true;}
     catch{if(identityCurrent(epoch))setArchiveGate({binding:archiveBinding,state:"error"});return false;}
   }
-  const locked = readState !== "current" || operation.busy || operation.pending || operation.blocked || storageBlocked || retired || unsupportedForm || attemptMismatch || archiveBlocked;
-  const reviewLocked=readState!=="current"||operation.busy||operation.blocked||storageBlocked||retired||unsupportedForm||attemptMismatch||archiveBlocked;
+  const locked = !canAct || readState !== "current" || operation.busy || operation.pending || operation.blocked || storageBlocked || retired || unsupportedForm || attemptMismatch || archiveBlocked;
+  const reviewLocked=!canAct||readState!=="current"||operation.busy||operation.blocked||storageBlocked||retired||unsupportedForm||attemptMismatch||archiveBlocked;
   const recorded = !archiveBlocked && operation.journal?.status === "confirmed" && !!countAttempt && countRequestMatchesForm(form,countAttempt);
   const currentFormRetained = useCallback(() => {
     if (!form) return false;
@@ -94,7 +96,7 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
       planRaw.current = readCountPlan(operationStorage(), data.actorUserId, scope).raw;
       startTransition(() => {
         setForm(saved.form,saved.raw); setRetired(saved.retired); setStorageBlocked(false);
-        if (saved.retired) setNotice({ message: "This cutoff is retired. Its retained observations are read-only. Remove the retired form explicitly to choose a new cutoff.", tone: "risk" });
+        if (saved.retired) setNotice({ message: "This count was closed. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" });
       });
     } catch (error) {
       restoreConfirmed.current = false;
@@ -112,11 +114,11 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
       if (existing.form) {
         if (existing.retired) {
           if (!form) retainedRaw.current = existing.raw;
-          startTransition(() => { if (!form) setForm(existing.form,existing.raw); setRetired(true); setNotice({ message: "This cutoff is retired. Its retained observations are read-only. Remove the retired form explicitly to choose a new cutoff.", tone: "risk" }); });
+          startTransition(() => { if (!form) setForm(existing.form,existing.raw); setRetired(true); setNotice({ message: "This count was closed. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" }); });
           return;
         }
         if (existing.form.session.sessionId !== session.data.sessionId) {
-          startTransition(() => { setStorageBlocked(true); setNotice({ message: "Another count cutoff remains retained. Reload to recover it; this receipt cannot replace its observations.", tone: "risk" }); });
+          startTransition(() => { setStorageBlocked(true); setNotice({ message: "Another count is saved on this device. Reload the page to open it; nothing was replaced.", tone: "risk" }); });
         } else if (!form) {
           retainedRaw.current = existing.raw;
           startTransition(() => setForm(existing.form,existing.raw));
@@ -124,12 +126,12 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
         return;
       }
       if (form) {
-        startTransition(() => { setStorageBlocked(true); setNotice({ message: "This count changed in another tab. Keep your current observations open; no cutoff will replace them.", tone: "risk" }); });
+        startTransition(() => { setStorageBlocked(true); setNotice({ message: "This count changed in another tab. Your numbers here are kept and nothing was replaced.", tone: "risk" }); });
         return;
       }
       if (isCountSessionRetired(storage, data.actorUserId, scope, session.data.sessionId)) return;
       if (session.data.lots.some(lot => lot.packageCount > 1000)) {
-        startTransition(() => setNotice({ message: "The server cutoff includes a place above 1000 sealed packages. This count cannot be edited or recorded. Choose a supported lot for a new cutoff; the receipt remains retained.", tone: "risk" }));
+        startTransition(() => setNotice({ message: "A place in this count holds more than 1,000 sealed bottles of one wine, which this screen can’t count. Nothing was recorded. Plan a smaller count.", tone: "risk" }));
         return;
       }
       if (!restoreConfirmed.current) return;
@@ -139,7 +141,7 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
       retainedRaw.current = saved ? JSON.stringify(next) : null;
       startTransition(() => {
         setForm(next,saved?JSON.stringify(next):null);
-        if (!saved) { setStorageBlocked(true); setNotice({ message: "The count snapshot could not be retained. No count can submit. Keep this tab open and retry storage.", tone: "risk" }); }
+        if (!saved) { setStorageBlocked(true); setNotice({ message: "This device couldn’t save the new count, so it can’t be recorded yet. Keep this tab open and try saving again.", tone: "risk" }); }
       });
     } catch (error) {
       startTransition(() => { setStorageBlocked(true); setNotice({ message: recoveryMessage(error), tone: "risk" }); });
@@ -153,8 +155,8 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
   },[form,countAttempt,data.actorUserId,scope,archiveBinding,identityCurrent]);
   function retryReadingArchive(){
     const epoch=generation.current;if(!form||!countAttempt||!identityCurrent(epoch))return;
-    try{const token=readCountConflictSnapshot(operationStorage(),form,countAttempt);if(!identityCurrent(epoch))return;setArchiveGate({binding:archiveBinding,state:token.raw===null?"absent":"present",snapshot:token});setNotice({message:"Preserved observations verified without writing or removing either form.",tone:"retained"});}
-    catch{if(identityCurrent(epoch)){setArchiveGate({binding:archiveBinding,state:"error"});setNotice({message:"Preserved observations still cannot be verified. Their retained bytes remain unchanged.",tone:"risk"});}}
+    try{const token=readCountConflictSnapshot(operationStorage(),form,countAttempt);if(!identityCurrent(epoch))return;setArchiveGate({binding:archiveBinding,state:token.raw===null?"absent":"present",snapshot:token});setNotice({message:"Both saved counts were checked. Nothing was changed.",tone:"retained"});}
+    catch{if(identityCurrent(epoch)){setArchiveGate({binding:archiveBinding,state:"error"});setNotice({message:"The saved counts still can’t be checked. Nothing was changed.",tone:"risk"});}}
   }
   useEffect(() => {
     if (!form || recorded) return;
@@ -162,7 +164,7 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
     window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard);
   }, [form, recorded, currentFormRetained]);
   useEffect(() => {
-    const guard = (event: Event) => { if (form && !currentFormRetained()) { event.preventDefault(); setNotice({ message: "Keep this tab open until its unsaved count observations can be retained.", tone: "risk" }); } };
+    const guard = (event: Event) => { if (form && !currentFormRetained()) { event.preventDefault(); setNotice({ message: "Keep this tab open: some numbers aren’t saved on this device yet.", tone: "risk" }); } };
     window.addEventListener("terroir:workspace-navigation", guard);
     return () => window.removeEventListener("terroir:workspace-navigation", guard);
   }, [form, currentFormRetained]);
@@ -179,7 +181,7 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
       const fresh = readCountReviewSnapshot(operationStorage(), form);
       startTransition(() => { setReviews(fresh); setReviewsReady(countReviewKey(form) + JSON.stringify(form.session)); });
     } catch {
-      startTransition(() => { setReviewsReady(null); setStorageBlocked(true); setNotice({ message: "Reviewed observations could not be recovered. No count can submit.", tone: "risk" }); });
+      startTransition(() => { setReviewsReady(null); setStorageBlocked(true); setNotice({ message: "Your ticks couldn’t be read back, so the count can’t be recorded. Reload the page.", tone: "risk" }); });
     }
   }, [form,identityCurrent,setReviews]);
   useEffect(() => {
@@ -194,12 +196,12 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
         const fresh = readCountForm(operationStorage(), data.actorUserId, scope);
         if (!fresh || JSON.stringify(fresh) !== JSON.stringify(form)) {
           setStorageBlocked(true); setReviewsReady(null);
-          setNotice({ message: "This count changed in another tab. Reload to review its retained observations before submitting.", tone: "risk" });
+          setNotice({ message: "This count changed in another tab. Reload the page and check it before recording.", tone: "risk" });
           return;
         }
         setRetired(isCountSessionRetired(operationStorage(), data.actorUserId, scope, form.session.sessionId));
         setReviews(readCountReviewSnapshot(operationStorage(), form));
-      } catch { setStorageBlocked(true); setReviewsReady(null); setNotice({ message: "Count recovery changed or is unavailable. No count can submit.", tone: "risk" }); }
+      } catch { setStorageBlocked(true); setReviewsReady(null); setNotice({ message: "The saved count changed or can’t be read, so it can’t be recorded. Reload the page.", tone: "risk" }); }
     };
     window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed);
   }, [form, data.actorUserId, scope,identityCurrent,setReviews]);
@@ -208,12 +210,12 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
     try {
       if (!currentFormRetained() || isCountSessionRetired(operationStorage(), data.actorUserId, scope, form.session.sessionId)) throw new Error("stale_or_retired_form");
       setReviews(retainCountReviewSnapshot(operationStorage(), form, key, checked));
-      setNotice({ message: "Observation review retained. Stock has not changed.", tone: "retained" });
-    } catch { setStorageBlocked(true); setNotice({ message: "Review could not be retained against this cutoff. Reload before submitting.", tone: "risk" }); }
+      setNotice({ message: "Tick saved. Stock hasn’t changed.", tone: "retained" });
+    } catch { setStorageBlocked(true); setNotice({ message: "The tick couldn’t be saved. Reload the page before recording.", tone: "risk" }); }
   }
   function update(kind: "openTargets" | "sealedTargets", id: string, value: string) {
     if (!form || locked || recorded || !archiveCurrent()) return;
-    if (!currentFormEditableRetained()) { setStorageBlocked(true); setNotice({ message: "This count changed or was retired in another tab. Reload before editing or submitting.", tone: "risk" }); return; }
+    if (!currentFormEditableRetained()) { setStorageBlocked(true); setNotice({ message: "This count changed or was closed in another tab. Reload the page before changing it.", tone: "risk" }); return; }
     editEpoch.current += 1;
     const next = { ...form, [kind]: { ...form[kind], [id]: value } };
     const saved = saveCountFormAgainst(operationStorage(), next, retainedRaw.current);
@@ -230,14 +232,14 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
     }
     setForm(next,saved?JSON.stringify(next):null); setStorageBlocked(!reviewSaved);
     if (line) setRecent(previous => ({ sessionId: form.session.sessionId, entries: recordRecentCountEntry(previous.sessionId === form.session.sessionId ? previous.entries : [], { key: line.key, wine: line.wine, place: line.location, value, unit: line.kind === "bottle" ? "ml" : "pkg" }) }));
-    setNotice({ message: reviewSaved ? "Observed counts retained on this browser. Stock has not changed." : "Counts or their review could not be retained. No request can submit.", tone: reviewSaved ? "retained" : "risk" });
+    setNotice({ message: reviewSaved ? "Saved on this device. Stock doesn’t change until you record the count." : "This device couldn’t save that number, so the count can’t be recorded yet. Try saving again.", tone: reviewSaved ? "retained" : "risk" });
   }
   function retryRetaining() {
     if (!form || archiveBlocked || !archiveCurrent()) return;
     try {
       const storage = operationStorage();
       const current = readCountRecoverySnapshot(storage, data.actorUserId, scope);
-      if (current.retired) { setRetired(true); setStorageBlocked(false); setNotice({ message: "This cutoff is retired. Its retained observations are read-only. Remove the retired form explicitly to choose a new cutoff.", tone: "risk" }); return; }
+      if (current.retired) { setRetired(true); setStorageBlocked(false); setNotice({ message: "This count was closed. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" }); return; }
       const wanted = JSON.stringify(form);
       // A previous write may have succeeded while its readback failed. Identical bytes need no rewrite.
       if (current.raw !== wanted && !saveCountFormAgainst(storage, form, retainedRaw.current)) throw new Error("stale_form");
@@ -246,18 +248,18 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
       if(reviewToInvalidate.current)refreshed=retainCountReviewSnapshot(storage,form,reviewToInvalidate.current,false);
       reviewToInvalidate.current = null;
       setReviews(refreshed); setReviewsReady(reviewBinding); setStorageBlocked(false);
-      setNotice({ message: "Count form and observation reviews retained. You can continue.", tone: "retained" });
-    } catch { setStorageBlocked(true); setNotice({ message: "Recovery storage is still unavailable or changed in another tab. Your unsaved edits remain in this tab; keep it open.", tone: "risk" }); }
+      setNotice({ message: "Saved. You can keep counting.", tone: "retained" });
+    } catch { setStorageBlocked(true); setNotice({ message: "This device still can’t save, or the count changed in another tab. Your numbers are still in this tab; keep it open.", tone: "risk" }); }
   }
   function retryReading() {
     if(archiveBlocked||!archiveCurrent())return;
-    if (form && !currentFormRetained()) { setNotice({ message: "Your unsaved observations remain in this tab. Retain them before replacing the view with recovered storage.", tone: "risk" }); return; }
+    if (form && !currentFormRetained()) { setNotice({ message: "Some numbers in this tab aren’t saved yet. Save them before reading the saved count again.", tone: "risk" }); return; }
     try {
       const saved = readCountRecoverySnapshot(operationStorage(), data.actorUserId, scope);
       restoreConfirmed.current = false;
       retainedRaw.current = saved.raw;
       setForm(saved.form,saved.raw); setRetired(saved.retired); setStorageBlocked(false);
-      setNotice({ message: saved.retired ? "This cutoff is retired. Its retained observations are read-only. Remove the retired form explicitly to choose a new cutoff." : "Retained count storage can be read again. Recovery did not write or remove any observations.", tone: saved.retired ? "risk" : "retained" });
+      setNotice({ message: saved.retired ? "This count was closed. Its numbers are kept for reading only. Clear it to start a new count." : "The saved count can be read again. Nothing was changed.", tone: saved.retired ? "risk" : "retained" });
     } catch (error) { setStorageBlocked(true); setNotice({ message: recoveryMessage(error), tone: "risk" }); }
   }
   function requestGuard(request: PhysicalRequest, expectedPlanRaw = planRaw.current) {
@@ -301,29 +303,29 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
     try {
       const retained = readCountRecoverySnapshot(operationStorage(), data.actorUserId, scope);
       if (retained.form) { retainedRaw.current = retained.raw; setForm(retained.form,retained.raw); setRetired(retained.retired);
-        setNotice({ message: "Existing count cutoff recovered without changing its observations.", tone: "retained" }); return; }
+        setNotice({ message: "Your saved count was reopened. Nothing was changed.", tone: "retained" }); return; }
       planRaw.current = expectedPlanRaw;
       const request: PhysicalRequest = { version: 1, actorUserId: data.actorUserId, scope, operationKey, action: "begin_count", command: selector };
       restoreConfirmed.current = true;
       await operation.submit(request, requestGuard(request, expectedPlanRaw));
-    } catch { setStorageBlocked(true); setNotice({ message: "Retained count recovery changed. No cutoff can replace it.", tone: "risk" }); }
+    } catch { setStorageBlocked(true); setNotice({ message: "The count saved on this device changed, so a new count can’t start. Reload the page.", tone: "risk" }); }
   }
   async function submit() {
     if (!form || locked || recorded || reviewsReady !== reviewBinding || !archiveCurrent()) return;
     try {
       if (!currentFormRetained() || isCountSessionRetired(operationStorage(), data.actorUserId, scope, form.session.sessionId)) throw new Error("stale_or_retired_form");
       if (!countProgress(countLines(form, readCountReviews(operationStorage(), form))).complete) {
-        setNotice({ message: "Review every valid observation against this retained cutoff before recording. Hidden rows are included.", tone: "risk" });
+        setNotice({ message: "Tick every line before recording, including lines hidden by the filters.", tone: "risk" });
         return;
       }
-    } catch { setStorageBlocked(true); setReviewsReady(null); setNotice({ message: "Count storage changed or could not be read. Keep this tab open; no count can submit.", tone: "risk" }); return; }
+    } catch { setStorageBlocked(true); setReviewsReady(null); setNotice({ message: "The saved count changed or couldn’t be read. Keep this tab open; the count can’t be recorded yet.", tone: "risk" }); return; }
     try {
       const currentPlan = form.session.version === 2 ? readCountPlan(operationStorage(), data.actorUserId, scope) : null;
       const operationKey = currentPlan?.plan ? matchingCountSlice(currentPlan.plan, form.session).countOperationKey : crypto.randomUUID();
       if (form.session.version === 2 && (!currentPlan?.plan || currentPlan.raw !== planRaw.current)) throw new Error("count_plan_changed");
       const request=countRequestFromForm(form,operationKey);
       await operation.submit(request, requestGuard(request));
-    } catch { setNotice({ message: "Check all observations. Open-bottle ml cannot exceed capacity; sealed-package counts must be whole numbers from 0 to 1000.", tone: "risk" }); }
+    } catch { setNotice({ message: "Check the numbers. An open bottle can’t hold more ml than its size, and sealed bottles must be whole numbers from 0 to 1,000.", tone: "risk" }); }
   }
   const frozenPrestate=useMemo(()=>{
     try{return formToken&&reviewToken&&archiveGate.binding===archiveBinding&&archiveGate.snapshot&&operation.snapshot?captureFrozenCountPrestate({active:formToken,review:reviewToken,archive:archiveGate.snapshot,journal:operation.snapshot,context:{identity:identityKey,generation:mountedGeneration}}):null;}catch{return null;}
@@ -335,55 +337,54 @@ function CountWorkspace({ data, refresh, readState }: { data: StockWorkspace; re
       const recovered=recoverFrozenCount(operationStorage(),frozenPrestate,{identity:identityKey,generation:epoch},()=>identityCurrent(epoch));
       if(!identityCurrent(epoch))return;
       retainedRaw.current=recovered.active.raw;editEpoch.current++;setArchiveGate({binding:archiveBinding,state:"present",snapshot:recovered.archive});setForm(recovered.active.form,recovered.active.raw);setReviews(recovered.review);setReviewsReady(countReviewKey(recovered.active.form)+JSON.stringify(recovered.active.form.session));setStorageBlocked(false);
-      setNotice({message:"Original frozen attempt restored for review. The different observations remain preserved separately. Review every restored value before retrying; recovery sent no request.",tone:"retained"});
-    }catch{if(identityCurrent(epoch)){setStorageBlocked(true);setArchiveGate({binding:archiveBinding,state:"error"});setNotice({message:"Frozen-attempt recovery could not verify every retained step. Original observations and attempt remain preserved; reviews may already be cleared. No request was sent.",tone:"risk"});}}
+      setNotice({message:"The numbers you tried to record are back for checking. The newer numbers are kept separately. Check every number before trying again; nothing was sent.",tone:"retained"});
+    }catch{if(identityCurrent(epoch)){setStorageBlocked(true);setArchiveGate({binding:archiveBinding,state:"error"});setNotice({message:"The earlier numbers couldn’t be fully restored. Both sets are still saved, but some ticks may be cleared. Nothing was sent.",tone:"risk"});}}
   }
   function newSession() {
     if (operation.pending || operation.busy || !form || archiveBlocked || !archiveCurrent()) return;
-    if (!currentFormRetained()) { setStorageBlocked(true); setNotice({ message: "This count changed in another tab. Reload before clearing a cutoff.", tone: "risk" }); return; }
+    if (!currentFormRetained()) { setStorageBlocked(true); setNotice({ message: "This count changed in another tab. Reload the page before clearing it.", tone: "risk" }); return; }
     if (!retireCountSession(operationStorage(), data.actorUserId, scope, form.session.sessionId)) {
-      setStorageBlocked(true); setNotice({ message: "The cutoff could not be retired. Observations remain retained.", tone: "risk" }); return;
+      setStorageBlocked(true); setNotice({ message: "The count couldn’t be closed. Your numbers are still saved.", tone: "risk" }); return;
     }
     setRetired(true);
     try { resolveCountPlanSession(operationStorage(), data.actorUserId, scope, form.session, recorded); }
-    catch { setStorageBlocked(true); setNotice({ message: "Slice progress could not be retained. Its original session and observations remain open.", tone: "risk" }); return; }
-    if (!clearCountForm(operationStorage(), data.actorUserId, scope)) { setStorageBlocked(true); setNotice({ message: "The old form remains retained; storage could not confirm removal.", tone: "risk" }); return; }
+    catch { setStorageBlocked(true); setNotice({ message: "The count plan couldn’t be updated. This count and its numbers stay open.", tone: "risk" }); return; }
+    if (!clearCountForm(operationStorage(), data.actorUserId, scope)) { setStorageBlocked(true); setNotice({ message: "The finished count couldn’t be cleared from this device. It is still saved.", tone: "risk" }); return; }
     retainedRaw.current = null; reviewToInvalidate.current = null; setRecent({ sessionId: "", entries: [] });
-    setForm(null,null); setRetired(false); setStorageBlocked(false); setNotice({ message: "Old observation form cleared. Start a new server cutoff before counting.", tone: "retained" });
+    setForm(null,null); setRetired(false); setStorageBlocked(false); setNotice({ message: "Count cleared. Start a new count when you’re ready.", tone: "retained" });
   }
   const tails = countFormTails(form);
   const recentEntries = form && recent.sessionId === form.session.sessionId
     ? recent.entries.flatMap(entry => { const line = lines.find(item => item.key === entry.key); return line ? [{ ...entry, value: line.value, tail: tails.get(entry.key) }] : []; }) : [];
   function lineSection(form: CountForm, line: CountLine) {
-    const props = { form, line, tail: tails.get(line.key)!, inputDisabled: locked || recorded, reviewDisabled: reviewLocked || recorded || !line.valid || reviewsReady !== reviewBinding, onReview: (checked: boolean) => review(line.key, checked) };
+    const props = { form, line, tail: tails.get(line.key)!, sameName: lines.some(other => other.key !== line.key && other.wine === line.wine && other.location === line.location), inputDisabled: locked || recorded, reviewDisabled: reviewLocked || recorded || !line.valid || reviewsReady !== reviewBinding, onReview: (checked: boolean) => review(line.key, checked) };
     return line.kind === "bottle" ? <CountBottleLine key={line.id} {...props} onValue={value => update("openTargets", line.id, value)} />
       : <CountLotLine key={`${line.id}:${line.locationId}`} {...props} onValue={value => update("sealedTargets", countLotTargetKey({ lotId: line.id, custodyLocationId: line.locationId }), value)} />;
   }
-  return <div className="space-y-lg"><header><p className="text-control text-grey">{data.context.businessName}</p><h2 className="font-serif text-heading-sm">{data.context.venueName}</h2><Link href={`/pilot/service${scopeQuery({ businessId: scope.tenantId, venueId: scope.venueId })}`} className="mt-sm inline-flex min-h-11 items-center text-control underline focus-ring" onClick={(event) => { if (!requestWorkspaceNavigation(`/pilot/service${scopeQuery({ businessId: scope.tenantId, venueId: scope.venueId })}`)) event.preventDefault(); if (form && !currentFormRetained()) { event.preventDefault(); setNotice({ message: "Keep this tab open until its unsaved count observations can be retained.", tone: "risk" }); } }}>Return to service</Link></header>
-    <OperationRecovery journal={operation.journal} busy={operation.busy} blocked={operation.blocked||archiveBlocked||attemptMismatch||!!countAttempt&&operation.pending&&!progress.complete} notice={operation.notice} retry={() => { if (archiveBlocked||!archiveCurrent())return; if (operation.journal) void operation.submit(operation.journal.request, requestGuard(operation.journal.request)); }} abandon={() => {
-      if(archiveBlocked||!archiveCurrent())return;
+  const serviceHref = `/pilot/service${scopeQuery({ businessId: scope.tenantId, venueId: scope.venueId })}`;
+  const step = !form ? 1 : recorded || progress.complete ? 3 : 2;
+  const status = retired ? "retired" : recorded ? "recorded" : countAttempt && (operation.journal?.status === "stale" || operation.journal?.status === "conflict") ? "rejected" : operation.busy || (countAttempt && (operation.journal?.status === "prepared" || operation.journal?.status === "uncertain")) ? "pending" : locked ? "blocked" : "editing";
+  return <div className="space-y-lg"><header><p className="text-control text-grey">{data.context.businessName}</p><h2 className="font-serif text-heading-sm">{data.context.venueName}</h2><Link href={serviceHref} className="mt-sm inline-flex min-h-11 items-center text-control underline focus-ring" onClick={(event) => { if (!requestWorkspaceNavigation(serviceHref)) event.preventDefault(); if (form && !currentFormRetained()) { event.preventDefault(); setNotice({ message: "Keep this tab open: some numbers aren’t saved on this device yet.", tone: "risk" }); } }}>Back to Service</Link></header>
+    <CountSteps step={step} />
+    <AccessNote ability={ability} task="count" selection={{ businessId: tenantId, venueId }} />
+    <OperationRecovery journal={operation.journal} busy={operation.busy} blocked={!canAct||operation.blocked||archiveBlocked||attemptMismatch||!!countAttempt&&operation.pending&&!progress.complete} notice={operation.notice} retry={() => { if (!canAct||archiveBlocked||!archiveCurrent())return; if (operation.journal) void operation.submit(operation.journal.request, requestGuard(operation.journal.request)); }} abandon={() => {
+      if(!canAct||archiveBlocked||!archiveCurrent())return;
       const saved = operation.journal;
       try {
         if (saved?.request.action === "begin_count" && saved.request.command.version === 2) resolveRejectedCountSlice(operationStorage(), data.actorUserId, scope, saved.request.operationKey, saved.request.command, saved.status);
         operation.abandonRejected();
-      } catch { setStorageBlocked(true); setNotice({ message: "Rejected slice progress could not be retained. Its original attempt remains unchanged.", tone: "risk" }); }
+      } catch { setStorageBlocked(true); setNotice({ message: "The count plan couldn’t be updated. The earlier attempt is unchanged.", tone: "risk" }); }
     }} />
     {archiveBlocked&&<ArchiveBlockedPanel onRetry={retryReadingArchive} />}
-    {attemptMismatch&&countAttempt&&<FrozenAttemptPanel attempt={countAttempt} disabled={operation.busy||operation.blocked||storageBlocked||retired||archiveBlocked} onRecover={recoverFrozenAttempt} />}
+    {attemptMismatch&&countAttempt&&<FrozenAttemptPanel attempt={countAttempt} disabled={!canAct||operation.busy||operation.blocked||storageBlocked||retired||archiveBlocked} onRecover={recoverFrozenAttempt} />}
     {conflictingForm&&<ConflictingObservations form={conflictingForm} />}
-    {!form ? <CountSlicePlanner data={data} disabled={locked} begin={(selector, key, raw) => void begin(selector, key, raw)} /> : <section><div className="rounded-card border border-edge bg-surface p-md"><h3 className="font-serif text-subheading">Count snapshot</h3>{retired && <p role="status" className="mt-sm text-control text-risk-ink">Retired cutoff · read-only observations. Recording is disabled.</p>}{unsupportedForm && <p role="status" className="mt-sm text-control text-risk-ink">This cutoff has an expected sealed count above 1000. Recording is disabled. Clear this observation form explicitly to choose a supported cutoff.</p>}<details className="mt-xs text-control"><summary>Session <span className={styles.mono}>…{form.session.sessionId.slice(-8)}</span></summary><p className={`${styles.mono} break-all`}>{form.session.sessionId}</p></details><p className="mt-xs text-control">Cutoff: {form.session.cutoff} (UTC offset shown)</p><p className="mt-xs text-control text-grey">Difference = observed − expected. Open bottles use ml; sealed lots use whole packages. Live reads never replace this snapshot.</p>{recorded ? <p role="status" className="mt-sm text-control">Count recorded with a matching receipt. Start a new cutoff for another count.</p> : null}</div>
-    <div className="mt-md grid gap-md rounded-card border border-edge p-md" aria-label="Count progress">
-      <p role="status" aria-atomic="true" className="text-control">{progress.reviewed} of {progress.total} reviewed · {progress.remaining} remaining · {progress.discrepancies} discrepancies · {progress.invalid} invalid</p>
-      <progress className="w-full" aria-label="Reviewed count observations" value={progress.reviewed} max={progress.total || 1}/>
-      <p className="text-control text-ink-soft">Expected values are starting suggestions. Check the physical stock and explicitly mark each observation reviewed. Editing a value clears that mark.</p>
-      <label className="grid gap-xs text-control">Find count wine, place or exact ID<input className={INPUT} type="search" value={query} onChange={event => setQuery(event.target.value)}/></label>
-      <div className="grid gap-md sm:grid-cols-2"><label className="grid gap-xs text-control">Count place<select className={INPUT} value={place} onChange={event => setPlace(event.target.value)}><option value="">All places</option>{[...new Set(lines.map(line => line.location))].sort().map(location => <option key={location} value={location}>{location}</option>)}</select></label>
-      <label className="grid gap-xs text-control">Show observations<select className={INPUT} value={view} onChange={event => setView(event.target.value as CountView)}><option value="all">All observations</option><option value="remaining">Still to review</option><option value="discrepancies">Discrepancies</option></select></label></div>
+    {!form ? (canAct ? <CountSlicePlanner data={data} disabled={locked} begin={(selector, key, raw) => void begin(selector, key, raw)} /> : null) : <section aria-label="This count"><CountSessionCard form={form} retired={retired} unsupported={unsupportedForm} recorded={recorded} />
+    <CountProgressPanel lines={lines} progress={progress} shown={visibleLines.length} query={query} place={place} view={view} onQuery={setQuery} onPlace={setPlace} onView={setView}>
       <CountWalkControls key={form.session.sessionId} lines={lines} visibleKeys={visibleKeys} query={query} place={place} view={view} disabled={locked || recorded} onView={setView} onClearFilters={() => { setQuery(""); setPlace(""); setView("all"); }} />
-      <p className="text-control text-ink-soft">Showing {visibleLines.length} of {progress.total}. Filters only change this view. Recording always includes the whole saved cutoff.</p>
-      {visibleLines.length === 0 && <p className="text-control">No observations match this view. Change the filters to continue.</p>}
-    </div><CountRecentStrip key={form.session.sessionId} entries={recentEntries} visibleKeys={visibleKeys} disabled={locked || recorded} />
-    <form className="mt-md space-y-md" onSubmit={(event) => { event.preventDefault(); const submitter = (event.nativeEvent as SubmitEvent).submitter; if (submitter instanceof HTMLButtonElement && submitter.form === event.currentTarget && submitter.name === "countAction" && submitter.value === "record") void submit(); }}>{walkGroups.map(group => <CountPlaceGroup key={group.location} location={group.location} progress={walkPlaces.get(group.location)}>{group.lines.map(line => lineSection(form, line))}</CountPlaceGroup>)}<CountEndSummary lines={lines} tails={tails} status={retired ? "retired" : recorded ? "recorded" : countAttempt && (operation.journal?.status === "stale" || operation.journal?.status === "conflict") ? "rejected" : operation.busy || (countAttempt && (operation.journal?.status === "prepared" || operation.journal?.status === "uncertain")) ? "pending" : locked ? "blocked" : "editing"} /><ActionIsland label="Review count correction" title="Review the whole count" dirty={operation.pending} blockedMessage="Check the retained receipt or resolve a rejected count. Uncertain attempts cannot be cleared."><p className="text-control">All observations belong to this saved snapshot. If any stock changed after this snapshot, the whole count is rejected and nothing is recorded.</p><PressButton type="submit" name="countAction" value="record" className="mt-md" tone="primary" busy={operation.busy} disabled={locked || recorded || !progress.complete || reviewsReady !== reviewBinding}>Retain and record whole count</PressButton></ActionIsland></form><PressButton className="mt-md" disabled={operation.pending || operation.busy || archiveBlocked} onClick={newSession}>{retired ? "Remove retired observation form" : recorded ? "Start another count" : "Clear observation form and choose a new cutoff"}</PressButton></section>}
+    </CountProgressPanel><CountRecentStrip key={form.session.sessionId} entries={recentEntries} visibleKeys={visibleKeys} disabled={locked || recorded} />
+    <form className="mt-md space-y-md" onSubmit={event => event.preventDefault()}>{walkGroups.map(group => <CountPlaceGroup key={group.location} location={group.location} progress={walkPlaces.get(group.location)}>{group.lines.map(line => lineSection(form, line))}</CountPlaceGroup>)}<CountEndSummary lines={lines} tails={tails} status={status} /></form>
+      {canAct && !retired && !recorded ? <section aria-label="Finish the count" className="mt-md rounded-card border border-edge bg-surface p-md"><h3 className="font-serif text-subheading">Record the count</h3><p className="mt-xs text-control">Recording sets stock to what you counted, for every line in this count. If stock changed after the count started, nothing is recorded and you&rsquo;ll be told.</p>{!progress.complete ? <p className="mt-xs text-control text-ink-soft">Tick every line first: {plural(progress.remaining, "line")} still to check{progress.invalid ? `, ${plural(progress.invalid, "line")} need a number` : ""}.</p> : null}<PressButton type="button" className="mt-md" tone="primary" busy={operation.busy} disabled={locked || recorded || !progress.complete || reviewsReady !== reviewBinding} onClick={() => void submit()}>Record count</PressButton></section> : null}
+    {canAct ? <PressButton className="mt-md" disabled={operation.pending || operation.busy || archiveBlocked} onClick={newSession}>{retired ? "Clear this closed count" : recorded ? "Start another count" : "Discard this count and start over"}</PressButton> : null}</section>}
     <PosPanel key={`${data.actorUserId}:${scope.actorId}:${scope.tenantId}:${scope.venueId}`} actorUserId={data.actorUserId} scope={scope} />
-    <p role="status" className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{notice.message}</p>{storageBlocked && form && !retired ? <PressButton onClick={retryRetaining}>Retry retaining count form</PressButton> : null}{storageBlocked && (!form || retired) ? <PressButton onClick={retryReading}>Retry reading retained count</PressButton> : null}</div>;
+    <p role="status" className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{notice.message}</p>{storageBlocked && form && !retired ? <PressButton onClick={retryRetaining}>Try saving again</PressButton> : null}{storageBlocked && (!form || retired) ? <PressButton onClick={retryReading}>Try reading the saved count again</PressButton> : null}</div>;
 }
