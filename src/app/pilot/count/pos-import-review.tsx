@@ -4,7 +4,7 @@ import {PressButton} from "@/components/terroir-ui/press-button";
 import type {PosCsvPreview} from "@/domains/pilot/pos/import-csv";
 import type {PosImportCatalog} from "@/domains/pilot/pos/import-contract";
 import type {PosImportDraft} from "@/domains/pilot/pos/import-recovery";
-export const POS_IMPORT_INPUT="mt-xs min-h-12 w-full rounded-[14px] border border-rule bg-surface px-sm py-xs text-base focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled";
+export const POS_IMPORT_INPUT="mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm py-xs text-base focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled";
 type Review=PosImportDraft["reviews"][number];
 export function PosImportReview({preview,draft,packages,locked,now,onChange}:{preview:PosCsvPreview;draft:PosImportDraft;packages:PosImportCatalog["packages"];locked:boolean;now:number;onChange:(ordinal:number,patch:Partial<Review>)=>void}){
  const hintId=useId(),heading=useRef<HTMLHeadingElement>(null),[page,setPage]=useState(0);

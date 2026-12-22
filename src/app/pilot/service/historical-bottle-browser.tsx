@@ -13,7 +13,7 @@ const INACTIVE_CONTROL = "aria-disabled:cursor-not-allowed aria-disabled:border-
 
 export function HistoricalBottleBrowser(props: { actorUserId: string; scope: CustodyScope }) {
   const { actorUserId, scope: { actorId, tenantId, venueId } } = props;
-  return <ActionIsland key={`${actorUserId}:${actorId}:${tenantId}:${venueId}`} label="Past bottles and their history" title="Every bottle here, including finished ones">
+  return <ActionIsland key={`${actorUserId}:${actorId}:${tenantId}:${venueId}`} label="Past bottles and their history" hint="Find a bottle again and see each pour, waste entry and correction." title="Every bottle here, including finished ones">
     <HistoricalBottleList {...props} />
   </ActionIsland>;
 }

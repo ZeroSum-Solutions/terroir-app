@@ -99,7 +99,7 @@ describe("CountProposalCard", () => {
     expect(text).toContain("Synthetic Venue A1");
     expect(text).toContain("Sample Reserve · Synthetic shelf · Bottle 000001");
     expect(text).toContain("Expected 500 ml → Observed 400 ml (-100 ml)");
-    expect(text).toContain("Expected 4 pkg → Observed 3 pkg (-1 pkg)");
+    expect(text).toContain("Expected 4 sealed → Observed 3 sealed (-1 sealed)");
 
     await act(async () => button("Confirm count")!.click());
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/pilot/agent/proposals/confirm?businessId=${BUSINESS}&venueId=${VENUE}`);
@@ -139,7 +139,7 @@ describe("CountProposalCard", () => {
     const onChange = await renderCard(
       viewFixture({ status: "executed", undoEligible: true, canUndo: true, result: countResult() }),
     );
-    expect(container.textContent).toContain("Undoing restores sealed packages as new bottle rows.");
+    expect(container.textContent).toContain("Undoing puts the sealed bottles back as new entries in stock.");
 
     await typeReason("Entered wrong shelf");
     await act(async () => button("Undo count")!.click());

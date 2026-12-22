@@ -2,7 +2,7 @@ import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import type { EvidenceFilter } from "./shortlist";
 
 /** Plain words for Discover. Kept apart from the views so every screen says the same thing. */
-export const INPUT = "min-h-12 w-full rounded-[14px] border border-rule bg-surface px-sm py-xs text-base focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
+export const INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm py-xs text-base focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 
 export function wineLabel(c: AdviceCandidate) {
   const vintage = c.vintageYear ?? (c.vintageKind === "non_vintage" ? "NV" : "vintage unknown");

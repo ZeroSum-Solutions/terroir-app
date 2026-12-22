@@ -26,7 +26,7 @@ describe("actual discovery consent/recovery/handoff UI",()=>{
   expect(warning.className).toContain("riskNote");expect(warning.textContent).toContain("Advice can't rank this wine for this request");
   const vintage=[...card.querySelectorAll("p")].find(p=>p.textContent?.startsWith("Vintage unknown"))!;
   expect(vintage.className).not.toContain("mono");expect(vintage.querySelector("span")?.textContent).toBe("750");
-  expect(card.textContent).toContain("sealed package");expect(card.textContent).not.toContain("sealed packages");
+  expect(card.textContent).toContain("sealed bottle");expect(card.textContent).not.toContain("sealed bottles");
   expect(container.textContent).toContain("In stock · 1 wine");
   expect(button("Recheck availability").parentElement).toBe(button("Record facts for this wine").parentElement);
   expect(button("Recheck availability").parentElement?.className).toContain("gap-sm");

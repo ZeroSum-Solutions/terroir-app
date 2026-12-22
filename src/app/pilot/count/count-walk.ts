@@ -85,12 +85,12 @@ export function summarizeCountWalk(lines: readonly CountLine[]): CountWalkSummar
   };
 }
 
-/** Unit text for an amount of one line: ml for open bottles, package(s) for sealed lots. */
+/** Unit text for an amount of one line: ml for open bottles, bottle(s) for sealed lots. */
 export function countWalkUnit(kind: CountLine["kind"], amount: number): string {
-  return kind === "bottle" ? "ml" : Math.abs(amount) === 1 ? "package" : "packages";
+  return kind === "bottle" ? "ml" : Math.abs(amount) === 1 ? "bottle" : "bottles";
 }
 
-/** Signed difference with its unit, for example "+50 ml" or "−2 packages". */
+/** Signed difference with its unit, for example "+50 ml" or "−2 bottles". */
 export function signedCountDifference(kind: CountLine["kind"], difference: number): string {
   const sign = difference > 0 ? "+" : difference < 0 ? "−" : "";
   return `${sign}${Math.abs(difference)} ${countWalkUnit(kind, difference)}`;

@@ -60,7 +60,7 @@ function WineCard({ c, ...p }: Props & { c: AdviceCandidate }) {
         <p className="mt-xs text-control">{vintage === null ? <span className={styles.mono}>{c.vintageYear}</span> : vintage} · <span className={styles.mono}>{c.volumeMl}</span> ml</p>
     </div>
     <div className={styles.facts}>
-      <p><strong>{c.sealedPackages}</strong><span>{c.sealedPackages === 1 ? "sealed package" : "sealed packages"}</span></p>
+      <p><strong>{c.sealedPackages}</strong><span>{c.sealedPackages === 1 ? "sealed bottle" : "sealed bottles"}</span></p>
       <p><strong>{c.openBottles}</strong><span>{c.openBottles === 1 ? "open bottle with wine" : "open bottles with wine"}</span></p>
     </div>
     {p.adviceOn && <>
