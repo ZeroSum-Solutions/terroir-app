@@ -45,6 +45,12 @@ async function mount() {
   await settle();
   return container;
 }
+/** The window came back into view, so the page reads everything again for the same account. */
+async function checkAgain() {
+  await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+  await settle();
+  await settle();
+}
 function type(element: Element | null, value: string) {
   const input = element as HTMLInputElement;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
@@ -208,7 +214,7 @@ describe("team access", () => {
     expect(document.activeElement).toBe(button(rows[1], "Change access"));
   });
 
-  it("offers the venues open now when one closes while the form is open", async () => {
+  it("asks for the venue again when the chosen one closes, instead of picking another", async () => {
     const wide = { ...server, scope: "business", venueId: null, venueName: null, role: "manager" };
     let venues = [{ venueId: id(2), venueName: "Dining room" }, { venueId: id(3), venueName: "Bar" }];
     routes = {
@@ -219,13 +225,110 @@ describe("team access", () => {
     const container = await mount();
     const row = container.querySelectorAll("li")[1];
     await act(async () => { button(row, "Change access")!.click(); });
+    await act(async () => { type(container.querySelector("input[type=email]"), "new@example.test"); });
     venues = [venues[1]];
-    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    await checkAgain();
+    expect(button(row, "Save access")!.disabled).toBe(true);
+    expect((row.querySelector("select") as HTMLSelectElement).selectedOptions[0].textContent).toBe("Choose a venue");
+    await act(async () => { button(container, "Give access")!.click(); });
     await settle();
-    await settle();
+    expect(container.textContent).toContain("Choose the venue they work at.");
+    expect(posts).toHaveLength(0);
+    await act(async () => {
+      const select = row.querySelector("select") as HTMLSelectElement;
+      select.value = id(3);
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     await act(async () => { button(row, "Save access")!.click(); });
     await settle();
     expect(posts.at(-1)?.body).toMatchObject({ venueId: id(3), role: "manager" });
+  });
+
+  it("closes the form when the person's own venue closes, so access never lands at another venue", async () => {
+    let venues = [{ venueId: id(2), venueName: "Dining room" }, { venueId: id(3), venueName: "Bar" }];
+    routes = {
+      "GET /api/pilot/setup": () => Response.json(status),
+      "GET /api/pilot/team": () => Response.json({ ...listed([me, server]), venues }),
+    };
+    const container = await mount();
+    const row = container.querySelectorAll("li")[1];
+    await act(async () => { button(row, "Change access")!.click(); });
+    venues = [venues[1]];
+    await checkAgain();
+    expect(button(row, "Save access")).toBeUndefined();
+    expect(row.textContent).toContain("This venue is closed, so this access can only be removed.");
+    expect(document.activeElement).toBe(button(row, "Remove access"));
+    venues = [{ venueId: id(2), venueName: "Dining room" }, ...venues];
+    await checkAgain();
+    expect(button(row, "Save access")).toBeUndefined();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("leaves focus where the owner moved it while the list was read again", async () => {
+    let release!: () => void;
+    routes = {
+      "GET /api/pilot/setup": () => Response.json(status),
+      "GET /api/pilot/team": () => Response.json(listed([me, server])),
+      "POST /api/pilot/team": () => Response.json({ version: 1, kind: "team_set_access", businessId: id(1), venueId: id(2), role: "server", grantId: id(6), outcome: "unchanged" }),
+    };
+    const container = await mount();
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    const row = container.querySelectorAll("li")[1];
+    await act(async () => { button(row, "Change access")!.click(); });
+    const slow = new Promise<void>((done) => { release = done; });
+    routes["GET /api/pilot/team"] = async () => { await slow; return Response.json(listed([me, server])); };
+    await act(async () => { button(row, "Save access")!.click(); });
+    await settle();
+    elsewhere.focus();
+    await act(async () => { release(); });
+    await settle();
+    expect(button(row, "Change access")!.disabled).toBe(false);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("moves focus to the list when a change replaces the person's row", async () => {
+    let members: unknown[] = [me, server];
+    routes = {
+      "GET /api/pilot/setup": () => Response.json(status),
+      "GET /api/pilot/team": () => Response.json(listed(members)),
+      "POST /api/pilot/team": () => {
+        members = [me, { ...server, grantId: id(7), role: "owner", scope: "business", venueId: null, venueName: null }];
+        return Response.json({ version: 1, kind: "team_set_access", businessId: id(1), venueId: null, role: "owner", grantId: id(7), outcome: "changed" });
+      },
+    };
+    const container = await mount();
+    const row = container.querySelectorAll("li")[1];
+    await act(async () => { button(row, "Change access")!.click(); });
+    await act(async () => { (row.querySelector(`#member-${id(6)}-owner`) as HTMLInputElement).click(); });
+    await act(async () => { button(row, "Save access")!.click(); });
+    await settle();
+    await settle();
+    expect(container.textContent).toContain("Owner · All venues");
+    expect((document.activeElement as HTMLElement).id).toBe("team-list");
+  });
+
+  it("stays busy until the list is read after the change, even when a check finished while it was sent", async () => {
+    let answer!: (response: Response) => void;
+    let release!: () => void;
+    routes = {
+      "GET /api/pilot/setup": () => Response.json(status),
+      "GET /api/pilot/team": () => Response.json(listed([me, server])),
+      "POST /api/pilot/team/revoke": () => new Promise<Response>((done) => { answer = done; }),
+    };
+    const container = await mount();
+    await act(async () => { button(container, "Remove access")!.click(); });
+    await act(async () => { button(container, "Yes, remove access")!.click(); });
+    await checkAgain();
+    const slow = new Promise<void>((done) => { release = done; });
+    routes["GET /api/pilot/team"] = async () => { await slow; return Response.json(listed([me])); };
+    await act(async () => { answer(Response.json({ version: 1, kind: "team_revoke", businessId: id(1), grantId: id(6), outcome: "revoked" })); });
+    await settle();
+    expect(container.textContent).toContain("Access removed.");
+    expect(button(container, "Give access")!.disabled).toBe(true);
+    await act(async () => { release(); });
+    await settle();
+    expect(button(container, "Give access")!.disabled).toBe(false);
   });
 
   it("lets an owner of two restaurants choose whose team to manage", async () => {

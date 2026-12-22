@@ -18,7 +18,7 @@ export function MemberRow({ member, venues, busy, onAction }: {
   busy: boolean;
   onAction: (action: MemberAction) => Promise<boolean>;
 }) {
-  const [mode, setModeState] = useState<Mode>("view");
+  const [opened, setOpened] = useState<Mode>("view");
   const [role, setRole] = useState<AccessRole>("server");
   const [venueId, setVenueId] = useState("");
   const returnTo = useRef<Mode | null>(null);
@@ -31,30 +31,34 @@ export function MemberRow({ member, venues, busy, onAction }: {
   const venueOpen = member.scope === "business" || venues.some((venue) => venue.venueId === member.venueId);
   const canEdit = !member.self && member.email !== null && venueOpen;
 
-  // A venue can close while the form is open; never send one that is no longer offered.
-  const chosenVenue = venues.some((venue) => venue.venueId === venueId) ? venueId : venues[0]?.venueId ?? "";
+  // A venue can close while the form is open. Its own access can then only be removed, so the form closes; a chosen
+  // venue that is no longer offered has to be chosen again. Neither is ever swapped for another venue.
+  if (opened === "change" && !canEdit) setOpened("view");
+  const mode: Mode = opened === "change" && !canEdit ? "view" : opened;
+  const chosenVenue = member.scope === "venue" ? (venueOpen ? member.venueId ?? "" : "") : venues.some((venue) => venue.venueId === venueId) ? venueId : "";
 
   // Focus follows the inline form: into it when it opens, back to the button that opened it when it closes. After a
-  // save that button stays disabled until the list is read again, so the return waits for it.
+  // save that button stays disabled until the list is read again, so the return waits for it, and gives way to a
+  // control the person has moved to since.
   useEffect(() => { if (mode !== "view") group.current?.focus(); }, [mode]);
   useEffect(() => {
     if (mode !== "view" || busy) return;
     const from = returnTo.current;
     returnTo.current = null;
-    if (from === "change") changeButton.current?.focus();
-    else if (from === "remove") removeButton.current?.focus();
+    if (!from || (document.activeElement && document.activeElement !== document.body)) return;
+    ((from === "change" ? changeButton.current : null) ?? removeButton.current)?.focus();
   }, [mode, busy]);
 
   function setMode(next: Mode) {
-    if (next === "view") returnTo.current = mode;
-    setModeState(next);
+    if (next !== "view") returnTo.current = next;
+    setOpened(next);
   }
 
   /** Opens "Change access" from what the person has now, never from an earlier, unsaved choice. */
   function startChange() {
     const current = accessRoleSchema.safeParse(member.role);
     setRole(current.success ? current.data : "server");
-    setVenueId(member.scope === "venue" && member.venueId ? member.venueId : venues[0]?.venueId ?? "");
+    setVenueId(venues[0]?.venueId ?? "");
     setMode("change");
   }
 

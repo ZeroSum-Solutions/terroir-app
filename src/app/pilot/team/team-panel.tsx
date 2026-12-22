@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { revokeResultSchema, setAccessResultSchema, type AccessRole, type TeamList } from "@/domains/setup/onboarding-contract";
 import { CARD, INPUT, sendSetup, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
@@ -20,20 +20,24 @@ export function TeamPanel({ businessName, team, version, onChanged }: { business
   const [notice, setNotice] = useState<{ tone: "ok" | "risk"; text: string } | null>(null);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<AccessRole>("server");
-  const [venueId, setVenueId] = useState("");
+  const [venueId, setVenueId] = useState(team.venues[0]?.venueId ?? "");
   const listHeading = useRef<HTMLHeadingElement>(null);
-  const removed = useRef(false);
+  const acted = useRef(false);
+  const latestVersion = useRef(version);
+  useLayoutEffect(() => { latestVersion.current = version; }, [version]);
   const answerGuard = useAnswerGuard();
   const busy = sending || waitingFor === version;
   useLeaveGuard(busy || email.trim() !== "");
-  const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : team.venues[0]?.venueId ?? "";
+  // A chosen venue that has closed has to be chosen again, never swapped for another one.
+  const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : "";
 
-  // Removing someone takes their row, and the focus in it, off the page: move on to the list's heading.
+  // Removing someone, or moving them between one venue and all of them, takes their row and the focus in it off the
+  // page: move on to the list's heading.
   useEffect(() => {
-    if (!removed.current) return;
-    removed.current = false;
+    if (busy || !acted.current) return;
+    acted.current = false;
     if (!document.activeElement || document.activeElement === document.body) listHeading.current?.focus();
-  }, [version]);
+  }, [busy]);
 
   async function perform(send: () => Promise<Outcome>): Promise<boolean> {
     if (busy) return false;
@@ -44,7 +48,7 @@ export function TeamPanel({ businessName, team, version, onChanged }: { business
     if (!current()) return false;
     setSending(false);
     setNotice({ tone: result.ok ? "ok" : "risk", text: result.text });
-    if (result.ok) { setWaitingFor(version); onChanged(); }
+    if (result.ok) { setWaitingFor(latestVersion.current); onChanged(); }
     return result.ok;
   }
 
@@ -55,11 +59,15 @@ export function TeamPanel({ businessName, team, version, onChanged }: { business
     });
   }
 
-  function onAction(action: MemberAction) {
-    if (action.kind === "change") return setAccess(action.member.email ?? "", action.role, action.venueId);
+  async function onAction(action: MemberAction) {
+    const done = await (action.kind === "change" ? setAccess(action.member.email ?? "", action.role, action.venueId) : revoke(action));
+    acted.current = done;
+    return done;
+  }
+
+  function revoke(action: MemberAction) {
     return perform(async () => {
       const sent = await sendSetup("/api/pilot/team/revoke", revokeResultSchema, { body: { businessId: team.businessId, grantId: action.member.grantId } });
-      removed.current = sent.ok;
       return sent.ok ? { ok: true, text: sent.data.outcome === "revoked" ? "Access removed." : "That access was already removed." } : { ok: false, text: sent.message };
     });
   }
@@ -67,6 +75,7 @@ export function TeamPanel({ businessName, team, version, onChanged }: { business
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (email.trim() === "") { setNotice({ tone: "risk", text: "Enter the email address they sign in with." }); return; }
+    if (role !== "owner" && chosenVenue === "") { setNotice({ tone: "risk", text: "Choose the venue they work at." }); return; }
     if (await setAccess(email.trim(), role, chosenVenue)) setEmail("");
   }
 

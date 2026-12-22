@@ -33,6 +33,7 @@ export function AccessFields({ idPrefix, role, venueId, venues, disabled, onChan
       {role === "owner" ? null : fixedVenue !== undefined ? <p className="text-control">At <span className="font-medium break-words">{fixedVenue}</span>. To give access at another venue, use the form above.</p> : (
         <label className="block text-control">Venue
           <select className={INPUT} value={venueId} disabled={disabled} onChange={(event) => onChange({ venueId: event.target.value })}>
+            {venueId === "" ? <option value="" disabled>Choose a venue</option> : null}
             {venues.map((venue) => <option key={venue.venueId} value={venue.venueId}>{venue.venueName}</option>)}
           </select>
         </label>
