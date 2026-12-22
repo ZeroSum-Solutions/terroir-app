@@ -30,7 +30,7 @@ const TONE_CLASSES: Record<ButtonTone, string> = {
 };
 
 /** A link that sits beside secondary buttons and looks like one. */
-export const SECONDARY_LINK = `terroir-press inline-flex items-center justify-center gap-xs rounded-pill transition-colors focus-ring ${SIZE_CLASSES.md} ${TONE_CLASSES.secondary}`;
+export const SECONDARY_LINK = cn("terroir-press inline-flex items-center justify-center gap-xs rounded-pill transition-colors focus-ring", SIZE_CLASSES.md, TONE_CLASSES.secondary);
 
 export function PressButton({
   tone = "secondary",
