@@ -239,6 +239,7 @@ describe("real-data service workflow", () => {
     expect(container.textContent).not.toContain("Not recorded yet"); expect(button(container, "Pour").disabled).toBe(true);
     const forms = () => Object.keys(localStorage).map(key => JSON.parse(localStorage.getItem(key)!)).find(value => "forms" in value).forms;
     // While stock is out of date nothing can be saved here, so no button offers to.
+    expect(container.querySelector('form [type="submit"]')!.getAttribute("aria-busy")).not.toBe("true");
     expect(button(container, "Done").disabled).toBe(true); expect(quick(container, "pour", secondBottle.bottleId).disabled).toBe(true);
     expect(Object.keys(forms())).toEqual([bottle.bottleId]);
     // Stock loads, but from before the pour: the entry can be cleared and the bottle still takes nothing new.
@@ -250,6 +251,19 @@ describe("real-data service workflow", () => {
     stock = moved; await click(button(container, "Refresh stock"));
     await vi.waitFor(() => expect(button(container, "Pour").disabled).toBe(false));
     expect(card(container).textContent).toContain(`${bottle.remainingMl - 125} ml left`);
+  });
+  it("offers no button that can't act when an ordinary refresh fails, and gives them back with the entry kept", async () => {
+    let down = false;
+    vi.stubGlobal("fetch", vi.fn(async () => down ? new Response("{}", { status: 503 }) : Response.json(workspace)));
+    const { container } = await mount(); await selectPour(container); down = true;
+    await click(button(container, "Refresh stock"));
+    await vi.waitFor(() => expect(container.textContent).toContain("Stock couldn’t refresh"));
+    expect(button(container, "Cancel").disabled).toBe(true); expect(button(container, "Record pour").disabled).toBe(true);
+    expect(quick(container, "history", secondBottle.bottleId).disabled).toBe(true);
+    down = false; await click(button(container, "Refresh stock"));
+    await vi.waitFor(() => expect(button(container, "Cancel").disabled).toBe(false));
+    expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("125");
+    await click(button(container, "Cancel")); expect(container.querySelector('input[inputmode="numeric"]')).toBeNull();
   });
   it("lists an entry whose bottle was finished by someone else, so it can be removed", async () => {
     const draft = { bottle, action: "pour" as const, amount: "75", reason: "", sameBottlePresent: false, preservationMethod: "none" as const };
