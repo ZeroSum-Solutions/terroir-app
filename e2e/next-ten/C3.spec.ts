@@ -33,7 +33,9 @@ for (const matrix of MATRIX) test(`C3 historical same bottle audited undo @${mat
     expect(after.bottles.find(b => b.id === input.bottleId)!.ml).toBe(bottle!.ml + restored);
     expect(totalPackages(after)).toBe(totalPackages(before));
     await keyFill(page.getByLabel("Find a bottle"), input.bottleId);
-    await keyActivate(page.getByRole("button", { name: new RegExp(`^History: .*bottle ${input.bottleId.slice(-6)}$`) }));
+    // After the undo the bottle may still be the chosen one, which hides its quick buttons.
+    const pickAgain = page.getByRole("button", { name: new RegExp(`^History: .*bottle ${input.bottleId.slice(-6)}$`) });
+    if (await pickAgain.count()) await keyActivate(pickAgain);
     await island(page, "Bottle history");
     await expect(eventsList).toBeVisible();
     await expect(eventsList.locator(":scope > li")).toHaveCount(20);
