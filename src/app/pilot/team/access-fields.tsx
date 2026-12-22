@@ -5,14 +5,18 @@ import { INPUT } from "../setup/setup-api";
 
 export const ROLES: AccessRole[] = ["server", "receiver", "manager", "owner"];
 
-/** Role and venue choices. Owners cover every venue, so the venue choice is hidden for them. */
-export function AccessFields({ idPrefix, role, venueId, venues, disabled, onChange }: {
+/**
+ * Role and venue choices. Owners cover every venue, so the venue choice is hidden for them. `fixedVenue` names the
+ * venue an existing venue access stays at: changing it here changes the role there, never adds another venue.
+ */
+export function AccessFields({ idPrefix, role, venueId, venues, disabled, onChange, fixedVenue }: {
   idPrefix: string;
   role: AccessRole;
   venueId: string;
   venues: TeamList["venues"];
   disabled: boolean;
   onChange: (change: { role?: AccessRole; venueId?: string }) => void;
+  fixedVenue?: string;
 }) {
   return (
     <>
@@ -26,7 +30,7 @@ export function AccessFields({ idPrefix, role, venueId, venues, disabled, onChan
           </label>
         ))}
       </fieldset>
-      {role === "owner" ? null : (
+      {role === "owner" ? null : fixedVenue !== undefined ? <p className="text-control">At <span className="font-medium break-words">{fixedVenue}</span>. To give access at another venue, use the form above.</p> : (
         <label className="block text-control">Venue
           <select className={INPUT} value={venueId} disabled={disabled} onChange={(event) => onChange({ venueId: event.target.value })}>
             {venues.map((venue) => <option key={venue.venueId} value={venue.venueId}>{venue.venueName}</option>)}

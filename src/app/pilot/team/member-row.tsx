@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { accessRoleSchema, ROLE_LABELS, type AccessRole, type TeamList, type TeamMember } from "@/domains/setup/onboarding-contract";
 import { readingTime } from "@/domains/setup/reading-time";
@@ -10,19 +10,48 @@ export type MemberAction =
   | { kind: "change"; member: TeamMember; role: AccessRole; venueId: string | null }
   | { kind: "revoke"; member: TeamMember };
 
+type Mode = "view" | "change" | "remove";
+
 export function MemberRow({ member, venues, busy, onAction }: {
   member: TeamMember;
   venues: TeamList["venues"];
   busy: boolean;
   onAction: (action: MemberAction) => Promise<boolean>;
 }) {
-  const current = accessRoleSchema.safeParse(member.role);
-  const [mode, setMode] = useState<"view" | "change" | "remove">("view");
-  const [role, setRole] = useState<AccessRole>(current.success ? current.data : "server");
-  const [venueId, setVenueId] = useState(member.venueId ?? venues[0]?.venueId ?? "");
+  const [mode, setModeState] = useState<Mode>("view");
+  const [role, setRole] = useState<AccessRole>("server");
+  const [venueId, setVenueId] = useState("");
+  const returnTo = useRef<Mode | null>(null);
+  const changeButton = useRef<HTMLButtonElement>(null);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  const group = useRef<HTMLDivElement>(null);
   const where = member.scope === "business" ? "All venues" : member.venueName ?? "A venue";
   const who = member.email ?? "An account without an email address";
-  const canEdit = !member.self && member.email !== null;
+  // A venue access stays at its venue; one at a closed venue can only be removed.
+  const venueOpen = member.scope === "business" || venues.some((venue) => venue.venueId === member.venueId);
+  const canEdit = !member.self && member.email !== null && venueOpen;
+
+  // Focus follows the inline form: into it when it opens, back to the button that opened it when it closes.
+  useEffect(() => {
+    if (mode !== "view") { group.current?.focus(); return; }
+    const from = returnTo.current;
+    returnTo.current = null;
+    if (from === "change") changeButton.current?.focus();
+    else if (from === "remove") removeButton.current?.focus();
+  }, [mode]);
+
+  function setMode(next: Mode) {
+    if (next === "view") returnTo.current = mode;
+    setModeState(next);
+  }
+
+  /** Opens "Change access" from what the person has now, never from an earlier, unsaved choice. */
+  function startChange() {
+    const current = accessRoleSchema.safeParse(member.role);
+    setRole(current.success ? current.data : "server");
+    setVenueId(member.scope === "venue" && member.venueId ? member.venueId : venues[0]?.venueId ?? "");
+    setMode("change");
+  }
 
   async function act(action: MemberAction) {
     if (await onAction(action)) setMode("view");
@@ -38,15 +67,17 @@ export function MemberRow({ member, venues, busy, onAction }: {
         </div>
         {mode === "view" && !member.self ? (
           <div className="flex flex-wrap gap-xs">
-            {canEdit ? <PressButton size="sm" disabled={busy} onClick={() => setMode("change")}>Change access</PressButton> : null}
-            <PressButton size="sm" tone="danger" disabled={busy} onClick={() => setMode("remove")}>Remove access</PressButton>
+            {canEdit ? <PressButton ref={changeButton} size="sm" disabled={busy} aria-label={`Change access for ${who}`} onClick={startChange}>Change access</PressButton> : null}
+            <PressButton ref={removeButton} size="sm" tone="danger" disabled={busy} aria-label={`Remove access for ${who}`} onClick={() => setMode("remove")}>Remove access</PressButton>
           </div>
         ) : null}
       </div>
-      {member.role === "custom" && mode === "view" ? <p className="text-caption text-ink-soft">This access was set up another way. Changing it here replaces it with one of the roles below.</p> : null}
+      {!venueOpen && !member.self ? <p className="text-caption text-ink-soft">This venue is closed, so this access can only be removed.</p> : null}
       {mode === "change" ? (
-        <div className="grid gap-sm rounded-card border border-rule p-md">
+        <div ref={group} tabIndex={-1} role="group" aria-label={`Change access for ${who}`} className="grid gap-sm rounded-card border border-rule p-md focus-ring">
+          {member.role === "custom" ? <p className="text-caption text-ink-soft">This access was set up another way. Saving replaces it with the role you choose here.</p> : null}
           <AccessFields idPrefix={`member-${member.grantId}`} role={role} venueId={venueId} venues={venues} disabled={busy}
+            fixedVenue={member.scope === "venue" ? where : undefined}
             onChange={(change) => { if (change.role) setRole(change.role); if (change.venueId) setVenueId(change.venueId); }} />
           <div className="flex flex-wrap gap-xs">
             <PressButton tone="primary" busy={busy} disabled={role !== "owner" && venueId === ""} onClick={() => void act({ kind: "change", member, role, venueId: role === "owner" ? null : venueId })}>Save access</PressButton>
@@ -55,7 +86,7 @@ export function MemberRow({ member, venues, busy, onAction }: {
         </div>
       ) : null}
       {mode === "remove" ? (
-        <div role="group" aria-label={`Remove access for ${who}`} className="grid gap-sm rounded-card border border-risk-ink bg-risk-wash p-md">
+        <div ref={group} tabIndex={-1} role="group" aria-label={`Remove access for ${who}`} className="grid gap-sm rounded-card border border-risk-ink bg-risk-wash p-md focus-ring">
           <p className="text-control">{who} loses this access: {ROLE_LABELS[member.role]} · {where}. You can give them access again later.</p>
           <div className="flex flex-wrap gap-xs">
             <PressButton tone="danger" busy={busy} onClick={() => void act({ kind: "revoke", member })}>Yes, remove access</PressButton>
