@@ -156,7 +156,7 @@ export function RecordedReceipt({ receiving, scope, headingRef, onAnother }: { r
         Someone with Service access sets them up on Service before they can be poured or counted.
       </p>
       {cost.canExposePrivate ? <ReceivingCostAcknowledgement canonical={recorded.canonicalSubmission} /> : null}
-      <PressButton className="mt-md" onClick={onAnother}>Receive another wine</PressButton>
+      <PressButton className="mt-md" disabled={receiving.recoveryBlocked} onClick={onAnother}>Receive another wine</PressButton>
     </section>
   );
 }

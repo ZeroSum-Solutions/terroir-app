@@ -8,7 +8,8 @@ import type { ContextState, LookupCandidateView, LookupResultView, PilotScopeVie
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useDeliveryReview } from "./use-delivery-review";
 import { deliveryIssues } from "@/domains/pilot/receiving/delivery-review";
-import { NOTE } from "./receiving-notes";
+import { isFinishedReceipt } from "@/domains/pilot/receiving/delivery-storage";
+import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
 import type { ReceiptSubmission } from "./receiving-api";
 import { completePendingReceipt, preparePendingReceipt, readPendingReceipt, type PendingReceipt } from "./pending-receipt";
@@ -16,7 +17,7 @@ import { completePendingReceipt, preparePendingReceipt, readPendingReceipt, type
 type Selection = { businessId: string; venueId: string };
 type Attempt = { candidate: LookupCandidateView; operationKey: string };
 
-const CHOOSE_ROW = "Choose the row of the delivery list this wine belongs to first.";
+const CHOOSE_ROW = "Choose this wine’s row in the delivery list first, or clear the list.";
 
 /** Every async response belongs to one context generation; storage owns the exact uncertain attempt. */
 export function useReceiving(initialScope?: Selection) {
@@ -51,13 +52,16 @@ export function useReceiving(initialScope?: Selection) {
   const applyContext = useCallback((next: ContextState) => {
     resetDisplay(); retainedScope.current = next.kind === "ready" ? next.scope : null; setAccess("verified");
     if (next.kind === "ready") {
+      const saved = readPendingReceipt(next.scope);
       try {
         const partition = receivingScopeSchema.parse({ actorUserId: next.scope.actorUserId, businessId: next.scope.businessId, venueId: next.scope.venueId });
-        const draft = readReceivingDraft(partition) ?? { version: 1 as const, scope: partition, query: "", packageCount: "1", sourceRef: "", attempt: null };
+        const blank: ReceivingDraft = { version: 1, scope: partition, query: "", packageCount: "1", sourceRef: "", attempt: null };
+        let draft = readReceivingDraft(partition) ?? blank;
+        // The list already shows this receipt as finished, so an entry the browser failed to clear must not come back as unfinished.
+        if (draft.attempt && saved.kind !== "pending" && isFinishedReceipt(partition, draft.attempt.operationKey)) { draft = blank; saveReceivingDraft(blank); }
         draftRef.current = draft; setQuery(draft.query); setPackageCount(draft.packageCount); setSourceRef(draft.sourceRef); setAttempt(draft.attempt);
         if (draft.attempt) setNotice(NOTE.receiptBack);
       } catch { setRecoveryBlocked(true); setNotice("This browser can’t keep or read your receiving entries, so no receipt can be started."); }
-      const saved = readPendingReceipt(next.scope);
       if (saved.kind === "blocked") setRecoveryBlocked(true);
       if (saved.kind === "pending") {
         setPending(saved.operation);
@@ -138,7 +142,7 @@ export function useReceiving(initialScope?: Selection) {
     window.addEventListener("terroir:session-changed", handler); return () => window.removeEventListener("terroir:session-changed", handler);
   }, [loadContext, initialScope, resetDisplay, verifyReceivingAccess]);
   useEffect(() => {
-    const guard = (event: Event) => { if (recoveryBlocked) { event.preventDefault(); setNotice(shown => shown ?? "This browser hasn’t kept your receiving entries yet, so stay on this page."); } };
+    const guard = (event: Event) => { if (recoveryBlocked) { event.preventDefault(); setNotice(shown => shown && !isNote(shown) ? shown : "This browser hasn’t kept your receiving entries yet, so stay on this page."); } };
     window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard);
   }, [recoveryBlocked]);
   const scope = context.kind === "ready" ? context.scope : null;
@@ -179,6 +183,13 @@ export function useReceiving(initialScope?: Selection) {
     if (patch.sourceRef !== undefined) setSourceRef(patch.sourceRef); if (patch.attempt !== undefined) setAttempt(patch.attempt);
     setRecoveryBlocked(!saved); if (!saved) setNotice("This browser couldn’t keep your entry, so nothing can be sent yet.");
   }
+  /** Empties the entry form and its browser copy once a receipt or a row is finished. */
+  function clearEntry(failed: string) {
+    if (!draftRef.current) return;
+    const draft = { ...draftRef.current, query: "", packageCount: "1", sourceRef: "", attempt: null }; draftRef.current = draft;
+    setQuery(""); setPackageCount("1"); setSourceRef("");
+    if (!saveReceivingDraft(draft)) { setRecoveryBlocked(true); setNotice(failed); }
+  }
   function chooseCandidate(candidate: LookupCandidateView) {
     if (pending || recoveryBlocked || busy || lookup?.kind !== "ambiguous" || lookup.reason === "duplicate_identity" || isTruncatedLookup(lookup)
       || !lookup.candidates.some((item) => JSON.stringify(item) === JSON.stringify(candidate))) return;
@@ -187,6 +198,7 @@ export function useReceiving(initialScope?: Selection) {
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!scope || pending || recoveryBlocked || costBlocked || selectingRef.current || workingRef.current !== null) return;
+    if (delivery.needsRow) { setNotice(CHOOSE_ROW); return; }
     const generation = generationRef.current;
     workingRef.current = generation;
     setInteracted(true); setBusy(true); setNotice(null); setRecorded(null); setAttempt(null); setLookup(null);
@@ -202,7 +214,7 @@ export function useReceiving(initialScope?: Selection) {
       if (draftRef.current) {
         const draft = { ...draftRef.current, attempt: nextAttempt }; draftRef.current = draft;
         if (nextAttempt && !delivery.bind(nextAttempt.candidate, nextAttempt.operationKey, draft.query, draft.packageCount, draft.sourceRef)) {
-          setRecoveryBlocked(true); setNotice(delivery.needsRow ? CHOOSE_ROW : "This browser couldn’t keep the wine you found, so nothing can be sent yet.");
+          setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet.");
         }
         cost.syncBase(draft);
         if (!saveReceivingDraft(draft)) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet."); }
@@ -229,7 +241,7 @@ export function useReceiving(initialScope?: Selection) {
         if (generation !== generationRef.current) return;
         if (!delivery.zero()) throw new Error("delivery_not_retained");
         setAttempt(null); setLookup(null); setNotice(NOTE.noneAccepted);
-        if (draftRef.current) { draftRef.current = { ...draftRef.current, attempt: null }; if (!saveReceivingDraft(draftRef.current)) setRecoveryBlocked(true); }
+        clearEntry("None accepted, so nothing was added to stock. This browser couldn’t clear the entry: reload this page before starting another.");
       } catch { if (generation === generationRef.current) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the row with none accepted. Nothing was added to stock."); } }
       finally { if (generation === generationRef.current) { workingRef.current = null; setBusy(false); } }
       return;
@@ -284,14 +296,12 @@ export function useReceiving(initialScope?: Selection) {
         }
         if (!(prepared ? cost.complete(prepared) : completePendingReceipt(scope, saved as PendingReceipt))) {
           setRecoveryBlocked(true);
-          setNotice("The receipt is in stock, but this browser couldn’t clear its own copy. Reopen Receive before starting another.");
+          setNotice("The receipt is in stock, but this browser couldn’t clear its own copy. Reload this page before starting another.");
           return;
         }
         setPending(null); setNotice(null); setRecorded(outcome.receipt); setLookup(null); setAttempt(null);
         // The finished receipt leaves nothing behind: coming back to its wine, count and invoice number would invite saving it twice.
-        if (draftRef.current) { const draft = { ...draftRef.current, query: "", packageCount: "1", sourceRef: "", attempt: null }; draftRef.current = draft;
-          setQuery(""); setPackageCount("1"); setSourceRef("");
-          if (!saveReceivingDraft(draft)) { setRecoveryBlocked(true); setNotice("The receipt is in stock, but this browser couldn’t clear its entry. Reopen Receive before starting another."); } }
+        clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before starting another.");
       } else if (outcome.kind === "context") {
         ++generationRef.current; applyContext(outcome.state);
       } else setNotice(outcome.message);

@@ -12,8 +12,8 @@ function heading(journal: PhysicalJournal): string {
 }
 
 /** What happened to the last entry sent from this device, with the only safe next steps. Empty while nothing needs attention. */
-export function OperationRecovery({ journal, summary = "", busy, blocked, retryBlocked = false, saidBelow = false, notice, retry, abandon }: {
-  journal: PhysicalJournal | null; summary?: string; busy: boolean; blocked: boolean; retryBlocked?: boolean; saidBelow?: boolean; notice: string;
+export function OperationRecovery({ journal, summary = "", busy, blocked, retryBlocked = false, saidBelow, notice, retry, abandon }: {
+  journal: PhysicalJournal | null; summary?: string; busy: boolean; blocked: boolean; retryBlocked?: boolean; saidBelow?: string; notice: string;
   retry: () => void; abandon: () => void;
 }) {
   const status = useRef<HTMLParagraphElement>(null);
@@ -28,13 +28,16 @@ export function OperationRecovery({ journal, summary = "", busy, blocked, retryB
     else if (!busy && wasBusy.current && stays && (pending || blocked)) card.current?.scrollIntoView?.({ block: "nearest" });
     wasBusy.current = busy;
   }, [busy, stays, pending, blocked]);
+  // The screen's own card, named by the id of its heading, already shows this outcome, so it is only announced here.
+  const quiet = !!saidBelow && !busy && !blocked && journal?.status === "confirmed";
+  useEffect(() => {
+    if (quiet && saidBelow && document.activeElement === status.current) document.getElementById(saidBelow)?.focus();
+  }, [quiet, saidBelow]);
   const rejected = journal?.status === "stale" || journal?.status === "conflict";
   const visible = !!journal || !!notice;
   const title = journal ? heading(journal) : "";
   const said = journal?.status === "confirmed" && summary && ["", "Recorded.", "Already recorded."].includes(notice)
     ? `${summary}. ${notice || "Recorded."}` : notice;
-  // The screen's own card already shows this outcome, so it is only announced here.
-  const quiet = saidBelow && !pending && !blocked;
   return <section ref={card} aria-label="Last entry" className={quiet ? "sr-only" : visible ? `my-md rounded-card border bg-surface p-md ${pending ? "border-risk-ink" : "border-rule shadow-card"}` : ""}>
     {title && said === notice && !notice.startsWith(title) ? <p className="text-control font-medium">{title}</p> : null}
     <p ref={status} tabIndex={-1} role="status" className={`rounded-sm text-control focus-ring ${said === notice ? "text-ink-soft" : "font-medium"}`}>{said}</p>
