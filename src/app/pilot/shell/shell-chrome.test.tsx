@@ -2,7 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
-import { homeRedirect, NO_BUSINESS_DESTINATION } from "../home/home-destination";
+import { homeRedirect } from "../home/home-destination";
 import { WorkspaceNavigation } from "../workspace-navigation";
 import { manageEntries, workEntries } from "./navigation-entries";
 
@@ -125,19 +125,65 @@ describe("pilot shell chrome", () => {
       await act(async () => { link.dispatchEvent(click); });
       expect(keepWork).toHaveBeenCalledOnce();
       expect(click.defaultPrevented).toBe(true);
+      const newTab = new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true });
+      await act(async () => { link.dispatchEvent(newTab); });
+      expect(keepWork).toHaveBeenCalledOnce();
     } finally { window.removeEventListener("terroir:workspace-navigation", keepWork); }
+  });
+
+  it("closes the settings menu when the session changes", async () => {
+    const container = await mount([longVenue]);
+    await act(async () => container.querySelector<HTMLButtonElement>(".lit-rack-settings-toggle")!.click());
+    const panel = container.querySelector<HTMLElement>(".lit-rack-settings")!;
+    expect(panel.dataset.open).toBe("true");
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    expect(panel.dataset.open).toBe("false");
   });
 });
 
-describe("navigation extension points", () => {
-  it("keeps the manage list empty until its pages exist", () => {
-    expect(manageEntries(longVenue)).toEqual([]);
-    expect(workEntries(longVenue).map((entry) => entry.label)).toEqual(["Today", "Service", "Receive", "Count", "Discover"]);
+describe("running the business", () => {
+  const owner: WorkspaceContext = { ...longVenue, owner: true };
+  it("lists Set up and Team only for the business's owner", async () => {
+    expect(manageEntries(longVenue)).toEqual([]); expect(manageEntries(personal)).toEqual([]);
+    const scope = `?businessId=${id(1)}&venueId=${id(2)}`;
+    expect(manageEntries(owner).map((entry) => [entry.label, entry.href])).toEqual([["Set up", `/pilot/setup${scope}`], ["Team", `/pilot/team${scope}`]]);
+    expect(workEntries(owner).map((entry) => entry.label)).toEqual(["Today", "Service", "Receive", "Count", "Discover"]);
+    const container = await mount([owner]);
+    expect([...container.querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Set up", "Team"]);
+    expect((await mount([longVenue])).querySelector('nav[aria-label="Manage"]')).toBeNull();
   });
 
-  it("sends no one to setup until the setup page is registered", () => {
-    expect(NO_BUSINESS_DESTINATION).toBeNull();
-    expect(homeRedirect("/pilot", [])).toBeNull();
-    expect(homeRedirect("/pilot", [personal])).toBeNull();
+  it("sends an account that can open nothing yet from the home page to setup, and no one else", async () => {
+    expect(homeRedirect("/pilot", [])).toBe("/pilot/setup"); expect(homeRedirect("/pilot/today", [])).toBeNull();
+    expect(homeRedirect("/pilot", [personal])).toBeNull(); expect(homeRedirect("/pilot", [longVenue])).toBeNull();
+    route.pathname = "/pilot"; route.query = "";
+    await mount([longVenue]); expect(route.replace).not.toHaveBeenCalled();
+    await mount([]); expect(route.replace).toHaveBeenCalledWith("/pilot/setup");
+  });
+
+  it("asks an open screen once, not on every return to the tab, and again when the session changes", async () => {
+    route.pathname = "/pilot"; route.query = "";
+    const stay = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener("terroir:workspace-navigation", stay);
+    try {
+      await mount([]);
+      expect(stay).toHaveBeenCalledOnce(); expect(route.replace).not.toHaveBeenCalled();
+      await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+      expect(stay).toHaveBeenCalledOnce();
+      await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+      expect(stay).toHaveBeenCalledTimes(2); expect(route.replace).not.toHaveBeenCalled();
+    } finally { window.removeEventListener("terroir:workspace-navigation", stay); }
+  });
+
+  it("treats a refused access read as nothing yet, and a failed one as unavailable", async () => {
+    route.pathname = "/pilot"; route.query = "";
+    const answer = async (status: number) => {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ message: "no" }, { status })));
+      const container = document.createElement("div"); document.body.append(container);
+      const root = createRoot(container); roots.push(root);
+      await act(async () => root.render(<WorkspaceNavigation />)); return container;
+    };
+    expect((await answer(503)).textContent).toContain("Workspace navigation is unavailable"); expect(route.replace).not.toHaveBeenCalled();
+    expect((await answer(403)).textContent).not.toContain("unavailable"); expect(route.replace).toHaveBeenCalledWith("/pilot/setup");
   });
 });

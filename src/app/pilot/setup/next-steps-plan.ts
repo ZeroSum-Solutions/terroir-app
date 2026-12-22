@@ -17,7 +17,7 @@ export function nextStepsPlan(context: WorkspaceContext, listedWines: number): N
       path: "/pilot/receiving",
       title: "Receive your first delivery",
       body: listedWines > 0
-        ? "Enter the bottles from the invoice by hand or paste them as CSV. You check every line before anything is saved."
+        ? "Enter the bottles from the invoice by hand or paste the whole list. You check every line before anything is saved."
         : "Add at least one wine to your list first. Receiving only takes wines that are on the list.",
       action: "Receive your first delivery",
       label: "Receive a delivery",

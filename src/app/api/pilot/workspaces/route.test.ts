@@ -7,7 +7,8 @@ import { GET } from "./route";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const context = { businessId: id(1), businessName: "Venue owner", venueId: id(2), venueName: "North", role: "staff" };
-const grant = { actor_id: id(4), tenant_id: id(1), tenant_kind: "business", scope_kind: "venue", venue_id: id(2), revoked_at: null, can_receive: false, can_correct: false, can_service: true, can_count: false, can_manage_collection: false };
+const grant = { actor_id: id(4), tenant_id: id(1), tenant_kind: "business", scope_kind: "venue", venue_id: id(2), revoked_at: null, can_receive: false, can_correct: false, can_service: true, can_count: false, can_manage_collection: false,
+  role_label: "staff", can_view_catalog: true, view_cost: false, enter_cost: false, can_reconcile_pos: false, can_manage_places: false, can_place_sealed: false };
 const grantResult = { data: [grant] as Record<string, unknown>[], error: null as null | { code: string }, count: undefined as number | undefined };
 const range = vi.fn(() => Promise.resolve(grantResult));
 const order = vi.fn(() => ({ range }));
@@ -66,6 +67,16 @@ describe("authenticated workspace projection", () => {
     const response = await GET(new Request("http://localhost/api/pilot/workspaces"));
     expect(response.status).toBe(401);
     expect(from).not.toHaveBeenCalled();
+  });
+
+  it("marks the business's owner, and no one whose access falls short of an owner's", async () => {
+    const full = { ...grant, scope_kind: "business_all", venue_id: null, role_label: "owner", can_receive: true, can_correct: true, can_count: true,
+      view_cost: true, enter_cost: true, can_reconcile_pos: true, can_manage_places: true, can_place_sealed: true };
+    const read = async (row: Record<string, unknown>) => { grantResult.data = [row]; return (await (await GET(new Request("http://localhost/api/pilot/workspaces"))).json()).contexts[0].owner; };
+    expect(await read(full)).toBe(true);
+    for (const short of [{ role_label: "staff" }, { scope_kind: "venue", venue_id: id(2) }, { view_cost: false }, { can_place_sealed: false }, { can_manage_collection: true }, { tenant_id: id(50) }, { actor_id: id(99) }]) {
+      expect(await read({ ...full, ...short }), JSON.stringify(short)).toBeUndefined();
+    }
   });
 
   it("does not borrow a foreign venue or revoked grant's count capability", async () => {

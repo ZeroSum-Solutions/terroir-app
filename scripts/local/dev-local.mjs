@@ -26,14 +26,10 @@ function readCommandJson(command, args) {
 }
 
 /**
- * Called only through dev-local.sh's clean environment wrapper, which runs this
- * module as its entry. `probe` exists so a node:test harness can reach the launch
- * while another process holds the real port; the port, host and launch arguments
- * stay fixed whatever probe is passed.
+ * Proves the running stack is the candidate one (API, database, containers and
+ * their loopback-only bindings) and returns its keys. Throws before anything starts.
  */
-export async function runDevLocal({ argv = process.argv, probe = probeAppPort } = {}) {
-  assertCleanProcessEnvironment();
-  if (argv.length !== 2) throw new Error("Candidate app port/host overrides are disabled.");
+export function verifiedCandidateStatus() {
   const status = readCommandJson("supabase", ["status", "-o", "json"]);
   if (!status || typeof status !== "object") throw new Error("Candidate status is missing.");
   assertCandidateApiUrl(status.API_URL);
@@ -63,18 +59,36 @@ export async function runDevLocal({ argv = process.argv, probe = probeAppPort } 
       throw new Error("Candidate API/database container identity/network/port is unverified.");
     }
   }
+  return status;
+}
+
+/** The app's runtime variables for one public origin on the verified stack. */
+export function appEnvironment(status, origin) {
+  return {
+    ...process.env,
+    NEXT_PUBLIC_SUPABASE_URL: CANDIDATE.api,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: status.PUBLISHABLE_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY,
+    NEXT_PUBLIC_APP_URL: origin,
+    ACTIVE_RESTAURANT_COOKIE_SECRET: randomBytes(32).toString("hex"),
+  };
+}
+
+/**
+ * Called only through dev-local.sh's clean environment wrapper, which runs this
+ * module as its entry. `probe` exists so a node:test harness can reach the launch
+ * while another process holds the real port; the port, host and launch arguments
+ * stay fixed whatever probe is passed.
+ */
+export async function runDevLocal({ argv = process.argv, probe = probeAppPort } = {}) {
+  assertCleanProcessEnvironment();
+  if (argv.length !== 2) throw new Error("Candidate app port/host overrides are disabled.");
+  const status = verifiedCandidateStatus();
   await probe(3140, "127.0.0.1");
   console.log(`dev-local: ${CANDIDATE.app} using ${CANDIDATE.project} (${CANDIDATE.api})`);
   const child = spawn("pnpm", ["exec", "next", "dev", "--hostname", "127.0.0.1", "--port", "3140"], {
     stdio: "inherit",
-    env: {
-      ...process.env,
-      NEXT_PUBLIC_SUPABASE_URL: CANDIDATE.api,
-      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: status.PUBLISHABLE_KEY,
-      SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY,
-      NEXT_PUBLIC_APP_URL: CANDIDATE.app,
-      ACTIVE_RESTAURANT_COOKIE_SECRET: randomBytes(32).toString("hex"),
-    },
+    env: appEnvironment(status, CANDIDATE.app),
   });
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
   child.on("error", () => { process.exitCode = 1; });

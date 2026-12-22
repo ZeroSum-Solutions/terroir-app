@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { pathToFileURL } from "node:url";
 import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
+import { parsePrivateOrigin } from "./serve-private.mjs";
 
 // CLI fixtures only: these tests never start Next, Docker or Supabase.
 function fixture(statusOverrides = {}, validContainer = true, bindAddress = "127.0.0.1", topology = {}) {
@@ -21,7 +22,7 @@ function fixture(statusOverrides = {}, validContainer = true, bindAddress = "127
   for (const [name, body] of Object.entries({
     supabase: `console.log(${JSON.stringify(JSON.stringify(status))});`,
     docker: `const result = process.argv[2] === 'network' ? (process.argv[4] === ${JSON.stringify(networkName)} ? ${JSON.stringify([network])} : []) : process.argv[3] === ${JSON.stringify(CANDIDATE.kong)} ? ${JSON.stringify([kong])} : ${JSON.stringify([container])};console.log(JSON.stringify(result));`,
-    pnpm: `require('fs').writeFileSync(${JSON.stringify(marker)}, JSON.stringify({args:process.argv.slice(2), keys:Object.keys(process.env), app:process.env.NEXT_PUBLIC_APP_URL, db:process.env.NEXT_PUBLIC_SUPABASE_URL}));`,
+    pnpm: `require('fs').appendFileSync(${JSON.stringify(marker + ".calls")}, JSON.stringify(process.argv.slice(2))+'\\n');if (process.argv[4] === 'build' && ${Boolean(topology.buildFails)}) process.exit(1);require('fs').writeFileSync(${JSON.stringify(marker)}, JSON.stringify({args:process.argv.slice(2), keys:Object.keys(process.env), app:process.env.NEXT_PUBLIC_APP_URL, db:process.env.NEXT_PUBLIC_SUPABASE_URL}));`,
   })) writeFileSync(join(dir, name), `#!${process.execPath}\n${body}\n`, { mode: 0o700 });
   return { dir, marker, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, OPENROUTER_API_KEY: "synthetic-sentinel", SENTRY_AUTH_TOKEN: "synthetic-sentinel", HTTP_PROXY: "http://sentinel.invalid" }, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
@@ -31,14 +32,14 @@ function launch(f, args = []) {
 // The same clean wrapper and launcher, with only the port probe replaced, so a
 // launch that must succeed does not depend on whether another process on this
 // machine holds the real application port. The probe records what it was asked.
-function launchWithFreePort(f) {
+function launchWithFreePort(f, module = "dev-local.mjs", call = "runDevLocal", options = "") {
   const harness = join(f.dir, "harness.mjs");
   const probes = join(f.dir, "probes.json");
-  const launcher = pathToFileURL(join(REPO_ROOT, "scripts/local/dev-local.mjs")).href;
+  const launcher = pathToFileURL(join(REPO_ROOT, "scripts/local", module)).href;
   writeFileSync(harness, `import { writeFileSync } from "node:fs";
-import { runDevLocal } from ${JSON.stringify(launcher)};
+import { ${call} } from ${JSON.stringify(launcher)};
 const seen = [];
-await runDevLocal({ probe: async (port, host) => { seen.push([port, host]); } });
+await ${call}({ ${options}probe: async (port, host) => { seen.push([port, host]); } });
 writeFileSync(${JSON.stringify(probes)}, JSON.stringify(seen));
 `);
   const result = spawnSync("bash", ["scripts/local/candidate-env.sh", "node", harness], { cwd: REPO_ROOT, env: f.env, encoding: "utf8", timeout: 5000 });
@@ -160,4 +161,45 @@ test("unsafe API bindings, identity and network cannot admit application startup
       assert.equal(existsSync(f.marker), false);
     } finally { f.cleanup(); }
   }
+});
+
+const PRIVATE_ORIGIN = "https://studio.example.ts.net:8443";
+const servePrivate = (f, origin = PRIVATE_ORIGIN) => launchWithFreePort(f, "serve-private.mjs", "servePrivate", `args: ${JSON.stringify([`--origin=${origin}`])}, `);
+
+test("the private server builds for its origin, then listens on loopback only", () => {
+  const f = fixture();
+  try {
+    const result = servePrivate(f);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.probes, [[3145, "127.0.0.1"]]);
+    const calls = readFileSync(`${f.marker}.calls`, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(calls, [["exec", "next", "build"], ["exec", "next", "start", "--hostname", "127.0.0.1", "--port", "3145"]]);
+    const proof = JSON.parse(readFileSync(f.marker, "utf8"));
+    assert.equal(proof.app, PRIVATE_ORIGIN);
+    assert.equal(proof.db, CANDIDATE.api);
+    for (const key of ["OPENROUTER_API_KEY", "SENTRY_AUTH_TOKEN", "HTTP_PROXY"]) assert.ok(!proof.keys.includes(key));
+  } finally { f.cleanup(); }
+});
+
+test("the private server refuses a public, plain or malformed origin", () => {
+  assert.equal(parsePrivateOrigin([`--origin=${PRIVATE_ORIGIN}`]), PRIVATE_ORIGIN);
+  for (const args of [[], ["--origin="], ["--origin=http://studio.example.ts.net"], ["--origin=https://terroir.example.com"],
+    ["--origin=https://studio.example.ts.net/"], ["--origin=https://studio.example.ts.net/pilot"], ["--origin=https://user:pw@studio.example.ts.net"],
+    ["--origin=https://evil.example/.ts.net"], ["--origin=https://notts.net"], ["--origin=https://.ts.net"], ["--origin=https://a..ts.net"], ["--origin=https://studio.example.ts.net:0"], [`--origin=${PRIVATE_ORIGIN}`, "--port=1"]]) {
+    assert.throws(() => parsePrivateOrigin(args), /REFUSING/, JSON.stringify(args));
+  }
+});
+
+test("the private server starts nothing on an unverified stack or after a failed build", () => {
+  for (const f of [fixture({ API_URL: "http://127.0.0.1:57321" }), fixture({}, false), fixture({}, true, "0.0.0.0")]) {
+    try {
+      assert.notEqual(servePrivate(f).status, 0);
+      assert.equal(existsSync(`${f.marker}.calls`), false);
+    } finally { f.cleanup(); }
+  }
+  const f = fixture({}, true, "127.0.0.1", { buildFails: true });
+  try {
+    assert.notEqual(servePrivate(f).status, 0);
+    assert.equal(readFileSync(`${f.marker}.calls`, "utf8").trim().split("\n").length, 1);
+  } finally { f.cleanup(); }
 });

@@ -5,9 +5,9 @@ import { LogIn, Map as MapIcon, SlidersHorizontal } from "lucide-react";
 import { LitRackMark } from "@/components/terroir-ui/lit-rack-mark";
 import { ThemeToggle } from "@/app/(app)/theme-toggle";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
-import { installPilotSessionBridge, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, manageEntries, workEntries, type NavigationEntry } from "./shell";
 import { useSettingsMenu } from "./shell/settings-menu";
 import { useWideLayout } from "./shell/use-wide-layout";
@@ -16,9 +16,12 @@ import { homeRedirect } from "./home/home-destination";
 
 type NavigationState = { kind: "ready"; sessionRevision: number; contexts: WorkspaceContext[] } | { kind: "loading" | "signed-out" | "unavailable" };
 
-/** Client navigation that first asks open screens whether leaving is safe. */
+/** Client navigation that first asks open screens whether leaving is safe. A click that opens a new tab leaves nothing. */
 function guarded(href: string) {
-  return (event: MouseEvent<HTMLAnchorElement>) => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); };
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    if (!requestWorkspaceNavigation(href)) event.preventDefault();
+  };
 }
 
 function EntryLinks({ entries, pathname }: { entries: NavigationEntry[]; pathname: string }) {
@@ -36,11 +39,16 @@ export function WorkspaceNavigation() {
   const wide = useWideLayout();
   const [state, setState] = useState<NavigationState>({ kind: "loading" });
   const [sessionRevision, setSessionRevision] = useState(0);
+  const attempted = useRef<string | null>(null);
   const settings = useSettingsMenu(`${sessionRevision}:${pathname}?${params.toString()}`);
 
   useEffect(() => {
     const disposeBridge = installPilotSessionBridge();
-    const changed = () => { setState({ kind: "loading" }); setSessionRevision((value) => value + 1); };
+    const changed = (event: Event) => {
+      // Someone else may be signed in now, so the home page may be left again.
+      if (!isPilotVisibilityCheck(event)) attempted.current = null;
+      setState({ kind: "loading" }); setSessionRevision((value) => value + 1);
+    };
     window.addEventListener("terroir:session-changed", changed);
     return () => { disposeBridge(); window.removeEventListener("terroir:session-changed", changed); };
   }, []);
@@ -51,6 +59,8 @@ export function WorkspaceNavigation() {
     void fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (controller.signal.aborted) return;
       if (response.status === 401) { setState({ kind: "signed-out" }); return; }
+      // Signed in, with no access to anything yet: an answer, not a failure.
+      if (response.status === 403) { setState({ kind: "ready", sessionRevision, contexts: [] }); return; }
       const parsed = workspacesSchema.safeParse(await response.json().catch(() => null));
       if (controller.signal.aborted) return;
       setState(response.ok && parsed.success ? { kind: "ready", sessionRevision, contexts: parsed.data.contexts } : { kind: "unavailable" });
@@ -61,7 +71,13 @@ export function WorkspaceNavigation() {
   const ready = state.kind === "ready" && state.sessionRevision === sessionRevision;
   const contexts = ready ? state.contexts : [];
   const destination = ready ? homeRedirect(pathname, contexts) : null;
-  useEffect(() => { if (destination && requestWorkspaceNavigation(destination)) router.replace(destination); }, [destination, router]);
+  // One attempt per visit: a screen that refuses to be left is not asked again on every access re-check.
+  useEffect(() => { attempted.current = null; }, [pathname]);
+  useEffect(() => {
+    if (!destination || attempted.current === destination) return;
+    attempted.current = destination;
+    if (requestWorkspaceNavigation(destination)) router.replace(destination);
+  }, [destination, router]);
 
   if (pathname === "/pilot/design" || pathname.startsWith("/pilot/design/")) return null;
   const current = selectedWorkspace(contexts, params);

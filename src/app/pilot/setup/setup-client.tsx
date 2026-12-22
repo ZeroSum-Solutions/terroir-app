@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SelectField } from "@/components/terroir-ui/select-field";
 import { useEffect, useState } from "react";
 import { setupStatusViewSchema, type SetupStatusView } from "@/domains/setup/onboarding-contract";
 import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
@@ -65,7 +66,9 @@ export function SetupClient() {
             <p className="mt-xs text-control text-ink-soft">This account can already open a restaurant someone else set up. Create your own only if you run a different one.</p>
             <Link href="/pilot" className={`mt-md ${PRIMARY_LINK}`}>Open my restaurant</Link>
           </section>
-        ) : null}
+        ) : (
+          <p className="text-control text-ink-soft">Joining a restaurant that already uses Terroir? Ask its owner to give your email address access, then reload this page. Only create one here if it&apos;s yours.</p>
+        )}
         <CreateRestaurantForm account={account} onCreated={refresh} />
       </div>
     );
@@ -81,16 +84,16 @@ export function SetupClient() {
         <h2 id="setup-restaurant" className="mt-xs font-serif text-subheading break-words">{business.businessName}</h2>
         {status.owned.length > 1 ? (
           <label className="mt-md block text-control">Restaurant
-            <select className={INPUT} value={business.businessId} onChange={(event) => { setBusinessId(event.target.value); setVenueId(null); }}>
+            <SelectField className={INPUT} value={business.businessId} onChange={(event) => { setBusinessId(event.target.value); setVenueId(null); }}>
               {status.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
-            </select>
+            </SelectField>
           </label>
         ) : null}
         {business.venues.length > 1 ? (
           <label className="mt-md block text-control">Venue
-            <select className={INPUT} value={venue.venueId} onChange={(event) => setVenueId(event.target.value)}>
+            <SelectField className={INPUT} value={venue.venueId} onChange={(event) => setVenueId(event.target.value)}>
               {business.venues.map((item) => <option key={item.venueId} value={item.venueId}>{item.venueName}</option>)}
-            </select>
+            </SelectField>
           </label>
         ) : null}
         <div className="mt-md"><VenueEditor key={venue.venueId} businessId={business.businessId} venue={venue} onSaved={refresh} /></div>

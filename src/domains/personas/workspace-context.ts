@@ -3,7 +3,8 @@ const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 export const workspaceCapabilitiesSchema = z.object({ receive: z.boolean(), correct: z.boolean(), service: z.boolean(), count: z.boolean(), collection: z.boolean() }).strict();
 
 export const workspaceContextSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("business"), tenantId: UUID, tenantName: z.string(), venueId: UUID, venueName: z.string(), capabilities: workspaceCapabilitiesSchema }).strict(),
+  // `owner` is present only for someone who runs the whole business: the team and the wine list are theirs.
+  z.object({ kind: z.literal("business"), tenantId: UUID, tenantName: z.string(), venueId: UUID, venueName: z.string(), capabilities: workspaceCapabilitiesSchema, owner: z.literal(true).optional() }).strict(),
   z.object({ kind: z.literal("personal"), tenantId: UUID, tenantName: z.string(), venueId: z.null(), capabilities: workspaceCapabilitiesSchema }).strict(),
 ]);
 export const workspacesSchema = z.object({ contexts: z.array(workspaceContextSchema) }).strict();
@@ -25,7 +26,7 @@ export function selectedWorkspace(contexts: WorkspaceContext[], params: Pick<URL
 }
 
 /** Presentation links carry scope selection; the receiving route still authorizes it. */
-export type WorkspacePath = "/pilot/today" | "/pilot/service" | "/pilot/receiving" | "/pilot/count" | "/pilot/collection" | "/pilot/discovery" | "/pilot/start";
+export type WorkspacePath = "/pilot/today" | "/pilot/service" | "/pilot/receiving" | "/pilot/count" | "/pilot/collection" | "/pilot/discovery" | "/pilot/start" | "/pilot/setup" | "/pilot/team";
 export function workspaceHref(path: WorkspacePath, context: WorkspaceContext): string {
   const query = context.kind === "business"
     ? new URLSearchParams({ businessId: context.tenantId, venueId: context.venueId })

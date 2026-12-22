@@ -142,6 +142,8 @@ describe("password sign-in clarity", () => {
     const field = () => container.querySelector<HTMLInputElement>('[name="password"]')!;
     expect(toggle.type).toBe("button");
     expect(toggle.getAttribute("aria-label")).toBe("Show password");
+    // Shown as text, a password must not be capitalized, corrected or sent to a spelling service.
+    expect(["autocapitalize", "autocorrect", "spellcheck"].map((name) => field().getAttribute(name))).toEqual(["none", "off", "false"]);
     expect(field().type).toBe("password");
     await act(async () => toggle.click());
     expect(field().type).toBe("text");

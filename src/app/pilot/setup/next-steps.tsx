@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { MouseEvent, ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import { workspaceHref, type WorkspaceContext, type WorkspacePath } from "@/domains/personas/workspace-context";
+import { SECONDARY_LINK } from "@/components/terroir-ui/press-button";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { nextStepsPlan } from "./next-steps-plan";
 import { PRIMARY_LINK } from "./setup-api";
@@ -34,7 +35,7 @@ export function NextSteps({ context, listedWines }: { context: WorkspaceContext;
               <h3 className="mt-xs font-serif text-subheading">{step.title}</h3>
               <p className="mt-xs text-control text-ink-soft">{step.body}</p>
               {step.path === "/pilot/receiving" && listedWines === 0 ? null : (
-                <WorkspaceLink path={step.path} context={context} className={`mt-md ${PRIMARY_LINK}`}>
+                <WorkspaceLink path={step.path} context={context} className={`mt-md ${index === 0 ? PRIMARY_LINK : SECONDARY_LINK}`}>
                   {step.action}
                   <ArrowRight className="size-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
                 </WorkspaceLink>

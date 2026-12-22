@@ -10,6 +10,7 @@
   "scripts": {
     "agent": "tsx scripts/agent/terroir.ts",
     "agent:viewer": "bash scripts/local/candidate-env.sh node scripts/local/agent-viewer.mjs",
+    "demo:restaurant": "bash scripts/local/candidate-env.sh node scripts/local/demo-restaurant.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

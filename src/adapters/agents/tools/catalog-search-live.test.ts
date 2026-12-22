@@ -16,8 +16,8 @@
 // this size. The reference list is therefore read by the real reader (paging,
 // parsing, mapping) over owner SQL with the same columns, predicates, order and
 // page size; before seeding, that list must equal the signed-in read exactly.
-// The signed-in whole-list read is still tried once after seeding and its
-// outcome and time are logged, not asserted.
+// The agent's own whole-list read refuses past its row budget; at this size the
+// signed-in one is tried once after seeding and its outcome and time are logged.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>`, which holds the
 // stack lock, verifies the local stack and hands over RUN_PILOT_FRESH_LIVE_TESTS=1,
@@ -34,7 +34,7 @@ import { randomUUID } from "node:crypto";
 
 import { describe, expect, test } from "vitest";
 
-import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { readApprovedCatalog, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { createReadToolRegistry, type ToolScope } from "@/domains/agents/tools";
 import { nameKeys, nameSure } from "@/domains/agents/tools/catalog-candidates.test-helper";
 import { ROWS, type LookupInput } from "@/domains/agents/tools/catalog-eval.test-helper";
@@ -181,6 +181,16 @@ function ownerCatalogClient(): ReceivingDb {
   return { from } as unknown as ReceivingDb;
 }
 
+/** The whole approved list with no row budget, in the shape the agent's catalog port answers. */
+async function wholeCatalog(scope: ToolScope): Promise<CatalogEntryRow[]> {
+  const rows = await readApprovedCatalog(ownerCatalogClient(), { businessId: scope.businessId, venueId: scope.venueId });
+  return rows.map((row) => ({
+    businessId: row.businessId, venueId: row.venueId, approvalId: row.approvalId, packageId: row.packageId,
+    packageKind: row.packageKind, countryCode: row.countryCode, wineId: row.wineId, producerName: row.producerName,
+    wineName: row.wineName, vintageKind: row.vintageKind, vintageYear: row.vintageYear, volumeMl: row.volumeMl,
+  }));
+}
+
 function percentile(values: number[], share: number): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.ceil(share * sorted.length) - 1)];
@@ -203,12 +213,14 @@ describe.skipIf(!runLive).sequential("agent catalog search in the database (live
       const small = await catalog.listApproved(scope);
       expect(small.length).toBeGreaterThan(0);
       expect(await ownerCatalog.listApproved(scope)).toEqual(small);
+      expect(await wholeCatalog(scope)).toEqual(small);
       const before = small.length;
       ownerSql(seedSql(tag, business, a1, seeded.actors.a1Cost.id));
       try {
 
         // The whole approved list, read once by the real reader over owner SQL: the in-memory path's input.
-        const whole = await ownerCatalog.listApproved(scope);
+        const whole = await wholeCatalog(scope);
+        await expect(ownerCatalog.listApproved(scope)).rejects.toThrow(/Too many approved catalog entries/);
         expect(whole.length).toBe(before + FILLER + Object.keys(ROWS).length);
         const listOnly: CatalogReadPort = { ...catalog, listApproved: async () => whole, searchCandidates: undefined };
         const searchPort: CatalogReadPort = { ...catalog, listApproved: async () => whole };

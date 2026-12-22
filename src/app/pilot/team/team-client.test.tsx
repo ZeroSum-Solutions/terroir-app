@@ -360,4 +360,10 @@ describe("team access", () => {
     const container = await mount();
     expect(container.querySelector("a")?.getAttribute("href")).toBe("/pilot/setup");
   });
+  it("sends someone who works for another owner back to their venue, not to setup", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json({ ...status, owned: [], otherAccess: true }) };
+    const container = await mount();
+    expect([...container.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["/pilot"]);
+    expect(container.textContent).toContain("Only the restaurant's owner can change who has access");
+  });
 });

@@ -16,7 +16,15 @@ const grantSchema = z.object({
   scope_kind: z.enum(["business_all", "venue", "personal"]), venue_id: PILOT_UUID.nullable(),
   revoked_at: z.string().nullable(), can_receive: z.boolean(), can_correct: z.boolean(),
   can_service: z.boolean(), can_count: z.boolean(), can_manage_collection: z.boolean(),
+  role_label: z.string(), can_view_catalog: z.boolean(), view_cost: z.boolean(), enter_cost: z.boolean(),
+  can_reconcile_pos: z.boolean(), can_manage_places: z.boolean(), can_place_sealed: z.boolean(),
 });
+/** The same rule as setup_internal.is_owner_grant (0175). It only decides which links to show; the database decides access. */
+function isOwnerGrant(grant: z.infer<typeof grantSchema>): boolean {
+  return grant.tenant_kind === "business" && grant.scope_kind === "business_all" && grant.role_label === "owner" && !grant.can_manage_collection
+    && grant.can_view_catalog && grant.view_cost && grant.can_receive && grant.can_correct && grant.enter_cost && grant.can_service
+    && grant.can_count && grant.can_reconcile_pos && grant.can_manage_places && grant.can_place_sealed;
+}
 
 export async function GET(request: Request): Promise<Response> {
   if (new URL(request.url).searchParams.size > 0) return pilotJson("Scope selection is not part of this request.", 400);
@@ -38,7 +46,7 @@ export async function GET(request: Request): Promise<Response> {
       businessContexts = payload.data;
     } else if (business.response.status !== 403) return business.response;
 
-    const grantColumns = "actor_id,tenant_id,tenant_kind,scope_kind,venue_id,revoked_at,can_receive,can_correct,can_service,can_count,can_manage_collection";
+    const grantColumns = "actor_id,tenant_id,tenant_kind,scope_kind,venue_id,revoked_at,can_receive,can_correct,can_service,can_count,can_manage_collection,role_label,can_view_catalog,view_cost,enter_cost,can_reconcile_pos,can_manage_places,can_place_sealed";
     const grants = await readAllPages((from, to, countRows) => {
       const select = countRows
         ? client.from("scope_grants").select(grantColumns, { count: "exact" })
@@ -53,8 +61,9 @@ export async function GET(request: Request): Promise<Response> {
       ));
       return { receive: covering.some((grant) => grant.can_receive), correct: covering.some((grant) => grant.can_correct), service: covering.some((grant) => grant.can_service), count: covering.some((grant) => grant.can_count), collection: covering.some((grant) => grant.can_manage_collection) };
     };
+    const owned = new Set(grants.rows.filter((grant) => grant.actor_id === personal.actorId && grant.revoked_at === null && isOwnerGrant(grant)).map((grant) => grant.tenant_id));
     const contexts: WorkspaceContext[] = [
-      ...businessContexts.map((item) => ({ kind: "business" as const, tenantId: item.businessId, tenantName: item.businessName, venueId: item.venueId, venueName: item.venueName, capabilities: capabilities("business", item.businessId, item.venueId) })),
+      ...businessContexts.map((item) => ({ kind: "business" as const, tenantId: item.businessId, tenantName: item.businessName, venueId: item.venueId, venueName: item.venueName, capabilities: capabilities("business", item.businessId, item.venueId), ...(owned.has(item.businessId) ? { owner: true as const } : {}) })),
       ...personal.contexts.map((item) => ({ kind: "personal" as const, tenantId: item.tenantId, tenantName: item.tenantName, venueId: null, capabilities: capabilities("personal", item.tenantId, null) })),
     ];
     const parsed = z.array(workspaceContextSchema).safeParse(contexts);

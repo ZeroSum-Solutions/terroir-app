@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Archive, Compass, ListChecks, PackageOpen, Sun, Wine } from "lucide-react";
+import { Archive, Compass, ListChecks, PackageOpen, Store, Sun, Users, Wine } from "lucide-react";
 import { workspaceHref, type WorkspaceContext, type WorkspacePath } from "@/domains/personas/workspace-context";
 
 /** One link in the workspace navigation. `pathname` marks the current page. */
@@ -8,6 +8,7 @@ export type NavigationEntry = { pathname: string; href: string; label: string; I
 const ICONS: Record<string, LucideIcon> = {
   "/pilot/today": Sun, "/pilot/service": Wine, "/pilot/receiving": PackageOpen,
   "/pilot/count": ListChecks, "/pilot/collection": Archive, "/pilot/discovery": Compass,
+  "/pilot/setup": Store, "/pilot/team": Users,
 };
 
 function entry(path: WorkspacePath, label: string, context: WorkspaceContext): NavigationEntry {
@@ -35,14 +36,8 @@ export function workEntries(context: WorkspaceContext): NavigationEntry[] {
   ];
 }
 
-/**
- * Extension point for running the business rather than the shift, such as
- * "Set up" and "Team". Return entries here, gated on the context's
- * capabilities, and the shell lists them under "Manage": after the work in
- * the sidebar, and in the settings menu on phones. Register each page in
- * src/lib/pilot/route-policy.ts before returning it. Empty until those pages exist.
- */
+/** Running the business rather than the shift: only for its owner. Listed under "Manage" in the settings menu. */
 export function manageEntries(context: WorkspaceContext): NavigationEntry[] {
-  void context;
-  return [];
+  if (context.kind !== "business" || !context.owner) return [];
+  return [entry("/pilot/setup", "Set up", context), entry("/pilot/team", "Team", context)];
 }
