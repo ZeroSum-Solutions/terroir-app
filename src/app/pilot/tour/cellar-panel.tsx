@@ -212,8 +212,8 @@ function Ledger({ wines, collector, currentYear, openWine }: {
 
   return (
     <section aria-label={collector ? "Collection" : "Inventory"} className="flex flex-col gap-md">
-      <div className="flex flex-col gap-sm lg:flex-row lg:items-end lg:justify-between">
-        <Field id={searchId} label="Search the cellar" description="Wine, producer, grape, region or bin" className="min-w-0 flex-1 lg:max-w-md">
+      <div className="flex flex-col gap-sm lg:flex-row lg:flex-wrap lg:items-end lg:justify-between">
+        <Field id={searchId} label="Search the cellar" description="Wine, producer, grape, region or bin" className="min-w-0 lg:min-w-72 lg:max-w-[28rem] lg:flex-1">
           {(a11y) => (
             <div className="prism-glass-btn focus-ring mt-xs flex min-h-11 items-center gap-xs rounded-pill px-3.5">
               <Search size={16} aria-hidden="true" className="shrink-0 text-grey" />
