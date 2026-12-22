@@ -271,7 +271,7 @@ describe("frozen open and sealed count workflow", () => {
     expect(sent).toHaveLength(0);
     await reviewAll(container); await click(button(container, "Record count"));
     expect(sent).toHaveLength(1);
-    expect(container.textContent).toContain("Count recorded. Stock for these lines");
+    expect(container.textContent).toContain("Count recorded. Stock was updated to match your count at the time");
   });
   it("lists unprepared exact stock and begins only supported prepared targets", async () => {
     const extra = { ...workspace.lots[0], lotId: id(80), materializedCount: 0, identity: { ...identity, wineName: "Unprepared receipt" } };
@@ -444,7 +444,7 @@ describe("frozen open and sealed count workflow", () => {
     expect(sent).toHaveLength(1); expect(container.textContent).toContain("couldn’t confirm this was recorded");
     expect((container.querySelector('input[inputmode="numeric"]') as HTMLInputElement).disabled).toBe(true);
     await click(button(container, "Check and send again")); expect(sent).toHaveLength(2); expect(sent[1]).toBe(sent[0]);
-    expect(container.textContent).toContain("Count recorded. Stock for these lines");
+    expect(container.textContent).toContain("Count recorded. Stock was updated to match your count at the time");
   });
 });
 
@@ -460,15 +460,15 @@ describe("C10 complete frozen attempt review and recovery",()=>{
  it.each([1,2] as const)("v%s never retries350 while displaying300; explicit recovery preserves300 and requires review350",async version=>{
   const {sent,different,raw,view}=await retained350Attempt(version,true),key=countFormKey(workspace.actorUserId,scope);
   expect(view.container.textContent).toContain("The numbers already sent for this count are different");expect(view.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("300");expect(button(view.container,"Check and send again").disabled).toBe(true);
-  expect(view.container.textContent).not.toContain("Count recorded. Stock for these lines");await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(1);expect(localStorage.getItem(key)).toBe(raw);
+  expect(view.container.textContent).not.toContain("Count recorded. Stock was updated to match your count at the time");await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(1);expect(localStorage.getItem(key)).toBe(raw);
   await click(button(view.container,"Bring back the sent numbers to check"));expect(sent).toHaveLength(1);expect(view.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("350");expect(view.container.querySelector('[aria-label="Other saved numbers"]')?.textContent).toContain("300 ml");expect(button(view.container,"Check and send again").disabled).toBe(true);
   const pending=readPhysicalJournal(localStorage,workspace.actorUserId,scope,"count");if(!pending.ok||!pending.journal)throw new Error("fixture");expect(JSON.parse(localStorage.getItem(countConflictArchiveKey(different,pending.journal.request))!).conflictingFormRaw).toBe(raw);
-  await reviewAll(view.container);await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(2);expect(sent[1]).toBe(sent[0]);expect(view.container.textContent).toContain("Count recorded. Stock for these lines");
+  await reviewAll(view.container);await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(2);expect(sent[1]).toBe(sent[0]);expect(view.container.textContent).toContain("Count recorded. Stock was updated to match your count at the time");
   await act(async()=>view.root.unmount());roots.splice(roots.indexOf(view.root),1);const reloaded=await mount();expect(reloaded.container.querySelector('[aria-label="Other saved numbers"]')?.textContent).toContain("300 ml");expect(reloaded.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("350");
  });
  it("does not label a300 form recorded by a350 receipt, keeping both until explicit recovery",async()=>{
-  const {sent,raw,view}=await retained350Attempt(2,false);expect(view.container.textContent).toContain("The numbers already sent for this count are different");expect(view.container.textContent).not.toContain("Count recorded. Stock for these lines");expect(localStorage.getItem(countFormKey(workspace.actorUserId,scope))).toBe(raw);
-  await click(button(view.container,"Bring back the sent numbers to check"));expect(sent).toHaveLength(1);expect(view.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("350");expect(view.container.textContent).toContain("Count recorded. Stock for these lines");expect(view.container.querySelector('[aria-label="Other saved numbers"]')?.textContent).toContain("300 ml");
+  const {sent,raw,view}=await retained350Attempt(2,false);expect(view.container.textContent).toContain("The numbers already sent for this count are different");expect(view.container.textContent).not.toContain("Count recorded. Stock was updated to match your count at the time");expect(localStorage.getItem(countFormKey(workspace.actorUserId,scope))).toBe(raw);
+  await click(button(view.container,"Bring back the sent numbers to check"));expect(sent).toHaveLength(1);expect(view.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("350");expect(view.container.textContent).toContain("Count recorded. Stock was updated to match your count at the time");expect(view.container.querySelector('[aria-label="Other saved numbers"]')?.textContent).toContain("300 ml");
  });
  it("visibly tells equal-name places apart with a short ref",async()=>{
   const session={version:1 as const,kind:"count_session" as const,sessionId:id(50),operationKey:id(51),scope,cutoff:"2026-10-11T23:00:00Z",bottles:[],lots:[{lotId:id(30),custodyLocationId:id(31),packageCount:6,postingVersion:2},{lotId:id(30),custodyLocationId:id(35),packageCount:6,postingVersion:2}],display:{bottles:[],lots:[id(31),id(35)].map(custodyLocationId=>({lotId:id(30),custodyLocationId,locationLabel:"Same room / Same bin",wineName:"Wine"}))}};
@@ -484,7 +484,7 @@ describe("C10 complete frozen attempt review and recovery",()=>{
   vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{if(init?.method!=="POST")return base(url,init);const r=physicalRequestSchema.parse(JSON.parse(String(init.body)));if(r.action!=="count")return base(url,init);body=String(init.body);return new Promise<Response>(resolve=>{finish=resolve;});}));
   const view=await mount();await click(button(view.container,"Start counting (2 lines)"));await type(view.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!,"350");await reviewAll(view.container);await click(button(view.container,"Record count"));expect(body).not.toBe("");
   const response=await base("/api/pilot/count",{method:"POST",body});raw=backing.getItem(key)!;changed=mode==="format"?raw+"\n":mode==="state"?JSON.stringify({...JSON.parse(raw),status:"conflict"}):mode==="corrupt"?"{corrupt":null;armed=true;
-  await act(async()=>finish(response));for(let wait=0;wait<100&&!view.container.textContent?.includes("The saved count changed in another tab");wait++)await act(async()=>{await new Promise(resolve=>setTimeout(resolve,5));});expect(reads).toBe(1);expect(writes).toBe(0);expect(backing.getItem(key)).toBe(mode==="readfail"?raw:changed);expect(view.container.textContent).not.toContain("Count recorded. Stock for these lines");expect(view.container.textContent).toContain("The saved count changed in another tab");
+  await act(async()=>finish(response));for(let wait=0;wait<100&&!view.container.textContent?.includes("The saved count changed in another tab");wait++)await act(async()=>{await new Promise(resolve=>setTimeout(resolve,5));});expect(reads).toBe(1);expect(writes).toBe(0);expect(backing.getItem(key)).toBe(mode==="readfail"?raw:changed);expect(view.container.textContent).not.toContain("Count recorded. Stock was updated to match your count at the time");expect(view.container.textContent).toContain("The saved count changed in another tab");
  });
 });
 it("never adopts competing valid begin batch B installed immediately after intended readback A",async()=>{

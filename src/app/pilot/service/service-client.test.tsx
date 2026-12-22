@@ -331,6 +331,9 @@ describe("real-data service workflow", () => {
     expect(card(two).textContent).toContain(`${bottle.remainingMl} ml left`); expect(pour(two).disabled).toBe(true);
     await act(async () => release()); await vi.waitFor(() => expect(card(two).textContent).toContain(`${bottle.remainingMl - 250} ml left`));
     expect(pour(two).disabled).toBe(false);
+    // A window that opens now but is answered with the level from before both pours takes no entry either.
+    stock = workspace; const three = (await mount()).container;
+    expect(card(three).textContent).toContain(`${bottle.remainingMl} ml left`); expect(pour(three).disabled).toBe(true);
   });
   it("keeps an entry being typed when another window changes it, and saves nothing over that window", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(workspace)));

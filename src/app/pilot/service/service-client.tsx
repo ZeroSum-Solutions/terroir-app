@@ -70,7 +70,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   /** The entry left on the card says what the server just confirmed, whether or not stock has refreshed since. */
   const recorded = !!selected && !!draft && entryMatchesCommand(draft, last);
   /** The chosen bottle still shows its level from before the last confirmed entry, so nothing can be based on it yet. */
-  const stockBehind = !!selected && last?.bottleId === selectedId && last.expectedVersion === selected.bottle.stateVersion;
+  const stockBehind = !!selected && last?.bottleId === selectedId && selected.bottle.stateVersion <= last.expectedVersion;
   const locked = baseLocked || placementDirty || !canAct || stockBehind;
   /** Sent, but no answer came back: it may already be recorded, so nothing may call it unsent. */
   const awaiting = !!draft && entryMatchesCommand(draft, unanswered);
