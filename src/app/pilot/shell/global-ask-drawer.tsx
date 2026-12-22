@@ -15,7 +15,14 @@ export type GlobalAskDrawerProps = {
   contexts: WorkspaceContext[];
   current: WorkspaceContext | null;
   sessionRevision: number;
+  /** False when the shell places its own trigger (AskTerroirButton) in the navigation. */
+  showTrigger?: boolean;
 };
+
+/** True when Ask Terroir can open here: an authorized business venue exists and the page allows it. */
+export function isAskAvailable(pathname: string, contexts: readonly WorkspaceContext[]): boolean {
+  return !isExcludedPath(pathname) && contexts.some((context) => context.kind === "business");
+}
 
 function isExcludedPath(pathname: string): boolean {
   return (
@@ -36,11 +43,15 @@ export function GlobalAskDrawer({
   contexts,
   current,
   sessionRevision,
+  showTrigger = true,
 }: GlobalAskDrawerProps) {
   const pickerHeadingId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const shouldReturnFocusRef = useRef(false);
+  // Whatever opened the drawer gets focus back: its own trigger, the shell's
+  // trigger, or a page button that asked for it.
+  const openerRef = useRef<HTMLElement | null>(null);
 
   const [resetNonce, setResetNonce] = useState(0);
 
@@ -72,6 +83,8 @@ export function GlobalAskDrawer({
 
   const openDrawer = useCallback(() => {
     if (disabled) return;
+    const active = typeof document === "undefined" ? null : document.activeElement;
+    openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
     setDrawerState({ epoch: drawerEpoch, workspaceKey: currentKey, open: true });
   }, [disabled, drawerEpoch, currentKey]);
 
@@ -126,7 +139,9 @@ export function GlobalAskDrawer({
     }
     if (shouldReturnFocusRef.current) {
       shouldReturnFocusRef.current = false;
-      triggerRef.current?.focus();
+      const opener = openerRef.current?.isConnected ? openerRef.current : null;
+      openerRef.current = null;
+      (opener ?? triggerRef.current ?? document.querySelector<HTMLElement>('[data-testid="global-ask-trigger"]'))?.focus();
     }
   }, [isOpen, activeVenueKey]);
 
@@ -134,8 +149,8 @@ export function GlobalAskDrawer({
 
   return (
     <>
-      {!isOpen ? (
-        <div className={styles.triggerWrap} data-has-tabs={current ? "true" : "false"}>
+      {showTrigger && !isOpen ? (
+        <div className={styles.triggerWrap}>
           <button
             ref={triggerRef}
             type="button"
