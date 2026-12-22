@@ -32,7 +32,7 @@ describe("explicit inventory download", () => {
     expect(container.textContent).toContain("Download started"); expect(container.textContent).toContain("Check your downloads");
     await act(async () => window.dispatchEvent(new Event("terroir:session-changed")));
     expect(revokeUrl).toHaveBeenCalledWith("blob:private-export");
-    expect(container.textContent).toContain("whole collection again"); expect(container.textContent).toContain("not a recovery backup");
+    expect(container.textContent).toContain("every bottle"); expect(container.textContent).toContain("isn’t a backup");
   });
   it("clears busy when a refresh invalidates access while the export is in flight", async () => {
     let release!: (response: Response) => void; vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { release = resolve; })));
