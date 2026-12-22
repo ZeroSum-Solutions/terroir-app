@@ -48,6 +48,7 @@ describe("count access on the screen", () => {
     expect(note.textContent).toContain("You can’t count stock here");
     expect(note.querySelector("a")?.textContent).toBe("Go to Receive stock");
     expect(container.querySelector('[aria-label="Count plan"]')).toBeNull();
+    expect(container.querySelector('[aria-current="step"]')).toBeNull();
     expect(container.querySelector("input[data-count-slice-review]")).toBeNull();
     expect(buttonNamed("Record count")).toBeNull();
     expect(posts(fetch)).toHaveLength(0);

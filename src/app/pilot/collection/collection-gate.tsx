@@ -13,7 +13,7 @@ const WORDS: Record<CollectionBlock, { heading: string; body: string }> = {
 export function CollectionGate({ block, retained, refresh }: { block: CollectionBlock | null; retained: boolean; refresh: () => void }) {
   const words = block ? WORDS[block] : null;
   return (
-    <section className="grid max-w-prose gap-md">
+    <section className="mx-auto grid w-full max-w-(--container-prose) gap-md">
       <div role="status" aria-atomic="true">
         {words ? (
           <>

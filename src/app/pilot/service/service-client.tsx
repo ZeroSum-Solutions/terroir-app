@@ -196,7 +196,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   return <div className="space-y-lg">
     <header className="space-y-sm"><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2>
       <AvailabilityPanel data={data} refresh={refresh} readState={readState} />
-      <nav aria-label="Other tasks at this venue" className="flex flex-wrap gap-md">{([["Receive stock", "/pilot/receiving"], ["Stock count", "/pilot/count"]] as const).map(([label, path]) => <Link key={path} className="inline-flex min-h-11 items-center text-control underline focus-ring" href={`${path}${scopeQuery(selection)}`} onClick={leave(path)}>{label}</Link>)}</nav></header>
+      {ability.state === "denied" ? null : <nav aria-label="Other tasks at this venue" className="flex flex-wrap gap-md">{([["Receive stock", "/pilot/receiving"], ["Stock count", "/pilot/count"]] as const).map(([label, path]) => <Link key={path} className="inline-flex min-h-11 items-center text-control underline focus-ring" href={`${path}${scopeQuery(selection)}`} onClick={leave(path)}>{label}</Link>)}</nav>}</header>
     <AccessNote ability={ability} task="service" viewOnly selection={selection} />
     {canAct || ability.state === "denied" ? <ServiceKeptEntries forms={form.forms} selectedId={selectedId} denied={!canAct} confirmed={last} unanswered={unanswered} bottles={data.bottles} refText={bottleRef} disabled={frozen}
       onRemove={id => { removeEntry(id); statusRef.current?.focus(); }} /> : null}
