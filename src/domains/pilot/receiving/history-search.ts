@@ -82,22 +82,25 @@ function plainOf(letter: string): string {
   return plainKey([...letter.normalize("NFD")][0].toLowerCase());
 }
 
+/** Typed text as itself in a pattern. Every typed character goes through here, letters too, so none can be read as an instruction. */
+const literally = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+
 /** Everything one typed letter may be on a label, as the inside of a set, or null for a character that is only itself. */
 function lettersFor(letter: string): string | null {
   const plain = plainOf(letter), forms = ALL_FORMS.get(plain);
   if (!forms && !/\p{L}/u.test(letter)) return null;
   // Plain ASCII needs no second case: the match is case-blind for it everywhere.
   const base = /[a-z']/.test(plain) ? [plain] : [plain, upper(plain)], known = new Set([...base, ...(ALL_LETTERS.get(plain) ?? [])]);
-  let letters = [...new Set(base)].join("") + (forms ?? "");
+  let letters = [...new Set(base)].map(literally).join("") + (forms ?? "");
   for (const own of [letter, [...letter.toLowerCase()][0], upper(letter)]) {
-    if (!/[a-z]/i.test(own) && !known.has(own)) { known.add(own); letters += own; }
+    if (!/[a-z]/i.test(own) && !known.has(own)) { known.add(own); letters += literally(own); }
   }
   return letters;
 }
 
 function exactLetter(letter: string): string {
   const letters = lettersFor(letter);
-  return letters === null ? letter.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&") : `${letters.length === 1 ? letters : `[${letters}]`}${LOOSE_MARKS}`;
+  return letters === null ? literally(letter) : `${letters.length === 1 ? letters : `[${letters}]`}${LOOSE_MARKS}`;
 }
 
 /** A third of the length: the plain letters, or any accented one. It finds all that `exactLetter` finds, and more. */
@@ -105,7 +108,7 @@ function roughLetters(typed: string[]): string {
   if (!typed.every((letter) => /\p{L}/u.test(letter))) return typed.map(exactLetter).join("");
   const others = [...new Set(typed.flatMap((letter) => [plainOf(letter), upper(plainOf(letter)), letter, upper(letter)])
     .map((letter) => /[A-Z]/.test(letter) ? letter.toLowerCase() : letter))].filter((letter) => !isAnyAccented(letter));
-  return `[${others.join("")}${ANY_ACCENTED}]+`;
+  return `[${others.map(literally).join("")}${ANY_ACCENTED}]+`;
 }
 
 function wordPattern(word: string, rough: boolean): string {

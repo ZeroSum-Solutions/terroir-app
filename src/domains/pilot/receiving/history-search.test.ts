@@ -88,6 +88,15 @@ describe("search patterns", () => {
     expect(missed).toEqual([]);
   });
 
+  it("takes pattern signs as text in a long search too, and stays quick on a name made to slow it down", () => {
+    for (const typed of [".* Sauvignon Grande Reserve", "(a+)+$ Sauvignon Grande Reserve", "[^x] Sauvignon Grande Reserve", "a|b Sauvignon Grande Reserve", "\\\\w Sauvignon Grande Reserve"]) {
+      expect(historySearchPatterns(typed)![0].exact, typed).not.toBeNull();
+      expect(holds(typed, `aaab Sauvignon Grande Réserve`), typed).toBe(false); expect(holds(typed, `${typed} 2022`), typed).toBe(true);
+    }
+    const exact = new RegExp(historySearchPatterns("o".repeat(60))![0].exact!, "iu"), started = performance.now();
+    expect(exact.test(`${"o\u0301".repeat(59)}${"\u0301".repeat(5_000)}x`)).toBe(false); expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it("refuses only what does not fit even when sent short", () => {
     for (const typed of ["o".repeat(60), "ώ".repeat(60), "ж".repeat(60), "Domaine Exemple Inventé Synthèse-Fictive Les Imaginaires"]) {
       const words = historySearchPatterns(typed)!; expect(words, typed).not.toBeNull();
