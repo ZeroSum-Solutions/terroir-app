@@ -34,4 +34,20 @@ describe("the lock that keeps a person on a page with unsent place changes", () 
     await act(async () => root.render(<Probe at={scope} />)); await settle();
     expect(seen.at(-1)).toBe(false);
   });
+  it("comes back on after an unreadable place change when another venue's places can't load", async () => {
+    let down = false;
+    vi.stubGlobal("fetch", vi.fn(async () => down ? new Response("down", { status: 503 }) : Response.json(workspace)));
+    localStorage.setItem(venuePlaceRecoveryKey(user, scope), "{corrupt");
+    await act(async () => root.render(<Probe at={scope} />)); await settle(); expect(seen.at(-1)).toBe(false);
+    down = true; await act(async () => root.render(<Probe at={{ ...scope, venueId: id(77) }} />)); await settle();
+    expect(seen.at(-1)).toBe(true);
+  });
+  it("comes back on when the same venue's places stop loading after a session change", async () => {
+    let down = false;
+    vi.stubGlobal("fetch", vi.fn(async () => down ? new Response("down", { status: 503 }) : Response.json(workspace)));
+    localStorage.setItem(venuePlaceRecoveryKey(user, scope), "{corrupt");
+    await act(async () => root.render(<Probe at={scope} />)); await settle(); expect(seen.at(-1)).toBe(false);
+    down = true; await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed")); }); await settle();
+    expect(seen.at(-1)).toBe(true);
+  });
 });
