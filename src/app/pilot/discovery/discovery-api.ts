@@ -17,11 +17,13 @@ export async function loadDiscovery(query:string,signal?:AbortSignal){
   const params=new URLSearchParams(query);const expected=value.scope.venueId===null?{tenantId:value.scope.tenantId}:{businessId:value.scope.tenantId,venueId:value.scope.venueId};
   for(const key of ["tenantId","businessId","venueId"]){const selected=params.getAll(key);if(selected.length&&(selected.length!==1||selected[0]!==expected[key as keyof typeof expected]))throw new Error("The stock list came back for a different place. Try again.");}return value;
 }
+/** Access ended since the stock on screen was read, so none of it may stay there. */
+function refuseWithoutAccess({status}:Response){if(status===401||status===403)throw new DiscoveryRefusedError(status===401?"Sign in to see the wines in stock.":"This account can't see stock here. Ask an owner to check your role.");}
 export async function requestAdvice(value:AdviceRequest){
   const parsed=adviceRequestSchema.safeParse(value);if(!parsed.success)throw new Error("Check the request and the chosen wines before sending.");
   const request=parsed.data;const body=JSON.stringify(request);
   const response=await fetch(`/api/pilot/discovery/advice${adviceQuery(request.scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body});
-  if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Advice is unavailable. Your stock remains unchanged.");
+  refuseWithoutAccess(response);if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Advice is unavailable. Your stock remains unchanged.");
   const message="Advice response does not match this request.";const result=await responseValue(response,adviceResultSchema,message);
   const sent=new Map(request.context.map(c=>[c.packageId,new Set(c.assertionIds)]));const answered=[...result.candidatePackageIds,...result.excluded.map(e=>e.packageId)];
   // Every wine sent is ranked or left out by name. Only a review because stock changed judges none of them.
@@ -36,7 +38,7 @@ export async function recheckWine(scope:AdviceScope,packageId:string){
   // A POST that only reads, so it can be cut short like any other read, its body included.
   return limitRead(async signal=>{
   const response=await fetch(`/api/pilot/discovery/recheck${adviceQuery(scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal});
-  if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Availability cannot be confirmed. Try again.");
+  refuseWithoutAccess(response);if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Availability cannot be confirmed. Try again.");
   const message="Availability response does not match this wine.";const result=await responseValue(response,recheckResultSchema,message);
   const expected=result.available?`/pilot/${scope.venueId===null?"collection":"service"}${adviceQuery(scope)}`:null;
   if(!sameAdviceScope(result.scope,scope)||result.packageId!==packageId||result.destination!==expected)throw new Error(message);return result;
