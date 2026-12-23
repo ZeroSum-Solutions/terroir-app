@@ -45,7 +45,7 @@ async function readLotIdentities(client: SupabaseClient, scope: VenueScope, lotI
 /**
  * Adds the producer, vintage and size to every item of a count, so a person can tell two vintages of one wine
  * apart. If they can't be read the count is returned as it was. The card on Today and Count then says so and holds
- * the decision. The card in chat shows the names it has, and a decision there doesn't wait.
+ * Confirm and Undo. The card in chat shows the names it has, and a decision there doesn't wait.
  */
 export async function withCountIdentities(client: SupabaseClient, scope: VenueScope, proposal: AnyProposalView): Promise<AnyProposalView> {
   if (proposal.kind !== "count.commit") return proposal;
