@@ -75,6 +75,15 @@ test("validateEnvShape verifies required keys and never prints secret values", (
   }
 });
 
+test("validateEnvShape requires an https app origin", () => {
+  assert.equal(validateEnvShape(validEnv()).checks.NEXT_PUBLIC_APP_URL.valid, true);
+  for (const value of ["http://pilot-candidate.example.com", "http://127.0.0.1:3140"]) {
+    const result = validateEnvShape(validEnv({ NEXT_PUBLIC_APP_URL: value }));
+    assert.equal(result.ok, false, value);
+    assert.equal(result.checks.NEXT_PUBLIC_APP_URL.valid, false, value);
+  }
+});
+
 test("validateEnvShape requires one supported client address header", () => {
   for (const value of ["x-real-ip", "X-Forwarded-For", "cf-connecting-ip"]) {
     assert.equal(validateEnvShape(validEnv({ TERROIR_CLIENT_ADDRESS_HEADER: value })).ok, true, value);

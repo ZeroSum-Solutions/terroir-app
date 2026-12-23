@@ -56,7 +56,8 @@ export function validateEnvShape(env = process.env) {
     ["NEXT_PUBLIC_SUPABASE_URL", (v) => isSafeHttpUrl(v), true],
     ["NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", (v) => OPAQUE_KEY_RE.test(v), true],
     ["SUPABASE_SERVICE_ROLE_KEY", (v) => OPAQUE_KEY_RE.test(v), true],
-    ["NEXT_PUBLIC_APP_URL", (v) => isSafeHttpUrl(v, { originOnly: true }), true],
+    // A production build refuses every write without an https origin (src/lib/auth/redirects.ts).
+    ["NEXT_PUBLIC_APP_URL", (v) => isSafeHttpUrl(v, { originOnly: true }) && new URL(v.trim()).protocol === "https:", true],
     // Unset, every visitor shares one sign-in allowance (src/lib/auth/client-address.ts).
     ["TERROIR_CLIENT_ADDRESS_HEADER", (v) => CLIENT_ADDRESS_HEADERS.has(v.toLowerCase()), true],
     ["NEXT_PUBLIC_SUPABASE_AUTH_COOKIE_NAME", (v) => COOKIE_NAME_RE.test(v), false],
