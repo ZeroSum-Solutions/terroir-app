@@ -397,17 +397,18 @@ test("the end of a run is confirmed by two quiet looks; what cannot be killed or
   assert.deepEqual(killed, []);
 });
 
-test("a slow process list still gets its second quiet look, and a server that look finds is not missed", async () => {
+test("a slow process list still gets its second quiet look, and a server that look finds is not missed", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] }); // only the lists below move the clock
   const slowly = async (looks) => {
     const tables = [[row(10, 1, 10), row(11, 10, 11)], ...looks];
     const tree = trackTree(10, () => {
-      if (tables.length <= looks.length) for (const until = Date.now() + 40; Date.now() < until;) { /* a list slower than the deadline */ }
+      if (tables.length < looks.length) t.mock.timers.tick(1_000); // from the second look on, slower than the deadline
       return tables.shift() ?? [];
     });
     tree.sample();
     let asked = 0;
     const orphans = (rows) => { asked += 1; return { ours: rows.filter((entry) => entry.pid === 12), unsure: [] }; };
-    return { ...await endTree(tree, { kill: () => {}, orphans, within: 60 }), asked };
+    return { ...await endTree(tree, { kill: () => {}, orphans, within: 500 }), asked };
   };
   assert.deepEqual(await slowly([[row(11, 1, 11)], [], []]), { ...left(), asked: 3 });
   assert.deepEqual((await slowly([[row(11, 1, 11)], [], [row(12, 1, 12)]])).pids, [12]);
