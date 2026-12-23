@@ -14,7 +14,7 @@ import { PGTAP_PRELUDE, parseTap } from "../local/verify-phase.mjs";
 import { acquireStackLock } from "./lock.mjs";
 import { forwardMigrations } from "./migrations.mjs";
 import { preflightForwardSuite } from "./sql-suite-plain.mjs";
-import { PSQL_TIMEOUT_MS, assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedQuery, redact, requireNetworkId } from "./stack.mjs";
+import { LEGACY_HISTORY_FLAG, PSQL_TIMEOUT_MS, assertHistoryMatches, assertOwnedStack, candidateStatus, pinnedQuery, redact, requireNetworkId, takeLegacyHistoryFlag } from "./stack.mjs";
 
 export { FORWARD_SUITE_HEADER, plainFileProblem, preflightForwardSuite, sqlStatements } from "./sql-suite-plain.mjs";
 
@@ -129,11 +129,13 @@ export function failedTapLines(text) {
 
 const MODES = new Set(["forward", "rollback", "concurrency", "inventory"]);
 
+/** One mode; forward and rollback read the migration history, so only they take the flag. */
 export function parseArgs(argv) {
-  if (argv.length !== 1 || !MODES.has(argv[0])) {
-    throw new Error(`usage: node scripts/db/sql-suites.mjs <${[...MODES].join("|")}>`);
+  const { rest: [mode, ...extra], allowLegacy } = takeLegacyHistoryFlag(argv);
+  if (extra.length > 0 || !MODES.has(mode) || (allowLegacy && mode !== "forward" && mode !== "rollback")) {
+    throw new Error(`usage: node scripts/db/sql-suites.mjs <${[...MODES].join("|")}> (forward and rollback also take ${LEGACY_HISTORY_FLAG})`);
   }
-  return argv[0];
+  return { mode, allowLegacy };
 }
 
 function walkFiles(dir, root) {
@@ -181,7 +183,7 @@ function assertCleanInventory() {
   }
 }
 
-function runForward() {
+function runForward(history) {
   assertCleanInventory();
   // Every suite is checked before the lock is taken and before any of them runs.
   for (const path of FORWARD_SQL_SUITES) preflightForwardSuite(path);
@@ -193,7 +195,7 @@ function runForward() {
     const owned = { containers: assertOwnedStack(requireNetworkId()) };
     const read = stackReaders(owned, forwardPsql());
     const systemIdentifier = confirmCluster({ read });
-    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned));
+    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned), console.log, history);
     let passed = 0, failed = 0, skipped = 0;
     for (const path of FORWARD_SQL_SUITES) {
       let counts, output = "";
@@ -220,7 +222,7 @@ function runForward() {
   }
 }
 
-function runRollback() {
+function runRollback(history) {
   assertCleanInventory();
   const downCheck = spawnSync("node", ["scripts/check-down-migrations.mjs"], { cwd: REPO_ROOT, stdio: "inherit" });
   if (downCheck.status !== 0) throw new Error(`downs:check failed (exit ${downCheck.status ?? 1})`);
@@ -232,7 +234,7 @@ function runRollback() {
     const owned = { containers: assertOwnedStack(requireNetworkId()) };
     const read = stackReaders(owned);
     const systemIdentifier = confirmCluster({ read });
-    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned));
+    assertHistoryMatches(forwardMigrations(resolve(REPO_ROOT, "supabase/migrations")), pinnedQuery(owned), console.log, history);
     for (const pair of ROLLBACK_ROUNDTRIP_MIGRATIONS) {
       const sql = [
         "BEGIN;",
@@ -261,7 +263,7 @@ function runConcurrency() {
 }
 
 export function main(argv = process.argv.slice(2)) {
-  const mode = parseArgs(argv);
+  const { mode, allowLegacy } = parseArgs(argv);
   assertCleanProcessEnvironment();
   if (mode === "inventory") {
     assertCleanInventory();
@@ -274,8 +276,8 @@ export function main(argv = process.argv.slice(2)) {
   }
   if (mode === "concurrency") return runConcurrency();
   assertCandidateConfig();
-  if (mode === "forward") return runForward();
-  return runRollback();
+  if (mode === "forward") return runForward({ allowLegacy });
+  return runRollback({ allowLegacy });
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

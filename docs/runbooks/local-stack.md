@@ -163,7 +163,7 @@ database container keeps `/var/lib/postgresql/data` on the project's own volume
 `supabase_db_terroir-rebuild-local` (one mount, of type volume; the volume carries this
 project's Supabase CLI label, uses the `local` driver and has no device or bind
 options), the migration history
-(read inside that container, by its full id), and that the database URL reaches the
+(read inside that container, by its full id; see "Migration history" below), and that the database URL reaches the
 same cluster as the database container, a cluster that runs from that data directory.
 Every stack-bound run makes that cluster check, SQL-only runs included, and sends its
 SQL to the inspected container by its full id; each `supabase/tests/*.sql` file is
@@ -662,6 +662,28 @@ migration as split statements, which the bootstrap history check and
 change records the old text of 0166 and is refused the same way. Rebuild either with
 `pnpm db:bootstrap --recreate`, which removes this project's volumes and any synthetic
 data in them.
+
+### Migration history
+
+`pnpm db:bootstrap` and `pnpm db:migrate` record the full text of each migration file.
+Before a run uses the stack, the recorded version, name and md5 of the text of every
+migration are compared with this checkout, in order. Any difference is refused.
+
+A stack built before the text was recorded has NULL there. Its versions and names can
+match while the files it was built from were different, so it is refused too. When
+rebuilding is not an option, for example because the stack holds data to keep, accept it
+for one run by name:
+
+```
+pnpm verify:phase <paths...> --allow-legacy-history
+pnpm db:test:forward --allow-legacy-history
+pnpm db:test:rollback --allow-legacy-history
+```
+
+The run then prints `WARNING: migration file text was NOT compared`. Say so wherever its
+result is reported. The flag has no effect on a history that holds its text, and it never
+accepts a wrong version or name, an empty array, or text recorded for some rows only.
+`db:bootstrap`, `db:migrate`, `agent:viewer` and `demo:restaurant` have no such flag.
 
 ## Hand-built stacks: default privileges
 

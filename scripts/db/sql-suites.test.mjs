@@ -323,3 +323,14 @@ for (const [name, body] of Object.entries(CONTROL_BYTES)) {
     });
   });
 }
+
+test("the runner takes one mode; only forward and rollback take --allow-legacy-history", () => {
+  const { parseArgs } = runner;
+  assert.deepEqual(parseArgs(["forward"]), { mode: "forward", allowLegacy: false });
+  assert.deepEqual(parseArgs(["forward", "--allow-legacy-history"]), { mode: "forward", allowLegacy: true });
+  assert.deepEqual(parseArgs(["--allow-legacy-history", "rollback"]), { mode: "rollback", allowLegacy: true });
+  for (const argv of [
+    [], ["other"], ["forward", "rollback"], ["forward", "--allow-legacy"], ["--allow-legacy-history"],
+    ["concurrency", "--allow-legacy-history"], ["inventory", "--allow-legacy-history"],
+  ]) assert.throws(() => parseArgs(argv), /usage: /, argv.join(" "));
+});

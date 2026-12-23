@@ -110,6 +110,11 @@ export function preState(recreate, workdir, deps = REAL) {
   log("pre-state: no database container and no volumes for this project after recreate (empty)");
 }
 
+/** What this command just built always recorded its file text: a history without it is refused, with no option. */
+export function checkBuiltHistory(migrations, read, log = console.log) {
+  assertHistoryMatches(migrations, read, log);
+}
+
 export function main(argv = process.argv.slice(2)) {
   assertCleanProcessEnvironment();
   assertCandidateConfig();
@@ -145,7 +150,7 @@ export function main(argv = process.argv.slice(2)) {
 
     const post = databaseState();
     console.log(formatState("post-state", post));
-    assertHistoryMatches(migrations, pinnedQuery({ containers }));
+    checkBuiltHistory(migrations, pinnedQuery({ containers }));
     console.log(`db:bootstrap ok: ${post.historyRows} migrations recorded in ${Math.round((Date.now() - started) / 1000)}s`);
   } finally {
     release();

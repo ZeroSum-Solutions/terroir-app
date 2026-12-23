@@ -15,7 +15,7 @@ import {
   BROWSER_SPECS, appPortHeld, failOnStackChange, holdSignals, runPlaywright, superviseChild, trackTree,
 } from "./browser-run.mjs";
 import { assertStackUnchanged } from "./live-stack.mjs";
-import { DATA_DIRECTORY, DB_VOLUME, NETWORK, OWNED_ENDPOINTS } from "../db/stack.mjs";
+import { DATA_DIRECTORY, DB_VOLUME, LEGACY_HISTORY_FLAG, NETWORK, OWNED_ENDPOINTS } from "../db/stack.mjs";
 import * as admission from "./live-suite-admission.mjs";
 import { CANDIDATE, REPO_ROOT } from "./candidate-target.mjs";
 
@@ -43,6 +43,17 @@ test("exactly three browser specs are admitted, named exactly; every other e2e p
     assert.throws(() => classify(["e2e/pilot-scope.test.ts", refused]), /not an admitted browser spec/, refused);
   }
   assert.throws(() => classify(["../e2e/pilot-scope.test.ts"]), /leaves the repository/);
+});
+
+test("--allow-legacy-history is taken for stack runs only, spelled exactly", () => {
+  const allows = (...argv) => phase.parseRun(argv).allowLegacy;
+  assert.equal(allows("supabase/tests/x.sql", LEGACY_HISTORY_FLAG), true);
+  assert.equal(allows(LEGACY_HISTORY_FLAG, "e2e/pilot-scope.test.ts"), true);
+  assert.equal(allows("supabase/tests/x.sql"), false);
+  for (const near of ["--allow-legacy-history=true", "--allow-legacy", "--ALLOW-LEGACY-HISTORY"]) {
+    assert.throws(() => phase.parseRun(["supabase/tests/x.sql", near]), /is not accepted/, near);
+  }
+  assert.throws(() => phase.parseRun(["src/x", LEGACY_HISTORY_FLAG]), /only unit paths were given/);
 });
 
 test("browser specs are never mixed with live suites, in either order; SQL and unit paths may join them", () => {

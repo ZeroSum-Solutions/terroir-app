@@ -1,4 +1,4 @@
-// `pnpm verify:phase <paths...> [--project=<name>]`: the phase proof runner (PLAN.md Phase 0).
+// `pnpm verify:phase <paths...> [--project=<name>] [--allow-legacy-history]`: the phase proof runner (PLAN.md Phase 0).
 //
 // Each path goes to its runner:
 //   the e2e files in BROWSER_SPECS -> Playwright, which starts its own app server on 3140; the
@@ -12,8 +12,10 @@
 // Live and e2e runs get their variables only after the lock is held and the status,
 // containers, history and the cluster behind the database URL are checked; the shared
 // fixture refuses live variables without the marker (./live-verification.mjs).
-// The only flag is `--project=<name>` (Playwright projects, e2e paths only). Every other
-// flag is refused: a flag can select another config, add retries or filter tests out.
+// The flags are `--project=<name>` (Playwright projects, e2e paths only) and
+// `--allow-legacy-history` (runs that use the stack: accept a history that recorded no
+// migration text, and say so). Every other flag is refused: a flag can select another
+// config, add retries or filter tests out.
 //
 // It prints `verify:phase ok passed N skipped 0 failed 0` only when every runner
 // passes, nothing fails or skips, and EVERY requested path and project ran at least
@@ -28,6 +30,7 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { acquireStackLock } from "../db/lock.mjs";
+import { LEGACY_HISTORY_FLAG, takeLegacyHistoryFlag } from "../db/stack.mjs";
 import { admitBrowserSpec, analyzePlaywright, failOnStackChange, holdSignals, readReport, runPlaywright } from "./browser-run.mjs";
 import { CANDIDATE, REPO_ROOT, assertCandidateConfig, assertCleanProcessEnvironment } from "./candidate-target.mjs";
 import { assertStackUnchanged, checkOwnedStack, confirmCluster, recoverLiveJournal, stackReaders, verifyLiveTarget } from "./live-stack.mjs";
@@ -55,7 +58,7 @@ export function classify(argv) {
   for (const arg of argv) {
     if (arg.startsWith("-")) {
       const project = /^--project=([a-z0-9][a-z0-9_-]*)$/i.exec(arg);
-      if (!project) throw new Error(`REFUSING: ${arg} is not accepted. The only flag is --project=<name> (e2e paths).`);
+      if (!project) throw new Error(`REFUSING: ${arg} is not accepted. The only flags are --project=<name> (e2e paths) and ${LEGACY_HISTORY_FLAG}.`);
       if (!groups.projects.includes(project[1])) groups.projects.push(project[1]);
       continue;
     }
@@ -91,6 +94,16 @@ export function classify(argv) {
     throw new Error("REFUSING: browser specs and live suites run separately. Give them to two verify:phase commands.");
   }
   return groups;
+}
+
+/** The classified paths, and whether the run may use a stack whose history recorded no file text. */
+export function parseRun(argv) {
+  const { rest, allowLegacy } = takeLegacyHistoryFlag(argv);
+  const groups = classify(rest);
+  if (allowLegacy && groups.e2e.length + groups.sql.length + groups.live.length === 0) {
+    throw new Error(`REFUSING: ${LEGACY_HISTORY_FLAG} applies to runs that use the stack, but only unit paths were given.`);
+  }
+  return { groups, allowLegacy };
 }
 
 export { analyzePlaywright, assertGuardedLiveSuites };
@@ -283,14 +296,14 @@ export function verdict(results) {
 export function main(argv = process.argv.slice(2)) {
   assertCleanProcessEnvironment();
   assertCandidateConfig();
-  const groups = classify(argv);
+  const { groups, allowLegacy } = parseRun(argv);
   assertPathsExist([...groups.e2e, ...groups.sql, ...groups.live, ...groups.unit]);
   assertGuardedLiveSuites(groups.live);
   if (groups.live.length) assertExactLiveSelection(groups.live);
-  return execute(argv, groups);
+  return execute(argv, groups, { allowLegacy });
 }
 
-async function execute(argv, groups) {
+async function execute(argv, groups, history) {
   const browser = groups.e2e.length > 0;
   const needsLive = browser || groups.live.length > 0;
   const needsStack = groups.sql.length > 0 || needsLive;
@@ -305,7 +318,7 @@ async function execute(argv, groups) {
     if (groups.unit.length) results.push({ runner: "vitest", ...runVitest(groups.unit, out) });
     if (needsStack) {
       console.log(`verify:phase stack: lock held by pid ${process.pid}`);
-      const owned = checkOwnedStack();
+      const owned = checkOwnedStack(console.log, history);
       const { status } = owned;
       // Every statement below goes to the container just inspected (pinned by id), and
       // the cluster in it must be the one behind the canonical URL, SQL-only runs included.
