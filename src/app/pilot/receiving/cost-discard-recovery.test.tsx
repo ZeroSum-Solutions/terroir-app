@@ -5,7 +5,7 @@ import { preparePendingReceipt } from "./pending-receipt";
 import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useReceiving } from "./use-receiving";
 import { privateCostRecordSchema, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
-import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
+import { receiptSubmissionSchema, scopeStorageKey } from "@/domains/pilot/receiving/review-draft";
 
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const scope = { actorUserId: id(1), businessId: id(2), venueId: id(3), businessName: "Business", venueName: "Venue", role: "owner" };
@@ -332,6 +332,25 @@ describe("a cost discard with a second window open", () => {
     vi.mocked(fetch).mockImplementation(server); await act(async () => value.cost.enable()); const kept = pointer(); expect(kept).not.toBeNull();
     await act(async () => { expect(await other.value.cost.retryRetention()).toBe(false); });
     expect(pointer()).toBe(kept); expect(records.size).toBe(1); expect(other.value.notice).toBe(CHANGED);
+  });
+  const foreign = () => JSON.stringify({ version: 1, scope: partition, id: id(90), revision: 1, state: "draft" });
+  const pointerKey = () => scopeStorageKey(partition, "private-record");
+  it("doesn’t put a first cost back when another window recovered and discarded it before the answer came", async () => {
+    await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
+    const arrive = holdNextWrite("save"); await act(async () => { void value.cost.enable(); }); await settle();
+    expect(record?.state).toBe("draft"); expect(pointer()).toBeNull();
+    const other = await openSecond(); expect(other.value.cost.record?.id).toBe(record!.id);
+    await act(async () => { expect(await other.value.cost.abandon()).toBe(true); }); expect(record?.state).toBe("abandoned"); expect(pointer()).toBeNull();
+    await arrive(); expect(pointer()).toBeNull(); expect(value.notice).toBe(CHANGED);
+  });
+  it("doesn’t replace the reference to another window’s cost with a first save", async () => {
+    await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
+    localStorage.setItem(pointerKey(), foreign());
+    await act(async () => value.cost.enable()); expect(pointer()).toBe(foreign()); expect(value.notice).toBe(CHANGED);
+  });
+  it("doesn’t replace the reference to another window’s cost when this window prepares its own", async () => {
+    await enterSix(); localStorage.setItem(pointerKey(), foreign());
+    await act(async () => value.confirm(event)); expect(pointer()).toBe(foreign()); expect(stock).toEqual([]);
   });
 });
 
