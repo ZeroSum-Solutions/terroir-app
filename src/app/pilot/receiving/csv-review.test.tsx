@@ -57,7 +57,7 @@ describe("reviewed CSV rows in actual receiving workflow", () => {
   });
 });
 describe("saying what the numbers of a list count", () => {
-  const WORDS = "The numbers in this list count single bottles or cans, not cases.", LIST = "wine,qty,Ships as,Pack size\nRiver Red,2,CS,12x750ml";
+  const WORDS = "The numbers in this list count single containers, not cases.", LIST = "wine,qty,Ships as,Pack size\nRiver Red,2,CS,12x750ml";
   const box = () => [...container.querySelectorAll("label")].find((label) => label.textContent?.trim() === WORDS)?.querySelector("input") ?? null;
   const area = () => container.querySelector("textarea")!;
   const state = () => ({ ticked: box()!.checked, canLoad: !button("Load the list").disabled });

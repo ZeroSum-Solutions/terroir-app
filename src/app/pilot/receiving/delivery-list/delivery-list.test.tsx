@@ -54,7 +54,7 @@ async function type(selector: string, value: string) { const element = container
   await act(async () => { Object.getOwnPropertyDescriptor(prototype.prototype, "value")!.set!.call(element, value); element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); }); }
 async function tick(label: string) { const box = [...container.querySelectorAll("label")].find((element) => element.textContent?.trim().startsWith(label))!.querySelector<HTMLInputElement>("input")!; await act(async () => box.click()); }
 async function mount() { container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await settle(); }
-async function load(list: string) { await mount(); await click("Paste a delivery list"); await type("textarea", list); await tick("The numbers in this list count single bottles"); await click("Load the list"); }
+async function load(list: string) { await mount(); await click("Paste a delivery list"); await type("textarea", list); await tick("The numbers in this list count single containers"); await click("Load the list"); }
 const row = (n: number) => container.querySelector(`[data-delivery-row="${n}"]`)!;
 const invoice = "Invoice no\tQty\tVintage\tWine\tProducer\nINV-7\t6\t2019\tRiver Red\tExample Estate\nINV-7\t12\t2019\tHill White\tExample Estate\nINV-7\t3\t2019\tValley Rose\tExample Estate";
 
@@ -245,7 +245,7 @@ describe("a delivery the server or the list says no to", () => {
   });
   it("does not show how the last list went over a new one", async () => {
     await load(invoice); await checkAll(); await click("Save 3 wines to stock"); expect(outcome()).toContain("3 wines saved"); expect(row(2).textContent).toContain("6 bottles of Example Estate River Red");
-    await click("Clear this list"); await type("textarea", invoice); await tick("The numbers in this list count single bottles"); await click("Load the list"); expect(outcome()).toBe("");
+    await click("Clear this list"); await type("textarea", invoice); await tick("The numbers in this list count single containers"); await click("Load the list"); expect(outcome()).toBe("");
   });
   it("shows the supplier's own words beside the wine in the last look", async () => {
     await load("Wine,Vintage,Qty,Invoice\nExample Est River Red,2019,6,INV-7"); await click("Use Example Estate River Red · 2019 · 750 ml bottle for row 2"); await tick("Row 2:"); await click("All arrived as ordered"); await click("Check 1 wine before saving");
@@ -274,7 +274,7 @@ describe("a new restaurant entering its opening stock", () => {
   it("takes the next part after the first is saved, and warns if the first part is loaded again", async () => {
     catalog = parcels(2); const enter = async () => { await tick("Select every row"); await click("All arrived as ordered"); await type('[name="list-invoice"]', "Opening stock"); await click("Use for every row"); await click("Check 2 wines before saving"); };
     await load(cellar(2)); await enter(); await click("Save 2 wines to stock"); past = posts.map((body) => ({ packageId: body.packageId, sourceRef: body.sourceRef }));
-    await click("Clear this list"); await type("textarea", cellar(2)); await tick("The numbers in this list count single bottles"); await click("Load the list"); await enter();
+    await click("Clear this list"); await type("textarea", cellar(2)); await tick("The numbers in this list count single containers"); await click("Load the list"); await enter();
     expect(container.querySelectorAll("[data-repeat-invoice]")).toHaveLength(2); expect(text()).toContain("2 wines may already be in stock."); expect(posts).toHaveLength(2);
   });
   it("finds every repeat in a delivery with more wines than one request may name", async () => {

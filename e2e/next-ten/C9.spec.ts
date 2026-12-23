@@ -9,7 +9,7 @@ for (const matrix of MATRIX) test(`C9 retained delivery differences only accepte
     expect(input.rows.some(r => r.accepted === 0) && input.rows.some(r => r.excluded > 0)).toBe(true);
     expect(new Set(input.rows.map(r => r.disposition)).size).toBeGreaterThan(1);
     await island(page, "Paste a delivery list"); await keyFill(page.getByLabel("Delivery list", { exact: true }), input.csv);
-    await keyCheck(page.getByLabel("The numbers in this list count single bottles or cans, not cases.", { exact: true }));
+    await keyCheck(page.getByLabel("The numbers in this list count single containers, not cases.", { exact: true }));
     await keyActivate(page.getByRole("button", { name: "Load the list", exact: true }));
     await c.reload(); await island(page, "Paste a delivery list");
     expect(await page.getByLabel("Delivery list", { exact: true }).inputValue() === input.csv).toBe(true);
