@@ -6,6 +6,7 @@ import { BUSINESS, PROPOSAL, VENUE, countProposalRead, countProposalSummary, cou
 import type { AnyProposalSummary, AnyProposalView } from "@/domains/agents";
 import { AssistantProposalInline } from "./assistant-proposal-inline";
 import { jsonResponse } from "./chat-fetch.test-helper";
+import { CARD_DEADLINE_MS } from "./deadline";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -141,6 +142,41 @@ describe("a count in the chat", () => {
     expect(container.textContent).not.toContain(HELD);
     await act(async () => answer(jsonResponse({ scope, proposal: unnamed() })));
     expect(container.textContent).toContain(HELD);
+  });
+
+  /** A connection that hangs: it ends only when the page gives up on it. */
+  const hang = () => fetchMock.mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+  }));
+  const LOOKING = "Looking up which wines these are";
+
+  it("gives up on a look that hangs, and can be asked again", async () => {
+    vi.useFakeTimers();
+    try {
+      hang();
+      await show(unnamed());
+      expect(container.textContent).toContain(LOOKING);
+      await act(async () => vi.advanceTimersByTimeAsync(CARD_DEADLINE_MS));
+      expect(container.textContent).toContain(HELD);
+      await press("Check the wines again");
+      expect(button("Check the wines again")?.disabled ?? true).toBe(true);
+      await act(async () => vi.advanceTimersByTimeAsync(CARD_DEADLINE_MS));
+      expect(button("Check the wines again")!.disabled).toBe(false);
+      reads(countProposalRead());
+      await press("Check the wines again");
+      expect(button("Confirm")!.disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doesn't take a look that was stopped for one that found nothing", async () => {
+    hang();
+    await show(unnamed());
+    await press("Check the wines again");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain(LOOKING);
+    expect(container.textContent).not.toContain(HELD);
   });
 
   it("doesn't speak of confirming a count that is closed", async () => {

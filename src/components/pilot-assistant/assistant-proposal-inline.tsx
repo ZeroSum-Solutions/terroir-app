@@ -12,6 +12,7 @@ import {
   createAssistantUuid, decideProposal, loadProposalDetail,
   type AssistantScope, type ProposalDecisionAction,
 } from "./assistant-api";
+import { CARD_DEADLINE_MS, TOOK_TOO_LONG, withinDeadline } from "./deadline";
 import { moment, standingOf } from "./decision-order";
 import styles from "./pilot-assistant.module.css";
 
@@ -83,8 +84,9 @@ type Props = {
 export function AssistantProposalInline({ proposal: current, asOf, scope, onUpdated }: Props) {
   const [busyAction, setBusyAction] = useState<ProposalDecisionAction | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  /** Whether a look-up of the wines has ended, however it ended. */
-  const [looked, setLooked] = useState(false);
+  /** The proposal whose wines were looked up to an end. A look that was stopped or left says nothing. */
+  const [lookedFor, setLookedFor] = useState<string | null>(null);
+  const looked = lookedFor === current.id;
   const [reason, setReason] = useState("");
   // Holds until the proposal stands differently, or was asked for since: an older read says nothing about how this ended.
   const [problem, setProblem] = useState<{ at: number; standing: string | null; message: string } | null>(null);
@@ -129,16 +131,17 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
     controllerRef.current = controller;
     const readAt = moment();
     try {
-      const outcome = await loadProposalDetail({ scope, proposalId: current.id, signal: controller.signal });
+      const outcome = await withinDeadline(controller.signal, CARD_DEADLINE_MS, TOOK_TOO_LONG, (signal) => loadProposalDetail({ scope, proposalId: current.id, signal }));
       if (!mountedRef.current || controller.signal.aborted) return;
-      setLoadingDetail(false);
       if (outcome.kind === "ok" && outcome.data.proposal.id === current.id) return onUpdated(outcome.data.proposal, readAt);
       // A decision whose end isn't known matters more than details that didn't load.
       if (!errorMessage) fail(outcome.kind === "ok" ? "The details that loaded were for something else. Try again." : outcome.message);
     } catch {
-      if (mountedRef.current && controllerRef.current === controller) setLoadingDetail(false);
+      // Stopped: whoever stopped it says what comes next.
     } finally {
-      setLooked(true);
+      // A newer look or a decision has its own end.
+      if (mountedRef.current && (controllerRef.current === controller || controllerRef.current === null)) setLoadingDetail(false);
+      if (controllerRef.current === controller && !controller.signal.aborted) setLookedFor(current.id);
     }
   }
 
@@ -146,7 +149,8 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
   // Never while a decision is being sent, which it would end, nor over what became of one.
   const namesMissing = held !== null && (pending || canUndo);
   const lookUpWines = useEffectEvent(async () => { if (namesMissing && busyAction === null && !errorMessage) await readDetails(); });
-  useEffect(() => void lookUpWines(), [current.id, namesMissing, busyAction]);
+  const failed = errorMessage !== null;
+  useEffect(() => void lookUpWines(), [current.id, namesMissing, busyAction, failed]);
 
   async function handleAction(action: ProposalDecisionAction) {
     if (action !== "reject" && !detailsReady) return;

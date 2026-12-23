@@ -151,6 +151,14 @@ describe("a look-up of a count's wines that ends after a newer read", () => {
     expect(merged[0]).toMatchObject({ asOf: 6, proposal: { status: "executed", canUndo: true } });
   });
 
+  it("keeps the names on a newer answer for the same count that has none", () => {
+    const executed = { status: "executed", undoEligible: true, canUndo: true };
+    const merged = inOrder([entry(countProposalRead(), 5)], [entry(countProposalView(executed), 6)]);
+    expect(winesIn(merged)).toEqual([true, true]);
+    expect(merged[0]).toMatchObject({ asOf: 6, proposal: { status: "executed", canUndo: true } });
+    expect(winesIn(inOrder([entry(countProposalRead(), 5)], [entry(countProposalView({ ...executed, digest: `sha256:${"9".repeat(64)}` }), 6)]))).toEqual([false, false]);
+  });
+
   it("names nothing on another count", () => {
     const digest = `sha256:${"9".repeat(64)}`;
     expect(winesIn(inOrder([entry(countProposalView({ digest }), 6)], [entry(countProposalRead(), 5)]))).toEqual([false, false]);
