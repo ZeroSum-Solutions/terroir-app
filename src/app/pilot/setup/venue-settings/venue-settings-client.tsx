@@ -56,7 +56,7 @@ export function VenueSettingsClient() {
    * asked first; at the same version the later question is. An answer about anyone or anything else is dropped.
    *
    * Two reads that were on their way at once can disagree about who may edit, and their order doesn't say which is true
-   * now. Then the page shows only what staff may see, until one more read, asked after both, says otherwise.
+   * now. Then the page shows only what staff may see, until one more check, started after both, says otherwise.
    */
   function take(order: number, settings: VenueSettingsView): VenueSettingsView | null {
     const last = shown.current;
@@ -67,7 +67,7 @@ export function VenueSettingsClient() {
     const now = unsure ? { ...settings, canEdit: false, recordedCurrencies: null } : newer ? settings : last.settings;
     shown.current = { order: newer ? order : last.order, heard: settings.canEdit === now.canEdit ? asked.current : last.heard, settings: now };
     setLoad((previous) => previous.kind === "ready" ? { ...previous, settings: now } : previous);
-    if (unsure) void refresh(now);
+    if (unsure) setAgain((value) => value + 1);
     return now;
   }
 

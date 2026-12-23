@@ -20,14 +20,17 @@ export type FormProps = {
   /** Grows when the person asks to drop their choices while the page is hidden. A save on its way still holds the page. */
   cleared: number;
 };
-/** What the person has chosen, and the stored settings they chose it from. A save names that version. */
-type Draft = { from: VenueSettingsView; values: VenueSettingsValues };
+/**
+ * What the person has chosen, and the stored settings they chose it from. A save names that version. `sent` are the
+ * settings that saves still in doubt changed; it goes with the choices, so one that was given up never comes back.
+ */
+type Draft = { from: VenueSettingsView; values: VenueSettingsValues; sent: Field[] };
 /**
  * What became of the saves made from `version`. `refusal` is the server's words for the last one, if it said no. With
  * `unknown`, one of them got no clear answer: it can still arrive while that version is the stored one. Once a newer
  * one is stored it was made or never will be, and any other save from the same version is refused, so two can never both be made.
  */
-type Problem = { refusal: string | null; unknown: boolean; version: number; /** The settings those saves changed. */ sent: Field[]; unread: boolean };
+type Problem = { refusal: string | null; unknown: boolean; version: number; unread: boolean };
 export type Notice = { tone: "ok" | "risk"; text: string; /** Also shows what is saved now. */ stored: boolean; canCheck: boolean };
 
 const UNKNOWN = "We don’t know if this was saved";
@@ -58,9 +61,17 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   // After a save, the person's own choices move on top of each newer version, whichever read brought it. A setting they
   // sent and then put back is their choice too, so a save that arrives after all can't quietly undo that.
   if (problem && draft && settings.settingsVersion > draft.from.settingsVersion) {
-    const next = { ...valuesOf(settings), ...Object.fromEntries([...problem.sent, ...changedFields(draft.from, draft.values)].map((field) => [field, draft.values[field]])) };
-    setDraft(changedFields(settings, next).length > 0 ? { from: settings, values: next } : null);
+    const next = { ...valuesOf(settings), ...Object.fromEntries([...draft.sent, ...changedFields(draft.from, draft.values)].map((field) => [field, draft.values[field]])) };
+    setDraft(changedFields(settings, next).length > 0 ? { ...draft, from: settings, values: next } : null);
     setStep("edit");
+  }
+  // Someone who is no longer an owner has given up their choices. If they are one again, they start from what is stored
+  // by then. Only a save that may have been made is still worth telling them.
+  if (!settings.canEdit && (draft || step !== "edit" || saved !== null || problem?.refusal)) {
+    setDraft(null);
+    setStep("edit");
+    setSaved(null);
+    setProblem(problem?.unknown ? { ...problem, refusal: null } : null);
   }
 
   const from = draft?.from ?? settings;
@@ -80,7 +91,7 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   }
   function edit(change: Partial<VenueSettingsValues>) {
     const next = { ...values, ...change };
-    setDraft(changedFields(from, next).length > 0 || mayArrive ? { from, values: next } : null);
+    setDraft(changedFields(from, next).length > 0 || mayArrive ? { from, values: next, sent: mayArrive && draft ? draft.sent : [] } : null);
     moveOn("edit");
   }
   function startOver() {
@@ -123,10 +134,12 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
     } else if (sent.code === ACCOUNT_CHANGED) onSomeoneElse(sent.message);
     else {
       const unknown = outcomeUnknown(sent);
-      const earlier = problem?.unknown && problem.version === settingsVersion ? problem.sent : null;
+      const earlier = problem !== null && problem.unknown && problem.version === settingsVersion;
       // "Nothing you entered was saved" is about this save only, and the earlier one may be what is stored.
       const silent = unknown || (earlier && sent.code === "VENUE_SETTINGS_STALE");
-      const after = { refusal: silent ? null : sent.message, unknown: unknown || earlier !== null, version: settingsVersion, sent: [...earlier ?? [], ...changes], unread: false };
+      const after = { refusal: silent ? null : sent.message, unknown: unknown || earlier, version: settingsVersion, unread: false };
+      // Choices cleared while the save was on its way stay cleared, and a 403 says this person is no longer an owner.
+      setDraft((mine) => mine && sent.status !== 403 ? { ...mine, sent: [...earlier ? mine.sent : [], ...changes] } : null);
       if (sent.status === 401 || sent.status === 403) {
         setProblem(after.unknown ? { ...after, refusal: null } : null);
         onRefused(sent.message);

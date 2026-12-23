@@ -789,7 +789,7 @@ describe("a save that is refused for who is asking", () => {
     onRead = (answer) => answer();
     await press(page, "Try again");
     expect(visible(page).querySelector("h2")?.textContent).toBe("Dining room");
-    expect(field(page, "Currency").value).toBe("EUR");
+    expect(field(page, "Currency").value).toBe(code === 401 ? "EUR" : "");
   });
 
   it.each([401, 403, 409])("is not opened again after a %i by a read that was asked before it", async (code) => {
