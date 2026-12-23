@@ -1,4 +1,4 @@
--- 0181 selling prices, as 0184 leaves them (wine_list_guards.test.sql has 0184's own checks). Run as postgres against the bootstrapped candidate; rollback-only. Synthetic data only.
+-- 0181 selling prices, as 0185 leaves them (wine_list_guards.test.sql has 0185's own checks). Run as postgres against the bootstrapped candidate; rollback-only. Synthetic data only.
 -- Needs 0179 (venue settings) and 0180. Two saves at the same moment are serialized on the business row; the race itself
 -- is not staged here, because price rows cannot be deleted afterwards by a live test.
 \set AUTOCOMMIT off
@@ -18,7 +18,7 @@ create temporary table s_results(name text primary key,r jsonb not null);
 grant all on s_ids,s_results to authenticated;
 create function pg_temp.id(p text) returns uuid language sql stable as $$ select id from s_ids where name=p $$;
 create function pg_temp.r(p text) returns jsonb language sql stable as $$ select r from s_results where name=p $$;
--- The price in force, as a page read just now would name it. This suite is about the newest price; 0184's suite sends other ones.
+-- The price in force, as a page read just now would name it. This suite is about the newest price; 0185's suite sends other ones.
 create function pg_temp.in_force(p_approval uuid,p_serving text,p_pour integer) returns uuid language sql stable security definer as $$
  select p.id from public.pilot_wine_prices p join public.pilot_catalog_approvals a on a.id=p_approval and a.package_id=p.package_id and a.business_id=p.owner_tenant_id and a.venue_id=p.venue_id
  where p.serving=p_serving and p.pour_ml is not distinct from p_pour and p.effective_from<=clock_timestamp() order by p.ordinal desc limit 1 $$;
@@ -222,9 +222,9 @@ select is(setup_internal.venue_cost_currencies(pg_temp.id('business'),pg_temp.id
 select throws_ok($down$
 do $$begin
  if to_regprocedure('public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean)') is not null then
- raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_DOWN_0184';end if;
+ raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_DOWN_0185';end if;
 end $$;
-$down$,'55000','WINE_PRICES_DOWN_REQUIRES_DOWN_0184','prices do not go while the guards of 0184 use them');
+$down$,'55000','WINE_PRICES_DOWN_REQUIRES_DOWN_0185','prices do not go while the guards of 0185 use them');
 select throws_ok($down$
 do $$begin
  if exists(select 1 from public.pilot_wine_prices) or exists(select 1 from public.pilot_list_requests where kind='set_prices') then

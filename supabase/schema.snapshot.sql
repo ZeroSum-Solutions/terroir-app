@@ -22937,8 +22937,8 @@ grant execute on function public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb
 
 notify pgrst,'reload schema';
 
--- === 0184_wine_list_guards.sql ===
--- 0184 wine list guards. 0180 and 0181 let a signed-in member call their functions directly, so what the server code
+-- === 0185_wine_list_guards.sql ===
+-- 0185 wine list guards. 0180 and 0181 let a signed-in member call their functions directly, so what the server code
 -- checked before a call did not count. The checks are now here, under the business lock where something is written:
 --  * prices are read for wines on the list now; the history of the others is for an owner who asks for it;
 --  * a price save names the price in force and, for a later start, the time zone the person saw;

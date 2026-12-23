@@ -42,7 +42,7 @@ const sameTarget = (left: ReplaceTarget, right: ReplaceTarget) => left.state ===
 
 /**
  * A first look for the plainest message. The database compares the corrected wine with what the person saw again inside
- * the change (0184), and only that counts. Only a wine that is still on the list is checked: when it is not, this same
+ * the change (0185), and only that counts. Only a wine that is still on the list is checked: when it is not, this same
  * change may already be saved, and the database gives its stored answer or refuses. A corrected wine this list already
  * knows, from any source, is refused.
  */

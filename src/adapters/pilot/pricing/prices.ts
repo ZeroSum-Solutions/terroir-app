@@ -19,7 +19,7 @@ export async function readWinePrices(client: ReceivingDb, venue: VenueRef, packa
 }
 
 /**
- * A first look for the plainest message. The database checks all of this again inside the save (0184), and only that
+ * A first look for the plainest message. The database checks all of this again inside the save (0185), and only that
  * counts: the price in effect, the time zone, one planned change per price and not the same one twice, and that only a
  * bottle gets a bottle price. A line whose newest price is not the one the person saw is left to the database: this same
  * request may already be saved, and then its answer is given.

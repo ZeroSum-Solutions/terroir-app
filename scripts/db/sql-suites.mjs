@@ -107,8 +107,8 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
   name: "0181_wine_prices", up: "supabase/migrations/0181_wine_prices.sql",
   down: "supabase/migrations/down/0181_wine_prices.down.sql",
 }, {
-  name: "0184_wine_list_guards", up: "supabase/migrations/0184_wine_list_guards.sql",
-  down: "supabase/migrations/down/0184_wine_list_guards.down.sql",
+  name: "0185_wine_list_guards", up: "supabase/migrations/0185_wine_list_guards.sql",
+  down: "supabase/migrations/down/0185_wine_list_guards.down.sql",
 }];
 
 /** Python source-contract suites governing multi-session concurrency folders. */

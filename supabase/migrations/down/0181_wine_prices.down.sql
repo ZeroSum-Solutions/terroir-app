@@ -1,9 +1,9 @@
--- Down 0181: refuse while 0184 is installed (run down/0184 first), and while any price or any stored answer of a price
+-- Down 0181: refuse while 0185 is installed (run down/0185 first), and while any price or any stored answer of a price
 -- save exists. Price history is never deleted, and without its answer a save sent twice would be done twice.
 -- The list (0180), costs, stock and venue settings (0179) are not touched; 0179's currency rule counts costs only again.
 do $$begin
  if to_regprocedure('public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean)') is not null then
- raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_DOWN_0184';end if;
+ raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_DOWN_0185';end if;
 end $$;
 -- The grant gate comes first, as in every write here, so a write in progress finishes first.
 select scope_internal.grant_membership_gate(true);

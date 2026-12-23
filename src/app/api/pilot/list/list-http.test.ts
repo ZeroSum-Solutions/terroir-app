@@ -147,7 +147,7 @@ describe("what only an owner may read", () => {
     expect([response.status, await response.json()]).toEqual([200, { accountId: USER, ...planned }]);
   });
 
-  // Which wines are on the list is decided in the database (0184, wine_list_guards.test.sql): here only what is asked.
+  // Which wines are on the list is decided in the database (0185, wine_list_guards.test.sql): here only what is asked.
   it("asks for wines off the list only when an owner's page names them, never for the list or margins", async () => {
     for (const [handler, path, more, offList] of [[pricesGet, "/prices", LISTED, false], [pricesGet, "/prices", `${LISTED}&offList=yes`, true], [marginsGet, "/margins", LISTED, false], [listGet, "", "&view=removed", false]] as const) {
       const { call } = session({ pilot_read_wine_list: (args) => ({ ...list, view: args.p_view }) });

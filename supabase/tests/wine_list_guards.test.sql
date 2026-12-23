@@ -1,4 +1,4 @@
--- 0184 wine list guards. Run as postgres against the bootstrapped candidate; rollback-only. Synthetic data only.
+-- 0185 wine list guards. Run as postgres against the bootstrapped candidate; rollback-only. Synthetic data only.
 -- Every call here is one that a signed-in member can send past the server code, so each check must hold in the database.
 \set AUTOCOMMIT off
 set local terroir.forward_suite = 'on';
@@ -204,6 +204,49 @@ select throws_ok(format($$select pg_temp.page('removed',%L)$$,c.package),'42501'
  (pg_temp.id('gamma-package'),'the removed view is refused before the place is looked at'),(pg_temp.key(999),'whether or not it was ever here')) c(package,label);
 reset role;
 
+-- 5. A deleted or anonymous account. These are the list and price commands of the 0182 suite: they reach main here. Each is
+-- run and undone while the account is normal, so a refusal later is about the account and never about the command.
+select ok(exists(select 1 from pg_trigger where tgname='on_auth_account_unusable' and tgrelid='auth.users'::regclass),'0182 is installed: the cases below need it');
+create temporary table s_calls(n integer generated always as identity,name text,call text,when_gone text,when_off text);
+grant select on s_calls to authenticated;
+insert into s_calls(name,call,when_gone,when_off) select c.name,c.call,'42501 SETUP_AUTH_REQUIRED','42501 SETUP_ACTOR_DISABLED' from (values
+ ('take a wine off the list',$$select public.pilot_list_remove(pg_temp.key(60),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('delta'))$$),
+ ('replace a wine on the list',$$select pg_temp.replace_with(61,'delta',pg_temp.wine('Also New'),'{"state":"new"}')$$),
+ ('put a wine back on the list',$$select public.pilot_list_put_back(pg_temp.key(62),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('import-off'))$$),
+ ('set a price',$$select pg_temp.save(63,null,pg_temp.line('delta',null,null,null,'4800',null))$$)) c(name,call);
+insert into s_calls(name,call,when_gone,when_off) select c.name,c.call,'42501 LIST_DENIED','42501 LIST_DENIED' from (values
+ ('read the wine list',$$select pg_temp.page('listed',null)$$),('read the removed wines',$$select pg_temp.page('removed',null)$$),
+ ('read prices',$$select pg_temp.read(false)$$),('read prices of wines off the list',$$select pg_temp.read(true)$$)) c(name,call);
+-- What a call answers. Whatever it did is undone.
+create function pg_temp.try(p_call text) returns text language plpgsql as $$
+begin
+ execute p_call;
+ raise exception using errcode='ZZ185',message='accepted';
+exception when others then
+ if sqlstate='ZZ185' then return 'accepted';end if;
+ return sqlstate||' '||sqlerrm;
+end $$;
+set local role authenticated;
+select pg_temp.as_user(1);
+select is(pg_temp.try(call),'accepted','normal account: '||name) from s_calls order by n;
+reset role;
+update auth.users set deleted_at=now() where id=pg_temp.user_id(1);
+set local role authenticated;
+select is(pg_temp.try(call),when_gone,'deleted account: '||name) from s_calls order by n;
+reset role;
+update auth.users set deleted_at=null where id=pg_temp.user_id(1);
+set local role authenticated;
+select is(pg_temp.try(call),when_off,'restored account, its actor still off: '||name) from s_calls order by n;
+reset role;
+update public.actors set disabled_at=null where auth_user_id=pg_temp.user_id(1);
+set local role authenticated;
+select is(pg_temp.try(call),'accepted','turned on again by an administrator: '||name) from s_calls order by n;
+reset role;
+update auth.users set is_anonymous=true where id=pg_temp.user_id(1);
+set local role authenticated;
+select is(pg_temp.try(call),when_gone,'anonymous account: '||name) from s_calls order by n;
+reset role;
+
 -- What a save is checked against is read after the lock. Comments are taken out first.
 create function pg_temp.source(f text) returns text language sql stable as $$ select regexp_replace(prosrc,'[-]{2}[^\n]*','','g') from pg_proc where oid=f::regprocedure $$;
 select ok(pg_temp.source('public.pilot_set_wine_prices(uuid,uuid,uuid,text,text,jsonb)') ~ 'list_internal\.begin_write\(.*list_internal\.venue_terms\(.*clock_timestamp\(\).*in_force:=.*into planned .*insert into public\.pilot_wine_prices',
@@ -211,7 +254,7 @@ select ok(pg_temp.source('public.pilot_set_wine_prices(uuid,uuid,uuid,text,text,
 select ok(pg_temp.source('public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb,jsonb)') ~ 'list_internal\.begin_write\(.*list_internal\.lock_listed\(.*list_internal\.targets\(.*public\.pilot_setup_add_wines\(',
  'a replacement looks for its target under the lock');
 
--- The row guard of supabase/migrations/down/0184_wine_list_guards.down.sql, word for word (compared in scripts/db/sql-suites.test.mjs).
+-- The row guard of supabase/migrations/down/0185_wine_list_guards.down.sql, word for word (compared in scripts/db/sql-suites.test.mjs).
 select throws_ok($down$
 do $$begin
  if exists(select 1 from public.pilot_list_requests where (kind='replace' and request ? 'target') or (kind='set_prices' and jsonb_path_exists(request,'$.lines[*].expectedCurrentPriceId'))) then

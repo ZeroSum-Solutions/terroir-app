@@ -1,7 +1,7 @@
--- Down 0184: refuse while any price save or replacement made through it is stored: the older functions cannot answer the
+-- Down 0185: refuse while any price save or replacement made through it is stored: the older functions cannot answer the
 -- same request again. On a database without them the 0180 and 0181 functions return word for word, with one difference
 -- on purpose: pilot_read_wine_prices keeps to wines on the list now, for owners too, so that going back does not show
--- the prices of removed wines again. The other checks of 0184 are gone after this, so the server code goes back with it.
+-- the prices of removed wines again. The other checks of 0185 are gone after this, so the server code goes back with it.
 -- The grant gate comes first, and the table after it, so a save in progress finishes first.
 select scope_internal.grant_membership_gate(true);
 lock table public.pilot_list_requests in access exclusive mode;

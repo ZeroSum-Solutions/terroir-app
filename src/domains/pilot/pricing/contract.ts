@@ -3,7 +3,7 @@ import { z } from "zod";
 import { priceCurrencySchema, priceMinorPattern } from "./money";
 
 /**
- * Selling prices (migrations 0181 and 0184). A wine with no entry in `prices` has no price yet; `current.amountMinor: null`
+ * Selling prices (migrations 0181 and 0185). A wine with no entry in `prices` has no price yet; `current.amountMinor: null`
  * (owners only) means it is no longer sold that way. `next` and `newestPriceId` are given to owners only.
  */
 const UUID = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);

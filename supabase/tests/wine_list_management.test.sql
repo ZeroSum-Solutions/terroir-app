@@ -1,4 +1,4 @@
--- 0180 managing the wine list, as 0184 leaves it (wine_list_guards.test.sql has 0184's own checks). Run as postgres against the bootstrapped candidate; rollback-only.
+-- 0180 managing the wine list, as 0185 leaves it (wine_list_guards.test.sql has 0185's own checks). Run as postgres against the bootstrapped candidate; rollback-only.
 -- Synthetic accounts and wines only. Two removals at the same moment are in the live suite
 -- (src/adapters/pilot/list/wine-list-live.test.ts); this file checks that the business lock comes first.
 \set AUTOCOMMIT off
