@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { readLiveReconciliationWindow } from "../reconciliation";
 import { CLOSE_AT, id, lotRow, NOW, OPEN_AT, SCOPE, stubDb, type TableMap } from "../reconciliation/live-window.fixtures.test-helper";
+import { at, venueWeek } from "../reconciliation/live-window.scenario.test-helper";
 import { readBrief } from ".";
 import { COUNT_LIST, type Row } from "./venue-rows.test-helper";
 
@@ -87,5 +88,25 @@ describe("variance card over the real comparison", () => {
     expect(brief.sources.variance).toBe("ready");
     expect(brief.cards).toHaveLength(1);
     expect(JSON.stringify(brief.cards[0])).toContain("Counted 5,250 ml, 2,250 ml less than records explain");
+  });
+
+  it("names both vintages when one is a bottle short and the other a bottle over, though they may have been mixed up", async () => {
+    const week = venueWeek();
+    week.lot(1, 300, at(1, "10:00"), 5);
+    week.lot(2, 301, at(1, "10:00"), 5);
+    week.count(10, at(18, "23:00"), [{ lot: 1, after: 5 }, { lot: 2, after: 5 }]);
+    week.count(11, at(19, "23:00"), [{ lot: 1, before: 5, after: 4 }, { lot: 2, before: 5, after: 6 }]);
+    const tables: TableMap = { ...week.tables(), [COUNT_LIST]: { data: [], error: null } };
+    // Two vintages of one wine.
+    (tables.stock_lots.data as { disposition: { line: { identity_snapshot: object } } }[]).forEach((lot, index) => Object.assign(lot.disposition.line.identity_snapshot, { wine_id: id(5300), wine_name: "Hill Red", vintage_year: 2021 + index }));
+    const view = await readLiveReconciliationWindow(stubDb(tables).client, SCOPE, { includePos: true }, NOW);
+    expect(view.packages.map((row) => row.status === "available" && [row.variance, row.attributed, row.unexplained, row.candidates.map((item) => item.kind)]))
+      .toEqual([[-750, 0, -750, ["wrong_package_or_vintage"]], [750, 0, 750, ["wrong_package_or_vintage"]]]);
+    const [card] = (await readBrief(stubDb(tables).client, SCOPE, ACCESS, NOW)).cards;
+    expect(card?.title).toBe("2 count results don't match the records");
+    expect(card?.evidence.map((item) => item.label)).toEqual(["Domaine Test · Hill Red · 2021 · 750 ml", "Domaine Test · Hill Red · 2022 · 750 ml"]);
+    expect(card?.evidence.map((item) => item.detail)).toEqual([
+      "Counted 3,000 ml, 750 ml less than records explain", "Counted 4,500 ml, 750 ml more than records explain",
+    ]);
   });
 });
