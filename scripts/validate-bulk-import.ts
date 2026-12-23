@@ -80,8 +80,8 @@
  * PASS_PRECONDITIONS and evaluateVerdict() below. Every reason this script
  * can print "=== RESULT: FAIL ===" is a named entry in that list, checked
  * by evaluateVerdict() — the ONLY function in this file that decides
- * pass/fail and the ONLY call to process.exit() with a validation-derived
- * code. Nothing upstream of it may print "PASS"; nothing upstream of it may
+ * pass/fail, and main() is the ONLY place that turns it into the process's
+ * exit code. Nothing upstream of it may print "PASS"; nothing upstream of it may
  * suppress a reason it would otherwise report. If you are adding a new
  * check, add it to PASS_PRECONDITIONS — not as a one-off condition
  * elsewhere in this file.
@@ -1978,13 +1978,16 @@ function main() {
   syncFailuresReport(state);
   writeChunkPlanToDisk(state);
 
-  process.exit(verdict.pass ? 0 : 1);
+  // Set the code and return; do not call process.exit() here. Exiting while V8
+  // still compiles in the background can deadlock Node 24, so the finished
+  // validator sometimes hung until its caller timed out.
+  process.exitCode = verdict.pass ? 0 : 1;
 }
 
 // Guarded like scripts/fixtures/generate-partner-cellar.mjs's isMain check —
 // lets a test import splitLogicalRecords()/AmbiguousRecordSplitError for
-// focused unit coverage without main()'s process.exit() firing as an
-// import side effect. End-to-end assertions still drive this file as a
+// focused unit coverage without main() running and setting the exit code as
+// an import side effect. End-to-end assertions still drive this file as a
 // subprocess (see src/test/fixtures/validate-bulk-import.test.ts) so they
 // exercise the real CLI, not a reimplementation.
 const isMain = process.argv[1] && (() => {
