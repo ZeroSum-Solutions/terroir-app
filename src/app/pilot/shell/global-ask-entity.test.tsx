@@ -38,6 +38,20 @@ const click = (label: string) => act(async () => { const button = find(label); i
 const chip = () => container.querySelector('[data-testid="assistant-context-badge"]')?.textContent;
 const screens = () => fetchMock.mock.calls.map(([, init]) => (JSON.parse(String((init as RequestInit).body)) as { screen: unknown }).screen);
 const answers = (turn = 1, venueId = VENUE) => fetchMock.mockResolvedValueOnce(jsonResponse(answerJson(CHAT, turn, `Answer ${turn}.`, venueId)));
+const notes = () => [...container.querySelectorAll("[data-resend-context]")].map((item) => item.textContent);
+const describedBy = (label: string) => container.querySelector(`[id="${find(label)?.getAttribute("aria-describedby")}"]`)?.textContent;
+const openPast = async (id: string) => {
+  await click("Past chats");
+  await act(async () => container.querySelector<HTMLButtonElement>(`[data-chat="${id}"] button`)!.click());
+};
+async function ask(text: string) {
+  const box = container.querySelector<HTMLInputElement>('input[type="text"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, text);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("Ask");
+}
 const fails = () => fetchMock.mockResolvedValueOnce(jsonResponse({ message: "Unavailable." }, 503));
 
 beforeEach(() => {
@@ -239,6 +253,80 @@ describe("asking about what is on screen", () => {
     expect(screens()).toEqual([withBottle(first), withBottle(first), withBottle(first)]);
   });
 
+  const STARTER_NOTE = "We may already have “Which bottles are open?”, so tapping it sends it as it was, about Service · Reserve, 2021, Bin A5. Start a new chat to ask about what’s on screen now.";
+  it.each([["another bottle was chosen", () => render(second), withBottle(second)], ["its bottle was removed", () => click(REMOVE), { route: ROUTE }]] as const)(
+    "says which bottle a starter is about before it is tapped again after %s, with other text in the box", async (_when, change, now) => {
+      fails(); fails(); answers();
+      await render(first);
+      await click("Ask Terroir");
+      await click("Which bottles are open?");
+      expect(notes()).toEqual([]);
+      await change();
+      // The starter's own words are in the message box now, so the note there covers both.
+      expect(notes().filter((note) => note?.startsWith("We may already have"))).toHaveLength(1);
+      expect(describedBy("Which bottles are open?")).toContain("about Service · Reserve, 2021, Bin A5");
+      await ask("Something else");
+      expect(notes()).toEqual([STARTER_NOTE]);
+      expect(describedBy("Which bottles are open?")).toBe(STARTER_NOTE);
+      expect(describedBy("What's in stock here?")).toBeUndefined();
+      await click("Which bottles are open?");
+      expect(screens()).toEqual([withBottle(first), now, withBottle(first)]);
+      expect(notes()).toEqual([]);
+    });
+
+  it("asks a starter about what is on screen in a new chat, as its note says", async () => {
+    fails(); fails(); answers();
+    await render(first);
+    await click("Ask Terroir");
+    await click("Which bottles are open?");
+    await render(second);
+    await ask("Something else");
+    await click("New chat");
+    expect(notes()).toEqual([]);
+    await click("Which bottles are open?");
+    expect(screens().at(-1)).toEqual(withBottle(second));
+  });
+
+  it("names the short button when a chat is open, and says nothing while the screen names the same bottle", async () => {
+    answers(1); fails(); fails();
+    await render(first);
+    await click("Ask Terroir");
+    await ask("Hello");
+    await click("Open bottles");
+    await ask("Something else");
+    expect(notes()).toEqual([]);
+    await render(second);
+    // Both lost questions were about the first bottle: the starter, and the one in the message box.
+    expect(notes()).toEqual([expect.stringContaining("Retry asks about"), expect.stringContaining("We may already have “Open bottles”, so tapping it"),
+      expect.stringContaining("We may already have this question")]);
+    expect(describedBy("Open bottles")).toBe(notes()[1]);
+  });
+
+  it.each(["answered", "pending"] as const)("keeps a bottle removed when the turn the server holds, now %s, is another tab's", async (status) => {
+    const chats = chatServer([{ chat: pastChat(CHAT, "What is in stock?"), turns: [storedTurn(1)] }]);
+    vi.stubGlobal("fetch", chats.fetch);
+    await render(first);
+    await click("Ask Terroir");
+    await openPast(CHAT);
+    await click(REMOVE);
+    const store = (now: "answered" | "pending", personText: string) => chats.held.set(CHAT, {
+      chat: { ...pastChat(CHAT, "What is in stock?"), lastTurn: 2 },
+      turns: [storedTurn(1), storedTurn(2, { personText, ...(now === "pending" ? { status: now, replyText: null, resultKind: null } : {}) })],
+    });
+    chats.turn.mockImplementationOnce((body) => {
+      store(status, String(body.message));
+      return jsonResponse({ code: "changed", message: "Changed." }, 409);
+    });
+    await click("Open bottles");
+    await click("Reload chat");
+    expect(chip()).toBe("Service");
+    if (status === "answered") return;
+    store("answered", "Which bottles are open?");
+    await click("Reload chat");
+    expect(container.textContent).toContain("Reply 2.");
+    expect(chip()).toBe("Service");
+  });
+
   it("retries without a bottle when it was asked without one", async () => {
     fails(); answers();
     await render(first);
@@ -283,6 +371,15 @@ describe("asking about what is on screen", () => {
     expect(chip()).toBe("Service");
     await click("Which bottles are open?");
     expect(screens()).toEqual([withBottle(first), { route: ROUTE }]);
+  });
+
+  it.each([["delivery", "Delivery DOC-204"], ["package", "Reserve, 2021, 750 ml"]] as const)("carries a chosen %s the same way", async (kind, label) => {
+    answers();
+    await render({ ...first, kind, label });
+    await click("Ask Terroir");
+    expect(chip()).toBe(`Service · ${label}`);
+    await click("Which bottles are open?");
+    expect(screens()).toEqual([{ route: ROUTE, entity: { kind, id: first.id } }]);
   });
 
   it("shows words, not an id, when the page has no name for it", async () => {

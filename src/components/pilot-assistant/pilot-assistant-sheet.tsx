@@ -8,7 +8,7 @@ import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 import type { AssistantEntityContext, AssistantScope, PastChat } from "./assistant-api";
 import { AssistantThreadItem } from "./assistant-thread-item";
 import { AssistantPendingItem } from "./assistant-pending-item";
-import { ContextChip, ResendContext } from "./context-chip";
+import { ContextChip, ResendContext, resendAbout } from "./context-chip";
 import { PastChats } from "./past-chats";
 import { NOTICE_ACTIONS, type RemovedEntity } from "./turn-attempt";
 import { useAssistantConversation } from "./use-assistant-conversation";
@@ -58,6 +58,13 @@ export function PilotAssistantSheet({
   });
   const onScreen = { route, entity: selectedEntity };
   const { locked, pending } = state;
+  // A starter sends its own words, so it says for itself when they would go again as they were. The message box's note speaks for the same words.
+  const inBox = state.resendOf(state.draft), boxNoteId = `${inputId}-resend`;
+  const starters = STARTER_PROMPTS.map((starter, index) => {
+    const again = state.resendOf(starter.prompt), own = again !== inBox;
+    const noteId = resendAbout(again, onScreen) === null ? undefined : own ? `${boxNoteId}-${index}` : boxNoteId;
+    return { ...starter, noteId, again: own ? again : null };
+  });
   const [pastOpen, setPastOpen] = useState(false);
   // Where New chat was chosen: the last chat is offered only until then.
   const [startedAfreshIn, setStartedAfreshIn] = useState<string | null>(null);
@@ -285,12 +292,13 @@ export function PilotAssistantSheet({
                   <ChevronRight className={styles.starterArrow} aria-hidden="true" />
                 </button>
               ) : null}
-              {STARTER_PROMPTS.map(({ prompt, title, subtitle, icon: Icon }) => (
+              {starters.map(({ prompt, title, subtitle, icon: Icon, noteId }) => (
                 <button
                   key={prompt}
                   type="button"
                   className={styles.starterCard}
                   aria-label={title}
+                  aria-describedby={noteId}
                   disabled={locked}
                   onClick={() => send(prompt)}
                 >
@@ -323,11 +331,12 @@ export function PilotAssistantSheet({
 
       {!isEmpty ? (
         <div className={styles.quickStrip} role="group" aria-label="Quick starter questions">
-          {STARTER_PROMPTS.map(({ prompt, chip }) => (
+          {starters.map(({ prompt, chip, noteId }) => (
             <button
               key={prompt}
               type="button"
               className={styles.quickChip}
+              aria-describedby={noteId}
               disabled={locked}
               onClick={() => send(prompt)}
             >
@@ -338,7 +347,12 @@ export function PilotAssistantSheet({
       ) : null}
 
       <div className={styles.composerDock}>
-        <ResendContext attempt={state.resends.box} onScreen={onScreen} className={styles.resendNote}>
+        {starters.map(({ prompt, title, chip, noteId, again }) => (
+          <ResendContext key={prompt} attempt={again} onScreen={onScreen} id={noteId} className={styles.resendNote}>
+            {(about) => `We may already have “${isEmpty ? title : chip}”, so tapping it sends it as it was, about ${about}. Start a new chat to ask about what’s on screen now.`}
+          </ResendContext>
+        ))}
+        <ResendContext attempt={inBox} onScreen={onScreen} id={boxNoteId} className={styles.resendNote}>
           {(about) => `We may already have this question, so Ask sends it as it was, about ${about}. Start a new chat to ask about what’s on screen now.`}
         </ResendContext>
         <form className={styles.composer} onSubmit={handleSubmit}>

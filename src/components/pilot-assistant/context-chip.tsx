@@ -38,12 +38,18 @@ export function ContextChip({ route, entity, onDrop }: OnScreen & { onDrop?: Mou
   );
 }
 
-/** Says what a question sent again is about, when that isn't what the chip names. */
-export function ResendContext({ attempt, onScreen, className, children }: {
-  attempt: TurnAttempt | null; onScreen: OnScreen; className?: string; children: (about: string) => string;
-}) {
+/** What a question sent again is about, in words, or null when that is what the chip names. */
+export function resendAbout(attempt: TurnAttempt | null, onScreen: OnScreen): string | null {
   if (!attempt) return null;
   const asked = { route: attempt.screen.route, entity: attempt.about };
   const same = pageLabel(asked.route) === pageLabel(onScreen.route) && asked.entity?.kind === onScreen.entity?.kind && asked.entity?.id === onScreen.entity?.id;
-  return same ? null : <p className={className} data-resend-context="">{children(aboutWords(asked))}</p>;
+  return same ? null : aboutWords(asked);
+}
+
+/** Says it beside the button that sends the question again. */
+export function ResendContext({ attempt, onScreen, id, className, children }: {
+  attempt: TurnAttempt | null; onScreen: OnScreen; id?: string; className?: string; children: (about: string) => string;
+}) {
+  const about = resendAbout(attempt, onScreen);
+  return about === null ? null : <p id={id} className={className} data-resend-context="">{children(about)}</p>;
 }

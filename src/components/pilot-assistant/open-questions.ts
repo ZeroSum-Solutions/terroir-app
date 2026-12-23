@@ -46,7 +46,18 @@ export function remember(open: readonly OpenQuestion[], attempt: TurnAttempt, se
     { attempt: before?.unsure ? before.attempt : attempt, sentAt, unsure: unsure || before?.unsure === true, held: before?.held === true }];
 }
 
-/** What a chat read from the server says about the questions asked in it: those still open, those answered, and the texts that must leave the message box. */
+/**
+ * What a chat read from the server says about the questions asked in it: those
+ * still open, those answered, and the texts that must leave the message box.
+ *
+ * Stored turns carry no screen, so one the server refused as `changed` can look
+ * like its own although another tab asked it. Its words leave the box, but it
+ * is not taken as answered, so what was removed from it stays removed.
+ *
+ * A question the chat doesn't hold is let go, and its words asked again are a
+ * new question about what is on screen. If the first request still arrives
+ * before that one, the server refuses the second as `changed` and says so.
+ */
 export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversationData, startKey?: string): { open: OpenQuestion[]; answered: TurnAttempt[]; taken: string[] } {
   const id = chat.conversation.id, taken: string[] = [], answered: TurnAttempt[] = [];
   const left = open.flatMap((item): OpenQuestion[] => {
@@ -55,15 +66,19 @@ export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversati
     if (!stored || stored.status === "failed") return [];
     taken.push(item.attempt.message);
     if (stored.status !== "pending") {
-      answered.push(item.attempt);
+      if (item.unsure) answered.push(item.attempt);
       return [];
     }
-    return [{ ...item, unsure: true, held: true, attempt: { ...item.attempt, conversationId: id, startKey: undefined } }];
+    return [{ ...item, unsure: true, held: true, attempt: { ...item.attempt, conversationId: id, startKey: undefined, removed: item.unsure ? item.attempt.removed : null } }];
   });
   return { open: left, answered, taken };
 }
 
-/** Leaving a chat: the questions that nobody can settle from the next one, and the rest. */
+/**
+ * Leaving a chat: the questions that nobody can settle from the next one, and
+ * the rest. A removal made for a lost one then lasts one more question, even if
+ * its answer turns up later. The chip shows that, and nothing extra is sent.
+ */
 export function leaveBehind(open: readonly OpenQuestion[]): { open: OpenQuestion[]; lost: string[] } {
   const stays = (item: OpenQuestion) => item.held || !item.unsure;
   return { open: open.filter(stays), lost: open.filter((item) => !stays(item)).map((item) => item.attempt.message) };

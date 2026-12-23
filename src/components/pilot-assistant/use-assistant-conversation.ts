@@ -385,12 +385,13 @@ export function useAssistantConversation(params: {
     conversationId, entries, pending, draft, setDraft, alert, notice: said,
     busy: phase === "asking" || phase === "stopping", stopping: phase === "stopping", locked: phase !== "idle" || held,
     canRetry: failedAttempt !== null, retryOpensChat: failedAttempt?.kind === "reload" && failedAttempt.target.id === undefined,
-    /** The very questions that Retry, Send again and Ask would send as they were first asked. */
+    /** The very questions that Retry and Send again would send as they were first asked. */
     resends: {
       retry: failedAttempt?.kind === "turn" ? failedAttempt : null,
       overdue: said?.action === "resend" ? overdue?.attempt ?? null : null,
-      box: phase === "idle" ? heldBefore(open, asAsked(draft.trim())) : null,
     },
+    /** The earlier try that these words would send again as it was: from the message box, or from a starter button. */
+    resendOf: (words: string) => (phase === "idle" ? heldBefore(open, asAsked(words.trim())) : null),
     canStartNew: conversationId !== null || entries.length > 0 || alert !== null || notice !== null,
     sendText, stop, reload, newChat, chatForgotten, retry, act, updateProposal,
   };
