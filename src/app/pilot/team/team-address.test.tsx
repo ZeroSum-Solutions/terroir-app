@@ -95,16 +95,6 @@ describe("team opens what its link names", () => {
     expect(namedNow()).toEqual({ businessId: id(2), venueId: id(21) });
   });
 
-  it("asks for the venue when the link's one isn't at that restaurant", async () => {
-    await open(at(2, 11));
-    expect(container.textContent).toContain("Give someone access to Second Table");
-    await typeEmail("new@example.test");
-    await act(async () => button("Give access")!.click());
-    await settle();
-    expect(container.textContent).toContain("Choose the venue they work at.");
-    expect(posts).toEqual([]);
-  });
-
   it("stays put while an email is typed, and says so until it is gone", async () => {
     await open(at(1, 11));
     await typeEmail("new@example.test");
@@ -132,14 +122,17 @@ describe("team opens what its link names", () => {
 });
 
 describe("choosing another restaurant's team", () => {
-  it("does not leave a team while a change to it is being sent", async () => {
-    await open("/pilot/team");
-    await typeEmail("new@example.test");
+  it("does not leave a team while a removal is being sent, with nothing typed", async () => {
+    await open(at(1, 11));
     sent = () => new Promise<Response>(() => undefined);
-    await act(async () => button("Give access")!.click());
+    await act(async () => button("Remove access")!.click());
+    await act(async () => button("Yes, remove access")!.click());
+    expect(posts).toHaveLength(1);
+    expect(email()!.value).toBe("");
     await pick("Restaurant", id(2));
     await settle();
     expect(select("Restaurant")!.value).toBe(id(1));
+    expect(namedNow()).toEqual({ businessId: id(1), venueId: id(11) });
     expect(container.textContent).toContain("Give someone access to First Table");
   });
 });

@@ -2,6 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { openAt } from "./address.test-helper";
 import { SetupClient } from "./setup-client";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
@@ -16,6 +17,7 @@ let status: () => Response;
 let sent: () => Response | Promise<Response>;
 let root: Root, container: HTMLDivElement;
 beforeEach(() => {
+  openAt("/");
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   sessionStorage.clear();
   sent = () => new Promise<Response>(() => undefined);
