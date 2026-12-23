@@ -31,7 +31,7 @@ const columns = "receipt_id,owner_tenant_id,venue_id,source_ref,received_at,corr
 const scoped = { receipt_id: receivingId, owner_tenant_id: receivingId, venue_id: receivingId };
 const headSchema = z.object({ ...scoped, received_at: z.string() });
 const searchedSchema = headSchema.extend({ package_id: receivingId, source_ref: z.string(),
-  producer: z.string().nullable(), wine: z.string().nullable(), vintage: z.string().nullable() });
+  identity_snapshot: z.object({ producer_name: z.string(), wine_name: z.string(), vintage_year: z.number().int().nullable() }) });
 const correctingSchema = z.object({ ...scoped, corrects_receipt_id: receivingId });
 const rowSchema = z.object({ ...scoped,
   source_ref: z.string(), received_at: z.string(), corrects_receipt_id: receivingId.nullable(), package_id: receivingId,
@@ -115,7 +115,7 @@ async function readCheckedHeads(client: ReceivingDb, scope: PilotScope, filter: 
   let from = after && receiptsAfter(after);
   for (let reads = 0; heads.size <= HISTORY_PAGE_RECEIPTS; reads += 1) {
     if (reads === SEARCH_READS) throw new ReceivingAdapterError(SEARCH_TOO_LONG);
-    let query = matching(client, scope, filter, "receipt_id,owner_tenant_id,venue_id,received_at,package_id,source_ref,producer:identity_snapshot->>producer_name,wine:identity_snapshot->>wine_name,vintage:identity_snapshot->>vintage_year");
+    let query = matching(client, scope, filter, "receipt_id,owner_tenant_id,venue_id,received_at,package_id,source_ref,identity_snapshot");
     for (const word of words) query = query.or(wordFilter(word));
     if (from) query = query.or(from);
     const found = rowsOf(await query.order("package_id").limit(LINE_PAGE), searchedSchema, scope);
@@ -124,7 +124,8 @@ async function readCheckedHeads(client: ReceivingDb, scope: PilotScope, filter: 
       const key = `${row.receipt_id}:${row.package_id}`;
       if (seen.has(key) || row.receipt_id === after?.receiptId) throw new ReceivingAdapterError("receipt_history_scope_or_duplicate");
       seen.add(key);
-      if (checks.every(({ year, text }) => [row.source_ref, row.producer, row.wine].some((value) => value !== null && text.test(value)) || year !== null && row.vintage === year)) {
+      const { producer_name, wine_name, vintage_year } = row.identity_snapshot;
+      if (checks.every(({ year, text }) => [row.source_ref, producer_name, wine_name].some((value) => text.test(value)) || year !== null && String(vintage_year) === year)) {
         heads.set(row.receipt_id, { receiptId: row.receipt_id, receivedAt: row.received_at });
       }
     }

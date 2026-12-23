@@ -13,10 +13,7 @@ import {
 } from "@/lib/supabase/config";
 import { cn } from "@/lib/utils";
 import { parseRenderableTheme, themeCssVariables } from "@/lib/branding/theme";
-import {
-  buildBinCodesByWine,
-  type PublicBinCodeRow,
-} from "./public-bin-codes";
+import { buildBinCodesByWine, type PublicBinCodeRow } from "./public-bin-codes";
 import { formatMenuFreshness, newestValidTimestamp } from "./menu-freshness";
 import { PublicMenuShare } from "./public-menu-share";
 
