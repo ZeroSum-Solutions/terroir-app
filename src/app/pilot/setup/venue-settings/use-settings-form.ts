@@ -1,156 +1,143 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { VenueSettingsView } from "@/domains/pilot/venue-settings/contract";
 import type { VenueSettingsValues } from "@/domains/pilot/venue-settings/save-request";
+import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 import { outcomeUnknown, useAnswerGuard, useLeaveGuard } from "../setup-api";
-import { clearPending, keepPending, readPending, type PendingSave } from "./pending-save";
 import { sendSave } from "./settings-api";
-import { changedFields, ownChanges, valuesOf } from "./settings-words";
+import { changedFields, valuesOf, type Field } from "./settings-words";
 
-/** `stored` also shows what is saved now, beside the person's own choices. */
-export type Notice = { tone: "ok" | "risk"; text: string; stored?: boolean };
 export type FormProps = {
   /** The newest settings the page has. The page owns them; this form never keeps a copy of its own. */
   settings: VenueSettingsView;
   /** Reads them again. Null when they could not be read, or the page has moved on. */
   refresh: () => Promise<VenueSettingsView | null>;
-  onSaved: (settings: VenueSettingsView) => void;
-  onSignedOut: () => void;
+  /** Another account is signed in now, so this one's page has to go. */
+  onSomeoneElse: (message: string) => void;
+  /** This account may not save here now, so the page is hidden until the server says what it may see. */
+  onRefused: (message: string) => void;
+  /** Grows when the person asks to drop their choices while the page is hidden. A save on its way still holds the page. */
+  cleared: number;
 };
-/**
- * edit, check: ordinary work. unconfirmed: a save was sent and nobody knows if it was made; it can only be sent again
- * as it was, or given up after looking. unread: the save was answered, but what is stored now could not be read.
- */
-type Step = "edit" | "check" | "unconfirmed" | "unread";
 /** What the person has chosen, and the stored settings they chose it from. A save names that version. */
 type Draft = { from: VenueSettingsView; values: VenueSettingsValues };
+/**
+ * What became of the saves made from `version`. `refusal` is the server's words for the last one, if it said no. With
+ * `unknown`, one of them got no clear answer: it can still arrive while that version is the stored one. Once a newer
+ * one is stored it was made or never will be, and any other save from the same version is refused, so two can never both be made.
+ */
+type Problem = { refusal: string | null; unknown: boolean; version: number; /** The settings those saves changed. */ sent: Field[]; unread: boolean };
+export type Notice = { tone: "ok" | "risk"; text: string; /** Also shows what is saved now. */ stored: boolean; canCheck: boolean };
 
-export function useSettingsForm({ settings, refresh, onSaved, onSignedOut }: FormProps) {
-  const account = settings.accountId;
-  const [pending, setPending] = useState<PendingSave | null>(() => settings.canEdit ? readPending(account, settings) : null);
-  const [step, setStep] = useState<Step>(pending ? "unconfirmed" : "edit");
+const UNKNOWN = "We don’t know if this was saved";
+function problemNotice({ refusal, unknown, unread, version }: Problem, settings: VenueSettingsView): Notice {
+  // Nothing tells whose save the newer version was, also when it holds the same choices. So it is shown and never called theirs.
+  if (settings.settingsVersion > version) return { tone: "risk", text: unknown || refusal === null ? "We couldn’t confirm that save. Look at what is saved now." : refusal, stored: true, canCheck: false };
+  const doubt = !unknown ? null : refusal !== null ? "We also don’t know if your earlier save was made. It may still go through."
+    : unread ? `${UNKNOWN}, and we can’t show what is saved now.` : `${UNKNOWN}. It isn’t there yet, but it may still go through. If you save again, only one of the two can be made.`;
+  const words = [refusal, doubt, unread && refusal !== null ? "We can’t show what is saved now." : null];
+  return { tone: "risk", text: words.filter(Boolean).join(" "), stored: false, canCheck: unknown || unread };
+}
+function savedNotice(version: number, settings: VenueSettingsView): Notice {
+  const text = version >= settings.settingsVersion ? "Saved." : "Your earlier save went through, and the settings have changed since. This is what is saved now.";
+  return { tone: "ok", text, stored: false, canCheck: version > settings.settingsVersion };
+}
+
+export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, cleared }: FormProps) {
+  const [step, setStep] = useState<"edit" | "check">("edit");
   const [draft, setDraft] = useState<Draft | null>(null);
-  /** The person's own choices from a refused save, until they can be put beside what is stored now. */
-  const [carried, setCarried] = useState<Partial<VenueSettingsValues>>({});
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  /** The version the last save was confirmed as. */
+  const [saved, setSaved] = useState<number | null>(null);
+  const [clearedAt, setClearedAt] = useState(cleared);
   const working = useRef(false);
   const answerGuard = useAnswerGuard();
+
+  // After a save, the person's own choices move on top of each newer version, whichever read brought it. A setting they
+  // sent and then put back is their choice too, so a save that arrives after all can't quietly undo that.
+  if (problem && draft && settings.settingsVersion > draft.from.settingsVersion) {
+    const next = { ...valuesOf(settings), ...Object.fromEntries([...problem.sent, ...changedFields(draft.from, draft.values)].map((field) => [field, draft.values[field]])) };
+    setDraft(changedFields(settings, next).length > 0 ? { from: settings, values: next } : null);
+    setStep("edit");
+  }
 
   const from = draft?.from ?? settings;
   const values = draft?.values ?? valuesOf(settings);
   const changes = changedFields(from, values);
-  const unfinished = settings.canEdit && (busy || pending !== null || changes.length > 0 || Object.keys(carried).length > 0);
+  const unfinished = settings.canEdit && (busy || changes.length > 0);
   useLeaveGuard(unfinished);
-  // Someone who may no longer change these has nothing to send again.
-  useEffect(() => {
-    if (settings.canEdit) return;
-    const left = readPending(account, settings);
-    if (left) clearPending(account, left);
-  }, [account, settings]);
 
+  /** A save without an answer can still be made. */
+  const mayArrive = problem !== null && problem.unknown && settings.settingsVersion === problem.version;
+
+  /** Ends what was said about the last save, except that it can still arrive. */
+  function moveOn(next: "edit" | "check") {
+    setStep(next);
+    setSaved(null);
+    setProblem(mayArrive ? { ...problem, refusal: null } : null);
+  }
   function edit(change: Partial<VenueSettingsValues>) {
     const next = { ...values, ...change };
-    setDraft(changedFields(from, next).length > 0 ? { from, values: next } : null);
-    setNotice(null);
-  }
-  function go(next: Step) {
-    setStep(next);
-    setNotice(null);
+    setDraft(changedFields(from, next).length > 0 || mayArrive ? { from, values: next } : null);
+    moveOn("edit");
   }
   function startOver() {
     setDraft(null);
-    go("edit");
-  }
-  /** Puts the person's own choices on top of newer stored settings. False when they are all stored already. */
-  function rebase(own: Partial<VenueSettingsValues>, onto: VenueSettingsView): boolean {
-    const next = { ...valuesOf(onto), ...own };
-    const differs = changedFields(onto, next).length > 0;
-    setDraft(differs ? { from: onto, values: next } : null);
-    setCarried({});
-    setStep("edit");
-    return differs;
+    moveOn("edit");
   }
 
-  /** One send or check at a time. The work stops touching the page once the page or the session has moved on. */
+  if (clearedAt !== cleared) {
+    setClearedAt(cleared);
+    startOver();
+  }
+
+  /** One send or check at a time. It always ends, and touches nothing once the page or the session has moved on. */
   async function work(run: (here: () => boolean) => Promise<void>) {
     if (working.current) return;
     working.current = true;
-    const here = answerGuard();
     setBusy(true);
-    setNotice(null);
-    await run(here);
-    working.current = false;
-    if (here()) setBusy(false);
+    try { await run(answerGuard()); } finally {
+      working.current = false;
+      setBusy(false);
+    }
   }
-
-  const send = (save: PendingSave) => work(async (here) => {
-    // Kept before it is sent, so a page that closes now still has the exact request.
-    keepPending(account, save);
-    setPending(save);
-    const sent = await sendSave(save.request);
-    if (!outcomeUnknown(sent)) clearPending(account, save);
-    if (!here()) return;
-    if (!sent.ok && outcomeUnknown(sent)) {
-      setStep("unconfirmed");
-      setNotice({ tone: "risk", text: sent.message });
-      if (sent.status === 401) onSignedOut();
-      return;
-    }
-    setPending(null);
-    if (sent.ok && !sent.data.replayed) {
-      onSaved({ ...settings, ...valuesOf(sent.data), settingsVersion: sent.data.settingsVersion });
-      startOver();
-      setNotice({ tone: "ok", text: "Saved." });
-      return;
-    }
-    // A repeated answer says what an earlier save did, and a refusal says something else is stored. Neither is the
-    // current state, so that is read before anything is shown as saved now.
-    const own = sent.ok ? {} : ownChanges(save.base, save.request.settings);
-    setDraft(null);
-    setCarried(own);
+  /** Reads what is stored after a save that was not confirmed, and says what is known. */
+  async function look(after: Problem, here: () => boolean) {
     const now = await refresh();
-    if (!here()) return;
-    if (!now) {
-      setStep("unread");
-      setNotice({ tone: "risk", text: sent.ok ? "Your earlier save went through, but we can’t show what is saved now." : `${sent.message} We can’t show what is saved now.` });
-      return;
-    }
-    rebase(own, now);
-    if (!sent.ok) setNotice({ tone: "risk", text: sent.message, stored: sent.status === 409 });
-    else if (now.settingsVersion === sent.data.settingsVersion) setNotice({ tone: "ok", text: "Saved." });
-    else setNotice({ tone: "ok", text: "Your earlier save went through, and the settings have changed since. This is what is saved now." });
-  });
-
-  function save() {
+    if (here()) setProblem({ ...after, unread: now === null });
+  }
+  const save = () => work(async (here) => {
     if (changes.length === 0) return;
     const { businessId, venueId, settingsVersion } = from;
-    void send({ request: { requestKey: crypto.randomUUID(), businessId, venueId, expectedVersion: settingsVersion, settings: values }, base: valuesOf(from) });
-  }
-  function sendAgain() {
-    if (pending) void send(pending);
-  }
-
-  /** Gives up an unanswered save after looking at what is stored. The person's choices stay for another look. */
-  const stopAndCheck = () => work(async (here) => {
-    if (!pending) return;
-    const now = await refresh();
+    const sent = await sendSave({ requestKey: crypto.randomUUID(), businessId, venueId, expectedVersion: settingsVersion, settings: values }, from);
     if (!here()) return;
-    if (!now) { setNotice({ tone: "risk", text: "We can’t show what is saved now. Check the connection and try again." }); return; }
-    clearPending(account, pending);
-    setPending(null);
-    if (!rebase(ownChanges(pending.base, pending.request.settings), now)) setNotice({ tone: "ok", text: "Your choices are saved." });
-    else if (now.settingsVersion === pending.request.expectedVersion) setNotice({ tone: "risk", text: "That save hasn’t gone through. Your choices are still below." });
-    else setNotice({ tone: "risk", text: "These settings changed after you sent that save.", stored: true });
+    if (sent.ok) {
+      setDraft(null);
+      setProblem(null);
+      setStep("edit");
+      setSaved(sent.data.settingsVersion);
+      // An answer to a save doesn't say what this person may see or change by now. Only a read does.
+      void refresh();
+    } else if (sent.code === ACCOUNT_CHANGED) onSomeoneElse(sent.message);
+    else {
+      const unknown = outcomeUnknown(sent);
+      const earlier = problem?.unknown && problem.version === settingsVersion ? problem.sent : null;
+      // "Nothing you entered was saved" is about this save only, and the earlier one may be what is stored.
+      const silent = unknown || (earlier && sent.code === "VENUE_SETTINGS_STALE");
+      const after = { refusal: silent ? null : sent.message, unknown: unknown || earlier !== null, version: settingsVersion, sent: [...earlier ?? [], ...changes], unread: false };
+      if (sent.status === 401 || sent.status === 403) {
+        setProblem(after.unknown ? { ...after, refusal: null } : null);
+        onRefused(sent.message);
+      } else await look(after, here);
+      if (here()) setStep("edit");
+    }
   });
-  const readAgain = () => work(async (here) => {
-    const now = await refresh();
-    if (!here()) return;
-    if (!now) { setNotice({ tone: "risk", text: "We still can’t show what is saved now. Check the connection and try again." }); return; }
-    const differs = rebase(carried, now);
-    setNotice(differs ? { tone: "risk", text: "Your changes are not saved.", stored: true } : { tone: "ok", text: "This is what is saved now." });
-  });
+  const checkStored = () => work(async (here) => { if (problem) await look(problem, here); else await refresh(); });
 
-  return { step, go, from, values, changes, busy, notice, pending, unfinished, edit, startOver, save, sendAgain, stopAndCheck, readAgain };
+  /** The last save is newer than anything read so far, so there is nothing true to show yet. */
+  const unread = saved !== null && saved > settings.settingsVersion;
+  const notice = problem ? problemNotice(problem, settings) : saved === null ? null : savedNotice(saved, settings);
+  return { step, moveOn, from, values, changes, busy, notice, unfinished, unread, edit, startOver, save, checkStored };
 }
