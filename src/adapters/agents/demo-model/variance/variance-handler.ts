@@ -4,6 +4,7 @@ import type { ModelInput, ModelMessage, ModelStep } from "@/domains/agents/model
 import { EXPLAIN_VARIANCE_TOOL, type ExplainVarianceOutput } from "@/domains/agents/tools";
 import { fitReply, replyLength } from "../fit-reply";
 import { ml } from "../format-stock";
+import { venueTime } from "../venue-time";
 
 export const VARIANCE_CALL_ID = "guided-variance-1" as const;
 export const MAX_VARIANCE_REPLY_CHARS = 6000;
@@ -162,14 +163,6 @@ const CAUSE: Readonly<Record<string, string>> = {
   unmapped_sale: "a sale that isn’t matched to a wine",
   wrong_package_or_vintage: "a different size or vintage",
 };
-
-/** "Dec 22, 3:24 AM" at the venue. A time that can't be read is left out rather than shown raw. */
-function venueTime(iso: string, timeZone: string): string | null {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return null;
-  const show = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
-  try { return new Intl.DateTimeFormat("en-US", { ...show, timeZone }).format(at); } catch { return null; }
-}
 
 const gap = (value: number) => (value < 0 ? `${ml(-value)} short` : `${ml(value)} over`);
 const wines = (count: number) => `${count} ${count === 1 ? "wine" : "wines"}`;

@@ -1,8 +1,10 @@
 import { z } from "zod";
 
 import { RECEIVE_CAPABILITIES } from "@/domains/agents/conversation/propose-step";
-import type { ModelInput, ModelMessage, ModelStep } from "@/domains/agents/model";
+import type { ModelInput, ModelStep } from "@/domains/agents/model";
 import { PACKAGE_KINDS, type CatalogSearchInput, type CatalogSearchOutput } from "@/domains/agents/tools/catalog-search";
+import { readCurrentTurn } from "../current-turn";
+import { fitsWords } from "../follow-up/words";
 
 export const CATALOG_TOOL_NAME = "catalog_search" as const;
 export const CATALOG_CALL_ID = "guided-catalog-1" as const;
@@ -32,6 +34,8 @@ export type ReceivingIntentDraft = {
   packageKind?: ReceivingPackageKind;
   sourceRef?: string;
   rawQuery: string;
+  /** Set when the words were gathered over several messages, in answer to a question about which wine it was. */
+  answered?: true;
 };
 
 const catalogWineSchema = z.object({
@@ -44,22 +48,13 @@ const catalogWineSchema = z.object({
   vintage: z.union([z.number().int(), z.literal("NV"), z.literal("unknown")]),
 });
 
-const catalogEnvelopeSchema = z.object({
-  data: z.object({
-    asOf: z.string(),
-    match: z.enum(["all", "close", "partial", "none"]),
-    wines: z.array(catalogWineSchema),
-    matched: z.number().int().min(0),
-    approvedPackages: z.number().int().min(0),
-  }),
-  truncated: z.boolean(),
+export const catalogDataSchema = z.object({
+  asOf: z.string(),
+  match: z.enum(["all", "close", "partial", "none"]),
+  wines: z.array(catalogWineSchema),
+  matched: z.number().int().min(0),
+  approvedPackages: z.number().int().min(0),
 });
-
-type CatalogTurnResult =
-  | { status: "none" }
-  | { status: "ok"; output: CatalogSearchOutput; truncated: boolean }
-  | { status: "refused"; code: string; note?: string }
-  | { status: "error"; error: string };
 
 const RECEIVE_PATTERN = /^\s*(?:(?:please|can\s+you|could\s+you|let'?s|i|we)\s+)?(?:receive[ds]?|receiving|log\s+(?:a\s+)?(?:receipt|delivery)\s+of)\s+(-?\d+(?:\.\d+)?)\s*(?:(bottles?|btls?|cases?|cs|packages?|pkgs?|cans?|kegs?|bag[\s_-]*in[\s_-]*box(?:es)?)\b)?\s*(?:of\s+)?(.+?)\s*$/i;
 const SOURCE_REF_PATTERN = /\b(?:ref|reference|invoice|inv|delivery|purchase\s+order|po)\b(?:\s*[:#]\s*|\s+)([a-z0-9][a-z0-9._/-]{0,63})\b/i;
@@ -69,7 +64,7 @@ const MAGNUM_PATTERN = /\bmagnums?\b/i;
 const VINTAGE_YEAR_PATTERN = /\b(1[89]\d{2}|2[01]\d{2}|2200)\b/;
 const NV_PATTERN = /\bNV\b/i;
 
-function parseUnitToken(rawUnit: string | undefined): { unit: ReceivingUnit; packageKind?: ReceivingPackageKind } {
+export function parseUnitToken(rawUnit: string | undefined): { unit: ReceivingUnit; packageKind?: ReceivingPackageKind } {
   const token = rawUnit?.toLowerCase().replace(/[\s-]+/g, "_");
   if (!token) return { unit: "bottle" };
   if (token === "case" || token === "cases" || token === "cs") return { unit: "case" };
@@ -83,15 +78,11 @@ function stripMatch(text: string, match: RegExpExecArray): string {
   return `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`.trim();
 }
 
-/** Pure detector and parser for guided receiving requests (bottles, packages, or cases). */
-export function parseReceivingIntent(raw: string): ReceivingIntentDraft | null {
-  const trimmed = raw.trim();
-  const match = RECEIVE_PATTERN.exec(trimmed);
-  if (!match) return null;
+export type WineDetails = Pick<ReceivingIntentDraft, "wineQuery" | "vintage" | "volumeMl" | "sourceRef">;
 
-  const rawQuantity = match[1];
-  const { unit, packageKind } = parseUnitToken(match[2]);
-  let rest = match[3].replace(/[?!.,;]+$/g, "").trim();
+/** Takes the vintage, size and delivery reference out of the words; what is left names the wine. */
+export function parseWineDetails(text: string): WineDetails {
+  let rest = text.replace(/[?!.,;]+$/g, "").trim();
 
   const refMatch = SOURCE_REF_PATTERN.exec(rest);
   const sourceRef = refMatch ? refMatch[1].trim() : undefined;
@@ -110,61 +101,29 @@ export function parseReceivingIntent(raw: string): ReceivingIntentDraft | null {
   else if (NV_PATTERN.test(rest)) { vintage = "NV"; rest = rest.replace(NV_PATTERN, " ").trim(); }
 
   const wineQuery = rest.replace(/\s+/g, " ").replace(/^of\s+/i, "").trim();
-  if (!wineQuery) return null;
-
   return {
-    kind: "receive", quantity: Number(rawQuantity), rawQuantity, unit, wineQuery, rawQuery: trimmed,
+    wineQuery,
     ...(vintage !== undefined ? { vintage } : {}),
     ...(volumeMl !== undefined && volumeMl > 0 && volumeMl <= 100_000 ? { volumeMl } : {}),
-    ...(packageKind ? { packageKind } : {}),
     ...(sourceRef ? { sourceRef } : {}),
   };
 }
 
-function safeParseJson(text: string): unknown {
-  try { return JSON.parse(text); } catch { return null; }
-}
+/** Pure detector and parser for guided receiving requests (bottles, packages, or cases). */
+export function parseReceivingIntent(raw: string): ReceivingIntentDraft | null {
+  const trimmed = raw.trim();
+  const match = RECEIVE_PATTERN.exec(trimmed);
+  if (!match) return null;
 
-function readCurrentTurnCatalog(messages: readonly ModelMessage[]): CatalogTurnResult {
-  let lastUser = -1;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].role === "user") { lastUser = i; break; }
-  }
-  const slice = messages.slice(lastUser + 1);
-  const callIds = new Set<string>();
-  for (const msg of slice) {
-    if (msg.role !== "assistant" || !msg.callId) continue;
-    const parsed = safeParseJson(msg.text);
-    if (parsed && typeof parsed === "object" && (parsed as { tool?: unknown }).tool === CATALOG_TOOL_NAME) {
-      callIds.add(msg.callId);
-    }
-  }
-  let latest: CatalogTurnResult = { status: "none" };
-  for (const msg of slice) {
-    if (msg.role !== "tool") continue;
-    const matched = msg.callId !== undefined && callIds.has(msg.callId);
-    const parsed = safeParseJson(msg.text);
-    if (!parsed || typeof parsed !== "object") {
-      if (matched) latest = { status: "error", error: "unreadable" };
-      continue;
-    }
-    const record = parsed as Record<string, unknown>;
-    const ok = catalogEnvelopeSchema.safeParse(record);
-    if (ok.success && (matched || callIds.size === 0)) {
-      latest = { status: "ok", output: ok.data.data, truncated: ok.data.truncated };
-      continue;
-    }
-    if (!matched) continue;
-    if (typeof record.refused === "string") {
-      latest = { status: "refused", code: record.refused, ...(typeof record.note === "string" ? { note: record.note } : {}) };
-    } else if (typeof record.error === "string") {
-      latest = { status: "error", error: record.error };
-    } else {
-      // An answer this reader can't follow is still an answer: asking again would only return it again.
-      latest = { status: "error", error: "unreadable" };
-    }
-  }
-  return latest;
+  const rawQuantity = match[1];
+  const { unit, packageKind } = parseUnitToken(match[2]);
+  const details = parseWineDetails(match[3]);
+  if (!details.wineQuery) return null;
+
+  return {
+    kind: "receive", quantity: Number(rawQuantity), rawQuantity, unit, rawQuery: trimmed, ...details,
+    ...(packageKind ? { packageKind } : {}),
+  };
 }
 
 function missingReceiveCapabilities(capabilities: readonly string[]): string[] {
@@ -198,7 +157,7 @@ function fieldDisagrees(intent: ReceivingIntentDraft, wine: CatalogSearchOutput[
 
 /** Two-step deterministic receiving handler: catalog_search first, then receive.commit proposal. */
 export function handleReceivingStep(input: ModelInput, intent: ReceivingIntentDraft): ModelStep {
-  const catalog = readCurrentTurnCatalog(input.messages);
+  const catalog = readCurrentTurn(input.messages, CATALOG_TOOL_NAME, catalogDataSchema);
   const hasTool = input.tools.some((tool) => tool.name === CATALOG_TOOL_NAME);
 
   if (catalog.status === "none") {
@@ -225,24 +184,29 @@ export function handleReceivingStep(input: ModelInput, intent: ReceivingIntentDr
   if (wines.length === 0) {
     return { kind: "say", text: `Nothing on your wine list matches “${intent.wineQuery}”, so no delivery was prepared. Check the name or vintage, or add the wine to your list first.` };
   }
+  const list = (shown: typeof wines) => shown.slice(0, 6).map((item) => `- ${item.wine}`).join("\n");
   if (catalog.truncated || matched > wines.length) {
-    const options = wines.slice(0, 6).map((item) => `- ${item.wine}`).join("\n");
-    return { kind: "say", text: `${matched} wines match that. Which one arrived? Say it again with the producer, vintage and bottle size:\n${options}` };
+    return { kind: "say", text: `${matched} wines match that. Which one arrived? Answer with more of its name, its vintage or its size:\n${list(wines)}` };
   }
-  if (wines.length > 1) {
-    const options = wines.slice(0, 6).map((item) => `- ${item.wine}`).join("\n");
-    return { kind: "say", text: `More than one wine matches “${intent.wineQuery}”. Which one arrived? Say it again with the vintage and bottle size:\n${options}` };
+  // The search keeps every wine whose whole name is among the words, so "Alpha Reserve" still brings back
+  // Beta's "Reserve". Once a person has answered, the one wine that holds everything they said is theirs.
+  const fitting = intent.answered ? wines.filter((item) => fitsWords(item.wine, intent.wineQuery) && !fieldDisagrees(intent, item)) : [];
+  if (wines.length > 1 && fitting.length !== 1) {
+    const open = fitting.length > 0 ? fitting : wines;
+    const more = open.length > 6 ? `\n${open.length - 6} more ${open.length === 7 ? "isn’t" : "aren’t"} shown.` : "";
+    const lead = intent.answered && fitting.length === 0 ? "Nothing there fits that answer." : `More than one wine matches “${intent.wineQuery}”.`;
+    return { kind: "say", text: `${lead} Which one arrived? Answer with more of its name, its vintage or its size:\n${list(open)}${more}` };
   }
 
-  const target = wines[0];
+  const target = fitting[0] ?? wines[0];
   if (fieldDisagrees(intent, target)) {
     return { kind: "say", text: `The closest wine on your list is ${target.wine}, but its vintage, size or container differs from what you said. Say it again with the exact wine to go ahead.` };
   }
-  if (match !== "close") {
+  if (match !== "close" && fitting.length === 0) {
     return { kind: "say", text: `The closest wine on your list is ${target.wine}, which only partly matches “${intent.wineQuery}”. Say it again with the exact wine to go ahead.` };
   }
   if (intent.unit === "case") {
-    return { kind: "say", text: `That’s ${target.wine}. Cases hold different numbers, so say how many ${PLURAL_KIND[target.packageKind] ?? "of them"} arrived.` };
+    return { kind: "say", text: `Cases hold different numbers, so say how many ${PLURAL_KIND[target.packageKind] ?? "of them"} arrived. The wine is ${target.wine}.` };
   }
 
   return {

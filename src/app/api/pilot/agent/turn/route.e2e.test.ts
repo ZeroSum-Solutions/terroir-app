@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IDS, fakeClient, grant, world } from "@/adapters/agents/context/fake-client.test-helper";
+import { createGuidedDemoModel } from "@/adapters/agents/demo-model";
 import { deriveConversationId } from "@/domains/agents/conversation";
 import { scriptedModel } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import type { ProposalView } from "@/domains/agents/proposal";
@@ -11,7 +12,7 @@ import { resetConversationStore } from "./conversation-store.test-helper";
 
 const createClientMock = vi.hoisted(() => vi.fn());
 const transportClientMock = vi.hoisted(() => vi.fn());
-const turn = vi.hoisted(() => ({ script: [] as unknown[], data: {} as unknown, models: [] as { seen: { role: string; text: string }[][] }[] }));
+const turn = vi.hoisted(() => ({ script: [] as unknown[], data: {} as unknown, guided: false, models: [] as { seen: { role: string; text: string }[][] }[] }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock, createClientWithTransport: transportClientMock }));
 vi.mock("@/lib/supabase/config", () => ({ requireSupabasePublicConfig: () => ({ url: "http://127.0.0.1:58321", publishableKey: "test" }) }));
 vi.mock("@/adapters/agents/conversation-store", async (importOriginal) =>
@@ -25,8 +26,9 @@ vi.mock("@/adapters/agents/conversation-store", async (importOriginal) =>
 vi.mock("./assistant", async (original) => {
   const real = await original<typeof import("./assistant")>();
   return { ...real, resolveTurnAssistant: (client: Parameters<typeof real.resolveTurnAssistant>[0]) => {
-    const model = scriptedModel(turn.script);
-    turn.models.push(model);
+    const scripted = scriptedModel(turn.script);
+    turn.models.push(scripted);
+    const model = turn.guided ? createGuidedDemoModel() : scripted;
     return real.resolveTurnAssistant(client, { model, tools: createReadToolRegistry(fakePorts(turn.data as FakeData).ports) });
   } };
 });
@@ -75,7 +77,7 @@ async function proposeRpc(_name: string, args: ProposeArgs) {
   if (prior) {
     return prior.request === request ? { data: prior.view, error: null } : { data: null, error: { code: "23505", message: "STOCK_OPERATION_CONFLICT" } };
   }
-  const entry = STOCK.catalog!.find((row) => row.approvalId === approvalId && row.packageId === packageId)!;
+  const entry = (turn.data as FakeData).catalog!.find((row) => row.approvalId === approvalId && row.packageId === packageId)!;
   const view = proposalView({
     id: args.p_id, businessId: args.p_business_id, venueId: args.p_venue_id, operationKey,
     summary: {
@@ -97,6 +99,7 @@ beforeEach(() => {
   resetConversationStore();
   turn.models = [];
   turn.data = STOCK;
+  turn.guided = false;
   turn.script = [{ kind: "tool", callId: "c1", name: "stock_on_hand", input: { packageId: WINE.packageId } }, LOOKUP, { kind: "propose", intent: SIX }];
   proposals = new Map();
   transportClientMock.mockResolvedValue({ rpc: vi.fn(proposeRpc) });
@@ -181,5 +184,20 @@ describe("POST /api/pilot/agent/turn over the real context resolver and read too
     const response = await POST(post(first(), `businessId=${IDS.business}&venueId=${IDS.otherVenue}`));
     expect(response.status).toBe(403);
     expect(turn.models).toHaveLength(0);
+  });
+
+  it("joins a short answer to the guided question before it, across two stored turns", async () => {
+    const wine = (n: number, vintageYear: number) => identity(n, { producerName: "Producer 1", wineName: "Synthetic Reserve", vintageYear });
+    turn.guided = true;
+    turn.data = { ...STOCK, catalog: [catalogEntry(1, { ...here, ...wine(1, 2019) }), catalogEntry(2, { ...here, ...wine(2, 2020) })] };
+    const asked = await (await POST(post(first("Receive 6 bottles of Synthetic Reserve")))).json();
+    expect(asked.message).toContain("Which one arrived?");
+    expect(asked.result.kind).toBe("answer");
+    expect(proposals.size).toBe(0);
+
+    const answered = await (await POST(post({ conversationId: asked.conversation.id, turn: 2, message: "2019", screen: { route: "/pilot/stock" } }))).json();
+    expect(answered.message).toBe("Here’s a delivery of 6 bottles of Synthetic Reserve 2019 to check. Nothing is in stock until you confirm it.");
+    expect(answered.result).toMatchObject({ kind: "proposal", proposal: { status: "pending", summary: { packageId: wine(1, 2019).packageId, packageCount: "6" } } });
+    expect(proposals.size).toBe(1);
   });
 });
