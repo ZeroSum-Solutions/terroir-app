@@ -50,7 +50,7 @@ export const SAME_CUTOFF =
 export const UNDONE_CLOSING =
   "This closing count was undone, so expected stock and variance are unavailable for it.";
 export const UNDONE_LIST_FULL =
-  "This venue has more recorded counts than the undo list can show, so it cannot be confirmed that these counts still stand. Expected stock and variance are unavailable.";
+  "The list of undone counts is full, so it cannot be confirmed that these counts still stand. Expected stock and variance are unavailable.";
 
 export function unmappedCompleteness(includePos: boolean): UnmappedPosCompleteness {
   return includePos
