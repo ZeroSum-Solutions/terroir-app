@@ -224,6 +224,10 @@ select is((select count(*) from (select m.id from public.stock_movements m join 
  where s.kind='venue_sealed_batch_move' group by m.id having sum(p.quantity_delta)<>0 or count(*)<>2) wrong),0::bigint,'each batch movement has two postings that cancel out');
 select ok(not has_function_privilege('anon','public.pilot_commit_batch_move(uuid,uuid,uuid,jsonb)','execute')
  and not has_function_privilege('anon','public.pilot_materialize_bottles_batch(uuid,uuid,uuid,jsonb)','execute')
+ and not has_function_privilege('service_role','public.pilot_commit_batch_move(uuid,uuid,uuid,jsonb)','execute')
+ and not has_function_privilege('service_role','public.pilot_materialize_bottles_batch(uuid,uuid,uuid,jsonb)','execute')
+ and has_function_privilege('authenticated','public.pilot_commit_batch_move(uuid,uuid,uuid,jsonb)','execute')
+ and has_function_privilege('authenticated','public.pilot_materialize_bottles_batch(uuid,uuid,uuid,jsonb)','execute')
  and not has_function_privilege('authenticated','stock_internal.check_batch_move(public.stock_operations)','execute'),'only signed-in people reach the two commands');
 
 -- The down file's own guard.
