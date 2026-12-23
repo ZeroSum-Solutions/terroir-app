@@ -1,7 +1,7 @@
 import type { AgentContext } from "@/domains/agents/context";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
 import { EXPLAIN_VARIANCE_TOOL, FIND_WINES_TOOL } from "@/domains/agents/tools";
-import { missingCountCapabilities, missingCountText, resolveCountStep, type CountRequest } from "./count/count-step";
+import { countRefusal, missingCountCapabilities, missingCountText, resolveCountStep, type CountRequest } from "./count/count-step";
 import { resolveRequest, type StandsAlone } from "./follow-up/resolve-request";
 import { formatStockAnswer, isNotInStock } from "./format-stock";
 import { handleHistoryStep } from "./lookups/bottle-history";
@@ -86,6 +86,8 @@ const ASKS_HOW_MANY = /\bhow\s+(?:many|much)\b|\bleft\b|\bremain(?:s|ing)?\b/i;
 const strayStep = (input: ModelInput, instead: StandsAlone | undefined): ModelStep => (instead ? answerAlone(input, instead) : { kind: "say", text: helpText(input) });
 
 function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
+  const refused = countRefusal(input.context, request);
+  if (refused) return refused;
   const stock = readCurrentTurnStock(input.messages);
   if (stock.status !== "none") return resolveCountStep(input.context, request, stock, strayStep(input, request.instead));
   if (!hasStockTool(input)) {
