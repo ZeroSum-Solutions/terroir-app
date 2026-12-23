@@ -3,7 +3,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PurchasingRow } from "@/domains/analytics/market/history";
-import { READ_LIMIT_MS } from "./purchasing-api";
 import { PurchasingClient } from "./purchasing-client";
 import { BUSINESS, figures, id, NONE, OTHER_VENUE, point, row, VENUE, withheld } from "./purchasing.fixtures.test-helper";
 
@@ -213,7 +212,9 @@ describe("PurchasingClient", () => {
   it("gives up on a read that never answers", async () => {
     vi.useFakeTimers();
     await render();
-    await act(async () => { vi.advanceTimersByTime(READ_LIMIT_MS); });
+    await act(async () => { vi.advanceTimersByTime(44_000); });
+    expect(alert() ?? "").not.toContain("can’t load right now");
+    await act(async () => { vi.advanceTimersByTime(1_000); });
     expect(alert()).toContain("can’t load right now");
     await last().answer(200, figures([row(1)]));
     expect(wines()).toEqual([]);
