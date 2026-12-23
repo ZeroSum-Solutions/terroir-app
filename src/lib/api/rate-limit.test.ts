@@ -82,4 +82,12 @@ describe("rateLimit", () => {
     expect(rateLimit("newcomer", 1, 60_000, 2).ok).toBe(false);
     expect(rateLimit("newcomer", 1, 60_000, 60_001).ok).toBe(true);
   });
+
+  it("frees a full map as soon as its entries expire, whenever it was last cleaned", () => {
+    rateLimit("first", 5, 60_000, 0);
+    for (let i = 0; i < MAX_BUCKETS; i++) rateLimit(`flood-${i}`, 5, 60_000, 1_000);
+    rateLimit("flood-0", 5, 60_000, 60_000);
+    for (let i = 0; i < 6; i++) expect(rateLimit(`newcomer-${i}`, 5, 60_000, 61_001).ok).toBe(true);
+    expect(__bucketCountForTests()).toBe(6);
+  });
 });

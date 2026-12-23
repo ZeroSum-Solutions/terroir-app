@@ -7,7 +7,7 @@
  * `${ip}:${user.id}` is enough to turn a 1-qps brute-force into a 10-per-hour
  * trickle — more than generous for a real user.
  *
- * The state is kept in a module-scoped Map. On Railway's single
+ * The state is kept in module-scoped Maps. On Railway's single
  * long-lived container this is per-process, which means the nominal
  * limit IS the real limit — one counter, one bucket, every request
  * shares it. If we ever horizontally scale (multiple Railway replicas,
@@ -29,26 +29,30 @@ type Bucket = {
   resetAt: number;
 };
 
-const buckets = new Map<string, Bucket>();
+/**
+ * One map for each group and window length. Every entry in a map lasts equally
+ * long, so insertion order is expiry order and the expired ones are always at
+ * the front: clearing them needs no timer and no scan of the live ones.
+ */
+const groups = new Map<string, Map<string, Bucket>>();
 
-/** Callers choose part of a key, so the map needs a ceiling and must forget what has expired. */
+/** The most entries one group holds. Callers choose part of a key, so there must be a ceiling. */
 export const MAX_BUCKETS = 50_000;
-const SWEEP_INTERVAL_MS = 60_000;
-let nextSweepAt = 0;
 
 function dropExpired(now: number): void {
-  for (const [key, bucket] of buckets) if (bucket.resetAt <= now) buckets.delete(key);
-  nextSweepAt = now + SWEEP_INTERVAL_MS;
+  for (const buckets of groups.values()) {
+    for (const [key, bucket] of buckets) {
+      if (bucket.resetAt > now) break;
+      buckets.delete(key);
+    }
+  }
 }
 
-/**
- * The key that a new window is counted under. A full map never evicts a live
- * bucket, because that would hand its caller a fresh allowance. New callers
- * with the same limit share one bucket until space returns.
- */
-function admittedKey(key: string, limit: number, windowMs: number, now: number): string {
-  if (now >= nextSweepAt) dropExpired(now);
-  return buckets.size < MAX_BUCKETS || buckets.has(key) ? key : `overflow:${limit}:${windowMs}`;
+function groupFor(name: string, windowMs: number): Map<string, Bucket> {
+  const id = `${name}:${windowMs}`;
+  const buckets = groups.get(id) ?? new Map<string, Bucket>();
+  groups.set(id, buckets);
+  return buckets;
 }
 
 export type RateLimitResult =
@@ -66,17 +70,26 @@ export type RateLimitResult =
  * @param limit     Maximum requests permitted inside one window.
  * @param windowMs  Window length in milliseconds.
  * @param now       Injected clock for tests; defaults to `Date.now()`.
+ * @param group     Fixed name from the code, never from a request. A flood that
+ *                  fills one group leaves the others alone.
+ *
+ * A full group never evicts a live bucket, because that would hand its caller
+ * a fresh allowance. Its new callers share one bucket until an entry expires.
  */
 export function rateLimit(
   key: string,
   limit: number,
   windowMs: number,
   now: number = Date.now(),
+  group = "default",
 ): RateLimitResult {
-  const counted = admittedKey(key, limit, windowMs, now);
+  dropExpired(now);
+  const buckets = groupFor(group, windowMs);
+  const counted = buckets.size < MAX_BUCKETS || buckets.has(key) ? key : `overflow:${limit}`;
   let bucket = buckets.get(counted);
   if (!bucket || bucket.resetAt <= now) {
     bucket = { count: 0, resetAt: now + windowMs };
+    buckets.delete(counted); // Set again at the end, which keeps expiry order.
     buckets.set(counted, bucket);
   }
   bucket.count += 1;
@@ -91,11 +104,10 @@ export function rateLimit(
 
 /** For tests only — flush all buckets so assertions start clean. */
 export function __resetRateLimitForTests(): void {
-  buckets.clear();
-  nextSweepAt = 0;
+  groups.clear();
 }
 
 /** For tests only — how many buckets are held. */
 export function __bucketCountForTests(): number {
-  return buckets.size;
+  return [...groups.values()].reduce((total, buckets) => total + buckets.size, 0);
 }
