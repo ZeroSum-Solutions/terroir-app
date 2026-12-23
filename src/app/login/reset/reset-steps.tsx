@@ -106,7 +106,7 @@ export function ResetSteps() {
     return (
       <>
         <h1 ref={heading} tabIndex={-1} className={headingClassName}>Choose a new password</h1>
-        <p className={bodyClassName}>The link works once, so finish on this device. Saving it also ends this account's other sign-ins.</p>
+        <p className={bodyClassName}>The link works once, so finish on this device. Saving it also ends other sign-ins of this account.</p>
         <form action="/login/reset" method="post" onSubmit={save} aria-busy={pending} className="mt-lg flex flex-col gap-md">
           <div className="flex flex-col gap-xs">
             <label htmlFor="reset-password" className={labelClassName}>New password</label>
