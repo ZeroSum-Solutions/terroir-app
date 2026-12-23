@@ -37,6 +37,11 @@ describe("collection HTTP ownership and recovery boundary", () => {
         const r = operation(); const add = { ...r, command: { version: 1, kind: "add", packageId: id(8), packageCount: 1, locationId: id(6), sourceRef: "Invoice\t42", consent: true, consentVersion: "collection-v1" } };
         const response = await POST(request(add)); expect(response.status).toBe(409); expect(await response.json()).toMatchObject({ code: "operation_rejected" }); expect(rpc).not.toHaveBeenCalled();
     });
+    it("still passes a control character in an identity source reference to the ledger, which accepts it", async () => {
+        const r = operation(); rpc.mockResolvedValue({ data: null, error: { code: "40001", message: "retry" } });
+        const identity = { ...r, command: { version: 1, kind: "identity", producerName: "Grower", wineName: "Cuvee", vintageKind: "unknown", vintageYear: null, volumeMl: 750, rights: "owner-created", sourceRef: "Invoice\t42", consent: true, consentVersion: "collection-v1" } };
+        const response = await POST(request(identity)); expect(response.status).toBe(503); expect(rpc).toHaveBeenCalledTimes(1);
+    });
     it("returns a prompt conflict for named stale-state PT409 without claiming confirmation", async () => { rpc.mockResolvedValue({ data: null, error: { code: "PT409", message: "PHYSICAL_STALE_STATE" } }); const response=await POST(request(operation())); expect(response.status).toBe(409); expect(await response.json()).toMatchObject({ code:"operation_rejected" }); });
     it("retains uncertainty for genuine serialization failures instead of declaring rejection", async()=>{rpc.mockResolvedValue({data:null,error:{code:"40001",message:"could not serialize"}});const response=await POST(request(operation()));expect(response.status).toBe(503);expect(await response.json()).toMatchObject({code:"confirmation_unavailable"});});
     it("propagates owner denial before any read or RPC", async () => { mocks.scope.mockResolvedValue({ kind: "response", response: Response.json({ message: "denied" }, { status: 403 }) }); expect((await GET(request(null))).status).toBe(403); expect((await POST(request(operation()))).status).toBe(403); expect(rpc).not.toHaveBeenCalled(); expect(mocks.read).not.toHaveBeenCalled(); });
