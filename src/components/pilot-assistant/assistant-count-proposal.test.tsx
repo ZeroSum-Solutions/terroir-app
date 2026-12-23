@@ -14,7 +14,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
 function show(proposal: CountProposalView): string {
-  act(() => root.render(<AssistantProposalInline proposal={proposal} scope={{ businessId: proposal.businessId, venueId: proposal.venueId! }} onUpdated={() => {}} />));
+  act(() => root.render(<AssistantProposalInline proposal={proposal} asOf={0} scope={{ businessId: proposal.businessId, venueId: proposal.venueId! }} onUpdated={() => {}} />));
   return container.textContent!;
 }
 
