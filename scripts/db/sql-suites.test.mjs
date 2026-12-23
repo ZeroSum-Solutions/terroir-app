@@ -390,15 +390,16 @@ test("a stopped rollback run names the migration file it reached", () => {
 
 // The suites prove what each guard answers; this proves that the down files still start with those same guards.
 const DOWN_GUARDS = {
-  "0180_wine_list_management": ["wine_list_management", ["WINE_LIST_DOWN_REQUIRES_DOWN_0181", "WINE_LIST_DOWN_REQUIRES_NO_ROWS"]],
-  "0181_wine_prices": ["wine_prices", ["WINE_PRICES_DOWN_REQUIRES_NO_ROWS"]],
+  "0180_wine_list_management": ["wine_list_management.test", ["WINE_LIST_DOWN_REQUIRES_DOWN_0181", "WINE_LIST_DOWN_REQUIRES_NO_ROWS"]],
+  "0181_wine_prices": ["wine_prices.test", ["WINE_PRICES_DOWN_REQUIRES_NO_ROWS"]],
+  "0186_wine_list_corrections": ["0186_wine_list_corrections", ["WINE_LIST_CORRECTIONS_DOWN_REQUIRES_NO_REPLACED_PLANS"]],
 };
 for (const [migration, [name, messages]] of Object.entries(DOWN_GUARDS)) {
   test(`the down guards of ${migration} are the ones its suite proves, and come before anything is dropped`, () => {
     const down = readFileSync(join(REPO_ROOT, `supabase/migrations/down/${migration}.down.sql`), "utf8");
-    const tested = [...readFileSync(join(REPO_ROOT, `supabase/tests/${name}.test.sql`), "utf8").matchAll(/\$down\$\n([\s\S]*?)\n\$down\$,'55000','([A-Z0-9_]+)'/g)];
+    const tested = [...readFileSync(join(REPO_ROOT, `supabase/tests/${name}.sql`), "utf8").matchAll(/\$down\$\n([\s\S]*?)\n\$down\$,'55000','([A-Z0-9_]+)'/g)];
     assert.deepEqual(tested.map((match) => match[2]), messages);
-    const firstDrop = down.search(/^(drop|delete|alter)\b/m);
+    const firstDrop = down.search(/^(drop|delete|alter|create)\b/m);
     for (const [, guard] of tested) {
       const at = down.indexOf(`\n${guard}\n`);
       assert.ok(at > 0 && at < firstDrop, guard);

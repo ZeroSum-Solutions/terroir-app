@@ -34,8 +34,9 @@ do $$begin
   raise exception using errcode='55000',message='WINE_LIST_CORRECTIONS_REQUIRES_0181';end if;
 end $$;
 -- In the order a save reads them, so a save that is under way is waited for and not deadlocked with.
-lock table public.pilot_list_requests,public.pilot_wine_prices,public.pilot_list_replacements in access exclusive mode;
+-- Inside a DO block, because the runner refuses a LOCK of its own; it is held to the end of the file's one transaction.
 do $$begin
+ lock table public.pilot_list_requests,public.pilot_wine_prices,public.pilot_list_replacements in access exclusive mode;
  if exists(select 1 from public.pilot_list_requests group by actor_id,request_key having count(*)>1) then
   raise exception using errcode='55000',message='WINE_LIST_CORRECTIONS_KEY_USED_TWICE';end if;
 end $$;
