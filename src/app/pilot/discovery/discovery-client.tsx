@@ -37,7 +37,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  const opened=useRef(new Set<string>());
  const openDraft=useCallback((scope:AdviceDraft["scope"])=>{const k=adviceStorageKey(scope);const snapshot=opened.current.has(k)?readAdviceDraftSnapshot(scope):openAdviceDraft(scope);opened.current.add(k);return snapshot;},[]);
  useLayoutEffect(()=>{selectionRef.current=selectionQuery;},[selectionQuery]);
- const noticeRef=useRef<HTMLParagraphElement>(null);const [takenOff,setTakenOff]=useState(0);
+ const noticeRef=useRef<HTMLParagraphElement>(null);const [takenOff,setTakenOff]=useState(0);/** The wine the last notice says is gone, and that notice. */ const gone=useRef<{packageId:string;words:string}|null>(null);
  useEffect(()=>{if(takenOff>0)noticeRef.current?.focus();},[takenOff]);
  const invalidateGeneration=useCallback(()=>{generation.current++;},[]);
  const key=`${selectionQuery}:${revision}`;const workspace=loaded?.key===key?loaded.workspace:null;
@@ -94,7 +94,8 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
    if(basis(workspace)!==basis(fresh)){setConsent(false);setConsentedBinding(null);setResult(null);}
    const counts=(w:AdviceWorkspace,packageId:string)=>{const c=w.candidates.find(c=>c.packageId===packageId);return `${c?.sealedPackages}:${c?.openBottles}`;};
    setAvailability(a=>a&&counts(workspace,a.packageId)===counts(fresh,a.packageId)?a:null);
-   setLoaded(l=>l?.key===key?{key,workspace:fresh}:l);setError(e=>e===OUT_OF_DATE?"":e);
+   setLoaded(l=>l?.key===key?{key,workspace:fresh}:l);const back=gone.current;const isBack=back!==null&&availableCandidates(fresh.candidates).some(c=>c.packageId===back.packageId);if(isBack)gone.current=null;
+   setError(e=>e===OUT_OF_DATE||isBack&&e===back.words?"":e);
  }
  /** The counts a stock check just read replace the ones on the card, so an old number never stands beside a new time. */
  function recount(r:{packageId:string;sealedPackages:number;openBottles:number}){setLoaded(l=>l?.key===key?{key,workspace:{...l.workspace,candidates:l.workspace.candidates.map(c=>c.packageId===r.packageId?{...c,sealedPackages:r.sealedPackages,openBottles:r.openBottles}:c)}}:l);}
@@ -102,7 +103,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  function takeOff(c:AdviceCandidate){
    setLoaded(l=>l?.key===key?{key,workspace:{...l.workspace,candidates:l.workspace.candidates.filter(w=>w.packageId!==c.packageId)}}:l);
    if(draftRef.current?.selectedPackageIds?.includes(c.packageId))resetAdvice();
-   setTakenOff(n=>n+1);setError(`${wineLabel(c)} is no longer available, so it was taken off this list.`);
+   const words=`${wineLabel(c)} is no longer available, so it was taken off this list.`;gone.current={packageId:c.packageId,words};setTakenOff(n=>n+1);setError(words);
  }
  async function check(c:AdviceCandidate){if(!workspace||busyRef.current||blocked)return;const epoch=generation.current;busyRef.current=true;setBusy(true);setAvailability(null);setError("");try{const r=await recheckWine(workspace.scope,c.packageId);if(epoch===generation.current){if(r.available&&r.destination){recount(r);setAvailability({packageId:c.packageId,destination:r.destination,checkedAt:r.checkedAt});}else takeOff(c);}}catch(e){if(epoch===generation.current)setError(e instanceof Error?e.message:"Availability can't be checked right now.");}finally{if(epoch===generation.current){busyRef.current=false;setBusy(false);}}}
  function changeAssertion(patch:Partial<AdviceDraft["assertion"]>){const d=draftRef.current;if(d)change({assertion:{...d.assertion,...patch}});}
