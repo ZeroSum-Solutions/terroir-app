@@ -3,6 +3,7 @@ import { z } from "zod";
 import { historyTimeSchema } from "@/domains/custody/bottle-history";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import type { ReceivingDb } from "../receiving-catalog";
+import { readUndoneCounts, type UndoneCounts } from "../reconciliation/live-window-undone";
 
 export class LastCountError extends Error {
   constructor(reason: string) {
@@ -20,11 +21,13 @@ const savedSchema = z.object({ session_id: custodyId });
 
 /**
  * The newest count saved at the venue, or null when none ever was. A count that was started and
- * left is not a count: only a session with a reconciliation row was saved. Sessions are read
- * newest first, so the first page nearly always holds the answer.
+ * left is not a count: only a session with a reconciliation row was saved. An undone count is not
+ * one either, and nor is the undo, which the ledger stores as a second saved count. Sessions are
+ * read newest first, so the first page nearly always holds the answer.
  */
 export async function readLastCount(client: ReceivingDb, scope: CustodyScope): Promise<{ sessionId: string; countedAt: string } | null> {
   let offset = 0;
+  let undone: UndoneCounts | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const { data, error } = await client.from("pilot_count_sessions").select("id,owner_tenant_id,venue_id,cutoff")
       .eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId)
@@ -40,8 +43,14 @@ export async function readLastCount(client: ReceivingDb, scope: CustodyScope): P
     const saved = z.array(savedSchema).safeParse(savedData);
     if (savedError || !saved.success) throw new LastCountError("last_count_unavailable");
     const savedIds = new Set(saved.data.map((row) => row.session_id));
-    const newest = sessions.data.find((row) => savedIds.has(row.id));
-    if (newest) return { sessionId: newest.id, countedAt: newest.cutoff };
+    // Read after the sessions, so an undo saved in between cannot pass for a count.
+    if (savedIds.size > 0) undone ??= await readUndoneCounts(client, scope);
+    const newest = sessions.data.find((row) => savedIds.has(row.id) && !undone?.excluded.has(row.id));
+    if (newest) {
+      // A full list may have dropped an older undone count, so only a count it shows as standing is trusted.
+      if (undone && !undone.complete && !undone.standing.has(newest.id)) throw new LastCountError("last_count_undo_unknown");
+      return { sessionId: newest.id, countedAt: newest.cutoff };
+    }
     offset += sessions.data.length;
   }
   throw new LastCountError("last_count_limit_exceeded");

@@ -5,6 +5,9 @@ export type Row = Record<string, unknown>;
 export const id = (n: number) => `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 export const SCOPE = { actorId: FAKE_ACTOR, tenantId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 };
 
+/** The answer of the count proposal list, given as the table of this name. */
+export const COUNT_LIST = "pilot_agent_list_proposals_by_kind";
+
 /** An in-memory venue that applies the filters, order and page it is asked for, as the Data API does. */
 export function venueClient(tables: Record<string, Row[]>, options: { failing?: readonly string[]; ignoreFilters?: boolean; rowCap?: number } = {}) {
   const calls: string[] = [];
@@ -25,7 +28,7 @@ export function venueClient(tables: Record<string, Row[]>, options: { failing?: 
       range: (start: number, end: number) => { window = [start, end]; return chain; },
       then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) => {
         if (options.failing?.includes(table)) return Promise.resolve({ data: null, error: { code: "XX000" } }).then(resolve, reject);
-        const rows = (tables[table] ?? []).filter((row) => options.ignoreFilters || tests.every((test) => test(row)))
+        const rows = (tables[table] ?? (table === "scope_grants" ? [fakeVenueGrant()] : [])).filter((row) => options.ignoreFilters || tests.every((test) => test(row)))
           .sort((a, b) => {
             for (const { column, ascending } of orders) {
               const left = String(a[column]), right = String(b[column]);
@@ -40,7 +43,11 @@ export function venueClient(tables: Record<string, Row[]>, options: { failing?: 
     return chain;
   };
   const auth = { getUser: async () => ({ data: { user: { id: FAKE_USER } }, error: null }) };
-  return { client: { from, auth } as unknown as ReceivingDb, calls };
+  const rpc = async (name: string) => {
+    calls.push(name);
+    return options.failing?.includes(name) ? { data: null, error: { code: "XX000" } } : { data: tables[name] ?? [], error: null };
+  };
+  return { client: { from, auth, rpc } as unknown as ReceivingDb, calls };
 }
 
 /** The tables that decide who may see the venue, with one grant a test can change while a read is running. */
@@ -65,6 +72,12 @@ export const openEvent = (n: number, bottle: number, occurredAt: string, overrid
 
 export const countSession = (n: number, cutoff: string, overrides: Row = {}): Row => ({
   id: id(n), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, cutoff, ...overrides,
+});
+
+/** One count proposal that was confirmed: standing, or undone by a second saved count. */
+export const countProposal = (session: number, undoneBy: number | null = null): Row => ({
+  kind: "count.commit", undoState: undoneBy === null ? "not_undone" : "undone",
+  result: { sessionId: id(session) }, undoResult: undoneBy === null ? null : { sessionId: id(undoneBy) },
 });
 
 const identity = { wineId: id(700), packageId: id(701), producerName: "Sample Estate", wineName: "Hill Red", vintageKind: "year" as const, vintageYear: 2019, volumeMl: 750 };

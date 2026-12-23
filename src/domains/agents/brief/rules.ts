@@ -65,7 +65,7 @@ export function openTooLongCard(input: OpenTooLongInput, now: Date): BriefCard |
   return {
     key: keyOf("open_too_long", input.venueId, hashCanonicalPayload(old.map(({ bottleId, openedAt }) => [bottleId, openedAt]))),
     kind: "open_too_long",
-    title: `${plural(old.length, "bottle", "bottles")} open for more than ${OPEN_BOTTLE_CHECK_DAYS} days`,
+    title: `${plural(old.length, "bottle", "bottles")} open for ${OPEN_BOTTLE_CHECK_DAYS} days or more`,
     detail: `Check before pouring.${shown(old.length, "open longest")}`,
     evidence: old.slice(0, BRIEF_EVIDENCE_LIMIT).map((bottle) => ({
       subjectId: bottle.bottleId,

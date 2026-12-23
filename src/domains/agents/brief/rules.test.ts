@@ -47,6 +47,7 @@ describe("open too long card", () => {
       bottle(2, "2026-12-18T18:00:00Z"), bottle(3, "2026-12-12T18:00:00Z"), bottle(4, "2026-12-19T18:00:00Z"),
     ]), NOW));
     expect(card.evidence.map((item) => item.subjectId)).toEqual([id(3), id(2)]);
+    expect(card.title).toBe("2 bottles open for 3 days or more");
     expect(card.evidence[0].detail).toBe("Bar fridge · open 10 days · 400 ml left");
     expect(card.detail).toContain("Check before pouring");
     expect(card.action.path).toBe("/pilot/service");

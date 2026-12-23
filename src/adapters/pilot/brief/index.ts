@@ -20,15 +20,25 @@ import { readLastCount } from "./last-count";
 /** What this person may do at the venue. Each kind of card is read only for someone whose role includes it. */
 export type BriefAccess = { reconcilePos: boolean; service: boolean; count: boolean };
 
-/** The parts of the comparison one card needs, or null when it gave no answer to build on. */
+/** One source may take this long. It is shorter than the wait on Today, so a source that hangs costs one card, not all. */
+export const SOURCE_READ_MS = 10_000;
+
+/**
+ * The parts of the comparison one card needs, or null when it gave no answer to build on. A
+ * difference is used only when its row names the two counts it was measured between. Without them
+ * it may span an undone count, an uncounted delivery or an uncounted bottle, so the whole source is
+ * refused: a gap that is not real is worse than none.
+ */
 export function varianceInput(view: LiveReconciliationView, scope: CustodyScope): VarianceInput | null {
   // Without sales the gap would be every glass sold, so a comparison that left them out is not evidence.
   if (view.status === "unavailable" || view.windowSource === "empty" || !view.posIncluded) return null;
   return {
     venueId: scope.venueId, cutoff: view.cutoff, inputSha256: view.inputSha256,
-    gaps: view.packages.flatMap((pkg) => (pkg.status === "available" ? [{
-      packageId: pkg.packageId, label: pkg.label, countedMl: pkg.counted, unexplainedMl: pkg.unexplained, countedAt: pkg.count.countedAt,
-    }] : [])),
+    gaps: view.packages.flatMap((pkg) => {
+      if (pkg.status !== "available") return [];
+      if (!("window" in pkg) || !pkg.window) throw new Error("variance_window_missing");
+      return [{ packageId: pkg.packageId, label: pkg.label, countedMl: pkg.counted, unexplainedMl: pkg.unexplained, countedAt: pkg.count.countedAt }];
+    }),
   };
 }
 
@@ -65,9 +75,21 @@ async function readCountOverdue(client: ReceivingDb, scope: CustodyScope, stock:
   }, now());
 }
 
+async function withinLimit<T>(read: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("brief_source_timeout")), SOURCE_READ_MS);
+  });
+  try {
+    return await Promise.race([read, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Every card for one venue, read on the caller's own session. The sources are read apart from each
- * other: one that fails is reported "unavailable" and the others still answer.
+ * other: one that fails or takes too long is reported "unavailable" and the others still answer.
  */
 export async function readBrief(client: ReceivingDb, scope: CustodyScope, access: BriefAccess, now: () => Date = () => new Date()): Promise<Brief> {
   // Two kinds may need the stock list. It is read at most once, and only if one of them asks.
@@ -82,7 +104,7 @@ export async function readBrief(client: ReceivingDb, scope: CustodyScope, access
     const { allowed, read } = readers[kind];
     if (!allowed) return { kind, state: "not_permitted" as const, card: null };
     try {
-      return { kind, state: "ready" as const, card: await read() };
+      return { kind, state: "ready" as const, card: await withinLimit(read()) };
     } catch {
       return { kind, state: "unavailable" as const, card: null };
     }

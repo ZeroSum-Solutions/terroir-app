@@ -28,7 +28,11 @@ export const briefEvidenceSchema = z.strictObject({
 export type BriefEvidence = z.infer<typeof briefEvidenceSchema>;
 
 export const briefCardSchema = z.strictObject({
-  /** Kind, subject and a fingerprint of the evidence: the same data always gives the same key. */
+  /**
+   * Kind, subject and a fingerprint of the evidence: the same data always gives the same key. The
+   * key names the situation, not its size: pouring from an old bottle, or a delivery to a venue that
+   * was never counted, keeps the key. Whatever is built to dismiss a card has to allow for that.
+   */
   key: z.string().min(1).max(300),
   kind: briefKindSchema,
   title: z.string().min(1).max(200),
