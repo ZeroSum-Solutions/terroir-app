@@ -23,5 +23,21 @@ describe("scoped immutable assertion recovery",()=>{
   expect(saveAdviceDraft({...original,query:"Held"},storage,original)).toBe(false);expect(storage.getItem(adviceStorageKey(scope))).toBe(raw);
   expect(beginAdviceJournal(original,{request:assertion,label:"Original",status:"uncertain"},storage)).toBeNull();expect(storage.getItem(adviceStorageKey(scope))).toBe(raw);
  });
-
+ it("empties the form only when it still holds the facts that were saved or cleared",()=>{
+  const sent={packageId:assertion.command.packageId,sourceKind:assertion.command.sourceKind,sourceRef:` ${assertion.command.sourceRef} `,observedAt:assertion.command.observedAt,grapes:"Syrah, ",style:"red",sweetness:"dry",body:"full"};
+  const journal={request:assertion,label:"Original",status:"uncertain" as const};const base={scope,query:"Dinner",task:"pairing" as const,journal};
+  for(const [form,kept] of [[sent,emptyAssertion()],[{...sent,grapes:"Syrah, Grenache"},{...sent,grapes:"Syrah, Grenache"}]]){const storage=store();expect(saveAdviceDraft({...base,assertion:form},storage)).toBe(true);
+   expect(settleAdviceJournal(journal,{status:"confirmed",receipt},storage)).toMatchObject({query:"Dinner",assertion:kept,journal:{status:"confirmed"}});}
+  const storage=store();saveAdviceDraft({...base,assertion:sent},storage);const rejected=settleAdviceJournal(journal,{status:"rejected"},storage)!;expect(rejected.assertion).toEqual(sent);
+  expect(clearAdviceJournal(rejected.journal!,storage,sent)).toMatchObject({journal:null,assertion:emptyAssertion()});
+  const other=store();const newer={...sent,sourceRef:"Typed in another tab"};saveAdviceDraft({...base,assertion:newer},other);const refused=settleAdviceJournal(journal,{status:"rejected"},other)!;
+  expect(clearAdviceJournal(refused.journal!,other,sent)).toMatchObject({journal:null,assertion:newer});
+ });
+ it("restores a held edit after a late confirmation emptied the saved form",()=>{
+  const sent={packageId:assertion.command.packageId,sourceKind:assertion.command.sourceKind,sourceRef:assertion.command.sourceRef,observedAt:assertion.command.observedAt,grapes:"Syrah",style:"red",sweetness:"dry",body:"full"};
+  const journal={request:assertion,label:"Original",status:"uncertain" as const};const draft={scope,query:"Dinner",task:"pairing" as const,assertion:sent,journal};
+  const storage=store();saveAdviceDraft(draft,storage);const basis=storage.getItem(adviceStorageKey(scope));const settled=settleAdviceJournal(journal,{status:"confirmed",receipt},storage)!;
+  expect(retryHeldAdviceDraft(draft,basis,storage)).toEqual(settled);
+  expect(retryHeldAdviceDraft({...draft,query:"Held edit"},basis,storage)).toEqual({...settled,query:"Held edit"});
+ });
 });

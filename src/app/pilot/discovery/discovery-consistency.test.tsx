@@ -2,7 +2,8 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
-import { candidate, id, scope } from "@/domains/pilot/advice/fixtures.test-helper";
+import { emptyAssertion, readAdviceDraft } from "@/domains/pilot/advice/recovery";
+import { candidate, id, receipt, scope } from "@/domains/pilot/advice/fixtures.test-helper";
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, onLayoutAnimationComplete: _o, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
@@ -51,3 +52,37 @@ describe("a wine with a very long record", () => {
   });
 });
 
+describe("facts belong to one wine", () => {
+  const openForm = async () => { if (!field("Style")) await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent?.startsWith("Record wine facts"))!.click()); };
+  const filled = async () => { await openForm(); await fill("Which label, tasting or document", "Label A"); await fill("When you noted it", "2026-10-10T12:00"); await fill("Grapes, separated by commas", "Chardonnay"); await fill("Style", "white"); };
+  const values = async () => { await openForm(); return ["Which label, tasting or document", "When you noted it", "Grapes, separated by commas", "Style"].map(label => field(label).value); };
+  const save = async () => { await act(async () => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].at(-1)!.click()); await fill("Type SAVE to confirm", "SAVE"); await press("Save wine facts"); };
+  const confirmed: Post = (_path, body) => Response.json({ scope, canonicalRequest: JSON.stringify(body), receipt: { ...receipt, operationKey: body.operationKey, recordedAt: new Date().toISOString() } });
+
+  it("starts empty for another wine, and keeps what was typed when the same wine is chosen again", async () => {
+    await show(); await press("Record facts for this wine", card("Wine 20")); await filled();
+    await press("Record facts for this wine", card("Wine 20"));
+    expect(await values()).toEqual(["Label A", "2026-10-10T12:00", "Chardonnay", "white"]);
+    await press("Record facts for this wine", card("Wine 21"));
+    expect(await values()).toEqual(["", "", "", ""]);
+  });
+  it("keeps facts that were typed before any wine was chosen", async () => {
+    await show(); await filled(); await press("Record facts for this wine", card("Wine 20"));
+    expect((await values())[0]).toBe("Label A");
+  });
+  it("empties the form once the facts are saved, and keeps the outcome", async () => {
+    post = confirmed;
+    await show(); await press("Record facts for this wine", card("Wine 20")); await filled(); await save();
+    expect(container.textContent).toContain("Wine facts saved"); expect(container.textContent).toContain("Label A");
+    expect(await values()).toEqual(["", "", "", ""]);
+    expect(readAdviceDraft(scope).assertion).toEqual(emptyAssertion());
+  });
+  it("keeps refused facts to correct, and clears them with the outcome when asked", async () => {
+    post = () => Response.json({ code: "assertion_rejected" }, { status: 409 });
+    await show(); await press("Record facts for this wine", card("Wine 20")); await filled(); await save();
+    expect(container.textContent).toContain("Wine facts not saved"); expect((await values())[0]).toBe("Label A");
+    await press("Clear and start again");
+    expect(await values()).toEqual(["", "", "", ""]); expect(container.textContent).not.toContain("Wine facts not saved");
+    expect(readAdviceDraft(scope)).toMatchObject({ journal: null, assertion: emptyAssertion() });
+  });
+});
