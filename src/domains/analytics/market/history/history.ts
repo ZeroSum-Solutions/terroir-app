@@ -41,13 +41,19 @@ const earliest = (dates: readonly string[]): string | null =>
   dates.reduce<string | null>((first, date) => (first === null || compareInstants(date, first) < 0 ? date : first), null);
 
 /** Every reversal, balance and bottle must name a lot that was read. */
-function assertLotsCover(facts: HistoryFacts): void {
+function assertLotsCover(facts: Pick<HistoryFacts, "lots" | "reversedReceiptIds" | "stock">): void {
   const lots = new Set(facts.lots.map((lot) => lot.lotId)), receipts = new Set(facts.lots.map((lot) => lot.receiptId));
   const stockLots = facts.stock
     ? [...facts.stock.sealed.map((lot) => lot.lotId), ...facts.stock.open.map((bottle) => bottle.lotId), ...facts.stock.unseenLotIds] : [];
   if (stockLots.some((lotId) => !lots.has(lotId)) || [...facts.reversedReceiptIds].some((receiptId) => !receipts.has(receiptId))) {
     throw new PurchasingHistoryError("facts_inconsistent");
   }
+}
+
+/** Refuses deliveries, reversals and stock that contradict each other: the reads saw two moments. */
+export function assertFactsAgree(facts: Pick<HistoryFacts, "lots" | "reversedReceiptIds" | "stock">): void {
+  assertLotsCover(facts);
+  deliveryDates(facts.lots, facts.reversedReceiptIds);
 }
 
 function costsByPackage(costs: readonly HistoryCost[], facts: HistoryFacts, dates: ReadonlyMap<string, string>) {

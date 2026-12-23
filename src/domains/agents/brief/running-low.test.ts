@@ -36,6 +36,12 @@ describe("running_low", () => {
     expect(card(wine(1, 1, 2), ...wines.slice(1)).key).not.toBe(key);
     expect(card(wine(1, 0, 2, { levelVersion: 2 }), ...wines.slice(1)).key).not.toBe(key);
   });
+  it("changes its key when the stock of a wine stops or starts being known", () => {
+    const low = wine(1, 2);
+    const keys = [card(low, wine(2, 9)), card(low, wine(2, null)), card(low, wine(3, null)), card(low, wine(2, null, 6, { levelVersion: 2 }))].map((item) => item.key);
+    expect(new Set(keys).size).toBe(4);
+    expect(card(wine(2, null), low).key).toBe(keys[1]);
+  });
   it("never turns unknown stock into a number or into silence", () => {
     expect(run(wine(1, null), wine(2, 9))).toBe("inconclusive");
     const mixed = card(wine(1, null), wine(2, 1));

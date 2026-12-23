@@ -11,7 +11,8 @@ import {
 } from "@/domains/agents/brief";
 import { wineLabel } from "@/domains/agents/tools/labels";
 import type { CustodyScope } from "@/domains/custody/contract";
-import { readBottleOpenings, readVenueStock } from "../open-bottle-age";
+import { OpenBottleAgeError, readBottleOpenings, readVenueStock } from "../open-bottle-age";
+import { PurchasingReadError } from "../purchasing/pages";
 import type { ReceivingDb } from "../receiving-catalog";
 import { readLiveReconciliationWindow, type LiveReconciliationView } from "../reconciliation";
 import type { StockSummaryRead } from "../stock-query";
@@ -89,22 +90,28 @@ async function withinLimit<T>(read: Promise<T>): Promise<T> {
   }
 }
 
+/** The venue has more records than a source reads in one answer. Asking again gives the same, so it is not a failure to retry. */
+const reachedLimit = (error: unknown): boolean => (error instanceof PurchasingReadError && error.code === "row_limit")
+  || (error instanceof OpenBottleAgeError && error.message === "open_age_limit_exceeded")
+  || (error instanceof Error && error.message === "stock_projection_too_large");
+
 /**
  * Every card for one venue, read on the caller's own session. The sources are read apart from each
- * other: one that fails or takes too long is reported "unavailable" and the others still answer.
+ * other: one that fails or takes too long is reported "unavailable", one that meets a read limit
+ * "limit_reached", and the others still answer.
  * `onSourceFailure` hears why, because the answer itself is a success and says nothing to a log.
  */
 export async function readBrief(
   client: ReceivingDb, scope: CustodyScope, access: BriefAccess,
   now: () => Date = () => new Date(), onSourceFailure: (error: unknown) => void = () => undefined,
 ): Promise<Brief> {
-  // Three kinds may need the stock list. It is read at most once, and only if one of them asks.
+  // Two kinds may need the stock list; running_low reads its own beside the deliveries. It is read at most once, and only if one of them asks.
   let stockRead: Promise<StockSummaryRead> | undefined;
   const stock = () => (stockRead ??= readVenueStock(client, scope, now));
   const readers: Record<BriefKind, { allowed: boolean; read: () => Promise<BriefCard | "inconclusive" | null> }> = {
     variance: { allowed: access.reconcilePos, read: () => readVariance(client, scope, now) },
     open_too_long: { allowed: access.service, read: () => readOpenTooLong(client, scope, stock, now) },
-    running_low: { allowed: access.stockLevels, read: () => readRunningLow(client, scope, stock) },
+    running_low: { allowed: access.stockLevels, read: () => readRunningLow(client, scope, now) },
     count_overdue: { allowed: access.count, read: () => readCountOverdue(client, scope, stock, now) },
   };
   const results = await Promise.all(BRIEF_KINDS.map(async (kind) => {
@@ -115,7 +122,7 @@ export async function readBrief(
       return card === "inconclusive" ? { kind, state: card, card: null } : { kind, state: "ready" as const, card };
     } catch (error) {
       onSourceFailure(error);
-      return { kind, state: "unavailable" as const, card: null };
+      return { kind, state: reachedLimit(error) ? "limit_reached" as const : "unavailable" as const, card: null };
     }
   }));
   return briefSchema.parse({

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveReconciliationView } from "../reconciliation";
+import { PurchasingReadError } from "../purchasing/pages";
 import { FAKE_BUSINESS_B, FAKE_VENUE_B1 } from "@/test/fixtures/pilot-scope-client";
 import { readBrief, SOURCE_READ_MS } from ".";
 import { readLastCount } from "./last-count";
@@ -99,6 +100,19 @@ describe("readBrief", () => {
     mock.summary.mockRejectedValue(new Error("down"));
     brief = await readBrief(venue().client, SCOPE, ALL, NOW);
     expect(brief.sources).toEqual({ variance: "ready", open_too_long: "unavailable", running_low: "ready", count_overdue: "ready" });
+  });
+
+  it("says that a venue has too many records, which another try can't change", async () => {
+    mock.runningLow.mockRejectedValue(new PurchasingReadError("row_limit"));
+    mock.summary.mockRejectedValue(new Error("stock_projection_too_large"));
+    let brief = await readBrief(venue().client, SCOPE, ALL, NOW);
+    expect(brief.sources).toEqual({ variance: "ready", open_too_long: "limit_reached", running_low: "limit_reached", count_overdue: "ready" });
+
+    mock.runningLow.mockRejectedValue(new PurchasingReadError("records_changed"));
+    mock.summary.mockResolvedValue({ bottles: [located(101, "open", 300)], lots: [], observation });
+    const openings = Array.from({ length: 10_001 }, (_, n) => openEvent(1000 + n, 101, "2026-12-10T20:00:00Z"));
+    brief = await readBrief(venue({}, { physical_stock_events: openings }).client, SCOPE, ALL, NOW);
+    expect(brief.sources).toMatchObject({ open_too_long: "limit_reached", running_low: "unavailable" });
   });
 
   it.each([

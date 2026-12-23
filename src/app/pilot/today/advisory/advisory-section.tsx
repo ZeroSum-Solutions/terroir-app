@@ -19,6 +19,14 @@ const INCONCLUSIVE: Partial<Record<BriefKind, string>> = {
   running_low: "Stock isn't known for some wines you keep a number of, so they may be running low.",
 };
 
+/** Also without "Check again": the same read meets the same limit. */
+const LIMIT: Record<BriefKind, string> = {
+  variance: "This venue has too many records for Today to compare its counts.",
+  open_too_long: "This venue has too many records for Today to check how long bottles have been open.",
+  running_low: "This venue has too many records for Today to check the wines you keep a number of. Look at them in Service.",
+  count_overdue: "This venue has too many records for Today to check the date of the last count.",
+};
+
 /**
  * Advice, directly below what is waiting and never counted among the decisions. A card has no confirm button: it links
  * to the screen where a person can act. A source that failed says so in its own line, so its
@@ -30,9 +38,11 @@ export function AdvisorySection({ state, scope, onRetry }: { state: BriefState; 
   const failed = state.kind === "loaded"
     ? BRIEF_KINDS.filter((kind) => state.brief.sources[kind] === "unavailable").map((kind) => FAILED[kind])
     : ["Suggestions can't load right now. Your decisions are unaffected."];
-  const inconclusive = state.kind === "loaded"
-    ? BRIEF_KINDS.flatMap((kind) => (state.brief.sources[kind] === "inconclusive" ? INCONCLUSIVE[kind] ?? [] : [])) : [];
-  if (cards.length === 0 && failed.length === 0 && inconclusive.length === 0) return null;
+  const settled = state.kind === "loaded" ? BRIEF_KINDS.flatMap((kind) => {
+    const source = state.brief.sources[kind];
+    return source === "limit_reached" ? LIMIT[kind] : source === "inconclusive" ? INCONCLUSIVE[kind] ?? [] : [];
+  }) : [];
+  if (cards.length === 0 && failed.length === 0 && settled.length === 0) return null;
   return (
     <section aria-labelledby="today-advisory-heading" className="flex min-w-0 flex-col gap-md">
       <h2 id="today-advisory-heading" className="font-serif text-subheading text-ink">Worth a look</h2>
@@ -45,7 +55,7 @@ export function AdvisorySection({ state, scope, onRetry }: { state: BriefState; 
           <PressButton size="sm" onClick={onRetry}>Check again</PressButton>
         </div>
       ) : null}
-      {inconclusive.map((text) => <p key={text} className="text-body-sm text-ink-soft">{text}</p>)}
+      {settled.map((text) => <p key={text} className="text-body-sm text-ink-soft">{text}</p>)}
     </section>
   );
 }

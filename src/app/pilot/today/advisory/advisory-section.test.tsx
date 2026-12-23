@@ -153,6 +153,15 @@ describe("advice on Today", () => {
     expect(checkAgain()).toBeUndefined();
   });
 
+  it("says that a venue has too many records, without offering a retry that can't help", async () => {
+    answer = async () => brief([card], { running_low: "limit_reached" });
+    await render();
+    expect(container.querySelector("[data-advisory-key]")).not.toBeNull();
+    expect(container.textContent).toContain("This venue has too many records for Today to check the wines you keep a number of. Look at them in Service.");
+    expect(container.textContent).not.toContain("right now");
+    expect(checkAgain()).toBeUndefined();
+  });
+
   it("says that wines may be running low when their stock isn't known", async () => {
     answer = async () => brief([], { running_low: "inconclusive" });
     await render();

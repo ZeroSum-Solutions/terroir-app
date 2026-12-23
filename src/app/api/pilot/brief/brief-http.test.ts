@@ -8,9 +8,10 @@ import { serve } from "@/lib/observability/observed-server.test-helper";
 import { FAKE_BUSINESS_B, FAKE_USER, FAKE_VENUE_B1 } from "@/test/fixtures/pilot-scope-client";
 import { briefRoute } from "./brief-http";
 
-const mock = vi.hoisted(() => ({ create: vi.fn(), summary: vi.fn(), variance: vi.fn() }));
+const mock = vi.hoisted(() => ({ create: vi.fn(), summary: vi.fn(), variance: vi.fn(), runningLow: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mock.create }));
 vi.mock("@/adapters/pilot/stock-query", () => ({ readStockSummary: mock.summary }));
+vi.mock("@/adapters/pilot/brief/running-low", () => ({ readRunningLow: mock.runningLow }));
 vi.mock("@/adapters/pilot/reconciliation", () => ({ readLiveReconciliationWindow: mock.variance }));
 
 const request = () => new Request(`http://localhost/api/pilot/brief?businessId=${SCOPE.tenantId}&venueId=${SCOPE.venueId}`);
@@ -20,10 +21,16 @@ const view = {
     window: { openingAt: "2020-01-01T00:00:00.000000Z", cutoff: "2020-01-02T00:00:00.000000Z", openingBasis: "count", openingSessionIds: [id(300)], closingSessionIds: [id(301)] } }],
 };
 
-function signIn(capabilities: Row, failing: string[] = []) {
+const low = {
+  key: "running_low:venue:one", kind: "running_low", title: "1 wine is below the number you keep", detail: "Only sealed stock counts. Nothing is ordered for you.",
+  evidence: [{ subjectId: id(60), label: "SECRET_LEVEL", detail: "2 sealed bottles left, you keep at least 6 · 4 short", at: { label: "Checked", time: "2026-12-22T18:00:00.000Z" } }],
+  observedAt: "2026-12-22T18:00:00.000Z", action: { label: "Open Service", path: "/pilot/service" },
+};
+
+function signIn(capabilities: Row, failing: string[] = [], alsoGranted: Row[] = []) {
   const { grant, tables } = accessTables(capabilities);
   const { client } = venueClient({
-    ...tables,
+    ...tables, scope_grants: [grant, ...alsoGranted.map((extra, n) => ({ ...grant, id: id(901 + n), ...extra }))],
     physical_stock_events: [openEvent(1, 101, "2020-01-01T00:00:00Z"), openEvent(2, 101, "2020-01-01T00:00:00Z", { owner_tenant_id: FAKE_BUSINESS_B, venue_id: FAKE_VENUE_B1 })],
     pilot_count_sessions: [countSession(301, "2020-01-02T00:00:00Z"), countSession(302, "2026-12-22T00:00:00Z", { owner_tenant_id: FAKE_BUSINESS_B, venue_id: FAKE_VENUE_B1 })],
     pilot_count_reconciliations: [{ session_id: id(301) }, { session_id: id(302) }],
@@ -36,6 +43,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mock.summary.mockResolvedValue({ bottles: [located(101, "open", 300)], lots: [sealedLot(6)], observation: { startedAt: "2026-12-22T17:59:58.000Z", completedAt: "2026-12-22T17:59:59.000Z", consistency: "multiquery" } });
   mock.variance.mockResolvedValue(view);
+  mock.runningLow.mockResolvedValue(low);
 });
 
 describe("GET /api/pilot/brief", () => {
@@ -59,6 +67,31 @@ describe("GET /api/pilot/brief", () => {
     expect(text).not.toContain("SECRET_GAP");
     expect(mock.variance).not.toHaveBeenCalled();
     expect(briefResponseSchema.parse(JSON.parse(text)).brief.sources).toEqual({ variance: "not_permitted", open_too_long: "ready", running_low: "not_permitted", count_overdue: "not_permitted" });
+  });
+
+  it("answers owners and managers with the wines running low", async () => {
+    signIn({ can_manage_places: true });
+    const response = await briefRoute(request());
+    expect(response.status).toBe(200);
+    const { brief } = briefResponseSchema.parse(await response.json());
+    expect(brief.cards).toEqual([low]);
+    expect(brief.sources.running_low).toBe("ready");
+  });
+
+  it("never adds the two permissions of two grants together", async () => {
+    signIn({ can_manage_places: true, can_view_catalog: false }, [], [{ scope_kind: "business_all", venue_id: null, can_manage_places: false, can_view_catalog: true }]);
+    const text = await (await briefRoute(request())).text();
+    expect(text).not.toContain("SECRET_LEVEL");
+    expect(mock.runningLow).not.toHaveBeenCalled();
+    expect(briefResponseSchema.parse(JSON.parse(text)).brief.sources.running_low).toBe("not_permitted");
+  });
+
+  it("releases no level when the right to set one is taken away while stock is read", async () => {
+    const grant = signIn({ can_manage_places: true });
+    mock.runningLow.mockImplementation(async () => { Object.assign(grant, { can_manage_places: false }); return low; });
+    const response = await briefRoute(request());
+    expect(response.status).toBe(403);
+    expect(await response.text()).not.toContain("SECRET_LEVEL");
   });
 
   it("answers 200 with a named gap when one source fails", async () => {

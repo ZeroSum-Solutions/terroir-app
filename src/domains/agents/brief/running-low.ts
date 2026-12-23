@@ -16,15 +16,17 @@ export type RunningLowInput = {
  * "inconclusive", so silence never reads as "enough".
  */
 export function runningLowCard(input: RunningLowInput): BriefCard | "inconclusive" | null {
-  const unknown = input.wines.filter((wine) => wine.onHand === null).length;
+  const notKnown = input.wines.filter((wine) => wine.onHand === null).sort((a, b) => byText(a.packageId, b.packageId));
+  const unknown = notKnown.length;
   const short = input.wines
     .flatMap((wine) => (wine.onHand !== null && wine.onHand < wine.minPackages ? [{ ...wine, onHand: wine.onHand, short: wine.minPackages - wine.onHand }] : []))
     .sort((a, b) => b.short - a.short || byText(a.packageId, b.packageId));
   if (short.length === 0) return unknown > 0 ? "inconclusive" : null;
   const rest = short.length - BRIEF_EVIDENCE_LIMIT;
   return {
-    // Every short wine is in the key, also the ones the card has no room for.
-    key: keyOf("running_low", input.venueId, hashCanonicalPayload(short.map((wine) => [wine.packageId, wine.levelVersion, wine.onHand]))),
+    // Every short wine is in the key, also the ones the card has no room for, and every wine whose stock is not known.
+    key: keyOf("running_low", input.venueId, hashCanonicalPayload({
+      short: short.map((wine) => [wine.packageId, wine.levelVersion, wine.onHand]), unknown: notKnown.map((wine) => [wine.packageId, wine.levelVersion]) })),
     kind: "running_low",
     title: `${plural(short.length, "wine is", "wines are")} below the number you keep`,
     detail: ["Only sealed stock counts. Nothing is ordered for you.",

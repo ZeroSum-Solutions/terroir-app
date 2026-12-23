@@ -45,10 +45,11 @@ export type BriefCard = z.infer<typeof briefCardSchema>;
 
 /**
  * "ready": read, whether or not it gave a card. "inconclusive": read, but what it found supports
- * no answer either way, and reading again will not change that. "unavailable": the read failed, which is not the
+ * no answer either way, and reading again will not change that. "limit_reached": the venue has more records than
+ * one answer reads, so nothing is known and reading again will not help. "unavailable": the read failed, which is not the
  * same as having nothing to say. "not_permitted": this person's role does not include it, so it was never read.
  */
-export const briefSourceSchema = z.enum(["ready", "inconclusive", "unavailable", "not_permitted"]);
+export const briefSourceSchema = z.enum(["ready", "inconclusive", "limit_reached", "unavailable", "not_permitted"]);
 export type BriefSourceState = z.infer<typeof briefSourceSchema>;
 
 export const briefSchema = z.strictObject({
