@@ -98,6 +98,21 @@ describe("readBrief", () => {
     expect(brief.cards.some((card) => card.kind === "variance")).toBe(false);
   });
 
+  it.each([["a difference", -200, true], ["no difference", 0, false]] as const)(
+    "counts the wines that could not be compared beside one with %s", async (_name, unexplained, hasCard) => {
+      const left = { status: "unavailable", packageId: id(51), counted: null, unexplained: null, count: null };
+      mock.variance.mockResolvedValue(view({ status: "partial", packages: [available(50, unexplained), left] }));
+      const brief = await readBrief(venue().client, SCOPE, ALL, NOW);
+      expect(brief.winesNotCompared).toBe(1);
+      expect(brief.sources.variance).toBe("ready");
+      expect(brief.cards.some((card) => card.kind === "variance")).toBe(hasCard);
+    });
+
+  it("leaves the number out when every wine was compared", async () => {
+    mock.variance.mockResolvedValue(view());
+    expect(await readBrief(venue().client, SCOPE, ALL, NOW)).not.toHaveProperty("winesNotCompared");
+  });
+
   it("refuses a difference that does not name the counts it was measured between", async () => {
     mock.variance.mockResolvedValue(view({ packages: [available(50, -200, { window: undefined })] }));
     const brief = await readBrief(venue().client, SCOPE, ALL, NOW);
