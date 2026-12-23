@@ -76,9 +76,20 @@ describe("saying what the numbers of a list count", () => {
     await choose({ name: "list.csv", size: 60, text: () => slow }); expect(state()).toEqual({ ticked: false, canLoad: false });
     await tick(); await act(async () => { arrive(LIST); await slow; }); expect(area().value).toBe(LIST); expect(state()).toEqual({ ticked: false, canLoad: false });
   });
+  it("lets a slow file change nothing once the person typed or chose something else", async () => {
+    let arrive = (_text: string) => {}; const slow = new Promise<string>((resolve) => { arrive = resolve; }), other = "wine,qty\nRiver Red,12";
+    await choose({ name: "slow.csv", size: 60, text: () => slow }); await type(area(), other); await tick();
+    await act(async () => { arrive(LIST); await slow; }); expect(area().value).toBe(other); expect(state()).toEqual({ ticked: true, canLoad: true });
+    let late = (_text: string) => {}; const slower = new Promise<string>((resolve) => { late = resolve; });
+    await choose({ name: "slower.csv", size: 60, text: () => slower }); await choose({ name: "quick.csv", size: 60, text: async () => LIST }); await tick();
+    await act(async () => { late(other); await slower; }); expect(area().value).toBe(LIST); expect(state()).toEqual({ ticked: true, canLoad: true });
+  });
+  it("gives the box a 44px row to touch, a visible focus and a size that never shrinks", async () => {
+    expect(box()!.closest("label")!.className).toMatch(/(?:^| )min-h-11(?: |$)/); for (const name of ["focus-ring", "shrink-0"]) expect(box()!.classList.contains(name)).toBe(true);
+  });
   it("asks again after a list was loaded and cleared", async () => {
     await type(area(), LIST); await tick(); await click("Load the list"); expect(container.textContent).toContain("Row 2:"); expect(box()).toBeNull();
-    await click("Clear this list"); await type(area(), LIST); expect(state()).toEqual({ ticked: false, canLoad: false });
+    await click("Clear this list"); expect(area().value).toBe(""); expect(state()).toEqual({ ticked: false, canLoad: false }); await type(area(), LIST); expect(state()).toEqual({ ticked: false, canLoad: false });
   });
   it("asks again when the same file is chosen again, as a browser reports it, and after a clear", async () => {
     // A browser fires no change event when the chosen file is the one the field already holds.
