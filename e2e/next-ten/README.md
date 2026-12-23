@@ -4,6 +4,8 @@ These specs are unexecuted browser source. Discovery and pure tests prove no Aut
 
 Run through the clean candidate wrapper using the verifier's fixed command. Do not redirect driver `bind` stdout: it contains actual fixture credentials solely for the child pipe and test memory. Traces, videos and automatic screenshots are disabled. No credential is passed in argv, environment, test title, attachment or case file. Login failures replace Playwright's raw fill error. The screenshot folder is 0700 and PNG is 0600; the JSON reporter contains only secret-free case bindings, operation keys, source/query hashes and counts.
 
+C4 and C5 use the made-up sales file tools, which only the keyless demo shows. `scripts/local/next-ten-app.py` starts the app with `TERROIR_AGENT_MODEL=guided-demo` for that; an app started another way needs the same setting.
+
 Root supplies fixed private `.tmp/next-ten-20261014/browser-fixtures.json`, mode 0600, without symlink parents:
 
 ```text
