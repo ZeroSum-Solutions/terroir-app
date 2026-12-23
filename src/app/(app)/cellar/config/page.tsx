@@ -1,5 +1,6 @@
 "use client";
 
+import { readApiError } from "@/lib/api/client-error";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus } from "lucide-react";
@@ -100,10 +101,7 @@ export default function CellarConfigPage() {
           }),
         });
         if (!res.ok) {
-          const payload = await res.json().catch(() => null);
-          throw new Error(
-            (payload as { error?: string })?.error ?? "Failed to save.",
-          );
+          throw new Error(readApiError(await res.json().catch(() => null), "Failed to save.").message);
         }
         setSections(updated);
         startTransition(() => router.refresh());

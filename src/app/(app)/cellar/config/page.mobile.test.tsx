@@ -100,6 +100,15 @@ describe("Manage Cellar Sections mobile layout", () => {
     ).not.toBeNull();
   });
 
+  it("says why a change was refused, in the words the server gives", async () => {
+    stubConfigFetch({ id: "a", name: "Reds" });
+    const { container } = await mount(<CellarConfigPage />); await flushLoad();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { code: "forbidden", message: "Managers only." } }), { status: 403 })));
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Delete Reds"]')!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].at(-1)!.click());
+    expect(document.body.textContent).toContain("Managers only."); expect(document.body.textContent).not.toContain("[object Object]");
+  });
+
   it("separates the delete confirmation from ordinary edits and keeps its actions touch sized", async () => {
     stubConfigFetch({ id: "a", name: "Reds" });
     const { container } = await mount(<CellarConfigPage />);
