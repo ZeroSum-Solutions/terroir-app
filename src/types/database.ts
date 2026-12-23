@@ -2393,6 +2393,114 @@ export type Database = {
         }
         Relationships: []
       }
+      pilot_list_replacements: {
+        Row: {
+          actor_id: string
+          business_id: string
+          created_at: string
+          id: string
+          new_approval_id: string
+          new_package_id: string
+          old_approval_id: string
+          old_package_id: string
+          venue_id: string
+        }
+        Insert: {
+          actor_id: string
+          business_id: string
+          created_at?: string
+          id?: string
+          new_approval_id: string
+          new_package_id: string
+          old_approval_id: string
+          old_package_id: string
+          venue_id: string
+        }
+        Update: {
+          actor_id?: string
+          business_id?: string
+          created_at?: string
+          id?: string
+          new_approval_id?: string
+          new_package_id?: string
+          old_approval_id?: string
+          old_package_id?: string
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_list_replacements_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_list_replacements_new_approval_id_business_id_venue__fkey"
+            columns: [
+              "new_approval_id",
+              "business_id",
+              "venue_id",
+              "new_package_id",
+            ]
+            referencedRelation: "pilot_catalog_approvals"
+            referencedColumns: ["id", "business_id", "venue_id", "package_id"]
+          },
+          {
+            foreignKeyName: "pilot_list_replacements_old_approval_id_business_id_venue__fkey"
+            columns: [
+              "old_approval_id",
+              "business_id",
+              "venue_id",
+              "old_package_id",
+            ]
+            referencedRelation: "pilot_catalog_approvals"
+            referencedColumns: ["id", "business_id", "venue_id", "package_id"]
+          },
+        ]
+      }
+      pilot_list_requests: {
+        Row: {
+          actor_id: string
+          business_id: string
+          created_at: string
+          kind: string
+          request: Json
+          request_key: string
+          result: Json
+        }
+        Insert: {
+          actor_id: string
+          business_id: string
+          created_at?: string
+          kind: string
+          request: Json
+          request_key: string
+          result: Json
+        }
+        Update: {
+          actor_id?: string
+          business_id?: string
+          created_at?: string
+          kind?: string
+          request?: Json
+          request_key?: string
+          result?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_list_requests_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_list_requests_business_id_fkey"
+            columns: ["business_id"]
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pilot_packages: {
         Row: {
           canonical_key: string
@@ -3503,6 +3611,52 @@ export type Database = {
           },
         ]
       }
+      pilot_venue_settings: {
+        Row: {
+          currency: string | null
+          day_start_hour: number | null
+          owner_tenant_id: string
+          time_zone: string | null
+          updated_at: string
+          updated_by_actor_id: string
+          venue_id: string
+          version: number
+        }
+        Insert: {
+          currency?: string | null
+          day_start_hour?: number | null
+          owner_tenant_id: string
+          time_zone?: string | null
+          updated_at: string
+          updated_by_actor_id: string
+          venue_id: string
+          version: number
+        }
+        Update: {
+          currency?: string | null
+          day_start_hour?: number | null
+          owner_tenant_id?: string
+          time_zone?: string | null
+          updated_at?: string
+          updated_by_actor_id?: string
+          venue_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_venue_settings_updated_by_actor_id_fkey"
+            columns: ["updated_by_actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_venue_settings_venue_id_owner_tenant_id_fkey"
+            columns: ["venue_id", "owner_tenant_id"]
+            referencedRelation: "venues"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
       pilot_venues: {
         Row: {
           business_id: string
@@ -3613,6 +3767,91 @@ export type Database = {
           },
           {
             foreignKeyName: "pilot_wine_fact_assertions_venue_id_owner_tenant_id_fkey"
+            columns: ["venue_id", "owner_tenant_id"]
+            referencedRelation: "venues"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      pilot_wine_prices: {
+        Row: {
+          actor_id: string
+          amount_minor: number | null
+          created_at: string
+          currency: string | null
+          effective_from: string
+          id: string
+          ordinal: number
+          owner_tenant_id: string
+          package_id: string
+          pour_ml: number | null
+          previous_price_id: string | null
+          request_key: string
+          serving: string
+          tax_basis: string | null
+          venue_id: string
+        }
+        Insert: {
+          actor_id: string
+          amount_minor?: number | null
+          created_at: string
+          currency?: string | null
+          effective_from: string
+          id?: string
+          ordinal: number
+          owner_tenant_id: string
+          package_id: string
+          pour_ml?: number | null
+          previous_price_id?: string | null
+          request_key: string
+          serving: string
+          tax_basis?: string | null
+          venue_id: string
+        }
+        Update: {
+          actor_id?: string
+          amount_minor?: number | null
+          created_at?: string
+          currency?: string | null
+          effective_from?: string
+          id?: string
+          ordinal?: number
+          owner_tenant_id?: string
+          package_id?: string
+          pour_ml?: number | null
+          previous_price_id?: string | null
+          request_key?: string
+          serving?: string
+          tax_basis?: string | null
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_wine_prices_actor_id_fkey"
+            columns: ["actor_id"]
+            referencedRelation: "actors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_wine_prices_package_id_fkey"
+            columns: ["package_id"]
+            referencedRelation: "pilot_packages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_wine_prices_package_id_fkey"
+            columns: ["package_id"]
+            referencedRelation: "pilot_v1_approved_catalog"
+            referencedColumns: ["package_id"]
+          },
+          {
+            foreignKeyName: "pilot_wine_prices_previous_price_id_fkey"
+            columns: ["previous_price_id"]
+            referencedRelation: "pilot_wine_prices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_wine_prices_venue_id_owner_tenant_id_fkey"
             columns: ["venue_id", "owner_tenant_id"]
             referencedRelation: "venues"
             referencedColumns: ["id", "business_id"]
@@ -6469,6 +6708,15 @@ export type Database = {
         Args: { p_name: string }
         Returns: boolean
       }
+      pilot_commit_batch_move: {
+        Args: {
+          p_command: Json
+          p_operation_key: string
+          p_tenant_id: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
       pilot_commit_collection: {
         Args: {
           p_command: Json
@@ -6569,7 +6817,44 @@ export type Database = {
         }
         Returns: Json
       }
+      pilot_list_put_back: {
+        Args: {
+          p_approval_id: string
+          p_business_id: string
+          p_request_key: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_list_remove: {
+        Args: {
+          p_approval_id: string
+          p_business_id: string
+          p_request_key: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_list_replace: {
+        Args: {
+          p_approval_id: string
+          p_business_id: string
+          p_request_key: string
+          p_venue_id: string
+          p_wine: Json
+        }
+        Returns: Json
+      }
       pilot_materialize_bottles: {
+        Args: {
+          p_command: Json
+          p_operation_key: string
+          p_tenant_id: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_materialize_bottles_batch: {
         Args: {
           p_command: Json
           p_operation_key: string
@@ -6623,6 +6908,39 @@ export type Database = {
         Args: { p_business_id: string; p_id?: string; p_venue_id: string }
         Returns: Json
       }
+      pilot_read_venue_settings: {
+        Args: { p_business_id: string; p_venue_id: string }
+        Returns: Json
+      }
+      pilot_read_wine_list: {
+        Args: {
+          p_after: string
+          p_business_id: string
+          p_limit: number
+          p_search: string
+          p_venue_id: string
+          p_view: string
+        }
+        Returns: Json
+      }
+      pilot_read_wine_prices: {
+        Args: {
+          p_business_id: string
+          p_package_ids: string[]
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_set_wine_prices: {
+        Args: {
+          p_business_id: string
+          p_currency: string
+          p_lines: Json
+          p_request_key: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
       pilot_setup_add_venue: {
         Args: {
           p_business_id: string
@@ -6647,6 +6965,16 @@ export type Database = {
           p_places: Json
           p_request_key: string
           p_venue_name: string
+        }
+        Returns: Json
+      }
+      pilot_setup_save_venue_settings: {
+        Args: {
+          p_business_id: string
+          p_expected_version: number
+          p_request_key: string
+          p_settings: Json
+          p_venue_id: string
         }
         Returns: Json
       }

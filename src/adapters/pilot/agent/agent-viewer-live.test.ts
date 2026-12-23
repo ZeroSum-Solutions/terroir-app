@@ -19,8 +19,11 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
 
+import { ownerSql, raiseGrantFlags, venueGrantIdOf, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
+import { addWines, createRestaurant, setTeamAccess } from "@/adapters/pilot/setup/onboarding";
+import { saveVenueSettings } from "@/adapters/pilot/venue-settings/venue-settings";
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { liveRunRequested, loadFreshRuntimeEnv, ownerTargetFor, type VerifiedRuntime } from "@/test/fixtures/pilot-fresh-env";
 import { runOwnerQuery, sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
@@ -33,11 +36,12 @@ const runLive = liveRunRequested();
  */
 const PILOT_WRITERS = [
   "pilot_agent_confirm", "pilot_agent_propose", "pilot_agent_read_proposal_cost", "pilot_agent_reject",
-  "pilot_agent_undo", "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_collection", "pilot_commit_count",
+  "pilot_agent_undo", "pilot_assert_wine_facts", "pilot_begin_count", "pilot_commit_batch_move", "pilot_commit_collection", "pilot_commit_count",
   "pilot_commit_physical_service", "pilot_commit_pos", "pilot_commit_pos_import", "pilot_commit_pos_mapping",
   "pilot_commit_pour_comp", "pilot_commit_prepared_receiving_cost", "pilot_commit_receipt", "pilot_commit_venue_place",
-  "pilot_commit_write_off",
-  "pilot_materialize_bottles", "pilot_read_receiving_cost_draft", "pilot_setup_add_venue", "pilot_setup_add_wines",
+  "pilot_commit_write_off", "pilot_list_put_back", "pilot_list_remove", "pilot_list_replace",
+  "pilot_materialize_bottles", "pilot_materialize_bottles_batch", "pilot_read_receiving_cost_draft", "pilot_setup_add_venue", "pilot_setup_add_wines",
+  "pilot_set_wine_prices", "pilot_setup_save_venue_settings",
   "pilot_setup_update_venue", "pilot_team_list", "pilot_team_revoke", "pilot_team_set_access", "pilot_write_receiving_cost_draft",
 ] as const;
 
@@ -143,16 +147,28 @@ function mutableRowCounts(target: PilotFreshFixture = fixture): { ops: number; f
 }
 
 /** Row count and a digest of every row's content, per table, for both fixture businesses. */
-function mutableRowSnapshot(target: PilotFreshFixture = fixture): Record<string, string> {
+function mutableRowSnapshot(
+  target: PilotFreshFixture = fixture,
+  tables: readonly string[] = ["stock_operations", "pilot_wine_fact_assertions", "pilot_receiving_cost_drafts", "agent_proposals", "agent_proposal_events"],
+): Record<string, string> {
   const businesses = `${sqlLiteral(target.ids.businesses.a)}, ${sqlLiteral(target.ids.businesses.b)}`;
-  const tables = ["stock_operations", "pilot_wine_fact_assertions", "pilot_receiving_cost_drafts", "agent_proposals", "agent_proposal_events"];
   const rows = ownerQuery(tables.map((table) => `
     select count(*)::text || ':' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '-')
     from public.${table} t where t.owner_tenant_id in (${businesses})`).join("\n    union all\n"));
   return Object.fromEntries(tables.map((table, index) => [table, rows[index] ?? ""]));
 }
 
+/** Every table a stock command writes. */
+const LEDGER_TABLES = [
+  "stock_operations", "stock_movements", "stock_postings", "stock_balances", "physical_bottles", "physical_stock_events",
+] as const;
+
 const hash = (n: number) => n.toString(16).padStart(64, "0");
+
+/** One valid price line: a first bottle price, from now. */
+const bottlePrice = (approvalId: string) => ({
+  approvalId, serving: "bottle", pourMl: null, expectedPriceId: null, amountMinor: "4200", taxBasis: "before_tax", startsAt: null,
+});
 
 /** Arguments shaped well enough to get past each function's input checks. */
 function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknown> {
@@ -192,6 +208,15 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
       return { ...physical, p_command: {
         version: 1, kind: "create", placeId: randomUUID(), parentId: randomUUID(), placeKind: "room", name: "Agent denial room",
       } };
+    // The batch commands check their input before the grant, so an empty command would be refused as bad input.
+    case "pilot_materialize_bottles_batch":
+      return { ...physical, p_command: { version: 1, lotIds: [randomUUID()] } };
+    case "pilot_commit_batch_move":
+      return { ...physical, p_command: {
+        version: 1, kind: "batch_move", packageId: fixture.ids.catalog.packageId,
+        sourcePlaceId: randomUUID(), destinationPlaceId: randomUUID(), quantity: 1, expectedSourceCount: 1,
+        reason: "Agent denial move", confirmsBottlesPresent: true,
+      } };
     case "pilot_setup_add_venue":
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_name: "Agent denial venue", p_places: [] };
     case "pilot_setup_update_venue":
@@ -200,6 +225,19 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_wines: [
         { producer: "Agent denial", wine: "Agent denial", vintageKind: "non_vintage", volumeMl: 750 },
       ] };
+    case "pilot_setup_save_venue_settings":
+      // A save an owner of this venue could make: its recorded cost is in EUR and nothing is set yet.
+      return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_expected_version: 0,
+        p_settings: { timeZone: "Europe/Paris", dayStartHour: 5, currency: "EUR" } };
+    case "pilot_list_remove":
+    case "pilot_list_put_back":
+      return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_approval_id: fixture.ids.catalog.approvalId };
+    case "pilot_list_replace":
+      return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_approval_id: fixture.ids.catalog.approvalId,
+        p_wine: { producer: "Agent denial", wine: "Agent denial", vintageKind: "non_vintage", volumeMl: 750 } };
+    case "pilot_set_wine_prices":
+      return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_currency: "EUR",
+        p_lines: [bottlePrice(fixture.ids.catalog.approvalId)] };
     case "pilot_team_list":
       return { p_business_id: business };
     case "pilot_team_revoke":
@@ -302,9 +340,65 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     const result = await agent.rpc(name, writerCall(name));
     expect(result.data ?? null).toBeNull();
     expect(result.error?.code).toBe("42501");
-    expect(result.error?.message).toMatch(/^pilot_(setup|team)_/.test(name) ? /^SETUP_NOT_OWNER$/ : /_DENIED$/);
+    expect(result.error?.message).toMatch(/^pilot_(setup_|team_|list_|set_wine_prices$)/.test(name) ? /^SETUP_NOT_OWNER$/ : /_DENIED$/);
     expect(mutableRowCounts()).toEqual(before);
   });
+
+  test("a refused venue settings save stores no settings and no request key", async () => {
+    const call = writerCall("pilot_setup_save_venue_settings");
+    const refused = await agent.rpc("pilot_setup_save_venue_settings", call);
+    expect(refused.error?.code).toBe("42501");
+    expect(refused.error?.message).toBe("SETUP_NOT_OWNER");
+    expect(ownerQuery(`
+      select (select count(*) from public.pilot_venue_settings where venue_id = ${sqlLiteral(fixture.ids.venues.a1)})
+        + (select count(*) from public.pilot_setup_requests where request_key = ${sqlLiteral(String(call.p_request_key))})`)).toEqual(["0"]);
+  });
+
+  test("the agent, even as a venue member, cannot change a wine list or a price (positive control: an owner runs the same request)", async () => {
+    await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
+      // A saved price is history and is never deleted, so this run is kept. The delivery marks it so for the fixture.
+      const receiver = (await seeded.createJwtClient("a1Cost")).client;
+      const receipt = await receiver.rpc("pilot_commit_receipt", {
+        p_business_id: seeded.ids.businesses.a, p_venue_id: seeded.ids.venues.a1, p_operation_key: randomUUID(),
+        p_command: {
+          version: 1, kind: "receive", approval_id: seeded.ids.catalog.approvalId,
+          package_id: seeded.ids.catalog.packageId, package_count: "1", source_ref: "list denial",
+        },
+      });
+      expect(receipt.error).toBeNull();
+      markCommitted();
+
+      const owner = (await seeded.createJwtClient("noGrant")).client;
+      const viewer = (await seeded.createJwtClient("agent")).client;
+      const made = await createRestaurant(owner, { requestKey: randomUUID(), businessName: `Denial ${seeded.runId}`, venueName: "Dining room", places: [] });
+      const scope = { businessId: made.businessId, venueId: made.venueId };
+      const { wines: [wine] } = await addWines(owner, { requestKey: randomUUID(), ...scope, wines: [{ producer: `Denial ${seeded.runId}`, wine: "Rouge", vintageKind: "year", vintageYear: 2020, volumeMl: 750 }] });
+      await saveVenueSettings(owner, { requestKey: randomUUID(), ...scope, expectedVersion: 0, settings: { timeZone: "Europe/Paris", dayStartHour: 5, currency: "EUR" } });
+      await setTeamAccess(owner, { ...scope, email: seeded.actors.agent.email, role: "server" });
+
+      const id = `${sqlLiteral(scope.businessId)}::uuid`;
+      const snapshot = () => ownerQuery([["pilot_catalog_approvals", "business_id"], ["pilot_list_requests", "business_id"], ["pilot_list_replacements", "business_id"],
+        ["pilot_setup_requests", "business_id"], ["pilot_wine_prices", "owner_tenant_id"]].map(([table, column]) =>
+        `select '${table}:' || count(*) || ':' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '-') from public.${table} t where t.${column} = ${id}`).join(" union all "));
+      const refusedThenRun = async (name: (typeof PILOT_WRITERS)[number], rest: Record<string, unknown>) => {
+        const args = { p_request_key: randomUUID(), p_business_id: scope.businessId, p_venue_id: scope.venueId, ...rest };
+        const before = snapshot();
+        const refused = await viewer.rpc(name, args);
+        expect(refused.data ?? null, name).toBeNull();
+        expect([refused.error?.code, refused.error?.message], name).toEqual(["42501", "SETUP_NOT_OWNER"]);
+        expect(snapshot(), name).toEqual(before);
+        const allowed = await owner.rpc(name, args);
+        expect(allowed.error, name).toBeNull();
+        expect(snapshot(), name).not.toEqual(before);
+        return allowed.data as { approvalId: string };
+      };
+      const removed = await refusedThenRun("pilot_list_remove", { p_approval_id: wine.approvalId });
+      const back = await refusedThenRun("pilot_list_put_back", { p_approval_id: removed.approvalId });
+      await refusedThenRun("pilot_set_wine_prices", { p_currency: "EUR", p_lines: [bottlePrice(back.approvalId)] });
+      await refusedThenRun("pilot_list_replace", { p_approval_id: back.approvalId,
+        p_wine: { producer: `Denial ${seeded.runId}`, wine: "Rouge corrected", vintageKind: "year", vintageYear: 2020, volumeMl: 750 } });
+    });
+  }, 60_000);
 
   test("alternate capability branches (reverse receipt, move sealed placement) also refuse the agent", async () => {
     const before = mutableRowCounts();
@@ -334,6 +428,60 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     expect(move.error?.message).toMatch(/_DENIED$/);
     expect(mutableRowCounts()).toEqual(before);
   });
+
+  test("the agent cannot set up or move real bottles in a batch (positive control: a permitted person runs the same request)", async () => {
+    await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
+      const viewer = (await seeded.createJwtClient("agent")).client;
+      const person = (await seeded.createJwtClient("a1Cost")).client;
+      const business = seeded.ids.businesses.a, venue = seeded.ids.venues.a1;
+      const request = (command: Record<string, unknown>) => ({
+        p_tenant_id: business, p_venue_id: venue, p_operation_key: randomUUID(), p_command: command,
+      });
+      const snapshot = () => mutableRowSnapshot(seeded, LEDGER_TABLES);
+      // The refused request itself then succeeds for a permitted person, so only the permission was missing.
+      const refusedThenRun = async (name: "pilot_materialize_bottles_batch" | "pilot_commit_batch_move", args: ReturnType<typeof request>) => {
+        const before = snapshot();
+        const refused = await viewer.rpc(name, args);
+        expect(refused.data ?? null, name).toBeNull();
+        expect(refused.error?.code, name).toBe("42501");
+        expect(refused.error?.message, name).toMatch(/_DENIED$/);
+        expect(snapshot(), name).toEqual(before);
+        const allowed = await person.rpc(name, args);
+        expect(allowed.error, name).toBeNull();
+        expect(snapshot(), name).not.toEqual(before);
+        return allowed.data;
+      };
+
+      const receipt = await person.rpc("pilot_commit_receipt", {
+        p_business_id: business, p_venue_id: venue, p_operation_key: randomUUID(),
+        p_command: {
+          version: 1, kind: "receive", approval_id: seeded.ids.catalog.approvalId,
+          package_id: seeded.ids.catalog.packageId, package_count: "3", source_ref: "batch denial",
+        },
+      });
+      expect(receipt.error).toBeNull();
+      markCommitted();
+      const [lotId] = ownerQuery(`select id from public.stock_lots where owner_tenant_id = ${sqlLiteral(business)}`);
+      raiseGrantFlags(seeded, "a1Cost", venue, ["can_count"]);
+      expect(await refusedThenRun("pilot_materialize_bottles_batch", request({ version: 1, lotIds: [lotId] })))
+        .toMatchObject({ createdBottles: 3, replayed: false });
+
+      // The shared helper cannot raise the place flags. They are set on this run's own grant and put back.
+      const grant = sqlLiteral(venueGrantIdOf(seeded, "a1Cost", venue));
+      onTestFinished(() => ownerSql(`update public.scope_grants set can_manage_places = false, can_place_sealed = false where id = ${grant};`));
+      ownerSql(`update public.scope_grants set can_manage_places = true, can_place_sealed = true where id = ${grant};`);
+      const [home] = ownerQuery(`select distinct custody_location_id from public.physical_bottles where lot_id = ${sqlLiteral(lotId)}`);
+      const bin = randomUUID();
+      const place = await person.rpc("pilot_commit_venue_place", request({
+        version: 1, kind: "create", placeId: bin, parentId: home, placeKind: "bin", name: "Batch denial bin",
+      }));
+      expect(place.error).toBeNull();
+      expect(await refusedThenRun("pilot_commit_batch_move", request({
+        version: 1, kind: "batch_move", packageId: seeded.ids.catalog.packageId.toLowerCase(), sourcePlaceId: home, destinationPlaceId: bin,
+        quantity: 2, expectedSourceCount: 3, reason: "Put away", confirmsBottlesPresent: true,
+      }))).toMatchObject({ movedCount: 2, replayed: false });
+    });
+  }, 60_000);
 
   test("direct inserts and a self-granted capability are refused", async () => {
     for (const table of ["stock_operations", "scope_grants", "pilot_catalog_approvals", "venues", "receipts", "agent_proposals", "agent_proposal_events"]) {
