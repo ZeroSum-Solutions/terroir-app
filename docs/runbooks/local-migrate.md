@@ -286,6 +286,10 @@ that ran. Dry runs, and refusals before a write, write nothing.
 ## A migration that is not on main yet
 
 The stack is shared by every lane on the host, and its history must stay at `main`'s.
+These steps work only for a number above the highest one on `main`. With a lower number, step 1 refuses, and so
+does the revert in step 3. Such a migration needs a database rebuilt from the lane's checkout, and another rebuild
+from `main` afterwards: see [Accounts and migration 0182](rebuild-release.md#accounts-and-migration-0182-on-a-hosted-project).
+
 A lane that carries a migration not yet on `main`:
 
 1. At the start of a live session, in the lane's worktree: `pnpm db:migrate --dry-run`,
@@ -294,8 +298,6 @@ A lane that carries a migration not yet on `main`:
 3. Before the session ends, in the same worktree: `pnpm db:migrate --revert <version> --dry-run`,
    then `pnpm db:migrate --revert <version>`. Run it even when a suite failed.
 4. After the migration merges to `main`, apply it once from a `main` checkout and keep it.
-   If `main` already has a higher number, a database built from `main` refuses the lower one and has to be
-   rebuilt: see "Accounts and migration 0182" in [rebuild-release.md](rebuild-release.md).
 
 While a lane's migration is applied, other lanes' `verify:phase` runs refuse the
 history. Treat that like a busy lock: wait and retry. Never revert another lane's

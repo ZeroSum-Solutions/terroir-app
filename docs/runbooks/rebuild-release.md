@@ -190,7 +190,8 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
 
 ### Accounts and migration 0182 on a hosted project
 
-- Migration 0182 turns an actor off when its account is deleted. It is correct only when Supabase Auth
+- Migration 0182 turns an actor off when its account is marked deleted or becomes anonymous. Removing the account
+  row itself unlinks the actor, as before. The rule is correct only when Supabase Auth
   writes at `READ COMMITTED`, the PostgreSQL default. At `REPEATABLE READ` or `SERIALIZABLE`, a deletion that
   waited for an actor being created would not see that actor, and would leave it on.
 - Check it before the first deployment and after a change to database or role settings. The first value must
@@ -202,23 +203,31 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
 
   This reads the settings. It does not show a level that Auth sets inside its own transaction.
 - The migration also needs its owner to hold `UPDATE` on `auth.users`. Without it, 0182 applies cleanly, and then
-  the first new restaurant or invitation fails. This must be `true` before 0182 is applied:
+  the first change that creates, links or turns on an actor fails. Apply 0182 as `postgres`, which then owns its
+  functions. Both values must be `true` first:
 
   ```sql
-  select has_table_privilege('postgres', 'auth.users', 'UPDATE');
+  select has_table_privilege('postgres', 'auth.users', 'SELECT'), has_table_privilege('postgres', 'auth.users', 'UPDATE');
   ```
 - `main` had 0184 before it had 0182. A database that already records 0184 without 0182 refuses 0182, because
-  migrations apply in number order: `pnpm db:migrate` stops before it writes, and so do `pnpm verify:phase` and
-  the forward and rollback suites. The same holds for any later migration numbered below 0184. Never add the
-  missing row to the history by hand. Build a new, empty database and apply every migration in order. First make
-  and verify a backup of anything that matters ([backup-restore.md](backup-restore.md)). On the local stack this
-  is `pnpm db:bootstrap --recreate`, which deletes its data: read the warning at the top of
-  [local-stack.md](local-stack.md) first.
+  migrations apply in number order: `pnpm db:migrate` stops before it writes, and so do the forward and rollback
+  suites and any `pnpm verify:phase` run that uses the stack. The same holds for any later migration numbered below 0184. Never add the
+  missing row to the history by hand. Build a new, empty database and apply every migration in order.
+  - **On the local stack** this is `pnpm db:bootstrap --recreate`, which deletes its data. Read the warning at the
+    top of [local-stack.md](local-stack.md) first. Stop everyone and everything that writes, including the private
+    address, before you make the backup, and keep them stopped until the rebuild is done. A write after the backup
+    is lost, so if one happens, make and verify the backup again. A backup keeps a copy of the old database. It
+    doesn't move rows into the new one: restoring all of it brings back the old history without 0182.
+  - **On a hosted project** [backup-restore.md](backup-restore.md) doesn't apply. Keep the existing database, and
+    don't replace one that holds data until there is a proven plan for moving that data.
 - Apply 0182 while nobody is signing in or working. It locks `auth.users`, `public.actors`, `public.memberships`
   and `public.wine_notes` until it commits, and it sets no lock time limit, so one open transaction elsewhere can
-  hold up every sign-in.
-- The down file puts the functions, triggers and policies back. It does not undo the backfill: an actor that 0182
-  turned off keeps its `disabled_at` time. To get that data back, restore a backup made before 0182 ran.
+  hold up every sign-in. Apply it in one transaction, as `pnpm db:migrate` does.
+- The down file removes the triggers and their functions, and puts the older membership functions and policies
+  back. It takes the same four locks, so run it only while nobody is working. `pnpm db:migrate --revert 0182`
+  refuses while 0184 is recorded, because only the newest migration can be reverted. Actors that 0182 turned off,
+  when it was applied or later, stay off. Only a backup made before 0182 ran has the earlier values, and restoring
+  all of it also drops every later change.
 
 ## Release approval checklist
 
