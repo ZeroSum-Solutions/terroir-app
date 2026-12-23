@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, useMemo, useLayoutEffect, startTransition, useContext } from "react";
 import { useWorkspaceAccess, WorkspaceAccessContext } from "../service/workspace-access";
 import { collectionRequestSchema, matchesCollectionResponse, type CollectionRequest, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
-import { readCollectionJournal, beginCollectionOperation, advanceCollectionOutcome, clearCollectionRejected, settledCollectionOperation, type CollectionJournal } from "@/domains/pilot/collection/recovery";
+import { readCollectionJournal, beginCollectionOperation, advanceCollectionOutcome, clearCollectionRejected, sameJournal, settledCollectionOperation, type CollectionJournal } from "@/domains/pilot/collection/recovery";
 export function useCollectionOperation(data: CollectionWorkspace, refresh: () => void) {
     const accessCurrent = useWorkspaceAccess();
     const lease = useContext(WorkspaceAccessContext);
@@ -44,6 +44,13 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
             // Another tab may have the answer to this same request already: show it instead of sending.
             const settled = settledCollectionOperation(localStorage, parsed);
             if (settled) { busyRef.current = false; setBusy(false); showOutcome(settled); return; }
+            // Another window changed the saved record since this one read it. With nothing of its own waiting, this one only has to catch up.
+            const stored = readCollectionJournal(localStorage, parsed);
+            if ((!journal || journal.status === "confirmed") && !sameJournal(stored, journal)) {
+                busyRef.current = false; setBusy(false); setJournal(stored); refresh();
+                setNotice(stored && stored.status !== "confirmed" ? "A change from another window is still waiting. Nothing was sent from here." : "Another window made a change first. Nothing was sent from here. Check your entry, then try again.");
+                return;
+            }
             frozen = beginCollectionOperation(localStorage, parsed, journal);
             setJournal(frozen);
         }

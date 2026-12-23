@@ -1,0 +1,345 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { canonicalCollectionRequest, collectionRequestSchema, type CollectionRequest, type CollectionWorkspace } from "@/domains/pilot/collection/contract";
+import { advanceCollectionOutcome, beginCollectionOperation, collectionStorageKey, readCollectionJournal } from "@/domains/pilot/collection/recovery";
+import { CollectionClient } from "./collection-client";
+
+vi.mock("motion/react", () => {
+  const element = (tag: string) => function MockMotionElement({ children, initial: _initial, layout: _layout, layoutId: _id, layoutDependency: _dependency, animate: _animate, transition: _transition, whileTap: _tap, onLayoutAnimationComplete: _complete, ...dom }: Record<string, unknown>) { return createElement(tag, dom, children as ReactNode); };
+  return { motion: { button: element("button"), section: element("section"), span: element("span") } };
+});
+
+const id = (n: number) => `00000000-0000-0000-0000-${n.toString().padStart(12, "0")}`;
+const identity = { package_id: id(8), wine_id: id(9), producer_name: "Private Grower", wine_name: "Private Cuvée", vintage_kind: "year" as const, vintage_year: 2021, volume_ml: 750 };
+const data: CollectionWorkspace = { actorUserId: id(1), scope: { actorId: id(2), tenantId: id(3) }, tenantName: "Private Cellar",
+  locations: [{ id: id(6), name: "Cool room", parentId: null, kind: "personal_cellar" }, { id: id(16), name: "Warm room", parentId: null, kind: "personal_cellar" }],
+  bottles: [{ id: id(5), lotId: id(7), locationId: id(6), stateVersion: 0, status: "sealed", remainingMl: 750, identity }], identities: [identity], photos: [] };
+const base = collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId), formKey = `${base}:form`;
+/** A form as the version before this one saved it. */
+const oldForm = { producer: "", wine: "", vintage: "", volume: "750", source: "My label", consent: true, locationName: "", parent: "", locationKind: "personal_cellar", packageId: id(8), count: "2", addLocation: id(6), lastConfirmedKey: "" };
+
+const roots: Root[] = [];
+let sent: CollectionRequest[], recorded: Map<string, string>, hold: Promise<void> | null;
+function receipt(request: CollectionRequest) {
+  const c = request.command;
+  return { version: 1, kind: "collection", action: c.kind, operationKey: request.operationKey, tenantId: id(3), venueId: null, actorId: id(2), eventId: id(41), replayed: false,
+    ...(c.kind === "add" ? { receiptId: id(42), lotId: id(7), locationId: c.locationId, bottleIds: Array.from({ length: c.packageCount }, (_, n) => id(100 + n)) }
+      : c.kind === "location" ? { locationId: id(60) } : c.kind === "move" ? { bottleId: c.bottleId, locationId: c.locationId, postState: { stateVersion: c.expectedVersion + 1, bottleId: c.bottleId, tenantId: id(3), venueId: null } } : {}) };
+}
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); sent = []; recorded = new Map(); hold = null;
+  // Answers as the database does: one record for one key, the same receipt when it is sent again, a refusal when its content differs.
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method !== "POST") return Response.json(url.includes("view=recovery-access") ? { actorUserId: data.actorUserId, scope: data.scope } : data);
+    const request = collectionRequestSchema.parse(JSON.parse(String(init.body))), canonicalRequest = canonicalCollectionRequest(request); sent.push(request);
+    if (hold) await hold;
+    if ((recorded.get(request.operationKey) ?? canonicalRequest) !== canonicalRequest) return Response.json({ code: "operation_rejected" }, { status: 409 });
+    recorded.set(request.operationKey, canonicalRequest);
+    return Response.json({ actorUserId: request.actorUserId, scope: request.scope, operationKey: request.operationKey, canonicalRequest, receipt: receipt(request) });
+  }));
+});
+afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.restoreAllMocks(); localStorage.clear(); vi.unstubAllGlobals(); });
+
+/** One browser window. Windows share what is saved on the device, and nothing tells one what the other did. */
+async function openWindow() {
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container); roots.push(root);
+  await act(async () => root.render(<CollectionClient selector={`?tenantId=${id(3)}`} />));
+  await press(container, "Grow your collection");
+  return container;
+}
+async function reload() { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; return openWindow(); }
+const find = (container: ParentNode, text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === text);
+function button(container: ParentNode, text: string) { const found = find(container, text); if (!found) throw new Error(`Missing button ${text}`); return found; }
+const press = (container: ParentNode, text: string) => act(async () => button(container, text).click());
+function field(container: ParentNode, label: string) {
+  const found = [...container.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input,select")].find(item => item.closest("label")?.textContent?.startsWith(label));
+  if (!found) throw new Error(`Missing field ${label}`); return found;
+}
+const step3 = (container: ParentNode) => [...container.querySelectorAll("form")][2];
+async function type(input: HTMLInputElement | HTMLSelectElement, value: string) {
+  const select = input instanceof HTMLSelectElement;
+  await act(async () => { Object.getOwnPropertyDescriptor((select ? HTMLSelectElement : HTMLInputElement).prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event(select ? "change" : "input", { bubbles: true })); });
+}
+async function enterBottles(container: ParentNode, count = "2", source = "My label") {
+  const consent = field(container, "I agree") as HTMLInputElement;
+  if (!consent.checked) await act(async () => consent.click());
+  await type(field(container, "Original source"), source);
+  await type(field(step3(container), "Wine"), id(8)); await type(field(container, "Whole bottles"), count); await type(field(container, "Where the bottles are"), id(6));
+}
+const bottles = (container: ParentNode) => [field(step3(container), "Wine").value, field(container, "Whole bottles").value, field(container, "Where the bottles are").value];
+const EMPTY = ["", "1", ""], TWO = [id(8), "2", id(6)];
+const stored = () => JSON.parse(localStorage.getItem(formKey)!);
+const adds = () => [...recorded.values()].filter(value => JSON.parse(value).command.kind === "add");
+/** The device refuses to save the form, and only the form, until `recover`. */
+function formCannotBeSaved() {
+  const real = window.localStorage; let full = true;
+  vi.spyOn(window, "localStorage", "get").mockReturnValue({ getItem: key => real.getItem(key), removeItem: key => real.removeItem(key), clear: () => real.clear(), key: index => real.key(index), get length() { return real.length; },
+    setItem: (key, value) => { if (full && key === formKey) throw new DOMException("full", "QuotaExceededError"); real.setItem(key, value); } });
+  return { recover: () => { full = false; } };
+}
+function answerLater() { let answer!: () => void; hold = new Promise(resolve => { answer = resolve; }); return () => act(async () => { hold = null; answer(); }); }
+const KEEP_MINE = "Keep what’s in this window", USE_OTHER = "Use the other window’s version";
+const question = (container: ParentNode) => container.querySelector('section[aria-label="Two versions of this form"]');
+
+describe("bottles that are recorded", () => {
+  it("are finished only once the cleared form is really saved, and can't be added again after a failed save", async () => {
+    const a = await openWindow(); await enterBottles(a);
+    const device = formCannotBeSaved();
+    await press(a, "Add these bottles");
+    expect(adds()).toHaveLength(1);
+    expect(a.textContent).toContain("Your change is recorded, but this device can’t save the form.");
+    expect(button(a, "Add these bottles").disabled).toBe(true);
+    device.recover(); await press(a, "Try saving again");
+    expect(bottles(a)).toEqual(EMPTY); expect(stored()).toMatchObject({ packageId: "", count: "1", addLocation: "" });
+    await press(a, "Add these bottles");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("are not offered again when the save failed and another change was recorded before the retry", async () => {
+    const a = await openWindow(); await enterBottles(a);
+    const device = formCannotBeSaved();
+    await press(a, "Add these bottles");
+    await press(a, "Select this bottle"); await press(a, "Bottle details · Private Cuvée");
+    await type(field(a, "Move this sealed bottle to"), id(16)); await press(a, "Record the move");
+    expect(sent.map(request => request.command.kind)).toEqual(["add", "move"]);
+    device.recover(); await press(a, "Try saving again"); await press(a, "Add these bottles");
+    expect(adds()).toHaveLength(1); expect(bottles(a)).toEqual(EMPTY);
+  });
+
+  it("are not offered again when the page is reloaded before the cleared form could be saved", async () => {
+    const a = await openWindow(); await enterBottles(a);
+    const device = formCannotBeSaved();
+    await press(a, "Add these bottles"); expect(stored().count).toBe("2");
+    device.recover();
+    expect(bottles(await reload())).toEqual(EMPTY); expect(stored().count).toBe("1");
+  });
+
+  it("can be entered again on purpose, with the same values", async () => {
+    const a = await openWindow();
+    await enterBottles(a); await press(a, "Add these bottles"); expect(bottles(a)).toEqual(EMPTY);
+    await enterBottles(a); await press(a, "Add these bottles");
+    expect(adds()).toHaveLength(2); expect(new Set(sent.map(request => request.operationKey)).size).toBe(2);
+    await enterBottles(a); await press(a, "Clear edited form"); await enterBottles(a); await press(a, "Add these bottles");
+    expect(adds()).toHaveLength(3);
+  });
+
+  it("are recorded once when a second window that still shows them adds them too", async () => {
+    const a = await openWindow(); await enterBottles(a);
+    const b = await openWindow(); expect(bottles(b)).toEqual(TWO);
+    await press(a, "Add these bottles"); await press(b, "Add these bottles");
+    expect(adds()).toHaveLength(1); expect(bottles(b)).toEqual(EMPTY);
+    expect(b.textContent).toContain("Nothing was sent.");
+  });
+
+  it("are recorded once when a second window sends them before the first has its answer", async () => {
+    const a = await openWindow(); await enterBottles(a);
+    const b = await openWindow(), answer = answerLater();
+    await press(a, "Add these bottles"); await press(b, "Add these bottles");
+    await answer();
+    expect(adds()).toHaveLength(1); expect(bottles(a)).toEqual(EMPTY);
+    if (find(b, "Check and send again")) await press(b, "Check and send again");
+    if (!button(b, "Add these bottles").disabled) await press(b, "Add these bottles");
+    expect(adds()).toHaveLength(1);
+  });
+
+  it("are cleared while a place name typed in the other window meanwhile is kept", async () => {
+    const a = await openWindow(); await enterBottles(a);
+    const b = await openWindow(), answer = answerLater();
+    await press(a, "Add these bottles"); await type(field(b, "Place name"), "New rack"); await answer();
+    expect(bottles(a)).toEqual(EMPTY); expect(field(a, "Place name").value).toBe("New rack");
+    expect(stored()).toMatchObject({ locationName: "New rack", packageId: "" });
+    await press(b, "Add these bottles");
+    expect(adds()).toHaveLength(1);
+  });
+
+  it("don't take a number changed in the other window with them", async () => {
+    const a = await openWindow(); await enterBottles(a);
+    const b = await openWindow(), answer = answerLater();
+    await press(a, "Add these bottles"); await type(field(b, "Whole bottles"), "3"); await answer();
+    expect(bottles(a)).toEqual([id(8), "3", id(6)]);
+    expect(a.textContent).toContain("Recorded. What was typed since is kept, so check it before you add it.");
+    await press(a, "Add these bottles");
+    expect(adds()).toHaveLength(2);
+  });
+});
+
+describe("another entry in a second window", () => {
+  it("is never cleared by the first window's confirmation, even with the same wine, number and place", async () => {
+    const a = await openWindow(); await enterBottles(a);
+    const b = await openWindow(), answer = answerLater();
+    await press(a, "Add these bottles");
+    await press(b, "Clear edited form"); await enterBottles(b, "2", "Second delivery");
+    await answer();
+    expect(stored()).toMatchObject({ packageId: id(8), count: "2", addLocation: id(6), source: "Second delivery" });
+    const later = await reload();
+    expect(bottles(later)).toEqual(TWO); expect(later.textContent).not.toContain("ready for the next one");
+    await press(later, "Add these bottles");
+    expect(adds()).toHaveLength(2);
+  });
+
+  it("is shown, not sent, when the first window adds bottles it no longer holds", async () => {
+    const a = await openWindow(); await enterBottles(a);
+    const b = await openWindow();
+    await press(b, "Clear edited form"); await enterBottles(b, "2", "Second delivery");
+    await press(a, "Add these bottles");
+    expect(sent).toHaveLength(0); expect(a.textContent).toContain("Nothing was sent.");
+    expect(field(a, "Original source").value).toBe("Second delivery");
+    await press(a, "Add these bottles"); expect(adds()).toHaveLength(1);
+    await press(b, "Add these bottles"); expect(adds()).toHaveLength(1); expect(bottles(b)).toEqual(EMPTY);
+  });
+});
+
+describe("a window that is behind", () => {
+  it("catches up without locking when another window recorded something first, then sends its own entry", async () => {
+    const first = await openWindow(); await enterBottles(first); await press(first, "Clear edited form"); await act(async () => (field(first, "I agree") as HTMLInputElement).click()); await type(field(first, "Original source"), "My label"); recorded.clear();
+    const a = await openWindow(), b = await openWindow();
+    await enterBottles(a); await press(a, "Add these bottles");
+    await enterBottles(b, "3", "Second delivery"); await press(b, "Add these bottles");
+    expect(adds()).toHaveLength(1); expect(b.textContent).toContain("Another window made a change first. Nothing was sent from here.");
+    expect(bottles(b)).toEqual([id(8), "3", id(6)]);
+    await press(b, "Add these bottles");
+    expect(adds()).toHaveLength(2); expect(bottles(b)).toEqual(EMPTY);
+  });
+
+  it("sends nothing while another window's change still waits for its answer", async () => {
+    const a = await openWindow(); await type(field(a, "Place name"), "Rack"); const b = await openWindow(), answer = answerLater();
+    await press(a, "Add this place"); await enterBottles(b); await press(b, "Add these bottles");
+    expect(sent).toHaveLength(1); expect(b.textContent).toContain("A change from another window is still waiting. Nothing was sent from here.");
+    await answer();
+    expect(stored()).toMatchObject({ locationName: "", packageId: id(8), count: "2" }); expect(bottles(a)).toEqual(TWO);
+  });
+});
+
+describe("clearing the form", () => {
+  it("starts a new entry even when it can only be saved after the other window recorded a place", async () => {
+    const a = await openWindow(); await enterBottles(a); const b = await openWindow(), before = stored().entries.add;
+    await type(field(b, "Place name"), "Rack");
+    await type(field(b, "Place name"), ""); const device = formCannotBeSaved(); await press(a, "Clear edited form"); device.recover();
+    await type(field(b, "Place name"), "Rack"); await press(b, "Add this place");
+    expect(stored()).toMatchObject({ packageId: id(8), locationName: "", entries: { add: before } });
+    await press(a, "Try saving again");
+    expect(bottles(a)).toEqual(EMPTY); expect(stored().entries.add).not.toBe(before);
+  });
+});
+
+describe("typing in two windows", () => {
+  const producer = (container: ParentNode) => field(container, "Producer").value;
+  const source = (container: ParentNode) => field(container, "Original source").value;
+  async function two() {
+    const a = await openWindow(); await type(field(a, "Producer"), "Old");
+    const b = await openWindow(); await type(field(b, "Producer"), "First");
+    return { a, b };
+  }
+
+  it("asks which version to keep and changes nothing until then", async () => {
+    const { a } = await two(), before = localStorage.getItem(formKey);
+    await type(field(a, "Original source"), "Mine");
+    expect(localStorage.getItem(formKey)).toBe(before);
+    expect(a.textContent).toContain("This form was changed in another window.");
+    for (const value of ["Old", "First", "Mine"]) expect(question(a)!.textContent).toContain(value);
+    expect(button(a, "Save this wine").disabled).toBe(true); expect(button(a, "Clear edited form").disabled).toBe(true); expect(field(a, "Producer").disabled).toBe(true);
+    const leave = new Event("terroir:workspace-navigation", { cancelable: true }); await act(async () => window.dispatchEvent(leave));
+    expect(leave.defaultPrevented).toBe(true);
+  });
+
+  it("keeps the version that is chosen", async () => {
+    const { a, b } = await two();
+    await type(field(a, "Original source"), "Mine"); await press(a, KEEP_MINE);
+    expect(stored()).toMatchObject({ producer: "Old", source: "Mine" }); expect(question(a)).toBeNull();
+    await type(field(b, "Place name"), "Late"); await press(b, USE_OTHER);
+    expect(stored()).toMatchObject({ producer: "Old", source: "Mine", locationName: "" }); expect([producer(b), source(b)]).toEqual(["Old", "Mine"]);
+    await type(field(b, "Place name"), "Later"); expect(stored()).toMatchObject({ producer: "Old", source: "Mine", locationName: "Later" });
+  });
+
+  it("never writes over the other window's later typing when a failed save is tried again", async () => {
+    const { a, b } = await two();
+    await type(field(a, "Original source"), "Mine"); await press(a, USE_OTHER); expect(producer(a)).toBe("First");
+    const device = formCannotBeSaved();
+    await type(field(a, "Original source"), "Mine"); expect(a.textContent).toContain("This device can’t save your changes");
+    device.recover(); await type(field(b, "Producer"), "Second");
+    await press(a, "Try saving again");
+    expect(stored()).toMatchObject({ producer: "Second", source: "" });
+    expect(question(a)!.textContent).toContain("Second"); expect(source(a)).toBe("Mine");
+  });
+
+  it("asks again when the other window goes on typing during the question", async () => {
+    const { a, b } = await two();
+    await type(field(a, "Original source"), "Mine"); await type(field(b, "Producer"), "Second"); await press(a, KEEP_MINE);
+    expect(stored()).toMatchObject({ producer: "Second", source: "" });
+    expect(question(a)!.textContent).toContain("Second");
+    await press(a, KEEP_MINE); expect(stored()).toMatchObject({ producer: "Old", source: "Mine" });
+  });
+
+  it("keeps both versions safe when the choice itself can't be saved", async () => {
+    const { a, b } = await two();
+    await type(field(a, "Original source"), "Mine"); const device = formCannotBeSaved(); await press(a, KEEP_MINE);
+    expect(stored()).toMatchObject({ producer: "First", source: "" }); expect(source(a)).toBe("Mine");
+    device.recover(); await type(field(b, "Producer"), "Second"); await press(a, "Try saving again");
+    expect(stored().producer).toBe("Second"); expect(question(a)!.textContent).toContain("Second");
+  });
+
+  it("still takes out bottles that are recorded while the question is open", async () => {
+    const a = await openWindow(); await enterBottles(a); const b = await openWindow(), answer = answerLater();
+    await press(a, "Add these bottles"); await type(field(b, "Place name"), "Theirs");
+    await answer(); // A took "Theirs". Now B records nothing, but A types and B's window is behind.
+    await type(field(a, "Place name"), "Ours"); await type(field(b, "Original source"), "Back label");
+    expect(question(b)).not.toBeNull(); await press(b, KEEP_MINE);
+    expect(bottles(b)).toEqual(EMPTY); expect(stored()).toMatchObject({ locationName: "Theirs", source: "Back label", packageId: "" });
+    await press(b, "Add these bottles"); expect(adds()).toHaveLength(1);
+  });
+
+  it("asks nothing when the other window only recorded what was here", async () => {
+    const a = await openWindow(); await enterBottles(a);
+    const b = await openWindow(); await press(a, "Add these bottles");
+    await type(field(b, "Place name"), "New rack");
+    expect(question(b)).toBeNull(); expect(bottles(b)).toEqual(EMPTY);
+    expect(stored()).toMatchObject({ locationName: "New rack", packageId: "" });
+  });
+
+  it("shows the newer form when a person comes back to a window with nothing unsaved", async () => {
+    const { a } = await two();
+    await act(async () => window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })));
+    expect(producer(a)).toBe("First");
+  });
+
+  it("keeps typing that isn't saved when the other window left something unreadable", async () => {
+    const a = await openWindow(); localStorage.setItem(formKey, "{not a form");
+    await type(field(a, "Producer"), "Mine");
+    expect(localStorage.getItem(formKey)).toBe("{not a form"); expect(producer(a)).toBe("Mine");
+    await press(a, "Keep a copy and start fresh");
+    expect(stored().producer).toBe("Mine");
+    expect(Array.from({ length: localStorage.length }, (_, n) => localStorage.key(n)!).filter(key => key.startsWith(`${formKey}:preserved:v1:`)).map(key => localStorage.getItem(key))).toEqual(["{not a form"]);
+  });
+});
+
+describe("a form saved by the version before this one", () => {
+  const request = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: id(70), command: { version: 1, kind: "add", packageId: id(8), packageCount: 2, locationId: id(6), sourceRef: "My label", consent: true, consentVersion: "collection-v1" } });
+  const save = (form: object) => localStorage.setItem(formKey, JSON.stringify({ ...oldForm, ...form }));
+  const settle = (status: "uncertain" | "confirmed") => { beginCollectionOperation(localStorage, request, null); advanceCollectionOutcome(localStorage, request, { status, ...(status === "confirmed" ? { receipt: receipt(request) } : {}) }); };
+
+  it("still opens, and is recorded once from two windows", async () => {
+    save({}); const a = await openWindow(), b = await openWindow(); expect(bottles(a)).toEqual(TWO);
+    await press(a, "Add these bottles"); await press(b, "Add these bottles");
+    expect(adds()).toHaveLength(1);
+  });
+
+  it("clears bottles that were recorded just before the update", async () => {
+    save({}); settle("confirmed");
+    expect(bottles(await openWindow())).toEqual(EMPTY);
+  });
+
+  it("keeps an unsent entry from another source, and never calls it recorded", async () => {
+    save({ source: "Other label" }); settle("confirmed");
+    expect(bottles(await openWindow())).toEqual(TWO);
+    const again = await reload(); expect(bottles(again)).toEqual(TWO); expect(again.textContent).not.toContain("ready for the next one");
+    await type(field(again, "Original source"), "My label"); expect(bottles(await reload())).toEqual(TWO);
+  });
+
+  it("clears bottles whose answer comes only after the update", async () => {
+    save({}); settle("uncertain"); recorded.set(id(70), canonicalCollectionRequest(request));
+    const a = await openWindow(); await press(a, "Check and send again");
+    expect(readCollectionJournal(localStorage, data)?.status).toBe("confirmed"); expect(bottles(a)).toEqual(EMPTY); expect(adds()).toHaveLength(1);
+  });
+});

@@ -197,8 +197,8 @@ function CollectionWorkspaceView({ data, refresh, available }: {
     } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [operation.blocked, detailBlocked, detailUnreadable]);
     useEffect(() => { if (!operation.pending)
         return; const guard = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [operation.pending]);
-    async function submit(command: CollectionCommand) { if (!accessCurrent() || locked)
-        return; setNotice("");const request = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey: crypto.randomUUID(), command }); operationStarted.current = true; setOperationInitiated(true); await operation.send(request, undefined, () => { sentKey.current = request.operationKey; }); }
+    async function submit(command: CollectionCommand, operationKey: string = crypto.randomUUID()) { if (!accessCurrent() || locked)
+        return; setNotice("");const request = collectionRequestSchema.parse({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey, command }); operationStarted.current = true; setOperationInitiated(true); await operation.send(request, undefined, () => { sentKey.current = request.operationKey; }); }
     async function upload() { if (!accessCurrent() || !bottle || !file || locked || !photoRights || photoBusy.current)
         return; photoBusy.current = true;setNotice(""); setPhotoPreparing(true); try {
         if (file.size < 1 || file.size > 10485760 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))

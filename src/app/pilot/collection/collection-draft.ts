@@ -1,0 +1,82 @@
+import { z } from "zod";
+import { collectionIdSchema, type CollectionCommand, type CollectionRequest } from "@/domains/pilot/collection/contract";
+import { readVintage, type CollectionFormDraft, type CollectionStep } from "./collection-form-check";
+
+/**
+ * The saved collection form. Each step holds one entry with its own id, and that id is the key the entry is sent under.
+ * The database keeps one record for one key, so an entry can't be recorded twice, whichever window sends it.
+ * An entry gets a new id once it is recorded and when the form is cleared.
+ */
+const STEPS = ["identity", "location", "add"] as const satisfies readonly CollectionStep[];
+const MAX_RECORDED = 50;
+const fields = { producer: z.string(), wine: z.string(), vintage: z.string(), volume: z.string(), source: z.string(), consent: z.boolean(), locationName: z.string(), parent: z.string(), locationKind: z.enum(["personal_cellar", "room", "bin"]), packageId: z.string(), count: z.string(), addLocation: z.string() };
+const recordedSchema = z.strictObject({ id: collectionIdSchema, values: z.string() });
+const formSchema = z.strictObject({ ...fields, entries: z.strictObject({ identity: collectionIdSchema, location: collectionIdSchema, add: collectionIdSchema }), recorded: z.array(recordedSchema) });
+/** How the form was saved before entries had ids. */
+const earlierFormSchema = z.strictObject({ ...fields, lastConfirmedKey: z.string() });
+export type CollectionForm = z.infer<typeof formSchema>;
+/** An entry that is recorded, with the values it was recorded with. Other windows may still be showing it. */
+export type RecordedEntry = z.infer<typeof recordedSchema>;
+
+const BLANK: CollectionFormDraft = { producer: "", wine: "", vintage: "", volume: "750", source: "", consent: false, locationName: "", parent: "", locationKind: "personal_cellar", packageId: "", count: "1", addLocation: "" };
+const STEP_BLANK = {
+  identity: { producer: "", wine: "", vintage: "", volume: "750" }, location: { locationName: "", parent: "" }, add: { packageId: "", count: "1", addLocation: "" },
+} as const satisfies Record<CollectionStep, Partial<CollectionFormDraft>>;
+export const FORM_FIELDS = Object.keys(BLANK) as (keyof CollectionFormDraft)[];
+
+/** An empty form of new entries. */
+export function blankForm(): Omit<CollectionForm, "recorded"> {
+  return { ...BLANK, entries: { identity: crypto.randomUUID(), location: crypto.randomUUID(), add: crypto.randomUUID() } };
+}
+export const sameValues = (a: CollectionFormDraft, b: CollectionFormDraft) => FORM_FIELDS.every(name => a[name] === b[name]);
+
+/** What one step says, in the terms it is recorded in, so spaces and the like don't count as a change. */
+function stepValues(step: CollectionStep, form: CollectionFormDraft): string {
+  if (step === "identity") { const vintage = readVintage(form.vintage); return JSON.stringify([form.producer.trim(), form.wine.trim(), vintage?.vintageKind ?? form.vintage, vintage?.vintageYear ?? null, Number(form.volume)]); }
+  if (step === "location") return JSON.stringify([form.locationName.trim(), form.locationKind, form.locationKind === "personal_cellar" ? null : form.parent]);
+  return JSON.stringify([form.packageId, Number(form.count), form.addLocation]);
+}
+function commandValues(command: CollectionCommand): string | null {
+  if (command.kind === "identity") return JSON.stringify([command.producerName, command.wineName, command.vintageKind, command.vintageYear, command.volumeMl]);
+  if (command.kind === "location") return JSON.stringify([command.name, command.locationKind, command.parentLocationId]);
+  return command.kind === "add" ? JSON.stringify([command.packageId, command.packageCount, command.locationId]) : null;
+}
+export function recordedEntry(request: CollectionRequest): RecordedEntry | null {
+  const values = commandValues(request.command);
+  return values === null ? null : { id: request.operationKey, values };
+}
+export function mergeRecorded(...lists: RecordedEntry[][]): RecordedEntry[] {
+  return [...new Map(lists.flat().map(entry => [entry.id, entry])).values()].slice(-MAX_RECORDED);
+}
+
+/** Reads a saved form. `last` is the last change sent from this device: a form without ids may hold exactly that entry. */
+export function readForm(raw: string, last: () => CollectionRequest | null): CollectionForm {
+  const value: unknown = JSON.parse(raw), current = formSchema.safeParse(value);
+  if (current.success) return current.data;
+  const { lastConfirmedKey, ...draft } = earlierFormSchema.parse(value);
+  const form: CollectionForm = { ...blankForm(), ...draft, recorded: [] }, sent = last();
+  if (!sent || sent.operationKey === lastConfirmedKey) return form;
+  const { command } = sent, step = STEPS.find(name => name === command.kind);
+  const sameSource = !("sourceRef" in command) || command.sourceRef === draft.source.trim() && draft.consent;
+  if (step && sameSource && stepValues(step, form) === commandValues(command)) form.entries[step] = sent.operationKey;
+  return form;
+}
+
+/** Takes recorded entries out of a form. Values changed since an entry was recorded stay, as an entry of their own. */
+export function withoutRecorded(form: CollectionForm, recorded: RecordedEntry[]): { form: CollectionForm; cleared: boolean; kept: boolean } {
+  let next: CollectionForm = { ...form, recorded }, cleared = false, kept = false;
+  for (const step of STEPS) {
+    const entry = recorded.find(item => item.id === form.entries[step]);
+    if (!entry) continue;
+    const values = stepValues(step, form), same = values === entry.values;
+    if (same) cleared = true; else if (values !== stepValues(step, { ...form, ...STEP_BLANK[step] })) kept = true;
+    next = { ...next, ...(same ? STEP_BLANK[step] : {}), entries: { ...next.entries, [step]: crypto.randomUUID() } };
+  }
+  return { form: next, cleared, kept };
+}
+/** This window's form on top of a saved one with the same values: an entry only this window started keeps its id. */
+export function takeEntries(mine: CollectionForm, before: CollectionForm, saved: CollectionForm): CollectionForm {
+  const entries = { ...saved.entries };
+  for (const step of STEPS) if (mine.entries[step] !== before.entries[step]) entries[step] = mine.entries[step];
+  return { ...mine, entries };
+}

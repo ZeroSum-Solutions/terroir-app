@@ -23,7 +23,7 @@ function writeCollectionJournal(storage: CollectionStorage, value: CollectionJou
     return readCollectionJournal(storage, j.request)!;
 }
 function terminal(j:CollectionJournal){return j.status==="confirmed"||j.status==="rejected";}
-function sameJournal(a:CollectionJournal|null,b:CollectionJournal|null){return a===null&&b===null||!!a&&!!b&&a.canonicalRequest===b.canonicalRequest&&a.status===b.status&&JSON.stringify(a.receipt)===JSON.stringify(b.receipt);}
+export function sameJournal(a:CollectionJournal|null,b:CollectionJournal|null){return a===null&&b===null||!!a&&!!b&&a.canonicalRequest===b.canonicalRequest&&a.status===b.status&&JSON.stringify(a.receipt)===JSON.stringify(b.receipt);}
 /** A stale writer may settle its own attempt, but may never replace a newer attempt or terminal receipt. */
 export function saveCollectionJournal(storage:CollectionStorage,value:CollectionJournal){
  const j=journalSchema.parse(value);const current=readCollectionJournal(storage,j.request);

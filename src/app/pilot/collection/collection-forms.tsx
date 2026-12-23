@@ -1,32 +1,29 @@
 "use client";
 import { useWorkspaceAccess } from "../service/workspace-access";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { z } from "zod";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CollectionCommand, CollectionWorkspace, CollectionRequest } from "@/domains/pilot/collection/contract";
-import { collectionDraftRepairFailure, preserveAndResetCollectionDraft } from "./draft-repair";
 import { resolveCollectionPlaces } from "./inventory-export";
 import { choiceNames, vintageWords } from "./choice-names";
 import { CHECKED_FIELDS, checkCollectionStep, type CheckedField, type CollectionStep, type FieldProblems } from "./collection-form-check";
-import { collectionStorageKey } from "@/domains/pilot/collection/recovery";
+import { blankForm, sameValues, type CollectionForm } from "./collection-draft";
+import { FormVersions } from "./form-versions";
+import { KEPT, useCollectionDraft } from "./use-collection-draft";
 export const COLLECTION_INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
-const draftSchema = z.strictObject({ producer: z.string(), wine: z.string(), vintage: z.string(), volume: z.string(), source: z.string(), consent: z.boolean(), locationName: z.string(), parent: z.string(), locationKind: z.enum(["personal_cellar", "room", "bin"]), packageId: z.string(), count: z.string(), addLocation: z.string(), lastConfirmedKey:z.string() });
-const empty: z.infer<typeof draftSchema> = { producer: "", wine: "", vintage: "", volume: "750", source: "", consent: false, locationName: "", parent: "", locationKind: "personal_cellar", packageId: "", count: "1", addLocation: "", lastConfirmedKey:"" };
 export function CollectionForms({ data, locked, repairLocked = locked, submit, confirmed }: {
     data: CollectionWorkspace;
     locked: boolean;
     repairLocked?: boolean;
-    submit: (command: CollectionCommand) => Promise<void>;
+    /** Sends one entry, under the entry’s own id. */ submit: (command: CollectionCommand, entryId: string) => Promise<void>;
     confirmed: CollectionRequest|null;
 }) {
     const accessCurrent = useWorkspaceAccess();
     const place = resolveCollectionPlaces(data);
     const placeName = useMemo(() => { const resolve = resolveCollectionPlaces(data); return choiceNames(data.locations.map(l => ({ id: l.id, name: resolve(l.id).label }))); }, [data]);
     const wineName = useMemo(() => choiceNames(data.identities.map(i => ({ id: i.package_id, name: `${i.producer_name} · ${i.wine_name} · ${vintageWords(i)} · ${i.volume_ml} ml` }))), [data]);
-    const [draft, setDraft] = useState(empty);
-    const [notice, setNotice] = useState("");
+    const { draft, notice, setNotice, ready, blocked, unreadable, hasUnreadableRaw, other, repairBusy, save, choose, recheck, repair } = useCollectionDraft({ data, confirmed, repairLocked, accessCurrent });
     // Field problems are only for this visit. They are never part of the saved form.
     const [problems, setProblems] = useState<FieldProblems>({});
     const formId = useId();
@@ -40,59 +37,15 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
       document.getElementById(`${formId}-${first}`)?.focus();
       // Focus says nothing when the person is already in that field, so the status line says it too.
       queueMicrotask(() => setNotice(`Nothing was sent. ${problems[first]}`));
-    }, [problems, formId]);
-    const [ready, setReady] = useState(false);
-    const [blocked, setBlocked] = useState(false);
-    const [unreadable, setUnreadable] = useState(false);
-    const unreadableRaw = useRef<string | undefined>(undefined);
-    const [hasUnreadableRaw, setHasUnreadableRaw] = useState(false);
-    const repairController = useRef<AbortController | null>(null);
-    const [repairBusy, setRepairBusy] = useState(false);
-    const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:form`;
-    const recheckSavedForm = useCallback((announce = false) => {
-      let raw: string | null = null;
-      try {
-        raw = localStorage.getItem(key);
-        const recovered = raw !== null ? draftSchema.parse(JSON.parse(raw)) : empty;
-        setDraft(recovered); setReady(true); setBlocked(false); setUnreadable(false); unreadableRaw.current = undefined; setHasUnreadableRaw(false);
-        if (announce) setNotice("Checked again. Nothing was sent.");
-      } catch {
-        unreadableRaw.current = raw ?? undefined; setHasUnreadableRaw(raw !== null); setUnreadable(true); setBlocked(true); setReady(false);
-        setNotice("The form saved on this device can’t be read. Check again, or keep a copy and start fresh. Nothing was sent.");
-      }
-    }, [key]);
-    useEffect(() => { let alive = true; queueMicrotask(() => { if (alive) recheckSavedForm(); }); return () => { alive = false; }; }, [recheckSavedForm]);
-    useEffect(() => { const cancel = () => { repairController.current?.abort(); repairController.current = null; setRepairBusy(false); }; window.addEventListener("terroir:session-changed", cancel); return () => { cancel(); window.removeEventListener("terroir:session-changed", cancel); }; }, []);
-    async function repairUnreadableForm() {
-      if (!accessCurrent() || repairLocked || !unreadable || unreadableRaw.current === undefined || repairController.current) return;
-      const controller = new AbortController(); repairController.current = controller; setRepairBusy(true);
-      try {
-        await preserveAndResetCollectionDraft(data, "form", unreadableRaw.current, JSON.stringify(draftSchema.parse(empty)), localStorage, controller.signal);
-        if (controller.signal.aborted || !accessCurrent()) return;
-        unreadableRaw.current = undefined; setHasUnreadableRaw(false); setDraft(empty); setReady(true); setBlocked(false); setUnreadable(false);
-        setNotice("Started a fresh form. A copy of the unreadable one is kept on this device. Nothing was sent.");
-      } catch (error) { if (!controller.signal.aborted && accessCurrent()) setNotice(collectionDraftRepairFailure(error, "form")); }
-      finally { if (repairController.current === controller) repairController.current = null; if (!controller.signal.aborted && accessCurrent()) setRepairBusy(false); }
+    }, [problems, formId, setNotice]);
+    function update(patch: Partial<CollectionForm>) {
+        if (!accessCurrent()) return;
+        if (Object.keys(problems).length) setNotice("");
+        setProblems(current => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in patch || name === "parent" && "locationKind" in patch))));
+        const result = save(patch);
+        if (result.state !== "saved") return;
+        if (result.kept) setNotice(KEPT); else if (result.cleared) setNotice("What was entered here is recorded already, so it was cleared. What you typed now is kept.");
     }
-    useEffect(() => { const guard = (event: Event) => { if (blocked && !unreadable) {
-        event.preventDefault();
-        setNotice("This device can’t save your form yet. Stay on this page until it can.");
-    } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [blocked, unreadable]);
-    function update(patch: Partial<typeof empty>) { if (!accessCurrent()) return; const next = { ...draft, ...patch }; setDraft(next); if (Object.keys(problems).length) setNotice(""); setProblems(current => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in patch || name === "parent" && "locationKind" in patch)))); try {
-        const raw = JSON.stringify(next);
-        localStorage.setItem(key, raw);
-        if (localStorage.getItem(key) !== raw)
-            throw new Error();
-        setBlocked(false); setUnreadable(false); setReady(true);
-    }
-    catch {
-        setBlocked(true);
-        setNotice("This device can’t save your changes, so nothing can be sent.");
-    } }
-    useEffect(()=>{if(!accessCurrent()||!ready||!confirmed||draft.lastConfirmedKey===confirmed.operationKey)return;const kind=confirmed.command.kind;if(kind!=="identity"&&kind!=="location"&&kind!=="add")return;
-      const patch=kind==="identity"?{producer:"",wine:"",vintage:"",volume:"750"}:kind==="location"?{locationName:"",parent:""}:{packageId:"",count:"1",addLocation:""};
-      queueMicrotask(()=>{if(!accessCurrent())return;const next={...draft,...patch,lastConfirmedKey:confirmed.operationKey};try{const raw=JSON.stringify(next);localStorage.setItem(key,raw);if(localStorage.getItem(key)!==raw)throw new Error();setDraft(next);setNotice("Recorded. The form is ready for the next one.");}catch{setBlocked(true);setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change.");}});
-    },[ready,confirmed,draft,key,accessCurrent]);
     async function send(step: CollectionStep, event: FormEvent) {
         event.preventDefault();
         if (!accessCurrent() || locked || blocked || !ready || repairBusy) return;
@@ -100,7 +53,11 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
         setNotice("");
         if ("problems" in checked) { focusFirstProblem.current = true; setProblems(checked.problems); return; }
         setProblems({});
-        try { await submit(checked.command); }
+        // The entry must be saved under its id before it leaves, and must still be what is on screen.
+        const kept = save();
+        if (kept.state !== "saved") return;
+        if (kept.kept || !sameValues(kept.form, draft)) { setNotice("This form was changed in another window, and that version is shown. Nothing was sent. Check it, then try again."); return; }
+        try { await submit(checked.command, kept.form.entries[step]); }
         catch { setNotice("This couldn’t be prepared, so nothing was sent. Check what you entered, then try again."); }
     }
     const disabled = locked || blocked || !ready || repairBusy;
@@ -109,11 +66,12 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
     const problem = (name: CheckedField) => problems[name] ? <p id={`${fieldId(name)}-problem`} className="text-control text-risk-ink">{problems[name]}</p> : null;
     const field = (label: string, property: "producer" | "wine" | "vintage" | "volume" | "source" | "locationName" | "count", inputMode?: "numeric") => <div className="grid gap-xs"><label className="grid gap-xs">{label}<input {...checks(property)} className={COLLECTION_INPUT} inputMode={inputMode} value={draft[property]} disabled={disabled} onChange={e => update({ [property]: e.target.value })}/></label>{problem(property)}</div>;
     const placeOptions = data.locations.map(l => <option key={l.id} value={l.id} disabled={!place(l.id).available}>{placeName(l.id)}</option>);
-    return <ActionIsland label="Grow your collection" hint="Add a wine, a place to keep it, or bottles you own." title="Wines, places and bottles" dirty={repairLocked || blocked && !unreadable} blockedMessage="Confirm the last change, or let this device save the form, before closing this.">
+    return <ActionIsland label="Grow your collection" hint="Add a wine, a place to keep it, or bottles you own." title="Wines, places and bottles" dirty={repairLocked || blocked && !unreadable} blockedMessage={other ? "Choose which version of the form to keep before closing this." : "Confirm the last change, or let this device save the form, before closing this."}>
       <div className="grid gap-lg">
         <p role="status" aria-atomic="true">{notice}</p>
-        {unreadable && <section className="grid gap-sm rounded-card border border-edge p-md"><PressButton disabled={repairBusy} onClick={() => { if (accessCurrent()) recheckSavedForm(true); }}>Check again</PressButton><PressButton disabled={repairLocked || repairBusy || !hasUnreadableRaw} busy={repairBusy} onClick={() => void repairUnreadableForm()}>Keep a copy and start fresh</PressButton><p className="text-control text-ink-soft">A copy is kept on this device first. Only this form starts over; recorded changes stay as they are.</p></section>}
-        {blocked && !unreadable && <PressButton disabled={repairBusy} onClick={() => update({})}>Try saving again</PressButton>}
+        {unreadable && <section className="grid gap-sm rounded-card border border-edge p-md"><PressButton disabled={repairBusy} onClick={recheck}>Check again</PressButton><PressButton disabled={repairLocked || repairBusy || !hasUnreadableRaw} busy={repairBusy} onClick={() => void repair()}>Keep a copy and start fresh</PressButton><p className="text-control text-ink-soft">A copy is kept on this device first. Only this form starts over; recorded changes stay as they are.</p></section>}
+        {other && <FormVersions mine={draft} other={other} wineName={wineName} placeName={placeName} choose={choose}/>}
+        {blocked && !unreadable && !other && <PressButton disabled={repairBusy} onClick={() => update({})}>Try saving again</PressButton>}
         <p className="text-caption text-ink-soft">What you’ve typed is kept on this device when you close this panel.</p>
         <p className="text-control text-ink-soft">What you type from the label stays private to this collection. This preview keeps sample records on this computer only.</p>
         <div className="grid gap-xs"><label className="flex min-h-11 items-start gap-sm"><input type="checkbox" {...checks("consent")} checked={draft.consent} disabled={disabled} onChange={e => update({ consent: e.target.checked })}/><span>I agree to store these wines and bottles in this private collection.</span></label>{problem("consent")}</div>
@@ -126,7 +84,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
         <form noValidate onSubmit={event => void send("location", event)}><fieldset className="grid gap-sm">
           <legend className="font-serif text-subheading">2. Add a place</legend>
           {field("Place name", "locationName")}
-          <label>Place type<SelectField className={COLLECTION_INPUT} value={draft.locationKind} disabled={disabled} onChange={e => update({ locationKind: e.target.value as typeof draft.locationKind })}><option value="personal_cellar">Cellar</option><option value="room">Room</option><option value="bin">Bin</option></SelectField></label>
+          <label>Place type<SelectField className={COLLECTION_INPUT} value={draft.locationKind} disabled={disabled} onChange={e => update({ locationKind: e.target.value as CollectionForm["locationKind"] })}><option value="personal_cellar">Cellar</option><option value="room">Room</option><option value="bin">Bin</option></SelectField></label>
           {draft.locationKind !== "personal_cellar" && <div className="grid gap-xs"><label>Inside<SelectField {...checks("parent")} className={COLLECTION_INPUT} value={draft.parent} disabled={disabled} onChange={e => update({ parent: e.target.value })}><option value="">Choose the place it is in</option>{placeOptions}</SelectField></label>{problem("parent")}</div>}
           <PressButton type="submit" disabled={disabled}>Add this place</PressButton>
         </fieldset></form>
@@ -137,7 +95,7 @@ export function CollectionForms({ data, locked, repairLocked = locked, submit, c
           <div className="grid gap-xs"><label>Where the bottles are<SelectField {...checks("addLocation")} className={COLLECTION_INPUT} value={draft.addLocation} disabled={disabled} onChange={e => update({ addLocation: e.target.value })}><option value="">Choose a place</option>{placeOptions}</SelectField></label>{problem("addLocation")}</div>
           <PressButton type="submit" disabled={disabled}>Add these bottles</PressButton>
         </fieldset></form>
-        <PressButton disabled={locked || !ready} onClick={() => update(empty)}>Clear edited form</PressButton>
+        <PressButton disabled={locked || !ready || !!other} onClick={() => update(blankForm())}>Clear edited form</PressButton>
       </div>
     </ActionIsland>;
 }

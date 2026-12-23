@@ -1,0 +1,141 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CollectionRequest, CollectionWorkspace } from "@/domains/pilot/collection/contract";
+import { collectionStorageKey, readCollectionJournal } from "@/domains/pilot/collection/recovery";
+import { blankForm, mergeRecorded, readForm, recordedEntry, sameValues, takeEntries, withoutRecorded, type CollectionForm, type RecordedEntry } from "./collection-draft";
+import { collectionDraftRepairFailure, preserveAndResetCollectionDraft } from "./draft-repair";
+
+const FULL = "This device can’t save your changes, so nothing can be sent.";
+const UNREADABLE = "The form saved on this device can’t be read. Check again, or keep a copy and start fresh. Nothing was sent.";
+export const KEPT = "Recorded. What was typed since is kept, so check it before you add it.";
+/** What saving did. Only "saved" means this device now holds the form that is shown. */
+type Saved = { state: "saved"; form: CollectionForm; cleared: boolean; kept: boolean; newer: boolean } | { state: "full" | "asked" | "unreadable" | "closed" };
+
+/**
+ * The form this window shows and the one saved on this device, which other windows change too. Every save reads the saved
+ * form first. A window with nothing unsaved takes a newer form. One with unsaved typing keeps both and asks.
+ */
+export function useCollectionDraft({ data, confirmed, repairLocked, accessCurrent }: {
+  data: CollectionWorkspace; confirmed: CollectionRequest | null; repairLocked: boolean; accessCurrent: () => boolean;
+}) {
+  const [draft, setDraft] = useState<CollectionForm>(() => ({ ...blankForm(), recorded: [] }));
+  const [notice, setNotice] = useState("");
+  const [ready, setReady] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const [unreadable, setUnreadable] = useState(false);
+  const [hasUnreadableRaw, setHasUnreadableRaw] = useState(false);
+  const [other, setOther] = useState<{ raw: string; form: CollectionForm } | null>(null);
+  const [repairBusy, setRepairBusy] = useState(false);
+  const repairController = useRef<AbortController | null>(null);
+  const unreadableRaw = useRef<string | undefined>(undefined);
+  const mine = useRef(draft);
+  /** The saved form as this window last read or wrote it. */
+  const saved = useRef<{ raw: string | null; form: CollectionForm }>({ raw: null, form: draft });
+  const unsaved = useRef(false);
+  /** Entries this window saw recorded. They count as finished only once a form without them is saved. */
+  const seen = useRef<RecordedEntry[]>([]);
+  const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:form`;
+  const { actorUserId, scope: { actorId, tenantId } } = data;
+  const read = useCallback((raw: string) => readForm(raw, () => {
+    try { return readCollectionJournal(localStorage, { actorUserId, scope: { actorId, tenantId } })?.request ?? null; } catch { return null; }
+  }), [actorUserId, actorId, tenantId]);
+  const show = useCallback((form: CollectionForm) => { mine.current = form; setDraft(form); }, []);
+  const cannotRead = useCallback((raw: string | null) => {
+    unreadableRaw.current = raw ?? undefined; setHasUnreadableRaw(raw !== null); setUnreadable(true); setBlocked(true); setReady(false); setOther(null); setNotice(UNREADABLE);
+  }, []);
+  const works = useCallback(() => { unreadableRaw.current = undefined; setHasUnreadableRaw(false); setUnreadable(false); setBlocked(false); setReady(true); setOther(null); }, []);
+
+  const save = useCallback((patch: Partial<CollectionForm> = {}): Saved => {
+    if (!accessCurrent()) return { state: "closed" };
+    if (Object.keys(patch).length) unsaved.current = true;
+    const wanted = { ...mine.current, ...patch };
+    show(wanted);
+    let raw: string | null, newer: CollectionForm | null = null;
+    try { raw = localStorage.getItem(key); } catch { setOther(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
+    if (raw !== null && raw !== saved.current.raw) {
+      try { newer = read(raw); } catch { cannotRead(raw); return { state: "unreadable" }; }
+    }
+    const recorded = mergeRecorded(newer?.recorded ?? [], wanted.recorded, seen.current);
+    let next = withoutRecorded(wanted, recorded), changed = false;
+    if (raw !== null && newer) {
+      const theirs = withoutRecorded(newer, recorded);
+      changed = !sameValues(theirs.form, withoutRecorded(saved.current.form, recorded).form);
+      if (!unsaved.current) next = theirs;
+      else if (changed && !sameValues(theirs.form, next.form)) {
+        show(next.form); setOther({ raw, form: newer }); setBlocked(true);
+        setNotice("This form was changed in another window. Choose which version to keep. Nothing was sent.");
+        return { state: "asked" };
+      } else next = { ...next, form: takeEntries(next.form, saved.current.form, theirs.form) };
+    }
+    show(next.form);
+    const nextRaw = JSON.stringify(next.form);
+    try {
+      if (nextRaw !== raw) { localStorage.setItem(key, nextRaw); if (localStorage.getItem(key) !== nextRaw) throw new Error("form_not_saved"); }
+    } catch { setOther(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
+    saved.current = { raw: nextRaw, form: next.form }; unsaved.current = false; works();
+    return { state: "saved", ...next, newer: changed };
+  }, [accessCurrent, cannotRead, key, read, show, works]);
+
+  const load = useCallback(() => {
+    let raw: string | null = null;
+    try {
+      raw = localStorage.getItem(key);
+      const form = raw === null ? { ...blankForm(), recorded: [] } : read(raw);
+      saved.current = { raw, form }; show(form); works(); return true;
+    } catch { cannotRead(raw); return false; }
+  }, [cannotRead, key, read, show, works]);
+  const waiting = useRef(false);
+  useEffect(() => { waiting.current = blocked; }, [blocked]);
+  // Reads the form when it opens, and again on coming back to this window, unless something here still has to be saved.
+  useEffect(() => { let alive = true; queueMicrotask(() => { if (alive && !unsaved.current && !waiting.current) load(); }); return () => { alive = false; }; }, [load, accessCurrent]);
+
+  useEffect(() => {
+    const entry = confirmed && recordedEntry(confirmed);
+    if (!ready || !entry || !accessCurrent()) return;
+    const known = () => [...seen.current, ...mine.current.recorded].some(item => item.id === entry.id);
+    if (known()) return;
+    queueMicrotask(() => {
+      if (!accessCurrent() || known()) return;
+      seen.current = mergeRecorded(seen.current, [entry]);
+      const result = save();
+      if (result.state === "full") setNotice("Your change is recorded, but this device can’t save the form. Fix that before the next change.");
+      if (result.state !== "saved") return;
+      if (result.kept) setNotice(KEPT);
+      else if (result.newer) setNotice("Recorded. This form was changed in another window, and that version is shown.");
+      else if (result.cleared) setNotice("Recorded. The form is ready for the next one.");
+    });
+  }, [ready, confirmed, accessCurrent, save]);
+
+  useEffect(() => { const guard = (event: Event) => { if (blocked && (!unreadable || unsaved.current)) {
+    event.preventDefault();
+    setNotice(other ? "Choose which version of the form to keep before you leave." : "This device can’t save your form yet. Stay on this page until it can.");
+  } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [blocked, unreadable, other]);
+  useEffect(() => { const cancel = () => { repairController.current?.abort(); repairController.current = null; setRepairBusy(false); }; window.addEventListener("terroir:session-changed", cancel); return () => { cancel(); window.removeEventListener("terroir:session-changed", cancel); }; }, []);
+
+  /** Answers the question about two versions. If the other window has saved again since, it is asked again. */
+  function choose(version: "mine" | "other") {
+    if (!other || !accessCurrent()) return;
+    let raw: string | null;
+    try { raw = localStorage.getItem(key); } catch { setNotice(FULL); return; }
+    if (version === "other") unsaved.current = false; else if (raw === other.raw) saved.current = other;
+    if (save().state === "saved") setNotice(version === "mine" ? "Kept what’s in this window. Nothing was sent." : "The other window’s version is shown. Nothing was sent.");
+  }
+  function recheck() {
+    if (!accessCurrent()) return;
+    if (unsaved.current ? save().state === "saved" : load()) setNotice("Checked again. Nothing was sent.");
+  }
+  async function repair() {
+    if (!accessCurrent() || repairLocked || !unreadable || unreadableRaw.current === undefined || repairController.current) return;
+    const controller = new AbortController(); repairController.current = controller; setRepairBusy(true);
+    const typed = unsaved.current, recorded = mergeRecorded(mine.current.recorded, seen.current);
+    const fresh: CollectionForm = typed ? withoutRecorded(mine.current, recorded).form : { ...blankForm(), recorded };
+    try {
+      await preserveAndResetCollectionDraft(data, "form", unreadableRaw.current, JSON.stringify(fresh), localStorage, controller.signal);
+      if (controller.signal.aborted || !accessCurrent()) return;
+      unsaved.current = false; load();
+      setNotice(`${typed ? "Kept what you typed here." : "Started a fresh form."} A copy of the unreadable one is kept on this device. Nothing was sent.`);
+    } catch (error) { if (!controller.signal.aborted && accessCurrent()) setNotice(collectionDraftRepairFailure(error, "form")); }
+    finally { if (repairController.current === controller) repairController.current = null; if (!controller.signal.aborted && accessCurrent()) setRepairBusy(false); }
+  }
+  return { draft, notice, setNotice, ready, blocked, unreadable, hasUnreadableRaw, other: other?.form ?? null, repairBusy, save, choose, recheck, repair };
+}

@@ -25,7 +25,7 @@ function textProblem(value: string, missing: string, max = MAX_COLLECTION_TEXT_L
   return length === 0 ? missing : length > max ? `Use ${max} characters or fewer.` : undefined;
 }
 type Vintage = { vintageKind: "unknown" | "non_vintage"; vintageYear: null } | { vintageKind: "year"; vintageYear: number };
-function readVintage(value: string): Vintage | null {
+export function readVintage(value: string): Vintage | null {
   const text = value.trim();
   if (text === "") return { vintageKind: "unknown", vintageYear: null };
   if (/^nv$/i.test(text)) return { vintageKind: "non_vintage", vintageYear: null };
