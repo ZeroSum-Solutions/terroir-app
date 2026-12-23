@@ -360,7 +360,7 @@ describe("C8 discard when the delivery row cannot be released", () => {
     expect(record).toMatchObject({ state: "abandoned", submission: null });
     expect(value.recoveryBlocked).toBe(true); expect(value.notice).toContain("couldn’t open its row for changes again");
     expect(value.delivery.blocked).toBe(true); expect(submissions).toHaveLength(1);
-    // Pin setRecoveryBlocked(true) itself: once storage recovers and the delivery review is unblocked, only that branch keeps receiving blocked.
+    // Once storage recovers and the delivery review is unblocked, the discard still has to be finished, so receiving stays blocked.
     await act(async () => { value.delivery.retryRetention(); }); expect(value.delivery.blocked).toBe(false); expect(value.recoveryBlocked).toBe(true);
   });
 });

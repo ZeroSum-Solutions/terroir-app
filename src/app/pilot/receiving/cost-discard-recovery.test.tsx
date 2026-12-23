@@ -182,6 +182,11 @@ describe("a cost discard whose answer arrives", () => {
     await prepareSix("lost"); const writes = dieAfterOneWrite(); await discard(); await unmount(); restoreStorage(); expect(writes()).toBe(1);
     await mount(); await expectFreshReview();
   });
+  it("stays unfinished when the person tries again while the browser still can’t keep the opened row", async () => {
+    await prepareSix("lost"); const allow = refuse("setItem", ":delivery:"); await discard();
+    expect(await tryAgain()).toBe(false); expect(pointer()).not.toBeNull(); expect(keptRow().status).toBe("prepared");
+    allow(); await reload(); await expectFreshReview();
+  });
   it("goes on without a reload once the browser keeps the opened row", async () => {
     await prepareSix("lost"); const allow = refuse("setItem", ":delivery:"); expect(await discard()).toBe(false); allow();
     await act(async () => { value.delivery.retryRetention(); }); await settle(); expect(await tryAgain()).toBe(true); expect(value.notice).toBe("The unsent cost was discarded."); await expectFreshReview();

@@ -165,7 +165,11 @@ export function useReceiving(initialScope?: Selection) {
     try { return Object.prototype.hasOwnProperty.call(JSON.parse(previous.canonicalSubmission), "cost") ? null : previous; } catch { return null; }
   }), (operationKey) => { // A copy sent without a cost under this key may be in stock already, so its row stays as it was sent.
     if (legacyPending?.submission.operationKey === operationKey) return true;
-    const rows = accessActions.current?.delivery; rows?.resumeAccess(); return rows?.release(operationKey) ?? false;
+    const rows = accessActions.current?.delivery, kept = rows?.snapshot?.value.rows;
+    // Judged by the list as last kept: after a failed save the row on screen is open while the kept one is not.
+    if (kept && !kept.some(row => row.operationKey === operationKey && row.status === "prepared")) return true;
+    rows?.resumeAccess(); if (rows?.release(operationKey)) return true;
+    setNotice("The unsent cost was discarded, but this browser couldn’t open its row for changes again."); return false;
   });
   const privateRecord = cost.record && (cost.record.state === "prepared" || cost.record.state === "recorded") ? cost.record : null;
   const privateSubmission = privateRecord?.submission && privateRecord.draft.attempt ? { version: 1 as const, scope: privateRecord.scope,
@@ -385,12 +389,7 @@ export function useReceiving(initialScope?: Selection) {
     canReviewRow: () => draftRef.current !== null && !pending && !recoveryBlocked && !costBlocked && !selectingRef.current && workingRef.current === null,
     reviewRow: (row: { product: string; packageCount: string; sourceRef: string }) => { edit({ query: row.product, packageCount: row.packageCount, sourceRef: row.sourceRef, attempt: null }); setLookup(null); setRecorded(null); },
     receiveAnother: () => { edit({ query: "", packageCount: "1", sourceRef: "", attempt: null }); setLookup(null); setRecorded(null); },
-    cost: { ...cost, abandon: async () => {
-      const prepared = cost.record?.state === "prepared" ? cost.record.submission?.operationKey ?? null : null;
-      const ok = await cost.abandon();
-      if (ok && prepared && !delivery.release(prepared)) { setRecoveryBlocked(true); setNotice("The unsent cost was discarded, but this browser couldn’t open its row for changes again."); }
-      return ok;
-    }, retryRetention: async () => { const generation = generationRef.current; const saved = await cost.retryRetention(); if (saved && generation === generationRef.current && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved; } },
+    cost: { ...cost, retryRetention: async () => { const generation = generationRef.current; const saved = await cost.retryRetention(); if (saved && generation === generationRef.current && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved; } },
     // A search from before the list was loaded belongs to no row of it.
     delivery: { ...delivery, importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: notice ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
     selectContext: (chosen: PilotScopeView) => loadContext(chosen, true),

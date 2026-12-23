@@ -23,7 +23,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
   const update = useCallback((patch: Partial<typeof state>) => { current.current = { ...current.current, ...patch }; setState(current.current); }, []);
   const cancelIdentity = useCallback(() => { ++generation.current; ++validation.current; authorization.current.release(); authorization.current = gate(); }, []);
   const purge = useCallback(() => { cancelIdentity(); lostRef.current(); recordId.current = null; update({ identity: null, verification: "denied", checking: false, allowed: false, blocked: true, record: null, draft: null, notice: "Your access to costs changed.", outstanding: 0, retentionUncertain: false, boundPending: false, phase: "idle" }); }, [cancelIdentity, update]);
-  /** Finishes a discard whose answer was lost. The row goes back to review first: once the pointer is gone, nothing else would stop it from being sent without its cost. */
+  /** Finishes a discard on this device, also when its answer was lost. The row goes back to review first: once the pointer is gone, nothing else would stop it from being sent without its cost. */
   const finishDiscard = useCallback((partition: ReceivingScope, record: PrivateCostRecord) => {
     const operationKey = record.draft.attempt?.operationKey;
     if (operationKey && !releaseRef.current(operationKey)) throw new Error("cost_row_not_released");
@@ -228,8 +228,8 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
       const allowed = await loadCostPermission(intent.partition); intent.check(); if (!allowed) throw new CostAccessError();
       const record = current.current.record;
       if (!record || record.id !== intent.id || (record.state !== "draft" && record.state !== "prepared") || current.current.blocked) throw new Error("cost_attempt_frozen");
-      intent.check(); await writePrivateCost(intent.partition, { action: "abandon", id: intent.id, expectedRevision: record.revision }); intent.check();
-      if (!clearCostPointer(intent.partition, record)) throw new Error("cost_pointer_unavailable");
+      intent.check(); const abandoned = await writePrivateCost(intent.partition, { action: "abandon", id: intent.id, expectedRevision: record.revision }); intent.check();
+      update({ record: abandoned }); finishDiscard(intent.partition, abandoned);
       recordId.current = null; localVersion.current = 0; savedVersion.current = 0; update({ record: null, draft: null, boundPending: false, notice: null }); return true;
     } catch (error) { fail(error, intent.token, intent.epoch); return false; }
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }
