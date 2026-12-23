@@ -54,6 +54,17 @@ describe("whether an answer belongs to a save", () => {
   });
 });
 
+describe("whether an answer fits what was stored before", () => {
+  const sent = saveVenueSettingsRequestSchema.parse({ ...request, expectedVersion: 2 });
+  const same = sent.settings, other = { ...same, dayStartHour: same.dayStartHour === 5 ? 6 : 5 };
+  const saved = { version: 1, kind: "venue_settings", businessId: id(2), venueId: id(3), settingsVersion: 3, ...sent.settings, outcome: "saved", replayed: false } as const;
+  const unchanged = { ...saved, settingsVersion: 2, outcome: "unchanged" } as const;
+  it("believes a change only when there was one", () => {
+    expect([matchesSave(sent, saved, other), matchesSave(sent, unchanged, same)]).toEqual([true, true]);
+    expect([matchesSave(sent, unchanged, other), matchesSave(sent, saved, same)]).toEqual([false, false]);
+  });
+});
+
 describe("which currency can be chosen", () => {
   it("any, while nothing is recorded", () => {
     expect(currencyChoices("USD", [])).toHaveLength(7);
