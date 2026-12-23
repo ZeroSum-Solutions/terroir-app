@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createApprovedCatalogAdapter, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { matchDeliveryRows, type RowMatch } from "@/domains/pilot/receiving/match-rows";
 import { MAX_DELIVERY_ROWS, MAX_NAMED_LENGTH } from "@/domains/pilot/receiving/delivery-import";
+import { noteFailure } from "@/lib/observability/note-failure";
 import { pilotBodyResponse, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 import { createClient } from "@/lib/supabase/server";
@@ -50,6 +51,7 @@ export async function matchDelivery(request: Request): Promise<Response> {
   } catch (error) {
     const refused = pilotBodyResponse(error);
     if (refused) return refused;
+    noteFailure(error);
     // The name only: a message may carry identifiers.
     console.error("[pilot/receiving/match] match failed", { name: error instanceof Error && /^[A-Za-z]{1,40}$/.test(error.name) ? error.name : "Error" });
     return pilotJson("Pilot data is temporarily unavailable.", 503);

@@ -43,6 +43,14 @@ describe("readPurchasingHistory", () => {
     expect(venue.tablesRead().some((table) => table.includes("pos"))).toBe(false);
   });
 
+  it("counts a bottle written off as waste, unless it was taken back", async () => {
+    const { result } = read({ tables: { physical_stock_events: [
+      pourRow(1, 280, 2), event(2, "write_off", { remainingMl: 750 }, { remainingMl: 0 }, 2),
+      event(3, "write_off", { remainingMl: 400 }, { remainingMl: 0 }, 1), event(4, "undo", { remainingMl: 0 }, { remainingMl: 400 }, 1, id(1003)),
+    ] } });
+    expect(await result).toMatchObject({ rows: [{ usageMl: 280, wasteMl: 750, evidence: { pours: 1, wastes: 1, undone: 1 } }] });
+  });
+
   it("sends no cost query and returns no cost field without the grant", async () => {
     const { venue, result } = read({}, false);
     expect(JSON.stringify(await result)).not.toMatch(/cost|currency|minor/i);

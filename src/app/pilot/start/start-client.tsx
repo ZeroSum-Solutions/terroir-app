@@ -9,6 +9,7 @@ import { readPreference, savePreference, type PersonaPreference } from "@/domain
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { preferredWorkspace } from "@/domains/personas/workspace-start";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 type State = { kind: "ready"; contexts: WorkspaceContext[]; initial: PersonaPreference | null; revision: number } | { kind: "loading" | "signed-out" | "unavailable" };
 
@@ -29,7 +30,7 @@ export function StartClient() {
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    void fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
+    void readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (controller.signal.aborted) return;
       if (response.status === 401) { setState({ kind: "signed-out" }); return; }
       const data = workspacesSchema.safeParse(await response.json().catch(() => null));

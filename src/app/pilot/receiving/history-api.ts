@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { correctionSubmissionSchema, matchingCorrection, operationResultViewSchema, type CorrectionSubmission } from "@/domains/pilot/receiving/history";
 import { ALL_RECEIPTS, historyRequestParams, receiptHistoryPageSchema, type HistoryFilter, type ReceiptHistoryPage } from "@/domains/pilot/receiving/history-page";
 import { receivingScopeSchema, type ReceivingScope } from "@/domains/pilot/receiving/review-draft";
@@ -11,7 +12,7 @@ export class HistoryDenied extends Error {}
 export async function loadReceiptHistory(scope: ReceivingScope, signal?: AbortSignal,
   request: { filter: HistoryFilter; cursor: string | null } = { filter: ALL_RECEIPTS, cursor: null }): Promise<ReceiptHistoryPage> {
   const extra = historyRequestParams(request.filter, request.cursor).toString();
-  const response = await fetch(`/api/pilot/receiving/history${receivingScopeQuery(scope)}${extra ? `&${extra}` : ""}`, { cache: "no-store", signal });
+  const response = await readFetch(`/api/pilot/receiving/history${receivingScopeQuery(scope)}${extra ? `&${extra}` : ""}`, { cache: "no-store", signal });
   if (response.status === 400) {
     const refusal = z.object({ message: z.string() }).safeParse(await response.json().catch(() => null));
     if (refusal.success) throw new HistoryRefusal(refusal.data.message);

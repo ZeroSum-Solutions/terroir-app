@@ -1,5 +1,6 @@
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { parseInstant, type buildLotMeta } from "./live-window-assemble";
+import { bottleChange } from "./live-window-bottle-change";
 import type { LotReceipt } from "./live-window-receipts";
 import type { PhysicalEventRow } from "./live-window-schemas";
 import type { ExaminedSession, WineWindow } from "./live-window-select";
@@ -34,14 +35,22 @@ function stillHeld(
 ): boolean {
   const recorded = stock && isHeld(stock, lot, cutoffMicros);
   if (recorded !== null) return recorded;
-  const opened = new Set<string>();
-  const closed = new Set<string>();
-  for (const row of events) {
-    if (row.lot_id !== lot.lotId || !row.bottle_id || micros(parseInstant(row.occurred_at)) > cutoffMicros) continue;
-    if (row.event_kind === "open") opened.add(row.bottle_id);
-    if (row.event_kind === "close") closed.add(row.bottle_id);
+  const own = events
+    .map((row) => ({ row, at: micros(parseInstant(row.occurred_at)) }))
+    .filter(({ row, at }) => row.lot_id === lot.lotId && at <= cutoffMicros)
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const unsealed = new Set<string>();
+  const open = new Set<string>();
+  for (const { row } of own) {
+    const change = bottleChange(row);
+    if (change === "unclear") return true;
+    if (!change || !row.bottle_id) continue;
+    if (change.sealed < 0) unsealed.add(row.bottle_id);
+    if (change.sealed > 0) unsealed.delete(row.bottle_id);
+    if (change.isOpen) open.add(row.bottle_id);
+    else open.delete(row.bottle_id);
   }
-  return opened.size < lot.packages || [...opened].some((bottleId) => !closed.has(bottleId));
+  return unsealed.size < lot.packages || open.size > 0;
 }
 
 const arrivedBetween = (lot: LotReceipt, afterMicros: bigint, cutoffMicros: bigint) =>
