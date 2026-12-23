@@ -38,11 +38,11 @@ function isSentAssertion(form:AdviceDraft["assertion"],request:NonNullable<Advic
 }
 /**
  * Drafts from before each wine had its own facts can hold facts that were already sent, now under another wine.
- * Those facts go and the chosen wine stays. Refused facts still under their own wine stay too, to be corrected.
+ * Those facts go and the chosen wine stays. Refused facts were never saved, so they stay to be corrected, also for another wine.
  */
 export function withoutInheritedFacts(draft:AdviceDraft):AdviceDraft {
-  const {assertion:form,journal}=draft;if(!journal||journal.status==="uncertain"||!hasSentFacts(form,journal.request))return draft;
-  const sameWine=form.packageId===journal.request.command.packageId;if(sameWine&&journal.status==="rejected")return draft;
+  const {assertion:form,journal}=draft;if(journal?.status!=="confirmed"||!hasSentFacts(form,journal.request))return draft;
+  const sameWine=form.packageId===journal.request.command.packageId;
   return {...draft,assertion:{...emptyAssertion(),packageId:sameWine?null:form.packageId}};
 }
 /** Reads a draft when its screen first opens, and saves it without inherited facts. If that can't be saved, the next edit finds out. */

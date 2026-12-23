@@ -58,10 +58,9 @@ describe("scoped immutable assertion recovery",()=>{
   const old={scope,query:"Dinner",task:"pairing" as const,assertion:{...sentForm,packageId:id(21)},journal:answered("confirmed")};const storage=store();storage.setItem(adviceStorageKey(scope),JSON.stringify(old));
   const opened=openAdviceDraft(scope,storage);
   expect(opened.draft).toEqual({...old,assertion:{...emptyAssertion(),packageId:id(21)}});expect(storage.getItem(adviceStorageKey(scope))).toBe(opened.raw);expect(readAdviceDraft(scope,storage)).toEqual(opened.draft);
-  expect(withoutInheritedFacts({...old,journal:answered("rejected")}).assertion).toEqual({...emptyAssertion(),packageId:id(21)});
  });
  it("keeps edited, refused and unanswered facts when an older draft opens",()=>{
   const base={scope,query:"",task:"pairing" as const};
-  for(const kept of [{...base,assertion:{...sentForm,packageId:id(21),body:"light"},journal:answered("confirmed")},{...base,assertion:sentForm,journal:answered("rejected")},{...base,assertion:{...sentForm,packageId:id(21)},journal:{request:assertion,label:"Original",status:"uncertain" as const}},{...base,assertion:sentForm,journal:null}])expect(withoutInheritedFacts(kept)).toBe(kept);
+  for(const kept of [{...base,assertion:{...sentForm,packageId:id(21),body:"light"},journal:answered("confirmed")},{...base,assertion:sentForm,journal:answered("rejected")},{...base,assertion:{...sentForm,packageId:id(21)},journal:answered("rejected")},{...base,assertion:{...sentForm,packageId:id(21)},journal:{request:assertion,label:"Original",status:"uncertain" as const}},{...base,assertion:sentForm,journal:null}])expect(withoutInheritedFacts(kept)).toBe(kept);
  });
 });

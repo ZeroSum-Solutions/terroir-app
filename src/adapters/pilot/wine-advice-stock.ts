@@ -35,7 +35,7 @@ type StockRows = { lots: unknown[]; bottles: unknown[] };
 const MAX_READS = 4;
 /** Every change to a sealed count moves its version forward, so a count that went away and came back still reads as changed. */
 function sealedState(lots: unknown[]): string {
-  return JSON.stringify(lots.map(row => { const r = z.object({ lot_id: adviceId, custody_location_id: adviceId, package_count: z.number(), posting_version: z.number().int().positive() }).parse(row); return [r.lot_id, r.custody_location_id, r.package_count, r.posting_version]; }));
+  return JSON.stringify(lots.map(row => { const r = z.object({ lot_id: adviceId, custody_location_id: adviceId, package_count: z.number(), posting_version: z.union([z.number().int().positive(), z.string().regex(/^[1-9][0-9]{0,18}$/)]) }).parse(row); return [r.lot_id, r.custody_location_id, r.package_count, r.posting_version]; }));
 }
 
 /**
