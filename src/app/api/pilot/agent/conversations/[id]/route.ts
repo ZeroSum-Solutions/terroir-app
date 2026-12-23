@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import { createConversationStore } from "@/adapters/agents/conversation-store";
 import { ProposalAdapterError, createAnyProposalDesk, createProposalDesk } from "@/adapters/agents/proposal-rpc";
 import { agentId, isProposalError } from "@/domains/agents";
@@ -26,7 +28,10 @@ async function ownedId(params: Params, context: ProposalRequestContext): Promise
 }
 
 /** A proposal row's own scope; the venue is null for a business-wide row. */
-type ScopedRow = { id: string; status: string; businessId: string; venueId: string | null };
+type ScopedRow = { id: string; status: string; undoState: string; businessId: string; venueId: string | null };
+
+/** `before` asks for the turns before that one, so a long chat can be read back a page at a time. */
+const beforeParam = z.string().regex(/^[1-9]\d{0,4}$/).transform(Number).nullable();
 
 /**
  * The count statuses for the turns the receiving list did not cover. A failed
@@ -52,7 +57,8 @@ function degraded(reason: string): readonly ScopedRow[] {
 /**
  * Reload: the caller's conversation in the selected venue, its newest turns
  * oldest first, each with the current status of the proposal it made (a
- * receive or an exact count). Only the owner can read it; anything else is
+ * receive or an exact count) and whether that was undone since, which the
+ * database keeps apart from the status. `before` reads an earlier page. Only the owner can read it; anything else is
  * 404 with the same sentence. A proposal row is attached only when its own
  * business and venue are the request's scope, whatever the database returned.
  */
@@ -60,21 +66,24 @@ export async function GET(request: Request, { params }: { params: Params }): Pro
   return withProposalScope(request, async (context) => {
     const id = await ownedId(params, context);
     if (!id) return pilotJson(CONVERSATION_UNAVAILABLE, 404);
+    const before = beforeParam.safeParse(new URL(request.url).searchParams.get("before"));
+    if (!before.success) return pilotJson("Check which messages to show.", 400);
     let stored;
     try {
-      stored = await createConversationStore(context.client).read(context.scope, id, RELOAD_TURN_LIMIT);
+      const store = createConversationStore(context.client);
+      stored = await (before.data === null ? store.read(context.scope, id, RELOAD_TURN_LIMIT) : store.read(context.scope, id, RELOAD_TURN_LIMIT, before.data));
     } catch (error) {
       return conversationErrorResponse(error);
     }
     if (!stored) return pilotJson(CONVERSATION_UNAVAILABLE, 404);
     const wanted = new Set(stored.turns.flatMap((turn) => (turn.proposalId ? [turn.proposalId] : [])));
-    const statuses = new Map<string, string>();
+    const statuses = new Map<string, Pick<ScopedRow, "status" | "undoState">>();
     const businessId = canonicalId(context.scope.businessId);
     const venueId = canonicalId(context.scope.venueId);
     const keep = (proposal: ScopedRow) => {
       if (canonicalId(proposal.businessId) !== businessId) return;
       if (proposal.venueId === null || canonicalId(proposal.venueId) !== venueId) return;
-      if (wanted.has(proposal.id) && !statuses.has(proposal.id)) statuses.set(proposal.id, proposal.status);
+      if (wanted.has(proposal.id) && !statuses.has(proposal.id)) statuses.set(proposal.id, proposal);
     };
     if (wanted.size > 0) {
       for (const proposal of await createProposalDesk(context.client).list(context.scope)) keep(proposal);
@@ -89,7 +98,9 @@ export async function GET(request: Request, { params }: { params: Params }): Pro
       conversation: { id: stored.id, lastTurn: stored.lastTurn },
       turns: stored.turns.map((turn) => ({
         ...storedTurnJson(turn),
-        proposalStatus: turn.proposalId ? statuses.get(turn.proposalId) ?? null : null,
+        ...(turn.overdue ? { overdue: true } : {}),
+        proposalStatus: turn.proposalId ? statuses.get(turn.proposalId)?.status ?? null : null,
+        proposalUndoState: turn.proposalId ? statuses.get(turn.proposalId)?.undoState ?? null : null,
       })),
     });
   });
