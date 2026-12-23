@@ -22,8 +22,8 @@ describe("authorized cost-free advice stock",()=>{
  it("adds distinct confirmed locations of the same lot without treating them as duplicate stock",async()=>{const r=await readAdviceCandidates(db([lot,{...lot,custody_location_id:id(31),package_count:1}],[]).client,scope);expect(r[0].sealedPackages).toBe(3);expect(JSON.stringify(r)).not.toContain(id(30));});
  it("keeps remaining locations of one lot across a full cursor page and rejects invalid secondary cursors",async()=>{
   for(const malformed of [false,true]){const orders:string[]=[];const predicates:string[]=[];let page=0;const rows=Array.from({length:1000},(_,i)=>({...lot,custody_location_id:id(1000+i),package_count:1}));if(malformed)rows[999].custody_location_id="untrusted cursor";
-   const client={from:(table:string)=>{let next=false;const q={select:()=>q,eq:()=>q,is:()=>q,order:(key:string)=>{orders.push(key);return q;},range:()=>q,in:()=>q,gt:()=>q,or:(filter:string)=>{next=true;predicates.push(filter);return q;},then:(resolve:(v:unknown)=>unknown)=>Promise.resolve({data:table!=="stock_cellar"?[]:(page=next?page+1:0)===0?rows:page===1?[{...lot,custody_location_id:id(2000),package_count:1}]:[],error:null}).then(resolve)};return q;}} as unknown as ReceivingDb;
-   if(malformed){await expect(readAdviceCandidates(client,scope)).rejects.toThrow();expect(predicates).toEqual([]);}else{const r=await readAdviceCandidates(client,scope);expect(r[0].sealedPackages).toBe(1001);expect(orders.slice(0,2)).toEqual(["lot_id","custody_location_id"]);const cursors=[`lot_id.gt.${lot.lot_id},and(lot_id.eq.${lot.lot_id},custody_location_id.gt.${id(1999)})`,`lot_id.gt.${lot.lot_id},and(lot_id.eq.${lot.lot_id},custody_location_id.gt.${id(2000)})`];expect(predicates).toEqual([...cursors,...cursors]);}
+   const client={from:(table:string)=>{let next=false;const q={select:()=>q,eq:()=>q,is:()=>q,order:(key:string)=>{if(table==="stock_cellar")orders.push(key);return q;},range:()=>q,in:()=>q,gt:()=>q,or:(filter:string)=>{next=true;predicates.push(filter);return q;},then:(resolve:(v:unknown)=>unknown)=>Promise.resolve({data:table!=="stock_cellar"?[]:(page=next?page+1:0)===0?rows:page===1?[{...lot,custody_location_id:id(2000),package_count:1}]:[],error:null}).then(resolve)};return q;}} as unknown as ReceivingDb;
+   if(malformed){await expect(readAdviceCandidates(client,scope)).rejects.toThrow();expect(predicates).toEqual([]);}else{const r=await readAdviceCandidates(client,scope);expect(r[0].sealedPackages).toBe(1001);expect(orders.slice(0,2)).toEqual(["lot_id","custody_location_id"]);const cursors=[`lot_id.gt.${lot.lot_id},and(lot_id.eq.${lot.lot_id},custody_location_id.gt.${id(1999)})`,`lot_id.gt.${lot.lot_id},and(lot_id.eq.${lot.lot_id},custody_location_id.gt.${id(2000)})`];expect(predicates).toEqual(cursors);}
   }
  });
  it("rejects foreign, duplicate or mismatched identity data rather than supplying model candidates",async()=>{for(const row of [{...lot,owner_tenant_id:id(99)},{...lot,venue_id:null},{...lot,package_count:1.2}]){const {client}=db([row],[]);await expect(readAdviceCandidates(client,scope)).rejects.toThrow();}await expect(readAdviceCandidates(db([lot,lot],[]).client,scope)).rejects.toThrow();await expect(readAdviceCandidates(db([],[{...bottle,status:"open",package_id:id(99)}]).client,scope)).rejects.toThrow();});
@@ -34,6 +34,7 @@ describe("authorized cost-free advice stock",()=>{
   expect((await readAdviceCandidates(client,scope))[0]).toMatchObject({sealedPackages:2,openBottles:1});
   expect(filters.pilot_stock_bottles).toEqual([["owner_tenant_id",scope.tenantId],["venue_id",scope.venueId],["status","open"],["remaining_ml>",0]]);
   expect(filters.stock_cellar).toEqual([["owner_tenant_id",scope.tenantId],["venue_id",scope.venueId]]);
+  expect(filters.stock_balances).toEqual([["owner_tenant_id",scope.tenantId],["account.location.venue_id",scope.venueId]]);
  });
  it("reads no facts for a check that only needs the counts",async()=>{
   const {client,calls}=db([lot],[]);
@@ -47,6 +48,7 @@ describe("authorized cost-free advice stock",()=>{
   expect(result).toHaveLength(1);expect(result[0]).toMatchObject({packageId:candidate.packageId,sealedPackages:2,openBottles:1});
   expect(filters.stock_cellar).toContainEqual(["package_id",candidate.packageId]);
   expect(filters.pilot_stock_bottles).toContainEqual(["package_id",candidate.packageId]);
+  expect(filters.stock_balances).toContainEqual(["lot.package_id",candidate.packageId]);
   expect(filters.pilot_wine_fact_assertions).toContainEqual(["package_id",candidate.packageId]);
   const unfiltered={from:(table:string)=>{let next=false;const q={select:()=>q,eq:()=>q,is:()=>q,order:()=>q,range:()=>q,in:()=>q,gt:()=>q,or:()=>{next=true;return q;},then:(resolve:(v:unknown)=>unknown)=>Promise.resolve({data:table==="stock_cellar"&&!next?[{...lot,identity_snapshot:other}]:[],error:null}).then(resolve)};return q;}} as unknown as ReceivingDb;
   await expect(readAdviceCandidates(unfiltered,scope,candidate.packageId)).rejects.toThrow("advice_identity_mismatch");
