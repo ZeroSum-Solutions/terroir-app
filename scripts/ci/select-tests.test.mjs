@@ -57,8 +57,8 @@ const relatedSrc = (/** @type {string} */ from) =>
 const isFullList = (/** @type {string[]} */ command) =>
   !command.some(arg => arg.startsWith("--changed=") || /\.test\.tsx?$/u.test(arg));
 /** The explicit fs-reading run of a related selection over the real tree. */
-const fsRun = (/** @type {string[]} */ changed) => {
-  const commands = commandsFor("vitest", pr(changed), srcArgs, repoRoot);
+const fsRun = (/** @type {string[]} */ changed, root = repoRoot) => {
+  const commands = commandsFor("vitest", pr(changed), srcArgs, root);
   assert.equal(commands.length, 2, `${changed}: related run plus fs-reading run`);
   assert.ok(!commands.some(isFullList), `${changed}: no full list`);
   return commands[1];
@@ -775,26 +775,29 @@ const scratchTestText = () =>
   `// ${["MANDATORY", "live-DB suite"].join(" ")}\nimport { readFileSync } from "node:fs";\nreadFileSync("x");\n`;
 
 test("an untracked scratch test under src enters neither the guard comparison nor the fs-reading run", () => {
-  // Another test process may create and delete scratch files under the real src at any moment.
-  // Only committed files are tested in CI, so only tracked files may be selected or compared.
-  const dir = mkdtempSync(join(repoRoot, "src", "zz-select-scratch-"));
-  const rel = `src/${dir.split(/[\\/]/u).pop()}`;
+  // Only committed files are tested in CI, so only tracked files may be selected or compared. The files sit in a
+  // repository of their own: inside the real src, a build or a suite that scans it would trip over them as they vanish.
+  const root = makeRepo({ "src/a-live.test.ts": scratchTestText(), "src/reads.test.ts": 'import "node:fs";\n',
+    "scripts/ci/live-db-suites.txt": "src/a-live.test.ts\n" }, {});
+  const rel = "src/zz-scratch";
   try {
-    writeFileSync(join(dir, "a-live.test.ts"), scratchTestText());
-    mkdirSync(join(dir, "nested"));
-    writeFileSync(join(dir, "nested", "reads.test.tsx"), scratchTestText());
+    mkdirSync(join(root, rel, "nested"), { recursive: true });
+    writeFileSync(join(root, rel, "a-live.test.ts"), scratchTestText());
+    writeFileSync(join(root, rel, "nested", "reads.test.tsx"), scratchTestText());
     const scratch = [`${rel}/a-live.test.ts`, `${rel}/nested/reads.test.tsx`];
-    const guarded = guardedLiveSuites();
-    const fsSrc = fsReadingTests(repoRoot, ["src"]);
+    const guarded = guardedLiveSuites(root);
+    const fsSrc = fsReadingTests(root, ["src"]);
     for (const file of scratch) {
       assert.ok(!guarded.includes(file), `${file} entered the guard comparison`);
       assert.ok(!fsSrc?.includes(file), `${file} entered the fs-reading list`);
     }
-    assert.deepEqual(fsReadingTests(repoRoot, [rel, scratch[0]]), []);
-    assert.deepEqual(guarded, liveDbSuites(repoRoot));
-    const run = fsRun(["src/app/layout.tsx"]);
+    assert.deepEqual(fsReadingTests(root, [rel, scratch[0]]), []);
+    assert.deepEqual(guarded, ["src/a-live.test.ts"]);
+    assert.deepEqual(guarded, liveDbSuites(root));
+    const run = fsRun(["src/app/layout.tsx"], root);
+    assert.ok(run.includes("src/reads.test.ts"), "the tracked reader is in the fs-reading run");
     for (const file of scratch) assert.ok(!run.includes(file), `${file} entered the fs-reading run`);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("real git: untracked test files under a scope path, or named as one, are never selected", () => {
