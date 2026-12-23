@@ -12,6 +12,7 @@ import { canonicalServicePayload, previewServiceCommand } from "@/domains/custod
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { batchAnswer, moveRequest as batchMove } from "@/domains/custody/batch-move.test-helper";
 import { keepPendingBatch, readPendingBatch } from "@/domains/custody/batch-move.recovery";
+import { takeStockTurn } from "@/domains/custody/stock-turn";
 import { installTestLocks } from "@/domains/custody/stock-turn.test-helper";
 import * as admission from "@/domains/custody/workflow-admission";
 const { send, commitBarrier, committedForm } = vi.hoisted(() => ({ send: vi.fn(), commitBarrier: { hold: null as null | { bottleId: string; promise: Promise<void>; entered: () => void } }, committedForm: { submit: null as null | ((event: { preventDefault: () => void }) => void) } }));
@@ -211,6 +212,31 @@ describe("two visible clients and absent/delayed storage events", () => {
     await act(async () => ack.resolve(response));
     expect(a.textContent).toContain("Place change recorded"); expect(localStorage.getItem(serviceFormKey(user, scope))).toBe(y);
     expect(readVenuePlaceRecovery(user, scope).journal?.status).toBe("confirmed");
+  });
+  it("saves and clears a place change only while it has the turn, and keeps it until then", async () => {
+    const locks = installTestLocks(); let turn: Awaited<ReturnType<typeof takeStockTurn>> | null = null; const journal = () => readVenuePlaceRecovery(user, scope).journal?.status;
+    const stuck = async () => { turn = await takeStockTurn(user, scope); locks.giveUpAfter(5); }, over = () => { turn?.release(); turn = null; locks.giveUpAfter(null); };
+    try {
+      const a = await placement(); await create(a); let first = true;
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method !== "POST") return Response.json(url.startsWith("/api/pilot/places") ? places : data);
+        const body = String(init.body); if (first) await stuck(); first = false;
+        return Response.json({ actorUserId: user, scope, canonicalRequest: body, requestSha256: await venuePlaceSha256(body), receipt: placeReceipt(JSON.parse(body) as typeof createRequest) });
+      }));
+      await click(a, "Add place"); await vi.waitFor(() => expect(a.textContent).toContain("the answer couldn’t be saved here")); expect(journal()).toBe("uncertain");
+      over(); await click(a, "Check and send the place change again"); await vi.waitFor(() => expect(journal()).toBe("confirmed"));
+      await stuck(); await click(a, "Done"); await vi.waitFor(() => expect(a.textContent).toContain("so nothing was cleared")); expect(journal()).toBe("confirmed");
+      over(); await click(a, "Done"); await vi.waitFor(() => expect(journal()).toBeUndefined()); expect(locks.held()).toEqual([]);
+    } finally { over(); locks.remove(); }
+  });
+  it("saves a pour’s answer only while it has the turn, and keeps the entry until then", async () => {
+    const locks = installTestLocks(); let turn: Awaited<ReturnType<typeof takeStockTurn>> | null = null; const status = () => { const read = readPhysicalJournal(localStorage, user, scope, "service"); return read.ok ? read.journal?.status : "unreadable"; };
+    try {
+      const a = await service(); await selectPour(a);
+      send.mockImplementation(async (request: PhysicalRequest, _count: unknown, beforeSend: () => boolean) => { expect(beforeSend()).toBe(true); if (send.mock.calls.length === 1) { turn = await takeStockTurn(user, scope); locks.giveUpAfter(5); } return { kind: "confirmed", receipt: realReceipt(request) }; });
+      await click(a, "Record pour"); await vi.waitFor(() => expect(a.textContent).toContain("the answer couldn’t be saved here")); expect(status()).toBe("uncertain");
+      turn!.release(); locks.giveUpAfter(null); await click(a, "Check and send again"); await vi.waitFor(() => expect(status()).toBe("confirmed")); expect(locks.held()).toEqual([]);
+    } finally { locks.remove(); }
   });
   it("never calls an entry edited in another tab recorded, even for the same bottle", async () => {
     let stock = data;

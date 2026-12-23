@@ -346,13 +346,14 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     if (!canAct||archiveBlocked||!archiveCurrent())return;
     if (operation.journal) void operation.submit(operation.journal.request, requestGuard(operation.journal.request));
   }
-  function abandonOperation() {
+  async function abandonOperation() {
     if(!canAct||archiveBlocked||!archiveCurrent())return;
     const saved = operation.journal;
-    try {
+    // The plan gives the refused part up in the same turn as its entry.
+    await operation.abandonRejected(() => { try {
       if (saved?.request.action === "begin_count" && saved.request.command.version === 2) resolveRejectedCountSlice(operationStorage(), data.actorUserId, scope, saved.request.operationKey, saved.request.command, saved.status);
-      operation.abandonRejected();
-    } catch { setStorageBlocked(true); setNotice({ message: "The count plan couldn’t be updated. The earlier attempt is unchanged.", tone: "risk" }); }
+      return true;
+    } catch { setStorageBlocked(true); setNotice({ message: "The count plan couldn’t be updated. The earlier attempt is unchanged.", tone: "risk" }); return false; } });
   }
   const tails = countGroupTails(lines);
   const recentEntries = form && recent.sessionId === form.session.sessionId

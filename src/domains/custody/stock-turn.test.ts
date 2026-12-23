@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { takeStockTurn } from "./stock-turn";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { inStockTurn, takeStockTurn } from "./stock-turn";
 import { installTestLocks } from "./stock-turn.test-helper";
 import { id, scope, user } from "./venue-place.fixtures.test-helper";
 
@@ -28,5 +28,16 @@ describe("one turn per person and venue", () => {
     first.release(); expect((await takeStockTurn(user, scope)).state).toBe("held");
     locks.remove(); locks = null;
     expect((await takeStockTurn(user, scope)).state).toBe("unsupported");
+  });
+  it.each([["refuses", () => Promise.reject(new DOMException("no", "SecurityError"))], ["throws", () => { throw new DOMException("no", "NotSupportedError"); }]])("is not another tab’s doing when the browser %s the lock", async (_name, request) => {
+    Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+    try { expect((await takeStockTurn(user, scope)).state).toBe("unsupported"); } finally { Reflect.deleteProperty(navigator, "locks"); }
+  });
+  it("saves an answer only while holding the turn, and tries more than once", async () => {
+    locks = installTestLocks(); const first = await takeStockTurn(user, scope), task = vi.fn(() => "saved"); locks.giveUpAfter(5);
+    expect(await inStockTurn(user, scope, task)).toEqual({ held: false }); expect(task).not.toHaveBeenCalled();
+    locks.giveUpAfter(20); const later = inStockTurn(user, scope, task); setTimeout(() => first.release(), 30);
+    expect(await later).toEqual({ held: true, value: "saved" }); expect(locks.held()).toEqual([]);
+    locks.remove(); locks = null; expect(await inStockTurn(user, scope, task)).toEqual({ held: true, value: "saved" });
   });
 });

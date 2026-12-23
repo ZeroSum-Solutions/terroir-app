@@ -45,7 +45,7 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
     :<p>Add {KIND[command.placeKind].toLowerCase()} “{command.name}” in {name(command.parentId)}</p>}
    {journal.receipt?.replayed&&<p>This was already recorded, so it wasn’t recorded twice.</p>}
    {p.pending?<PressButton disabled={p.busy||p.blocked||locked||!p.allowed} onClick={()=>void p.send()}>Check and send the place change again</PressButton>
-    :<PressButton disabled={p.loading||p.busy||p.blocked||!p.allowed} onClick={p.clear}>{journal.status==="confirmed"?"Done":"Clear this place change"}</PressButton>}
+    :<PressButton disabled={p.loading||p.busy||p.blocked||!p.allowed} onClick={()=>void p.clear()}>{journal.status==="confirmed"?"Done":"Clear this place change"}</PressButton>}
    {journal.status==="rejected"&&<p>Places or the bottle changed before this arrived. Clear it, then try again.</p>}
   </section>}
   {!managePlaces&&!placeSealed&&<p>Your account can’t add places or move bottles here. Ask the restaurant’s owner if you need to.</p>}
@@ -74,7 +74,7 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
   {next&&<p id={nextId}>{next}</p>}
   <div className="flex flex-wrap gap-sm">
    <PressButton aria-describedby={next?nextId:undefined} disabled={p.locked||!p.confirmed||!allowed||!!missing} onClick={()=>void p.send()}>{d.mode==="create"?"Add place":"Move bottle"}</PressButton>
-   <PressButton disabled={p.loading||p.busy||p.pending||p.blocked||!p.allowed} onClick={p.clear}>Clear this change</PressButton>
+   <PressButton disabled={p.loading||p.busy||p.pending||p.blocked||!p.allowed} onClick={()=>void p.clear()}>Clear this change</PressButton>
   </div>
   </>}
   <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">All places ({workspace.places.length})</summary>

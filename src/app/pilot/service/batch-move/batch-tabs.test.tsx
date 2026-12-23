@@ -5,12 +5,13 @@ import { batchAnswer, moveRequest, setupRequest, stock, waitingLot } from "@/dom
 import { batchKey, keepPendingBatch, readPendingBatch } from "@/domains/custody/batch-move.recovery";
 import { installTestLocks } from "@/domains/custody/stock-turn.test-helper";
 import { countPlanKey, readCountPlan } from "@/domains/custody/count-plan-recovery";
-import { canonicalPhysicalRequest } from "@/domains/custody/physical-request";
+import { canonicalPhysicalRequest, physicalRequestSchema } from "@/domains/custody/physical-request";
 import { physicalRecoveryKey } from "@/domains/custody/physical-recovery";
 import { id, scope, user, workspace } from "@/domains/custody/venue-place.fixtures.test-helper";
 import { CountSlicePlanner } from "../../count/count-slice-planner";
 import { ServiceMore } from "../service-more-sections";
 import { StockWorkspaceLoader } from "../stock-workspace";
+import { VenueAccessProvider } from "../venue-access";
 import { createWorkspaceAccess, WorkspaceAccessContext } from "../workspace-access";
 
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) {
@@ -140,6 +141,18 @@ describe("when a new batch can’t be sent safely", () => {
   it("says before the press how many steps a large set-up takes", async () => {
     await tabs(stock(many)); expect(container.textContent).toContain("This takes 2 separate steps, one after the other."); expect(posts).toEqual([]);
     await act(async () => root.render(<More key="few" initial={stock([waitingLot(id(25), 4), waitingLot(id(26), 4)])} />)); await settle(); expect(container.textContent).not.toContain("separate steps");
+  });
+});
+
+describe("an unanswered count beside a new batch", () => {
+  const request = physicalRequestSchema.parse({ version: 1, actorUserId: user, scope, operationKey: id(70), action: "begin_count", command: { version: 2, bottleIds: [], lotLocations: [{ lotId: id(21), custodyLocationId: id(12) }] } });
+  const key = physicalRecoveryKey(user, scope, "count"), journal = JSON.stringify({ version: 1, request, canonicalRequest: canonicalPhysicalRequest(request), status: "uncertain" });
+  it.each([[true, "a count on this device is still waiting for an answer", 0], [false, "2 bottles moved to", 1]] as const)("holds it up only while this person can still count here (%s), and is never touched", async (count, words, sent) => {
+    const inner = globalThis.fetch; localStorage.setItem(key, journal);
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => url === "/api/pilot/workspaces" ? Response.json({ contexts: [{ kind: "business", tenantId: scope.tenantId, tenantName: "Business", venueId: scope.venueId, venueName: "Venue",
+      capabilities: { receive: true, correct: false, service: true, count, collection: false } }] }) : inner(url, init)));
+    await act(async () => root.render(<VenueAccessProvider><More initial={stock()} /></VenueAccessProvider>)); await settle(); await chooseMove(); await click("Move 2 bottles");
+    expect(container.textContent).toContain(words); expect(posts).toHaveLength(sent); expect(localStorage.getItem(key)).toBe(journal);
   });
 });
 

@@ -7,6 +7,7 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { takeStockTurn } from "@/domains/custody/stock-turn";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { useVenueAbility } from "../venue-access";
 import { useWorkspaceAccess, useWorkspaceAllowed } from "../workspace-access";
 import { submitBatch, type BatchOutcome } from "./batch-api";
 import { otherWorkWaiting, type OtherWork } from "./other-work";
@@ -43,13 +44,14 @@ export function useBatchCommand(action: BatchAction, actorUserId: string, input:
   const { actorId, tenantId, venueId } = input;
   const scope = useMemo(() => ({ actorId, tenantId, venueId }), [actorId, tenantId, venueId]);
   const accessCurrent = useWorkspaceAccess(), allowed = useWorkspaceAllowed();
+  const canCount = useVenueAbility(tenantId, venueId, "count").state !== "denied";
   const [record, setRecord] = useState<BatchRecord>(EMPTY), [storage, setStorage] = useState<"unread" | "ready" | "failed">("unread");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<BatchResult | null>(null);
   /** The unanswered request whose repeat the server wouldn't take. Checking it again may never settle it. */
   const [refused, setRefused] = useState<string | null>(null);
-  const epoch = useRef(0), sending = useRef(false), shown = useRef<BatchRecord>(EMPTY), latest = useRef(options);
-  useEffect(() => { latest.current = options; });
+  const epoch = useRef(0), sending = useRef(false), shown = useRef<BatchRecord>(EMPTY), latest = useRef({ ...options, canCount });
+  useEffect(() => { latest.current = { ...options, canCount }; });
 
   const look = useCallback((): BatchRecord => {
     let next = EMPTY;
@@ -92,7 +94,7 @@ export function useBatchCommand(action: BatchAction, actorUserId: string, input:
       if (turn.state === "busy") return { kind: "busy" };
       if (repeat) return isBatchKept(request) ? { answer: submitBatch(request) } : { kind: "elsewhere" };
       if (turn.state === "unsupported") return { kind: "unsupported" };
-      const { stock } = latest.current, other = stock && otherWorkWaiting(request, stock);
+      const { stock, canCount } = latest.current, other = stock && otherWorkWaiting(request, stock, canCount);
       if (!stock || other) return { kind: "other", other: other ?? "batch" };
       keepPendingBatch(request);
       return { answer: submitBatch(request) };

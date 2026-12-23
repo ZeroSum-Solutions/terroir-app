@@ -53,6 +53,10 @@ export function readBatchRecord(action: BatchAction, user: string, scope: Custod
   const { requests, unreadable } = kept(action, user, scope, storage);
   return { pending: requests[0]?.request ?? null, unreadable };
 }
+/** Every unanswered request of one kind that can be read, oldest first. Other work has to look at all of them. */
+export function readKeptBatches(action: BatchAction, user: string, scope: CustodyScope, storage = batchStorage()): BatchRequest[] {
+  return kept(action, user, scope, storage).requests.map(entry => entry.request);
+}
 /** The oldest unanswered request that can be read, or null. */
 export function readPendingBatch(action: BatchAction, user: string, scope: CustodyScope, storage = batchStorage()): BatchRequest | null {
   return readBatchRecord(action, user, scope, storage).pending;

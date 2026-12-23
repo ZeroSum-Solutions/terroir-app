@@ -18,7 +18,7 @@ import type { BatchCommand, BatchResult } from "./use-batch-command";
  * deliveries the new plan counts, or null when it couldn't be planned.
  */
 export function CountSetup({ data, setup, disabled, canPlan, onPlan, onWorking }: {
-  data: StockWorkspace; setup: BatchCommand; disabled: boolean; canPlan: boolean; onPlan: (fresh: StockWorkspace) => ReadonlySet<string> | null; onWorking: (working: boolean) => void;
+  data: StockWorkspace; setup: BatchCommand; disabled: boolean; canPlan: boolean; onPlan: (fresh: StockWorkspace) => Promise<ReadonlySet<string> | null>; onWorking: (working: boolean) => void;
 }) {
   const { actorUserId, scope } = data, accessCurrent = useWorkspaceAccess();
   // The stock on this page is from before the set-up, so what was just set up is left out here.
@@ -29,9 +29,9 @@ export function CountSetup({ data, setup, disabled, canPlan, onPlan, onWorking }
   async function plan(ready: ReadonlySet<string>, left: number) {
     setReading(true); setNote("");
     const loaded = await loadStock({ businessId: scope.tenantId, venueId: scope.venueId });
-    setReading(false);
     const fresh = accessCurrent() && loaded.kind === "loaded" && loaded.data.actorUserId === actorUserId && sameScope(loaded.data.scope, scope) ? loaded.data : null;
-    const counted = fresh && onPlan(fresh);
+    const counted = fresh && await onPlan(fresh);
+    setReading(false);
     setUnplanned(!counted);
     if (!counted) { setNote(`${left ? "The confirmed bottles" : "The bottles"} are set up, but the count couldn’t be planned yet.`); return; }
     const missing = [...ready].filter(lotId => !counted.has(lotId)).length;

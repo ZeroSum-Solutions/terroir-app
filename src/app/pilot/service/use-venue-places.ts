@@ -3,7 +3,7 @@ import {useWorkspaceAccess,useWorkspaceAllowed} from "./workspace-access";
 import {isPilotVisibilityCheck} from "@/lib/pilot/navigation-events";
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import type {CustodyScope} from "@/domains/custody/contract";
-import {takeStockTurn} from "@/domains/custody/stock-turn";
+import {inStockTurn,takeStockTurn} from "@/domains/custody/stock-turn";
 import {createVenueMoveRequest,createVenuePlaceRequest,type VenuePlacesWorkspace} from "@/domains/custody/venue-place-contract";
 import {verifiedVenuePlaceSnapshot,captureVenuePlaceSnapshot,assertPendingVenuePlace,beginVenuePlaceSnapshot,settleVenuePlaceSnapshot,saveVenuePlaceDraft,clearVenuePlace,venuePlaceDraftDirty,type VenuePlaceSnapshot,type VenuePlaceDraft,type VenuePlaceRecovery} from "@/domains/custody/venue-place-recovery";
 import {captureWorkflowAdmission,assertWorkflowAdmissionCurrent,verifyWorkflowAdmissionDigests,type LocalServiceWork} from "@/domains/custody/workflow-admission";
@@ -71,15 +71,27 @@ export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLoc
    // Cross-workflow checks are transport admission only. Valid dispatched ACKs
    // still settle their own exact token if the same identity remains active.
    if(!accessCurrent()||generation!==epoch.current)return;if(outcome.status==="blocked")throw new Error("dispatch_blocked");
-   const settling=await takeStockTurn(actorUserId,scope);
-   try{if(!accessCurrent()||generation!==epoch.current)return;const next=settleVenuePlaceSnapshot(retained,exactRequest,outcome);if(!next)throw new Error("retained");restore(next.value,next);}finally{settling.release();}
+   const answer=outcome,settled=await inStockTurn(actorUserId,scope,()=>{if(!accessCurrent()||generation!==epoch.current)return;const next=settleVenuePlaceSnapshot(retained,exactRequest,answer);if(!next)throw new Error("retained");restore(next.value,next);});
+   if(!accessCurrent()||generation!==epoch.current)return;
+   if(!settled.held){setNotice("Another tab is sending something, so the answer couldn’t be saved here. This change is kept: check it again in a moment. It won’t be recorded twice.");return;}
    if(outcome.status==="confirmed")onCommitted();
   }catch{if(accessCurrent()&&generation===epoch.current){setBlocked(true);setNotice(dispatched?"Something changed while this was being sent, so it may not have gone through. Your text is still here. Reload the page to check.":"Something changed on this device first, so nothing was sent just now. Your text is still here. Reload the page before trying again.");}}
   // Refreshing stock renews access, so this send's own lock can't wait on the old access.
   finally{turn.release();if(generation===epoch.current){sending.current=false;setBusy(false);}}
  }
 
- function clear(){if(!accessCurrent()||!recovery||sending.current||loadingRef.current||blocked)return;const next=clearVenuePlace(recovery);if(next){restore(next);setConfirmed(false);refresh();}else{setBlocked(true);setNotice("The saved place change was changed in another tab. It is still kept; reload the page.");}}
+ async function clear(){
+  if(!accessCurrent()||!recovery||sending.current||loadingRef.current||blocked)return;
+  const generation=epoch.current,shown=recovery,here=()=>accessCurrent()&&generation===epoch.current;sending.current=true;setBusy(true);
+  let cleared=false;
+  try{
+   const done=await inStockTurn(actorUserId,scope,()=>{if(!here())return;const next=clearVenuePlace(shown);if(!next)throw new Error("placement_saved_changed");restore(next);cleared=true;});
+   if(!here())return;
+   if(done.held)setConfirmed(false);else setNotice("Another tab is sending something, so nothing was cleared. Try again in a moment.");
+  }catch{if(here()){setBlocked(true);setNotice("The saved place change was changed in another tab. It is still kept; reload the page.");}}
+  finally{if(generation===epoch.current){sending.current=false;setBusy(false);}}
+  if(cleared&&here())refresh();
+ }
  const activate=useCallback(()=>{setActive(true);return()=>setActive(false);},[]);
  return{allowed,current,draft,pending,dirty,notice,busy,loading,blocked,confirmed,setConfirmed,change,send,clear,refresh,activate,locked:externalLocked||!allowed||loading||busy||blocked||!!recovery?.journal};
 }

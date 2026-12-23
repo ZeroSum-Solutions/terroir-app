@@ -3,7 +3,7 @@ import { useWorkspaceAccess } from "../service/workspace-access";
 import { startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { createCountPlan, type CountPlan } from "@/domains/custody/count-plan";
-import { readCountPlan, saveCountPlan } from "@/domains/custody/count-plan-recovery";
+import { readCountPlan } from "@/domains/custody/count-plan-recovery";
 import { countSelectorKeys, type ExactCountSelector } from "@/domains/custody/count-selector";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { operationStorage } from "../service/use-physical-operation";
@@ -11,7 +11,7 @@ import { identityDetails, placeName, stockFacts, type StockFacts } from "./count
 import { readPendingBatch } from "@/domains/custody/batch-move.recovery";
 import { CountSetup } from "../service/batch-move/count-setup";
 import { useBatchCommand } from "../service/batch-move/use-batch-command";
-import { writeNewCountPlan } from "./count-plan-replace";
+import { PLAN_TURN_BUSY, writeNewCountPlan } from "./count-plan-replace";
 import { plural, timeInSentence, shortRef } from "../service/service-words";
 
 const REASONS: Record<string, string> = {
@@ -54,7 +54,7 @@ export function CountSlicePlanner({ data, disabled, refresh, begin }: { data: St
   begin: (selector: ExactCountSelector, operationKey: string, expectedRaw: string) => void }) {
   const accessCurrent = useWorkspaceAccess();
   const [state, setState] = useState<{ plan: CountPlan; raw: string | null } | null>(null);
-  const [error, setError] = useState(""), [settingUp, setSettingUp] = useState(false), [waits, setWaits] = useState(false);
+  const [error, setError] = useState(""), [settingUp, setSettingUp] = useState(false), [waits, setWaits] = useState(false), [note, setNote] = useState("");
   const facts = useMemo(() => stockFacts(data), [data]);
   // Stock isn't refreshed when a set-up is recorded here: planning reads it afresh, and a refresh would pause access meanwhile.
   const setup = useBatchCommand("setup", data.actorUserId, data.scope, { stock: data, onElsewhere: refresh });
@@ -70,36 +70,47 @@ export function CountSlicePlanner({ data, disabled, refresh, begin }: { data: St
       startTransition(() => { setState({ plan, raw: saved.raw }); setError(""); });
     } catch { startTransition(() => setError("The count plan saved on this device can’t be read, so a count can’t start. It hasn’t been changed.")); }
   }, [data]);
-  function review(checked: boolean) {
+  /** Saves a plan over the one shown, in one turn with every other tab. One write at a time: the next needs what this one saved. */
+  const writing = useRef(false);
+  async function write(plan: CountPlan, inPlace: boolean) {
+    if (!state || writing.current) return;
+    writing.current = true; setNote("");
+    try {
+      const raw = await writeNewCountPlan(operationStorage(), plan, state.raw, inPlace, () => accessCurrent() && !latest.current);
+      setState({ plan, raw }); setError("");
+    } finally { writing.current = false; }
+  }
+  function failed(error: unknown, message: string) {
+    if (error instanceof Error && error.message === PLAN_TURN_BUSY) setNote("Another tab is sending something, so the plan wasn’t changed. Try again in a moment."); else setError(message);
+  }
+  async function review(checked: boolean) {
     if (!accessCurrent() || !state || disabled || held) return;
     try {
       const plan = { ...state.plan, slices: state.plan.slices.map(slice => slice.index === state.plan.currentIndex ? { ...slice, reviewed: checked } : slice) };
-      const raw = saveCountPlan(operationStorage(), plan, state.raw); setState({ plan, raw }); setError("");
-    } catch { setError("The plan changed in another tab or couldn’t be saved. Reload the page before starting."); }
+      await write(plan, true);
+    } catch (error) { failed(error, "The plan changed in another tab or couldn’t be saved. Reload the page before starting."); }
   }
-  function replan() {
+  async function replan() {
     if (!accessCurrent() || !state || disabled || held) return;
     try {
-      const plan = createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString());
-      const raw = writeNewCountPlan(operationStorage(), plan, state.raw, false); setState({ plan, raw }); setError("");
-    } catch { setError("Finish or set aside every part, and check any entry without an answer, before planning a new count. Nothing was changed."); }
+      await write(createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString()), false);
+    } catch (error) { failed(error, "Finish or set aside every part, and check any entry without an answer, before planning a new count. Nothing was changed."); }
   }
   /** A plan nobody has started yet names no count on the server, so it can take in what was just set up. */
   const unstarted = !!state && state.plan.currentIndex === 0 && state.plan.slices.every(slice => slice.status === "planned");
   const replaceable = !!state && (unstarted || state.plan.currentIndex === state.plan.slices.length);
   /** Answers with the deliveries this plan counts in full, or null when nothing was planned. */
-  function planWith(fresh: StockWorkspace): ReadonlySet<string> | null {
-    if (!accessCurrent() || latest.current || !state || !replaceable) return null;
+  async function planWith(fresh: StockWorkspace): Promise<ReadonlySet<string> | null> {
+    if (!accessCurrent() || latest.current || !state || !replaceable || writing.current) return null;
     try {
       const plan = createCountPlan(fresh, () => crypto.randomUUID(), new Date().toISOString());
-      const raw = writeNewCountPlan(operationStorage(), plan, state.raw, unstarted);
-      setState({ plan, raw }); setError("");
+      await write(plan, unstarted);
       const left = new Set(plan.targets.filter(target => target.disposition === "unsupported").map(target => target.lotId));
       return new Set(plan.targets.filter(target => target.disposition === "planned" && !left.has(target.lotId)).map(target => target.lotId));
     } catch { return null; }
   }
   function start(selector: ExactCountSelector, operationKey: string) {
-    if (!accessCurrent() || !state?.raw || held) return;
+    if (!accessCurrent() || !state?.raw || held || writing.current) return;
     // A set-up sent from another tab a moment ago may not have reached this screen yet.
     try { if (readPendingBatch("setup", data.actorUserId, data.scope)) { setWaits(true); return; } } catch { /* Unreadable: the count itself decides. */ }
     setWaits(false); begin(selector, operationKey, state.raw);
@@ -116,10 +127,11 @@ export function CountSlicePlanner({ data, disabled, refresh, begin }: { data: St
       : <p role="status" className="text-control">{plan.slices.length ? "Every part of this count is done or set aside." : "Nothing here can be counted yet."}</p>}
     <p className="text-control">{counted} of {plural(countable.length, skipped ? "countable line" : "line")} counted so far. Stock as of {timeInSentence(plan.observedAt)}.</p>
     <p className="text-control text-ink-soft">{plan.slices.length > 1 ? "Larger stock is counted in parts, place by place, and each part is recorded on its own. " : ""}{skipped ? `${plural(skipped, "line")} can’t be counted here and ${skipped === 1 ? "stays" : "stay"} uncounted, so this isn’t a count of the whole venue.` : "This covers every open and sealed bottle Terroir has on record here."} Refreshing the page keeps this plan.</p>
-    {slice && <><label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" data-count-slice-review checked={slice.reviewed} disabled={disabled || held || slice.status !== "planned"} onChange={event => review(event.target.checked)} />{skipped ? "I looked over what’s in this part and what isn’t counted." : "I looked over what’s in this part."}</label>
+    {slice && <><label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" data-count-slice-review checked={slice.reviewed} disabled={disabled || held || slice.status !== "planned"} onChange={event => void review(event.target.checked)} />{skipped ? "I looked over what’s in this part and what isn’t counted." : "I looked over what’s in this part."}</label>
       <PressButton tone="primary" disabled={disabled || held || !slice.reviewed || state.raw === null || slice.status !== "planned"} onClick={() => start(slice.selector, slice.beginOperationKey)}>Start counting ({plural(included, "line")})</PressButton></>}
     {setup.pending && !setup.busy || waits ? <p role="status" className="text-control text-ink-soft">A set-up of deliveries is still waiting for an answer, so a count can’t start yet. Check again above first.</p> : null}
-    {!slice && <PressButton disabled={disabled || held} onClick={replan}>Plan a new count from current stock</PressButton>}
+    {note ? <p role="status" className="text-control text-risk-ink">{note}</p> : null}
+    {!slice && <PressButton disabled={disabled || held} onClick={() => void replan()}>Plan a new count from current stock</PressButton>}
     <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">What’s in this count ({plural(lines.length, "line")})</summary>
       <div className="space-y-sm">{lines.map(line => { const target = line.targets[0]; return <article key={target.key} className="min-w-0 rounded-card border border-rule p-sm text-control">
         <p>{target.label}</p>{namesake(target, facts)}{line.details ? <p>{line.details}</p> : null}<p>{expected(line)} · {lineState(line, slice?.index)}</p>
