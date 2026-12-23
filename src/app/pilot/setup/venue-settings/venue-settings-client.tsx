@@ -135,10 +135,12 @@ export function VenueSettingsClient() {
     return () => controller.abort();
   }, [session.checks, session.changes, query, page, again, close]);
 
+  /** Whether the page is still open for what a save or a read was sent for. A closed one is no longer theirs to change. */
+  const isOpen = (before: VenueSettingsView) => shown.current !== null && sameWhose(shown.current.settings, before);
   async function refresh(before: VenueSettingsView): Promise<VenueSettingsView | null> {
     const order = asked.current += 1, from = opening.current;
     const sent = await readSettings(before);
-    if (from !== opening.current || current.current.page !== page || !shown.current || !sameWhose(shown.current.settings, before)) return null;
+    if (from !== opening.current || current.current.page !== page || !isOpen(before)) return null;
     if (sent.ok) return take(order, sent.data);
     if (sent.status === 401) gone({ kind: "signed-out", why: "to see what is saved now" });
     else if (!mayPass(sent)) gone({ kind: "unavailable", message: sent.message + (sent.status === 403 ? noteFor(shown.current) : "") });
@@ -153,7 +155,8 @@ export function VenueSettingsClient() {
    * A save was refused for who is asking. The page is hidden until a read asked from now on says it can be shown. A 403
    * also closes the form behind it: this person is not an owner.
    */
-  function refuse(message: string, status: number) {
+  function refuse(before: VenueSettingsView, message: string, status: number) {
+    if (!isOpen(before)) return;
     reading.current?.abort();
     opening.current += 1;
     const staff = status === 403;
@@ -211,7 +214,7 @@ export function VenueSettingsClient() {
         {unfinished ? <p role="status" className="text-control text-ink-soft">This page has something unfinished. Save or undo it, then switch venues.</p> : null}
         {load.kind === "ready" ? (
           <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}`} venueName={load.venue.venueName} settings={load.settings}
-            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={(message) => gone({ kind: "unavailable", message })} onRefused={refuse} onFinished={letGo} />
+            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={(message) => { if (isOpen(load.settings)) gone({ kind: "unavailable", message }); }} onRefused={(...why) => refuse(load.settings, ...why)} onFinished={letGo} />
         ) : null}
       </div>
     </HeldScreen>

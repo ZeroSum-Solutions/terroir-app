@@ -73,7 +73,7 @@ const free = () => requestWorkspaceNavigation("/pilot");
 function later() {
   let open!: (value: Response) => void;
   const promise = new Promise<Response>((done) => { open = done; });
-  return { wait: () => promise, open: async (value: Response) => { await act(async () => open(value)); await settle(); } };
+  return { wait: () => promise, now: open, open: async (value: Response) => { await act(async () => open(value)); await settle(); } };
 }
 
 it.each<[string, () => Response]>([
@@ -425,4 +425,41 @@ it.each(["a check", "a save"])("acts on a 403 for %s when the rest of the answer
   else { onRead = stalled; await returnToTab(); }
   await vi.waitFor(async () => { await settle(); expect(page.querySelector("select, form")).toBeNull(); expect(alert()).toContain(CLEARED); }, 4000);
   expect(free()).toBe(true);
+});
+
+describe("a save answered in the same moment as a check that closed its form", () => {
+  /** A save and a check on their way; the check is answered first, and React has not drawn anything in between. */
+  async function together(checked: () => Response, saved: () => Response, after: () => Response) {
+    const save = later(), check = later();
+    onSave = save.wait;
+    await saveCurrency("EUR");
+    onRead = check.wait;
+    await returnToTab();
+    const next = later();
+    onRead = next.wait;
+    const list = onList, listing = later();
+    onList = listing.wait;
+    await act(async () => {
+      check.now(checked());
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      save.now(saved());
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    });
+    onList = list;
+    await listing.open(await list());
+    await next.open(after());
+  }
+
+  it.each([["403", () => refusal("SETUP_NOT_OWNER", 403, "Only an owner can.")], ["401", () => refusal("HTTP_401", 401, "Sign in again.")]])("never stays loading when the check and then the save (%s) are refused", async (_code, saved) => {
+    await together(denied, saved, now);
+    expect(page.textContent).not.toContain("Loading");
+    expect(alert()).toBe(`No access. ${CLEARED}`);
+    expect(button("Try again")).toBeDefined();
+  });
+
+  it.each([["403", () => refusal("SETUP_NOT_OWNER", 403, "Only an owner can.")], ["another account", () => refusal("ACCOUNT_CHANGED", 409, "Someone else.")]])("shows the next account its own venue, not the first one's refused save (%s)", async (_code, saved) => {
+    await together(() => { account = id(people + 1); return now(); }, saved, now);
+    expect(alert()).toBeUndefined();
+    expect(field("Currency").value).toBe("");
+  });
 });
