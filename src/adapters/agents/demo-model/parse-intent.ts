@@ -29,12 +29,12 @@ export type CountIntentDraft = {
 export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "help" };
 
 const STOP_WORDS = new Set([
-  "a", "an", "any", "are", "as", "at", "bins", "bottle", "bottles", "can", "case", "cases",
+  "a", "an", "any", "are", "as", "at", "bottle", "bottles", "can", "case", "cases",
   "check", "count", "counted", "current", "currently", "do", "does", "exact", "for",
   "from", "got", "hand", "have", "here", "how", "i", "in", "inventory", "is", "it",
   "left", "list", "lot", "lots", "many", "me", "milliliter", "milliliters", "millilitre",
   "millilitres", "ml", "much", "now", "of", "on", "open", "package", "packages", "please",
-  "racks", "remaining", "right", "sealed", "selected", "shelves", "show", "sitting", "some", "stock", "stored", "tell", "the",
+  "remaining", "right", "sealed", "selected", "show", "sitting", "some", "stock", "stored", "tell", "the",
   "there", "this", "to", "us", "we", "what", "whats", "which", "wine", "wines",
 ]);
 
@@ -50,6 +50,8 @@ const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(
 const OPEN_ONLY = /\bopen\b/i;
 const NOT_OPEN_ONLY = /\b(?:sealed|unopened|closed)\b/i;
 const THIS_REF = /\b(?:this|selected|current)\b/i;
+/** "Which bins have", "the racks": places in general. After any other word they can be part of a wine's name: Seven Bins. */
+const PLACES = /\b(which|what|the|any)\s+(?:bins|racks|shelves)\b(?:\s+(?:and|or)\s+(?:bins|racks|shelves)\b)*/gi;
 const PLACE_CLAUSE = /\b(?:in|at)\s+(?!the\s+bottle\b|this\s+bottle\b|bottle\b|stock\b|hand\b|total\b)([^?,.;!]+)$/i;
 
 export function normalizeText(text: string): string {
@@ -123,7 +125,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
     return {
       kind: "stock",
       rawQuery: trimmed,
-      wineTokens: tokenize(winePart),
+      wineTokens: tokenize(winePart.replace(PLACES, "$1")),
       placeTokens: tokenizePlace(placePart),
       isThisRef: THIS_REF.test(trimmed),
       openOnly: OPEN_ONLY.test(trimmed) && !NOT_OPEN_ONLY.test(trimmed),

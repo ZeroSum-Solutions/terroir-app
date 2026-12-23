@@ -75,6 +75,22 @@ describe("what is in a wine", () => {
     for (const question of ["Which bins have Oyster Bay?", "Do we have Oyster Bay?"]) expect((await guidedConversation(bay).say(question, { tools: toolsWith(cellar, bay) })).text).toMatch(/Oyster Bay[^]*5 sealed/);
   });
 
+  it("leaves bins, racks and shelves out only where they are places, never from a wine's name", async () => {
+    const seven = (n: number, name: string) => lot(n, 1, 5, identity(n, { wineName: name })), hills = seven(1, "Seven Hills");
+    const answer = async (lots: ReturnType<typeof lot>[], message: string) => {
+      const data = { stock: { lots, bottles: [] } }, chat = guidedConversation(data);
+      return { text: (await chat.say(message, { tools: toolsWith(cellar, data) })).text, counts: chat.counts };
+    };
+    for (const name of ["Seven Bins", "Seven Racks", "Seven Shelves"]) {
+      const alone = await answer([hills], `I counted 4 bottles of ${name}`);
+      expect(alone.counts, name).toEqual([]);
+      expect(alone.text, name).not.toContain("Seven Hills");
+      expect((await answer([hills, seven(2, name)], `I counted 4 bottles of ${name}`)).counts, name).toHaveLength(1);
+      for (const question of [`Show stock for ${name}`, `How many bottles of ${name} do we have?`]) expect((await answer([hills], question)).text, question).not.toContain("Seven Hills");
+    }
+    for (const question of ["Which bins have Oyster Bay?", "What racks have Oyster Bay in stock?", "Do the shelves have any Oyster Bay left?", "Which bins and racks have Oyster Bay?"]) expect((await answer([seven(1, "Oyster Bay")], question)).text, question).toMatch(/Oyster Bay[^]*5 sealed/);
+  });
+
   it("offers no wine for the food when no wine here goes by the name", async () => {
     for (const question of ["Do we have Oyster Bay?", "Show stock for shellfish"]) expect((await ask(question)).text).not.toMatch(/Alp White|Hill Red/);
   });
