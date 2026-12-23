@@ -10,7 +10,7 @@ import { requestPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { CreateRestaurantForm } from "./create-restaurant-form";
 import { confirmedAt, failedAt, heldBy, HeldScreen, mayPass, type Confirmed } from "./held-screen";
 import { LinkNotice } from "./link-notice";
-import { NextSteps } from "./next-steps";
+import { guarded, NextSteps } from "./next-steps";
 import { ownedBusiness, ownedVenue, useOwnedLink } from "./owned-link";
 import { CARD, INPUT, PRIMARY_LINK, clearSetupStorage, sendSetup, useSessionRevision, type Refused } from "./setup-api";
 import { AddVenueForm, VenueEditor } from "./venue-panel";
@@ -136,6 +136,7 @@ export function SetupClient() {
       false,
     );
   }
+  const team = `/pilot/team?${new URLSearchParams({ businessId: business.businessId, venueId: venue.venueId })}`;
   const context = contexts.find((item) => item.kind === "business" && item.tenantId === business.businessId && item.venueId === venue.venueId);
   return page(
     <div key={account} className="grid gap-xl">
@@ -187,8 +188,8 @@ export function SetupClient() {
               {links.kind !== "reading" || links.again ? <PressButton onClick={checkAgain}>Try again</PressButton> : null}
             </div>
           )}
-        {context ? <Link href={workspaceHref("/pilot/setup/venue", context)} className="inline-flex min-h-11 items-center text-control underline focus-ring">Set this venue&apos;s time zone and currency</Link> : null}
-        <Link href={`/pilot/team?${new URLSearchParams({ businessId: business.businessId, venueId: venue.venueId })}`} className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
+        {context ? <Link href={workspaceHref("/pilot/setup/venue", context)} onClick={guarded(workspaceHref("/pilot/setup/venue", context))} className="inline-flex min-h-11 items-center text-control underline focus-ring">Set this venue&apos;s time zone and currency</Link> : null}
+        <Link href={team} onClick={guarded(team)} className="inline-flex min-h-11 items-center text-control underline focus-ring">Give your team access</Link>
       </section>
     </div>,
   );

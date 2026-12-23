@@ -2,6 +2,7 @@ import {
   listConversations, reloadConversation, type AssistantApiErrorOutcome, type AssistantScope, type ReloadConversationData,
 } from "./assistant-api";
 import { READ_DEADLINE_MS, TOOK_TOO_LONG, withinDeadline } from "./deadline";
+import { moment } from "./decision-order";
 import { proposalsOf, type ShownChat } from "./read-chat";
 
 /** Waits between looks at a stopped turn: the server needs a moment to notice the Stop and store how the turn ended. */
@@ -42,9 +43,9 @@ export async function findStoppedTurn(params: {
   /** Earlier turns of this chat still being waited for. */
   waiting: readonly number[]; signal: AbortSignal;
 }): Promise<StoppedTurn> {
-  const { scope, turn, message, startKey, waiting, signal } = params;
+  const { scope, turn, message, startKey, waiting, signal } = params, asOf = moment();
   const shown = async (kind: "held" | "other", chat: ReloadConversationData): Promise<StoppedTurn> =>
-    ({ kind, chat, proposals: await proposalsOf(chat, [...waiting, turn], scope, signal) });
+    ({ kind, asOf, chat, proposals: await proposalsOf(chat, [...waiting, turn], scope, signal) });
   let conversationId = params.conversationId ?? null;
   let held: ReloadConversationData | null = null;
   const look = async (within: AbortSignal): Promise<Looked> => {

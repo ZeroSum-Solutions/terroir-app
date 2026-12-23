@@ -27,6 +27,9 @@
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
   margin: 12px 14px 0; padding: 10px 14px; border-radius: 16px; border: 1px solid var(--t-rule-strong); background: var(--t-surface);
 }
+.earlier { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; }
+.earlier:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 4px; border-radius: 6px; }
+
 .notice .note { flex: 1 1 200px; color: var(--t-ink); }
 
 /* Four header buttons need the room on a phone; New chat keeps its accessible name. */

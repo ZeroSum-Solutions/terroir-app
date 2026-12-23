@@ -127,14 +127,15 @@ export function saveDraft(account: string, slot: string, value: string | null): 
 
 /**
  * Removes stored setup typing and keys. With an account, only that account's are kept: what another account left in
- * this tab (or an older unscoped entry) is removed before anything is shown.
+ * this tab (or an older unscoped entry) is removed before anything is shown. A save an earlier version of the venue
+ * settings page kept under `pending` goes too: nothing reads it now.
  */
 export function clearSetupStorage(keepAccount?: string): void {
   const keep = keepAccount === undefined ? null : `${PREFIX}${keepAccount}:`;
   try {
     for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
       const name = sessionStorage.key(index);
-      if (name?.startsWith(PREFIX) && (keep === null || !name.startsWith(keep))) sessionStorage.removeItem(name);
+      if (name?.startsWith(PREFIX) && (keep === null || !name.startsWith(keep) || name.startsWith(`${keep}pending:`))) sessionStorage.removeItem(name);
     }
   } catch { /* Storage is optional. */ }
 }
@@ -179,11 +180,18 @@ export function useAnswerGuard(): () => () => boolean {
   }, []);
 }
 
-/** Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. */
-export function useLeaveGuard(dirty: boolean): void {
+/**
+ * Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. A form whose
+ * typing is kept in this tab passes `hold`: it is asked on each in-app link, and says why when it answers true.
+ * Signing out clears what the tab keeps, so that is always held; the sign-out button says why itself.
+ */
+export function useLeaveGuard(dirty: boolean, hold?: () => boolean): void {
   useEffect(() => {
     if (!dirty) return;
-    const guard = (event: Event) => event.preventDefault();
+    const guard = (event: Event) => {
+      const signingOut = event instanceof CustomEvent && event.detail?.destination === "sign-out";
+      if (signingOut || !hold || hold()) event.preventDefault();
+    };
     const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("terroir:workspace-navigation", guard);
     window.addEventListener("beforeunload", unload);
@@ -191,7 +199,23 @@ export function useLeaveGuard(dirty: boolean): void {
       window.removeEventListener("terroir:workspace-navigation", guard);
       window.removeEventListener("beforeunload", unload);
     };
-  }, [dirty]);
+  }, [dirty, hold]);
+}
+
+/**
+ * For the words that say why leaving was held: put `reason` on them and call `show` with each refusal. They come into
+ * view once they are drawn, out of a folded section too.
+ */
+export function useHeldReason() {
+  const reason = useRef<HTMLParagraphElement>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (refusals === 0 || !reason.current) return;
+    const folded = reason.current.closest("details");
+    if (folded) folded.open = true;
+    reason.current.scrollIntoView?.({ block: "nearest" });
+  }, [refusals]);
+  return { reason, show: useCallback(() => setRefusals((value) => value + 1), []) };
 }
 
 /**

@@ -82,9 +82,9 @@ describe("leaving set up when its account check fails", () => {
     await press("Add to the review list");
     status = busy;
     await comeBack();
-    expect(mayLeave()).toBe(false);
+    expect(requestWorkspaceNavigation("sign-out")).toBe(false);
     await press("Clear what I typed");
-    expect(mayLeave()).toBe(true);
+    expect(requestWorkspaceNavigation("sign-out")).toBe(true);
     expect(container.textContent).not.toContain("Example Estate");
     expect(sessionStorage.length).toBe(0);
   });

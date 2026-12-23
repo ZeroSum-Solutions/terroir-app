@@ -85,6 +85,8 @@ html:has(.lit-rack-content > [data-offline]) { scroll-padding-block-start: calc(
   .lit-rack-workspace { border-block-end: none; border-inline-end: 1px solid var(--t-glass-edge); }
   .lit-rack-workspace::before { box-shadow: inset -1px 0 0 var(--t-card-highlight); }
   .lit-rack-rail { position: sticky; inset-block-start: 0; display: flex; flex-direction: column; gap: 20px; min-block-size: 100dvh; max-block-size: 100dvh; overflow-y: auto; overscroll-behavior: contain; padding: 24px 16px; }
+  /* Entries keep their height, so a short window scrolls the rail instead of laying them over each other. */
+  .lit-rack-rail > * { flex-shrink: 0; }
   .lit-rack-bar { flex-direction: column; align-items: stretch; gap: 16px; min-block-size: 0; padding: 0; }
   .lit-rack-bar-spacer, .lit-rack-settings-toggle { display: none; }
   .lit-rack-brand { align-self: flex-start; padding-inline: 8px; font-size: 26px; }
