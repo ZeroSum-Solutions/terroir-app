@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bottle as openBottle, id, scope } from "@/domains/custody/fixtures.test-helper";
+import { canonicalServicePayload, createServiceCommand, previewServiceCommand } from "@/domains/custody/physical-command";
 import { canonicalDisposalPayload, createDisposalCommand, previewDisposalCommand } from "@/domains/custody/write-off";
 import { POST } from "./route";
 
@@ -66,6 +67,12 @@ describe("write-offs and whole-bottle sales", () => {
     const comp = { version: 1, operationKey: id(20), ...scope, bottleId: sealed.bottleId, pourEventId: id(41), amountMl: 100, kind: "comp", reason: "guest", note: null };
     expect((await POST(request({ action: "comp", command: comp }))).status).toBe(400);
     expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+  it("still accepts the undo of a pour from an open bottle", async () => {
+    const undo = createServiceCommand(openBottle, scope, { operationKey: id(20), kind: "undo", reversalOfOperationKey: id(21), restoreMl: 100, confirmsSameBottlePresent: true });
+    mocks.rpc.mockResolvedValue({ data: { version: 1, kind: "physical_service", ...scope, operationKey: id(20), canonicalPayload: canonicalServicePayload(undo),
+      eventId: id(40), postState: previewServiceCommand(undo, openBottle, scope), replayed: false }, error: null });
+    expect((await POST(request({ action: "service", command: undo }))).status).toBe(200); expect(mocks.rpc).toHaveBeenCalledOnce();
   });
   it("refuses another venue's entry before the ledger", async () => {
     const elsewhere = { ...scope, venueId: id(98) };
