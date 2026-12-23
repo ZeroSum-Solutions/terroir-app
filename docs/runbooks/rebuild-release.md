@@ -201,6 +201,12 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
   ```
 
   This reads the settings. It does not show a level that Auth sets inside its own transaction.
+- The migration also needs its owner to hold `UPDATE` on `auth.users`. Without it, 0182 applies cleanly, and then
+  the first new restaurant or invitation fails. This must be `true` before 0182 is applied:
+
+  ```sql
+  select has_table_privilege('postgres', 'auth.users', 'UPDATE');
+  ```
 
 ## Release approval checklist
 
