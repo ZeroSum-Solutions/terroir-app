@@ -2,12 +2,18 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { actorUserId, id, link, observation, observe, receipt, linkReceipt, scope, workspace } from "@/domains/pilot/pos/fixtures.test-helper";
-import { posImportKey } from "@/domains/pilot/pos/import-recovery";
+import { posImportKey, readPosImportRecovery } from "@/domains/pilot/pos/import-recovery";
 import { v2RecoveryKey } from "@/domains/pilot/pos/import-v2-recovery";
+import { importReceipt, importRequest } from "@/domains/pilot/pos/import.fixtures.test-helper";
+import { canonicalPosImportRequest } from "@/domains/pilot/pos/import-contract";
+import { posImportSha256 } from "@/domains/pilot/pos/import-csv";
+import { canonicalMappingRequest } from "@/domains/pilot/pos/mapping-contract";
+import { mappingCatalog, mappingReceipt, mappingRequest } from "@/domains/pilot/pos/mapping.fixtures.test-helper";
+import { catalog } from "@/domains/pilot/pos/import.fixtures.test-helper";
 import { emptyMappingDraft, mappingRecoveryKey } from "@/domains/pilot/pos/mapping-recovery";
 import { emptyPosDraft, posKey, readPosRecovery, savePosRecovery } from "@/domains/pilot/pos/recovery";
 import { PosPanel } from "./pos-panel";
-import { PosTestFiles } from "./pos-test-files";
+import { keptTestFiles, PosTestFiles } from "./pos-test-files";
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
 
 const zone = process.env.TZ;
@@ -150,6 +156,32 @@ describe("made-up sales file tools", () => {
     await open(); expect(container.textContent).not.toMatch(words); expect(has("Test sales files")).toBe(false);
     await act(async () => root.unmount()); root = createRoot(container);
     await open({ ...workspace, testFiles: true }); expect(has("Test sales files")).toBe(true); expect(has("Import sales evidence")).toBe(true); expect(has("Review effective source mappings")).toBe(true);
+  });
+
+  it("open an unfinished send so it can be finished, then are gone next time", async () => {
+    const { version: _v, kind: _k, sourceNamespace: _n, ...draft } = mappingRequest.command, key = mappingRecoveryKey(actorUserId, scope);
+    localStorage.setItem(key, JSON.stringify({ version: 1, actorUserId, scope, draft: { ...draft, seriesId: null }, journal: { request: mappingRequest, requestSha256: await posImportSha256(canonicalMappingRequest(mappingRequest)), status: "uncertain" } }));
+    const posts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { posts.push(String(init.body)); return Response.json({ actorUserId, scope, canonicalRequest: canonicalMappingRequest(mappingRequest), receipt: mappingReceipt() }); }
+      return Response.json(url.includes("/mappings") ? { mappings: mappingCatalog, catalog } : url.includes("/import") ? catalog : workspace);
+    }));
+    const start = async () => { await act(async () => root.render(<PosPanel actorUserId={actorUserId} scope={scope} />)); await click("Sales records"); };
+    const until = async (text: string) => { for (let n = 0; n < 100 && !has(text); n++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); }); expect(has(text)).toBe(true); };
+    await start(); expect(has("Import sales evidence")).toBe(false);
+    await click("Review effective source mappings"); await until("Retry exact saved mapping"); await click("Retry exact saved mapping"); await until("Mapping confirmed");
+    expect(posts).toEqual([canonicalMappingRequest(mappingRequest)]);
+    await act(async () => root.unmount()); root = createRoot(container); await start(); expect(has("Unfinished test sales file")).toBe(false);
+  });
+
+  it("count a send as unfinished only while its result isn't known", async () => {
+    const request = await importRequest(), requestSha256 = await posImportSha256(canonicalPosImportRequest(request)), { fileName, content, rows } = request.command;
+    const reviews = rows.map(row => ({ ordinal: row.ordinal, disposition: row.disposition, packageId: row.packageId, quantityMl: row.quantityMl === null ? "" : String(row.quantityMl), reason: row.reason }));
+    const store = (journal: object) => localStorage.setItem(posImportKey(actorUserId, scope), JSON.stringify({ version: 1, actorUserId, scope, draft: { fileName, content, reviews }, journal: { request, requestSha256, ...journal } }));
+    store({ status: "uncertain" }); expect(readPosImportRecovery(actorUserId, scope).journal?.status).toBe("uncertain");
+    expect(keptTestFiles(actorUserId, scope)).toEqual({ import: true, mapping: false, mappingImport: false });
+    store({ status: "confirmed", acknowledgementSha256: requestSha256, receipt: importReceipt(request) }); expect(readPosImportRecovery(actorUserId, scope).journal?.status).toBe("confirmed");
+    expect(keptTestFiles(actorUserId, scope).import).toBe(false);
   });
 
   it("stay reachable, one by one, when this device holds an unfinished or unreadable one", async () => {
