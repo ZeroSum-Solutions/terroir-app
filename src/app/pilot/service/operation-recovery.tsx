@@ -22,6 +22,7 @@ export function OperationRecovery({ journal, summary = "", busy, blocked, retryB
   const pending = !!journal && journal.status !== "confirmed";
   // A pour, waste or undo is entered on a bottle further down, and its card there says what happened. The page
   // stays at that bottle and comes up here only when the entry was not confirmed and needs a next step.
+  // A write-off or whole sale takes the bottle off its list, as closing one does, so its answer is read up here.
   const stays = journal?.request.action === "service" && ["pour", "waste", "undo"].includes(journal.request.command.kind);
   useEffect(() => {
     if (busy && !wasBusy.current) status.current?.focus({ preventScroll: stays });

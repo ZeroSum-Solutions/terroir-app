@@ -4,7 +4,8 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import type { LocalServiceWork } from "@/domains/custody/workflow-admission";
 import { readServiceFormSnapshot, saveServiceFormAgainst, serviceFormKey, serviceFormMeaningful, type ServiceForm, type ServiceFormSnapshot } from "@/domains/custody/service-form";
 import { readPhysicalJournalSnapshot } from "@/domains/custody/physical-recovery";
-import { entryMatchesCommand } from "./service-kept-entries";
+import { sentCommand } from "./service-disposal";
+import { entrySettledBy } from "./service-kept-entries";
 import { useWorkspaceAccess } from "./workspace-access";
 import { operationStorage } from "./use-physical-operation";
 
@@ -13,14 +14,14 @@ type Editor = Readonly<{ identity: Identity; generation: number; revision: numbe
   snapshot: ServiceFormSnapshot | null; status: "recovering" | "ready" | "unsaved" | "unavailable"; conflict?: boolean }>;
 
 /** Whether taking over the stored record would change an entry still being filled in here. One the server has
-    already confirmed is finished, so replacing it loses nothing. */
+    already confirmed is finished, and so is one for a bottle since written off or sold whole, so replacing it loses nothing. */
 function interruptsEntry(shown: ServiceForm, stored: ServiceForm | null, identity: Identity): boolean {
   const id = shown.selectedId, mine = id ? shown.forms[id] : undefined;
   if (!id || !mine || !serviceFormMeaningful(mine)) return false;
   if (stored?.selectedId === id && JSON.stringify(stored.forms[id]) === JSON.stringify(mine)) return false;
   try {
     const journal = readPhysicalJournalSnapshot(operationStorage(), identity.actorUserId, identity.scope, "service").journal;
-    return !(journal?.status === "confirmed" && journal.request.action === "service" && entryMatchesCommand(mine, journal.request.command));
+    return !(journal?.status === "confirmed" && entrySettledBy(mine, sentCommand(journal.request)));
   } catch { return true; } // Nothing proves it was recorded, so it is still an entry being filled in.
 }
 
