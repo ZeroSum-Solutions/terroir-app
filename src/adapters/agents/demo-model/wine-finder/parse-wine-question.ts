@@ -19,8 +19,11 @@ const ASKS_IF_THERE = new RegExp(`${LEAD}(?:do\\s+(?:we|you|i)|have\\s+(?:we|you
 
 /** An amount, a count or what is left is a question about stock, whatever wine it names. */
 const ASKS_AMOUNT = /\bhow\s+(?:many|much)\b|\bcount(?:ed|ing|s)?\b|\bleft\b|\bremain(?:s|ing)?\b/i;
-/** Money, deliveries and what happened to a bottle are other questions, whatever wine they name. */
-const ASKS_OTHER = /\b(?:cost(?:s|ing)?|pric(?:e|es|ed|ing)|paid|pay|worth|value|margins?|invoices?|receipts?|receiv\w*|arriv\w*|deliver\w*|came\s+in|order(?:s|ed|ing)?|sold|sell(?:s|ing)?|moved?|happened|history|where|when|who|broken?|corked|add|remove|delete|change|rename|write|wrote)\b/i;
+/** Money, deliveries, where a wine is and what happened to it are other questions, whatever wine they name. */
+const ASKS_OTHER = new RegExp("\\b(?:cost(?:s|ing)?|pric(?:e|es|ed|ing)|paid|margins?|invoices?|receipts?|receiv\\w*|arriv\\w*|deliver\\w*|came\\s+in|sold|moved|happened|history|corked)\\b"
+  + `|${LEAD}(?:where|when|who)\\b`, "i");
+/** These may be too, but a dish settles it: "the table ordered lamb, what goes with it?". */
+const MAY_ASK_OTHER = /\b(?:order(?:s|ed|ing)?|sell(?:s|ing)?|worth|value|pay|move|broken?|add|remove|delete|change|rename|write|wrote)\b/i;
 /** These words belong to the stock answer, which knows places and open bottles. A dish still goes to the wine finder. */
 const ASKS_STOCK = /\b(?:stock|inventory|on\s+hand|open(?:ed)?|sealed|unopened|closed|bins?|racks?|cellars?|bar|shelf|shelves|fridge)\b/i;
 const ON_PAGE = /\b(?:this|that|these|those|selected|current)\b/i;
@@ -47,7 +50,7 @@ export function parseWineQuestion(text: string): FindWinesIntent | null {
   const { terms, ignored, unclear } = parseQuery(query, new Set(), () => false);
   const found = { kind: "find_wines" as const, query };
   if (terms.some((term) => term.kind === "dish") && (pairs || FOR_DISH.test(text)) && (asks || ASKS_WITH_DISH.test(text))) return found;
-  if (!asks || ON_PAGE.test(text) && !terms.some((term) => term.kind === "fact")) return null;
+  if (!asks || MAY_ASK_OTHER.test(text) || ON_PAGE.test(text) && !terms.some((term) => term.kind === "fact")) return null;
   // What goes with a grape or a wine is a dish, and nothing recorded says which.
   if (pairs) return terms.length + ignored.length + unclear.length > 0 && !terms.every((term) => term.kind === "grape") ? found : null;
   if (ASKS_STOCK.test(text)) return null;

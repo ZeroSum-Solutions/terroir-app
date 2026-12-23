@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { id, identity, lot, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
 import { wine } from "@/domains/wine-knowledge/wines.test-helper";
 import { guidedConversation } from "../demo-conversation.test-helper";
 import { toolsWith } from "./wine-tools.test-helper";
@@ -68,6 +69,22 @@ describe("finding wines in the guided model", () => {
     const { text, reads } = await ask(`What goes with lamb ${"and rosemary ".repeat(50)}?`);
     expect(reads).toEqual([]);
     expect(text).toContain("too long to look up in one go");
+  });
+
+  it.each([["the Syrah", 1], ["the dry white", 2]])("reads %s as the answer to its own question, not as a search", async (answer, n) => {
+    const named = (at: number, wineName: string) => identity(at, { producerName: "Alpha", wineName });
+    const stock: FakeData = { stock: { lots: [lot(1, 1, 4, named(1, "Hill Syrah")), lot(2, 1, 5, named(2, "Hill Dry White"))], bottles: [] } };
+    const chat = guidedConversation(stock), tools = toolsWith(cellar, stock);
+    expect((await chat.say("I counted 4 bottles of Hill", { tools })).text).toContain("Which one did you count?");
+    expect((await chat.say(answer, { tools })).result.kind).toBe("proposal");
+    expect(chat.counts.map((sent) => sent.items)).toMatchObject([[{ lotId: id(300 + n), countedPackages: 4 }]]);
+  });
+
+  it("starts over after its own did-you-mean question", async () => {
+    const chat = guidedConversation({}), tools = toolsWith(cellar);
+    expect((await chat.say("What goes with salmn?", { tools })).text).toContain("Did you mean “salmon”?");
+    expect((await chat.say("What goes with lamb?", { tools })).text).toContain("Hill Red");
+    expect((await chat.say("How many bottles of wine do we have?", { tools })).reads).toEqual(["stock_on_hand"]);
   });
 
   it("offers the question in help only when the tool is there", async () => {

@@ -96,9 +96,9 @@ export function findWinesTool(ports: ToolPorts): AgentTool<FindWinesInput, FindW
     name: FIND_WINES_TOOL,
     description: "Finds wines in stock here for a dish, style, grape or name, best first, from recorded wine facts. Never name a grape, "
       + "style or pairing no statement gives. basis recorded is a recorded fact; pairing_guide is a general rule applied to one, not a "
-      + "tasting; label is only the label. unknown means not recorded: say so. Give each source's kind and date. "
-      + "Pass the person's own words as query, with what they rule out. foundBy label_only means no recorded fact confirms the "
-      + "request. conflicts are facts the sources disagree about. missing names a vintage or size no fitting wine has: the wines are then "
+      + "tasting; label is only the label. foundBy label_only: no recorded fact confirms it. unknown is not recorded: say so. "
+      + "Give each source's kind and date. "
+      + "Pass the person's own words as query, with what they rule out. conflicts are facts the sources disagree about. missing names a vintage or size no fitting wine has: the wines are then "
       + "only the closest. leftOut counts wines in stock that were not listed, and why. " + STOCK_ADVISORY_NOTE + " " + TRUNCATED_NOTE,
     inputSchema,
     outputSchema,
