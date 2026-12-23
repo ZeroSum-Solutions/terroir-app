@@ -58,6 +58,7 @@ describe("the account page", () => {
     answers.account = status(503);
     const unknown = await mount();
     expect(alertText(unknown)).toContain("can't show which account"); expect(unknown.querySelector("form")).toBeNull();
+    expect(unknown.querySelector('a[href="/login"]')?.textContent).toBe("sign in again");
     answers.account = person("a1", "first@example.test");
     await act(async () => button(unknown, "Try again").click());
     expect(unknown.querySelector("form")).not.toBeNull();

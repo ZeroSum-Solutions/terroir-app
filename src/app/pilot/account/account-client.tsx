@@ -50,6 +50,8 @@ export function AccountClient() {
         <section className={CARD}>
           <p role="alert" className="text-control">We can&apos;t show which account is signed in right now. You can still sign out below.</p>
           <PressButton className="mt-md" onClick={reload}>Try again</PressButton>
+          {/* A sign-in that can't be renewed can't be signed out here either, so there is always a way to start again. */}
+          <p className="mt-md text-control text-ink-soft">If this keeps happening, <a href="/login" className="underline focus-ring">sign in again</a>.</p>
         </section>
       ) : (
         <section aria-labelledby="account-who" className={CARD}>
