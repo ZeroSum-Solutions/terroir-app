@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmDeliveryRow, deliveryDeltas, deliveryDraftSchema, deliveryIssues, deliveryTotals, editDeliveryRow, importDeliveryCsv, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow } from "./delivery-review";
+import { confirmDeliveryRow, deliveryDeltas, deliveryDraftSchema, deliveryIssues, deliveryTotals, editDeliveryRow, importDeliveryCsv, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, reopenDiscardedRow, zeroDeliveryRow } from "./delivery-review";
 import { deliveryId, deliveryScope, deliveryRow, deliverySubmission, reviewedDelivery } from "./delivery.fixtures.test-helper";
 describe("C9 complete delivery comparison", () => {
   it("balances partial/damaged arrivals and derives both deltas without stock commands", () => {
@@ -46,5 +46,11 @@ describe("C9 complete delivery comparison", () => {
     expect(() => releaseDeliveryRow(row)).toThrow("delivery_release_unavailable");
     const receipt = { operationKey: row.operationKey!, receiptId: deliveryId(10), committedAt: "2026-10-15T00:00:00Z" };
     expect(() => releaseDeliveryRow(recordDeliveryRow(prepared, deliverySubmission(row), receipt))).toThrow("delivery_release_unavailable");
+  });
+  it("asks for a new confirmation after a cost was discarded, except where nothing was accepted or all is done", () => {
+    const row = confirmDeliveryRow(deliveryRow()), sent = prepareDeliveryRow(row, deliverySubmission(row));
+    expect(reopenDiscardedRow(row)).toMatchObject({ status: "review", confirmedRevision: null, revision: row.revision + 1 });
+    expect(reopenDiscardedRow(sent)).toEqual(releaseDeliveryRow(sent)); expect(reopenDiscardedRow(reopenDiscardedRow(row))).toEqual(reopenDiscardedRow(row));
+    const none = confirmDeliveryRow(deliveryRow({ accepted: "0", excluded: "5" })); expect(reopenDiscardedRow(none)).toBe(none); expect(reopenDiscardedRow(zeroDeliveryRow(none))).toEqual(zeroDeliveryRow(none));
   });
 });

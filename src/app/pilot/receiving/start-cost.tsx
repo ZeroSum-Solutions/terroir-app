@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { costCurrencySchema, type CostCurrency } from "@/domains/pilot/receiving/cost";
@@ -14,7 +14,7 @@ export function StartCost({ cost, disabled }: { cost: ReturnType<typeof useRecei
   const [choice, setChoice] = useState<CostCurrency | null>(null);
   const latest = useRef({ cost, disabled }), reading = useRef<AbortController | null>(null);
   // A receipt on its way, or saved since, takes no cost from an answer that comes later.
-  useEffect(() => { latest.current = { cost, disabled }; if (disabled) reading.current?.abort(); });
+  useLayoutEffect(() => { latest.current = { cost, disabled }; if (disabled) reading.current?.abort(); });
   useEffect(() => () => reading.current?.abort(), []);
 
   async function start() {

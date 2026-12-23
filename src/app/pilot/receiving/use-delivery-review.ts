@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
-import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
+import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, reopenDiscardedRow, zeroDeliveryRow,
   type DeliveryDraft, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
 import { adoptLegacyPending, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
@@ -108,6 +108,15 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   function release(operationKey: string) {
     try { const row = current().rows.find(item => item.operationKey === operationKey); if (!row || row.status !== "prepared") return true; return changeRow(releaseDeliveryRow(row)); } catch { return false; }
   }
+  /** Opens the row of a discarded cost again, to be confirmed again. True only once the browser kept that, or when nothing needed it. */
+  function reopenAbandoned(operationKey: string) {
+    try {
+      const held = ref.current;
+      if (held.blocked && (suspended.current || held.identity !== identity || !held.draft || !retain(held.draft))) return false;
+      const row = current().rows.find(item => item.operationKey === operationKey), next = row && reopenDiscardedRow(row);
+      return !next || next === row || changeRow(next);
+    } catch { return false; }
+  }
   function acknowledge(submission: ReceiptSubmission, receipt: ReceiptView) {
     try { const draft = current(), row = draft.rows.find(item => item.operationKey === submission.operationKey); if (!row) return false;
       return retain({ ...draft, rows: draft.rows.map(item => item.id === row.id ? recordDeliveryRow(row, safeDeliverySubmission(submission), receipt.receipt) : item), activeRowId: null });
@@ -132,7 +141,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   function purgeAccess() { ++generation.current; suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
   return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
     /** A pasted list is open but no row is chosen, so a wine has nowhere to go. */
-    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, changeRows, prepare, release, acknowledge,
+    needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, changeRows, prepare, release, reopenAbandoned, acknowledge,
     /** The rows as they were last kept, also while a save is running and the screen has not caught up. */
     keptRows: () => ref.current.draft?.rows ?? [],
     confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },

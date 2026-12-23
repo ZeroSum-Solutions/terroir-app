@@ -22,7 +22,8 @@ export const deliveryDraftSchema = z.strictObject({ version: z.literal(2), scope
 }).superRefine((draft, context) => {
   if (new Set(draft.rows.flatMap(row => row.operationKey ? [row.operationKey] : [])).size !== draft.rows.filter(row => row.operationKey !== null).length || new Set(draft.rows.map(row => row.id)).size !== draft.rows.length || new Set(draft.rows.map(row => row.sourceRow)).size !== draft.rows.length
     || draft.activeRowId !== null && !draft.rows.some(row => row.id === draft.activeRowId)) context.addIssue({ code: "custom", message: "delivery_row_identity_invalid" });
-  if (draft.rows.length > 100 && !(draft.rows.some(row => ["legacy_pending", "legacy_recorded"].includes(row.status) && row.submission !== null && row.planned === "" && row.arrived === ""))) context.addIssue({ code: "custom", message: "delivery_source_bound_exceeded" });
+  // Only a receipt found on the server is ever a 101st row. Once its cost was discarded it is known by its earlier count.
+  if (draft.rows.length > 100 && !(draft.rows.some(row => row.legacyReview !== null || ["legacy_pending", "legacy_recorded"].includes(row.status) && row.submission !== null && row.planned === "" && row.arrived === ""))) context.addIssue({ code: "custom", message: "delivery_source_bound_exceeded" });
   for (const row of draft.rows) {
     const pending = row.status === "prepared" || row.status === "legacy_pending", recorded = row.status === "recorded" || row.status === "legacy_recorded" && row.submission !== null;
     if ((pending || recorded) && (!row.submission || !row.candidate || row.operationKey !== row.submission.operationKey
@@ -90,11 +91,19 @@ export function recordDeliveryRow(row: DeliveryRow, submission: DeliverySubmissi
   if (receipt.operationKey !== prepared.operationKey || prepared.receipt && JSON.stringify(prepared.receipt) !== JSON.stringify(receipt)) throw new Error("delivery_ack_conflict");
   return { ...prepared, status: prepared.status === "legacy_pending" || prepared.status === "legacy_recorded" ? "legacy_recorded" : "recorded", receipt, legacyReceiptId: prepared.status === "legacy_pending" ? receipt.receiptId : prepared.legacyReceiptId };
 }
-/** Returns a prepared (never recorded, never legacy) row to explicit review. The operation key stays, so the caller must know that no ledger
+/** Returns a row that was made ready, or found on the server, but never recorded, to explicit review. The operation key stays, so the caller must know that no ledger
  * operation exists under it (an abandoned private request, a refusal that proves it, a request never sent), or replace the key right after. */
 export function releaseDeliveryRow(row: DeliveryRow): DeliveryRow {
-  if (row.status !== "prepared") throw new Error("delivery_release_unavailable");
-  return deliveryRowSchema.parse({ ...row, status: "review", submission: null, confirmedRevision: null, revision: row.revision + 1 });
+  if (row.status !== "prepared" && row.status !== "legacy_pending") throw new Error("delivery_release_unavailable");
+  const legacyReview = row.status === "prepared" ? row.legacyReview : { product: row.product, packageCount: row.accepted, sourceRef: row.sourceRef };
+  return deliveryRowSchema.parse({ ...row, status: "review", submission: null, confirmedRevision: null, revision: row.revision + 1, legacyReview });
+}
+/** The row after its private cost was discarded: to be checked and confirmed again, so it never goes out without the cost unnoticed.
+ * A row with none accepted sends nothing, so its confirmation stays. */
+export function reopenDiscardedRow(row: DeliveryRow): DeliveryRow {
+  if (row.status === "prepared" || row.status === "legacy_pending") return releaseDeliveryRow(row);
+  if (row.status !== "review" || row.confirmedRevision === null || row.accepted === "0") return row;
+  return deliveryRowSchema.parse({ ...row, confirmedRevision: null, revision: row.revision + 1 });
 }
 export function zeroDeliveryRow(row: DeliveryRow): DeliveryRow {
   if (row.status !== "review" || row.accepted !== "0" || row.confirmedRevision !== row.revision || deliveryIssues(row).length) throw new Error("delivery_review_incomplete");

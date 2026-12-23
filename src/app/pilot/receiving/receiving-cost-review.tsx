@@ -6,6 +6,7 @@ import type { useReceivingCost } from "./use-receiving-cost";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 import { INPUT } from "./receiving-styles";
 import { StartCost } from "./start-cost";
+import { CurrencyWarning } from "./currency-warning";
 
 /** The way out of a private review the server has not kept. The page cannot be left without it, so it never depends on a chosen wine. */
 export function CostRetentionRetry({ cost }: { cost: ReturnType<typeof useReceivingCost> }) {
@@ -32,6 +33,7 @@ export function ReceivingCostReview({ cost, disabled, canDiscard = false }: { co
         {Object.keys(COST_CURRENCY_EXPONENTS).map(currency => <option key={currency} value={currency}>{currency}</option>)}
       </SelectField>
     </label>
+    {locked ? null : <CurrencyWarning scope={cost.scope} currency={cost.draft.costCurrency} />}
     <p className="text-body-sm text-grey" role="status">{summary}</p>
     <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" className="focus-ring h-5 w-5" disabled={locked || !valid} checked={cost.draft.costConfirmed} onChange={event => cost.setConfirmed(event.target.checked)} />The cost and currency are right.</label>
   </fieldset>{cost.record?.state === "prepared" ? <div className="mt-sm"><p className="text-body-sm text-grey">This receipt isn’t confirmed as in stock yet. Send it again first. If it can’t be sent any more, discard it: a receipt that is already in stock won’t be discarded. You then check the numbers again and can add a cost again; without one, the receipt is saved without a cost.</p><PressButton className="mt-xs" disabled={!canDiscard || cost.blocked || cost.outstanding > 0 || cost.phase !== "idle"} onClick={() => void cost.abandon()}>Discard if not in stock</PressButton></div> : null}<CostRetentionRetry cost={cost} /></div>;

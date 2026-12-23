@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { adoptLegacyPending, readDeliveryDraft, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraft, saveDeliveryDraftAgainst } from "./delivery-storage";
-import { deliveryDraftSchema, editDeliveryRow, emptyDelivery, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow } from "./delivery-review";
+import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow } from "./delivery-review";
 import { scopeStorageKey } from "./review-draft";
 import { deliveryCandidate, deliveryId, deliveryScope, reviewedDelivery, deliverySubmission } from "./delivery.fixtures.test-helper";
 beforeEach(() => localStorage.clear());
@@ -18,6 +18,17 @@ describe("C9 retained version/scope/request integrity", () => {
     expect(saveDeliveryDraftAgainst(basis, { ...prepared, rows: [{ ...released, revision: released.revision + 1 }] })).toBeNull();
     expect(saveDeliveryDraftAgainst(basis, { ...prepared, rows: [released] })).not.toBeNull();
     expect(readDeliveryDraft(deliveryScope, () => deliveryId(99)).rows[0]).toEqual(released);
+  });
+  it.each([["alone", 0], ["as the 101st row", 100]])("admits only the exact release of a receipt found on the server, %s", (_name, others) => {
+    const rows = Array.from({ length: others }, (_, index) => newDeliveryRow(deliveryId(1000 + index), index + 1, "Wine", "INV"));
+    const found = adoptLegacyPending({ ...emptyDelivery(deliveryScope), rows }, { candidate: deliveryCandidate, submission: deliverySubmission() });
+    expect(saveDeliveryDraft(found)).toBe(true);
+    const basis = readDeliveryDraftSnapshot(deliveryScope, () => deliveryId(99)), old = found.rows.at(-1)!, released = releaseDeliveryRow(old);
+    expect(released).toMatchObject({ status: "review", confirmedRevision: null, submission: null, operationKey: old.operationKey, legacyReview: { packageCount: old.accepted } });
+    expect(saveDeliveryDraftAgainst(basis, { ...found, rows: [...rows, { ...released, accepted: "1" }] })).toBeNull();
+    const kept = saveDeliveryDraftAgainst(basis, { ...found, rows: [...rows, released] }); expect(kept).not.toBeNull();
+    const checked = confirmDeliveryRow(editDeliveryRow(released, { planned: old.accepted, arrived: old.accepted, excluded: "0" }));
+    expect(saveDeliveryDraftAgainst(kept!, { ...found, rows: [...rows, prepareDeliveryRow(checked, old.submission)] })).not.toBeNull();
   });
   it("prevents stale tabs from replacing prepared quantities or acknowledged rows", () => {
     const draft = reviewedDelivery(), submission = deliverySubmission(draft.rows[0]); const prepared = { ...draft, rows: [prepareDeliveryRow(draft.rows[0], submission)] };

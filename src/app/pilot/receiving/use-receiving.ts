@@ -11,7 +11,8 @@ import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/deliv
 import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/delivery-storage";
 import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
-import { CostCurrencyError, reopenAfterCurrencyRefusal, wordsForUnsaved } from "./cost-refusal";
+import type { CostCurrency } from "@/domains/pilot/receiving/cost";
+import { CostCurrencyError, reopenAfterCurrencyRefusal, reopenAfterDiscard, wordsForUnsaved } from "./cost-refusal";
 import type { ReceiptSubmission } from "./receiving-api";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
 import { releaseRow, reopenRow } from "./delivery-list/release-row";
@@ -165,7 +166,7 @@ export function useReceiving(initialScope?: Selection) {
   }, legacyPending !== null, () => setRecorded(previous => {
     if (!previous) return null;
     try { return Object.prototype.hasOwnProperty.call(JSON.parse(previous.canonicalSubmission), "cost") ? null : previous; } catch { return null; }
-  }));
+  }), operationKey => { const { reopened, words } = reopenAfterDiscard(operationKey, accessActions.current?.delivery); setNotice(words); return reopened; });
   const privateRecord = cost.record && (cost.record.state === "prepared" || cost.record.state === "recorded") ? cost.record : null;
   const privateSubmission = privateRecord?.submission && privateRecord.draft.attempt ? { version: 1 as const, scope: privateRecord.scope,
     candidate: privateRecord.draft.attempt.candidate,
@@ -317,7 +318,6 @@ export function useReceiving(initialScope?: Selection) {
         || prepared && !accessActions.current?.cost.canDispatchRecord(prepared)) return;
       const outcome = await submitReceipt(scope, saved.submission);
       if (generation !== generationRef.current) return;
-      workingRef.current = null;
       if (outcome.kind === "recorded") {
         if (!delivery.acknowledge(saved.submission, outcome.receipt)) {
           setRecoveryBlocked(true); setNotice("The receipt is in stock, but this browser couldn’t mark its row as saved. Sending it again won’t add it twice."); return;
@@ -331,9 +331,9 @@ export function useReceiving(initialScope?: Selection) {
         // The finished receipt leaves nothing behind: coming back to its wine, count and invoice number would invite saving it twice.
         clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before starting another.");
       } else if (outcome.kind === "context") {
-        ++generationRef.current; applyContext(outcome.state);
+        ++generationRef.current; workingRef.current = null; applyContext(outcome.state);
       } else {
-        const words = await wordsForUnsaved(outcome, saved.submission.operationKey, Boolean(prepared), cost, delivery); if (generation === generationRef.current) setNotice(words);
+        const words = await wordsForUnsaved(outcome, saved.submission.operationKey, Boolean(prepared), cost, delivery); if (words && generation === generationRef.current) setNotice(words);
       }
     } finally {
       if (generation === generationRef.current) {
@@ -385,11 +385,9 @@ export function useReceiving(initialScope?: Selection) {
     canReviewRow: () => draftRef.current !== null && !pending && !recoveryBlocked && !costBlocked && !selectingRef.current && workingRef.current === null,
     reviewRow: (row: { product: string; packageCount: string; sourceRef: string }) => { edit({ query: row.product, packageCount: row.packageCount, sourceRef: row.sourceRef, attempt: null }); setLookup(null); setRecorded(null); },
     receiveAnother: () => { edit({ query: "", packageCount: "1", sourceRef: "", attempt: null }); setLookup(null); setRecorded(null); },
-    cost: { ...cost, abandon: async () => {
-      const prepared = cost.record?.state === "prepared" ? cost.record.submission?.operationKey ?? null : null;
-      const ok = await cost.abandon();
-      if (ok && prepared && !delivery.release(prepared)) { setRecoveryBlocked(true); setNotice("The unsent cost was discarded, but this browser couldn’t open its row for changes again."); }
-      return ok;
+    // An answer about the currency can come after the receipt was sent without a cost, before the screen shows that; it starts nothing then.
+    cost: { ...cost, enable: async (currency: CostCurrency) => {
+      if (scope && draftRef.current?.attempt && workingRef.current === null && readPendingReceipt(scope).kind === "none") await cost.enable(currency);
     }, retryRetention: async () => { const generation = generationRef.current; const saved = await cost.retryRetention(); if (saved && generation === generationRef.current && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved; } },
     // A search from before the list was loaded belongs to no row of it.
     delivery: { ...delivery, importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: notice ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,

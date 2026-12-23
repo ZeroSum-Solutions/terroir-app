@@ -4,7 +4,7 @@ export const NOTE = {
   costBack: "The cost you were entering is back.",
   sendingBack: "The receipt you were sending is back, exactly as it was.",
   costKept: "The latest cost is kept.",
-  costDiscarded: "The unsent cost was discarded.",
+  costDiscarded: "The unsent cost was discarded. Check the numbers again before you save, and add the cost again.",
   substituted: "Find the wine that came instead. The numbers of this row are kept.",
   wineAdded: "The wine is on the wine list now and chosen for this receipt. Nothing is in stock yet.",
   noneAccepted: "None accepted. Nothing was added to stock.",
