@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import { sameScope } from "@/domains/custody/contract";
-import type { PhysicalRequest } from "@/domains/custody/physical-request";
+import { SETUP_MAX_BOTTLES, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { createServiceCommand, type ServiceCommandInput } from "@/domains/custody/physical-command";
 import { changeBottleForm, serviceFormMeaningful, type BottleForm, type ServiceForm } from "@/domains/custody/service-form";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
@@ -38,7 +38,7 @@ import { bottleNamer, requestWords } from "./write-off/request-words";
 import { UnansweredEntries } from "./write-off/unanswered-entries";
 import { UnrecordedCheck } from "./write-off/unrecorded-check";
 import { sentStorage, useMarkAfterPour, useServiceSent } from "./write-off/use-service-sent";
-import { COMP_FIRST, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, OPEN_BEHIND, OPEN_UNSAVED, UNDO_REFUSED, markWords } from "./write-off/write-off-words";
+import { COMP_FIRST, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, OPEN_BEHIND, OPEN_UNSAVED, SETUP_TOO_MANY, UNDO_REFUSED, markWords } from "./write-off/write-off-words";
 
 export const SAVED = "Saved on this device. Not recorded yet.";
 export const NOT_SAVED = "This device couldn’t save the entry, so it can’t be sent yet. Try saving again.";
@@ -250,6 +250,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   async function prepare(lotId: string) {
     if (!editor.current() || !canAct) return;
     if (locked || dirty || finishedEntry) { setFormNotice({ message: "Finish the current bottle entry before setting up more bottles.", tone: "risk" }); return; }
+    if (data.lots.some(lot => lot.lotId === lotId && lot.packageCount > SETUP_MAX_BOTTLES)) { setFormNotice({ message: SETUP_TOO_MANY, tone: "risk" }); statusRef.current?.focus(); return; }
     await outbox.send({ version: 1, actorUserId: data.actorUserId, scope: data.scope,
       operationKey: crypto.randomUUID(), action: "materialize", command: { version: 1, lotId } }, { as: "new" });
   }

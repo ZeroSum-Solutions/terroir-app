@@ -8,7 +8,7 @@ import {assertPhysicalSnapshot,clearPhysicalSnapshot,settlePhysicalSnapshot,read
 import {takeStockTurn} from "@/domains/custody/stock-turn";
 import {useWorkspaceAccess} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
-import {CLEARED_RECORDED,COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,REFUSED,REFUSED_AGAIN,UNCONFIRMED} from "./write-off/write-off-words";
+import {CLEARED_RECORDED,COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,REFUSED,REFUSED_AGAIN,SETUP_DISCARDED,SETUP_REFUSED,UNCONFIRMED} from "./write-off/write-off-words";
 export function operationStorage():RecoveryStorage|null{try{return window.localStorage;}catch{return null;}}
 const canonical=canonicalPhysicalRequest;
 /** What to say about a service entry as stored now. */
@@ -16,6 +16,7 @@ function serviceNotice(journal:PhysicalJournal,effect:AnswerEffect,refused:boole
  const {status,request}=journal;if(journal.rejected)return REFUSED_AGAIN;
  if(refused&&effect==="conflict"&&request.action!=="comp")return REFUSED;
  if(request.action==="comp"&&status!=="prepared")return COMP_NOTICE[status];
+ if(status==="stale"&&request.action==="materialize")return SETUP_REFUSED;
  return status==="confirmed"?request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.":status==="stale"?"Not recorded: stock changed since you started. Discard it and reload to try again."
   :status==="conflict"?"Not recorded: this entry doesn’t match what is stored. Discard it and reload to try again.":UNCONFIRMED;
 }
@@ -113,7 +114,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
  }
  function remove(clear:(token:PhysicalSnapshot)=>PhysicalSnapshot,said?:string){
   if(!accessCurrent()||busyRef.current||!snapshot.current)return false;
-  try{const comp=snapshot.current.journal?.request.action==="comp",next=clear(snapshot.current);restore(next,operationStorage());setNotice(said??(comp?COMP_DISCARDED:"Discarded. Stock is reloading; enter it again once it shows."));callback.current();return true;}
+  try{const action=snapshot.current.journal?.request.action,next=clear(snapshot.current);restore(next,operationStorage());setNotice(said??(action==="comp"?COMP_DISCARDED:action==="materialize"?SETUP_DISCARDED:"Discarded. Stock is reloading; enter it again once it shows."));callback.current();return true;}
   catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");return false;}
  }
  const abandonRejected=()=>remove(token=>clearPhysicalSnapshot(operationStorage(),token));

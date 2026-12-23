@@ -67,6 +67,10 @@ describe("authenticated physical service route", () => {
     mocks.rpc.mockResolvedValue({ data: null, error: { message: code } }); const response = await POST(request({ action, command: action === "comp" ? comp : disposals[0][2] }));
     expect(response.status).toBe(409); expect((await response.json()).code).toBe(code);
   });
+  it("says a delivery can't be set up as a refusal, so the entry isn't kept as one that may have been recorded", async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: "22023", message: "PHYSICAL_LOT_UNAVAILABLE" } }); const response = await POST(request());
+    expect(response.status).toBe(409); expect((await response.json()).code).toBe("PHYSICAL_LOT_UNAVAILABLE");
+  });
   it("does not report a mismatched receipt as a successful stock effect", async () => {
     mocks.rpc.mockResolvedValue({ data: { version: 1, kind: "physical_materialize", ...scope,
       operationKey: id(99), lotId: id(30), bottleIds: [id(31)], replayed: false }, error: null });

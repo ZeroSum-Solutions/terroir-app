@@ -48,3 +48,6 @@ export const UNDO_REFUSED = "The server says this entry can no longer be undone.
 export const OPEN_BEHIND = "Stock isn’t up to date yet, so the bottle can’t be opened. Refresh stock above, then try again.";
 export const OPEN_UNSAVED = "This device can’t save the choice right now, so the bottle can’t be opened. Fix the saved entries above first.";
 export const CLEARED_RECORDED = "Cleared from this device. The bottle’s history already has this entry, so don’t enter it again.";
+export const SETUP_REFUSED = "Not set up: this delivery’s bottles aren’t there to be set up any more. Discard this and reload stock.";
+export const SETUP_DISCARDED = "Discarded. Stock is reloading; set up what it shows then.";
+export const SETUP_TOO_MANY = "More than 1,000 bottles can’t be set up at once. Nothing was sent.";

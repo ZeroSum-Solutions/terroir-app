@@ -14,7 +14,7 @@ export const sealed: PhysicalBottle = { ...secondBottle, status: "sealed", remai
 /** Requests so far, so a test can wait until the screen has stopped asking instead of for a fixed time. */
 const calls = { count: 0 };
 export type Reply = "ok" | "lost" | "never-arrived" | { code: string; status?: number };
-type Held = "service" | "comp" | "write_off" | "stock";
+type Held = "materialize" | "service" | "comp" | "write_off" | "stock";
 class Refused extends Error { constructor(readonly code: string) { super(code); } }
 /**
  * The database's part, as strict as the real one: one stock, one record per operation key and exactly that request,
@@ -23,7 +23,7 @@ class Refused extends Error { constructor(readonly code: string) { super(code); 
 export function server(replies: Reply[] = []) {
   const stock = new Map<string, PhysicalBottle>([[bottle.bottleId, bottle], [sealed.bottleId, sealed]]);
   const receipts = new Map<string, { canonical: string; receipt: object }>(), sent: PhysicalRequest[] = [], bodies: string[] = [], events: BottleHistoryEvent[] = [], comps: PourCompCommand[] = [];
-  const live = { failStock: false, counted: false, service: true, actorUserId: id(90) };
+  const live = { lots: [] as { lotId: string; packageCount: number; materializedCount: number }[], failStock: false, counted: false, service: true, actorUserId: id(90) };
   const waiting: { kind: Held; promise: Promise<void> }[] = [];
   calls.count = 0;
   /** The next answer of this kind waits, after the server has done its part. */
@@ -40,6 +40,12 @@ export function server(replies: Reply[] = []) {
       if (comps.some(item => item.pourEventId === command.pourEventId)) throw new Refused("POUR_COMP_EXISTS");
       comps.push(command);
       return { ...base, kind: "pour_comp", canonicalPayload: canonicalPourCompPayload(command), compId: eventId, pourEventId: command.pourEventId, stockEffect: "none" };
+    }
+    if (request.action === "materialize") {
+      const lot = live.lots.find(row => row.lotId === request.command.lotId);
+      if (!lot || lot.packageCount < 1 || lot.packageCount > 1000) throw new Refused("PHYSICAL_LOT_UNAVAILABLE");
+      lot.materializedCount = lot.packageCount;
+      return { ...base, kind: "physical_materialize", lotId: lot.lotId, bottleIds: Array.from({ length: lot.packageCount }, (_, at) => id(5000 + at)) };
     }
     if (request.action !== "service" && request.action !== "write_off") throw new Error("fixture");
     const { command } = request, before = stock.get(command.bottleId)!;
@@ -102,7 +108,7 @@ export function server(replies: Reply[] = []) {
     await held("stock");
     if (live.failStock) return new Response("", { status: 503 });
     const named = at.searchParams.getAll("bottleId");
-    return Response.json({ actorUserId: live.actorUserId, scope, context: { businessName: "Business A", venueName: "Venue A" }, lots: [],
+    return Response.json({ actorUserId: live.actorUserId, scope, context: { businessName: "Business A", venueName: "Venue A" }, lots: live.lots.map(row => ({ ...row, tenantId: scope.tenantId, venueId: scope.venueId, custodyLocationId: id(15), locationLabel: "Bin A5", packageVolumeMl: bottle.capturedCapacityMl, identity: identity(bottle) })),
       bottles: [...stock.values()].filter(row => row.status !== "closed" || named.includes(row.bottleId)).map(row => ({ bottle: row, custodyLocationId: id(15), locationLabel: "Bin A5", identity: identity(row) })) });
   });
   vi.stubGlobal("fetch", fetch);
