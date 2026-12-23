@@ -240,6 +240,7 @@ export function TodayClient({ initialScope }: { initialScope?: VenueSelection })
         </div>
       ) : null}
       <TodaySummary
+        scope={load.scope}
         text={load.stale ? "This list may be out of date." : summaryText(waitingReceiving, waitingCounts, countsLoaded, partial)}
         partial={partial}
         waiting={load.stale || waitingReceiving + waitingCounts > 0}

@@ -121,6 +121,7 @@ describe("candidate route policy", () => {
     ["/pilot/discovery", "candidate-page"],
     ["/pilot/setup", "candidate-page"],
     ["/pilot/team", "candidate-page"],
+    ["/pilot/purchasing", "candidate-page"],
     ["/api/pilot/collection", "candidate-api"],
     ["/api/pilot/collection/photo", "candidate-api"],
     ["/api/pilot/discovery", "candidate-api"],
@@ -366,7 +367,7 @@ it("admits only the exact restaurant setup and team methods", () => {
     }
     for (const variant of [path + "/", path.toUpperCase(), path + "/export"]) expect(classifyPilotRoute(variant, "POST")).toBe("denied");
   }
-  for (const page of ["/pilot/setup", "/pilot/team"]) {
+  for (const page of ["/pilot/setup", "/pilot/team", "/pilot/purchasing"]) {
     expect(classifyPilotRoute(page, "POST")).toBe("denied");
     expect(classifyPilotRoute(page + "/", "GET")).toBe("denied");
   }

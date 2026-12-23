@@ -26,6 +26,9 @@ describe("presentation starting view", () => {
     const contexts = [business, personal];
     expect(selectedWorkspace(contexts, new URLSearchParams(`businessId=${business.tenantId}&venueId=${business.venueId}`))).toBe(business);
     expect(selectedWorkspace(contexts, new URLSearchParams(`tenantId=${personal.tenantId}`))).toBe(personal);
+    const lettered: WorkspaceContext[] = [{ ...business, tenantId: "abcdefab-0000-4000-8000-00000000000a", venueId: "abcdefab-0000-4000-8000-00000000000b" }, { ...personal, tenantId: "abcdefab-0000-4000-8000-00000000000c" }];
+    expect(selectedWorkspace(lettered, new URLSearchParams(`businessId=${lettered[0].tenantId.toUpperCase()}&venueId=${lettered[0].venueId!.toUpperCase()}`))).toBe(lettered[0]);
+    expect(selectedWorkspace(lettered, new URLSearchParams(`tenantId=${lettered[1].tenantId.toUpperCase()}`))).toBe(lettered[1]);
     expect(selectedWorkspace(contexts, new URLSearchParams(`tenantId=${personal.tenantId}&tenantId=${personal.tenantId}`))).toBeNull();
     expect(selectedWorkspace(contexts, new URLSearchParams(`tenantId=${personal.tenantId}&businessId=${business.tenantId}`))).toBeNull();
     expect(selectedWorkspace(contexts, new URLSearchParams(`businessId=${business.tenantId}`))).toBeNull();
