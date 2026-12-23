@@ -14,6 +14,8 @@ export class DiscoveryRefusedError extends Error {
 }
 /** Signed out, or no access any more. Nothing read or typed before may stay on screen. */
 export class AccessEndedError extends DiscoveryRefusedError {}
+/** Said when no one place was asked for. */
+export const CHOOSE_PLACE="Choose where to look in the menu, then try again.";
 async function refuseWithoutAccess(response:Response,denied="This account can't see stock here. Ask an owner to check your role."){
   if(response.status===401)throw new AccessEndedError("Sign in to see the wines in stock.");if(response.status!==403)return;
   // The words must not keep the screen waiting, so a body that doesn't arrive soon is left.
@@ -25,7 +27,7 @@ function isAskedPlace(query:string,scope:AdviceScope){const params=new URLSearch
   return ["tenantId","businessId","venueId"].every(key=>{const selected=params.getAll(key);return !selected.length||selected.length===1&&selected[0]===expected[key as keyof typeof expected];});}
 export async function loadDiscovery(query:string,signal?:AbortSignal){
   const response=await readFetch(`/api/pilot/discovery${query}`,{cache:"no-store",signal});
-  await refuseWithoutAccess(response);if(!response.ok){const words=response.status===413?DISCOVER_TOO_LARGE_MESSAGE:response.status>=500?"The stock list can't be read right now. Nothing has changed. Try again in a moment.":"Choose where to look in the menu, then try again.";
+  await refuseWithoutAccess(response);if(!response.ok){const words=response.status===413?DISCOVER_TOO_LARGE_MESSAGE:response.status>=500?"The stock list can't be read right now. Nothing has changed. Try again in a moment.":CHOOSE_PLACE;
     if(response.status>=500)throw new Error(words);
     const limit=response.status===413?z.object({message:z.literal(DISCOVER_TOO_LARGE_MESSAGE),scope:adviceScopeSchema}).safeParse(await response.json().catch(()=>null)):null;
     throw new DiscoveryRefusedError(words,limit?.success&&isAskedPlace(query,limit.data.scope)?limit.data.scope:null);}
@@ -49,13 +51,16 @@ export async function recheckWine(scope:AdviceScope,packageId:string){
   const parsed=recheckRequestSchema.safeParse({scope,packageId});if(!parsed.success)throw new Error("Choose a wine in this stock list.");
   const request=parsed.data;
   // A POST that only reads, so it can be cut short like any other read, its body included.
-  return limitRead(async signal=>{
+  const answer=await limitRead(async signal=>{
   const response=await fetch(`/api/pilot/discovery/recheck${adviceQuery(scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal});
-  await refuseWithoutAccess(response);if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Availability cannot be confirmed. Try again.");
+  // A refusal is final once its status is here, so its words are read outside the limit.
+  if(response.status===401||response.status===403)return response;if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Availability cannot be confirmed. Try again.");
   const message="Availability response does not match this wine.";const result=await responseValue(response,recheckResultSchema,message);
   const expected=result.available?`/pilot/${scope.venueId===null?"collection":"service"}${adviceQuery(scope)}`:null;
   if(!sameAdviceScope(result.scope,scope)||result.packageId!==packageId||result.destination!==expected)throw new Error(message);return result;
   });
+  if(!(answer instanceof Response))return answer;
+  await refuseWithoutAccess(answer);throw new Error("Availability cannot be confirmed. Try again.");
 }
 const ackSchema=z.strictObject({scope:adviceScopeSchema,canonicalRequest:z.string(),receipt:assertionReceiptSchema});
 export async function submitAssertion(value:AssertionRequest):Promise<{status:"confirmed";receipt:z.infer<typeof assertionReceiptSchema>}|{status:"uncertain"|"rejected";/** Set when the send was refused for want of access. Whether it was saved stays unknown. */ended?:AccessEndedError}>{try{

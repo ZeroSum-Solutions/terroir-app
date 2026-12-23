@@ -9,7 +9,7 @@ import { availableCandidates, searchStock, selectedCandidates, shortlistContext,
 import { settleAdviceConflict, replaceUnreadable, discardUnreadable, unreadableSaved, type ConflictChoice } from "@/domains/pilot/advice/conflict";
 import { localTimeProblem } from "@/lib/pilot/local-datetime";
 import { heldQuestion, emptyDraft, OwnHeldWork, OtherHeldWork, type HeldQuestion } from "./held-work";
-import { AccessEndedError,DiscoveryRefusedError,loadDiscovery,requestAdvice,recheckWine,submitAssertion } from "./discovery-api";
+import { AccessEndedError,CHOOSE_PLACE,DiscoveryRefusedError,loadDiscovery,requestAdvice,recheckWine,submitAssertion } from "./discovery-api";
 import type { z } from "zod";
 import { venueTimeInSentence } from "../today/venue-time";
 import { useRetryOnReconnect } from "../shell/connection-notice";
@@ -20,22 +20,26 @@ import { AdvicePanel, AdviceResult } from "./advice-panel";
 import { FactsOutcome, FactsForm, CONFIRM_WORD } from "./wine-facts-panel";
 const OUT_OF_DATE="Something changed in Ask Terroir or Today, but stock couldn't be read again. The numbers here may be out of date. Refresh stock to try again.";
 const UNRETAINED="Changes in this tab couldn't be saved in this browser. Check again once it can save. If another tab has newer saved work, it is not replaced until you choose which version to keep. Keep this tab open until then.";
-const UNCHECKED="Saved work couldn't be checked. Nothing saved was changed, and unsaved edits stay in this tab. Make sure you're signed in to the same account and this browser can save, then try again.";
+const unchecked=(held:boolean)=>`Saved work couldn't be checked. Nothing saved was changed${held?", and unsaved edits stay in this tab":""}. Make sure you're signed in to the same account and this browser can save, then try again.`;
 const NOT_REPLACED="Nothing was replaced. The saved version changed, or this browser couldn't save. Check what is saved now, then choose again.";
+/** The menu stays shut while this tab holds work, so nobody is sent there. */
+const MENU_BLOCKED="Stock can't load without a place, and the menu can't open one while this tab has unsaved work. Discard that work here, or go back to the Discover page where you typed it.";
 function hasDraftWork(d:AdviceDraft){return Boolean(d.journal||d.query||d.selectedPackageIds?.length||d.assertion.packageId||d.assertion.sourceRef||d.assertion.observedAt||d.assertion.grapes||d.assertion.style||d.assertion.sweetness||d.assertion.body);}
 function storedRaw(d:AdviceDraft):string|null|undefined {try{return adviceStorage()?.getItem(adviceStorageKey(d.scope));}catch{return undefined;}}
+/** The saved copy, when it already is this one. */
+function savedAlready(d:AdviceDraft){try{const {draft,raw}=readAdviceDraftSnapshot(d.scope);return raw!==null&&JSON.stringify(draft)===JSON.stringify(d)?draft:null;}catch{return null;}}
 export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  const router=useRouter();
  const [stockQuery,setStockQuery]=useState("");const [evidenceFilter,setEvidenceFilter]=useState<EvidenceFilter>("all");
  /** A notice about the choices holds only for the choices it was given for, however they change afterwards. */
  const [choiceNotice,setChoiceNotice]=useState<{words:string;ids:string}|null>(null);/** What the last check of saved work found, for one load. With a scope it is only for that person and place. */const [asked,setAsked]=useState<{key:string;scope:AdviceScope|null;question:HeldQuestion|null;words:string}|null>(null);
  const [consentedBinding,setConsentedBinding]=useState<string|null>(null);
- const heldDrafts=useRef(new Map<string,{draft:AdviceDraft;basisRaw:string|null|undefined}>());/** Whose work this tab holds, and for which place. It is shown only beside stock loaded for exactly that person and place. */const [heldFor,setHeldFor]=useState<AdviceScope[]>([]);
- const noteHeld=useCallback(()=>setHeldFor([...heldDrafts.current.values()].map(h=>h.draft.scope)),[]);
+ const heldDrafts=useRef(new Map<string,{draft:AdviceDraft;basisRaw:string|null|undefined}>());/** Whose work this tab holds, and for which place. It is shown only beside stock loaded for exactly that person and place. */const [heldFor,setHeldFor]=useState<AdviceDraft[]>([]);
+ const noteHeld=useCallback(()=>setHeldFor([...heldDrafts.current.values()].map(h=>h.draft)),[]);
  const holdDraft=useCallback((d:AdviceDraft,basisRaw:string|null|undefined)=>{const k=adviceStorageKey(d.scope);if(!heldDrafts.current.has(k))heldDrafts.current.set(k,{draft:d,basisRaw});noteHeld();},[noteHeld]);
  const releaseDraft=useCallback((d:AdviceDraft)=>{heldDrafts.current.delete(adviceStorageKey(d.scope));noteHeld();},[noteHeld]);
  const [revision,setRevision]=useState(0);const [loaded,setLoaded]=useState<{key:string;workspace:AdviceWorkspace}|null>(null);const [error,setError]=useState("");/** Why one load shows no stock, and whose it is when the server said it is only too large to show. */const [failure,setFailure]=useState<{key:string;words:string;refused:boolean;scope:AdviceScope|null}|null>(null);const [draft,setDraft]=useState<AdviceDraft|null>(null);const draftRef=useRef<AdviceDraft|null>(null);const [blocked,setBlocked]=useState(false);const [consent,setConsent]=useState(false);const [assertConsent,setAssertConsent]=useState(false);const [assertWord,setAssertWord]=useState("");const [busy,setBusy]=useState(false);const busyRef=useRef(false);const generation=useRef(0);const [result,setResult]=useState<z.infer<typeof adviceResultSchema>|null>(null);const [availability,setAvailability]=useState<{packageId:string;destination:string;checkedAt:string}|null>(null);
- const draftRawRef=useRef<string|null|undefined>(undefined);const sessionEpoch=useRef(0);/** How often access has ended here, and sends whose work the person discarded. */const refusals=useRef(0);const discarded=useRef(new Set<string>());
+ const draftRawRef=useRef<string|null|undefined>(undefined);const sessionEpoch=useRef(0);/** How often access has ended here, and sends whose work the person discarded. */const refusals=useRef(0);const discarded=useRef(new Set<string>());/** How often the server has named who and where this is for the load on screen, and the check of saved work under way. */const answers=useRef(0);const checking=useRef<AbortController|null>(null);
  /** Places whose saved draft this page has already opened. Facts typed since then are the person's own, never inherited ones. */
  const opened=useRef(new Set<string>());
  const openDraft=useCallback((scope:AdviceDraft["scope"])=>{const k=adviceStorageKey(scope);const snapshot=opened.current.has(k)?readAdviceDraftSnapshot(scope):openAdviceDraft(scope);opened.current.add(k);return snapshot;},[]);
@@ -44,23 +48,23 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  const invalidateGeneration=useCallback(()=>{generation.current++;},[]);
  const key=`${selectionQuery}:${revision}`;const workspace=loaded?.key===key?loaded.workspace:null;
  const failed=!workspace&&failure?.key===key?failure:null;/** Who and where the server last confirmed. Null while it is asked, and after it refused. */
- const confirmed=workspace?.scope??failed?.scope??null;const ownHeld=heldFor.some(s=>confirmed!==null&&sameAdviceScope(s,confirmed));const otherHeld=heldFor.filter(s=>confirmed===null||!sameAdviceScope(s,confirmed));
+ const confirmed=workspace?.scope??failed?.scope??null;const ownHeld=heldFor.find(d=>confirmed!==null&&sameAdviceScope(d.scope,confirmed));const otherHeld=heldFor.filter(d=>d!==ownHeld);
  const now=useRef({key,selectionQuery,confirmed});useLayoutEffect(()=>{now.current={key,selectionQuery,confirmed};},[key,selectionQuery,confirmed]);
  const resetAdvice=useCallback(()=>{setConsent(false);setConsentedBinding(null);setAssertConsent(false);setAssertWord("");setResult(null);setAvailability(null);},[]);
  /** Takes everything typed or said beside the stock off the screen. What is held or saved stays as it is. */
  const clearScreen=useCallback(()=>{setError("");setAsked(null);setBlocked(false);setStockQuery("");setEvidenceFilter("all");setChoiceNotice(null);resetAdvice();setDraft(null);draftRef.current=null;draftRawRef.current=undefined;gone.current=null;busyRef.current=false;setBusy(false);},[resetAdvice]);
  /** Shows why there is no stock. Answers still on their way were asked for before this, so they no longer count. */
- const fail=useCallback((e:unknown)=>{if(e instanceof AccessEndedError)refusals.current++;generation.current++;clearScreen();setLoaded(null);const refused=e instanceof DiscoveryRefusedError;setFailure({key:now.current.key,words:e instanceof Error?e.message:"Wines in stock can't load right now.",refused,scope:refused?e.scope:null});},[clearScreen]);
+ const fail=useCallback((e:unknown)=>{if(e instanceof AccessEndedError)refusals.current++;generation.current++;clearScreen();setLoaded(null);const refused=e instanceof DiscoveryRefusedError;const scope=refused?e.scope:null;if(scope)answers.current++;setFailure({key:now.current.key,words:e instanceof Error?e.message:"Wines in stock can't load right now.",refused,scope});},[clearScreen]);
  /** Starts over for whoever is here now. */
  const restart=useCallback(()=>{sessionEpoch.current++;generation.current++;clearScreen();setLoaded(null);setFailure(null);setRevision(v=>v+1);},[clearScreen]);
- /** For one request: whether the same sign-in and place are still here when it is answered, whatever happened to the draft. */
- function stillHere(){const session=sessionEpoch.current;return()=>session===sessionEpoch.current&&selectionQuery===now.current.selectionQuery;}
+ /** For one request: whether the same sign-in and place are still here when it is answered, whatever happened to the draft. A refusal also needs that nothing newer was loaded since. */
+ function stillHere(){const session=sessionEpoch.current;const seen=answers.current;return(refused=false)=>session===sessionEpoch.current&&selectionQuery===now.current.selectionQuery&&(!refused||key===now.current.key&&seen===answers.current);}
  /** The one rule for every request: once access has ended, nothing stays on screen. */
- function accessEnded(e:unknown,here:()=>boolean){if(!(e instanceof AccessEndedError)||!here())return false;fail(e);return true;}
+ function accessEnded(e:unknown,here:(refused:boolean)=>boolean){if(!(e instanceof AccessEndedError)||!here(true))return false;fail(e);return true;}
  function persist(next:AdviceDraft){const basis=draftRawRef.current;if(!saveAdviceDraft(next,adviceStorage(),draftRef.current??undefined)){draftRef.current=next;setDraft(next);holdDraft(next,basis);setBlocked(true);return false;}try{const snapshot=readAdviceDraftSnapshot(next.scope);const retained=snapshot.draft;if(next.journal?.status==="uncertain"&&!sameAdviceJournalIdentity(next.journal,retained.journal))throw new Error("journal_changed");draftRef.current=retained;draftRawRef.current=snapshot.raw;setDraft(retained);releaseDraft(retained);setBlocked(false);return true;}catch{draftRef.current=next;setDraft(next);holdDraft(next,basis);setBlocked(true);return false;}}
  useEffect(()=>{window.addEventListener("terroir:session-changed",restart);return()=>window.removeEventListener("terroir:session-changed",restart);},[restart]);
  useEffect(()=>{const epoch=++generation.current;const controller=new AbortController();void Promise.resolve().then(()=>{if(epoch!==generation.current)return;clearScreen();
-   return loadDiscovery(selectionQuery,controller.signal);}).then(w=>{if(!w||epoch!==generation.current)return;setLoaded({key,workspace:w});const held=heldDrafts.current.get(adviceStorageKey(w.scope));if(held){draftRef.current=held.draft;setDraft(held.draft);setBlocked(true);return;}try{const snapshot=openDraft(w.scope);const d=snapshot.draft;draftRef.current=d;draftRawRef.current=snapshot.raw;setDraft(d);setBlocked(false);}catch{setBlocked(true);}}).catch(e=>{if(epoch===generation.current)fail(e);});return()=>{controller.abort();invalidateGeneration();};},[selectionQuery,key,invalidateGeneration,openDraft,clearScreen,fail]);
+   return loadDiscovery(selectionQuery,controller.signal);}).then(w=>{if(!w||epoch!==generation.current)return;setLoaded({key,workspace:w});const held=heldDrafts.current.get(adviceStorageKey(w.scope));if(held){draftRef.current=held.draft;setDraft(held.draft);setBlocked(true);return;}try{const snapshot=openDraft(w.scope);const d=snapshot.draft;draftRef.current=d;draftRawRef.current=snapshot.raw;setDraft(d);setBlocked(false);}catch{setBlocked(true);}}).catch(e=>{if(epoch===generation.current)fail(e);});return()=>{controller.abort();checking.current?.abort();invalidateGeneration();};},[selectionQuery,key,invalidateGeneration,openDraft,clearScreen,fail]);
  useEffect(()=>{const guard=(e:Event)=>{if(heldDrafts.current.size>0)e.preventDefault();};window.addEventListener("terroir:workspace-navigation",guard);window.addEventListener("beforeunload",guard);return()=>{window.removeEventListener("terroir:workspace-navigation",guard);window.removeEventListener("beforeunload",guard);};},[]);
  useEffect(()=>{if(!confirmed)return;const changed=(event:StorageEvent)=>{
    if(event.key!==null&&event.key!==adviceStorageKey(confirmed))return;
@@ -83,19 +87,19 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
    request={scope:workspace.scope,requestId:crypto.randomUUID(),task:d.task,query:d.query.trim(),consent:true,consentVersion:"wine-advice-private-v1",context:shortlistContext(shortlist)};
  }catch{if(hasDraftWork(d))holdDraft(d,undefined);setBlocked(true);resetAdvice();return;}const epoch=generation.current;const here=stillHere();busyRef.current=true;setBusy(true);setConsent(false);setResult(null);setError("");try{const r=await requestAdvice(request);if(epoch===generation.current)setResult(r);}catch(e){if(!accessEnded(e,here)&&epoch===generation.current)setError(e instanceof Error?e.message:"Advice is unavailable right now.");}finally{if(epoch===generation.current){busyRef.current=false;setBusy(false);}}}
  /** Asks the server again who and where this is, and only then looks at the work held for exactly that person and place. */
- async function checkSaved(){if(busyRef.current)return;const epoch=++generation.current;const here=stillHere();resetAdvice();setError("");setAsked(null);busyRef.current=true;setBusy(true);try{
-   const fresh=await loadDiscovery(selectionQuery);if(epoch!==generation.current)return;if(workspace&&!sameAdviceScope(fresh.scope,workspace.scope)){restart();return;}
-   settle(fresh.scope,fresh);
- }catch(e){if(!accessEnded(e,here)){if(epoch!==generation.current)return;if(workspace&&!(e instanceof DiscoveryRefusedError)){setError(UNCHECKED);return;}fail(e);}
-   if(e instanceof DiscoveryRefusedError&&e.scope)settle(e.scope,null);else setAsked({key,scope:null,question:null,words:UNCHECKED});
+ async function checkSaved(){if(busyRef.current)return;const epoch=++generation.current;const here=stillHere();checking.current?.abort();const asking=new AbortController();checking.current=asking;resetAdvice();setError("");setAsked(null);busyRef.current=true;setBusy(true);try{
+   const fresh=await loadDiscovery(selectionQuery,asking.signal);if(epoch!==generation.current)return;if(confirmed&&!sameAdviceScope(fresh.scope,confirmed)){restart();return;}
+   answers.current++;settle(fresh.scope,fresh);
+ }catch(e){if(asking.signal.aborted)return;if(!accessEnded(e,here)){if(epoch!==generation.current)return;if(workspace&&!(e instanceof DiscoveryRefusedError)){setError(unchecked(heldFor.length>0));return;}fail(e);}
+   if(e instanceof DiscoveryRefusedError&&e.scope)settle(e.scope,null);else if(heldDrafts.current.size)setAsked({key,scope:null,question:null,words:unchecked(true)});
  }finally{if(epoch===generation.current){busyRef.current=false;setBusy(false);}}}
- /** Saves the work held for a person and place the server just named, or asks what to do with it. */
+ /** Saves the work held for a person and place the server just named, or asks what to do with it. With `words`, a choice just failed, so it only asks again. */
  function settle(scope:AdviceScope,stock:AdviceWorkspace|null,words=""){
-   const record=heldDrafts.current.get(adviceStorageKey(scope));const old=record?.draft??(draftRef.current?.journal?.status==="uncertain"?draftRef.current:null);const unreadable=unreadableSaved(scope);let kept:AdviceDraft|null=null;
-   if(old)kept=retryHeldAdviceDraft(old,record?.basisRaw);else if(!stock)return;else if(unreadable===null)try{kept=openDraft(scope).draft;}catch{/* Said below. */}
+   const record=heldDrafts.current.get(adviceStorageKey(scope));const memory=draftRef.current;const old=record?.draft??(memory?.journal?.status==="uncertain"&&sameAdviceScope(memory.scope,scope)?memory:null);const unreadable=unreadableSaved(scope);let kept:AdviceDraft|null=null;
+   if(old)kept=words?savedAlready(old):retryHeldAdviceDraft(old,record?.basisRaw);else if(!stock)return;else if(unreadable===null)try{kept=openDraft(scope).draft;}catch{/* Said below. */}
    if(kept){adopt(kept,stock);return;}
-   if(old){holdDraft(old,record?.basisRaw);draftRef.current=old;setDraft(old);}if(stock){setLoaded({key,workspace:stock});setBlocked(true);}
-   const question=old||unreadable!==null?heldQuestion(scope,old):null;setAsked({key,scope,question,words:question?words:UNCHECKED});
+   if(old)holdDraft(old,record?.basisRaw);if(stock){if(old){draftRef.current=old;setDraft(old);}setLoaded({key,workspace:stock});setBlocked(true);}
+   const question=old||unreadable!==null?heldQuestion(scope,old,record?.basisRaw):null;setAsked({key,scope,question,words:question?words:unchecked(false)});
  }
  /** Goes on with work that is really saved. */
  function adopt(kept:AdviceDraft,stock:AdviceWorkspace|null){releaseDraft(kept);
@@ -103,15 +107,17 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
    setAsked(null);setError("");resetAdvice();setLoaded({key,workspace:stock});draftRef.current=kept;draftRawRef.current=storedRaw(kept);setDraft(kept);setBlocked(false);
  }
  const shown=asked?.key===key&&(asked.scope===null||confirmed!==null&&sameAdviceScope(asked.scope,confirmed))?asked:null;
- function answered(kept:AdviceDraft|null){if(!confirmed)return;if(kept)adopt(kept,workspace);else settle(confirmed,workspace,NOT_REPLACED);}
+ function answered(kept:AdviceDraft|null){if(!confirmed)return;if(kept){adopt(kept,workspace);return;}
+   // What this tab last read no longer says what may be replaced, so only the person's next choice does.
+   const record=heldDrafts.current.get(adviceStorageKey(confirmed));if(record)record.basisRaw=undefined;settle(confirmed,workspace,NOT_REPLACED);}
  function chooseVersion(choice:ConflictChoice){if(shown?.question?.kind==="versions"&&!busyRef.current)answered(settleAdviceConflict(shown.question.conflict,choice));}
  function keepOwn(){const q=shown?.question;if(q?.kind!=="unsaved"||!confirmed||busyRef.current)return;const d=q.draft??emptyDraft(confirmed);
    answered(q.unreadable!==null?replaceUnreadable(d,q.unreadable):retryHeldAdviceDraft(d,storedRaw(d)===null?null:heldDrafts.current.get(adviceStorageKey(d.scope))?.basisRaw));}
  function discardSaved(){const q=shown?.question;if(q?.kind!=="unsaved"||q.unreadable===null||!confirmed||busyRef.current)return;
-   if(discardUnreadable(confirmed,q.unreadable)){const record=heldDrafts.current.get(adviceStorageKey(confirmed));if(record)record.basisRaw=null;settle(confirmed,workspace);}else settle(confirmed,workspace,NOT_REPLACED);}
- function discard(scopes:AdviceScope[]){if(busyRef.current)return;for(const s of scopes){const k=adviceStorageKey(s);const sent=heldDrafts.current.get(k)?.draft.journal;if(sent)discarded.current.add(sent.request.operationKey);heldDrafts.current.delete(k);}noteHeld();setAsked(null);}
+   if(discardUnreadable(confirmed,q.unreadable)){const record=heldDrafts.current.get(adviceStorageKey(confirmed));if(record)record.basisRaw=null;settle(confirmed,workspace);}else answered(null);}
+ function discard(drafts:AdviceDraft[]){if(busyRef.current)return;for(const d of drafts){if(d.journal)discarded.current.add(d.journal.request.operationKey);heldDrafts.current.delete(adviceStorageKey(d.scope));}noteHeld();setAsked(null);}
  /** Stock that changed behind the screen. Advice and consent go only when the chosen wines or their facts did, and a stock check only when its counts did. */
- function applyFresh(fresh:AdviceWorkspace){if(!workspace)return;if(!sameAdviceScope(fresh.scope,workspace.scope)){restart();return;}
+ function applyFresh(fresh:AdviceWorkspace){if(!workspace)return;if(!sameAdviceScope(fresh.scope,workspace.scope)){restart();return;}answers.current++;
    const ids=draftRef.current?.selectedPackageIds??[];const basis=(w:AdviceWorkspace)=>{const chosen=selectedCandidates(w.candidates,ids);return chosen&&consentBinding(w.scope,"pairing","",chosen);};
    if(basis(workspace)!==basis(fresh)){setConsent(false);setConsentedBinding(null);setResult(null);}
    const counts=(w:AdviceWorkspace,packageId:string)=>{const c=w.candidates.find(c=>c.packageId===packageId);return `${c?.sealedPackages}:${c?.openBottles}`;};
@@ -142,12 +148,12 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  useStockRefresh({scope:loaded?.workspace.scope,shown:workspace?key:null,busy,isBusy:()=>busyRef.current,read:signal=>loadDiscovery(selectionQuery,signal),onFresh:applyFresh,reload:()=>{if(!failed?.refused)setRevision(v=>v+1);},
    onFailed:e=>{if(e instanceof DiscoveryRefusedError)fail(e);else setError(OUT_OF_DATE);}});
  useRetryOnReconnect(failed!==null&&!failed.refused&&!heldFor.length,()=>setRevision(v=>v+1));
- const wayBack=confirmed&&otherHeld.find(s=>s.actorUserId===confirmed.actorUserId&&s.actorId===confirmed.actorId&&adviceQuery(s)!==adviceQuery(confirmed));
+ const wayBack=confirmed&&otherHeld.map(d=>d.scope).find(s=>s.actorUserId===confirmed.actorUserId&&s.actorId===confirmed.actorId&&adviceQuery(s)!==adviceQuery(confirmed));
  const heldWork=<>{(heldFor.length>0&&!confirmed||ownHeld||blocked)&&<PressButton className="mt-sm" disabled={busy} onClick={()=>void checkSaved()}>Check saved work again</PressButton>}
-{otherHeld.length?<OtherHeldWork count={otherHeld.length} loaded={workspace!==null} busy={busy} onReturn={wayBack?()=>router.push(`/pilot/discovery${adviceQuery(wayBack)}`):null} onDiscard={()=>discard(otherHeld)}/>:null}
-{shown?.words&&<p role="status" className="mt-sm">{shown.words}</p>}{shown?.question&&<OwnHeldWork question={shown.question} stock={workspace?availableCandidates(workspace.candidates):null} busy={busy} onChoose={chooseVersion} onKeep={keepOwn} onDiscard={()=>{if(confirmed)discard([confirmed]);if(workspace)setRevision(v=>v+1);}} onDiscardSaved={discardSaved}/>}</>;
+{otherHeld.length?<OtherHeldWork held={otherHeld} confirmed={confirmed!==null} busy={busy} onReturn={wayBack?()=>router.push(`/pilot/discovery${adviceQuery(wayBack)}`):null} onDiscard={()=>discard(otherHeld)}/>:null}
+{shown?.words&&<p role="status" className="mt-sm">{shown.words}</p>}{shown?.question&&<OwnHeldWork question={shown.question} stock={workspace?availableCandidates(workspace.candidates):null} busy={busy} onChoose={chooseVersion} onKeep={keepOwn} onDiscard={()=>{if(ownHeld)discard([ownHeld]);if(workspace)setRevision(v=>v+1);}} onDiscardSaved={discardSaved}/>}</>;
  if(!workspace)return <section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
-<p className="break-words">{failed?.words??"Loading wines in stock…"}</p>{failed&&ownHeld&&<p className="mt-xs">{UNRETAINED}</p>}
+<p className="break-words">{failed?.words===CHOOSE_PLACE&&heldFor.length?MENU_BLOCKED:failed?.words??"Loading wines in stock…"}</p>{failed&&ownHeld&&<p className="mt-xs">{UNRETAINED}</p>}
 {failed&&(heldFor.length>0||shown)?heldWork:null}
 {failed&&<div className="mt-sm flex flex-wrap gap-sm"><PressButton onClick={()=>setRevision(v=>v+1)}>Try again</PressButton>{heldFor.length
   // Signing in here would take the held work with it, so it opens beside this tab.
