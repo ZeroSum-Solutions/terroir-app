@@ -217,6 +217,15 @@ describe("a row that changes while its add is on its way", () => {
     await put(container.querySelector<HTMLElement>("#receiving-query"), "Example"); await search("Other House Unknown");
     expect(find("Adding…")!.disabled).toBe(true); held!(); await settle(); expect(adds).toEqual([]); expect(find("Add this wine")!.disabled).toBe(false);
   });
+  it("sends one add when the form is sent twice at once", async () => {
+    await load(); await click(ADD); await fill("2015", "750"); const form = row(3).querySelector("form")!;
+    await act(async () => { for (let n = 0; n < 2; n += 1) form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle(); expect(adds).toHaveLength(1);
+  });
+  it("keeps the typing for a newer search when an earlier add is answered", async () => {
+    addAnswers = ["never"]; await mount(); await search("Other House Unknown"); await click("Add this wine"); await put(field("Producer"), "Other House"); await put(field("Wine"), "Unknown Wine"); await fill("2015", "750"); await click("Add to the wine list");
+    await search("Third House Another"); await click("Add this wine"); await put(field("Producer"), "Third House"); held!(); await settle();
+    await remount(); await click("Find wine"); expect(typed()[0]).toBe("Third House");
+  });
   it("still says what became of the wine when no row is open any more", async () => {
     await load("Producer,Wine,Vintage,Size,Qty,Invoice\nOther House,Unknown Wine,2015,750 ml,4,INV-7"); await click("Add this wine for row 2"); await fill("2015", "750"); addAnswers = ["never"]; await click("Add to the wine list");
     await click("Match row 2 to a wine"); await search("Example Estate River Red 2019 750 ml"); await tick("Row 2:"); await click("All arrived as ordered"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(receipts).toHaveLength(1); expect(row(2).textContent).toContain("Saved to stock");
