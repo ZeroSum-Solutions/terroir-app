@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { limitRead,readFetch } from "@/lib/pilot/read-fetch";
 import { adviceWorkspaceSchema,adviceResultSchema,recheckResultSchema,assertionReceiptSchema,adviceScopeSchema,sameAdviceScope,matchesAssertion,adviceQuery,adviceRequestSchema,recheckRequestSchema,assertionRequestSchema,type AdviceScope,type AdviceRequest,type AssertionRequest } from "@/domains/pilot/advice/contract";
-import { DISCOVER_TOO_LARGE_MESSAGE } from "@/domains/pilot/advice/limits";
+import { DISCOVER_CHANGED_MESSAGE,DISCOVER_TOO_LARGE_MESSAGE } from "@/domains/pilot/advice/limits";
 async function responseValue<T>(response:Response,schema:z.ZodType<T>,message:string):Promise<T>{
   const parsed=schema.safeParse(await response.json().catch(()=>null));
   if(!parsed.success)throw new Error(message);return parsed.data;
@@ -12,23 +12,31 @@ async function isTooLarge(response:Response){return response.status===413&&z.obj
 export class DiscoveryRefusedError extends Error {
   constructor(message:string,/** Whose stock it is, when the server checked that and only the list was too large. */readonly scope:AdviceScope|null=null){super(message);}
 }
+/** Signed out, or no access any more. Nothing read or typed before may stay on screen. */
+export class AccessEndedError extends DiscoveryRefusedError {}
+async function refuseWithoutAccess(response:Response,denied="This account can't see stock here. Ask an owner to check your role."){
+  if(response.status===401)throw new AccessEndedError("Sign in to see the wines in stock.");if(response.status!==403)return;
+  // The words must not keep the screen waiting, so a body that doesn't arrive soon is left.
+  const changed=z.object({message:z.literal(DISCOVER_CHANGED_MESSAGE)}).safeParse(await limitRead(()=>response.json(),null,2000).catch(()=>null)).success;
+  throw new AccessEndedError(changed?"The sign-in or place changed. Try again to load stock for the account that is signed in now.":denied);
+}
+/** Whether an answer is about the place that was asked for. */
+function isAskedPlace(query:string,scope:AdviceScope){const params=new URLSearchParams(query);const expected=scope.venueId===null?{tenantId:scope.tenantId}:{businessId:scope.tenantId,venueId:scope.venueId};
+  return ["tenantId","businessId","venueId"].every(key=>{const selected=params.getAll(key);return !selected.length||selected.length===1&&selected[0]===expected[key as keyof typeof expected];});}
 export async function loadDiscovery(query:string,signal?:AbortSignal){
   const response=await readFetch(`/api/pilot/discovery${query}`,{cache:"no-store",signal});
-  if(!response.ok){const words=response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":response.status===413?DISCOVER_TOO_LARGE_MESSAGE:response.status>=500?"The stock list can't be read right now. Nothing has changed. Try again in a moment.":"Choose where to look in the menu, then try again.";
+  await refuseWithoutAccess(response);if(!response.ok){const words=response.status===413?DISCOVER_TOO_LARGE_MESSAGE:response.status>=500?"The stock list can't be read right now. Nothing has changed. Try again in a moment.":"Choose where to look in the menu, then try again.";
     if(response.status>=500)throw new Error(words);
-    const limit=response.status===413?z.object({scope:adviceScopeSchema}).safeParse(await response.json().catch(()=>null)):null;
-    throw new DiscoveryRefusedError(words,limit?.success?limit.data.scope:null);}
+    const limit=response.status===413?z.object({message:z.literal(DISCOVER_TOO_LARGE_MESSAGE),scope:adviceScopeSchema}).safeParse(await response.json().catch(()=>null)):null;
+    throw new DiscoveryRefusedError(words,limit?.success&&isAskedPlace(query,limit.data.scope)?limit.data.scope:null);}
   const value=await responseValue(response,adviceWorkspaceSchema,"The stock list couldn't be read. Try again.");
-  const params=new URLSearchParams(query);const expected=value.scope.venueId===null?{tenantId:value.scope.tenantId}:{businessId:value.scope.tenantId,venueId:value.scope.venueId};
-  for(const key of ["tenantId","businessId","venueId"]){const selected=params.getAll(key);if(selected.length&&(selected.length!==1||selected[0]!==expected[key as keyof typeof expected]))throw new Error("The stock list came back for a different place. Try again.");}return value;
+  if(!isAskedPlace(query,value.scope))throw new Error("The stock list came back for a different place. Try again.");return value;
 }
-/** Access ended since the stock on screen was read, so none of it may stay there. */
-function refuseWithoutAccess({status}:Response){if(status===401||status===403)throw new DiscoveryRefusedError(status===401?"Sign in to see the wines in stock.":"This account can't see stock here. Ask an owner to check your role.");}
 export async function requestAdvice(value:AdviceRequest){
   const parsed=adviceRequestSchema.safeParse(value);if(!parsed.success)throw new Error("Check the request and the chosen wines before sending.");
   const request=parsed.data;const body=JSON.stringify(request);
   const response=await fetch(`/api/pilot/discovery/advice${adviceQuery(request.scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body});
-  refuseWithoutAccess(response);if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Advice is unavailable. Your stock remains unchanged.");
+  await refuseWithoutAccess(response);if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Advice is unavailable. Your stock remains unchanged.");
   const message="Advice response does not match this request.";const result=await responseValue(response,adviceResultSchema,message);
   const sent=new Map(request.context.map(c=>[c.packageId,new Set(c.assertionIds)]));const answered=[...result.candidatePackageIds,...result.excluded.map(e=>e.packageId)];
   // Every wine sent is ranked or left out by name. Only a review because stock changed judges none of them.
@@ -43,15 +51,15 @@ export async function recheckWine(scope:AdviceScope,packageId:string){
   // A POST that only reads, so it can be cut short like any other read, its body included.
   return limitRead(async signal=>{
   const response=await fetch(`/api/pilot/discovery/recheck${adviceQuery(scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal});
-  refuseWithoutAccess(response);if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Availability cannot be confirmed. Try again.");
+  await refuseWithoutAccess(response);if(!response.ok)throw new Error(await isTooLarge(response)?DISCOVER_TOO_LARGE_MESSAGE:"Availability cannot be confirmed. Try again.");
   const message="Availability response does not match this wine.";const result=await responseValue(response,recheckResultSchema,message);
   const expected=result.available?`/pilot/${scope.venueId===null?"collection":"service"}${adviceQuery(scope)}`:null;
   if(!sameAdviceScope(result.scope,scope)||result.packageId!==packageId||result.destination!==expected)throw new Error(message);return result;
   });
 }
 const ackSchema=z.strictObject({scope:adviceScopeSchema,canonicalRequest:z.string(),receipt:assertionReceiptSchema});
-export async function submitAssertion(value:AssertionRequest):Promise<{status:"confirmed";receipt:z.infer<typeof assertionReceiptSchema>}|{status:"uncertain"|"rejected"}>{try{
-  const request=assertionRequestSchema.parse(value);const body=JSON.stringify(request);const response=await fetch(`/api/pilot/discovery/facts${adviceQuery(request.scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body});const raw:unknown=await response.json().catch(()=>null);
+export async function submitAssertion(value:AssertionRequest):Promise<{status:"confirmed";receipt:z.infer<typeof assertionReceiptSchema>}|{status:"uncertain"|"rejected";/** Set when the send was refused for want of access. Whether it was saved stays unknown. */ended?:AccessEndedError}>{try{
+  const request=assertionRequestSchema.parse(value);const body=JSON.stringify(request);const response=await fetch(`/api/pilot/discovery/facts${adviceQuery(request.scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body});await refuseWithoutAccess(response,"This account can't record wine facts here. Ask an owner to check your role.");const raw:unknown=await response.json().catch(()=>null);
   if((response.status===409&&z.object({code:z.literal("assertion_rejected")}).safeParse(raw).success)||(response.status===400&&z.object({code:z.literal("assertion_invalid")}).safeParse(raw).success))return{status:"rejected"};
   if(!response.ok)return{status:"uncertain"};const p=ackSchema.safeParse(raw);return p.success&&sameAdviceScope(p.data.scope,request.scope)&&p.data.canonicalRequest===body&&matchesAssertion(request,p.data.receipt)?{status:"confirmed",receipt:p.data.receipt}:{status:"uncertain"};
-}catch{return{status:"uncertain"};}}
+}catch(e){return e instanceof AccessEndedError?{status:"uncertain",ended:e}:{status:"uncertain"};}}

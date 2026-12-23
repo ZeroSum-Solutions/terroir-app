@@ -40,12 +40,23 @@ export function unreadableSaved(scope: AdviceDraft["scope"], storage: AdviceStor
   try { raw = storage?.getItem(adviceStorageKey(scope)) ?? null; readAdviceDraftSnapshot(scope, storage); return null; } catch { return raw; }
 }
 
-/** Puts a draft where the unreadable bytes the person was told about still are, once those are kept beside it. */
+/** Puts a draft where the unreadable bytes the person was told about still are, once those are kept beside it. The spare copy goes again when that fails. */
 export function replaceUnreadable(draft: AdviceDraft, seen: string, storage: AdviceStorage | null = adviceStorage()): AdviceDraft | null {
+  if (!storage || unreadableSaved(draft.scope, storage) !== seen) return null;
+  const key = adviceStorageKey(draft.scope), aside = `${key}:unreadable:${crypto.randomUUID()}`;
   try {
-    if (!storage || unreadableSaved(draft.scope, storage) !== seen) return null;
-    const aside = `${adviceStorageKey(draft.scope)}:unreadable:${crypto.randomUUID()}`;
     storage.setItem(aside, seen);
-    return storage.getItem(aside) === seen && storage.getItem(adviceStorageKey(draft.scope)) === seen ? writeDraft(draft, storage) : null;
-  } catch { return null; }
+    const kept = storage.getItem(aside) === seen && storage.getItem(key) === seen ? writeDraft(draft, storage) : null;
+    if (kept) return kept;
+  } catch { /* Tidied below. */ }
+  try { if (storage.getItem(key) === seen) storage.removeItem?.(aside); } catch { /* The original is still there. */ }
+  return null;
+}
+
+/** Removes the unreadable bytes the person was told about, only while they are still the ones saved. */
+export function discardUnreadable(scope: AdviceDraft["scope"], seen: string, storage: AdviceStorage | null = adviceStorage()): boolean {
+  try {
+    if (!storage || unreadableSaved(scope, storage) !== seen) return false;
+    storage.removeItem?.(adviceStorageKey(scope)); return storage.getItem(adviceStorageKey(scope)) === null;
+  } catch { return false; }
 }

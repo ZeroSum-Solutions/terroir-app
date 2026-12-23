@@ -13,4 +13,6 @@ export const ADVICE_BODY_BYTES = 160_000;
 export class DiscoverTooLargeError extends Error {
   constructor() { super("discover_too_large"); this.name = "DiscoverTooLargeError"; }
 }
+/** A 403 because someone else signed in, or another place was chosen. They may well have access of their own. */
+export const DISCOVER_CHANGED_MESSAGE = "Return to the original account and workspace.";
 export const DISCOVER_TOO_LARGE_MESSAGE = "This place has more wines or recorded facts than Discover can show at once. The stock itself is not affected, and trying again won’t help.";
