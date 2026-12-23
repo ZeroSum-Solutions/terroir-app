@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { LogOut, UserRound } from "lucide-react";
-import { useState, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { workspaceHref, type WorkspaceContext } from "@/domains/personas/workspace-context";
+import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { signOutOfPilot } from "@/lib/pilot/sign-out";
+import { useAnswerGuard } from "../setup/setup-api";
 import { useSignedInAccount, type AccountState } from "../account/use-signed-in-account";
 
 const ACCOUNT_PATH = "/pilot/account";
@@ -23,30 +25,53 @@ function whoText(state: AccountState): string {
 }
 
 /**
- * The foot of the settings menu for anyone signed in, with or without a venue. Sign out never waits for the email: a
- * person must be able to leave a shared tablet when that read fails.
+ * Signing out from the menu. The shell holds this, not the menu: the menu closes, or drops out, while the request runs,
+ * and a failure must still be said.
  */
-export function AccountMenu({ current, pathname, onFollow }: {
-  current: WorkspaceContext | null;
-  pathname: string;
-  /** Asks open screens before leaving, as every other shell link does. */
-  onFollow: (href: string) => (event: MouseEvent<HTMLAnchorElement>) => void;
-}) {
-  const { state } = useSignedInAccount();
+export function useMenuSignOut(pathname: string, signedOut: boolean) {
   const [leaving, setLeaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const href = accountHref(current);
+  const [shownOn, setShownOn] = useState(pathname);
+  const answerGuard = useAnswerGuard();
+  // What was said about one screen isn't true of the next, or once nobody is signed in.
+  if (shownOn !== pathname) { setShownOn(pathname); setProblem(null); }
+  if (signedOut && problem !== null) setProblem(null);
+
+  useEffect(() => {
+    // Someone else may be here now, and the message was not about them.
+    const changed = (event: Event) => { if (!isPilotVisibilityCheck(event)) setProblem(null); };
+    window.addEventListener("terroir:session-changed", changed);
+    return () => window.removeEventListener("terroir:session-changed", changed);
+  }, []);
 
   async function signOut() {
     if (leaving) return;
     setLeaving(true);
     setProblem(null);
+    const samePerson = answerGuard();
     const result = await signOutOfPilot();
     // Signed out: stay busy until /login replaces the page.
     if (result.kind === "signed-out") return;
     setLeaving(false);
-    setProblem(result.message);
+    if (samePerson()) setProblem(result.message);
   }
+  return { leaving, problem, signOut: () => void signOut() };
+}
+
+/**
+ * The foot of the settings menu for anyone signed in, with or without a venue. Sign out never waits for the email: a
+ * person must be able to leave a shared tablet when that read fails.
+ */
+export function AccountMenu({ current, pathname, leaving, onSignOut, onFollow }: {
+  current: WorkspaceContext | null;
+  pathname: string;
+  leaving: boolean;
+  onSignOut: () => void;
+  /** Asks open screens before leaving, as every other shell link does. */
+  onFollow: (href: string) => (event: MouseEvent<HTMLAnchorElement>) => void;
+}) {
+  const { state } = useSignedInAccount();
+  const href = accountHref(current);
 
   return (
     <section aria-label="Account">
@@ -57,11 +82,10 @@ export function AccountMenu({ current, pathname, onFollow }: {
           <UserRound size={20} strokeWidth={1.75} aria-hidden="true" /><span>Account</span>
         </Link>
         {/* aria-disabled keeps focus here while the request runs, so the menu does not close over the answer. */}
-        <button type="button" onClick={() => void signOut()} aria-disabled={leaving || undefined} aria-busy={leaving || undefined} className="focus-ring">
+        <button type="button" onClick={onSignOut} aria-disabled={leaving || undefined} aria-busy={leaving || undefined} className="focus-ring">
           <LogOut size={20} strokeWidth={1.75} aria-hidden="true" /><span>{leaving ? "Signing out…" : "Sign out"}</span>
         </button>
       </div>
-      {problem ? <p role="alert" className="mt-xs rounded-md border border-risk-ink/30 bg-risk-wash px-sm py-xs text-body-sm text-risk-ink">{problem}</p> : null}
     </section>
   );
 }

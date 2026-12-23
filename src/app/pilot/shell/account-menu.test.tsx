@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { SignOutPanel } from "../account/sign-out-panel";
 import { WorkspaceNavigation } from "../workspace-navigation";
 
 const route = vi.hoisted(() => ({ pathname: "/pilot/setup", query: "", push: vi.fn(), replace: vi.fn() }));
@@ -41,6 +42,10 @@ async function mount() {
 }
 const menu = (container: HTMLElement) => container.querySelector<HTMLElement>('.lit-rack-settings section[aria-label="Account"]');
 const email = (container: HTMLElement) => menu(container)?.querySelector('[data-testid="signed-in-email"]')?.textContent;
+/** What a person can read: the phone menu hides its contents while it is closed. */
+const said = (container: HTMLElement) => [...container.querySelectorAll('[role="alert"]')].filter((node) => !node.closest('.lit-rack-settings[data-open="false"]')).map((node) => node.textContent).join(" ");
+const toggle = (container: HTMLElement) => container.querySelector<HTMLButtonElement>(".lit-rack-settings-toggle")!;
+const cameBack = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
 const signOut = (container: HTMLElement) => menu(container)!.querySelector<HTMLButtonElement>("button")!;
 
 describe("who is signed in, in the settings menu", () => {
@@ -77,6 +82,14 @@ describe("who is signed in, in the settings menu", () => {
     expect(sent).toEqual(["/api/pilot/session"]); expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
   });
 
+  it("shows the email and signs out while the venue list never answers", async () => {
+    answers.workspaces = () => new Promise<Response>(() => {});
+    const container = await mount();
+    expect(email(container)).toBe("first@example.test");
+    await act(async () => signOut(container).click());
+    expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
+  });
+
   it("drops the previous person's email at once and ignores a late answer about them", async () => {
     let late!: (response: Response) => void;
     answers.account = () => new Promise<Response>((done) => { late = done; });
@@ -87,11 +100,10 @@ describe("who is signed in, in the settings menu", () => {
     expect(email(container)).toBe("second@example.test");
 
     let next!: (response: Response) => void;
-    answers.workspaces = () => new Promise<Response>((done) => { next = done; });
-    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    answers.account = () => new Promise<Response>((done) => { next = done; });
+    await cameBack();
     expect(container.textContent).not.toContain("second@example.test");
-    answers.account = person("third@example.test");
-    await act(async () => { next(Response.json({ contexts: [venue] })); });
+    await act(async () => { next(Response.json({ accountId: id(9), email: "third@example.test" })); });
     expect(email(container)).toBe("third@example.test");
   });
 });
@@ -113,17 +125,67 @@ describe("signing out from the settings menu", () => {
     const refuse = (event: Event) => event.preventDefault(); window.addEventListener("terroir:workspace-navigation", refuse);
     try { await act(async () => signOut(container).click()); } finally { window.removeEventListener("terroir:workspace-navigation", refuse); }
     expect(sent).toEqual([]); expect(leave).not.toHaveBeenCalled();
-    expect(menu(container)!.querySelector('[role="alert"]')?.textContent).toContain("isn't saved");
+    expect(said(container)).toContain("isn't saved");
+    // A return to the tab changes nothing about it; another screen does.
+    await cameBack(); expect(said(container)).toContain("isn't saved");
+    route.pathname = "/pilot/today";
+    await act(async () => roots.at(-1)!.render(<WorkspaceNavigation />));
+    expect(said(container)).toBe("");
   });
 
   it("says the person is still signed in when it fails, and can be tried again", async () => {
     answers.signOut = () => Response.json({ message: "down" }, { status: 503 });
     const container = await mount();
     await act(async () => signOut(container).click());
-    expect(menu(container)!.querySelector('[role="alert"]')?.textContent).toContain("you're still signed in on this device");
+    expect(said(container)).toContain("you're still signed in on this device");
     expect(email(container)).toBe("first@example.test"); expect(leave).not.toHaveBeenCalled();
     answers.signOut = () => new Response(null, { status: 204 });
     await act(async () => signOut(container).click());
     expect(leave).toHaveBeenCalledExactlyOnceWith("/login");
+  });
+
+  it("still says so when the person left the tab and came back before it failed", async () => {
+    let done!: (response: Response) => void;
+    answers.signOut = () => new Promise<Response>((resolve) => { done = resolve; });
+    const container = await mount();
+    await act(async () => toggle(container).click());
+    await act(async () => signOut(container).click());
+    answers.workspaces = () => new Promise<Response>(() => {});
+    await cameBack();
+    expect(toggle(container).getAttribute("aria-expanded")).toBe("false"); expect(signOut(container).textContent).toBe("Signing out…");
+    await act(async () => done(new Response(null, { status: 503 })));
+    expect(said(container)).toContain("you're still signed in on this device"); expect(signOut(container).textContent).toBe("Sign out");
+  });
+
+  it("does not tell the next person about it", async () => {
+    let done!: (response: Response) => void;
+    answers.signOut = () => new Promise<Response>((resolve) => { done = resolve; });
+    const container = await mount();
+    await act(async () => signOut(container).click());
+    await act(async () => announcePilotSessionChange());
+    await act(async () => done(new Response(null, { status: 503 })));
+    expect(said(container)).toBe("");
+    answers.signOut = () => new Response(null, { status: 503 });
+    await act(async () => signOut(container).click()); expect(said(container)).toContain("still signed in");
+    await act(async () => announcePilotSessionChange()); expect(said(container)).toBe("");
+  });
+
+  it("waits for a sign-out on every device, and the account page waits for this one", async () => {
+    const replies: ((response: Response) => void)[] = [];
+    answers.signOut = () => new Promise<Response>((resolve) => { replies.push(resolve); });
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    await act(async () => root.render(<><WorkspaceNavigation /><SignOutPanel onSessionEnded={() => {}} /></>));
+    const press = (text: string) => [...container.querySelectorAll("button")].find((node) => node.textContent === text)!;
+    await act(async () => press("Sign out on every device").click());
+    await act(async () => press("Yes, sign out everywhere").click());
+    await act(async () => signOut(container).click());
+    expect(sent).toEqual(["/api/pilot/session?scope=everywhere"]); expect(leave).not.toHaveBeenCalled();
+    await act(async () => replies[0](new Response(null, { status: 503 })));
+    expect(said(container)).toContain("couldn't confirm that every device");
+    expect(sent).toEqual(["/api/pilot/session?scope=everywhere", "/api/pilot/session"]);
+    expect(press("Yes, sign out everywhere").disabled).toBe(true);
+    await act(async () => replies[1](new Response(null, { status: 503 })));
+    expect(press("Yes, sign out everywhere").disabled).toBe(false); expect(leave).not.toHaveBeenCalled();
   });
 });

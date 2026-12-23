@@ -3,7 +3,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
-  CURRENT_PASSWORD_WRONG, NEW_PASSWORD_MAX_BYTES, NEW_PASSWORD_MIN, PASSWORD_OUTCOME_UNKNOWN,
+  CURRENT_PASSWORD_WRONG, NEW_PASSWORD_MIN, PASSWORD_OUTCOME_UNKNOWN,
   passwordChangedSchema, passwordProblem, passwordRefusalSchema, type ChangePasswordRequest,
 } from "@/lib/pilot/account-contract";
 import { CARD, INPUT, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
@@ -87,7 +87,7 @@ export function ChangePasswordForm({ email, checking, onSignedOut }: {
   return (
     <form ref={formRef} onSubmit={submit} noValidate aria-labelledby={`${id}-title`} aria-busy={sending || undefined} className={CARD} method="post">
       <h2 id={`${id}-title`} className="font-serif text-subheading">Change your password</h2>
-      <p id={`${id}-rule`} className="mt-xs text-control text-ink-soft">Use {NEW_PASSWORD_MIN} to {NEW_PASSWORD_MAX_BYTES} characters. Changing it signs out your other devices.</p>
+      <p id={`${id}-rule`} className="mt-xs text-control text-ink-soft">Use at least {NEW_PASSWORD_MIN} characters. Changing it signs out your other devices.</p>
       {/* Tells a password manager which account the new password belongs to. */}
       <input type="text" name="username" autoComplete="username" value={email ?? ""} readOnly hidden />
       <div className="mt-md grid gap-md">

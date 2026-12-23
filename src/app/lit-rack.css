@@ -40,6 +40,7 @@
 .lit-rack-settings-links a[aria-current="page"], .lit-rack-manage a[aria-current="page"] { color: var(--t-ink); background: var(--t-wash); }
 .lit-rack-section-label { padding: 0 12px 4px; color: var(--t-grey); font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
 .lit-rack-theme { padding: 0 4px; }
+.lit-rack-notice { margin: 0 12px 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--t-risk-ink) 30%, transparent); border-radius: 12px; background: var(--t-risk-wash); color: var(--t-risk-ink); font-size: 14px; line-height: 1.45; }
 
 .lit-rack-tabs { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: var(--z-chrome); display: flex; justify-content: center; gap: 4px; min-block-size: var(--chrome-tabbar-total); padding: 6px 8px calc(var(--safe-bottom) + 6px); border-block-start: 1px solid var(--t-glass-edge); background: var(--t-glass-solid); box-shadow: inset 0 1px 0 var(--t-card-highlight), var(--t-shadow-glass); }
 .lit-rack-tabs a { position: relative; display: flex; min-inline-size: 44px; max-inline-size: 180px; min-block-size: 48px; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 6px 4px; border: 1px solid transparent; border-radius: 12px; color: var(--t-ink-soft); font-size: 12px; font-weight: 560; text-decoration: none; transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard); }
@@ -95,6 +96,8 @@ html:has(.lit-rack-tabs) { scroll-padding-block-end: calc(var(--chrome-tabbar-to
   .lit-rack-ask { inline-size: 100%; justify-content: flex-start; gap: 12px; padding: 0 18px; min-block-size: 48px; }
   .lit-rack-chooser { flex-direction: column; flex-wrap: nowrap; padding: 0; }
   .lit-rack-settings, .lit-rack-settings[data-open="false"] { position: static; display: flex; flex-shrink: 0; inline-size: auto; max-block-size: none; overflow-y: visible; margin-block-start: auto; padding: 16px 0 0; border: none; border-block-start: 1px solid var(--t-rule); border-radius: 0; background: none; box-shadow: none; }
+  .lit-rack-notice { margin: auto 0 0; }
+  .lit-rack-notice + .lit-rack-settings, .lit-rack-notice + .lit-rack-settings[data-open="false"] { margin-block-start: 0; }
   html:has(.lit-rack-tabs) { scroll-padding-block-end: 24px; }
   .lit-rack-shell input, .lit-rack-shell textarea, .lit-rack-shell select { scroll-margin-block-end: 24px; }
 }

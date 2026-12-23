@@ -12,7 +12,7 @@ import { useSignedInAccount } from "./use-signed-in-account";
  * over, and a return to this tab hides the email until it is confirmed again but keeps what is being typed.
  */
 export function AccountClient() {
-  const { state, reload } = useSignedInAccount();
+  const { state, session, reload } = useSignedInAccount();
   const [ended, setEnded] = useState<string | null>(null);
   // The reason belongs to the sign-in that ended, not to a later one.
   if (ended !== null && state.kind === "ready") setEnded(null);
@@ -33,12 +33,13 @@ export function AccountClient() {
       </section>
     );
   }
-  if (state.kind === "loading" && accountId === null) return <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>;
 
   const email = state.kind === "ready" ? state.account.email : null;
   return (
     <div className="grid gap-lg">
-      {state.kind === "unavailable" ? (
+      {state.kind === "loading" && accountId === null ? (
+        <p role="status" className="text-control text-ink-soft">Checking who is signed in…</p>
+      ) : state.kind === "unavailable" ? (
         <section className={CARD}>
           <p role="alert" className="text-control">We can&apos;t show which account is signed in right now. You can still sign out below.</p>
           <PressButton className="mt-md" onClick={reload}>Try again</PressButton>
@@ -55,7 +56,8 @@ export function AccountClient() {
       {accountId === null ? null : state.kind === "ready" && email === null
         ? <p className={CARD}>This account has no email address, so its password can&apos;t be changed here.</p>
         : <ChangePasswordForm key={accountId} email={email} checking={state.kind === "loading"} onSignedOut={sessionEnded} />}
-      <SignOutPanel onSessionEnded={sessionEnded} />
+      {/* Always here while someone may be signed in: signing out never waits for the read above, and its answer needs a place. */}
+      <SignOutPanel key={session} onSessionEnded={sessionEnded} />
     </div>
   );
 }

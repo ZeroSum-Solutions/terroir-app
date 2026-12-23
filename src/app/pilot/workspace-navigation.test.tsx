@@ -28,7 +28,7 @@ async function mount() { const container = document.createElement("div"); docume
 
 describe("authenticated workspace navigation", () => {
   it("shows Today first alongside only authorized business capabilities and preserves exact scope", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    stubWorkspaces(Response.json({ contexts: [venue, personal] }));
     const container = await mount();
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(`/pilot/service?businessId=${venue.tenantId}&venueId=${venue.venueId}`);
     const labels = [...container.querySelectorAll("nav a")].map((link) => link.textContent);
@@ -56,7 +56,7 @@ describe("authenticated workspace navigation", () => {
     expect(signedOut.querySelector("nav")).toBeNull();
     expect(signedOut.querySelector('[data-testid="global-ask-trigger"]')).toBeNull();
 
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue] })));
+    stubWorkspaces(Response.json({ contexts: [venue] }));
     route.pathname = "/pilot/tour";
     const tour = await mount();
     expect(tour.querySelector('[data-testid="global-ask-trigger"]')).toBeNull();
@@ -67,7 +67,7 @@ describe("authenticated workspace navigation", () => {
     expect(design.innerHTML).toBe("");
   });
   it("lets an unsafe recovery store cancel a workspace switch", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ contexts: [venue, personal] })));
+    stubWorkspaces(Response.json({ contexts: [venue, personal] }));
     const container = await mount();
     const refuse = (event: Event) => event.preventDefault(); window.addEventListener("terroir:workspace-navigation", refuse);
     try {

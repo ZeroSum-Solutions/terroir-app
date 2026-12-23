@@ -9,7 +9,7 @@ import { useAnswerGuard } from "./setup/setup-api";
 import { WorkspaceHome } from "./home/workspace-home";
 import { PressButton } from "@/components/terroir-ui/press-button";
 
-type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "still-signed-in"; message: string } | { kind: "ready"; contexts: WorkspaceContext[] };
+type ViewState = { kind: "loading" | "denied" | "unavailable" } | { kind: "signed-out"; message?: string } | { kind: "sign-out-unfinished"; message: string } | { kind: "ready"; contexts: WorkspaceContext[] };
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card sm:p-xl";
 /** On a phone the home page is already a stack of cards, so the frame around them only appears on wider screens. */
 const HOME_FRAME = "sm:rounded-card sm:border sm:border-rule sm:bg-surface sm:p-xl sm:shadow-card";
@@ -73,7 +73,7 @@ export function PilotClient() {
     setSubmitting(false);
     // Someone else may be signed in by now, and this answer is not about them.
     if (result.kind === "signed-out" || !samePerson()) return;
-    readController.current?.abort(); generation.current++; setState({ kind: "still-signed-in", message: result.message });
+    readController.current?.abort(); generation.current++; setState({ kind: "sign-out-unfinished", message: result.message });
   }
   if (state.kind === "loading") {
     return (
@@ -108,10 +108,10 @@ export function PilotClient() {
       </section>
     );
   }
-  if (state.kind === "still-signed-in") {
+  if (state.kind === "sign-out-unfinished") {
     return (
       <section className={CARD}>
-        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>You’re still signed in</h1>
+        <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign-out didn’t finish</h1>
         <p role="alert" className="mt-xs text-control text-ink-soft">{state.message}</p>
         <div className="mt-lg flex flex-wrap gap-sm">
           <PressButton tone="primary" busy={submitting} onClick={() => void signOut()}>Sign out</PressButton>

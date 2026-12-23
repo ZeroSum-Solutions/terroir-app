@@ -10,6 +10,8 @@ export const AUTH_ERROR_MESSAGES = {
   password_mismatch: "Passwords do not match.",
   invalid_credentials: "Email or password is incorrect.",
   rate_limited: "Too many attempts. Try again shortly.",
+  other_devices_unconfirmed:
+    "You're signed out on this device, but we couldn't confirm that your other devices are. Sign in, open Account and choose “Sign out on every device”.",
   unavailable: "Authentication is temporarily unavailable. Try again shortly.",
   [AUTH_LINK_ERROR]:
     "This sign-in link is invalid or has expired. Request a new link.",

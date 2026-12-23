@@ -93,6 +93,11 @@ describe("changing the password", () => {
     expect(sent).toEqual([]); expect(alertText(container)).toContain("don't match");
   });
 
+  it("explains a new password that is short in letters but long to store", async () => {
+    const container = await mount(); type(container, "old-password", "é".repeat(37)); await submit(container);
+    expect(sent).toEqual([]); expect(alertText(container)).toContain("Accented letters and emoji count for more");
+  });
+
   it("returns to the current password when it was wrong, keeping the new one", async () => {
     answers.password = status(400, { code: "CURRENT_PASSWORD_WRONG", message: "Your current password isn't right, so nothing was changed. Try again." });
     const container = await mount(); type(container); await submit(container);
@@ -174,12 +179,26 @@ describe("signing out from the account page", () => {
     expect(alertText(container)).toContain("you're still signed in on this device"); expect(leave).not.toHaveBeenCalled();
   });
 
-  it("says the other devices were not signed out when this sign-in had ended", async () => {
+  it("says so after a return to the tab, even when the account could not be read", async () => {
+    let done!: (response: Response) => void;
+    answers.account = status(503); answers.signOut = () => new Promise<Response>((resolve) => { done = resolve; });
+    const container = await mount();
+    await act(async () => button(container, "Sign out on this device").click());
+    answers.account = () => new Promise<Response>(() => {});
+    await cameBack();
+    await act(async () => done(new Response(null, { status: 503 })));
+    expect(alertText(container)).toContain("you're still signed in on this device");
+    // The next person starts without it.
+    await act(async () => announcePilotSessionChange());
+    expect(alertText(container)).toBeNull();
+  });
+
+  it("does not claim the other devices are signed out when this sign-in had ended", async () => {
     answers.signOut = status(401);
     const container = await mount();
     await act(async () => button(container, "Sign out on every device").click());
     answers.account = status(401);
     await act(async () => button(container, "Yes, sign out everywhere").click());
-    expect(alertText(container)).toContain("your other devices weren't signed out"); expect(container.querySelector('a[href="/login"]')).not.toBeNull();
+    expect(alertText(container)).toContain("couldn't confirm that your other devices are signed out"); expect(container.querySelector('a[href="/login"]')).not.toBeNull();
   });
 });

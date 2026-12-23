@@ -22,13 +22,13 @@ export const CURRENT_PASSWORD_WRONG = "CURRENT_PASSWORD_WRONG";
 
 /** The save was sent and no answer came back, so neither "changed" nor "not changed" would be true. */
 export const PASSWORD_OUTCOME_UNKNOWN =
-  "We couldn't confirm the change, so your password may or may not be the new one. Try again with your current password. If it isn't accepted, the new one is already in use.";
+  "We couldn't confirm the change, so your password may or may not be the new one. Try again with your current password. If it isn't accepted, the new one may already be in use.";
 
 /** What is wrong with the three typed passwords, in plain words, or null. The page and the server both ask this. */
 export function passwordProblem(input: ChangePasswordRequest): string | null {
   if (input.currentPassword === "") return "Enter your current password.";
   if ([...input.newPassword].length < NEW_PASSWORD_MIN) return `Use at least ${NEW_PASSWORD_MIN} characters for the new password.`;
-  if (new TextEncoder().encode(input.newPassword).length > NEW_PASSWORD_MAX_BYTES) return `Use a shorter new password, up to ${NEW_PASSWORD_MAX_BYTES} characters.`;
+  if (new TextEncoder().encode(input.newPassword).length > NEW_PASSWORD_MAX_BYTES) return `That new password is too long. Use up to ${NEW_PASSWORD_MAX_BYTES} plain letters, numbers and symbols. Accented letters and emoji count for more.`;
   if (input.newPassword !== input.confirmation) return "The two new passwords don't match. Type the new one again.";
   if (input.newPassword === input.currentPassword) return "Choose a new password that is different from your current one.";
   return null;

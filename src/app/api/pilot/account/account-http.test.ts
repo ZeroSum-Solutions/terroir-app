@@ -143,7 +143,7 @@ describe("changing the password", () => {
     const cases: [unknown, string][] = [
       ["not json", "Fill in all three"], [{ ...typed, email: "other@example.test" }, "Fill in all three"], [{ currentPassword: "x" }, "Fill in all three"],
       [{ ...typed, currentPassword: "" }, "Enter your current password"], [{ ...typed, newPassword: "seven77", confirmation: "seven77" }, "at least 8 characters"],
-      [{ ...typed, newPassword: "é".repeat(37), confirmation: "é".repeat(37) }, "shorter new password"],
+      [{ ...typed, newPassword: "é".repeat(37), confirmation: "é".repeat(37) }, "new password is too long"],
       [{ ...typed, confirmation: "brand-new-Secret-3" }, "don't match"],
       [{ ...typed, newPassword: typed.currentPassword, confirmation: typed.currentPassword }, "different from your current one"],
     ];

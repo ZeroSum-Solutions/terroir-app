@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { signOutOfPilot, type SignOutScope } from "@/lib/pilot/sign-out";
+import { isSigningOut, onSigningOutChange, signOutOfPilot, type SignOutScope } from "@/lib/pilot/sign-out";
 import { CARD, useAnswerGuard } from "../setup/setup-api";
 
 /** Signing out here, or on every device after one more yes. A failure says plainly that the person is still signed in. */
 export function SignOutPanel({ onSessionEnded }: { onSessionEnded: (message: string) => void }) {
   const [busy, setBusy] = useState<SignOutScope | null>(null);
+  // The menu may be signing this device out, and that can't be widened once it is sent.
+  const underway = useSyncExternalStore(onSigningOutChange, isSigningOut, () => false);
+  const held = underway && busy === null;
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const confirm = useRef<HTMLDivElement>(null);
@@ -22,7 +25,7 @@ export function SignOutPanel({ onSessionEnded }: { onSessionEnded: (message: str
   }, [asking]);
 
   async function leave(scope: SignOutScope) {
-    if (busy) return;
+    if (busy || held) return;
     setBusy(scope);
     setProblem(null);
     const samePerson = answerGuard();
@@ -45,14 +48,14 @@ export function SignOutPanel({ onSessionEnded }: { onSessionEnded: (message: str
         <div ref={confirm} tabIndex={-1} role="group" aria-labelledby="account-everywhere" className="mt-md grid gap-sm rounded-card border border-rule p-md focus-ring">
           <p id="account-everywhere" className="text-control">Sign out on every device? That includes this one, and anywhere else you&apos;re signed in.</p>
           <div className="flex flex-wrap gap-sm">
-            <PressButton tone="danger" busy={busy === "every-device"} onClick={() => void leave("every-device")}>{busy ? "Signing out…" : "Yes, sign out everywhere"}</PressButton>
-            <PressButton disabled={busy !== null} onClick={() => { returning.current = true; setProblem(null); setAsking(false); }}>Stay signed in</PressButton>
+            <PressButton tone="danger" busy={busy === "every-device"} disabled={held} onClick={() => void leave("every-device")}>{busy ? "Signing out…" : "Yes, sign out everywhere"}</PressButton>
+            <PressButton disabled={busy !== null || held} onClick={() => { returning.current = true; setProblem(null); setAsking(false); }}>Stay signed in</PressButton>
           </div>
         </div>
       ) : (
         <div className="mt-md flex flex-wrap gap-sm">
-          <PressButton busy={busy === "this-device"} onClick={() => void leave("this-device")}>{busy ? "Signing out…" : "Sign out on this device"}</PressButton>
-          <PressButton ref={open} disabled={busy !== null} onClick={() => { setProblem(null); setAsking(true); }}>Sign out on every device</PressButton>
+          <PressButton busy={busy === "this-device"} disabled={held} onClick={() => void leave("this-device")}>{busy ? "Signing out…" : "Sign out on this device"}</PressButton>
+          <PressButton ref={open} disabled={busy !== null || held} onClick={() => { setProblem(null); setAsking(true); }}>Sign out on every device</PressButton>
         </div>
       )}
     </section>

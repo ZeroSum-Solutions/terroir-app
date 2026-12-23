@@ -78,7 +78,7 @@ describe("capability-aware pilot home", () => {
     const leave = vi.spyOn(window.location, "assign").mockImplementation(() => {});
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(ready([personal])).mockResolvedValueOnce(Response.json({ message: "down" }, { status: 503 })).mockResolvedValueOnce(ready([personal])));
     const container = await mount(); await act(async () => button(container, "Sign out").click());
-    expect(document.activeElement?.textContent).toBe("You’re still signed in"); expect(container.querySelector('[role="alert"]')?.textContent).toContain("you're still signed in on this device");
+    expect(document.activeElement?.textContent).toBe("Sign-out didn’t finish"); expect(container.querySelector('[role="alert"]')?.textContent).toContain("you're still signed in on this device");
     expect(leave).not.toHaveBeenCalled();
     await act(async () => button(container, "Go back").click()); expect(container.textContent).toContain("Private cellar");
     leave.mockRestore();

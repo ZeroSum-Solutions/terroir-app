@@ -14,15 +14,18 @@ export type AccountState =
  * Who is signed in, read from the server. Every session event drops the shown email at once and reads it again, and a
  * late answer to an earlier read is ignored, so the previous person's email is never on screen.
  */
-export function useSignedInAccount(): { state: AccountState; reload: () => void } {
+export function useSignedInAccount(): { state: AccountState; session: number; reload: () => void } {
   const [state, setState] = useState<AccountState>({ kind: "loading", heldAccountId: null });
   const [revision, setRevision] = useState(0);
+  // Counts real session changes, so a screen can start over what belonged to the person before.
+  const [session, setSession] = useState(0);
 
   useEffect(() => {
     const changed = (event: Event) => {
       const sameSession = isPilotVisibilityCheck(event);
       setState((previous) => ({ kind: "loading", heldAccountId: sameSession ? accountIdOf(previous) : null }));
       setRevision((value) => value + 1);
+      if (!sameSession) setSession((value) => value + 1);
     };
     window.addEventListener("terroir:session-changed", changed);
     return () => window.removeEventListener("terroir:session-changed", changed);
@@ -38,7 +41,7 @@ export function useSignedInAccount(): { state: AccountState; reload: () => void 
     setState({ kind: "loading", heldAccountId: null });
     setRevision((value) => value + 1);
   }, []);
-  return { state, reload };
+  return { state, session, reload };
 }
 
 function accountIdOf(state: AccountState): string | null {
