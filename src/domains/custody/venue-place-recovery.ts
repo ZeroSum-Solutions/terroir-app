@@ -3,7 +3,7 @@ import {z} from "zod";
 import {custodyId,custodyScopeSchema,sameScope,type CustodyScope} from "./contract";
 import {physicalBottleSchema} from "./physical-command";
 import {venuePlaceRequestSchema,venuePlaceReceiptSchema,canonicalVenuePlaceRequest,matchesVenuePlaceReceipt,type VenuePlaceRequest,type VenuePlaceReceipt} from "./venue-place-contract";
-export interface VenuePlaceStorage{getItem(key:string):string|null;setItem(key:string,value:string):void;}
+export interface VenuePlaceStorage{getItem(key:string):string|null;setItem(key:string,value:string):void;removeItem?(key:string):void;}
 export function venuePlaceStorage():VenuePlaceStorage|null{try{return typeof window==="undefined"?null:window.localStorage;}catch{return null;}}
 const draftSchema=z.strictObject({mode:z.enum(["create","move"]),parentId:custodyId.nullable(),placeKind:z.enum(["room","bin"]),name:z.string().max(400),bottle:physicalBottleSchema.nullable(),packageId:custodyId.nullable(),sourcePlaceId:custodyId.nullable(),destinationPlaceId:custodyId.nullable(),reason:z.string().max(400)});
 export type VenuePlaceDraft=z.infer<typeof draftSchema>;
@@ -27,6 +27,28 @@ export async function retainVenuePlace(expected:VenuePlaceRecovery,request:Venue
  return write({...expected,journal:{request:parsed,requestSha256:digest,status:"uncertain"}},storage);}catch{return null;}}
 export function settleVenuePlace(request:VenuePlaceRequest,outcome:{status:"uncertain"|"confirmed"|"rejected";receipt?:VenuePlaceReceipt},storage=venuePlaceStorage()){try{const current=readVenuePlaceRecovery(request.actorUserId,request.scope,storage);if(!current.journal||canonicalVenuePlaceRequest(current.journal.request)!==canonicalVenuePlaceRequest(request))return null;if(current.journal.status!=="uncertain")return current;return write({...current,journal:{...current.journal,...outcome}},storage);}catch{return null;}}
 export function clearVenuePlace(expected:VenuePlaceRecovery,storage=venuePlaceStorage()){try{return expected.journal?.status!=="uncertain"&&currentMatches(expected,storage)?write({...expected,journal:null,draft:emptyVenuePlaceDraft()},storage):null;}catch{return null;}}
+/** What this device keeps for a place change, as the stored text and whether it holds anything that stops pours: a change that wasn't cleared, whose digest isn't checked here, an unsent draft, or a record that can't be read. Null when storage can't be read. */
+export function keptVenuePlace(user:string,scope:CustodyScope,storage=venuePlaceStorage()):{raw:string|null;held:boolean}|null{
+ try{if(!storage)return null;const raw=storage.getItem(venuePlaceRecoveryKey(user,scope));try{const r=decodeVenuePlaceRecovery(raw,user,scope);return{raw,held:r.journal!==null||venuePlaceDraftDirty(r.draft)};}catch{return{raw,held:true};}}catch{return null;}
+}
+export type SetAsideResult="done"|"changed"|"failed";
+/**
+ * Clears exactly the stored text `expected`, also a change with no answer, which `clearVenuePlace` keeps. Text
+ * stored since then is another tab's work and is left alone. A copy is kept beside it first: the change may have been
+ * recorded, and only this text holds the key that proves it. Without that copy nothing is cleared.
+ * With no text there is nothing to copy, so the page has to read again.
+ */
+export function setAsideVenuePlace(user:string,scope:CustodyScope,expected:string|null,storage=venuePlaceStorage()):SetAsideResult{
+ const key=venuePlaceRecoveryKey(user,scope),copy=`${key}:set-aside:${crypto.randomUUID()}`;
+ try{
+  if(!storage)return"failed";if(expected===null||storage.getItem(key)!==expected)return"changed";
+  storage.setItem(copy,expected);if(storage.getItem(copy)!==expected)throw new Error("placement_copy_refused");
+  if(storage.getItem(key)!==expected)return"changed";
+  if(write(decodeVenuePlaceRecovery(null,user,scope),storage))return"done";
+ }catch{/* What was kept is still there. */}
+ try{if(storage?.getItem(key)===expected)storage.removeItem?.(copy);}catch{/* The original is still there. */}
+ return"failed";
+}
 export function venuePlaceDraftDirty(d:VenuePlaceDraft){return JSON.stringify(d)!==JSON.stringify(emptyVenuePlaceDraft());}
 
 export type VenuePlaceSnapshot=RetainedSnapshot<VenuePlaceRecovery>;

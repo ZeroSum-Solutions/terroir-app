@@ -45,12 +45,13 @@ it("makes no place read while collapsed, even across a visibility recheck",async
  await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
  expect(fetch).not.toHaveBeenCalled();
 });
-it("releases the parent dirty lock when a recheck denies place access",async()=>{
+it("keeps the parent dirty lock when a recheck denies place access while a draft is kept, and releases it once that is set aside",async()=>{
  let denied=false;const dirty=vi.fn();vi.stubGlobal("fetch",vi.fn(async()=>Response.json(denied?{...workspace,permissions:{managePlaces:false,placeSealed:false}}:workspace)));
  await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed} onDirty={dirty}/>));
  await click("Places and moving bottles");await until(()=>!!container.querySelector('[aria-label="Place action"]'));await fill("Place name","draft");expect(dirty).toHaveBeenLastCalledWith(true);
  denied=true;await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
- await until(()=>container.textContent?.includes("You no longer have access")===true);expect(dirty).toHaveBeenLastCalledWith(false);
+ await until(()=>container.textContent?.includes("You no longer have access")===true);expect(dirty).toHaveBeenLastCalledWith(true);
+ for(const label of ["Set this place change aside","Yes, set it aside"])await click(label);expect(dirty).toHaveBeenLastCalledWith(false);
 });
 it("preserves a quota-failed placement name and exact input across visibility revalidation without hidden writes",async()=>{
  let resolve!:(response:Response)=>void,checking=false;

@@ -5,6 +5,7 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import type {LocatedBottle} from "@/domains/custody/stock-read";
 import {venuePlacePath, type VenuePlace} from "@/domains/custody/venue-place-contract";
 import type {useVenuePlaces} from "./use-venue-places";
+import {SetAside} from "./venue-places-set-aside";
 import {bottleStatusWord, refsFor, shortRef} from "./service-words";
 import {destinationChoices, missingFromVenuePlace, parentChoices, tidyVenuePlaceText} from "./venue-place-missing";
 
@@ -27,24 +28,31 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
  // The form and the sent change take turns on screen, so focus follows whichever one replaced the other. A saved change found on opening moves nothing.
  const nextId=useId(),formRef=useRef<HTMLDivElement>(null),sentRef=useRef<HTMLElement>(null),shown=useRef<string|null|undefined>(undefined);
  const sentKey=p.current?p.current.recovery.journal?.request.operationKey??null:undefined;
- useEffect(()=>{if(sentKey===undefined)return;const before=shown.current;shown.current=sentKey;if(before===undefined||before===sentKey)return;(sentKey===null?formRef:sentRef).current?.focus();},[sentKey]);
- if(!p.current||!p.draft)return <div className="space-y-md"><p role="status">{p.notice||"Loading places…"}</p><PressButton disabled={p.loading||p.busy||!p.allowed} onClick={p.refresh}>Load places again</PressButton></div>;
+ useEffect(()=>{if(sentKey===undefined)return;const before=shown.current;shown.current=sentKey;if(before===undefined||before===sentKey||p.asideResult)return;(sentKey===null?formRef:sentRef).current?.focus();},[sentKey,p.asideResult]);
+ // Saving or discarding an unsaved edit takes away the button that was pressed.
+ const hadUnsaved=useRef(p.unsaved);
+ useEffect(()=>{const had=hadUnsaved.current;hadUnsaved.current=p.unsaved;if(had&&!p.unsaved&&document.activeElement===document.body&&!formRef.current?.closest("[hidden]"))formRef.current?.focus();},[p.unsaved]);
+ if(!p.current||!p.draft)return <div className="space-y-md"><p role="status">{p.notice||"Loading places…"}</p><PressButton disabled={p.loading||p.busy||!p.allowed} onClick={p.refresh}>Load places again</PressButton>{p.unreadable&&<SetAside sending={p.sending} disabled={p.loading||p.busy||!p.allowed} onAsk={p.askAside} onSetAside={p.setAside}/>}</div>;
  const{workspace,recovery}=p.current,d=p.draft,journal=recovery.journal,name=placeNamer(workspace.places);
  // A place that stopped being used leaves its menu, so the menu goes back to asking.
  const parents=parentChoices(workspace.places,d.placeKind),destinations=destinationChoices(workspace.places,d.sourcePlaceId),among=(choices:VenuePlace[],id:string|null)=>choices.some(place=>place.placeId===id)?id??"":"";
- const{managePlaces,placeSealed}=workspace.permissions,command=journal?.request.command;
+ const{managePlaces,placeSealed}=workspace.permissions,command=journal?.request.command,sendable=command?.kind==="create"?managePlaces:placeSealed;
  const allowed=d.mode==="create"?managePlaces:placeSealed,missing=allowed?missingFromVenuePlace(d,workspace.places):null,next=p.locked?null:missing??(allowed&&!p.confirmed?"Tick the box once you’ve checked it.":null);
  return <div ref={formRef} tabIndex={-1} className="min-w-0 space-y-md focus-ring">
   <p className="text-control">Add a room or bin, or move a sealed bottle to another place. Moving a bottle doesn’t change how much stock you have.</p>
   {p.notice&&<p role="status">{p.notice}</p>}
   {locked&&lockedHint&&<p role="status" className="text-control text-ink-soft">{lockedHint}</p>}
-  <PressButton disabled={p.loading||p.busy||p.pending||p.blocked||!p.allowed} onClick={p.refresh}>Refresh places</PressButton>
+  <PressButton disabled={p.loading||p.busy||p.pending||p.unsaved||!p.allowed} onClick={p.refresh}>Refresh places</PressButton>
+  {p.unsaved&&<div className="flex flex-wrap gap-sm">
+   <PressButton disabled={p.busy||!p.allowed} onClick={p.retryUnpersisted}>Try saving this edit again</PressButton>
+   <PressButton disabled={p.busy||!p.allowed} onClick={p.discardUnpersisted}>Discard this edit</PressButton>
+  </div>}
   {journal&&command&&<section ref={sentRef} tabIndex={-1} className="space-y-sm break-words rounded-card border border-rule p-sm focus-ring" aria-label="Last place change">
    <h4 className="font-serif text-subheading">{HEADING[journal.status]}</h4>
    {command.kind==="move"?<p>Move bottle {refText(command.bottleId)} from {name(command.sourcePlaceId)} to {name(command.destinationPlaceId)}</p>
     :<p>Add {KIND[command.placeKind].toLowerCase()} “{command.name}” in {name(command.parentId)}</p>}
    {journal.receipt?.replayed&&<p>This was already recorded, so it wasn’t recorded twice.</p>}
-   {p.pending?<PressButton disabled={p.busy||p.blocked||locked||!p.allowed} onClick={()=>void p.send()}>Check and send the place change again</PressButton>
+   {p.pending?!sendable?<SetAside sending={p.sending} disabled={p.loading||p.busy||!p.allowed} onAsk={p.askAside} onSetAside={p.setAside}/>:<><PressButton disabled={p.busy||p.blocked||p.sending||locked||!p.allowed} onClick={()=>void p.send()}>Check and send the place change again</PressButton>{p.sending&&<p role="status">It is still being sent. Wait for the answer first.</p>}</>
     :<PressButton disabled={p.loading||p.busy||p.blocked||!p.allowed} onClick={p.clear}>{journal.status==="confirmed"?"Done":"Clear this place change"}</PressButton>}
    {journal.status==="rejected"&&<p>Places or the bottle changed before this arrived. Clear it, then try again.</p>}
   </section>}
