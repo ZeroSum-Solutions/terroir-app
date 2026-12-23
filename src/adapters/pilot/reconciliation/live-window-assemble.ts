@@ -204,6 +204,7 @@ export function buildPhysicalEvents(
     out.push({
       id: ev.id, packageId: meta.packageId, bottleId: ev.bottle_id,
       kind, occurredAt: parseInstant(ev.occurred_at), quantityMl,
+      ...(ev.event_kind === "write_off" ? { endedBottle: true as const } : {}),
     });
     validTargets.add(ev.id);
   }

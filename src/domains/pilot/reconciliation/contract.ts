@@ -58,7 +58,8 @@ const movementSchema = z.discriminatedUnion("kind", [
 ]);
 const physical = posEventSchema.omit({ undone: true, comped: true }).extend({ occurredAt: instant });
 const eventSchema = z.discriminatedUnion("kind", [
-  physical.extend({ kind: z.enum(["pour", "waste"]) }),
+  // A write-off ends its bottle, and no count can hold an ended bottle.
+  physical.extend({ kind: z.enum(["pour", "waste"]), endedBottle: z.literal(true).optional() }),
   physical.extend({ kind: z.literal("undo"), reversesEventId: custodyId }),
 ]);
 // The mapping already resolved package and ml. Its version does not feed the
