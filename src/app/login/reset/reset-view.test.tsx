@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as navigation from "@/lib/pilot/navigation-events";
@@ -53,6 +53,17 @@ describe("the page an emailed link opens", () => {
     expect(heading()).toBe("Choose a new password");
     expect(container.querySelector("form")!.getAttribute("method")).toBe("post");
     expect(resetMetadata.referrer).toBe("no-referrer");
+  });
+
+  it("keeps a valid link when the page's effects run twice, as React Strict Mode does in development", async () => {
+    window.history.replaceState(null, "", `/login/reset#token_hash=${TOKEN}`);
+    await act(async () => root.render(<StrictMode><ResetView /></StrictMode>));
+    expect(heading()).toBe("Choose a new password");
+  });
+
+  it("promises only what the server confirms: it does not say every device is signed out", async () => {
+    await open();
+    expect(container.textContent).not.toMatch(/everywhere/i);
   });
 
   it("takes the token out of the address", async () => {

@@ -27,11 +27,12 @@ export function ResetSteps() {
   const inFlight = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const opened = useRef(step.name);
-  /** The link's token, and the only place this page keeps it. Null when there is none, and from the moment the page is left. */
-  const link = useRef<string | null>(null);
+  /** The link's token, and the only place this page keeps it. Undefined until read, null when there is none, and from the moment the page is left. */
+  const link = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
-    link.current = takeLinkToken();
+    // Reading the address clears it, so a second run of this effect (React Strict Mode in development) must not read again.
+    if (link.current === undefined) link.current = takeLinkToken();
     setStep(link.current ? { name: "password" } : NO_LINK);
   }, []);
 
@@ -105,7 +106,7 @@ export function ResetSteps() {
     return (
       <>
         <h1 ref={heading} tabIndex={-1} className={headingClassName}>Choose a new password</h1>
-        <p className={bodyClassName}>The link works once, so finish on this device. Saving it signs this account out everywhere.</p>
+        <p className={bodyClassName}>The link works once, so finish on this device. Saving it also ends this account's other sign-ins.</p>
         <form action="/login/reset" method="post" onSubmit={save} aria-busy={pending} className="mt-lg flex flex-col gap-md">
           <div className="flex flex-col gap-xs">
             <label htmlFor="reset-password" className={labelClassName}>New password</label>
