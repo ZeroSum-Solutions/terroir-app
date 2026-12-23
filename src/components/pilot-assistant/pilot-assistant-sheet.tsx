@@ -1,13 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowUp, ChevronRight, ClipboardCheck, GlassWater, Plus, RotateCcw, Sparkles, Wine, X } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { ArrowUp, ChevronRight, ClipboardCheck, GlassWater, History, Plus, RotateCcw, Sparkles, Square, Wine, X } from "lucide-react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 import type { AssistantEntityContext, AssistantScope } from "./assistant-api";
 import { AssistantThreadItem } from "./assistant-thread-item";
+import { AssistantPendingItem } from "./assistant-pending-item";
+import { PastChats } from "./past-chats";
 import { useAssistantConversation } from "./use-assistant-conversation";
+import { usePastChats } from "./use-past-chats";
+import past from "./past-chats.module.css";
 import styles from "./pilot-assistant.module.css";
 
 const STARTER_PROMPTS = [
@@ -48,7 +52,52 @@ export function PilotAssistantSheet({
   }, [scope.businessId, scope.venueId, onProposalChanged]);
 
   const state = useAssistantConversation({ scope, route, selectedEntity, onProposalChanged: handleProposalChanged });
-  const locked = state.busy || state.reloading || state.forgetting;
+  const { locked, pending } = state;
+  const chats = usePastChats(scope, isOpen && visible);
+  const [pastOpen, setPastOpen] = useState(false);
+  // Where New chat was chosen: the last chat is offered only until then.
+  const [startedAfreshIn, setStartedAfreshIn] = useState<string | null>(null);
+  const pastButtonRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // The list is read each time it is opened, so it never waits behind a closed panel or in another venue.
+  const [listVenue, setListVenue] = useState(scope.venueId);
+  if ((pastOpen && !visible) || listVenue !== scope.venueId) {
+    setPastOpen(false);
+    setListVenue(scope.venueId);
+  }
+
+  function openPast() {
+    setPastOpen(true);
+    chats.load();
+  }
+
+  function closePast() {
+    setPastOpen(false);
+    pastButtonRef.current?.focus();
+  }
+
+  function openChat(id: string) {
+    if (pastOpen) closePast();
+    void state.reload(id);
+  }
+
+  async function forgetChat(id: string) {
+    const wrong = await chats.forget(id);
+    if (wrong === null) state.chatForgotten(id);
+    return wrong;
+  }
+
+  function startNewChat() {
+    setPastOpen(false);
+    setStartedAfreshIn(scope.venueId);
+    state.newChat();
+  }
+
+  useEffect(() => {
+    const onSessionChanged = () => setPastOpen(false);
+    window.addEventListener("terroir:session-changed", onSessionChanged);
+    return () => window.removeEventListener("terroir:session-changed", onSessionChanged);
+  }, []);
 
   function setSheetOpen(next: boolean) {
     if (open === undefined) setInternalOpen(next);
@@ -67,19 +116,33 @@ export function PilotAssistantSheet({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, open, onOpenChange]);
 
-  // A new turn opens at its question, so a long answer is read from its first line. Reading back is never interrupted.
+  // A turn opens at its question when it is asked and again when it is answered, since only then is there room below it.
+  // Reading back is never interrupted: once the person scrolls away while waiting, the answer leaves them where they are.
   const threadRef = useRef<HTMLDivElement>(null);
-  const latestTurn = state.entries.at(-1)?.id, openedTurn = useRef<string | undefined>(undefined);
+  const latestTurn = pending ? "pending" : state.entries.at(-1)?.id, openedTurn = useRef<string | undefined>(undefined);
+  const placedAt = useRef(0), threadShown = visible && isOpen && !pastOpen;
   useLayoutEffect(() => {
     const thread = threadRef.current, turn = thread?.querySelector("[data-turn]:last-child");
-    if (!visible || !isOpen || openedTurn.current === latestTurn) return;
+    if (!threadShown || openedTurn.current === latestTurn) return;
+    const readingBack = openedTurn.current === "pending" && thread?.scrollTop !== placedAt.current;
     openedTurn.current = latestTurn;
-    if (thread && turn && latestTurn) thread.scrollTop += turn.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12;
-  }, [latestTurn, visible, isOpen]);
+    if (!thread || !turn || !latestTurn || readingBack) return;
+    thread.scrollTop += turn.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12;
+    placedAt.current = thread.scrollTop;
+  }, [latestTurn, threadShown]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     state.sendText(state.draft);
+  }
+
+  /** The button turns back into Ask as the turn settles, so its own click must not submit, and a double click on Ask must not stop. */
+  function handleStop(event: MouseEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    if (event.detail > 1) return;
+    state.stop();
+    // From the keyboard, focus moves on before the button is disabled. A tap doesn't open the phone's keyboard.
+    if (event.detail === 0) inputRef.current?.focus();
   }
 
   if (!isOpen) {
@@ -95,7 +158,8 @@ export function PilotAssistantSheet({
 
   const venueLabel = scope.venueName?.trim() || scope.venueId;
   const entityLabel = selectedEntity ? `${selectedEntity.kind}: ${selectedEntity.label?.trim() || selectedEntity.id}` : null;
-  const isEmpty = state.entries.length === 0;
+  const isEmpty = state.entries.length === 0 && !pending;
+  const lastChat = isEmpty && !state.conversationId && startedAfreshIn !== scope.venueId ? chats.chats[0] : undefined;
 
   return (
     <section
@@ -110,13 +174,16 @@ export function PilotAssistantSheet({
             <h2 id={headingId} className={styles.title}>Ask Terroir</h2>
           </div>
 
-          <div className={styles.headerActions}>
+          <div className={`${styles.headerActions} ${past.actions}`}>
+            <button ref={pastButtonRef} type="button" className={styles.iconButton} onClick={() => (pastOpen ? closePast() : openPast())} aria-expanded={pastOpen} aria-label="Past chats" title="Past chats">
+              <History className={styles.icon} aria-hidden="true" />
+            </button>
             <button type="button" className={styles.iconButton} onClick={() => void state.reload()} disabled={!state.conversationId || locked} aria-label="Reload chat" title="Reload chat">
               <RotateCcw className={styles.icon} aria-hidden="true" />
             </button>
-            <button type="button" className={styles.newThreadBtn} onClick={() => void state.forget()} disabled={(!state.conversationId && isEmpty) || locked} aria-label="New chat" title="Clear this chat and start a new one">
+            <button type="button" className={styles.newThreadBtn} onClick={startNewChat} disabled={(!state.conversationId && isEmpty) || locked} aria-label="New chat" title="Start a new chat. This one stays in Past chats.">
               <Plus className={styles.icon} aria-hidden="true" />
-              <span>New chat</span>
+              <span className={past.newChatLabel}>New chat</span>
             </button>
             {onOpenChange ? (
               <button type="button" className={styles.iconButton} onClick={() => setSheetOpen(false)} aria-label="Close Ask Terroir">
@@ -151,7 +218,22 @@ export function PilotAssistantSheet({
           </div>
         </div>
       ) : null}
+      {state.notice && !pastOpen ? (
+        <div className={past.notice} role="status">
+          <p className={past.note}>{state.notice.message}</p>
+          {state.notice.canReload ? (
+            <PressButton tone="secondary" className={styles.glassActionBtn} onClick={() => void state.reload()} disabled={locked}>
+              Reload
+            </PressButton>
+          ) : null}
+        </div>
+      ) : null}
+      {pastOpen ? (
+        <PastChats status={chats.status} chats={chats.chats} message={chats.message} venueLabel={venueLabel} openId={state.conversationId}
+          locked={locked} onOpen={openChat} onForget={forgetChat} onRetry={chats.load} onClose={closePast} />
+      ) : null}
 
+      <div className={past.threadPane} hidden={pastOpen}>
       <div ref={threadRef} className={styles.threadWrap} role="log" aria-live="polite" aria-label="Ask Terroir conversation">
         {isEmpty ? (
           <div className={styles.heroWrap}>
@@ -165,6 +247,18 @@ export function PilotAssistantSheet({
               </p>
             </div>
             <div className={styles.starterGrid} role="group" aria-label="Quick starter questions">
+              {lastChat ? (
+                <button type="button" className={styles.starterCard} disabled={locked} onClick={() => openChat(lastChat.id)}>
+                  <span className={styles.starterIconBox} aria-hidden="true">
+                    <History className={styles.icon} />
+                  </span>
+                  <span className={styles.starterBody}>
+                    <span className={styles.starterTitle}>Continue last chat</span>
+                    <span className={styles.starterSubtitle}>{lastChat.firstQuestion}</span>
+                  </span>
+                  <ChevronRight className={styles.starterArrow} aria-hidden="true" />
+                </button>
+              ) : null}
               {STARTER_PROMPTS.map(({ prompt, title, subtitle, icon: Icon }) => (
                 <button
                   key={prompt}
@@ -196,6 +290,7 @@ export function PilotAssistantSheet({
                 onProposalUpdated={state.updateProposal}
               />
             ))}
+            {pending ? <AssistantPendingItem question={pending} stopping={state.stopping} /> : null}
           </ol>
         )}
       </div>
@@ -220,6 +315,7 @@ export function PilotAssistantSheet({
         <form className={styles.composer} onSubmit={handleSubmit}>
           <label htmlFor={inputId} className={styles.srOnly}>Ask Terroir a question</label>
           <input
+            ref={inputRef}
             id={inputId}
             type="text"
             className={styles.composerInput}
@@ -230,15 +326,19 @@ export function PilotAssistantSheet({
             readOnly={locked}
           />
           <button
-            type="submit"
+            type={state.busy ? "button" : "submit"}
             className={styles.sendButton}
-            aria-label="Ask"
-            aria-busy={state.busy || undefined}
-            disabled={state.draft.trim().length === 0 || locked}
+            aria-label={state.busy ? "Stop" : "Ask"}
+            title={state.busy ? "Stop" : undefined}
+            onClick={state.busy ? handleStop : undefined}
+            disabled={state.busy ? state.stopping : state.draft.trim().length === 0 || locked}
           >
-            <ArrowUp size={18} strokeWidth={2.25} aria-hidden="true" />
+            {state.busy
+              ? <Square size={14} strokeWidth={2.25} fill="currentColor" aria-hidden="true" />
+              : <ArrowUp size={18} strokeWidth={2.25} aria-hidden="true" />}
           </button>
         </form>
+      </div>
       </div>
     </section>
   );

@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BUSINESS, VENUE, executedResult, proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { splitChatList } from "@/components/pilot-assistant/chat-fetch.test-helper";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
 import { onProposalChanged, requestOpenAssistant } from "@/lib/pilot/assistant-events";
 import { CountAgentExtras } from "../count/count-agent-extras";
@@ -57,7 +58,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", splitChatList(fetchMock));
 });
 
 afterEach(() => {
