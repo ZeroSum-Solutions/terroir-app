@@ -6683,6 +6683,14 @@ export type Database = {
         }
         Returns: Json
       }
+      pilot_read_operation: {
+        Args: {
+          p_business_id: string
+          p_operation_key: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
       pilot_read_receiving_cost_draft: {
         Args: { p_business_id: string; p_id?: string; p_venue_id: string }
         Returns: Json
