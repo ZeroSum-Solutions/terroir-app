@@ -1,7 +1,7 @@
 import { MIN_HISTORY_DAYS, type CostMovement, type CostPoint, type PurchasingRow, type WindowDays } from "@/domains/analytics/market/history";
 import { COST_CURRENCY_EXPONENTS } from "@/domains/pilot/receiving/cost";
 import { plural, vintageWord } from "../service/service-words";
-import { formatVenueTime } from "../today/venue-time";
+import { formatVenueTime, venueTimeInSentence } from "../today/venue-time";
 import type { PurchasingGroup } from "./purchasing-order";
 import { noneOnHand } from "./purchasing-order";
 
@@ -13,7 +13,9 @@ import { noneOnHand } from "./purchasing-order";
 const number = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 export const mlWords = (ml: number) => `${number.format(ml)} ml`;
 const dayWord = (days: number) => `${number.format(days)} ${days === 1 ? "day" : "days"}`;
-export const timeWords = (iso: string) => formatVenueTime(iso) ?? "time not recorded";
+const NO_TIME = "time not recorded";
+/** For the middle of a sentence: "today, 6:42 PM". */
+export const timeInSentence = (iso: string) => venueTimeInSentence(iso) ?? NO_TIME;
 
 export const wineWords = (row: PurchasingRow) => `${row.producerName} ${row.wineName} ${vintageWord(row)} ${row.volumeMl} ml`;
 
@@ -21,7 +23,7 @@ export function onHandWords(row: PurchasingRow): string {
   if (row.onHand.state === "unknown") return "Not known";
   if (noneOnHand(row)) return "None";
   const { sealedPackages, openMl } = row.onHand;
-  const sealed = `${number.format(sealedPackages)} sealed`;
+  const sealed = `${number.format(sealedPackages)} sealed ${sealedPackages === 1 ? "bottle" : "bottles"}`;
   if (openMl === 0) return sealed;
   return sealedPackages === 0 ? `${mlWords(openMl)} open` : `${sealed}, ${mlWords(openMl)} open`;
 }
@@ -36,6 +38,13 @@ export function lastsWords(row: PurchasingRow): string {
     case "not_enough_history": return "Not known yet";
     case "stock_unknown": return "Not known";
   }
+}
+
+/** Said under a days-left figure whose pace comes from less than the chosen period. */
+export function lastsNote(row: PurchasingRow, days: WindowDays): string | null {
+  const over = row.averageDaily?.overDays;
+  if (over === undefined || over >= days || row.daysOfSupply.state !== "known" || noneOnHand(row)) return null;
+  return `Based on ${dayWord(over)}, not ${days}`;
 }
 
 /** Why there is no days-left figure, or null when there is one. */
@@ -68,7 +77,9 @@ function averageWords(row: PurchasingRow, days: WindowDays): string {
   const average = row.averageDaily;
   if (!average) return `Not known yet. It needs at least ${MIN_HISTORY_DAYS} days of history at this venue.`;
   const amount = average.underOneTenth ? "Less than 0.1 ml" : mlWords(average.ml);
-  return `${amount} a day over ${dayWord(average.overDays)}${average.overDays < days ? ", the time this wine has been here" : ""}`;
+  // The server averages over one day at least, so a wine that came two hours ago has not been here that long.
+  const reason = average.overDays >= days ? "" : average.overDays === 1 ? ", the shortest period used" : ", the time this wine has been here";
+  return `${amount} a day over ${dayWord(average.overDays)}${reason}`;
 }
 
 function countWords(row: PurchasingRow): string {
@@ -83,14 +94,14 @@ function countWords(row: PurchasingRow): string {
 export function evidenceFacts(row: PurchasingRow, days: WindowDays): Fact[] {
   const { pours, wastes, undone, receipts } = row.evidence;
   return [
-    { label: "Period", value: `${timeWords(row.windowStart)} to ${timeWords(row.windowEnd)}` },
+    { label: "Period", value: `${formatVenueTime(row.windowStart) ?? NO_TIME} to ${timeInSentence(row.windowEnd)}` },
     { label: "Poured", value: pours === 0 ? "Nothing" : `${mlWords(row.usageMl)} in ${plural(pours, "pour")}` },
     { label: "Average", value: averageWords(row, days) },
     { label: "Wasted", value: wastes === 0 ? "Nothing" : `${mlWords(row.wasteMl)} in ${plural(wastes, "entry", "entries")}` },
     { label: "Changed by counts", value: countWords(row) },
     ...(undone > 0 ? [{ label: "Undone", value: `${plural(undone, "entry", "entries")} taken back, not included above` }] : []),
     { label: "Deliveries", value: receipts === 0 || row.firstReceivedAt === null ? "None that still count. Each one was reversed."
-      : `${number.format(receipts)} so far, the first ${timeWords(row.firstReceivedAt)}` },
+      : `${number.format(receipts)} so far, the first ${timeInSentence(row.firstReceivedAt)}` },
   ];
 }
 
@@ -104,17 +115,18 @@ export function moneyWords(minor: string, currency: string): string {
   return `${currency} ${exponent ? `${digits.slice(0, -exponent)}.${digits.slice(-exponent)}` : digits}`;
 }
 
-const pointWords = (point: CostPoint) => `${moneyWords(point.amountMinor, point.currency)} per package, delivered ${timeWords(point.receivedAt)}`;
+const pointWords = (point: CostPoint) => `${moneyWords(point.amountMinor, point.currency)} per package, delivered ${timeInSentence(point.receivedAt)}`;
 
 /** The row's one-line cost: the latest, and which way it moved. */
 export function costSummary(cost: CostMovement): { latest: string; change: string | null } {
   if (cost.state === "no_cost") return { latest: "Not recorded", change: null };
   const latest = moneyWords(cost.latest.amountMinor, cost.latest.currency);
-  return { latest: latest.charAt(0).toUpperCase() + latest.slice(1), change: cost.state === "compared" ? changeWords(cost) : null };
+  return { latest: latest.charAt(0).toUpperCase() + latest.slice(1), change: cost.state === "compared" ? changeWords(cost)
+    : cost.state === "currency_mismatch" ? "Different currency from the cost before" : null };
 }
 
 function changeWords(cost: Extract<CostMovement, { state: "compared" }>): string {
-  if (cost.changeMinor === "0") return "Same as the delivery before";
+  if (cost.changeMinor === "0") return "Same as the last recorded cost before it";
   const direction = cost.changeMinor.startsWith("-") ? "Down" : "Up";
   const percent = cost.changePercent === null ? "" : cost.changePercent === "0.0" ? " (less than 0.1%)" : ` (${cost.changePercent.replace("-", "")}%)`;
   return `${direction} ${moneyWords(cost.changeMinor, cost.latest.currency)}${percent}`;

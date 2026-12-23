@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { DEFAULT_WINDOW_DAYS, type WindowDays } from "@/domains/analytics/market/history";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { loadPurchasing, purchasingHref, type PurchasingLoad, type VenueSelection } from "./purchasing-api";
 import { PurchasingList, type ListView } from "./purchasing-list";
-import { timeWords } from "./purchasing-words";
+import { timeInSentence } from "./purchasing-words";
 
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
 const PERIODS: readonly WindowDays[] = [7, 28, 90];
@@ -20,8 +20,9 @@ function PeriodChoice({ days, onChange }: { days: WindowDays; onChange: (days: W
   return (
     <div role="group" aria-label="Period" className="inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-pill border border-rule bg-surface-sunken/85 p-1">
       {PERIODS.map((option) => (
+        // The ring sits outside the pill: drawn inside, it is the same colour as the chosen one and can't be seen.
         <button key={option} type="button" aria-pressed={days === option} onClick={() => onChange(option)}
-          className={`min-h-11 rounded-pill px-3.5 text-body-sm font-medium tracking-tight transition-colors duration-150 focus-ring-inset ${days === option
+          className={`min-h-11 rounded-pill px-3.5 text-body-sm font-medium tracking-tight transition-colors duration-150 focus-ring ${days === option
             ? "[background:var(--t-merlot-gradient)] text-white [box-shadow:var(--t-shadow-merlot)]" : "text-ink-soft hover:bg-surface/80 hover:text-ink"}`}>
           {option} days
         </button>
@@ -30,13 +31,8 @@ function PeriodChoice({ days, onChange }: { days: WindowDays; onChange: (days: W
   );
 }
 
-function Problem({ message, onRetry }: { message: string; onRetry?: () => void }) {
-  return (
-    <div role="alert" className={`flex flex-wrap items-center justify-between gap-sm ${CARD}`}>
-      <p className="min-w-0 text-control text-ink">{message}</p>
-      {onRetry ? <PressButton size="sm" onClick={onRetry}>Try again</PressButton> : null}
-    </div>
-  );
+function Problem({ message }: { message: string }) {
+  return <div role="alert" className={CARD}><p className="min-w-0 text-control text-ink">{message}</p></div>;
 }
 
 function VenueChoices({ contexts }: { contexts: Extract<PurchasingLoad, { kind: "choices" }>["contexts"] }) {
@@ -56,6 +52,18 @@ function VenueChoices({ contexts }: { contexts: Extract<PurchasingLoad, { kind: 
       </ul>
     </nav>
   );
+}
+
+/** What stands in for the whole screen, period and all, when there is no venue to show figures for. */
+function replacesScreen(load: PurchasingLoad): ReactNode {
+  switch (load.kind) {
+    case "signed-out": return <div className={CARD}><p className="text-control text-ink">Sign in to see purchasing.{" "}
+      <Link className="inline-flex min-h-11 items-center font-medium underline underline-offset-4 focus-ring" href="/pilot">Sign in</Link></p></div>;
+    case "denied": return <div className={CARD}><p className="text-control text-ink">This account doesn’t have access to this venue. Choose another venue from the menu, or ask an owner to check your role.</p></div>;
+    case "bad-link": return <div className={CARD}><p className="text-control text-ink">This link doesn’t name a venue Terroir can open. Choose a venue from the menu.</p></div>;
+    case "choices": return <VenueChoices contexts={load.contexts} />;
+    default: return null;
+  }
 }
 
 /** What one venue is running low on. Read only: every figure comes from the purchasing read. */
@@ -86,46 +94,53 @@ export function PurchasingClient({ initialScope }: { initialScope?: VenueSelecti
       setAnswer({ asked, load });
     };
     const timer = setTimeout(() => { settle({ kind: "unavailable" }); controller.abort(); }, READ_LIMIT_MS);
-    const selection = asked.businessId && asked.venueId ? { businessId: asked.businessId, venueId: asked.venueId } : undefined;
+    // An empty id is a broken link, not "no venue chosen": it goes to the server, which refuses it.
+    const selection = asked.businessId !== undefined && asked.venueId !== undefined ? { businessId: asked.businessId, venueId: asked.venueId } : undefined;
     void loadPurchasing(selection, asked.days, controller.signal).then(settle);
     return () => { settled = true; clearTimeout(timer); controller.abort(); };
   }, [asked]);
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const load = answer?.asked === asked ? answer.load : null;
+  /** Set by a press on a control above the list, until its answer arrives. */
+  const pressed = useRef(false);
+  const notice = useRef<HTMLDivElement>(null);
+  const retry = useCallback(() => { pressed.current = true; setAttempt((value) => value + 1); }, []);
+  const choosePeriod = useCallback((next: WindowDays) => { pressed.current = true; setDays(next); }, []);
 
-  if (load?.kind === "signed-out") {
-    return <div className={CARD}><p className="text-control text-ink">Sign in to see purchasing.{" "}
-      <Link className="inline-flex min-h-11 items-center font-medium underline underline-offset-4 focus-ring" href="/pilot">Sign in</Link></p></div>;
-  }
-  if (load?.kind === "denied") {
-    return <div className={CARD}><p className="text-control text-ink">This account doesn’t have access to this venue. Choose another venue from the menu, or ask an owner to check your role.</p></div>;
-  }
-  if (load?.kind === "bad-link") {
-    return <div className={CARD}><p className="text-control text-ink">This link doesn’t name a venue Terroir can open. Choose a venue from the menu.</p></div>;
-  }
-  if (load?.kind === "choices") return <VenueChoices contexts={load.contexts} />;
+  useEffect(() => {
+    if (load === null) return;
+    // Some answers replace the controls too. Whoever pressed one is taken to what replaced it, unless they have moved on.
+    if (pressed.current && document.activeElement === document.body) notice.current?.focus();
+    pressed.current = false;
+  }, [load]);
+
+  const replaced = load && replacesScreen(load);
+  if (replaced) return <div ref={notice} tabIndex={-1} className="rounded-card focus-ring">{replaced}</div>;
 
   let body: ReactNode;
   let stamp: string | null = null;
+  let failed = false;
   if (load === null) body = <div className={CARD}><p role="status" className="text-control text-ink-soft">Adding up the last {days} days…</p></div>;
   else if (load.kind === "loaded") {
     const { data } = load;
     // Typing belongs to one account at one venue. Another account or venue starts clean.
     const owner = `${data.actorUserId}:${data.scope.tenantId}:${data.scope.venueId}`;
-    stamp = `${data.context.venueName}, as of ${timeWords(data.asOf)}`;
+    stamp = `${data.context.venueName}, as of ${timeInSentence(data.asOf)}`;
     body = <PurchasingList data={data} view={kept?.owner === owner ? kept.view : EMPTY_VIEW} onView={(view) => setKept({ owner, view })} />;
-  } else if (load.kind === "withheld") body = <Problem message={load.message} onRetry={load.canRetry ? retry : undefined} />;
-  else if (load.kind === "access-changed") body = <Problem message={load.message} onRetry={retry} />;
-  else body = <Problem message="Purchasing can’t load right now, so nothing here says what is running low. Nothing has changed in your stock." onRetry={retry} />;
+  } else {
+    // Asking again does not help with too much history, so that answer does not suggest it.
+    failed = load.kind !== "withheld" || load.canRetry;
+    body = <Problem message={load.kind === "withheld" || load.kind === "access-changed" ? load.message
+      : "Purchasing can’t load right now, so nothing here says what is running low. Nothing has changed in your stock."} />;
+  }
 
   // The period stays in every state here: when there is too much history, a shorter one is the way on.
   return (
     <div className="flex min-w-0 flex-col gap-lg">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-sm">
-        <PeriodChoice days={days} onChange={setDays} />
-        {/* Stays through a reload, so someone on a keyboard keeps their place. */}
-        {load === null || load.kind === "loaded" ? <PressButton size="sm" onClick={retry}>Refresh</PressButton> : null}
+        <PeriodChoice days={days} onChange={choosePeriod} />
+        {/* One button in every state here, so someone on a keyboard keeps their place through a reload or a failed read. */}
+        <PressButton size="sm" onClick={retry}>{failed ? "Try again" : "Refresh"}</PressButton>
       </div>
       {stamp ? <p className="break-words text-body-sm text-ink-soft">{stamp}. Days are 24 hours back from then. Waste and count changes are kept apart from what was poured.</p> : null}
       {body}

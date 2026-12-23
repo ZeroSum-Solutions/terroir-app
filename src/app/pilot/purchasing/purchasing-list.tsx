@@ -1,4 +1,4 @@
-import { useId, useMemo } from "react";
+import { useId, useMemo, useRef } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { MIN_HISTORY_DAYS } from "@/domains/analytics/market/history";
@@ -6,7 +6,7 @@ import { plural, refsFor } from "../service/service-words";
 import type { PurchasingFigures } from "./purchasing-api";
 import { groupRows, searchRows } from "./purchasing-order";
 import { PurchasingRowCard } from "./purchasing-row";
-import { groupWords, timeWords, wineWords } from "./purchasing-words";
+import { groupWords, timeInSentence, wineWords } from "./purchasing-words";
 
 /** What someone typed and opened. The owner of the screen keeps it, so a new period or a re-check does not lose it. */
 export type ListView = { query: string; open: string | null };
@@ -31,13 +31,14 @@ function ListNotes({ data }: { data: PurchasingFigures }) {
       Stock can’t be confirmed for any wine here right now, so nothing below says how much is left. Refresh to try again.
     </p> : null}
     {tooNew ? <p className="rounded-lg border border-rule bg-surface-raised p-sm text-control text-ink">
-      Days left needs at least {MIN_HISTORY_DAYS} days of history. {data.historyStart ? `The first delivery here was ${timeWords(data.historyStart)}.` : "No delivery on record here still counts."}
+      Days left needs at least {MIN_HISTORY_DAYS} days of history. {data.historyStart ? `The first delivery here was ${timeInSentence(data.historyStart)}.` : "No delivery on record here still counts."}
     </p> : null}
   </>;
 }
 
 export function PurchasingList({ data, view, onView }: { data: PurchasingFigures; view: ListView; onView: (next: ListView) => void }) {
   const prefix = useId();
+  const box = useRef<HTMLInputElement>(null);
   const days = data.window.days;
   const names = useMemo(() => rowNames(data), [data]);
   const shown = useMemo(() => searchRows(data.rows, view.query), [data, view.query]);
@@ -57,13 +58,13 @@ export function PurchasingList({ data, view, onView }: { data: PurchasingFigures
       <ListNotes data={data} />
       <div className="min-w-0">
         <label className="block text-control font-medium text-ink">Search wines
-          <input type="search" value={view.query} maxLength={200} placeholder="Producer, wine, vintage or size" onChange={(event) => search(event.target.value)}
+          <input ref={box} type="search" value={view.query} maxLength={200} placeholder="Producer, wine, vintage or size" onChange={(event) => search(event.target.value)}
             className="mt-xs min-h-11 w-full min-w-0 rounded-pill border border-edge bg-surface-raised px-md text-base text-ink transition-colors placeholder:text-grey hover:border-mark/50 focus:bg-surface focus-ring" />
         </label>
         <p role="status" className="mt-sm text-body-sm text-ink-soft">
           {shown.length === 0 ? "No wine matches this search." : `Showing ${shown.length} of ${plural(data.rows.length, "wine")}`}
         </p>
-        {shown.length === 0 ? <PressButton size="sm" className="mt-sm" onClick={() => search("")}>Clear search</PressButton> : null}
+        {shown.length === 0 ? <PressButton size="sm" className="mt-sm" onClick={() => { search(""); box.current?.focus(); }}>Clear search</PressButton> : null}
       </div>
       {groups.map(({ group, rows }) => {
         const words = groupWords(group, days), headingId = `${prefix}-${group}`;

@@ -53,6 +53,8 @@ describe("loadPurchasing against the real handler", () => {
   it("says a broken link and a failed read are neither figures nor an empty venue", async () => {
     serve();
     expect(await loadPurchasing({ businessId: "x", venueId: "y" }, 28)).toEqual({ kind: "bad-link" });
+    expect(await loadPurchasing({ businessId: BUSINESS, venueId: "" }, 28)).toEqual({ kind: "bad-link" });
+    expect(await loadPurchasing({ businessId: "", venueId: "" }, 28)).toEqual({ kind: "bad-link" });
     serve({ errors: { stock_lots: { message: "down" } } });
     expect(await loadPurchasing(SCOPE, 28)).toEqual({ kind: "unavailable" });
   });

@@ -39,6 +39,8 @@ const last = () => requests[requests.length - 1];
 async function show(rows: PurchasingRow[]) { await render(); await last().answer(200, figures(rows)); }
 const button = (text: string) => [...container.querySelectorAll("button")].find((item) => item.textContent?.startsWith(text));
 const press = (text: string) => act(async () => button(text)!.click());
+/** Pressed from the keyboard's place, so a test can see where that place goes. */
+const pressFocused = (text: string) => { button(text)!.focus(); return press(text); };
 const wines = () => [...container.querySelectorAll("h3")].map((item) => item.textContent);
 const alert = () => container.querySelector("[role='alert']")?.textContent ?? null;
 const period = () => container.querySelector("[role='group'][aria-label='Period'] [aria-pressed='true']")?.textContent;
@@ -58,7 +60,7 @@ describe("PurchasingClient", () => {
     expect([...container.querySelectorAll("h2")].map((item) => item.textContent)).toEqual(["None left (1)", "Running down (1)"]);
     const card = container.querySelector(`[data-package-id='${id(201)}']`)!;
     expect(card.textContent).toContain("Days leftAbout 12.5 days");
-    expect(card.textContent).toContain("On hand1 sealed, 500 ml open");
+    expect(card.textContent).toContain("On hand1 sealed bottle, 500 ml open");
     expect(card.textContent).toContain("Poured in 28 days2,800 ml");
     expect(container.textContent).toContain("Main room, as of ");
   });
@@ -99,7 +101,8 @@ describe("PurchasingClient", () => {
     expect(container.textContent).toContain("Showing 1 of 2 wines");
     await type("nothing like it");
     expect(container.textContent).toContain("No wine matches this search.");
-    await press("Clear search");
+    await pressFocused("Clear search");
+    expect(document.activeElement).toBe(box());
     expect(wines()).toEqual(["Wine 1", "Zinfandel"]);
     expect(container.querySelector("[aria-expanded='true']")).toBeNull();
   });
@@ -150,6 +153,60 @@ describe("PurchasingClient", () => {
     await press("Try again");
     await last().answer(200, figures([row(1)]));
     expect([alert(), wines()]).toEqual([null, ["Wine 1"]]);
+  });
+
+  it("keeps the keyboard's place through a reload, a failed read and another try", async () => {
+    await show([row(1)]);
+    const refresh = button("Refresh")!;
+    await pressFocused("Refresh");
+    expect(document.activeElement).toBe(refresh);
+    await last().answer(503, { message: "x" });
+    expect([document.activeElement === refresh, refresh.textContent]).toEqual([true, "Try again"]);
+    await press("Try again");
+    expect(document.activeElement).toBe(refresh);
+    await last().answer(200, withheld("too_much_history", "Too much history."));
+    expect([document.activeElement === refresh, refresh.textContent]).toEqual([true, "Refresh"]);
+  });
+
+  it.each([
+    ["Refresh", 401, { message: "Sign in required." }, "Sign in to see purchasing."],
+    ["Refresh", 400, { message: "x" }, "This link doesn’t name a venue"],
+    ["7 days", 403, { message: "Pilot access is not assigned." }, "doesn’t have access to this venue"],
+    ["7 days", 409, { code: "pilot_context_required", contexts: [{ ...MAIN, businessName: "Business", venueName: "Main room" }] }, "Choose a venue."],
+  ])("takes someone who pressed %s to the %i answer that replaces the controls", async (control, status, body, words) => {
+    await show([row(1)]);
+    await pressFocused(control);
+    await last().answer(status, body);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toContain(words);
+  });
+
+  it("does not take the keyboard's place when nobody pressed anything, or when they have moved on", async () => {
+    await render();
+    await last().answer(401, { message: "x" });
+    expect(document.activeElement).toBe(document.body);
+    await render({ businessId: BUSINESS, venueId: OTHER_VENUE });
+    await last().answer(200, figures([row(7)], { venueId: OTHER_VENUE }));
+    await pressFocused("Refresh");
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    elsewhere.focus();
+    await last().answer(401, { message: "x" });
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+  });
+
+  it("draws the focus ring outside the period buttons, where the chosen one's own colour can't hide it", async () => {
+    await render();
+    const options = [...container.querySelectorAll("[role='group'][aria-label='Period'] button")];
+    expect(options).toHaveLength(3);
+    for (const option of options) expect(option.classList.contains("focus-ring") && !option.classList.contains("focus-ring-inset")).toBe(true);
+  });
+
+  it("sends a link with an empty id to the server instead of opening another venue", async () => {
+    await render({ businessId: BUSINESS, venueId: "" });
+    expect(last().url).toBe(`/api/pilot/purchasing?businessId=${BUSINESS}&venueId=&windowDays=28`);
+    await last().answer(400, { message: "x" });
+    expect(container.textContent).toContain("This link doesn’t name a venue Terroir can open.");
   });
 
   it("gives up on a read that never answers", async () => {

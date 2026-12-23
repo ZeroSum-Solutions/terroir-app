@@ -23,9 +23,9 @@ function daysRank(row: PurchasingRow): number {
   return row.daysOfSupply.underOneTenth ? 0 : row.daysOfSupply.days;
 }
 
-/** Within one group: fewest days left, then the one poured more, then name. */
+/** Within one group: known to be gone, then fewest days left, then the one poured more, then name. */
 function compareRows(a: PurchasingRow, b: PurchasingRow): number {
-  return daysRank(a) - daysRank(b) || b.usageMl - a.usageMl
+  return Number(noneOnHand(b)) - Number(noneOnHand(a)) || daysRank(a) - daysRank(b) || b.usageMl - a.usageMl
     || collator.compare(a.producerName, b.producerName) || collator.compare(a.wineName, b.wineName)
     || (a.vintageYear ?? 0) - (b.vintageYear ?? 0) || a.volumeMl - b.volumeMl || exact(a.packageId, b.packageId);
 }
