@@ -2,7 +2,7 @@ import { vi } from "vitest";
 
 import type * as StoreModule from "@/adapters/agents/conversation-store";
 import {
-  ConversationRefusal, HISTORY_TURN_LIMIT, chatQuestion, decideAdmission, type BeginResult, type BeginTurn, type CompleteTurn,
+  ConversationRefusal, HISTORY_TURN_LIMIT, STALE_PENDING_MS, chatQuestion, decideAdmission, type BeginResult, type BeginTurn, type CompleteTurn,
   type ConversationScope, type StoredChat, type StoredTurn, type StoredTurnStatus,
 } from "@/domains/agents/conversation";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
@@ -64,16 +64,17 @@ export function memoryConversationStore() {
     find: vi.fn(async (scope: ConversationScope, id: string, turn: number) => {
       const conversation = held.get(id);
       const row = conversation?.scope.businessId === scope.businessId && conversation.scope.venueId === scope.venueId ? conversation.turns.get(turn) : undefined;
-      return row ? { status: row.status, requestHash: row.requestHash } : null;
+      return row ? { status: row.status, requestHash: row.requestHash, personText: row.personText } : null;
     }),
-    read: vi.fn(async (scope: ConversationScope, id: string, limit: number) => {
+    read: vi.fn(async (scope: ConversationScope, id: string, limit: number, beforeTurn = Infinity) => {
       let conversation: Held;
       try {
         conversation = owned(scope, id);
       } catch {
         return null;
       }
-      const turns = [...conversation.turns.values()].sort((a, b) => a.turn - b.turn).slice(-limit).map(view);
+      const turns = [...conversation.turns.values()].filter((row) => row.turn < beforeTurn).sort((a, b) => a.turn - b.turn).slice(-limit)
+        .map((row) => (row.status === "pending" && clock.now - row.admittedAt >= STALE_PENDING_MS ? { ...view(row), overdue: true as const } : view(row)));
       return { id: conversation.id, lastTurn: conversation.lastTurn, turns };
     }),
     list: vi.fn(async (scope: ConversationScope, limit: number): Promise<StoredChat[]> =>

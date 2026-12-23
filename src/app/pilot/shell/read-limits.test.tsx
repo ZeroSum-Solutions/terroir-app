@@ -10,6 +10,7 @@ import { loadPosImportCatalog } from "../count/pos-import-api";
 import { loadMappingWorkspace } from "../count/pos-mappings-api";
 import { lookupProduct } from "../receiving/receiving-api";
 import { fetchExactPackageBottles, fetchPagedStock } from "../service/stock-browser/stock-browser-api";
+import { loadLosses } from "../service/losses/losses-client-api";
 import { loadVenuePlaces } from "../service/venue-places-api";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/start", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
@@ -38,6 +39,7 @@ describe("smaller reads that never answer", () => {
     ["the bottles of one wine", () => fetchExactPackageBottles({ actorUserId, scope, packageId: id(16) }), (outcome) => expect(outcome).toEqual({ kind: "unavailable" })],
     ["the receiving search", () => lookupProduct(receivingScope, "Clos"), (outcome) => expect(outcome).toMatchObject({ kind: "error" })],
     ["the list of places", () => loadVenuePlaces(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
+    ["losses and comps", () => loadLosses(actorUserId, scope, { from: "2026-10-13T00:00:00.000Z", to: "2026-10-14T00:00:00.000Z" }, new AbortController().signal), (outcome) => expect(outcome).toEqual({ kind: "failed" })],
     ["the sales records", () => loadPos(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
     ["the choices for a sales file", () => loadPosImportCatalog(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
     ["the matched menu items", () => loadMappingWorkspace(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],

@@ -371,10 +371,10 @@ it("admits only the exact restaurant setup and team methods", () => {
   }
 });
 
-it("admits one method on each exact purchasing, brief, open-age, chat list and delivery match path", () => {
+it("admits one method on each exact purchasing, brief, open-age, chat list, losses and delivery match path", () => {
   const routes = {
     "/api/pilot/purchasing": "GET", "/api/pilot/brief": "GET", "/api/pilot/stock/open-age": "GET",
-    "/api/pilot/agent/conversations": "GET", "/api/pilot/receiving/match": "POST",
+    "/api/pilot/agent/conversations": "GET", "/api/pilot/receiving/match": "POST", "/api/pilot/service/losses": "GET",
   };
   for (const [path, allowed] of Object.entries(routes)) {
     for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {

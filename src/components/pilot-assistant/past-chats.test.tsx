@@ -91,7 +91,7 @@ describe("Past chats", () => {
     await render();
     expect(container.querySelector("[data-turn]")).toBeNull();
     expect(server.sent("GET", `${LIST}/${NEW}`)).toEqual([]);
-    const offer = Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.startsWith("Continue last chat"));
+    const offer = Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.startsWith("Continue newest chat"));
     expect(offer?.textContent).toContain("How much Riesling is left?");
     await press(offer);
     expect(container.textContent).toContain("Two are open.");
@@ -144,7 +144,7 @@ describe("Past chats", () => {
     server.list.mockImplementation(() => jsonResponse({ message: "Not found." }, 404));
     await render();
     expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.textContent).not.toContain("Continue last chat");
+    expect(container.textContent).not.toContain("Continue newest chat");
   });
 
   it.each([

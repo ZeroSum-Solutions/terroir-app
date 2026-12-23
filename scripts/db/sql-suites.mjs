@@ -36,6 +36,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0177_write_off_guards.sql",
   "supabase/tests/0178_batch_setup_and_move.sql",
   "supabase/tests/0179_venue_settings.sql",
+  "supabase/tests/0184_close_batch_stock_commands.sql",
   "supabase/tests/0187_undo_before_count.sql",
   "supabase/tests/agent_catalog_search.test.sql",
   "supabase/tests/agent_count_proposals.test.sql",
@@ -98,6 +99,9 @@ export const ROLLBACK_ROUNDTRIP_MIGRATIONS = [{
 }, {
   name: "0179_venue_settings", up: "supabase/migrations/0179_venue_settings.sql",
   down: "supabase/migrations/down/0179_venue_settings.down.sql",
+}, {
+  name: "0184_close_batch_stock_commands", up: "supabase/migrations/0184_close_batch_stock_commands.sql",
+  down: "supabase/migrations/down/0184_close_batch_stock_commands.down.sql",
 }, {
   name: "0187_undo_before_count", up: "supabase/migrations/0187_undo_before_count.sql",
   down: "supabase/migrations/down/0187_undo_before_count.down.sql",

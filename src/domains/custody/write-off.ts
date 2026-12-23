@@ -7,6 +7,8 @@ export const WRITE_OFF_REASONS = ["broken", "corked", "spoiled", "spilled", "oth
 export const COMP_REASONS = ["guest", "staff", "tasting", "other"] as const;
 export const writeOffReasonSchema = z.enum(WRITE_OFF_REASONS);
 export const compReasonSchema = z.enum(COMP_REASONS);
+export type WriteOffReason = z.infer<typeof writeOffReasonSchema>;
+export type CompReason = z.infer<typeof compReasonSchema>;
 /** Always sent. "other" says nothing by itself, so it needs words. */
 export const lossNoteSchema = z.string().trim().min(1).max(500).nullable();
 const noteForOther = (value: { reason?: string; note?: string | null }) => value.reason !== "other" || !!value.note;
