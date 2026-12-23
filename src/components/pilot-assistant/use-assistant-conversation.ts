@@ -289,8 +289,14 @@ export function useAssistantConversation(params: {
       const gone = outcome.status === 403 || outcome.status === 404;
       if (gone && conversationId && target.id === conversationId) {
         // Nothing asked in it can be found out any more.
-        drafts.clear(conversationId, open.map((item) => goneFrom(item.attempt)).filter((item) => item.chat === conversationId));
-        drafts.drop(conversationId);
+        const asked = open.map((item) => goneFrom(item.attempt)).filter((item) => item.chat === conversationId);
+        if (outcome.status === 403) {
+          // The chat is still there, only not for this person now, so words typed in it wait for it and never start another one.
+          drafts.move(conversationId, null, asked);
+        } else {
+          drafts.clear(conversationId, asked);
+          drafts.drop(conversationId);
+        }
         resetThread();
         leave(open);
         setOpen((now) => now.filter((item) => item.attempt.conversationId !== conversationId));

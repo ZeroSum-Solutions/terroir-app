@@ -170,6 +170,27 @@ describe("a chat that is gone", () => {
   });
 });
 
+describe("a chat this person may not open any more", () => {
+  beforeEach(async () => {
+    hold(CHAT, storedTurn(1));
+    await sheet.openPast(CHAT);
+    await sheet.type(YEAR);
+    const real = sheet.server.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      (url.includes(`/conversations/${CHAT}`) ? Promise.resolve(jsonResponse({ message: "Not allowed." }, 403)) : real(url, init)));
+    await sheet.click("Reload chat");
+    vi.stubGlobal("fetch", real);
+  });
+
+  it("keeps its unsent words out of a new chat, and has them when it can be opened again", async () => {
+    expect(sheet.text()).toContain("Not allowed.");
+    expect(sheet.turns()).toHaveLength(0);
+    expect(sheet.input().value).toBe("");
+    await sheet.openPast(CHAT);
+    expect(sheet.input().value).toBe(YEAR);
+  });
+});
+
 describe("a decision made while the chat is being read", () => {
   let answer: (response: Response) => void;
   const chatJson = (...turns: ReturnType<typeof storedTurn>[]) =>
