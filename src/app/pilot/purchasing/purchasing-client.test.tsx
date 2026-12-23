@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PurchasingRow } from "@/domains/analytics/market/history";
 import { PurchasingClient, READ_LIMIT_MS } from "./purchasing-client";
-import { BUSINESS, figures, id, NONE, OTHER_VENUE, point, row, VENUE, withheld } from "./purchasing.fixtures.test-helper";
+import { BUSINESS, figures, id, NONE, OTHER_VENUE, point, row, USER, VENUE, withheld } from "./purchasing.fixtures.test-helper";
 
 vi.mock("motion/react", () => ({ motion: { button: function MockButton(props: Record<string, unknown>) {
   const { children, whileTap: _w, transition: _t, ...dom } = props;
@@ -71,6 +71,8 @@ describe("PurchasingClient", () => {
     expect(container.textContent).not.toMatch(/cost|price|currency|USD/i);
     await press("Refresh");
     await last().answer(200, figures([row(1, { cost: { state: "compared", latest: point("1650", 1), previous: point("1500", 2), changeMinor: "150", changePercent: "10.0" } })]));
+    expect(container.textContent).not.toContain("USD");
+    await last().answer(200, { version: 1, accountId: USER, businessId: BUSINESS, venueId: VENUE, readAt: "2026-12-01T12:00:00.000Z", rows: [] });
     expect(container.textContent).toContain("Latest costUSD 16.50Up USD 1.50 (10.0%)");
     expect(container.textContent).toContain("USD 15.00 per package, delivered ");
   });

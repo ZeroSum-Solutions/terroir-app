@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Archive, Compass, ListChecks, PackageOpen, ShoppingCart, SlidersHorizontal, Store, Sun, Users, Wine } from "lucide-react";
+import { Archive, BookOpen, Compass, ListChecks, PackageOpen, ShoppingCart, SlidersHorizontal, Store, Sun, Users, Wine } from "lucide-react";
 import { workspaceHref, type WorkspaceContext, type WorkspacePath } from "@/domains/personas/workspace-context";
 
 /** One link in the workspace navigation. `pathname` marks the current page. */
@@ -9,6 +9,7 @@ const ICONS: Record<string, LucideIcon> = {
   "/pilot/today": Sun, "/pilot/service": Wine, "/pilot/receiving": PackageOpen,
   "/pilot/count": ListChecks, "/pilot/collection": Archive, "/pilot/discovery": Compass,
   "/pilot/setup": Store, "/pilot/setup/venue": SlidersHorizontal, "/pilot/team": Users, "/pilot/purchasing": ShoppingCart,
+  "/pilot/list": BookOpen,
 };
 
 function entry(path: WorkspacePath, label: string, context: WorkspaceContext): NavigationEntry {
@@ -36,11 +37,12 @@ export function workEntries(context: WorkspaceContext): NavigationEntry[] {
   ];
 }
 
-/** Running the business rather than the shift, under "Manage" in the settings menu. Purchasing is for everyone at a venue; the rest only for its owner. */
+/** Running the business rather than the shift, under "Manage" in the settings menu. Purchasing and the wine list are for everyone at a venue; the rest only for its owner. */
 export function manageEntries(context: WorkspaceContext): NavigationEntry[] {
   if (context.kind !== "business") return [];
   return [
     entry("/pilot/purchasing", "Purchasing", context),
+    entry("/pilot/list", "Wine list", context),
     ...(context.owner ? [entry("/pilot/setup", "Set up", context), entry("/pilot/setup/venue", "Venue settings", context), entry("/pilot/team", "Team", context)] : []),
   ];
 }

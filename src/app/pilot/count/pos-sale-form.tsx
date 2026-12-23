@@ -11,10 +11,12 @@ import { checkSale, DEFAULT_SOURCE, DEFAULT_VERSION, DIFFERENT_SALE, FUTURE_TIME
 export const POS_INPUT = "mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm py-xs text-base focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 type Props = {
   draft: SaleDraft; packages: PosWorkspace["packages"]; names: ReadonlyMap<string, string>; observations: PosWorkspace["observations"]; locked: boolean; reviewed: boolean; word: string;
+  /** The chosen wine's list price, to look at only: it is not part of the record. */
+  price?: ReactNode;
   onChange: (patch: Partial<SaleDraft>) => void; onReviewed: (value: boolean) => void; onWord: (value: string) => void; onSave: () => void;
 };
 
-export function PosSaleForm({ draft, packages, names, observations, locked, reviewed, word, onChange, onReviewed, onWord, onSave }: Props) {
+export function PosSaleForm({ draft, packages, names, observations, locked, reviewed, word, price, onChange, onReviewed, onWord, onSave }: Props) {
   const id = useId();
   const form = useRef<HTMLDivElement>(null), more = useRef<HTMLDetailsElement>(null);
   const [found, setErrors] = useState<SaleErrors>({});
@@ -65,6 +67,7 @@ export function PosSaleForm({ draft, packages, names, observations, locked, revi
       <option value="">Choose a wine</option>
       {packages.map(p => <option key={p.packageId} value={p.packageId}>{p.label}</option>)}
     </SelectField>)}
+    {price}
     {text("sourceEventId", "Till record number", 200, draft.sourceEventId)}
     <div aria-live="polite">{already.length > 0 && <div className="space-y-xs text-control">
       <p>This till record is already saved:</p>

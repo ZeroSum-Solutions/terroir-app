@@ -5,8 +5,10 @@ import { MIN_HISTORY_DAYS } from "@/domains/analytics/market/history";
 import { plural, refsFor } from "../service/service-words";
 import type { PurchasingFigures } from "./purchasing-api";
 import { groupRows, searchRows } from "./purchasing-order";
+import { PurchasingMargins } from "./purchasing-margins";
 import { PurchasingRowCard } from "./purchasing-row";
 import { groupWords, timeInSentence, wineWords } from "./purchasing-words";
+import type { CostCheck } from "./use-cost-check";
 
 /** What someone typed and opened. The owner of the screen keeps it, so a new period or a re-check does not lose it. */
 export type ListView = { query: string; open: string | null };
@@ -36,7 +38,7 @@ function ListNotes({ data }: { data: PurchasingFigures }) {
   </>;
 }
 
-export function PurchasingList({ data, view, onView }: { data: PurchasingFigures; view: ListView; onView: (next: ListView) => void }) {
+export function PurchasingList({ data, view, onView, check }: { data: PurchasingFigures; view: ListView; onView: (next: ListView) => void; check: CostCheck }) {
   const prefix = useId();
   const box = useRef<HTMLInputElement>(null);
   const days = data.window.days;
@@ -73,6 +75,7 @@ export function PurchasingList({ data, view, onView }: { data: PurchasingFigures
             <p className="text-body-sm text-ink-soft">{words.hint}</p></div>
           <ul aria-labelledby={headingId} className="grid min-w-0 gap-sm">
             {rows.map((row) => <PurchasingRowCard key={row.packageId} row={row} days={days} name={names.get(row.packageId) ?? wineWords(row)}
+              margins={<PurchasingMargins packageId={row.packageId} check={check} />} costs={check.costs}
               open={view.open === row.packageId} onToggle={() => onView({ ...view, open: view.open === row.packageId ? null : row.packageId })} />)}
           </ul>
         </section>;
