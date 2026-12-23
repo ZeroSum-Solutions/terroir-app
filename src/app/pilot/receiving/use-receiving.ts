@@ -11,7 +11,7 @@ import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/deliv
 import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/delivery-storage";
 import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
-import { askWhenSplit } from "./missing-wine/details";
+import { askUnlessSure } from "./missing-wine/details";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
 import { rechooseRefused, releaseRow, reopenRow } from "./delivery-list/release-row";
 import { clearSetupStorage } from "../setup/setup-api";
@@ -237,7 +237,7 @@ export function useReceiving(initialScope?: Selection) {
       ++generationRef.current; applyContext(outcome.state);
     } else if (outcome.kind === "error") setNotice(outcome.message);
     else {
-      const found = askWhenSplit(outcome.result, query, delivery.row, delivery.draft); setLookup(found);
+      const found = askUnlessSure(outcome.result, query, delivery.row, delivery.draft); setLookup(found);
       const nextAttempt = found.kind === "exact" ? { candidate: found.candidate, operationKey: globalThis.crypto.randomUUID() } : null;
       if (draftRef.current) {
         const draft = { ...draftRef.current, attempt: nextAttempt }; draftRef.current = draft;

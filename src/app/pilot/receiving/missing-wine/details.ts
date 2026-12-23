@@ -2,6 +2,7 @@ import type { AddWinesResult, WineLine } from "@/domains/setup/onboarding-contra
 import { caseWord, packNotation, readDeliveryList, VOLUME, type NamedColumns } from "@/domains/pilot/receiving/delivery-import";
 import type { DeliveryDraft, DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { nameLetters, normalizeIdentityText } from "@/domains/pilot/receiving/lookup";
+import { readRowText, sameNames } from "@/domains/pilot/receiving/match-rows";
 import { packageWord } from "@/lib/pilot/package-words";
 import { isTruncatedLookup, type LookupCandidateView, type LookupResultView } from "../receiving-api";
 
@@ -61,14 +62,21 @@ const identityOf = (wine: Identity) => `${normalizeIdentityText(`${wine.producer
 const lettersOf = (wine: Identity) => [wine.producer, wine.wine].map(nameLetters).join("\n");
 const namesOf = (item: LookupCandidateView) => ({ ...item, producer: item.producerName, wine: item.wineName });
 
+/** The letters that the lookup drops. */
+const otherScripts = (text: string) => nameLetters(text).replace(/[a-z0-9 ]/g, "");
+/** As the lookup compares it, but without year, size and pack. A name wholly in another script stays as it is. */
+function plainName(text: string): string { const { name } = readRowText(text); return `${normalizeIdentityText(name) || name} `; }
+
 /**
- * An exact answer for a row's own words becomes a question when the list's columns split the producer and the wine in another
- * way: the lookup joins the two, so it can't tell. The wine column may go on with a year or a size.
+ * An exact answer becomes a question when the lookup can't tell that it is the right wine: letters it drops differ, or it
+ * is about the row's own wine, whatever year, size or pack was typed with it, and the list's columns name another one or
+ * another wine came instead. A search for a different wine is taken as it is.
  */
-export function askWhenSplit(result: LookupResultView, words: string, row: DeliveryRow | null, draft: DeliveryDraft | null): LookupResultView {
-  if (result.kind !== "exact" || !row || normalizeIdentityText(words) !== normalizeIdentityText(row.sourceProduct)) return result;
-  const named = namedColumns(draft).get(row.sourceRow), { candidate } = result;
-  if (!named || nameLetters(named.producer) === nameLetters(candidate.producerName) && `${nameLetters(named.wine)} `.startsWith(`${nameLetters(candidate.wineName)} `)) return result;
+export function askUnlessSure(result: LookupResultView, words: string, row: DeliveryRow | null, draft: DeliveryDraft | null): LookupResultView {
+  if (result.kind !== "exact") return result;
+  const { candidate } = result, listed = { producer: candidate.producerName, wine: candidate.wineName }, name = `${listed.producer} ${listed.wine}`;
+  const own = row !== null && plainName(row.sourceProduct).startsWith(plainName(name)), columns = own ? namedColumns(draft).get(row.sourceRow) : undefined;
+  if (otherScripts(words) === otherScripts(name) && !(own && row.disposition === "substitution") && (!columns || sameNames(columns, listed))) return result;
   return { kind: "ambiguous", confirmable: false, reason: "no_exact_identity", candidates: [candidate] };
 }
 
