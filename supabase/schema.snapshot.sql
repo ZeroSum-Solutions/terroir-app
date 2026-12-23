@@ -22958,11 +22958,14 @@ notify pgrst,'reload schema';
 --  * prices are read for wines on the list now; the history of the others is for an owner who asks for it;
 --  * a price save names the price in force and, for a later start, the time zone the person saw;
 --  * a price has one planned change at most, an hour that happens twice is refused, and only a bottle has a bottle price;
---  * a replacement names what the corrected wine was here, and is refused when this venue has or had it from any source;
+--  * a replacement names what the corrected wine was here, and is refused when this venue has or had it from any source, or
+--    one that Receiving could not tell from it. Correcting the accents of the wine itself is allowed;
+--  * a price that has reached the 10000 versions 0181 keeps answers LIST_PRICE_LIMIT;
 --  * a list page that starts after a wine not on the list is refused for everyone but an owner, whether or not that wine was here.
 -- The three functions with new parameters replace the old ones, which are dropped: no unguarded version can be called.
--- No row is changed. A request stored before this file has another shape, so sending it again answers SETUP_KEY_CONFLICT
--- and saves nothing twice.
+-- No row is changed. A request stored before this file has another shape. The same change sent again as the server code now
+-- sends it answers SETUP_KEY_CONFLICT; an old price request sent as it was stored, with no time zone, gets its stored
+-- answer. Neither saves anything twice.
 drop function public.pilot_read_wine_prices(uuid,uuid,uuid[]);
 drop function public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb);
 drop function public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb);
@@ -23017,44 +23020,63 @@ language sql immutable set search_path='' as $$
   else p->'state' in ('"listed"'::jsonb,'"removed"'::jsonb) and jsonb_typeof(p->'approvalId')='string'
    and p->>'approvalId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' end $$;
 
--- A name for finding a wine that is here already: no case, one kind of space, one way to write an accent, one sigma.
--- Wider than 0175's rule on purpose: it only ever refuses a second listing of the same bottle.
-create function list_internal.name_key(p text) returns text
+-- A bottle as Receiving finds it (src/domains/pilot/receiving/lookup.ts): producer, name, vintage and size in one line, without
+-- case, accents or punctuation, digits apart from letters. Two that read the same here cannot be told apart there. Letters of
+-- other alphabets are kept, unlike there: two wines with Greek names are not the same wine. One sigma.
+create function list_internal.bottle_key(p_producer text,p_wine text,p_vintage_kind text,p_vintage_year integer,p_volume_ml integer) returns text
 language sql immutable set search_path='' as $$
- select replace(setup_internal.norm(regexp_replace(normalize(p,NFC),'[\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+',' ','g')),chr(962),chr(963)) $$;
+ select btrim(regexp_replace(regexp_replace(regexp_replace(
+  replace(lower(regexp_replace(normalize(p_producer||' '||p_wine||' '||case p_vintage_kind when 'year' then p_vintage_year::text when 'non_vintage' then 'nv' else 'unknown' end
+   ||' '||p_volume_ml::text||' ml',NFD),'[\u0300-\u036f]','','g')),chr(962),chr(963)),
+  '([0-9])([a-z])','\1 \2','g'),'([a-z])([0-9])','\1 \2','g'),
+  '[\u0001-\u002f\u003a-\u0060\u007b-\u00bf\u00d7\u00f7\u02b0-\u02ff\u1680\u2000-\u2bff\u2e00-\u2e7f\u3000-\u303f\ufeff]+',' ','g')) $$;
 
--- Every bottle of this name, vintage and size with an approval at the venue, past ones too, and what it is today.
-create function list_internal.targets(p_business_id uuid,p_venue_id uuid,p_wine jsonb) returns table(package_id uuid,approval_id uuid,state text)
+-- Every bottle that reads the same with an approval at the venue, from every source, past ones too, and what it is on that day.
+create function list_internal.targets(p_business_id uuid,p_venue_id uuid,p_wine jsonb,p_on date) returns table(package_id uuid,approval_id uuid,state text)
 language sql stable security definer set search_path='' as $$
  select distinct on (x.package_id) x.package_id,x.id,
-  case when x.withdrawn_at is null and x.effective_from<=current_date and (x.effective_to is null or x.effective_to>=current_date) then 'listed' else 'removed' end
+  case when x.withdrawn_at is null and x.effective_from<=p_on and (x.effective_to is null or x.effective_to>=p_on) then 'listed' else 'removed' end
  from public.pilot_catalog_approvals x join public.pilot_packages k on k.id=x.package_id join public.pilot_releases r on r.id=k.release_id
  join public.pilot_wines w on w.id=r.wine_id join public.pilot_producers pr on pr.id=w.producer_id
  where x.business_id=p_business_id and x.venue_id=p_venue_id and k.package_kind='bottle' and k.volume_ml=(p_wine->>'volumeMl')::integer
-  and r.vintage_kind=p_wine->>'vintageKind' and r.vintage_year is not distinct from (p_wine->>'vintageYear')::integer
-  and list_internal.name_key(pr.name)=list_internal.name_key(p_wine->>'producer') and list_internal.name_key(w.name)=list_internal.name_key(p_wine->>'wine')
+  and list_internal.bottle_key(pr.name,w.name,r.vintage_kind,r.vintage_year::integer,k.volume_ml::integer)
+   =list_internal.bottle_key(p_wine->>'producer',p_wine->>'wine',p_wine->>'vintageKind',(p_wine->>'vintageYear')::integer,(p_wine->>'volumeMl')::integer)
  order by x.package_id,x.withdrawn_at desc nulls first,x.id $$;
+
+-- 0180's lock_listed on the day of the save. current_date is the day the request began, and a save can wait past midnight.
+create function list_internal.lock_listed_on(p_business_id uuid,p_venue_id uuid,p_approval_id uuid,p_on date) returns public.pilot_catalog_approvals
+language plpgsql volatile security definer set search_path='' as $$
+declare a public.pilot_catalog_approvals%rowtype;
+begin
+ select * into a from public.pilot_catalog_approvals x where x.id=p_approval_id and x.business_id=p_business_id and x.venue_id=p_venue_id
+  and x.withdrawn_at is null and x.effective_from<=p_on and (x.effective_to is null or x.effective_to>=p_on) for update;
+ if not found then raise exception using errcode='PT409',message='LIST_CHANGED';end if;
+ return a;
+end $$;
 
 -- p_target is what the corrected wine was at this venue when the person confirmed.
 create function public.pilot_list_replace(p_request_key uuid,p_business_id uuid,p_venue_id uuid,p_approval_id uuid,p_wine jsonb,p_target jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
-declare s record;req jsonb;a public.pilot_catalog_approvals%rowtype;line jsonb;new_package uuid;new_approval uuid;result_value jsonb;old jsonb;target_state text;target_approval uuid;
+declare s record;req jsonb;a public.pilot_catalog_approvals%rowtype;line jsonb;new_package uuid;new_approval uuid;result_value jsonb;old jsonb;target_state text;target_approval uuid;at_time timestamptz;
 begin
  req:=jsonb_build_object('businessId',p_business_id,'venueId',p_venue_id,'approvalId',p_approval_id,'wine',p_wine,'target',p_target);
  select * into s from list_internal.begin_write('replace',p_request_key,p_business_id,p_venue_id,req);
  if s.prior is not null then return s.prior;end if;
  if setup_internal.wine_line_valid(p_wine) is not true or list_internal.target_valid(p_target) is not true then
   raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
- a:=list_internal.lock_listed(p_business_id,p_venue_id,p_approval_id);
+ at_time:=clock_timestamp();
+ a:=list_internal.lock_listed_on(p_business_id,p_venue_id,p_approval_id,at_time::date);
  old:=list_internal.wine(a.package_id);
  if old->>'packageKind'<>'bottle' then raise exception using errcode='55000',message='LIST_BOTTLE_ONLY';end if;
- -- An imported wine is not one 0175 would find again, so its name is compared here.
- if setup_internal.norm(old->>'producer')=setup_internal.norm(p_wine->>'producer') and setup_internal.norm(old->>'wine')=setup_internal.norm(p_wine->>'wine')
+ -- An imported wine is not one 0175 would find again, so its name is compared here. Another way to store the same accent is
+ -- no correction: it would leave the price behind on a wine that looks the same. Another accent is one, and goes on.
+ if setup_internal.norm(normalize(old->>'producer',NFC))=setup_internal.norm(normalize(p_wine->>'producer',NFC))
+ and setup_internal.norm(normalize(old->>'wine',NFC))=setup_internal.norm(normalize(p_wine->>'wine',NFC))
  and old->>'vintageKind'=p_wine->>'vintageKind' and old->>'vintageYear' is not distinct from p_wine->>'vintageYear' and old->>'volumeMl'=p_wine->>'volumeMl' then
   raise exception using errcode='22023',message='LIST_SAME_WINE';end if;
  -- Every bottle this venue lists or ever listed, from every source. One that is here is never replaced into: the person
  -- removes the wrong wine instead. What they saw decides only which refusal they get.
- select t.state,t.approval_id into target_state,target_approval from list_internal.targets(p_business_id,p_venue_id,p_wine) t where t.package_id<>a.package_id
+ select t.state,t.approval_id into target_state,target_approval from list_internal.targets(p_business_id,p_venue_id,p_wine,at_time::date) t where t.package_id<>a.package_id
   order by (t.state=p_target->>'state' and t.approval_id::text=p_target->>'approvalId') desc nulls last limit 1;
  if p_target->>'state'<>'new' and (target_state,target_approval::text) is distinct from (p_target->>'state',p_target->>'approvalId') then
   raise exception using errcode='PT409',message='LIST_TARGET_CHANGED';end if;
@@ -23145,10 +23167,10 @@ begin
  select * into terms from list_internal.venue_terms(p_business_id,p_venue_id);
  if terms.currency is null then raise exception using errcode='55000',message='LIST_CURRENCY_NOT_SET';end if;
  if terms.currency is distinct from p_currency then raise exception using errcode='PT409',message='LIST_CURRENCY_CHANGED';end if;
- -- One moment for the whole save: which price is in force, what is planned and when the new one starts.
+ -- One moment for the whole save: what is on the list, which price is in force, what is planned and when the new one starts.
  at_time:=clock_timestamp();
  for line in select value from jsonb_array_elements(p_lines) loop
-  select a.package_id,k.package_kind,k.volume_ml into approval from list_internal.lock_listed(p_business_id,p_venue_id,(line->>'approvalId')::uuid) a
+  select a.package_id,k.package_kind,k.volume_ml into approval from list_internal.lock_listed_on(p_business_id,p_venue_id,(line->>'approvalId')::uuid,at_time::date) a
    join public.pilot_packages k on k.id=a.package_id;
   series_serving:=line->>'serving';series_pour:=(line->>'pourMl')::integer;amount:=(line->>'amountMinor')::bigint;
   if series_pour>approval.volume_ml then raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
@@ -23182,6 +23204,8 @@ begin
   and (head.amount_minor,head.currency,head.tax_basis) is not distinct from (amount,case when amount is not null then terms.currency end,line->>'taxBasis') then
    outcome:='unchanged';saved:=head.id;
   else
+   -- The table keeps 10000 versions of one price (0181).
+   if head.ordinal>=10000 then raise exception using errcode='55000',message='LIST_PRICE_LIMIT';end if;
    outcome:='saved';
    insert into public.pilot_wine_prices(owner_tenant_id,venue_id,package_id,serving,pour_ml,ordinal,previous_price_id,amount_minor,currency,tax_basis,
     effective_from,created_at,actor_id,request_key)
@@ -23198,11 +23222,13 @@ end $$;
 -- 0181's prices, of the wines on the list now. p_off_list adds the others and is for owners only.
 create function public.pilot_read_wine_prices(p_business_id uuid,p_venue_id uuid,p_package_ids uuid[],p_off_list boolean)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare owner_reads boolean;at_time timestamptz:=clock_timestamp();terms record;found_prices jsonb;
+declare owner_reads boolean;at_time timestamptz:=statement_timestamp();terms record;found_prices jsonb;
 begin
  perform list_internal.require_reader(p_business_id,p_venue_id);
  owner_reads:=list_internal.reads_as_owner(p_business_id);
  if p_off_list and not owner_reads then raise exception using errcode='42501',message='SETUP_NOT_OWNER';end if;
+ -- A list of lists comes first: array_position cannot read one.
+ if array_ndims(p_package_ids)>1 then raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
  if p_off_list is null or p_package_ids is null or cardinality(p_package_ids)>200 or array_position(p_package_ids,null) is not null then
   raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
  select * into terms from list_internal.venue_terms(p_business_id,p_venue_id);

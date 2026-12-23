@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SavedPrices, SetPricesRequest } from "@/domains/pilot/pricing/contract";
+import { canonicalIdentityOf } from "@/domains/pilot/receiving/lookup";
 import { changeAnswered, pricesAnswered, sameWine } from "./answers";
 import { listChangeAnswerSchema, type ListChange, type ListChangeAnswer, type ListedWine } from "./contract";
 
@@ -21,6 +22,15 @@ describe("the same wine", () => {
     expect(sameWine({ ...typed, ...accented }, { ...wine, ...taken })).toBe(true);
     expect(sameWine({ ...typed, ...accented, wine: "Cuvee" }, { ...wine, ...accented })).toBe(false);
   });
+});
+
+// 0185 refuses a correction that Receiving could not tell from another bottle. Its rule is written again in SQL
+// (list_internal.bottle_key): wine_list_guards.test.sql expects these same answers.
+describe("a bottle as Receiving reads it", () => {
+  it.each([["Domaine d’Été", "Cuvée \"No1\"", "year", 2020, "domaine d ete cuvee no 1 2020 750 ml"], [" A&B ", "3B1", "non_vintage", null, "a b 3 b 1 nv 750 ml"], ["X", "Y", "unknown", null, "x y unknown 750 ml"]] as const)(
+    "%s %s", (producerName, wineName, vintageKind, vintageYear, answer) => {
+      expect(canonicalIdentityOf({ producerName, wineName, vintageKind, vintageYear, volumeMl: 750 } as Parameters<typeof canonicalIdentityOf>[0])).toBe(answer);
+    });
 });
 
 describe("an answer to a list change", () => {

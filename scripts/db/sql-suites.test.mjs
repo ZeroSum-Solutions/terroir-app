@@ -399,6 +399,9 @@ for (const [migration, [name, messages]] of Object.entries(DOWN_GUARDS)) {
     const down = readFileSync(join(REPO_ROOT, `supabase/migrations/down/${migration}.down.sql`), "utf8");
     const tested = [...readFileSync(join(REPO_ROOT, `supabase/tests/${name}.test.sql`), "utf8").matchAll(/\$down\$\n([\s\S]*?)\n\$down\$,'55000','([A-Z0-9_]+)'/g)];
     assert.deepEqual(tested.map((match) => match[2]), messages);
+    // The cases of each half run a copy of the row guard of their own: it must be the guard of the down file too.
+    const copies = [...readFileSync(join(REPO_ROOT, `supabase/tests/${name}.test.sql`), "utf8").matchAll(/\$guard\$([\s\S]*?)\$guard\$/g)].map((match) => match[1]);
+    assert.deepEqual(copies, [tested.at(-1)[1]]);
     const firstDrop = down.search(/^(drop|delete|alter)\b/m);
     for (const [, guard] of tested) {
       const at = down.indexOf(`\n${guard}\n`);
@@ -411,3 +414,31 @@ for (const [migration, [name, messages]] of Object.entries(DOWN_GUARDS)) {
     assert.doesNotMatch(down.replace(/^--.*$/gm, ""), /cascade/i);
   });
 }
+
+const migrationText = (file) => readFileSync(join(REPO_ROOT, "supabase/migrations", file), "utf8");
+const functionsIn = (sql) => new Map([...sql.matchAll(/^create (?:or replace )?function ([a-z_.]+)\((?:(?!\ncreate )[\s\S])*?\nend \$\$;$/gm)].map((match) => [match[1], match[0].replace("create or replace", "create")]));
+
+test("going back from 0185 gives the functions of 0180 and 0181 again, and still hides removed wines", () => {
+  const down = migrationText("down/0185_wine_list_guards.down.sql"), restored = functionsIn(down);
+  const earlier = new Map([...functionsIn(migrationText("0180_wine_list_management.sql")), ...functionsIn(migrationText("0181_wine_prices.sql"))]);
+  assert.deepEqual([...restored.keys()].sort(), ["list_internal.price_line_valid", "list_internal.venue_instant", "public.pilot_list_replace", "public.pilot_read_wine_prices", "public.pilot_set_wine_prices"]);
+  const listedNow = ` and exists(select 1 from public.pilot_catalog_approvals x where x.package_id=p.package_id and x.business_id=p_business_id and x.venue_id=p_venue_id
+    and x.withdrawn_at is null and x.effective_from<=current_date and (x.effective_to is null or x.effective_to>=current_date))`;
+  const squeezed = (sql) => sql.replace(/^\s*--.*$/gm, "").replace(/\s+/g, " ");
+  for (const [name, body] of restored) {
+    if (name === "public.pilot_read_wine_prices") assert.ok(squeezed(body).includes(squeezed(listedNow)), "the prices of removed wines stay hidden");
+    else assert.equal(body, earlier.get(name), name);
+  }
+  // The page of the list is not restored: 0185's own, which refuses a place after a removed wine, stays.
+  assert.doesNotMatch(down.replace(/^--.*$/gm, ""), /pilot_read_wine_list/);
+  assert.match(down, /^-- .*pilot_read_wine_list stays as 0185 left it/m);
+  // Whatever 0185 adds goes: each function it creates is dropped or restored.
+  for (const [, name] of migrationText("0185_wine_list_guards.sql").matchAll(/^create function ([a-z_.]+)\(/gm)) assert.ok(down.includes(`\ndrop function ${name}(`), name);
+});
+
+test("the documented way back runs one transaction that stops at the first error", () => {
+  const command = /^psql "\$DATABASE_URL"(?:.*\\\n)*.*$/m.exec(migrationText("down/README.md"))?.[0] ?? "";
+  assert.match(command, /--single-transaction/);
+  assert.match(command, /-v ON_ERROR_STOP=1/);
+  assert.match(command, /-f supabase\/migrations\/down\//);
+});

@@ -33,6 +33,8 @@ create function pg_temp.replace_with(k integer,p_old text,p_wine jsonb,p_target 
 create function pg_temp.page(p_view text,p_after uuid) returns jsonb language sql as $$
  select public.pilot_read_wine_list(pg_temp.id('business'),pg_temp.id('venue'),p_view,'',p_after,50) $$;
 create function pg_temp.names(p jsonb) returns text[] language sql immutable as $$ select array(select w.value->>'wine' from jsonb_array_elements(p->'wines') w order by 1) $$;
+create function pg_temp.price_of(p_name text) returns text language sql as $$
+ select public.pilot_read_wine_prices(pg_temp.id('business'),pg_temp.id('venue'),array[pg_temp.id(p_name||'-package')],false)#>>'{prices,0,current,amountMinor}' $$;
 create function pg_temp.local_time(p interval) returns text language sql as $$ select to_char(date_trunc('day',(clock_timestamp()+p) at time zone 'Europe/Paris')+interval '12 hours','YYYY-MM-DD"T"HH24:MI') $$;
 
 set local role authenticated;
@@ -65,6 +67,12 @@ select throws_ok($$select pg_temp.read(true)$$,'42501','SETUP_NOT_OWNER','but ma
 select throws_ok($$select public.pilot_read_wine_prices(pg_temp.id('business'),pg_temp.id('venue'),array[]::uuid[],true)$$,'42501','SETUP_NOT_OWNER','nor with no wine named');
 select pg_temp.as_user(1);
 select throws_ok($$select pg_temp.read(null)$$,'22023','SETUP_REQUEST_INVALID','the question must be answered yes or no');
+select throws_ok(format($$select public.pilot_read_wine_prices(pg_temp.id('business'),pg_temp.id('venue'),%s,false)$$,c.ids),'22023','SETUP_REQUEST_INVALID',c.label) from (values
+ ('array[array[pg_temp.id(''alpha-package'')],array[pg_temp.id(''beta-package'')]]','a list of lists is refused in the same words'),
+ ('array[pg_temp.id(''alpha-package''),null]','and so is an empty place in the list'),('null','and no list')) c(ids,label);
+select is(public.pilot_read_wine_prices(pg_temp.id('business'),pg_temp.id('venue'),array[]::uuid[],false)->'canEdit','true'::jsonb,'an empty list is a question about the caller');
+select is(public.pilot_read_wine_prices(pg_temp.id('business'),pg_temp.id('venue'),array[]::uuid[],false)->>'readAt',
+ to_char(statement_timestamp() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'prices are read at the moment the request began');
 insert into s_results select 'remove',public.pilot_list_remove(pg_temp.key(11),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('alpha'));
 select is(pg_temp.read(false),'[]'::jsonb,'a removed wine has no price now, for an owner either');
 select is(pg_temp.read(true)#>>'{0,current,amountMinor}','4800','an owner who asks gets its last price');
@@ -144,6 +152,23 @@ select is(pg_temp.save(37,null,pg_temp.line('beta',102,pg_temp.id('g102-6'),pg_t
 select is(pg_temp.glass(102)#>>'{current,amountMinor}','5500','it is in force');
 select is(pg_temp.glass(102)->'next','null'::jsonb,'and the plan is gone');
 
+-- 10000 versions of one price. The last one can be saved, sent again and kept; another change says why not.
+reset role;
+insert into public.pilot_wine_prices(owner_tenant_id,venue_id,package_id,serving,pour_ml,ordinal,previous_price_id,amount_minor,currency,tax_basis,effective_from,created_at,actor_id,request_key)
+ select x.owner_tenant_id,x.venue_id,x.package_id,x.serving,120,1,null,100,'EUR','before_tax',x.effective_from,x.created_at,x.actor_id,gen_random_uuid() from public.pilot_wine_prices x where x.id=pg_temp.id('g101-1');
+insert into s_ids select 'g120-first',id from public.pilot_wine_prices where package_id=pg_temp.id('beta-package') and pour_ml=120;
+insert into public.pilot_wine_prices(owner_tenant_id,venue_id,package_id,serving,pour_ml,ordinal,previous_price_id,amount_minor,currency,tax_basis,effective_from,created_at,actor_id,request_key)
+ select owner_tenant_id,venue_id,package_id,serving,pour_ml,9999,id,amount_minor,currency,tax_basis,effective_from,created_at,actor_id,gen_random_uuid() from public.pilot_wine_prices where id=pg_temp.id('g120-first');
+insert into s_ids select 'g120-9999',id from public.pilot_wine_prices where previous_price_id=pg_temp.id('g120-first');
+set local role authenticated;
+insert into s_results select 'line38',pg_temp.line('beta',120,pg_temp.id('g120-9999'),pg_temp.id('g120-9999'),'200',null);
+insert into s_results select 'save38',pg_temp.save(38,null,pg_temp.r('line38'));
+insert into s_ids select 'g120-10000',(pg_temp.r('save38')#>>'{lines,0,priceId}')::uuid;
+select is(pg_temp.r('save38')#>>'{lines,0,outcome}','saved','the ten thousandth version is saved');
+select throws_ok($$select pg_temp.save(39,null,pg_temp.line('beta',120,pg_temp.id('g120-10000'),pg_temp.id('g120-10000'),'300',null))$$,'55000','LIST_PRICE_LIMIT','the next one is refused in words of its own');
+select is(pg_temp.save(39,null,pg_temp.line('beta',120,pg_temp.id('g120-10000'),pg_temp.id('g120-10000'),'200',null))#>>'{lines,0,outcome}','unchanged','the same price again is still no change');
+select is(pg_temp.save(38,null,pg_temp.r('line38')),pg_temp.r('save38')||'{"replayed":true}'::jsonb,'and the last save still replays');
+
 -- Bottles only. An imported catalog has kegs, and wines nobody here typed.
 reset role;
 create function pg_temp.imported(p_name text,p_wine text,p_kind text,p_ml integer) returns void language plpgsql as $$
@@ -162,6 +187,11 @@ select pg_temp.imported('import','Imported Rouge','bottle',750);
 select pg_temp.imported('import-off','Imported Blanc','bottle',750);
 select pg_temp.imported('sigma','Οίνοσ','bottle',750);
 select pg_temp.imported('spaced','Two'||chr(160)||'Words','bottle',750);
+select pg_temp.imported('dashed','Cuvée-Rouge No1','bottle',750);
+select pg_temp.imported('dashed-off','L’Été','bottle',750);
+select pg_temp.imported('plain','Chateau Vieux','bottle',750);
+select pg_temp.imported('apart',normalize('Épine Dorée',NFD),'bottle',750);
+select pg_temp.imported('joined',normalize('Rosé Pâle',NFC),'bottle',750);
 create temporary table s_catalog as select (select count(*) from public.pilot_packages) packages,(select count(*) from public.pilot_catalog_approvals) approvals;
 set local role authenticated;
 select throws_ok($$select pg_temp.save(40,null,pg_temp.line('keg',null,null,null,'9000',null))$$,'55000','LIST_BOTTLE_ONLY','a keg has no bottle price');
@@ -170,9 +200,23 @@ select lives_ok($$select pg_temp.save(42,null,pg_temp.line('keg',null,null,null,
 
 -- 3. Replacing: what the corrected wine was here, from every source.
 insert into s_results select 'remove-import',public.pilot_list_remove(pg_temp.key(50),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('import-off'));
+insert into s_results select 'remove-dashed',public.pilot_list_remove(pg_temp.key(55),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('dashed-off'));
 select throws_ok(format($$select pg_temp.replace_with(51,'gamma',pg_temp.wine(%L),'{"state":"new"}')$$,c.wine),'PT409','LIST_TARGET_EXISTS',c.label) from (values
  ('Imported Rouge','an imported wine on the list is not listed a second time'),('imported  ROUGE','whatever the case and spaces'),('Imported Blanc','a removed one is not listed again past its removal'),
- ('Beta','nor is a wine somebody typed'),('οίνος','the two forms of a Greek letter are one name'),('ΟΊΝΟΣ','in capitals too'),('Two Words','and one kind of space is as good as another')) c(wine,label);
+ ('Beta','nor is a wine somebody typed'),('οίνος','the two forms of a Greek letter are one name'),('ΟΊΝΟΣ','in capitals too'),('Two Words','and one kind of space is as good as another'),
+ ('Cuvee Rouge No 1','accents, a dash and a digit next to a letter do not make another wine: Receiving could not tell the two apart'),('L Ete','nor past a removal'),
+ ('Béta','nor against a wine somebody typed')) c(wine,label);
+select throws_ok($$select pg_temp.replace_with(51,'gamma',pg_temp.wine('Estate Beta')||'{"producer":"Guard"}','{"state":"new"}')$$,'PT409','LIST_TARGET_EXISTS','nor does moving a word from the producer to the wine');
+reset role;
+select is((select count(*)::integer from list_internal.targets(pg_temp.id('business'),pg_temp.id('venue'),c.wine,current_date)),c.found,c.label) from (values
+ (pg_temp.wine('Cuvee Rouge No 1'),1,'the wine as it is here is found'),(pg_temp.wine('Cuvee Rouge No 1')||'{"vintageYear":2021}',0,'another vintage is another wine'),
+ (pg_temp.wine('Cuvee Rouge No 1')||'{"volumeMl":1500}',0,'another size as well'),(pg_temp.wine('Cuvee Rouge No 2'),0,'and another number'),
+ ((pg_temp.wine('Cuvee Rouge No 1')-'vintageYear')||'{"vintageKind":"unknown"}',0,'and a vintage nobody knows'),
+ (pg_temp.wine('Κρασί'),0,'two names in Greek letters are two wines'),(pg_temp.wine('Ο ί ν ο σ'),0,'and so are other words of the same letters')) c(wine,found,label);
+-- The name as Receiving makes it (answers.test.ts has the same cases for its side).
+select is(list_internal.bottle_key(c.producer,c.wine,c.kind,c.year,750),c.answer,'a bottle reads as '||c.answer) from (values
+ ('Domaine d’Été','Cuvée "No1"','year',2020,'domaine d ete cuvee no 1 2020 750 ml'),(' A&B ','3B1','non_vintage',null,'a b 3 b 1 nv 750 ml'),('X','Y','unknown',null,'x y unknown 750 ml')) c(producer,wine,kind,year,answer);
+set local role authenticated;
 select throws_ok($$select pg_temp.replace_with(51,'gamma',pg_temp.wine('Imported Rouge'),jsonb_build_object('state','listed','approvalId',pg_temp.id('import')))$$,'PT409','LIST_TARGET_EXISTS','a target seen as it is says so');
 select throws_ok($$select pg_temp.replace_with(51,'gamma',pg_temp.wine('Imported Blanc'),jsonb_build_object('state','removed','approvalId',pg_temp.id('import-off')))$$,'PT409','LIST_TARGET_EXISTS','a removed one as well');
 select throws_ok(format($$select pg_temp.replace_with(51,'gamma',pg_temp.wine(%L),jsonb_build_object('state',%L,'approvalId',pg_temp.id(%L)))$$,c.wine,c.state,c.approval),'PT409','LIST_TARGET_CHANGED',c.label) from (values
@@ -183,6 +227,11 @@ select throws_ok(format($$select pg_temp.replace_with(51,'gamma',pg_temp.wine('N
 select throws_ok($$select pg_temp.replace_with(51,'gamma',pg_temp.wine('Never Here'),null)$$,'22023','SETUP_REQUEST_INVALID','and so is none');
 select throws_ok($$select pg_temp.replace_with(51,'keg',pg_temp.wine('Never Here'),'{"state":"new"}')$$,'55000','LIST_BOTTLE_ONLY','a keg is not corrected into a bottle');
 select throws_ok($$select pg_temp.replace_with(51,'import',pg_temp.wine('imported rouge'),'{"state":"new"}')$$,'22023','LIST_SAME_WINE','an imported wine is not replaced by itself');
+-- An accent stored in one piece or in two is the same name. Taking it for another wine would leave the price behind.
+select pg_temp.save(56,null,pg_temp.line('apart',null,null,null,'6100',null)),pg_temp.save(57,null,pg_temp.line('joined',null,null,null,'6200',null));
+select throws_ok($$select pg_temp.replace_with(51,'apart',pg_temp.wine(normalize('Épine Dorée',NFC)),'{"state":"new"}')$$,'22023','LIST_SAME_WINE','a name with its accents in two pieces is not corrected into itself');
+select throws_ok($$select pg_temp.replace_with(51,'joined',pg_temp.wine(normalize('Rosé Pâle',NFD)),'{"state":"new"}')$$,'22023','LIST_SAME_WINE','nor the other way round');
+select is(array[pg_temp.price_of('apart'),pg_temp.price_of('joined')],array['6100','6200'],'and both keep their price');
 select is((select count(*)::integer from jsonb_array_elements(pg_temp.page('listed',null)->'wines') w where w.value->>'wine'='Imported Rouge'),1,'the imported wine is listed once');
 reset role;
 select ok((select count(*) from public.pilot_packages)=c.packages and (select count(*) from public.pilot_catalog_approvals)=c.approvals,'no refused replacement left a wine or an approval') from s_catalog c;
@@ -192,6 +241,18 @@ select is(pg_temp.r('replace')->>'outcome','added','a new wine is added');
 select is(pg_temp.replace_with(52,'gamma',pg_temp.wine('Never Here'),'{"state":"new"}'),pg_temp.r('replace')||'{"replayed":true}'::jsonb,'sent again it is the same answer, although its target is listed now');
 select throws_ok($$select pg_temp.replace_with(52,'gamma',pg_temp.wine('Never Here'),jsonb_build_object('state','listed','approvalId',pg_temp.r('replace')->>'approvalId'))$$,'23505','SETUP_KEY_CONFLICT','the target is part of the stored request');
 select is(pg_temp.replace_with(53,'sigma',pg_temp.wine('Οίνος'),'{"state":"new"}')#>>'{replaced,wine}','Οίνοσ','a wrong last letter can still be corrected');
+insert into s_results select 'accent',pg_temp.replace_with(54,'plain',pg_temp.wine('Château Vieux'),'{"state":"new"}');
+select is(pg_temp.r('accent')#>>'{wine,wine}','Château Vieux','and so can the accents of the wine itself');
+insert into s_ids select 'accented',(pg_temp.r('accent')->>'approvalId')::uuid;
+select throws_ok($$select pg_temp.replace_with(58,'accented',pg_temp.wine('Chateau Vieux'),'{"state":"new"}')$$,'PT409','LIST_TARGET_EXISTS','the earlier spelling is put back, not made a second time');
+
+-- A save that waited past midnight: what is on the list is asked for the day of the save, not the day the request began.
+reset role;
+update public.pilot_catalog_approvals set effective_to=current_date where id=pg_temp.id('keg');
+select is((list_internal.lock_listed_on(pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('keg'),current_date)).id,pg_temp.id('keg'),'on its last day a wine is on the list');
+select throws_ok($$select list_internal.lock_listed_on(pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('keg'),current_date+1)$$,'PT409','LIST_CHANGED','the day after it is not');
+select throws_ok($$select list_internal.lock_listed_on(pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('gamma'),current_date)$$,'PT409','LIST_CHANGED','nor is a replaced wine on any day');
+set local role authenticated;
 
 -- 4. A page of the list that starts after a wine that is not on it.
 select is(pg_temp.names(pg_temp.page('listed',pg_temp.id('beta-package'))) @> array['Never Here'],true,'an owner pages on from a listed wine');
@@ -249,10 +310,15 @@ reset role;
 
 -- What a save is checked against is read after the lock. Comments are taken out first.
 create function pg_temp.source(f text) returns text language sql stable as $$ select regexp_replace(prosrc,'[-]{2}[^\n]*','','g') from pg_proc where oid=f::regprocedure $$;
-select ok(pg_temp.source('public.pilot_set_wine_prices(uuid,uuid,uuid,text,text,jsonb)') ~ 'list_internal\.begin_write\(.*list_internal\.venue_terms\(.*clock_timestamp\(\).*in_force:=.*into planned .*insert into public\.pilot_wine_prices',
+select ok(pg_temp.source('public.pilot_set_wine_prices(uuid,uuid,uuid,text,text,jsonb)') ~ 'list_internal\.begin_write\(.*list_internal\.venue_terms\(.*at_time:=clock_timestamp\(\).*list_internal\.lock_listed_on\([^;]*at_time::date\).*in_force:=.*into planned .*insert into public\.pilot_wine_prices',
  'a price save reads the time zone, the moment, the price in force and the plan under the lock');
-select ok(pg_temp.source('public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb,jsonb)') ~ 'list_internal\.begin_write\(.*list_internal\.lock_listed\(.*list_internal\.targets\(.*public\.pilot_setup_add_wines\(',
+select ok(pg_temp.source('public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb,jsonb)') ~ 'list_internal\.begin_write\(.*at_time:=clock_timestamp\(\).*list_internal\.lock_listed_on\([^;]*at_time::date\).*list_internal\.targets\([^;]*at_time::date\).*public\.pilot_setup_add_wines\(',
  'a replacement looks for its target under the lock');
+select ok(pg_temp.source('public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean)') ~ 'statement_timestamp' and pg_temp.source('public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean)') !~ 'clock_timestamp',
+ 'one read of prices has one moment, as a stable function must');
+select ok(coalesce(p.proconfig,'{}')@>array['search_path=""'] and not has_function_privilege('anon',p.oid,'EXECUTE') and not has_function_privilege('authenticated',p.oid,'EXECUTE')
+  and not has_function_privilege('service_role',p.oid,'EXECUTE'),f||' has an empty search path and no caller from outside')
+ from unnest(array['list_internal.target_valid(jsonb)','list_internal.bottle_key(text,text,text,integer,integer)','list_internal.targets(uuid,uuid,jsonb,date)','list_internal.lock_listed_on(uuid,uuid,uuid,date)']) f join pg_proc p on p.oid=f::regprocedure;
 
 -- The row guard of supabase/migrations/down/0185_wine_list_guards.down.sql, word for word (compared in scripts/db/sql-suites.test.mjs).
 select throws_ok($down$
@@ -261,5 +327,21 @@ do $$begin
  raise exception using errcode='55000',message='WINE_LIST_GUARDS_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
 $down$,'55000','WINE_LIST_GUARDS_DOWN_REQUIRES_NO_ROWS','the way back is closed once an answer is stored that the older functions cannot give again');
+
+-- Each kind of stored answer on its own. The changes and the guard run in one inner step that is always undone, so nothing
+-- is deleted; NOT_REFUSED means the guard let the down file go on.
+create function pg_temp.guard_after(p_setup text,p_guard text) returns text language plpgsql as $$
+begin
+ begin execute p_setup;execute p_guard;raise exception 'NOT_REFUSED';
+ exception when others then return sqlerrm;end;
+end $$;
+select is(pg_temp.guard_after(c.setup,$guard$do $$begin
+ if exists(select 1 from public.pilot_list_requests where (kind='replace' and request ? 'target') or (kind='set_prices' and jsonb_path_exists(request,'$.lines[*].expectedCurrentPriceId'))) then
+ raise exception using errcode='55000',message='WINE_LIST_GUARDS_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$guard$),c.answer,c.label) from (values
+ ('delete from public.pilot_list_requests where kind<>''replace''','WINE_LIST_GUARDS_DOWN_REQUIRES_NO_ROWS','a stored replacement alone is enough to refuse'),
+ ('delete from public.pilot_list_requests where kind<>''set_prices'' or request#>''{lines,0,expectedCurrentPriceId}''<>''null''::jsonb','WINE_LIST_GUARDS_DOWN_REQUIRES_NO_ROWS','and so is a price save, also one that saw no price'),
+ ('update public.pilot_list_requests set request=request-''target'' where kind=''replace'';
+   update public.pilot_list_requests set request=jsonb_set(request,''{lines}'',(select jsonb_agg(l.value-''expectedCurrentPriceId'') from jsonb_array_elements(request->''lines'') l)) where kind=''set_prices''','NOT_REFUSED','with only answers the older functions gave the way back is open')) c(setup,answer,label);
 
 select * from finish();

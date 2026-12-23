@@ -1,7 +1,9 @@
 -- Down 0185: refuse while any price save or replacement made through it is stored: the older functions cannot answer the
--- same request again. On a database without them the 0180 and 0181 functions return word for word, with one difference
--- on purpose: pilot_read_wine_prices keeps to wines on the list now, for owners too, so that going back does not show
--- the prices of removed wines again. The other checks of 0185 are gone after this, so the server code goes back with it.
+-- same request again. On a database without them the 0180 and 0181 functions return word for word, with two differences on
+-- purpose, so that going back does not show removed wines again: pilot_read_wine_prices keeps to wines on the list now, for
+-- owners too, and pilot_read_wine_list stays as 0185 left it, so a page cannot be asked for after a removed wine except by an
+-- owner. It needs nothing else of 0185, and the down file of 0180 drops it. The other checks of 0185 are gone after this, so
+-- the server code goes back with it.
 -- The grant gate comes first, and the table after it, so a save in progress finishes first.
 select scope_internal.grant_membership_gate(true);
 lock table public.pilot_list_requests in access exclusive mode;
@@ -12,8 +14,9 @@ end $$;
 drop function public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean);
 drop function public.pilot_set_wine_prices(uuid,uuid,uuid,text,text,jsonb);
 drop function public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb,jsonb);
-drop function list_internal.targets(uuid,uuid,jsonb);
-drop function list_internal.name_key(text);
+drop function list_internal.targets(uuid,uuid,jsonb,date);
+drop function list_internal.bottle_key(text,text,text,integer,integer);
+drop function list_internal.lock_listed_on(uuid,uuid,uuid,date);
 drop function list_internal.target_valid(jsonb);
 
 create or replace function list_internal.price_line_valid(p jsonb) returns boolean
@@ -71,50 +74,6 @@ begin
   'wine',list_internal.wine(new_package),'replaced',list_internal.wine(a.package_id),'outcome',line->>'outcome');
  insert into public.pilot_list_requests(actor_id,kind,request_key,business_id,request,result) values(s.actor,'replace',p_request_key,p_business_id,req,result_value);
  return result_value||jsonb_build_object('replayed',false);
-end $$;
-
-create or replace function public.pilot_read_wine_list(p_business_id uuid,p_venue_id uuid,p_view text,p_search text,p_after uuid,p_limit integer)
-returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare owner_reads boolean;words text[];page jsonb;total bigint;more boolean;
-begin
- perform list_internal.require_reader(p_business_id,p_venue_id);
- owner_reads:=list_internal.reads_as_owner(p_business_id);
- if p_view is null or p_view not in ('listed','removed') or p_limit is null or p_limit not between 1 and 100 or char_length(coalesce(p_search,''))>200
- or (p_after is not null and not exists(select 1 from public.pilot_catalog_approvals x where x.package_id=p_after and x.business_id=p_business_id and x.venue_id=p_venue_id)) then
-  raise exception using errcode='22023',message='SETUP_REQUEST_INVALID';end if;
- if p_view='removed' and not owner_reads then raise exception using errcode='42501',message='SETUP_NOT_OWNER';end if;
- words:=array_remove(string_to_array(list_internal.fold(p_search),' '),'');
- with newest as (
-  -- At most one approval per package and venue is not withdrawn (0151); it comes first, then the last one withdrawn.
-  select distinct on (x.package_id) x.id,x.package_id,x.withdrawn_at,x.effective_to,
-   x.withdrawn_at is null and x.effective_from<=current_date and (x.effective_to is null or x.effective_to>=current_date) listed
-  from public.pilot_catalog_approvals x where x.business_id=p_business_id and x.venue_id=p_venue_id
-  order by x.package_id,x.withdrawn_at desc nulls first,x.id
- ), named as (
-  select n.*,list_internal.fold(pr.name) producer_key,list_internal.fold(w.name) wine_key,coalesce(r.vintage_year,0)::integer year_key,k.volume_ml,
-   list_internal.fold(pr.name||' '||w.name||' '||case r.vintage_kind when 'year' then r.vintage_year::text when 'non_vintage' then 'nv non-vintage' else 'vintage not known' end
-    ||' '||k.volume_ml||' ml '||k.volume_ml||'ml') haystack
-  from newest n join public.pilot_packages k on k.id=n.package_id join public.pilot_releases r on r.id=k.release_id
-  join public.pilot_wines w on w.id=r.wine_id join public.pilot_producers pr on pr.id=w.producer_id
- ), matching as (
-  select * from named n where n.listed=(p_view='listed') and not exists(select 1 from unnest(words) q where strpos(n.haystack,q)=0)
- ), after_cursor as (
-  select m.* from matching m where p_after is null or (m.producer_key,m.wine_key,m.year_key,m.volume_ml,m.package_id)
-   >(select c.producer_key,c.wine_key,c.year_key,c.volume_ml,c.package_id from named c where c.package_id=p_after)
-  order by m.producer_key,m.wine_key,m.year_key,m.volume_ml,m.package_id limit p_limit+1
- ), numbered as (
-  select c.*,row_number() over(order by c.producer_key,c.wine_key,c.year_key,c.volume_ml,c.package_id) n from after_cursor c
- )
- select (select count(*) from matching),(select count(*)>p_limit from numbered),
-  coalesce((select jsonb_agg(list_internal.wine(c.package_id)||jsonb_build_object('approvalId',c.id,
-    'removedAt',case when not c.listed then coalesce(pg_catalog.to_char(c.withdrawn_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-     case when c.effective_to<current_date then c.effective_to::text||'T00:00:00.000Z' end) end,
-    'replacedBy',case when owner_reads and not c.listed then (select list_internal.wine(x.new_package_id) from public.pilot_list_replacements x where x.old_approval_id=c.id) end,
-    'replaces',case when owner_reads and c.listed then (select list_internal.wine(x.old_package_id) from public.pilot_list_replacements x where x.new_approval_id=c.id
-     order by x.created_at desc,x.id limit 1) end) order by c.n) from numbered c where c.n<=p_limit),'[]'::jsonb)
-  into total,more,page;
- return jsonb_build_object('version',1,'businessId',p_business_id,'venueId',p_venue_id,'view',p_view,'canEdit',owner_reads,'total',total,
-  'wines',page,'nextCursor',case when more then page->-1->>'packageId' end);
 end $$;
 
 create function public.pilot_set_wine_prices(p_request_key uuid,p_business_id uuid,p_venue_id uuid,p_currency text,p_lines jsonb)

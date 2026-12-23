@@ -35,7 +35,8 @@ create function pg_temp.series(p_serving text,p_pour integer) returns jsonb lang
   and (x.value->>'pourMl')::integer is not distinct from p_pour $$;
 create function pg_temp.beta(p_pour integer) returns jsonb language sql as $$ select x.value from jsonb_array_elements(pg_temp.read()->'prices') x
  where x.value->>'packageId'=pg_temp.id('beta-package')::text and (x.value->>'pourMl')::integer=p_pour $$;
-create function pg_temp.local_time(p interval) returns text language sql as $$ select to_char((clock_timestamp()+p) at time zone 'Europe/Paris','YYYY-MM-DD"T"HH24:MI') $$;
+-- Noon: the clocks never change then.
+create function pg_temp.local_time(p interval) returns text language sql as $$ select to_char(date_trunc('day',(clock_timestamp()+p) at time zone 'Europe/Paris')+interval '12 hours','YYYY-MM-DD"T"HH24:MI') $$;
 
 set local role authenticated;
 select pg_temp.as_user(1);
