@@ -194,7 +194,7 @@ async function readWindow(
     return {
       status: "available", isSyntheticDemo: false, posIncluded: includePos, windowSource: "empty", unmappedPos,
       scope, openingAt: openingBefore(requestedCutoff ?? nowIso, requestedOpening), cutoff: requestedCutoff ?? nowIso,
-      inputSha256: null, packages: [], unmappedCount: 0, exceptions: [], result: null,
+      inputSha256: null, packages: [], unmappedCount: null, exceptions: [], result: null,
     };
   }
   if (committed.length === 0) {
@@ -344,7 +344,7 @@ async function readWindow(
     openingAt: first ?? fallback, cutoff: last,
     inputSha256: reconciledShown ? hashRuns(runs, allPackages) : null,
     ...(summary.unavailableReason ? { unavailableReason: summary.unavailableReason } : {}),
-    packages, unmappedCount: 0, exceptions,
+    packages, unmappedCount: null, exceptions,
     // One calculation has one full result. With several, or for one package only, the rows are the
     // answer: a full result would also hold the packages that were not asked for.
     result: !packageFilter && runs.length === 1 ? runs[0].result : null,

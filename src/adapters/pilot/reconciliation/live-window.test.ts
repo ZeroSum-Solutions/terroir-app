@@ -24,6 +24,7 @@ describe("readLiveReconciliationWindow", () => {
     expect(view.isSyntheticDemo).toBe(false);
     expect(view.posIncluded).toBe(true);
     expect(view.unmappedPos).toMatchObject({ status: "unavailable", reason: expect.stringMatching(/unmapped/i) });
+    expect(view.unmappedCount).toBeNull();
     expect(view.openingAt).toBe(OPEN_AT);
     expect(view.cutoff).toBe(CLOSE_AT);
     expect(view.packages).toHaveLength(1);
@@ -92,6 +93,7 @@ describe("readLiveReconciliationWindow", () => {
     expect(view.status).toBe("unavailable");
     expect(view.posIncluded).toBe(false);
     expect(view.unmappedPos).toMatchObject({ status: "unavailable", reason: expect.stringMatching(/not assigned/i) });
+    expect(view.unmappedCount).toBeNull();
     expect(view.unavailableReason).toMatch(/POS reconciliation access/i);
     expect(view.packages[0]).toMatchObject({ status: "unavailable", counted: 4500 });
   });

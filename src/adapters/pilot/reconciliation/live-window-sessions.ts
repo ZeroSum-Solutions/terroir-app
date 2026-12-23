@@ -72,7 +72,7 @@ export function unavailableView(
     status: "unavailable", isSyntheticDemo: false, posIncluded, windowSource,
     unmappedPos: unmappedCompleteness(posIncluded),
     scope, openingAt, cutoff, inputSha256: null, unavailableReason: reason,
-    packages: [], unmappedCount: 0, exceptions: [], result: null,
+    packages: [], unmappedCount: null, exceptions: [], result: null,
   };
 }
 

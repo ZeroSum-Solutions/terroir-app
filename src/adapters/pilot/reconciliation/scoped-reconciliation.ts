@@ -110,7 +110,8 @@ export type ScopedReconciliationView = {
   inputSha256: string | null;
   unavailableReason?: string;
   packages: ScopedPackageReconciliation[];
-  unmappedCount: number;
+  /** Sale lines with no wine matched to them. Null when they could not be read, which is not zero. */
+  unmappedCount: number | null;
   exceptions: ReconciliationResult["exceptions"];
   result: ReconciliationResult | null;
 };
