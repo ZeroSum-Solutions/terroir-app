@@ -85,6 +85,9 @@ const find = (page: Element, text: string) => [...page.querySelectorAll("button"
 const press = async (page: Element, text: string) => { await act(async () => find(page, text)!.click()); await settle(); };
 const alert = (page: Element) => page.querySelector("[role=alert]")?.textContent;
 const status = (page: Element) => page.querySelector("[role=status]")?.textContent;
+/** What someone looking at the page can read: nothing inside a hidden part. */
+const visible = (page: Element) => { const copy = page.cloneNode(true) as Element; copy.querySelectorAll("[hidden]").forEach((part) => part.remove()); return copy; };
+const out = (part: Element) => part.closest("[hidden][inert]") !== null;
 const shown = (page: Element) => [...page.querySelectorAll("dd")].map((item) => item.textContent);
 const returnToTab = async (reason?: string) => {
   await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason } })); });
@@ -242,16 +245,16 @@ describe("a save that changed underneath", () => {
 
   it("does not let an older read undo what a newer answer showed", async () => {
     const page = await mount(), slow = later<Response>();
-    const old = { ...room(), accountId: account };
+    // The read that follows the first save is slow, and a second save is made meanwhile.
     onRead = () => slow.promise;
-    await returnToTab("visibility");
-    onRead = (answer) => answer();
     await saveCurrency(page, "EUR");
-    expect(field(page, "Currency").value).toBe("EUR");
-    await slow.open(Response.json(old));
-    expect(field(page, "Currency").value).toBe("EUR");
+    const old = { ...room(), accountId: account };
+    onRead = (answer) => answer();
     await saveCurrency(page, "GBP");
-    expect(saves[1].expectedVersion).toBe(1);
+    await slow.open(Response.json(old));
+    expect(field(page, "Currency").value).toBe("GBP");
+    await saveCurrency(page, "USD");
+    expect(saves[2].expectedVersion).toBe(2);
   });
 
   it("takes a newer version from a read that was asked for earlier", async () => {
@@ -651,6 +654,144 @@ describe("a save with no answer", () => {
   });
 });
 
+describe("a return to the tab", () => {
+  const several = () => { contexts = [place(2, "Dining room"), place(3, "Terrace")]; };
+
+  it("hides the page the moment someone comes back, before the check answers, and gives the choices and focus back", async () => {
+    several();
+    nav.query = `businessId=${id(1)}&venueId=${id(2)}`;
+    const page = await mount(), slow = later<void>();
+    await choose(page, "Currency", "EUR");
+    const chosen = field(page, "Currency");
+    chosen.focus();
+    onRead = async (answer) => { await slow.promise; return answer(); };
+    let atOnce = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); atOnce = out(chosen); });
+    expect(atOnce).toBe(true);
+    await settle();
+    expect(status(page)).toBe("Checking your account…");
+    expect(visible(page).textContent).not.toMatch(/Dining room|Terrace|EUR/);
+    chosen.blur(); // a browser takes the focus off what it hides
+    await slow.open();
+    expect(visible(page).textContent).toContain("Dining room");
+    expect(field(page, "Currency")).toBe(chosen);
+    expect(chosen.value).toBe("EUR");
+    expect(document.activeElement).toBe(chosen);
+  });
+
+  it.each([
+    ["the venues", "gets no answer", () => { readFails = true; }],
+    ["the settings", "are busy", () => { onRead = () => refusal("SETUP_BUSY", "Busy.", 503); }],
+  ])("keeps the page hidden when %s %s, and tries again when asked", async (_what, _how, broken) => {
+    const page = await mount();
+    await choose(page, "Currency", "EUR");
+    const chosen = field(page, "Currency");
+    broken();
+    for (const again of [() => returnToTab("visibility"), () => press(page, "Try again")]) {
+      await again();
+      expect(out(chosen)).toBe(true);
+      expect(visible(page).textContent).not.toContain("Dining room");
+      expect(alert(page)).toContain("Anything you typed is still here.");
+    }
+    expect(requestWorkspaceNavigation("/pilot")).toBe(false);
+    readFails = false;
+    onRead = (answer) => answer();
+    await press(page, "Try again");
+    expect(field(page, "Currency")).toBe(chosen);
+    expect(out(chosen)).toBe(false);
+    expect(chosen.value).toBe("EUR");
+    expect(alert(page)).toBeUndefined();
+    expect(page.contains(document.activeElement)).toBe(true);
+  });
+
+  it("lets someone clear their choices and leave when the check fails, but never while a save is being sent", async () => {
+    const page = await mount(), answer = later<Response>();
+    await choose(page, "Currency", "EUR");
+    readFails = true;
+    await returnToTab("visibility");
+    await press(page, "Clear what I typed");
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    expect(closing()).toBe(true);
+    readFails = false;
+    await press(page, "Try again");
+    expect(field(page, "Currency").value).toBe("");
+    onSave = () => answer.promise;
+    await saveCurrency(page, "GBP");
+    readFails = true;
+    await returnToTab("visibility");
+    await press(page, "Clear what I typed");
+    expect(requestWorkspaceNavigation("/pilot")).toBe(false);
+    await answer.open(commit(saves[0]));
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    expect(visible(page).textContent).not.toContain("Dining room");
+    readFails = false;
+    await press(page, "Try again");
+    expect(field(page, "Currency").value).toBe("GBP");
+  });
+
+  it("gives the page the focus when a save was answered meanwhile and its button is gone", async () => {
+    const page = await mount(), answer = later<Response>(), slow = later<void>();
+    onSave = () => answer.promise;
+    await choose(page, "Currency", "EUR");
+    await press(page, "Check changes");
+    find(page, "Save these settings")!.focus();
+    await press(page, "Save these settings");
+    onRead = async (read) => { await slow.promise; return read(); };
+    await returnToTab("visibility");
+    (document.activeElement as HTMLElement).blur();
+    await answer.open(commit(saves[0]));
+    (document.activeElement as HTMLElement).blur(); // a browser can't put the focus on something hidden
+    await slow.open();
+    expect(status(page)).toBe("Saved.");
+    expect(document.activeElement).not.toBe(document.body);
+    expect(page.contains(document.activeElement)).toBe(true);
+  });
+
+  it("hides the list of venues too, and has nothing to clear there", async () => {
+    several();
+    const page = await mount();
+    expect(visible(page).textContent).toContain("Terrace");
+    readFails = true;
+    await returnToTab("visibility");
+    expect(visible(page).textContent).not.toMatch(/Dining room|Terrace/);
+    expect(find(page, "Clear what I typed")).toBeUndefined();
+    readFails = false;
+    await press(page, "Try again");
+    expect(visible(page).textContent).toContain("Terrace");
+  });
+
+  it("shows nothing of the earlier account when the check fails and then names another", async () => {
+    const page = await mount();
+    await choose(page, "Currency", "EUR");
+    readFails = true;
+    await returnToTab("visibility");
+    readFails = false;
+    account = id(people + 1);
+    contexts = [place(3, "Terrace")];
+    await press(page, "Try again");
+    expect(page.querySelector("h2")?.textContent).toBe("Terrace");
+    expect(page.textContent).not.toContain("Dining room");
+    expect(field(page, "Currency").value).toBe("");
+  });
+
+  it("asks for a sign-in when the session has ended", async () => {
+    const page = await mount();
+    onList = () => refusal("HTTP_401", "Sign in again to continue.", 401);
+    await returnToTab("visibility");
+    expect(page.textContent).toContain("Sign in to see venue settings.");
+    expect(page.querySelector("select")).toBeNull();
+  });
+});
+
+it("tries again when asked after a page that could not be opened", async () => {
+  readFails = true;
+  const page = await mount();
+  expect(alert(page)).toBeTruthy();
+  readFails = false;
+  await press(page, "Try again");
+  expect(page.querySelector("h2")?.textContent).toBe("Dining room");
+});
+
 describe("moving between venues and accounts", () => {
   it("asks which venue when there are several, and keeps unsaved choices from being left behind", async () => {
     contexts = [place(2, "Dining room"), place(3, "Terrace")];
@@ -696,13 +837,9 @@ describe("moving between venues and accounts", () => {
     expect(page.querySelector("select")).toBeNull();
   });
 
-  it("keeps the choices when a check on return gets no answer, and drops them when the account changes", async () => {
+  it("drops the choices when the account changes", async () => {
     const page = await mount();
     await choose(page, "Currency", "EUR");
-    readFails = true;
-    await returnToTab("visibility");
-    expect(field(page, "Currency").value).toBe("EUR");
-    readFails = false;
     await returnToTab();
     expect(field(page, "Currency").value).toBe("");
   });

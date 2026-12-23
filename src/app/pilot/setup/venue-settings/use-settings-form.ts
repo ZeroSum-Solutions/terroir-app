@@ -16,6 +16,8 @@ export type FormProps = {
   onSaved: (settings: VenueSettingsView) => void;
   /** Another account is signed in now, so this one's page has to go. */
   onSomeoneElse: (message: string) => void;
+  /** Grows when the person asks to drop their choices while the page is hidden. A save on its way still holds the page. */
+  cleared: number;
 };
 /** What the person has chosen, and the stored settings they chose it from. A save names that version. */
 type Draft = { from: VenueSettingsView; values: VenueSettingsValues };
@@ -46,13 +48,14 @@ function savedNotice(version: number, settings: VenueSettingsView): Notice {
   return { tone: "ok", text, stored: false, canCheck: false };
 }
 
-export function useSettingsForm({ settings, refresh, onSaved, onSomeoneElse }: FormProps) {
+export function useSettingsForm({ settings, refresh, onSaved, onSomeoneElse, cleared }: FormProps) {
   const [step, setStep] = useState<"edit" | "check">("edit");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   /** The version the last save was confirmed as. */
   const [saved, setSaved] = useState<number | null>(null);
+  const [clearedAt, setClearedAt] = useState(cleared);
   const working = useRef(false);
   const answerGuard = useAnswerGuard();
 
@@ -85,6 +88,11 @@ export function useSettingsForm({ settings, refresh, onSaved, onSomeoneElse }: F
   function startOver() {
     setDraft(null);
     moveOn("edit");
+  }
+
+  if (clearedAt !== cleared) {
+    setClearedAt(cleared);
+    startOver();
   }
 
   /** One send or check at a time. It always ends, and touches nothing once the page or the session has moved on. */

@@ -12,17 +12,18 @@ import { useSettingsForm, type FormProps } from "./use-settings-form";
  * One venue's settings. Everyone reads them; an owner edits, checks each change against what is stored, then saves.
  * A save that was refused, or got no answer, keeps the person's own choices for another look beside what is stored now.
  */
-export function VenueSettingsPanel({ venueName, onFinished, ...props }: FormProps & { venueName: string; onFinished: () => void }) {
+export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: FormProps & { venueName: string; /** Nothing in a hidden page can take the focus. */ hidden: boolean; onFinished: () => void }) {
   const { settings } = props;
   const form = useSettingsForm(props);
   const { step, from, values, changes, busy, notice, unfinished } = form;
   const heading = useRef<HTMLHeadingElement>(null);
   const shownStep = useRef(step);
-  // Moving between steps replaces the buttons, so the focus goes to the heading of what is shown.
+  // Moving between steps replaces the buttons, so the focus goes to the heading of what is shown, once it is.
   useEffect(() => {
+    if (hidden) return;
     if (shownStep.current !== step) heading.current?.focus();
     shownStep.current = step;
-  }, [step]);
+  }, [step, hidden]);
   useEffect(() => { if (!unfinished) onFinished(); }, [unfinished, onFinished]);
 
   const message = notice ? <>
