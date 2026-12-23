@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { addWinesResultSchema, SETUP_WINE_BATCH_LIMIT, wineLineSchema, type AddWinesResult, type WineLine } from "@/domains/setup/onboarding-contract";
 import { describeVintage, describeVolume, keptRows, parseWineList, wineIdentity, type WineProblem } from "@/domains/setup/wine-csv";
-import { INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useHeldReason, useLeaveGuard } from "./setup-api";
+import { INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useHeldReason, useLeaveGuard, useOnClear } from "./setup-api";
 import { WineLineForm } from "./wine-line-form";
 
 type Reviewed = { line: WineLine; assumedSize: boolean };
@@ -30,7 +30,7 @@ function resultLine(result: AddWinesResult): string {
   return `Saved to the wine list: ${parts.join(", ")}.`;
 }
 
-export function WineEntry({ account, businessId, venueId, venueName, onSaved }: { account: string; businessId: string; venueId: string; venueName: string; onSaved: () => void }) {
+export function WineEntry({ account, businessId, venueId, venueName, cleared, onSaved }: { account: string; businessId: string; venueId: string; venueName: string; cleared: number; onSaved: () => void }) {
   const slot = `wines:${venueId}`;
   const [draft, setDraftState] = useState<Draft>(() => storedDraft(account, slot));
   const [typeOpen] = useState(() => draft.review.length === 0);
@@ -61,6 +61,10 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
     setMessage(null);
     saveDraft(account, slot, next.review.length === 0 && next.paste === "" ? null : JSON.stringify(next));
   }
+
+  /** The rows a save leaves in the box. Clearing them while it is on its way empties this, so its answer can't bring them back. */
+  const rowsLeft = useRef("");
+  useOnClear(cleared, () => { rowsLeft.current = ""; setDraft({ paste: "", review: [] }); setProblems([]); setUnsaved(null); });
 
   function addToReview(items: Reviewed[], paste: string): WineProblem[] {
     const seen = new Set(draft.review.map((item) => wineIdentity(item.line)));
@@ -99,6 +103,7 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
     setMessage(null);
     setUnsaved(null);
     const current = answerGuard();
+    rowsLeft.current = draft.paste;
     const sent = await sendSetup("/api/pilot/setup/wines", addWinesResultSchema, { body: { requestKey: requestKeyFor(account, slot, body), ...body } });
     if (!current()) return;
     setBusy(false);
@@ -106,7 +111,7 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
     setMessage(null);
     setUnsaved(sent.ok ? null : sent.message);
     if (!sent.ok) return;
-    setDraft({ paste: draft.paste, review: [] });
+    setDraft({ paste: rowsLeft.current, review: [] });
     setProblems((items) => items.filter((problem) => problem.retry));
     setResult(sent.data);
     onSaved();
@@ -117,7 +122,7 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
     <div className="grid gap-lg">
       <details className="rounded-card border border-rule p-md" open={typeOpen}>
         <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Type one wine</summary>
-        <div className="mt-sm"><WineLineForm disabled={busy} onAdd={addTyped} onTyping={setTyping} /></div>
+        <div className="mt-sm"><WineLineForm key={cleared} disabled={busy} onAdd={addTyped} onTyping={setTyping} /></div>
       </details>
       <details className="rounded-card border border-rule p-md" open={pasteOpen}>
         <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium focus-ring">Paste a list</summary>
@@ -159,6 +164,7 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
           </PressButton>
         </section>
       ) : null}
+      {busy && draft.review.length === 0 && !message ? <p role="status" className="text-control text-ink-soft">Your wines are still being saved.</p> : null}
       {unsaved ? <p role="alert" className="text-control text-risk-ink">{unsaved}</p> : null}
       {message ? <p ref={reason} role="alert" className="text-control text-risk-ink">{message}</p> : null}
       {result ? <p role="status" className="rounded-card border border-ready-ink bg-ready-wash p-md text-control text-ready-ink">{resultLine(result)}</p> : null}

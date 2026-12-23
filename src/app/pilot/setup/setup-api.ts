@@ -211,6 +211,19 @@ export function useHeldReason() {
   return { reason, show: useCallback(() => setRefusals((value) => value + 1), []) };
 }
 
+/**
+ * Runs `clear` when the person asks to drop what they typed, which is when `cleared` grows. A form clears its own
+ * fields and stays on the page, so a send on its way still holds it and still gets its answer.
+ */
+export function useOnClear(cleared: number, clear: () => void): void {
+  const seen = useRef(cleared);
+  useEffect(() => {
+    if (seen.current === cleared) return;
+    seen.current = cleared;
+    clear();
+  });
+}
+
 /** One place name per line; blank lines are ignored. */
 export function placeLines(text: string): string[] {
   return text.split(/\r\n|\n|\r/).map((line) => line.trim()).filter((line) => line !== "");

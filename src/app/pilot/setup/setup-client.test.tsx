@@ -570,6 +570,71 @@ describe("restaurant setup", () => {
     } finally { full.mockRestore(); Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
   });
 
+  it.each([
+    ["a half-typed wine", ["Producer"]],
+    ["pasted rows", ["Rows to read"]],
+    ["a venue's new name and rooms", ["Venue name", "Add rooms"]],
+    ["another venue", ["New venue name", "Its rooms"]],
+    ["a new restaurant", ["Restaurant name", "First venue"]],
+  ])("lets someone clear %s, then leave or sign out, when the account check fails", async (what, labels) => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    if (what === "a new restaurant") routes["GET /api/pilot/setup"] = () => Response.json(empty);
+    const container = await mount(), working = routes["GET /api/pilot/setup"];
+    const before = labels.map((label) => field(container, label).value);
+    for (const label of labels) await act(async () => type(field(container, label), "Half typed"));
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await act(async () => { visibilityCheck(); }); await settle();
+    await act(async () => { expect(requestWorkspaceNavigation("sign-out")).toBe(false); });
+    await act(async () => button(visible(container), "Clear what I typed") && button(container, "Clear what I typed").click());
+    for (const place of ["/pilot/service", "sign-out"]) expect(requestWorkspaceNavigation(place)).toBe(true);
+    expect(sessionStorage.length).toBe(0);
+    routes["GET /api/pilot/setup"] = working;
+    await act(async () => button(container, "Try again").click()); await settle();
+    expect(labels.map((label) => field(container, label).value)).toEqual(before);
+  });
+
+  it.each([
+    ["succeeds", () => Response.json({ version: 1, kind: "add_wines", businessId: id(1), venueId: id(2), wines: [], added: 1, alreadyListed: 0, listedAgain: 0, replayed: false }), "Saved to the wine list: 1 added."],
+    ["fails", () => Response.json({ message: "The save got no answer." }, { status: 503 }), "The save got no answer."],
+  ])("still holds the page for a save on its way after clearing, and says how it ended when it %s", async (_how, reply, words) => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    let answer: (value: Response) => void = () => undefined;
+    routes["POST /api/pilot/setup/wines"] = () => new Promise<Response>((done) => { answer = done; });
+    const container = await mount(), working = routes["GET /api/pilot/setup"];
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,Village Rouge,2020,750 ml\n,No producer,2020,750 ml"));
+    await act(async () => button(container, "Read these rows").click());
+    await act(async () => type(field(container, "Producer"), "Half Typed Estate"));
+    await act(async () => button(container, "Save 1 wine").click());
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await act(async () => { visibilityCheck(); }); await settle();
+    await act(async () => button(container, "Clear what I typed").click());
+    for (const place of ["/pilot/service", "sign-out"]) await act(async () => { expect(requestWorkspaceNavigation(place)).toBe(false); });
+    routes["GET /api/pilot/setup"] = working;
+    await act(async () => button(container, "Try again").click()); await settle();
+    expect(visible(container).textContent).toContain("Your wines are still being saved.");
+    await act(async () => answer(reply())); await settle();
+    expect(visible(container).textContent).toContain(words);
+    expect(visible(container).textContent).not.toContain("still being saved");
+    // The answer brings nothing cleared back.
+    expect([field(container, "Rows to read").value, field(container, "Producer").value]).toEqual(["", ""]);
+    expect(requestWorkspaceNavigation("sign-out")).toBe(true);
+  });
+
+  it("clears an unknown save outcome with the wines it was about", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    routes["POST /api/pilot/setup/wines"] = () => Promise.reject(new TypeError("offline"));
+    const container = await mount();
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,Village Rouge,2020,750 ml"));
+    await act(async () => button(container, "Read these rows").click());
+    await act(async () => button(container, "Save 1 wine").click()); await settle();
+    expect(container.textContent).toContain("don't know if this was saved");
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await act(async () => { visibilityCheck(); }); await settle();
+    await act(async () => button(container, "Clear what I typed").click());
+    expect(container.textContent).not.toContain("don't know if this was saved");
+    expect(requestWorkspaceNavigation("sign-out")).toBe(true);
+  });
+
   it("lets an owner of two restaurants choose which one to set up, and names it", async () => {
     const second = { businessId: id(4), businessName: "Second Table", venues: [{ ...venue, venueId: id(5), venueName: "Patio" }] };
     routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, owned: [...owned.owned, second] }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
