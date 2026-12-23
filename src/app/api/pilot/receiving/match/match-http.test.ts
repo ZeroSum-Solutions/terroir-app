@@ -7,7 +7,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock }));
 const listApproved = vi.hoisted(() => vi.fn());
 vi.mock("@/adapters/pilot/receiving-catalog", () => ({ createApprovedCatalogAdapter: () => ({ listApproved }) }));
 
-import { matchDelivery } from "./match-http";
+import { MATCH_BODY_LIMIT, matchDelivery } from "./match-http";
 
 const uuid = (group: string, n: number) => `${group}0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const row = (n: number, text = "Example Estate River Red 2019 750ml") => ({ id: uuid("6", n), text });
@@ -55,6 +55,11 @@ describe("POST /api/pilot/receiving/match", () => {
     expect(listApproved).toHaveBeenCalledTimes(1);
     expect(listApproved).toHaveBeenCalledWith({ businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 });
   });
+  it("compares the producer and wine columns with their own fields", async () => {
+    listApproved.mockResolvedValue([approved(1, { producerName: "River Red", wineName: "Example Estate" })]);
+    const { matches } = await (await matchDelivery(post({ rows: [{ ...row(1), producer: "Example Estate", wine: "River Red" }] }))).json();
+    expect(matches[0].preselected).toBe(false);
+  });
   it("never returns another venue's wines, even if the catalog read returned some", async () => {
     listApproved.mockResolvedValue([approved(2, { venueId: FAKE_VENUE_B1 }), approved(3, { businessId: FAKE_BUSINESS_B })]);
     expect((await (await matchDelivery(post({ rows: [row(1)] }))).json()).matches).toEqual([{ id: uuid("6", 1), preselected: false, suggestions: [] }]);
@@ -66,10 +71,10 @@ describe("POST /api/pilot/receiving/match", () => {
   });
   it("refuses a body it can't use before reading the catalog", async () => {
     for (const body of [{}, { rows: [] }, { rows: Array.from({ length: 101 }, (_, index) => row(index)) }, { rows: [row(1), row(1)] }, { rows: [row(1, "  ")] }, { rows: [row(1, "x".repeat(201))] },
-      { rows: [{ ...row(1), venueId: FAKE_VENUE_B1 }] }, { rows: [row(1)], venueId: FAKE_VENUE_B1 }, { rows: [{ id: "1", text: "Red" }] }, "not json"]) {
+      { rows: [{ ...row(1), venueId: FAKE_VENUE_B1 }] }, { rows: [row(1)], venueId: FAKE_VENUE_B1 }, { rows: [{ id: "1", text: "Red" }] }, { rows: [{ ...row(1), producer: "Example Estate" }] }, { rows: [{ ...row(1), producer: "x".repeat(401), wine: "Red" }] }, "not json"]) {
       expect((await matchDelivery(post(body))).status).toBe(400);
     }
-    expect((await matchDelivery(post(" ".repeat(131073)))).status).toBe(413);
+    expect((await matchDelivery(post(" ".repeat(MATCH_BODY_LIMIT + 1)))).status).toBe(413);
     expect(listApproved).not.toHaveBeenCalled();
   });
   it("reports a catalog fault as unavailable without describing it", async () => {

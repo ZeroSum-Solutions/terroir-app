@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { createApprovedCatalogAdapter, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { matchDeliveryRows, type RowMatch } from "@/domains/pilot/receiving/match-rows";
-import { MAX_DELIVERY_ROWS } from "@/domains/pilot/receiving/delivery-import";
+import { MAX_DELIVERY_ROWS, MAX_NAMED_LENGTH } from "@/domains/pilot/receiving/delivery-import";
 import { pilotBodyResponse, readPilotJson } from "@/lib/pilot/request-body";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
 import { createClient } from "@/lib/supabase/server";
@@ -11,10 +11,13 @@ import { createClient } from "@/lib/supabase/server";
  * Suggestions for the rows of a delivery list, scoped exactly like the product lookup. It only reads: the caller's
  * venue comes from the verified session and the query string, never from the body, and nothing is saved.
  */
-export const MATCH_BODY_LIMIT = 131072;
+export const MATCH_BODY_LIMIT = 262144;
 
+const said = (length: number) => z.string().max(length).refine((text) => text.trim() !== "");
+const rowSchema = z.strictObject({ id: PILOT_UUID, text: said(200), producer: said(MAX_NAMED_LENGTH).optional(), wine: said(MAX_NAMED_LENGTH).optional() })
+  .refine((row) => (row.producer === undefined) === (row.wine === undefined));
 const bodySchema = z.strictObject({
-  rows: z.array(z.strictObject({ id: PILOT_UUID, text: z.string().max(200).refine((text) => text.trim() !== "") })).min(1).max(MAX_DELIVERY_ROWS),
+  rows: z.array(rowSchema).min(1).max(MAX_DELIVERY_ROWS),
 }).refine((body) => new Set(body.rows.map((row) => row.id)).size === body.rows.length);
 
 function matchDto({ id, preselected, suggestions }: RowMatch) {

@@ -19,7 +19,7 @@ export function rowsWord(rows: readonly number[]): string {
   return `${rows.length === 1 ? "Row" : "Rows"} ${named}`;
 }
 
-const DIFFERS: Record<SuggestionField, string> = { producer: "producer", wine: "name", vintage: "vintage", size: "size" };
+const DIFFERS: Record<SuggestionField, string> = { producer: "producer", wine: "name", vintage: "vintage", size: "size", kind: "package" };
 /** "Check the vintage and size", or null when the row and the wine agree. */
 export function differsWords(differs: readonly SuggestionField[]): string | null {
   if (differs.length === 0) return null;

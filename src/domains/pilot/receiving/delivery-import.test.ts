@@ -14,7 +14,7 @@ describe("readDeliveryList", () => {
     const list = readDeliveryList(sheet(["Qty", "Invoice #", "Vintage", "Wine Name", "Bottle size", "Producer"], ["6", "INV-7", "2019", "River Red", "75cl", "Example Estate"], ["12", "INV-7", "NV", "Brut", "1.5", "Example House"]));
     expect(list).toMatchObject({ refusal: null, problems: [], unread: [] });
     expect(list.rows).toMatchObject([
-      { sourceRow: 2, product: "Example Estate River Red 2019 75cl", planned: "6", sourceRef: "INV-7", arrived: "", accepted: "", disposition: "none" },
+      { sourceRow: 2, product: "Example Estate River Red 2019 750 ml", planned: "6", sourceRef: "INV-7", arrived: "", accepted: "", disposition: "none" },
       { sourceRow: 3, product: "Example House Brut NV 1.5 L", planned: "12", sourceRef: "INV-7" },
     ]);
   });
@@ -22,9 +22,9 @@ describe("readDeliveryList", () => {
     const list = readDeliveryList('Description,Qty\n"Estate Red, Hill Block 2020 12x750ml",24');
     expect(list.rows).toMatchObject([{ product: "Estate Red, Hill Block 2020 12x750ml", planned: "24", sourceRef: "" }]);
   });
-  it("says each part once when producer, wine and description overlap", () => {
+  it("says each name once when producer, wine and description overlap, and always writes out the vintage and size columns", () => {
     const list = readDeliveryList("producer,wine,description,vintage,size,qty,invoice number\nExample Estate,River Red,River Red 2019 12x750ml,2019,750 ml,6,INV-1");
-    expect(list.rows[0].product).toBe("Example Estate River Red 2019 12x750ml");
+    expect(list.rows[0].product).toBe("Example Estate River Red 2019 12x750ml 2019 750 ml");
   });
   it("lists every row it can't read with its text and a reason, and keeps the rest", () => {
     const list = readDeliveryList(["producer,wine,vintage,size,qty", "Example Estate,River Red,2019,750 ml,6", "Example Estate,River Red,soon,750 ml,6", "Example Estate,River Red,2019,huge,6",
@@ -49,8 +49,40 @@ describe("readDeliveryList", () => {
     expect(list.rows[0].planned).toBe("12");
     expect(readDeliveryList("wine,cases\nRiver Red,2").rows[0].planned).toBe("");
   });
+  it.each([["1L", "1 L"], ["6x2000", "6x2 L"], ["12x500", "12x500 ml"], ["12x1.5", "12x1.5 L"], ["75cl x 6", "6x750 ml"], ["750", "750 ml"]])("writes the size %s so it reads one way only", async (size, words) => {
+    const [row] = readDeliveryList(sheet(["description", "size", "qty"], ["Estate Red 2019 1.5L", size, "6"])).rows;
+    expect(row.product).toBe(`Estate Red 2019 1.5L ${words}`);
+  });
+  it("does not lose a stated size behind a larger one in the description", async () => {
+    const [row] = readDeliveryList("description,size,qty\nEstate Red 2019 1.5L,1L,6").rows;
+    const magnum = { approvalId: "a", businessId: "b", venueId: "v", packageId: "p", packageKind: "bottle", volumeMl: 1500, releaseId: "r", vintageKind: "year" as const, vintageYear: 2019, wineId: "w", wineName: "Red", producerId: "m", producerName: "Estate", countryCode: null };
+    const [match] = await matchDeliveryRows({ scope: { businessId: "b", venueId: "v" }, rows: [{ id: "1", text: row.product }] }, { catalog: { listApproved: async () => [magnum] } });
+    expect(match).toMatchObject({ preselected: false, suggestions: [{ differs: ["size"] }] });
+  });
+  it("keeps the producer and the wine as the list gave them", () => {
+    expect(readDeliveryList("producer,wine,description,qty\nEstate,Red,Hill block,6").rows[0].named).toEqual({ producer: "Estate", wine: "Red Hill block" });
+    expect(readDeliveryList("wine,qty\nEstate Red,6").rows[0].named).toBeNull();
+  });
+  it.each(["unit", "UOM", "Unit of measure"])("refuses a row counted in cases by its %s column", (header) => {
+    const list = readDeliveryList(`wine,qty,${header}\nRiver Red,2,Case\nHill White,12,bottles\nValley Rose,1,CS12\nStone Red,3,`);
+    expect(list.rows.map((row) => row.product)).toEqual(["Hill White", "Stone Red"]);
+    expect(list.problems.map((item) => item.reason)).toEqual(["Case", "CS12"].map((unit) => `The unit is "${unit}", so the number may not count single bottles. Write how many bottles came and make the unit bottle, then load the list again.`));
+    expect(list.unread).toEqual([]);
+  });
+  it("uses a size or a can that the unit column gives, and takes a bare number there as unclear", () => {
+    const list = readDeliveryList("wine,qty,unit\nRiver Red,6,1.5L\nHill White,6,can\nValley Rose,6,12\nStone Red,,case");
+    expect(list.rows.map((row) => row.product)).toEqual(["River Red 1.5 L", "Hill White can", "Stone Red"]); expect(list.problems.map((item) => item.sourceRow)).toEqual([4]);
+  });
+  it("refuses a row whose number was split at its thousands comma", () => {
+    const list = readDeliveryList("wine,qty,invoice\nEstate Red 2019,1,000,");
+    expect(list.rows).toEqual([]); expect(list.problems[0].reason).toContain("a number such as 1,000 may have been split in two");
+    expect(readDeliveryList("wine,qty,invoice\nEstate Red 2019,1,000,\nHill White 2019,6,INV-1").rows.map((row) => row.sourceRow)).toEqual([3]);
+    expect(readDeliveryList("wine,qty,invoice\nEstate Red 2019,1,,\nHill White 2019,6,INV-1").problems.map((item) => item.sourceRow)).toEqual([2]);
+    // An export that ends every row in the same extra comma still loads.
+    expect(readDeliveryList("wine,qty,invoice\nEstate Red 2019,6,INV-1,\nHill White 2019,12,INV-1,").rows.map((row) => row.planned)).toEqual(["6", "12"]);
+  });
   it.each([
-    ["bad", "The first row must name the columns"], ["", "nothing to load"], ["producer,vintage\nExample,2019", "No column names the wine"], ["wine,qty", "no wines under them"],
+    [",,", "nothing to load"], [",,\n,", "nothing to load"], ["bad", "The first row must name the columns"], ["", "nothing to load"], ["producer,vintage\nExample,2019", "No column names the wine"], ["wine,qty", "no wines under them"],
     ["wine,qty,quantity\nRed,1,2", 'The columns "qty" and "quantity" mean the same thing here'], ["wine,vintage\nRed,soon", "No row of this list could be read"],
     [`wine,qty\n${"Red,1\n".repeat(10923)}`, "larger than 64 KB"],
   ])("refuses %# in plain words", (text, words) => { expect(readDeliveryList(text).refusal).toContain(words); expect(() => load(text)).toThrow(words); });

@@ -20,12 +20,24 @@ describe("readRowText", () => {
     ["Example Estate Red 2019 12x750ml", 750], ["Example Estate Red 2019 6 x 75cl", 750], ["Example Estate Red 2019 750ml x 12", 750],
     ["Example Estate Red 2019 12x750", 750], ["Example Estate Red 2019 1.5 L", 1500], ["Example Estate Red 2019 1,5L", 1500],
     ["Example Estate Red 2019 magnum", 1500], ["Example Estate Red 2019 half bottle", 375], ["Example Estate Red 2019", null],
+    ["Example Estate Red 2019 double magnum", 3000], ["Example Estate Red 2019 Double-Magnum", 3000], ["Example Estate Red 2019 6x2000", 2000], ["Example Estate Red 2019 12x500", 500], ["Example Estate Red 2019 12x1.5", 1500],
+    ["Example Estate Red 2019 12x750ml 12x750 ml", 750],
   ])("reads the bottle size and ignores bottles per case in %s", (text, volumeMl) => {
-    expect(readRowText(text)).toEqual({ words: ["example", "estate", "red"], volumeMl, vintage: { kind: "years", years: [2019] } });
+    expect(readRowText(text)).toMatchObject({ words: ["example", "estate", "red"], volumeMl, years: [2019], nonVintage: false });
   });
   it.each(["Example Brut NV", "Example Brut N/V", "Example Brut non-vintage"])("reads %s as a wine without a vintage", (text) => {
-    expect(readRowText(text)).toMatchObject({ words: ["example", "brut"], vintage: { kind: "non_vintage" } });
+    expect(readRowText(text)).toMatchObject({ words: ["example", "brut"], years: [], nonVintage: true });
   });
+});
+
+it("reads no size out of a name with an apostrophe", () => {
+  for (const text of ["No 1 L'Eglise 2019", "No 1 L’Eglise 2019"]) expect(readRowText(text)).toMatchObject({ volumeMl: null, words: ["no", "1", "eglise"] });
+});
+it("reads the package beside a size, and leaves a name such as Can alone", () => {
+  expect(readRowText("River Red 250 ml can")).toMatchObject({ kinds: ["can"], words: ["river", "red"] });
+  expect(readRowText("River Red cans")).toMatchObject({ kinds: ["can"], words: ["river", "red"] });
+  expect(readRowText("Can Example River Red 750 ml bottle")).toMatchObject({ kinds: ["bottle"], words: ["can", "example", "river", "red"] });
+  expect(readRowText("River Red 3 L bag-in-box")).toMatchObject({ kinds: ["bag_in_box"], volumeMl: 3000, words: ["river", "red"] });
 });
 
 describe("matchDeliveryRows", () => {
@@ -75,6 +87,45 @@ describe("matchDeliveryRows", () => {
     const named = wine("Example Estate", "1865 Reserve", 2019);
     expect((await match("Example Estate 1865 Reserve 2019 750ml", [named])).preselected).toBe(true);
     expect(await match("Example Estate 1865 Reserve 2020 750ml", [named])).toMatchObject({ preselected: false, suggestions: [{ differs: ["vintage"] }] });
+  });
+  it("does not take a row that says both a year and NV as either", async () => {
+    const dated = wine("Example Estate", "Red", 2019), undated = wine("Example Estate", "Red", "nv");
+    const result = await match("Example Estate Red 2019 NV 750 ml", [dated, undated]);
+    expect(result.preselected).toBe(false); expect(result.suggestions.map((item) => item.differs)).toEqual([["vintage"], ["vintage"]]);
+  });
+  it("asks when the only year may be the name's or the vintage", async () => {
+    const named = wine("Estate", "Red 2019", null);
+    expect(await match("Estate Red 2019 750 ml", [named])).toMatchObject({ preselected: false, suggestions: [{ differs: ["vintage"] }] });
+    expect((await match("Estate Red 2019 2019 750 ml", [wine("Estate", "Red 2019", 2019)])).preselected).toBe(true);
+    expect((await match("Estate Red 1865 750 ml", [wine("Estate", "Red 1865", "nv")])).preselected).toBe(true);
+  });
+  it("keeps the producer and the wine apart when the list has a column for each", async () => {
+    const swapped = wine("Red", "Estate", 2019), right = wine("Estate", "Red", 2019);
+    const ask = (catalog: ApprovedCatalogRow[]) => matchDeliveryRows({ scope, rows: [{ id: "row", text: "Estate Red 2019 750 ml", producer: "Estate", wine: "Red" }] }, { catalog: { listApproved: async () => catalog } });
+    expect((await ask([swapped]))[0].preselected).toBe(false);
+    expect((await ask([swapped, right]))[0]).toMatchObject({ preselected: true, suggestions: [{ candidate: { packageId: right.packageId }, differs: [] }] });
+    // Without the columns nobody can tell which of the two is meant.
+    expect((await match("Estate Red 2019", [swapped, right])).preselected).toBe(false);
+  });
+  it("still matches when the wine column repeats the producer", async () => {
+    const [result] = await matchDeliveryRows({ scope, rows: [{ id: "row", text: "Example Estate River Red 2019 750 ml", producer: "Example Estate", wine: "Example Estate River Red" }] }, { catalog: { listApproved: async () => [red19] } });
+    expect(result.preselected).toBe(true);
+  });
+  it("never takes a can for a bottle, or the other way round", async () => {
+    const can = wine("Example Estate", "River Red", 2019, 750, { packageKind: "can" });
+    expect(await match("Example Estate River Red 2019 750 ml bottle", [can])).toMatchObject({ preselected: false, suggestions: [{ differs: ["kind"] }] });
+    expect(await match("Example Estate River Red 2019 750 ml", [can])).toMatchObject({ preselected: false, suggestions: [{ differs: ["kind"] }] });
+    expect(await match("Example Estate River Red 2019 750 ml can", [red19])).toMatchObject({ preselected: false, suggestions: [{ differs: ["kind"] }] });
+    // The catalog can't tell a can from a bottle of the same wine and size, so nobody can confirm either.
+    expect(await match("Example Estate River Red 2019 750 ml", [can, red19])).toMatchObject({ preselected: false, suggestions: [{ confirmable: false }] });
+    const other = wine("The Example Estate", "River Red", 2019, 750, { packageKind: "can" });
+    expect((await match("Example Estate River Red 2019 750 ml", [other, red19])).preselected).toBe(false);
+    expect((await match("Example Estate River Red 2019 750 ml can", [other, red19])).preselected).toBe(true);
+  });
+  it("sees another size of the wine even when its name has a filler word more", async () => {
+    const large = wine("The Example Estate", "Red", 2019, 1500), usual = wine("Example Estate", "Red", 2019);
+    expect((await match("Example Estate Red 2019", [usual, large])).preselected).toBe(false);
+    expect((await match("Example Estate Red 2019 750 ml", [usual, large])).preselected).toBe(true);
   });
   it("returns at most three suggestions, best first, in the same order every time", async () => {
     const years = [2015, 2016, 2017, 2018, 2019].map((year) => wine("Example Estate", "River Red", year));
