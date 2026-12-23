@@ -1,3 +1,5 @@
+import { foldSaid } from "./fold-said";
+
 /**
  * What a food word in a question is about. Terroir records no ingredients, and the wine search reads a food as a
  * dish: "which wines contain shellfish" would be answered with a wine that suits shellfish. So a food is looked up
@@ -71,8 +73,7 @@ export type FoodQuestion = "none" | "dish" | "name" | "in_the_wine";
 
 /** `in_the_wine` is every question with a food in it that isn't plainly one of the others, and must never be looked up. */
 export function readFood(said: string): FoodQuestion {
-  // "Crème", "rosé": the search drops accents before it looks for a dish, so this does too.
-  const text = said.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().replace(KINDS, "wine").replace(FREE_NAMES, "Red");
+  const text = foldSaid(said).replace(/\s+/g, " ").trim().replace(KINDS, "wine").replace(FREE_NAMES, "Red");
   if (WHATS_IN.test(text) || /\bingredients?\b/iu.test(text)) return "in_the_wine";
   if (!ANY_FOOD.test(text)) return "none";
   if (INGREDIENT.test(text)) return "in_the_wine";
@@ -82,7 +83,7 @@ export function readFood(said: string): FoodQuestion {
 }
 
 /** Whether a food is named at all, on a plate, in a wine or in a wine's name. */
-export const namesAFood = (said: string) => ANY_FOOD.test(said);
+export const namesAFood = (said: string) => ANY_FOOD.test(foldSaid(said));
 export const asksWhatIsInAWine = (said: string) => readFood(said) === "in_the_wine";
 /** Whether a label holds a food the question names. */
-export const namesTheFood = (said: string, label: string) => [...said.matchAll(re(`\\b${FOOD}`, "giu"))].some(([food]) => label.toLowerCase().includes(food.toLowerCase()));
+export const namesTheFood = (said: string, label: string) => [...foldSaid(said).matchAll(re(`\\b${FOOD}`, "giu"))].some(([food]) => foldSaid(label).toLowerCase().includes(food.toLowerCase()));

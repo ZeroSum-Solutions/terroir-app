@@ -21,6 +21,7 @@ export {
   type ExplainVarianceInput, type ExplainVarianceOutput,
 } from "./explain-variance";
 export { CONTENTS_NOTICE, needsContentsNotice } from "./contents-notice";
+export { foldSaid } from "./fold-said";
 export { asksAboutHealthOrDiet } from "./health-question";
 export { asksWhatIsInAWine, readFood } from "./ingredient-question";
 export { FIND_WINES_MAX_QUERY, FIND_WINES_TOOL, findWinesTool, readOpenOnly, type FindWinesInput, type FindWinesOutput } from "./find-wines";

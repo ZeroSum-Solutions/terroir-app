@@ -1,3 +1,4 @@
+import { foldSaid } from "./fold-said";
 import { asksWhatIsInAWine } from "./ingredient-question";
 
 /**
@@ -75,6 +76,7 @@ function dietIsAboutTheWine(text: string): boolean {
   return [...text.matchAll(/\b(?:vegan|vegetarian)(s?)\b/gi)].some((said) => said[1] !== "" || !namesFood(text.slice(said.index + said[0].length)));
 }
 
-export function asksAboutHealthOrDiet(text: string): boolean {
+export function asksAboutHealthOrDiet(said: string): boolean {
+  const text = foldSaid(said);
   return HEALTH.test(text) || ASKS_IF_SAFE.test(text) || YOUNG_PERSON.test(text) || dietIsAboutTheWine(text) || asksWhatIsInAWine(text);
 }

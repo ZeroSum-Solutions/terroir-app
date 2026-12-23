@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { CONTENTS_NOTICE } from "@/domains/agents/tools";
-import { identity, lot, bottle } from "@/domains/agents/tools/fixtures.test-helper";
+import { CONTENTS_NOTICE, foldSaid } from "@/domains/agents/tools";
+import { bottle, context, identity, lot } from "@/domains/agents/tools/fixtures.test-helper";
 import { wine } from "@/domains/wine-knowledge/wines.test-helper";
 import { guidedConversation } from "../demo-conversation.test-helper";
+import { foldAccents } from "@/lib/wine-intelligence/name-resolver";
+import { parseRequest } from "../parse-request";
 import { NO_HEALTH_ANSWER, NO_INGREDIENTS_ANSWER } from "./wine-finder-handler";
 import { toolsWith } from "./wine-tools.test-helper";
 
@@ -50,6 +52,27 @@ describe("the sentence about what a wine contains", () => {
       if (prepared > 0 || !refuses(text) && !text.includes(CONTENTS_NOTICE)) without.push(`${sentence} -> ${text.slice(0, 160)}`);
     }
     expect(without).toEqual([]);
+  });
+
+  it.each(["Which VÉGAN whites do we have?", "Which white is végan?", "Do we have a végan white?", "Which white is végétarian?", "WHICH   WINES CONTAIN ﬁsh?", "I counted 4 bottles of Syrah.\nDoes it contain shellfish?", "I counted 4 bottles of Syrah, does it have shellfish?",
+    "I counted 4 bottles of Syrah does it have shellfish", "Counted 4 Syrah — is it safe for a nut allergy?", "I counted 4 bottles short, does the Syrah have fish?", "I counted 4 bottles of Syrah. Shellfish in it?", "I counted 4 bottles of Syrah for a pregnant guest"])("is a refusal, with nothing read or prepared: %s", async (question) => {
+    const { text, reads, prepared } = await ask(question);
+    expect(refuses(text), text).toBe(true);
+    expect([reads, prepared]).toEqual([[], 0]);
+  });
+
+  it.each(["I counted 4 bottles of Butter", "I counted 4 bottles of Kosher Red in Rack 1", "I counted 4 bottles of Do Ferreiro", "I counted 4 bottles of Butter, thanks", "I counted 4 bottles of Butter in the white wine fridge"])("still takes a wine named after a food or a diet as a count: %s", (message) => {
+    expect(parseRequest(message)).toMatchObject({ kind: "count", quantity: 4 });
+  });
+
+  it("folds words exactly as the search does", () => {
+    const words = "VÉGAN Chèvre ﬁsh Œuf œuf Ælfred æble ½ Ｆｉｓｈ rosé Müller-Thurgau 2₂ n\u0303 Straße";
+    expect(foldSaid(words)).toBe(foldAccents(words));
+  });
+
+  it.each(["Chèvre Noir", "Chevre Noir", "CHÈVRE NOIR"])("finds a wine named after a food with or without its accent: %s", async (name) => {
+    const goat = [...cellar, wine(6, { wineName: "Chèvre Noir" })];
+    expect((await toolsWith(goat).run(context(), "find_wines", { query: `Do we have ${name}?` })).data).toMatchObject({ notAnswered: null, wines: [{ wine: expect.stringContaining("Chèvre Noir") }] });
   });
 
   it.each(["What goes with lamb?", "Which reds do we have?", "What orange wine goes with lamb?", "What cheap red goes with lamb?", "Which open wines go with fish?"])("is on every answer from the wine finder, found or not: %s", async (question) => {
