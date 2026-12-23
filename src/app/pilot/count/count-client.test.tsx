@@ -73,7 +73,7 @@ describe("frozen open and sealed count workflow", () => {
     const session = { version: 1 as const, kind: "count_session" as const, sessionId: id(50), operationKey: id(51), scope, cutoff: "2026-10-13T12:00:00Z", bottles: [bottle], lots: [lot, { ...lot, custodyLocationId: id(33) }] };
     const key = countFormKey(workspace.actorUserId, scope), raw = JSON.stringify({ ...freshCountForm(workspace.actorUserId, session), version: 1, sealedTargets: { [id(30)]: "5" } });
     localStorage.setItem(key, raw); const { container } = await mount();
-    expect(container.textContent).toContain("a new count can’t start on this device while it’s here");
+    expect(container.textContent).toContain("so it can’t be recorded. Nothing was changed. Set it aside to start a new count");
     for (const start of [...container.querySelectorAll("button")].filter(item => item.textContent?.startsWith("Start counting"))) expect(start.disabled).toBe(true);
     expect(localStorage.getItem(key)).toBe(raw);
   });
@@ -302,7 +302,7 @@ describe("frozen open and sealed count workflow", () => {
     expect(second.container.textContent).toContain("Expected 400 ml · 50 ml less than expected");
     expect(second.container.textContent).toContain("Expected 6 sealed bottles · 1 bottle fewer than expected");
 
-    expect(second.container.textContent).toContain("If stock changed after the count started, nothing is recorded");
+    expect(second.container.textContent).toContain("If the bottles in this count changed after it started, nothing is recorded");
   });
   it("retires a confirmed cutoff before clearing and never restores it across reload", async () => {
     const baseline = fetcher([], false); let sessions = 0;
@@ -324,7 +324,6 @@ describe("frozen open and sealed count workflow", () => {
     expect(second.container.textContent).not.toContain("Counting now");
     expect([...Array(localStorage.length)].map((_, index) => localStorage.key(index)).some((key) => key?.endsWith(":retired"))).toBe(true);
     expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
-    await click(button(second.container, "Plan a new count from current stock"));
     await click(button(second.container, "Start counting (2 lines)"));
     expect(second.container.textContent).toContain(readableTime("2026-10-11T23:05:00Z"));
     const attempts = transport.mock.calls.filter(([, init]) => init?.method === "POST");
@@ -465,7 +464,9 @@ describe("C10 complete frozen attempt review and recovery",()=>{
   expect(view.container.textContent).not.toContain("Count recorded. Stock was updated to match your count at the time");await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(1);expect(localStorage.getItem(key)).toBe(raw);
   await click(button(view.container,"Bring back the sent numbers to check"));expect(sent).toHaveLength(1);expect(view.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("350");expect(view.container.querySelector('[aria-label="Other saved numbers"]')?.textContent).toContain("300 ml");expect(button(view.container,"Check and send again").disabled).toBe(true);
   const pending=readPhysicalJournal(localStorage,workspace.actorUserId,scope,"count");if(!pending.ok||!pending.journal)throw new Error("fixture");expect(JSON.parse(localStorage.getItem(countConflictArchiveKey(different,pending.journal.request))!).conflictingFormRaw).toBe(raw);
-  await reviewAll(view.container);await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(2);expect(sent[1]).toBe(sent[0]);expect(view.container.textContent).toContain("Count recorded. Stock was updated to match your count at the time");
+  // Nothing says what the brought-back numbers were entered against, so the first press only warns.
+  await reviewAll(view.container);await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(1);expect(view.container.textContent).toContain("can’t tell whether bottles outside this count changed");
+  await click(button(view.container,"Check and send again"));expect(sent).toHaveLength(2);expect(sent[1]).toBe(sent[0]);expect(view.container.textContent).toContain("Count recorded. Stock was updated to match your count at the time");
   await act(async()=>view.root.unmount());roots.splice(roots.indexOf(view.root),1);const reloaded=await mount();expect(reloaded.container.querySelector('[aria-label="Other saved numbers"]')?.textContent).toContain("300 ml");expect(reloaded.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("350");
  });
  it("does not label a300 form recorded by a350 receipt, keeping both until explicit recovery",async()=>{
@@ -530,10 +531,10 @@ describe("C10 durable frozen recovery ordering",()=>{
 describe("C10 fourth recovery original displayed prestate",()=>{
  it("stale A preserves editable B's250 and fresh reviews without archive poisoning or a POST",async()=>{
   const setup=await retained350Attempt(2,true),backing=window.localStorage,formKey=countFormKey(workspace.actorUserId,scope),reviewKey=countReviewKey(setup.different),journalKey=physicalRecoveryKey(workspace.actorUserId,scope,"count"),pending=backing.getItem(journalKey)!;
-  // B opened the same cutoff before this journal was available to it. Do not
+  // B opened and edited the same cutoff before this journal was available to it (afterwards it couldn't). Do not
   // deliver a storage event to A until its recovery click has been tested.
-  backing.removeItem(journalKey);const b=await mount();backing.setItem(journalKey,pending);
-  await type(b.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!,"250");await reviewAll(b.container);
+  backing.removeItem(journalKey);const b=await mount();
+  await type(b.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!,"250");await reviewAll(b.container);backing.setItem(journalKey,pending);
   const bForm=backing.getItem(formKey),bReviews=backing.getItem(reviewKey),saved=readPhysicalJournal(backing,workspace.actorUserId,scope,"count");if(!saved.ok||!saved.journal)throw new Error("fixture");const archiveKey=countConflictArchiveKey(setup.different,saved.journal.request);let writes=0;
   const adapter=vi.spyOn(window,"localStorage","get").mockReturnValue({getItem:backing.getItem.bind(backing),setItem:(key:string,raw:string)=>{writes++;backing.setItem(key,raw);},removeItem:(key:string)=>{writes++;backing.removeItem(key);}} as Storage);
   await click(button(setup.view.container,"Bring back the sent numbers to check"));expect(writes).toBe(0);expect(backing.getItem(formKey)).toBe(bForm);expect(backing.getItem(reviewKey)).toBe(bReviews);expect(backing.getItem(archiveKey)).toBeNull();expect(backing.getItem(journalKey)).toBe(pending);expect(setup.sent).toHaveLength(1);expect(b.container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("250");adapter.mockRestore();

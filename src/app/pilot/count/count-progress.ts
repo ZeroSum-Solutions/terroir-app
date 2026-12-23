@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { countLotTargetKey, type CountForm } from "@/domains/custody/count-form";
 import { custodyId, custodyScopeSchema } from "@/domains/custody/contract";
+import { savingRoom } from "@/domains/custody/count-storage-room";
 import type { RecoveryStorage } from "@/domains/custody/physical-recovery";
 
 /** Names used when a saved count has no display name for a line. */
@@ -46,7 +47,7 @@ export function clearCountReviewsAgainst(storage:RecoveryStorage|null,form:Count
  if(!storage||!reviewTokens.has(expected)||expected.binding!==reviewBinding(form))throw new Error("review_token_mismatch");
  const raw=JSON.stringify(reviewSchema.parse({version:1,actorUserId:form.actorUserId,scope:form.session.scope,sessionId:form.session.sessionId,snapshot:snapshot(form),reviewed:{}})),intended=reviewToken(form,raw,{});
  if(guard()!==true)throw new Error("review_generation_changed");if(storage.getItem(expected.key)!==expected.raw)throw new Error("review_record_changed");
- storage.setItem(expected.key,raw);if(storage.getItem(expected.key)!==raw)throw new Error("review_not_retained");return intended;
+ savingRoom(storage,form.actorUserId,form.session.scope,()=>storage.setItem(expected.key,raw));if(storage.getItem(expected.key)!==raw)throw new Error("review_not_retained");return intended;
 }
 export function readCountReviews(storage: RecoveryStorage | null, form: CountForm): CountReviews {return {...readCountReviewSnapshot(storage,form).reviewed};}
 /** Fresh merge and synchronous readback keep an older rendered review map from erasing another tab's marks. Several keys are ticked in one write, or not at all. */
@@ -63,7 +64,7 @@ export function retainCountReviewSnapshot(storage: RecoveryStorage | null, form:
   const raw = JSON.stringify(reviewSchema.parse({ version: 1, actorUserId: form.actorUserId, scope: form.session.scope,
     sessionId: form.session.sessionId, snapshot: snapshot(form), reviewed }));
   const intended=reviewToken(form,raw,reviewed);
-  storage.setItem(countReviewKey(form), raw);
+  savingRoom(storage, form.actorUserId, form.session.scope, () => storage.setItem(countReviewKey(form), raw));
   if (storage.getItem(countReviewKey(form)) !== raw) throw new Error("review_not_retained");
   return intended;
 }
@@ -98,9 +99,10 @@ export function countProgress(lines: CountLine[]) {
     invalid: lines.filter(line => !line.valid).length, complete: lines.length > 0 && reviewed === lines.length && lines.every(line => line.valid) };
 }
 export type CountView = "all" | "remaining" | "discrepancies";
-export function filterCountLines<T extends CountLine>(lines: readonly T[], query: string, location: string, view: CountView): T[] {
+/** A line without a usable number may differ too, so the differences view shows it. `keep` is the line being typed in: the view never takes it away. */
+export function filterCountLines<T extends CountLine>(lines: readonly T[], query: string, location: string, view: CountView, keep: string | null = null): T[] {
   const normalized = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const q = normalized(query.trim());
   return lines.filter(line => (!location || line.location === location) && normalized(`${line.wine} ${line.location} ${line.id} ${line.search ?? ""}`).includes(q)
-    && (view === "all" || view === "remaining" && !line.reviewed || view === "discrepancies" && lineDiffers(line)));
+    && (view === "all" || line.key === keep || view === "remaining" && !line.reviewed || view === "discrepancies" && (!line.valid || lineDiffers(line))));
 }

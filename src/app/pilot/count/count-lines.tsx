@@ -26,16 +26,18 @@ function outsideWords({ packages, deliveries }: CountGroupLine["outside"], edita
     + (editable ? ` If you count the whole shelf, take ${packages} off before you enter the number. If it holds fewer than ${packages}, enter 0: the other deliveries are then short too, and this count can’t record that.` : "");
 }
 /** The number was entered against another amount outside this count, so it may be wrong now. */
-function outsideChangedWords({ outsideWas, outside }: CountGroupLine): string {
-  return `Stock changed since you entered this number: the other deliveries here held ${plural(outsideWas ?? 0, "sealed bottle")} then and hold ${outside.packages} now. Check the number, then tick this line again.`;
+function outsideChangedWords({ outsideWas, outside }: CountGroupLine, editable: boolean): string {
+  return `Stock changed since you entered this number: the other deliveries here held ${plural(outsideWas ?? 0, "sealed bottle")} then and hold ${outside.packages} now.${editable ? " Check the number, then tick this line again." : ""}`;
 }
 
 /** Wine, what tells it apart, then place. The short ref, shown only when needed, keeps two lines that still read alike apart. */
-export function CountLineCard({ line, tail, sameName, stockAt, inputDisabled, reviewDisabled, onValue, onReview }: {
+export function CountLineCard({ line, tail, sameName, stockAt, inputDisabled, reviewDisabled, onValue, onReview, onFocus }: {
   line: CountGroupLine; tail: string; sameName: boolean; stockAt?: string; inputDisabled: boolean; reviewDisabled: boolean;
   onValue: (value: string) => void; onReview: (checked: boolean) => void;
+  /** Focus reached something in this line. */
+  onFocus?: () => void;
 }) {
-  return <section className="rounded-card border border-rule bg-surface p-md shadow-card">
+  return <section onFocus={onFocus} className="rounded-card border border-rule bg-surface p-md shadow-card">
     <p className="break-words font-serif text-body-lg">{line.name}</p>
     {line.details ? <p className="break-words text-control">{line.details}</p> : null}
     <p className="break-words text-control text-ink-soft">{line.location}{sameName ? ` · ref ${tail}` : ""}</p>
@@ -43,7 +45,7 @@ export function CountLineCard({ line, tail, sameName, stockAt, inputDisabled, re
       inputDisabled={inputDisabled} reviewDisabled={reviewDisabled} onValue={onValue} onReview={onReview}>
       <p className="mt-xs text-control">{expectation(line)}</p>
       {line.outside.packages > 0 ? <p data-count-outside className="mt-xs text-control font-medium">{outsideWords(line.outside, !inputDisabled, stockAt)}</p> : null}
-      {line.outsideWas !== null ? <p data-count-outside-changed className="mt-xs text-control font-medium text-risk-ink">{outsideChangedWords(line)}</p> : null}
+      {line.outsideWas !== null ? <p data-count-outside-changed className="mt-xs text-control font-medium text-risk-ink">{outsideChangedWords(line, !inputDisabled)}</p> : null}
       {line.savedApart ? <div data-count-saved-apart className="mt-xs text-control">
         <p className="font-medium">{savedWords(line)} {line.uneven ? "Recording uses these numbers, so stock changes for each delivery that differs." : "Enter one number for all of them."}</p>
         {line.uneven ? <PressButton type="button" className="mt-xs px-sm" disabled={inputDisabled} aria-label={`Use ${line.value} as one number for ${line.wine} at ${line.location}, ref ${tail}`}

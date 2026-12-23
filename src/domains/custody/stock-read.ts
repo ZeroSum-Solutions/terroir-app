@@ -19,6 +19,11 @@ export const stockLotSchema = z.strictObject({
   packageVolumeMl: wholeMl.min(1), materializedCount: wholeMl, identity: stockIdentitySchema,
   /** When the delivery arrived. Left out by a read that doesn't carry it. */
   receivedAt: z.string().datetime({ offset: true }).optional(),
+  /** Goes up with every change to this sealed total and never down, also when a later change brings the number back. Left out by a read that doesn't carry it. */
+  postingVersion: z.number().int().nonnegative().optional(),
+  /** Set up once and counted down to nothing since: no live bottle shows it, but a bottle found there can be counted.
+   * Null when that couldn't be checked; left out when it was checked and never set up, or isn't in question. */
+  setUpBefore: z.literal(true).nullable().optional(),
 }).refine((row) => row.packageVolumeMl === row.identity.volumeMl);
 export const stockObservationSchema = z.strictObject({
   startedAt: z.string().datetime({ offset: true }), completedAt: z.string().datetime({ offset: true }),
@@ -44,6 +49,8 @@ export const stockWorkspaceSchema = z.strictObject({
   // Live bottles stay within the cap (checked below); finished ones asked for by id come on top of it.
   bottles: z.array(locatedBottleSchema).max(STOCK_ROW_CAP + FINISHED_BOTTLES_MAX), lots: z.array(stockLotSchema).max(STOCK_ROW_CAP),
   observation: stockObservationSchema.optional(),
+  /** Sealed and open bottles this read can't list, such as those at a place that was switched off. Null or left out: not checked. */
+  unlistedBottles: z.number().int().nonnegative().nullable().optional(),
 }).superRefine((workspace, ctx) => {
   const scope = workspace.scope;
   const finished = workspace.bottles.filter(({ bottle }) => bottle.status === "closed").length;

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { custodyId, custodyScopeSchema, parseContract, sameScope } from "./contract";
+import { savingRoom } from "./count-storage-room";
 import { canonicalPhysicalRequest, matchesPhysicalReceipt, physicalRequestSchema, type PhysicalRequest } from "./physical-request";
 
 export type RecoveryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -39,7 +40,8 @@ function writeSnapshot(storage:RecoveryStorage|null,expected:PhysicalSnapshot,va
  assertPhysicalSnapshotToken(expected);const journal=value===null?null:parseContract(journalSchema,value);
  if(journal&&(physicalRecoveryKey(journal.request.actorUserId,journal.request.scope,expected.channel)!==expected.key||(expected.channel==="count")!==(journal.request.action==="count"||journal.request.action==="begin_count")))throw new Error("context_mismatch");
  const raw=journal===null?null:JSON.stringify(journal),intended=mint(expected.key,raw,journal,expected.channel);
- assertPhysicalSnapshot(storage,expected);if(raw===null)storage!.removeItem(expected.key);else storage!.setItem(expected.key,raw);
+ assertPhysicalSnapshot(storage,expected);const write=()=>storage!.setItem(expected.key,raw!);
+ if(raw===null)storage!.removeItem(expected.key);else if(expected.channel==="count")savingRoom(storage!,journal!.request.actorUserId,journal!.request.scope,write);else write();
  if(storage!.getItem(expected.key)!==raw)throw new Error("storage_readback_failed");return intended;
 }
 function terminal(journal:PhysicalJournal){return ["confirmed","stale","conflict"].includes(journal.status);}

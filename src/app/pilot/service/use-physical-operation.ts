@@ -2,6 +2,7 @@
 import {startTransition,useEffect,useRef,useState,useLayoutEffect} from "react";
 import type {StockWorkspace} from "@/domains/custody/stock-read";
 import {prepareCountDispatch,countDispatchCurrent} from "@/domains/custody/count-dispatch";
+import {isDeviceFull} from "@/domains/custody/count-storage-room";
 import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/physical-request";
 import {assertPhysicalSnapshot,clearPhysicalSnapshot,freezePhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
 import {useWorkspaceAccess} from "./workspace-access";
@@ -40,7 +41,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
   if(journal?.status==="confirmed"&&journal.canonicalRequest===canonicalPhysicalRequest(request)){setNotice("Already recorded.");return;}
   if(journal&&["stale","conflict"].includes(journal.status)){setNotice("Deal with the refused entry above before sending another.");return;}
   const epoch=generation.current,storage=operationStorage(),guard=(outgoing:PhysicalRequest=request)=>accessCurrent()&&epoch===generation.current&&(beforeDispatch?beforeDispatch(outgoing)===true:true);
-  busyRef.current=true;setBusy(true);
+  busyRef.current=true;setBusy(true);let noRoom="This browser has no room left to save what you’re sending, so nothing was sent just now. Reload the page and try again, or use another device.";
   try{
    let pending:PhysicalSnapshot,pendingRequest:PhysicalRequest=request;let outcome;
    if(channel==="count"){
@@ -55,6 +56,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    }
    // Obsolete generations never read or mutate any recovery journal after ACK.
    if(!accessCurrent()||epoch!==generation.current)return;
+   noRoom=outcome.kind==="uncertain"?"":"The answer came back, but this browser has no room left to save it. Reload the page, then check and send again: it won’t be recorded twice.";
    if(outcome.kind==="blocked")throw new Error("dispatch_blocked");
    if(!guard(pendingRequest))throw new Error("review_changed");
    const next=settlePhysicalSnapshot(storage,pending,pendingRequest,outcome.kind,outcome.kind==="confirmed"?outcome.receipt:undefined);
@@ -62,7 +64,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    setNotice(next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count started. Stock has not changed yet.":request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.")
     :next.journal?.status==="uncertain"?"We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.":next.journal?.status==="stale"?"Not recorded: stock changed since you started. Discard it and reload to try again.":"Not recorded: this entry doesn’t match what is stored. Discard it and reload to try again.");
    if(next.journal?.status==="confirmed")callback.current(next.journal.request);
-  }catch{if(accessCurrent()&&epoch===generation.current&&!settledElsewhere(request)){setBlocked(true);setNotice(channel==="count"?"The saved count changed in another tab or couldn’t be checked. Nothing more can be sent; reload the page to get it back.":"This device couldn’t keep track of the entry. It is still saved; reload the page, then check and send again.");}}
+  }catch(error){if(accessCurrent()&&epoch===generation.current&&!settledElsewhere(request)){setBlocked(true);setNotice(isDeviceFull(error)&&noRoom?noRoom:channel==="count"?"The saved count changed in another tab or couldn’t be checked. Nothing more can be sent; reload the page to get it back.":"This device couldn’t keep track of the entry. It is still saved; reload the page, then check and send again.");}}
   finally{if(accessCurrent()&&epoch===generation.current){busyRef.current=false;setBusy(false);}}
  }
  /** Another window sent the same saved service entry and stored its answer first: take that answer instead of blocking. */
@@ -73,7 +75,8 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    restore(token,storage);setNotice(stored.status==="confirmed"?"Recorded.":"");if(stored.status==="confirmed")callback.current(stored.request);return true;
   }catch{return false;}
  }
- function abandonRejected(){if(!accessCurrent()||busyRef.current||!snapshot.current)return;try{const next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice("Discarded. Stock is reloading; enter it again once it shows.");callback.current();}catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");}}
+ /** True only when the refused entry is gone from this device. */
+ function abandonRejected():boolean{if(!accessCurrent()||busyRef.current||!snapshot.current)return false;try{const next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice("Discarded. Stock is reloading; enter it again once it shows.");callback.current();return true;}catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");return false;}}
  function isRetainedCurrent(){try{if(!accessCurrent()||!snapshot.current)return false;assertPhysicalSnapshot(operationStorage(),snapshot.current);return true;}catch{return false;}}
  return {journal,snapshot:displayedSnapshot,notice,blocked,busy,submit,abandonRejected,isRetainedCurrent,pending:journal!==null&&journal.status!=="confirmed"};
 }

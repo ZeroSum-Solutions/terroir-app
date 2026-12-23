@@ -1,3 +1,4 @@
+import { withCountEvidence } from "@/adapters/pilot/count-evidence";
 import { physicalContext } from "@/adapters/pilot/physical-api";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import { readExactPackageBottles, readPagedStockSummary } from "@/adapters/pilot/stock-query";
@@ -55,7 +56,7 @@ export async function GET(request: Request) {
           { status: 413, headers: NO_STORE });
       }
       const body = stockWorkspaceSchema.parse({
-        ...stock,
+        ...await withCountEvidence(context.client, context.scope, stock),
         scope: context.scope,
         actorUserId: context.actorUserId,
         context: { businessName: context.context.businessName, venueName: context.context.venueName },

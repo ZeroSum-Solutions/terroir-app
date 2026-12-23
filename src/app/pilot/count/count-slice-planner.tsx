@@ -3,20 +3,24 @@ import { useWorkspaceAccess } from "../service/workspace-access";
 import { startTransition, useEffect, useMemo, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { createCountPlan, type CountPlan } from "@/domains/custody/count-plan";
-import { readCountPlan, saveCountPlan, replaceResolvedCountPlan } from "@/domains/custody/count-plan-recovery";
+import { editCountPlan, readCountPlan, replaceResolvedCountPlan } from "@/domains/custody/count-plan-recovery";
 import { countSelectorKeys, type ExactCountSelector } from "@/domains/custody/count-selector";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { operationStorage } from "../service/use-physical-operation";
+import { clearClosedCountRecords } from "./count-close";
+import { coverageWords, planProblem } from "./count-coverage-words";
 import { identityDetails, placeName, stockFacts, type StockFacts } from "./count-groups";
 import { plural, timeInSentence, shortRef } from "../service/service-words";
 
 const REASONS: Record<string, string> = {
   "Open bottle: count remaining ml": "Open bottle: count the ml left.",
   "Unprepared stock: prepare physical identities separately before counting": "Not set up yet: set these bottles up on Service (needs Service access) before counting them.",
+  "Couldn't check whether this empty delivery was set up before": "Couldn’t check whether bottles of this delivery were set up before, so it can’t be counted right now.",
   "Above 1000 packages at this exact place: separate supported work is required": "More than 1000 bottles in one place: too many to count here.",
+  "Sealed bottles without a sealed lot/location balance": "These sealed bottles have no total here, so they can’t be counted yet.",
   "Sealed lot/location: count whole packages": "Sealed bottles: count how many there are.",
 };
-const STATUS: Record<string, string> = { planned: "ready to start", active: "in progress", complete: "done", retired: "set aside", rejected: "not recorded" };
+const STATUS: Record<string, string> = { planned: "ready to start", active: "in progress", complete: "done", retired: "set aside", rejected: "set aside" };
 type Target = CountPlan["targets"][number];
 /** One line to count: an open bottle, or every delivery of one package at one place that is in the same part. */
 type PlanLine = { targets: Target[]; part: number | null; quantity: number; details: string };
@@ -45,7 +49,7 @@ function namesake(target: Target, facts: StockFacts): ReactNode {
 }
 const expected = (line: PlanLine) => line.targets[0].kind === "bottle" ? `${line.quantity} ml expected` : `${plural(line.quantity, "sealed bottle")} expected`;
 
-export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorkspace; disabled: boolean;
+export function CountSlicePlanner({ data, settled, stockCurrent, disabled, begin }: { data: StockWorkspace; /** Changes when the saved plan may have moved on. */ settled?: unknown; stockCurrent: boolean; disabled: boolean;
   begin: (selector: ExactCountSelector, operationKey: string, expectedRaw: string) => void }) {
   const accessCurrent = useWorkspaceAccess();
   const [state, setState] = useState<{ plan: CountPlan; raw: string | null } | null>(null);
@@ -57,32 +61,36 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
       const plan = saved.plan ?? createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString());
       startTransition(() => { setState({ plan, raw: saved.raw }); setError(""); });
     } catch { startTransition(() => setError("The count plan saved on this device can’t be read, so a count can’t start. It hasn’t been changed.")); }
-  }, [data]);
+  }, [data, settled]);
   function review(checked: boolean) {
     if (!accessCurrent() || !state || disabled) return;
     try {
       const plan = { ...state.plan, slices: state.plan.slices.map(slice => slice.index === state.plan.currentIndex ? { ...slice, reviewed: checked } : slice) };
-      const raw = saveCountPlan(operationStorage(), plan, state.raw); setState({ plan, raw }); setError("");
-    } catch { setError("The plan changed in another tab or couldn’t be saved. Reload the page before starting."); }
+      const raw = editCountPlan(operationStorage(), plan, state.raw); setState({ plan, raw }); setError("");
+    } catch (caught) { setError(planProblem(caught, "The plan changed in another tab or couldn’t be saved. Reload the page before starting.")); }
   }
   function replan() {
     if (!accessCurrent() || !state || disabled) return;
     try {
       const plan = createCountPlan(data, () => crypto.randomUUID(), new Date().toISOString());
+      clearClosedCountRecords(operationStorage(), data.actorUserId, data.scope);
       const raw = replaceResolvedCountPlan(operationStorage(), plan, state.raw); setState({ plan, raw }); setError("");
-    } catch { setError("Finish or set aside every part before planning a new count. Nothing was changed."); }
+    } catch (caught) { setError(planProblem(caught, "Finish or set aside every part before planning a new count. Nothing was changed.")); }
   }
   if (!state || error) return <p role="status" className="text-control text-risk-ink">{error || "Loading the count plan…"}</p>;
   const { plan } = state; const slice = plan.slices[plan.currentIndex];
   const lines = planLines(plan, facts), countable = lines.filter(line => line.part !== null);
   const included = countable.filter(line => line.part === slice?.index).length, skipped = lines.length - countable.length;
   const counted = countable.filter(line => plan.slices[line.part!].status === "complete").length;
+  const coverage = coverageWords(plan, data, skipped, stockCurrent);
   return <section aria-label="Count plan" className="space-y-md rounded-card border border-rule bg-surface p-md shadow-card">
     <h3 className="font-serif text-subheading">Start a count</h3>
     {slice ? <p className="text-body-lg">Part {slice.index + 1} of {plan.slices.length} · {plural(included, "line")} · {STATUS[slice.status] ?? slice.status}</p>
       : <p role="status" className="text-control">{plan.slices.length ? "Every part of this count is done or set aside." : "Nothing here can be counted yet."}</p>}
     <p className="text-control">{counted} of {plural(countable.length, skipped ? "countable line" : "line")} counted so far. Stock as of {timeInSentence(plan.observedAt)}.</p>
-    <p className="text-control text-ink-soft">{plan.slices.length > 1 ? "Larger stock is counted in parts, place by place, and each part is recorded on its own. " : ""}{skipped ? `${plural(skipped, "line")} can’t be counted here and ${skipped === 1 ? "stays" : "stay"} uncounted, so this isn’t a count of the whole venue.` : "This covers every open and sealed bottle Terroir has on record here."} Refreshing the page keeps this plan.</p>
+    <p className="text-control text-ink-soft">{plan.slices.length > 1 ? "Larger stock is counted in parts, place by place, and each part is recorded on its own. " : ""}{coverage.words} Refreshing the page keeps this plan.</p>
+    {/* No control here replaces or skips a part: another tab may be sending its start, and the answer has to find it. */}
+    {coverage.changed && slice ? <p className="text-control text-ink-soft">Finish the parts of this plan, then plan a new count to take the changes in.</p> : null}
     {slice && <><label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" data-count-slice-review checked={slice.reviewed} disabled={disabled || slice.status !== "planned"} onChange={event => review(event.target.checked)} />{skipped ? "I looked over what’s in this part and what isn’t counted." : "I looked over what’s in this part."}</label>
       <PressButton tone="primary" disabled={disabled || !slice.reviewed || state.raw === null || slice.status !== "planned"} onClick={() => { if (accessCurrent() && state.raw) begin(slice.selector, slice.beginOperationKey, state.raw); }}>Start counting ({plural(included, "line")})</PressButton></>}
     {!slice && <PressButton disabled={disabled} onClick={replan}>Plan a new count from current stock</PressButton>}

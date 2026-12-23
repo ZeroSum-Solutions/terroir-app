@@ -50,6 +50,14 @@ describe("explicit cutoff-bound count review", () => {
     expect(filterCountLines(lines, "", "", "discrepancies").map(l => l.id)).toEqual([id(30)]);
     expect(JSON.stringify(f)).toBe(before); expect(f.session.lots).toHaveLength(1);
   });
+  it("keeps a line without a number among the differences, and the line being typed in under every view", () => {
+    const f = form(), key = `lot:${id(30)}:${id(31)}`; f.sealedTargets[`${id(30)}:${id(31)}`] = "";
+    expect(filterCountLines(countLines(f, {}), "", "", "discrepancies").map(l => l.key)).toEqual([key]);
+    f.sealedTargets[`${id(30)}:${id(31)}`] = String(f.session.lots[0].packageCount);
+    const same = countLines(f, {}); expect(filterCountLines(same, "", "", "discrepancies")).toEqual([]);
+    expect(filterCountLines(same, "", "", "discrepancies", key).map(l => l.key)).toEqual([key]);
+    expect(filterCountLines(same, "no such wine", "", "discrepancies", key)).toEqual([]);
+  });
 });
 
 describe("whole count-review invalidation",()=>{

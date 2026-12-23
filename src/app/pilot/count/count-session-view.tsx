@@ -25,11 +25,11 @@ export function CountSteps({ step }: { step: 1 | 2 | 3 }) {
 /** The heading that says where the count stands; focus lands here once an entry is confirmed. */
 export const COUNT_HEADING_ID = "count-session-heading";
 
-export function CountSessionCard({ form, retired, unsupported, recorded }: { form: CountForm; retired: boolean; unsupported: boolean; recorded: boolean }) {
+export function CountSessionCard({ form, retired, waiting, unsupported, recorded }: { form: CountForm; retired: boolean; /** It was sent and has no answer yet. */ waiting: boolean; unsupported: boolean; recorded: boolean }) {
   return <div className="rounded-card border border-rule bg-surface shadow-card p-md">
     <h3 id={COUNT_HEADING_ID} tabIndex={-1} className="rounded-sm font-serif text-subheading focus-ring">{recorded ? "Count recorded" : retired ? "Closed count" : "Counting now"}</h3>
     <p className="mt-xs text-control">Expected numbers are the stock as of {timeInSentence(form.session.cutoff)}.{recorded || retired ? "" : " If a bottle on this list is poured, moved or changed after that, the count can’t be recorded and you’ll need to start again."}</p>
-    {retired && <p role="status" className="mt-sm text-control text-risk-ink">This count was closed. You can read its numbers, but it can&rsquo;t be recorded.</p>}
+    {retired && !recorded && <p role="status" className="mt-sm text-control text-risk-ink">{waiting ? "This count was closed after it was sent, so it may still be recorded. See the message at the top." : "This count was closed. You can read its numbers, but it can’t be recorded. Clear it to start a new count."}</p>}
     {unsupported && <p role="status" className="mt-sm text-control text-risk-ink">A place in this count holds more than 1,000 sealed bottles of one wine, which this screen can&rsquo;t record. Clear this count and plan a smaller one.</p>}
     {recorded ? <p className="mt-sm text-control">Count recorded. Stock was updated to match your count at the time. Start another count when you&rsquo;re ready.</p> : null}
   </div>;

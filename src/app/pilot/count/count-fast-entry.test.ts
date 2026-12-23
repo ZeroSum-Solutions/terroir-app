@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BOTTLE_PRESETS, bottleTenthMarks, parseWholeCount, partialBottleMl, recentEntryValue, recordRecentCountEntry, stepBottleTenths, stepSealedCount,
+  BOTTLE_PRESETS, bottleTenthMarks, parseWholeCount, partialBottleMl, recentEntryValue, recordRecentCountEntry, stepBottleTenths, sealedStepFits, stepSealedCount,
   type RecentCountEntry,
 } from "./count-fast-entry";
 
@@ -70,6 +70,13 @@ describe("stepBottleTenths", () => {
     expect(stepBottleTenths("0", -1, 750)).toBe("0"); expect(stepBottleTenths("750", 1, 750)).toBe("750");
     expect(stepBottleTenths("9999", -1, 750)).toBe("750"); expect(stepBottleTenths("", 1, 750)).toBe("75");
     expect(stepBottleTenths("", -1, 750)).toBe("0"); expect(stepBottleTenths("abc", 1, 1500)).toBe("150");
+  });
+});
+
+describe("sealedStepFits", () => {
+  it("allows a step only when it changes the count by all it says", () => {
+    expect(sealedStepFits("995", 12, 1000)).toBe(false); expect(sealedStepFits("988", 12, 1000)).toBe(true);
+    expect(sealedStepFits("0", -1, 1000)).toBe(false); expect(sealedStepFits("", -1, 1000)).toBe(false); expect(sealedStepFits("", 6, 1000)).toBe(true);
   });
 });
 

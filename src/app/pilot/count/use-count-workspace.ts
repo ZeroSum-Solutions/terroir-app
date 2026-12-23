@@ -1,27 +1,35 @@
 "use client";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
-import { countConflictSnapshotCurrent, countRequestFromForm, countRequestMatchesForm, readCountConflictSnapshot, type CountConflictSnapshot } from "@/domains/custody/count-attempt";
-import { clearCountForm, countFormKey, freshCountForm, isCountSessionRetired, readCountForm, readCountFormSnapshot, readCountRecoverySnapshot, retireCountSession, saveCountFormAgainst, type CountForm } from "@/domains/custody/count-form";
-import { bindCountPlanSession, matchingCountSlice, readCountPlan, resolveCountPlanSession, resolveRejectedCountSlice } from "@/domains/custody/count-plan-recovery";
+import { countRequestFromForm, countRequestMatchesForm } from "@/domains/custody/count-attempt";
+import { freshCountForm, isCountSessionRetired, readCountFormSnapshot, readCountRecoverySnapshot, trySaveCountForm, type CountForm } from "@/domains/custody/count-form";
+import { bindCountPlanSession, matchingCountSlice, readCountPlan, resolveRejectedCountSlice } from "@/domains/custody/count-plan-recovery";
+import { isDeviceFull } from "@/domains/custody/count-storage-room";
 import type { ExactCountSelector } from "@/domains/custody/count-selector";
 import { countSessionSchema } from "@/domains/custody/count-session";
-import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custody/physical-request";
+import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { operationStorage, usePhysicalOperation } from "../service/use-physical-operation";
-import { loadStock } from "../service/physical-client-api";
 import { useVenueAbility } from "../service/venue-access";
 import { useWorkspaceAccess } from "../service/workspace-access";
+import { closeCount, closeSentCount, readRefusedCount, setAsideOlderCount } from "./count-close";
+import { saveProblem } from "./count-coverage-words";
 import { recordRecentCountEntry, type RecentCountEntry } from "./count-fast-entry";
 import { captureFrozenCountPrestate, recoverFrozenCount } from "./count-frozen-recovery";
 import { countGroupLines, countGroupTails, sealedTargetsFor, stockFacts, type CountGroupLine, type StockFacts } from "./count-groups";
-import { countOutsideKey, outsideMoved, outsideShown, readOutsideSeen, retainOutsideSeen, type OutsideSeen } from "./count-outside";
-import { countLines, countProgress, countReviewKey, filterCountLines, readCountReviews, readCountReviewSnapshot, retainCountReviewSnapshot, type CountReviews, type CountView } from "./count-progress";
-import { createCountRequestGuard, recoveryMessage } from "./count-request-guard";
+import { movedNotice, outsideMoved, outsideShown, outsideSinceSent, readOutsideSeen, readStockNow, resendWarning, retainOutsideSeen, showOutsideChanges, type OutsideSeen } from "./count-outside";
+import { countLines, countProgress, countReviewKey, filterCountLines, readCountReviews, readCountReviewSnapshot, retainCountReviewSnapshot, type CountReviews } from "./count-progress";
+import { CLOSED, createCountRequestGuard, isOlderCount, recoveryMessage } from "./count-request-guard";
 import { groupWalkByPlace, summarizeCountWalk } from "./count-walk";
 import type { CountEndStatus } from "./count-walk-summary";
+import { useCountArchive } from "./use-count-archive";
+import { useCountFilters } from "./use-count-filters";
+import { useCountLeaveGuard } from "./use-count-leave-guard";
 import { useCountObservations } from "./use-count-observations";
+import { useCountOtherTabs } from "./use-count-other-tabs";
+import { useCountSettle } from "./use-count-settle";
 
+const NO_ROOM = "This browser still has no room left to save. Your numbers are still in this tab. Keep it open, or write them down and count on another device.";
 const memberKeys = (lines: readonly CountGroupLine[]) => lines.flatMap(line => line.members.map(member => member.key));
 
 /** Everything the count screen knows and does: saved numbers, ticks, the walk, sending and recovery. No markup. */
@@ -38,17 +46,16 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   const [mountedGeneration,setMountedGeneration]=useState(0);
   const identityKey=`${data.actorUserId}:${actorId}:${tenantId}:${venueId}`;
   useLayoutEffect(()=>{generation.current++;activeIdentity.current=identityKey;const epoch=generation.current;startTransition(()=>setMountedGeneration(epoch));return()=>{generation.current++;activeIdentity.current=null;};},[identityKey]);
-  const [archiveGate,setArchiveGate]=useState<{binding:string|null;state:"unverified"|"absent"|"present"|"error";snapshot?:CountConflictSnapshot}>({binding:null,state:"unverified"});
   const retainedRaw = useRef<string | null>(null);
   const restoreConfirmed = useRef(true);
   const reviewToInvalidate = useRef<{ keys: string[]; outside: OutsideSeen } | null>(null);
   const [outsideSeen, setOutsideSeen] = useState<OutsideSeen>({});
   const checkingRef = useRef(false), [checking, setChecking] = useState(false);
   const [reviewsReady, setReviewsReady] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [place, setPlace] = useState("");
-  const [view, setView] = useState<CountView>("all");
-  const [notice, setNotice] = useState<{ message: string; tone: "risk" | "retained" }>({ message: "", tone: "retained" });
+  const { query, setQuery, place, setPlace, view, setView, editing, setEditing, focusLine } = useCountFilters();
+  const [olderCount, setOlderCount] = useState(false);
+  const resendAsked = useRef("");
+  const [notice, setNotice] = useState<{ message: string; tone: "risk" | "retained"; /** About the sent count, so it is said beside its button. */ sent?: true }>({ message: "", tone: "retained" });
   const [recent, setRecent] = useState<{ sessionId: string; entries: RecentCountEntry[] }>({ sessionId: "", entries: [] });
   const operation = usePhysicalOperation(data, "count", refresh);
   const ability = useVenueAbility(tenantId, venueId, "count");
@@ -56,15 +63,8 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   const unsupportedForm = form?.session.lots.some(lot => lot.packageCount > 1000) ?? false;
   const countAttempt=operation.journal?.request.action==="count"?operation.journal.request:null;
   const attemptMismatch=!!countAttempt&&!!form&&!countRequestMatchesForm(form,countAttempt);
-  const archiveBinding=form&&countAttempt?JSON.stringify([data.actorUserId,scope,form.session,canonicalPhysicalRequest(countAttempt)]):null;
-  const archiveBlocked=archiveBinding!==null&&(archiveGate.binding!==archiveBinding||archiveGate.state==="unverified"||archiveGate.state==="error");
-  const conflictingForm=archiveGate.binding===archiveBinding&&archiveGate.state==="present"?archiveGate.snapshot?.form:null;
   const identityCurrent=useCallback((epoch:number)=>accessCurrent()&&readState==="current"&&epoch===generation.current&&activeIdentity.current===identityKey&&(!form||form.actorUserId===data.actorUserId&&JSON.stringify(form.session.scope)===JSON.stringify(scope)),[form,data.actorUserId,scope,identityKey,accessCurrent,readState]);
-  function archiveCurrent(epoch=generation.current){
-    if(!identityCurrent(epoch))return false;if(archiveBinding===null)return true;
-    try{if(archiveBlocked||!archiveGate.snapshot||!countConflictSnapshotCurrent(operationStorage(),archiveGate.snapshot,()=>identityCurrent(epoch)))throw new Error("archive_unverified");return true;}
-    catch{if(identityCurrent(epoch))setArchiveGate({binding:archiveBinding,state:"error"});return false;}
-  }
+  const { archiveGate, setArchiveGate, archiveBinding, archiveBlocked, conflictingForm, archiveCurrent, retryReadingArchive } = useCountArchive({ actorUserId: data.actorUserId, form, attempt: countAttempt, generation, identityCurrent, say: setNotice });
   const locked = !canAct || readState !== "current" || operation.busy || checking || operation.pending || operation.blocked || storageBlocked || retired || unsupportedForm || attemptMismatch || archiveBlocked;
   const reviewLocked=!canAct||readState!=="current"||operation.busy||checking||operation.blocked||storageBlocked||retired||unsupportedForm||attemptMismatch||archiveBlocked;
   const recorded = !archiveBlocked && operation.journal?.status === "confirmed" && !!countAttempt && countRequestMatchesForm(form,countAttempt);
@@ -83,14 +83,15 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       retainedRaw.current = saved.raw;
       planRaw.current = readCountPlan(operationStorage(), data.actorUserId, scope).raw;
       startTransition(() => {
-        setForm(saved.form,saved.raw); setRetired(saved.retired); setStorageBlocked(false);
-        if (saved.retired) setNotice({ message: "This count was closed. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" });
+        setForm(saved.form,saved.raw); setRetired(saved.retired); setStorageBlocked(false); setOlderCount(false);
+        if (saved.retired) setNotice({ message: CLOSED, tone: "risk" });
       });
     } catch (error) {
       restoreConfirmed.current = false;
-      startTransition(() => { setStorageBlocked(true); setNotice({ message: recoveryMessage(error), tone: "risk" }); });
+      startTransition(() => { setStorageBlocked(true); setOlderCount(isOlderCount(error)); setNotice({ message: recoveryMessage(error), tone: "risk" }); });
     }
   }, [data.actorUserId, scope,setForm]);
+  const { planBehind, settled, settleAgain } = useCountSettle({ actorUserId: data.actorUserId, scope, journal: operation.journal, accessCurrent, refresh });
   useEffect(() => {
     const journal = operation.journal;
     if (!accessCurrent() || readState !== "current" || storageBlocked || journal?.status !== "confirmed" || journal.request.action !== "begin_count") return;
@@ -102,7 +103,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       if (existing.form) {
         if (existing.retired) {
           if (!form) retainedRaw.current = existing.raw;
-          startTransition(() => { if (!form) setForm(existing.form,existing.raw); setRetired(true); setNotice({ message: "This count was closed. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" }); });
+          startTransition(() => { if (!form) setForm(existing.form,existing.raw); setRetired(true); setNotice({ message: CLOSED, tone: "risk" }); });
           return;
         }
         if (existing.form.session.sessionId !== session.data.sessionId) {
@@ -125,45 +126,28 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       if (!restoreConfirmed.current) return;
       if (session.data.version === 2) planRaw.current = bindCountPlanSession(storage, data.actorUserId, scope, session.data) ?? null;
       const next = freshCountForm(data.actorUserId, session.data);
-      const saved = saveCountFormAgainst(storage, next, null);
+      const outcome = trySaveCountForm(storage, next, null), saved = outcome === "saved";
       retainedRaw.current = saved ? JSON.stringify(next) : null;
       startTransition(() => {
         setForm(next,saved?JSON.stringify(next):null);
-        if (!saved) { setStorageBlocked(true); setNotice({ message: "This device couldn’t save the new count, so it can’t be recorded yet. Keep this tab open and try saving again.", tone: "risk" }); }
+        if (!saved) { setStorageBlocked(true); setNotice({ message: `${outcome === "full" ? "This browser has no room left to save the new count" : "This device couldn’t save the new count"}, so it can’t be recorded yet. Keep this tab open and try saving again.`, tone: "risk" }); }
       });
     } catch (error) {
       startTransition(() => { setStorageBlocked(true); setNotice({ message: recoveryMessage(error), tone: "risk" }); });
     }
   }, [operation.journal, data.actorUserId, scope, form, storageBlocked,setForm,accessCurrent,readState]);
-  useEffect(()=>{
-    const epoch=generation.current;
-    if(!form||!countAttempt||!identityCurrent(epoch))return;
-    try{const token=readCountConflictSnapshot(operationStorage(),form,countAttempt);if(!identityCurrent(epoch))return;startTransition(()=>setArchiveGate({binding:archiveBinding,state:token.raw===null?"absent":"present",snapshot:token}));}
-    catch{if(identityCurrent(epoch))startTransition(()=>setArchiveGate({binding:archiveBinding,state:"error"}));}
-  },[form,countAttempt,data.actorUserId,scope,archiveBinding,identityCurrent]);
-  function retryReadingArchive(){
-    const epoch=generation.current;if(!form||!countAttempt||!identityCurrent(epoch))return;
-    try{const token=readCountConflictSnapshot(operationStorage(),form,countAttempt);if(!identityCurrent(epoch))return;setArchiveGate({binding:archiveBinding,state:token.raw===null?"absent":"present",snapshot:token});setNotice({message:"Both saved counts were checked. Nothing was changed.",tone:"retained"});}
-    catch{if(identityCurrent(epoch)){setArchiveGate({binding:archiveBinding,state:"error"});setNotice({message:"The saved counts still can’t be checked. Nothing was changed.",tone:"risk"});}}
-  }
-  useEffect(() => {
-    if (!form || recorded) return;
-    const guard = (event: BeforeUnloadEvent) => { if (!currentFormRetained()) event.preventDefault(); };
-    window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard);
-  }, [form, recorded, currentFormRetained]);
-  useEffect(() => {
-    const guard = (event: Event) => { if (form && !currentFormRetained()) { event.preventDefault(); setNotice({ message: "Keep this tab open: some numbers aren’t saved on this device yet.", tone: "risk" }); } };
-    window.addEventListener("terroir:workspace-navigation", guard);
-    return () => window.removeEventListener("terroir:workspace-navigation", guard);
-  }, [form, currentFormRetained]);
+  const heldHere = useCallback(() => setNotice({ message: "Keep this tab open: some numbers aren’t saved on this device yet.", tone: "risk" }), []);
+  useCountLeaveGuard(!!form, recorded, currentFormRetained, heldHere);
   const reviewBinding = form ? countReviewKey(form) + JSON.stringify(form.session) : null;
   const facts = useMemo(() => stockFacts(data), [data]);
-  const grouped = (current: CountForm, stock: StockFacts, ticks: CountReviews, seen: OutsideSeen) =>
+  const grouped = (current: CountForm, stock: StockFacts, ticks: CountReviews, seen: OutsideSeen | null) =>
     countGroupLines(countLines(current, ticks), new Map(current.session.bottles.map(bottle => [bottle.bottleId, bottle.lotId])), stock, seen);
   // Once a count was sent its numbers are settled, and asking for new ticks would only stand in the way of finding out what became of it.
-  const lines = form ? grouped(form, facts, reviewsReady === reviewBinding ? reviews : {}, countAttempt ? {} : outsideSeen) : [];
+  const ticks = reviewsReady === reviewBinding ? reviews : {};
+  const lines = !form ? [] : !countAttempt ? grouped(form, facts, ticks, outsideSeen)
+    : operation.pending ? showOutsideChanges(grouped(form, facts, ticks, null), grouped(form, facts, {}, outsideSeen)) : grouped(form, facts, ticks, null);
   const progress = countProgress(lines);
-  const visibleLines = filterCountLines(lines, query, place, view);
+  const visibleLines = filterCountLines(lines, query, place, view, editing);
   const visibleKeys = new Set(visibleLines.map(line => line.key));
   const walkGroups = groupWalkByPlace(visibleLines), walkPlaces = new Map(summarizeCountWalk(lines).placeBreakdown.map(row => [row.location, row]));
   useEffect(() => {
@@ -176,45 +160,32 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       startTransition(() => { setReviewsReady(null); setStorageBlocked(true); setNotice({ message: "Your ticks couldn’t be read back, so the count can’t be recorded. Reload the page.", tone: "risk" }); });
     }
   }, [form,identityCurrent,setReviews]);
-  useEffect(() => {
-    if (!form) return;
-    const epoch=generation.current;
-    if(!identityCurrent(epoch))return;
-    const observationKey = countFormKey(form.actorUserId, form.session.scope);
-    const changed = (event: StorageEvent) => {
-      if(!identityCurrent(epoch))return;
-      if (event.key !== null && event.key !== countReviewKey(form) && event.key !== countOutsideKey(form) && event.key !== observationKey && event.key !== `${observationKey}:retired`) return;
-      try {
-        const fresh = readCountForm(operationStorage(), data.actorUserId, scope);
-        if (!fresh || JSON.stringify(fresh) !== JSON.stringify(form)) {
-          setStorageBlocked(true); setReviewsReady(null);
-          setNotice({ message: "This count changed in another tab. Reload the page and check it before recording.", tone: "risk" });
-          return;
-        }
-        setRetired(isCountSessionRetired(operationStorage(), data.actorUserId, scope, form.session.sessionId));
-        setReviews(readCountReviewSnapshot(operationStorage(), form)); setOutsideSeen(readOutsideSeen(operationStorage(), form));
-      } catch { setStorageBlocked(true); setReviewsReady(null); setNotice({ message: "The saved count changed or can’t be read, so it can’t be recorded. Reload the page.", tone: "risk" }); }
-    };
-    window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed);
-  }, [form, data.actorUserId, scope,identityCurrent,setReviews]);
+  useCountOtherTabs({ form, generation, identityCurrent, setStorageBlocked, setReviewsReady, setRetired, setReviews, setOutsideSeen, say: setNotice });
+  /** Another tab may have sent this very count: from then on its numbers and ticks are settled. */
+  function stillUnsent() {
+    if (operation.isRetainedCurrent()) return true;
+    setStorageBlocked(true); setNotice({ message: "This count was sent or changed in another tab. Reload the page to see what became of it before changing it.", tone: "risk" }); return false;
+  }
   /** One tick covers every saved lot behind the given lines, in one write. */
   function review(targets: readonly CountGroupLine[], checked: boolean) {
-    if (!form || reviewLocked || recorded || reviewsReady !== reviewBinding || !archiveCurrent()) return;
+    if (!form || reviewLocked || recorded || reviewsReady !== reviewBinding || !archiveCurrent() || !stillUnsent()) return;
     try {
       if (!currentFormRetained() || isCountSessionRetired(operationStorage(), data.actorUserId, scope, form.session.sessionId)) throw new Error("stale_or_retired_form");
       // First what the tick rests on: a tick must never be saved without it.
-      if (checked) setOutsideSeen(retainOutsideSeen(operationStorage(), form, outsideShown(targets)));
+      // A number that was sent already can't change any more, so what it was entered against stays as it was.
+      if (checked && !countAttempt) setOutsideSeen(retainOutsideSeen(operationStorage(), form, outsideShown(targets)));
       setReviews(retainCountReviewSnapshot(operationStorage(), form, memberKeys(targets), checked));
+      if (checked) setEditing(null);
       setNotice({ message: "Tick saved. Stock hasn’t changed.", tone: "retained" });
-    } catch { setStorageBlocked(true); setNotice({ message: "The tick couldn’t be saved. Reload the page before recording.", tone: "risk" }); }
+    } catch (error) { setStorageBlocked(true); setNotice({ message: saveProblem(error, "that tick", ". Try saving again, then tick the line once more.", "The tick couldn’t be saved. Reload the page before recording."), tone: "risk" }); }
   }
   function update(line: CountGroupLine, value: string) {
-    if (!form || locked || recorded || !archiveCurrent()) return;
+    if (!form || locked || recorded || !archiveCurrent() || !stillUnsent()) return;
     if (!currentFormEditableRetained()) { setStorageBlocked(true); setNotice({ message: "This count changed or was closed in another tab. Reload the page before changing it.", tone: "risk" }); return; }
-    editEpoch.current += 1;
+    editEpoch.current += 1; setEditing(line.key);
     const next = line.kind === "bottle" ? { ...form, openTargets: { ...form.openTargets, [line.id]: value } }
       : { ...form, sealedTargets: { ...form.sealedTargets, ...sealedTargetsFor(line, value) } };
-    const saved = saveCountFormAgainst(operationStorage(), next, retainedRaw.current);
+    const outcome = trySaveCountForm(operationStorage(), next, retainedRaw.current), saved = outcome === "saved"; let full = outcome === "full";
     // Every lot of the line loses its tick, also a lot whose own number stayed the same.
     const keys = memberKeys([line]), outside = outsideShown([line]);
     reviewToInvalidate.current = { keys, outside };
@@ -225,28 +196,31 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
         setReviews(retainCountReviewSnapshot(operationStorage(), next, keys, false));
         setOutsideSeen(retainOutsideSeen(operationStorage(), next, outside));
         reviewToInvalidate.current = null;
-      } catch { reviewSaved = false; }
+      } catch (error) { reviewSaved = false; full = isDeviceFull(error); }
     }
     setForm(next,saved?JSON.stringify(next):null); setStorageBlocked(!reviewSaved);
     setRecent(previous => ({ sessionId: form.session.sessionId, entries: recordRecentCountEntry(previous.sessionId === form.session.sessionId ? previous.entries : [], { key: line.key, wine: line.wine, place: line.location, value, unit: line.kind === "bottle" ? "ml" : "pkg" }) }));
-    setNotice({ message: reviewSaved ? "Saved on this device. Stock doesn’t change until you record the count." : "This device couldn’t save that number, so the count can’t be recorded yet. Try saving again.", tone: reviewSaved ? "retained" : "risk" });
+    setNotice({ message: reviewSaved ? "Saved on this device. Stock doesn’t change until you record the count." : `${full ? "This browser has no room left to save that number" : "This device couldn’t save that number"}, so the count can’t be recorded yet. Try saving again.`, tone: reviewSaved ? "retained" : "risk" });
   }
   function retryRetaining() {
     if (!form || archiveBlocked || !archiveCurrent()) return;
     try {
       const storage = operationStorage();
       const current = readCountRecoverySnapshot(storage, data.actorUserId, scope);
-      if (current.retired) { setRetired(true); setStorageBlocked(false); setNotice({ message: "This count was closed. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" }); return; }
+      if (current.retired) { setRetired(true); setStorageBlocked(false); setNotice({ message: CLOSED, tone: "risk" }); return; }
+      if (!stillUnsent()) return;
       const wanted = JSON.stringify(form);
       // A previous write may have succeeded while its readback failed. Identical bytes need no rewrite.
-      if (current.raw !== wanted && !saveCountFormAgainst(storage, form, retainedRaw.current)) throw new Error("stale_form");
+      const outcome = current.raw === wanted ? "saved" : trySaveCountForm(storage, form, retainedRaw.current);
+      if (outcome === "full") { setStorageBlocked(true); setNotice({ message: NO_ROOM, tone: "risk" }); return; }
+      if (outcome !== "saved") throw new Error("stale_form");
       retainedRaw.current = wanted;setForm(form,wanted);
       let refreshed=readCountReviewSnapshot(storage,form),seen=readOutsideSeen(storage,form);
       if(reviewToInvalidate.current){refreshed=retainCountReviewSnapshot(storage,form,reviewToInvalidate.current.keys,false);seen=retainOutsideSeen(storage,form,reviewToInvalidate.current.outside);}
       reviewToInvalidate.current = null;
       setReviews(refreshed); setOutsideSeen(seen); setReviewsReady(reviewBinding); setStorageBlocked(false);
       setNotice({ message: "Saved. You can keep counting.", tone: "retained" });
-    } catch { setStorageBlocked(true); setNotice({ message: "This device still can’t save, or the count changed in another tab. Your numbers are still in this tab; keep it open.", tone: "risk" }); }
+    } catch (error) { setStorageBlocked(true); setNotice({ message: isDeviceFull(error) ? NO_ROOM : "This device still can’t save, or the count changed in another tab. Your numbers are still in this tab; keep it open.", tone: "risk" }); }
   }
   function retryReading() {
     if(archiveBlocked||!archiveCurrent())return;
@@ -255,9 +229,17 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       const saved = readCountRecoverySnapshot(operationStorage(), data.actorUserId, scope);
       restoreConfirmed.current = false;
       retainedRaw.current = saved.raw;
-      setForm(saved.form,saved.raw); setRetired(saved.retired); setStorageBlocked(false);
-      setNotice({ message: saved.retired ? "This count was closed. Its numbers are kept for reading only. Clear it to start a new count." : "The saved count can be read again. Nothing was changed.", tone: saved.retired ? "risk" : "retained" });
-    } catch (error) { setStorageBlocked(true); setNotice({ message: recoveryMessage(error), tone: "risk" }); }
+      setForm(saved.form,saved.raw); setRetired(saved.retired); setStorageBlocked(false); setOlderCount(false);
+      setNotice({ message: saved.retired ? CLOSED : "The saved count can be read again. Nothing was changed.", tone: saved.retired ? "risk" : "retained" });
+    } catch (error) { setStorageBlocked(true); setOlderCount(isOlderCount(error)); setNotice({ message: recoveryMessage(error), tone: "risk" }); }
+  }
+  function setAsideOlder() {
+    if (!canAct || operation.pending || operation.busy || !operation.isRetainedCurrent()) return;
+    try {
+      setAsideOlderCount(operationStorage(), data.actorUserId, scope);
+      restoreConfirmed.current = false; retainedRaw.current = null; setOlderCount(false); setStorageBlocked(false);
+      setNotice({ message: "The older count was set aside. Its numbers stay saved on this device, exactly as they were. You can start a new count.", tone: "retained" }); refresh();
+    } catch { setNotice({ message: "The older count couldn’t be set aside. It is still saved. Reload the page and try again.", tone: "risk" }); }
   }
   function requestGuard(request: PhysicalRequest, expectedPlanRaw = planRaw.current) {
     const epoch = generation.current;
@@ -272,7 +254,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
         setNotice({ message: "Your saved count was reopened. Nothing was changed.", tone: "retained" }); return; }
       planRaw.current = expectedPlanRaw;
       const request: PhysicalRequest = { version: 1, actorUserId: data.actorUserId, scope, operationKey, action: "begin_count", command: selector };
-      restoreConfirmed.current = true;
+      restoreConfirmed.current = true; setNotice({ message: "", tone: "retained" });
       await operation.submit(request, requestGuard(request, expectedPlanRaw));
     } catch { setStorageBlocked(true); setNotice({ message: "The count saved on this device changed, so a new count can’t start. Reload the page.", tone: "risk" }); }
   }
@@ -280,16 +262,19 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
    * The database checks only the deliveries in this count. The bottles outside it, which a person may have taken off a
    * whole-shelf number, are read again here: when they changed, nothing is sent and those lines lose their tick.
    */
-  async function outsideStillAsShown(current: CountForm): Promise<boolean> {
-    const fresh = await loadStock({ businessId: tenantId, venueId });
-    if (fresh.kind !== "loaded" || fresh.data.actorUserId !== data.actorUserId || fresh.data.scope.actorId !== actorId) {
+  async function outsideStillAsShown(current: CountForm, unchanged: () => boolean): Promise<boolean> {
+    const fresh = await readStockNow(data.actorUserId, scope);
+    // Another tab may have gone on meanwhile: what it saved since is not this answer's to replace.
+    if (!stillUnsent()) return false;
+    if (!unchanged()) { setNotice({ message: "Something changed while stock was being checked, so nothing was sent. Look over the count, then record it again.", tone: "risk" }); return false; }
+    if (!fresh) {
       setNotice({ message: "Stock couldn’t be checked just before recording, so nothing was sent. Your numbers and ticks are saved. Try again.", tone: "risk" }); return false;
     }
-    const moved = outsideMoved(lines, grouped(current, stockFacts(fresh.data), {}, {}));
+    const moved = outsideMoved(lines, grouped(current, fresh, {}, null));
     if (!moved.length) return true;
     try { setOutsideSeen(retainOutsideSeen(operationStorage(), current, outsideShown(moved))); }
-    catch { setStorageBlocked(true); setNotice({ message: "Stock changed, and this device couldn’t save which lines to check again. Nothing was sent. Reload the page.", tone: "risk" }); return false; }
-    setNotice({ message: `Nothing was recorded. Bottles outside this count changed for ${moved.length === 1 ? `${moved[0].wine} at ${moved[0].location}, so its tick is cleared` : `${moved.length} lines, so their ticks are cleared`}. Check the number and tick again before recording.`, tone: "risk" });
+    catch (error) { setStorageBlocked(true); setNotice({ message: saveProblem(error, "which lines to check again", ". Stock changed, and nothing was sent. Reload the page.", "Stock changed, and this device couldn’t save which lines to check again. Nothing was sent. Reload the page."), tone: "risk" }); return false; }
+    setNotice({ message: movedNotice(moved), tone: "risk" });
     refresh(); return false;
   }
   async function submit() {
@@ -308,10 +293,10 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       const request=countRequestFromForm(form,operationKey), guard = requestGuard(request);
       if (form.session.lots.length) {
         checkingRef.current = true; setChecking(true); setNotice({ message: "Checking stock before recording…", tone: "retained" });
-        if (!await outsideStillAsShown(form)) return;
-        if (!guard(request)) { setNotice({ message: "Something changed while stock was being checked, so nothing was sent. Look over the count, then record it again.", tone: "risk" }); return; }
-        setNotice({ message: "", tone: "retained" });
+        if (!await outsideStillAsShown(form, () => guard(request))) return;
       }
+      // What was said about a tick or an edit no longer holds once the count goes out: the outcome speaks for itself.
+      setNotice({ message: "", tone: "retained" }); resendAsked.current = "";
       await operation.submit(request, guard);
     } catch { setNotice({ message: "Check the numbers. An open bottle can’t hold more ml than its size, and sealed bottles must be whole numbers no higher than each line allows.", tone: "risk" }); }
     finally { checkingRef.current = false; setChecking(false); }
@@ -325,42 +310,79 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     try{
       const recovered=recoverFrozenCount(operationStorage(),frozenPrestate,{identity:identityKey,generation:epoch},()=>identityCurrent(epoch));
       if(!identityCurrent(epoch))return;
-      retainedRaw.current=recovered.active.raw;editEpoch.current++;setArchiveGate({binding:archiveBinding,state:"present",snapshot:recovered.archive});setForm(recovered.active.form,recovered.active.raw);setReviews(recovered.review);setReviewsReady(countReviewKey(recovered.active.form)+JSON.stringify(recovered.active.form.session));setStorageBlocked(false);
+      retainedRaw.current=recovered.active.raw;editEpoch.current++;setArchiveGate({binding:archiveBinding,state:"present",snapshot:recovered.archive});setForm(recovered.active.form,recovered.active.raw);setReviews(recovered.review);setOutsideSeen({});setReviewsReady(countReviewKey(recovered.active.form)+JSON.stringify(recovered.active.form.session));setStorageBlocked(false);
       setNotice({message:"The numbers you tried to record are back for checking. The newer numbers are kept separately. Check every number before trying again; nothing was sent.",tone:"retained"});
     }catch{if(identityCurrent(epoch)){setStorageBlocked(true);setArchiveGate({binding:archiveBinding,state:"error"});setNotice({message:"The earlier numbers couldn’t be fully restored. Both sets are still saved, but some ticks may be cleared. Nothing was sent.",tone:"risk"});}}
   }
+  /** Closes the count on screen. False when it stays, with the reason said. */
+  function close(outcome: "recorded" | "discarded" | "refused"): boolean {
+    if (!form) return false;
+    if (!currentFormRetained()) { setStorageBlocked(true); setNotice({ message: "This count changed in another tab. Reload the page before clearing it.", tone: "risk" }); return false; }
+    const result = closeCount(operationStorage(), form, outcome, operation.isRetainedCurrent);
+    if (!result.ok) { if (result.closed) setRetired(true); setStorageBlocked(true); setNotice({ message: result.message, tone: "risk" }); return false; }
+    retainedRaw.current = null; reviewToInvalidate.current = null; setRecent({ sessionId: "", entries: [] }); setEditing(null);
+    setForm(null,null); setRetired(false); setStorageBlocked(false); return true;
+  }
   function newSession() {
     if (operation.pending || operation.busy || checking || !form || archiveBlocked || !archiveCurrent()) return;
-    if (!currentFormRetained()) { setStorageBlocked(true); setNotice({ message: "This count changed in another tab. Reload the page before clearing it.", tone: "risk" }); return; }
-    if (!retireCountSession(operationStorage(), data.actorUserId, scope, form.session.sessionId)) {
-      setStorageBlocked(true); setNotice({ message: "The count couldn’t be closed. Your numbers are still saved.", tone: "risk" }); return;
-    }
-    setRetired(true);
-    try { resolveCountPlanSession(operationStorage(), data.actorUserId, scope, form.session, recorded); }
-    catch { setStorageBlocked(true); setNotice({ message: "The count plan couldn’t be updated. This count and its numbers stay open.", tone: "risk" }); return; }
-    if (!clearCountForm(operationStorage(), data.actorUserId, scope)) { setStorageBlocked(true); setNotice({ message: "The finished count couldn’t be cleared from this device. It is still saved.", tone: "risk" }); return; }
-    retainedRaw.current = null; reviewToInvalidate.current = null; setRecent({ sessionId: "", entries: [] });
-    setForm(null,null); setRetired(false); setStorageBlocked(false); setNotice({ message: "Count cleared. Start a new count when you’re ready.", tone: "retained" });
+    // The answer decides, not the numbers on screen: those may have been changed in another tab after this count was sent.
+    const wasRecorded = operation.journal?.status === "confirmed" && countAttempt?.command.sessionId === form.session.sessionId;
+    if (close(wasRecorded ? "recorded" : "discarded")) setNotice({ message: wasRecorded && !recorded
+      ? "That count was recorded with the numbers that were sent, so its part of the plan is done. The other numbers on screen weren’t recorded and are cleared."
+      : "Count cleared. Start a new count when you’re ready.", tone: "retained" });
   }
-  function retryOperation() {
-    if (!canAct||archiveBlocked||!archiveCurrent())return;
-    if (operation.journal) void operation.submit(operation.journal.request, requestGuard(operation.journal.request));
+  /**
+   * Sends the same saved request again. A sealed number was entered against the bottles outside the count, so those are
+   * read again first. When they changed, or can't be compared, the person is told and asks a second time. Unread, nothing goes out.
+   */
+  async function retryOperation() {
+    const request = operation.journal?.request;
+    if (!request || !canAct || checkingRef.current || archiveBlocked || !archiveCurrent()) return;
+    const guard = requestGuard(request); setNotice({ message: "", tone: "retained" });
+    if (request.action === "begin_count") restoreConfirmed.current = true;
+    if (request.action === "count" && request.command.sealedEntries.length) {
+      checkingRef.current = true; setChecking(true);
+      try {
+        const fresh = await readStockNow(data.actorUserId, scope), warning = resendWarning(request, fresh, form && !attemptMismatch && fresh ? outsideSinceSent(grouped(form, fresh, {}, outsideSeen), fresh, outsideSeen) : null);
+        if (!guard(request)) { setNotice({ message: "Something changed while stock was being checked, so nothing was sent. Reload the page, then check and send again.", tone: "risk" }); return; }
+        const about = warning && `${request.operationKey} ${warning.about}`;
+        if (warning && (warning.about === null || resendAsked.current !== about)) { resendAsked.current = about ?? ""; setNotice({ message: warning.message, tone: "risk", sent: true }); if (fresh) refresh(); return; }
+      } finally { checkingRef.current = false; setChecking(false); }
+    }
+    // Each send needs its own yes: an answer that is lost again asks again.
+    resendAsked.current = "";
+    await operation.submit(request, guard);
   }
   function abandonOperation() {
     if(!canAct||archiveBlocked||!archiveCurrent())return;
     const saved = operation.journal;
     try {
       if (saved?.request.action === "begin_count" && saved.request.command.version === 2) resolveRejectedCountSlice(operationStorage(), data.actorUserId, scope, saved.request.operationKey, saved.request.command, saved.status);
-      operation.abandonRejected();
+      // A refused count can never be recorded: its expected numbers are out of date. It is closed with the attempt, and its part starts again.
+      const request = saved && ["stale", "conflict"].includes(saved.status) && saved.request.action === "count" ? saved.request : null;
+      let refused = !!request && form?.session.sessionId === request.command.sessionId;
+      if (refused && !close("refused")) return;
+      if (request && !form) {
+        const result = closeSentCount(operationStorage(), request, operation.isRetainedCurrent);
+        if (result && !result.ok) { setNotice({ message: result.message, tone: "risk" }); return; }
+        refused = result !== null;
+      }
+      // Said only once the refused entry is gone too. While it isn't, its own card says that it is still saved.
+      if (!operation.abandonRejected()) { setNotice({ message: "", tone: "retained" }); return; }
+      if (refused) setNotice({ message: "The count was closed without recording. The numbers you entered are kept below to look back at. Start the count again from current stock.", tone: "retained" });
     } catch { setStorageBlocked(true); setNotice({ message: "The count plan couldn’t be updated. The earlier attempt is unchanged.", tone: "risk" }); }
   }
+  const sessionId = form?.session.sessionId;
+  const attemptRaw = operation.snapshot?.raw;
+  // Read again when the sent entry goes: a refused count without numbers here leaves its copy at that moment.
+  const refusedCount = useMemo(() => { void attemptRaw; const kept = readRefusedCount(operationStorage(), data.actorUserId, scope); return kept?.sessionId === sessionId ? null : kept; }, [data.actorUserId, scope, sessionId, attemptRaw]);
   const tails = countGroupTails(lines);
   const recentEntries = form && recent.sessionId === form.session.sessionId
     ? recent.entries.flatMap(entry => { const line = lines.find(item => item.key === entry.key); return line ? [{ ...entry, value: line.value, tail: tails.get(entry.key) }] : []; }) : [];
   const step: 1 | 2 | 3 = !form ? 1 : recorded || progress.complete ? 3 : 2;
   const status: CountEndStatus = retired ? "retired" : recorded ? "recorded" : countAttempt && (operation.journal?.status === "stale" || operation.journal?.status === "conflict") ? "rejected" : operation.busy || (countAttempt && (operation.journal?.status === "prepared" || operation.journal?.status === "uncertain")) ? "pending" : locked ? "blocked" : "editing";
   return { scope, form, formReady: form !== null && reviewsReady === reviewBinding, retired, storageBlocked, unsupportedForm, recorded, checking, locked, reviewLocked,
-    ability, canAct, operation, countAttempt, attemptMismatch, archiveBlocked, conflictingForm, notice, setNotice, step, status,
+    ability, canAct, operation, countAttempt, attemptMismatch, archiveBlocked, conflictingForm, refusedCount, olderCount, notice, setNotice, step, status,
     lines, progress, visibleLines, visibleKeys, walkGroups, walkPlaces, tails, recentEntries, query, setQuery, place, setPlace, view, setView,
-    currentFormRetained, review, update, begin, submit, newSession, retryRetaining, retryReading, retryReadingArchive, recoverFrozenAttempt, retryOperation, abandonOperation };
+    currentFormRetained, focusLine, planBehind, settled, settleAgain, setAsideOlder, review, update, begin, submit, newSession, retryRetaining, retryReading, retryReadingArchive, recoverFrozenAttempt, retryOperation, abandonOperation };
 }

@@ -74,6 +74,9 @@ it("finishes a part of a plan saved in the old order, says what the other part h
   expect(before.every(Boolean)).toBe(true); expect(keys.map(key => localStorage.getItem(key))).toEqual(before);
   expect(container.querySelector<HTMLInputElement>(`input[data-count-key="lot:${FIRST.lot}:${RACK}"]`)!.value).toBe("2");
   expect(container.querySelector("[data-count-outside]")!.textContent).toContain("6 sealed bottles of this wine here from 1 other delivery not in this count.");
+  // The earlier version didn't save what stood outside the count when a line was ticked, so each line is looked at once more.
+  expect([...container.querySelectorAll("button")].find(item => item.textContent?.trim() === "Record count")?.disabled).toBe(true);
+  await act(async () => { for (const input of container.querySelectorAll<HTMLInputElement>("input[data-count-review-key]")) if (!input.checked) input.click(); });
   await press("Record count");
   expect(sent).toHaveLength(1); expect(sent[0].operationKey).toBe(id(52));
   expect(sent[0].action === "count" && sent[0].command.sealedEntries.map(entry => [entry.lotId, entry.expectedPackages, entry.targetPackages])).toEqual(PART.map(({ lot, count }) => [lot, count, lot === FIRST.lot ? 2 : count]));

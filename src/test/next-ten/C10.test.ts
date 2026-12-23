@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bottle, id, scope, TestStorage } from "@/domains/custody/fixtures.test-helper";
 import { createCountPlan, countPlanCoverage, countPlanSchema } from "@/domains/custody/count-plan";
-import { bindCountPlanSession, readCountPlan, saveCountPlan, resolveCountPlanSession, replaceResolvedCountPlan, resolveRejectedCountSlice, countPlanKey } from "@/domains/custody/count-plan-recovery";
+import { bindCountPlanSession, readCountPlan, saveCountPlan, completeCountPlanSession, restartCountPlanSession, replaceResolvedCountPlan, resolveRejectedCountSlice, countPlanKey } from "@/domains/custody/count-plan-recovery";
 import { exactBeginCountSchema, countSelectorKeys } from "@/domains/custody/count-selector";
 import { physicalRequestSchema, matchesPhysicalReceipt } from "@/domains/custody/physical-request";
 import {freshCountForm} from "@/domains/custody/count-form";
@@ -38,15 +38,16 @@ describe("C10 source: exact bounded count coverage", () => {
       custodyLocationId: id(500 + i), locationLabel: "Same bin label", packageCount: 1, packageVolumeMl: 750, materializedCount: 1, identity }));
     const record = plan(data); expect(record.slices.map(slice => slice.selector.lotLocations.length)).toEqual([100, 1]);
     expect(record.slices.flatMap(slice => slice.selector.lotLocations)).toHaveLength(101);
-    expect(countPlanCoverage(record)).toMatchObject({ observed: 102, planned: 101, excluded: 1, unsupported: 0 });
+    expect(countPlanCoverage(record)).toMatchObject({ observed: 102, planned: 101, excluded: 0, unsupported: 1 });
   });
   it("lists oversized exact places and unprepared stock without excluding another eligible place", () => {
     const data = observedStock(1); data.bottles[0].bottle = { ...data.bottles[0].bottle, status: "sealed", remainingMl: 750 };
     data.lots = [1001, 1, 5].map((quantity, i) => ({ lotId: i === 2 ? id(800) : bottle.lotId, tenantId: scope.tenantId, venueId: scope.venueId,
       custodyLocationId: id(700 + i), locationLabel: "Identical", packageCount: quantity, packageVolumeMl: 750, materializedCount: 0, identity }));
-    const record = plan(data); expect(countPlanCoverage(record)).toMatchObject({ observed: 4, planned: 1, unsupported: 2, excluded: 1 });
+    const record = plan(data); expect(countPlanCoverage(record)).toMatchObject({ observed: 4, planned: 1, unsupported: 3, excluded: 0 });
     expect(record.targets.filter(target => target.disposition === "unsupported").map(target => [target.key, target.quantity, target.reason])).toEqual([
       [`lot:${bottle.lotId}:${id(700)}`, 1001, expect.stringContaining("Above 1000")], [`lot:${id(800)}:${id(702)}`, 5, expect.stringContaining("Unprepared")],
+      [`lot:${bottle.lotId}:${id(15)}`, 1, "Sealed bottles without a sealed lot/location balance"],
     ]);
     expect(record.slices[0].selector.lotLocations).toEqual([{ lotId: bottle.lotId, custodyLocationId: id(701) }]);
   });
@@ -54,7 +55,7 @@ describe("C10 source: exact bounded count coverage", () => {
     const data = observedStock(60); data.bottles.push({ bottle: { ...bottle, bottleId: id(9000), status: "sealed", remainingMl: 750 }, custodyLocationId: id(15), locationLabel: "Repeated place", identity });
     data.lots = Array.from({ length: 60 }, (_, i) => ({ lotId: bottle.lotId, tenantId: scope.tenantId, venueId: scope.venueId, custodyLocationId: id(3000 + i),
       locationLabel: "Same", packageCount: i === 0 ? 1000 : 1, packageVolumeMl: 750, materializedCount: 1, identity }));
-    const record = plan(data); expect(countPlanCoverage(record)).toMatchObject({ observed: 121, planned: 120, excluded: 1, unsupported: 0 });
+    const record = plan(data); expect(countPlanCoverage(record)).toMatchObject({ observed: 121, planned: 120, excluded: 0, unsupported: 1 });
     expect(record.slices.map(slice => countSelectorKeys(slice.selector).length)).toEqual([100, 20]);
     expect(record.slices.map(slice => [slice.selector.bottleIds.length, slice.selector.lotLocations.length])).toEqual([[60, 40], [0, 20]]);
     expect(record.slices[0].selector.lotLocations.some(row => row.custodyLocationId === id(3000))).toBe(true);
@@ -87,7 +88,7 @@ describe("C10 source: exact bounded count coverage", () => {
     const session = sessionFor(record); bindCountPlanSession(storage, id(90), scope, session);
     const active = readCountPlan(storage, id(90), scope); expect(active.plan?.slices[0].sessionId).toBe(session.sessionId);
     expect(() => replaceResolvedCountPlan(storage, plan(observedStock(2)), active.raw)).toThrow();
-    resolveCountPlanSession(storage, id(90), scope, session, true);
+    completeCountPlanSession(storage, id(90), scope, session);
     const completed = readCountPlan(storage, id(90), scope); expect(completed.plan?.slices[0].countOperationKey).toBe(record.slices[0].countOperationKey);
     replaceResolvedCountPlan(storage, plan(observedStock(2)), completed.raw);
     expect([...storage.values.values()]).toContain(completed.raw);
@@ -96,11 +97,13 @@ describe("C10 source: exact bounded count coverage", () => {
     expect(() => readCountPlan(storage, id(91), scope)).toThrow();
     expect(readCountPlan(storage, id(90), scope).raw).toBe(original);
   });
-  it("preserves stale corrupt and retired session bytes instead of replanning over them", () => {
+  it("restarts a discarded part with fresh keys and preserves corrupt bytes instead of replanning over them", () => {
     const storage = new TestStorage(); const record = plan(observedStock(1)); record.slices[0].reviewed = true;
     saveCountPlan(storage, record, null); const session = sessionFor(record); bindCountPlanSession(storage, id(90), scope, session);
-    resolveCountPlanSession(storage, id(90), scope, session, false); const retired = readCountPlan(storage, id(90), scope);
-    expect(retired.plan?.slices[0]).toMatchObject({ sessionId: session.sessionId, status: "retired" });
+    restartCountPlanSession(storage, id(90), scope, session, () => id(next++)); const retired = readCountPlan(storage, id(90), scope);
+    expect(retired.plan).toMatchObject({ currentIndex: 0, slices: [{ sessionId: null, status: "planned", reviewed: false, selector: record.slices[0].selector }] });
+    expect(retired.plan?.slices[0].beginOperationKey).not.toBe(record.slices[0].beginOperationKey);
+    expect(retired.plan?.slices[0].countOperationKey).not.toBe(record.slices[0].countOperationKey);
     expect(countPlanCoverage(retired.plan!).completeEligibleCoverage).toBe(false);
     expect(() => bindCountPlanSession(storage, id(90), scope, session)).toThrow(); expect(readCountPlan(storage, id(90), scope).raw).toBe(retired.raw);
     storage.setItem(retired.key, ""); expect(() => readCountPlan(storage, id(90), scope)).toThrow(); expect(storage.getItem(retired.key)).toBe("");

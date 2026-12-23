@@ -27,7 +27,9 @@ describe("stock summary reader", () => {
     const read = await readStockSummary(client, scope, now);
     expect(rpcCalls).toEqual([{ fn: "pilot_stock_summary", p_business_id: venue.businessId, p_venue_id: venue.venueId, p_after: null, p_limit: 500 }]);
     const full = await readPhysicalStock(venueClient(venue, { summary: "missing" }).client, scope, now);
-    expect(read!.lots).toEqual(full.lots);
+    // The full read also says how often each balance was posted to; only Count needs that, so the summary reader leaves it out.
+    expect(full.lots.every((lot) => lot.postingVersion !== undefined)).toBe(true);
+    expect(read!.lots).toEqual(full.lots.map((lot) => { const { postingVersion, ...rest } = lot; void postingVersion; return rest; }));
     expect(read!.observation).toEqual({ startedAt: NOW.toISOString(), completedAt: NOW.toISOString(), consistency: "multiquery" });
     const open = (rows: typeof full.bottles) => rows.filter((row) => row.bottle.status === "open");
     expect(open(read!.bottles)).toEqual(open(full.bottles));

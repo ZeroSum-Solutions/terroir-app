@@ -28,6 +28,12 @@ export function stepSealedCount(currentValue: string, delta: number, max: number
   return String(clamp(base + step, limit));
 }
 
+/** Whether a step changes the count by exactly what its label says. One that would pass zero or the limit doesn't. */
+export function sealedStepFits(currentValue: string, delta: number, max: number): boolean {
+  const next = (parseWholeCount(currentValue) ?? 0) + delta;
+  return next >= 0 && next <= safeLimit(max);
+}
+
 /** Whole ml for a fraction of the bottle: round(capacity × numerator ÷ denominator), clamped to [0, capacity]. */
 export function partialBottleMl(numerator: number, denominator: number, capacityMl: number): string {
   const capacity = safeLimit(capacityMl);

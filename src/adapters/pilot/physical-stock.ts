@@ -1,5 +1,6 @@
 import {placeNameLength} from "@/domains/custody/place-name";
 import { z } from "zod";
+import { readDeliveryDates, type StockReceipt } from "./physical-stock-dates";
 import type { ReceivingDb } from "./receiving-catalog";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { parsePhysicalBottle } from "@/domains/custody/physical-command";
@@ -55,7 +56,7 @@ const balanceProjection = "owner_tenant_id,lot_id,account_id,unit_kind,quantity,
   + "lot:stock_lots!inner(id,owner_tenant_id,package_id,package_volume_ml,"
   + "disposition:receipt_line_dispositions!inner(id,owner_tenant_id,receipt_line_id,"
   + "line:receipt_lines!inner(id,owner_tenant_id,venue_id,received_package_id,package_volume_ml,identity_snapshot,receipt_id,"
-  + "receipt:receipts!receipt_lines_receipt_id_owner_tenant_id_venue_id_fkey!inner(id,owner_tenant_id,venue_id,received_at))))";
+  + "receipt:receipts!receipt_lines_receipt_id_owner_tenant_id_venue_id_fkey!inner(id,owner_tenant_id,venue_id,received_at,corrects_receipt_id))))";
 const balanceRowSchema = z.object({
   owner_tenant_id: custodyId, lot_id: custodyId, account_id: custodyId, unit_kind: z.literal("package"), quantity: z.number().int().min(0),
   // Monotonic per-balance posting counter: distinguishes a changed-and-reverted balance (ABA).
@@ -67,7 +68,7 @@ const balanceRowSchema = z.object({
     disposition: z.object({ id: custodyId, owner_tenant_id: custodyId, receipt_line_id: custodyId,
       line: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, received_package_id: custodyId,
         package_volume_ml: z.number(), identity_snapshot: z.unknown(), receipt_id: custodyId,
-        receipt: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, received_at: z.string().optional() }) }) }) }),
+        receipt: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, received_at: z.string().optional(), corrects_receipt_id: custodyId.nullish() }) }) }) }),
 });
 type BalanceRow = z.infer<typeof balanceRowSchema>;
 function assertBalanceScope(row: BalanceRow, scope: CustodyScope): void {
@@ -83,11 +84,14 @@ function assertBalanceScope(row: BalanceRow, scope: CustodyScope): void {
     || lot.package_id !== line.received_package_id || lot.package_volume_ml !== line.package_volume_ml
     || stockIdentityFromSnapshot(line.identity_snapshot).packageId !== lot.package_id) throw new Error("stock_scope_mismatch");
 }
-function projectSealedBalance({ quantity, account: { location }, lot }: BalanceRow, scope: CustodyScope, materialized: ReadonlyMap<string, number>): StockLot {
-  return projectPhysicalLot({ lot_id: lot.id, owner_tenant_id: scope.tenantId, venue_id: scope.venueId,
+function projectSealedBalance({ quantity, posting_version, account: { location }, lot }: BalanceRow, scope: CustodyScope, materialized: ReadonlyMap<string, number>): StockLot {
+  const { receipt } = lot.disposition.line;
+  const row = projectPhysicalLot({ lot_id: lot.id, owner_tenant_id: scope.tenantId, venue_id: scope.venueId,
     package_count: quantity, package_volume_ml: lot.package_volume_ml, materialized_count: materialized.get(lot.id) ?? 0,
     custody_location_id: location.id, location_label: location.name, identity_snapshot: lot.disposition.line.identity_snapshot,
-    received_at: lot.disposition.line.receipt.received_at }, scope);
+    received_at: receipt.corrects_receipt_id ? undefined : receipt.received_at }, scope);
+  const version = Number(posting_version);
+  return Number.isSafeInteger(version) ? { ...row, postingVersion: version } : row;
 }
 /**
  * Tracked bottles per lot, finished ones included, without reading a row for each finished bottle.
@@ -104,7 +108,7 @@ function countMaterialized(bottles: readonly LocatedBottle[], opened: readonly B
     [lotId, (sealed.get(lotId) ?? 0) + Math.max(open.get(lotId) ?? 0, balance.get(lotId) ?? 0)]));
 }
 /** Existing persisted zero balances are evidence; a missing balance is never synthesized. */
-async function readBalances(client: ReceivingDb, scope: CustodyScope, bottles: readonly LocatedBottle[]): Promise<{ lots: StockLot[]; versions: string[] }> {
+async function readBalances(client: ReceivingDb, scope: CustodyScope, bottles: readonly LocatedBottle[]): Promise<{ lots: StockLot[]; versions: string[]; corrections: Map<string, StockReceipt> }> {
   const sealed: BalanceRow[] = [];
   const opened: BalanceRow[] = [];
   const versions: string[] = [];
@@ -135,13 +139,23 @@ async function readBalances(client: ReceivingDb, scope: CustodyScope, bottles: r
     if (data.length === 0) {
       if (new Set(sealed.map(row => `${row.lot_id}:${row.account.custody_location_id}`)).size !== sealed.length) throw new Error("stock_cursor_invalid");
       const materialized = countMaterialized(bottles, opened);
-      return { lots: sealed.map(row => projectSealedBalance(row, scope, materialized)), versions };
+      const corrections = new Map(sealed.flatMap(({ lot }) => { const { receipt } = lot.disposition.line; return receipt.corrects_receipt_id ? [[lot.id, receipt] as const] : []; }));
+      return { lots: sealed.map(row => projectSealedBalance(row, scope, materialized)), versions, corrections };
     }
     const last = balanceRowSchema.parse(data[data.length - 1]);
     const next: [string, string] = [last.lot_id, last.account_id];
     if (cursor && next.join(":") <= cursor.join(":")) throw new Error("stock_cursor_invalid");
     cursor = next;
   }
+}
+
+/** The date of a corrected delivery is looked up once, after the repeated reads agreed: a lookup that fails once must not look like changed stock. */
+async function withCorrectedDates(client: ReceivingDb, scope: CustodyScope, { lots, corrections }: Awaited<ReturnType<typeof readBalances>>): Promise<StockLot[]> {
+  const dates = await readDeliveryDates(client, scope, [...new Map([...corrections.values()].map(receipt => [receipt.id, receipt])).values()]);
+  return lots.map(lot => {
+    const correction = corrections.get(lot.lotId), date = stockLotSchema.shape.receivedAt.safeParse(correction && dates.get(correction.id));
+    return date.success && date.data ? { ...lot, receivedAt: date.data } : lot;
+  });
 }
 
 /**
@@ -195,7 +209,8 @@ export async function readPhysicalStock(client: ReceivingDb, scope: CustodyScope
     if (fingerprint(before) !== fingerprint(after)) continue;
     const repeatedLots = await readBalances(client, scope, bottles);
     if (fingerprint(first.lots) === fingerprint(repeatedLots.lots) && fingerprint(first.versions) === fingerprint(repeatedLots.versions)) {
-      return { bottles, lots: first.lots, observation: stockObservationSchema.parse({ startedAt, completedAt: now().toISOString(), consistency: "multiquery" }) };
+      const observation = stockObservationSchema.parse({ startedAt, completedAt: now().toISOString(), consistency: "multiquery" });
+      return { bottles, lots: await withCorrectedDates(client, scope, first), observation };
     }
   }
   throw new Error("stock_read_inconsistent");
