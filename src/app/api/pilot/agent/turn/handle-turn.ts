@@ -64,6 +64,16 @@ async function failQuietly(store: ConversationStore, scope: Readonly<VenueScope>
   }
 }
 
+/**
+ * Undoes a begun turn that got no place, so nothing is left of a question said
+ * not to be sent. A first turn's chat is the one its begin just made again after
+ * the person forgot it, and holds nothing else. Any other turn is marked failed.
+ */
+async function takeBack(store: ConversationStore, scope: Readonly<VenueScope>, key: TurnKey): Promise<void> {
+  const gone = key.turn === 1 && await stored(() => store.forget(scope, key.conversationId)).catch(() => false);
+  if (!gone) await failQuietly(store, scope, key);
+}
+
 async function begin(store: ConversationStore, scope: Readonly<VenueScope>, body: TurnRequest, key: TurnKey):
   Promise<BeginResult | Response> {
   try {
@@ -99,6 +109,16 @@ type Turn = Readonly<{
   store: ConversationStore; assistant: TurnAssistant; signal: AbortSignal; openWriter: OpenWriter; writeMs: number; trace: TurnTrace;
 }>;
 
+/** Marks a found proposal when the simpler assistant prepared it, as the turn itself would have. */
+function preparedBy(model: TurnAssistant["model"], found: Awaited<ReturnType<typeof lookUpProposal>>) {
+  if (!found || found === "unknown") return found;
+  try {
+    return model.report?.().simpler === true ? { ...found, simpler: true as const } : found;
+  } catch {
+    return found;
+  }
+}
+
 /** The proposal this turn may have made, or "unknown" when it can't be found out in time. */
 const lookUpProposal = ({ request, owner, key }: Turn) => within(LOOKUP_LIMIT_MS, () => earlierProposal(request.client, owner, key),
   () => new Error("proposal_lookup_timeout")).catch(() => "unknown" as const);
@@ -117,7 +137,7 @@ async function answerFrom(turn: Turn, writer: TurnWriter): Promise<TurnResult | 
       noteFailure(null, "ASSISTANT_CONTEXT_MISMATCH");
       return pilotJson(ASSISTANT_UNAVAILABLE, 503);
     }
-    return await runTurn({ context, message: body.message, history, model: trace.model(assistant.model), tools: trace.tools(assistant.tools), writer, signal });
+    return await runTurn({ context, message: body.message, history, model: assistant.model, tools: trace.tools(assistant.tools), writer, signal });
   } catch (error) {
     if (signal.aborted) return endedTurn(signal);
     throw error;
@@ -157,7 +177,7 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
     }
     // The database may have saved a proposal whose reply was lost. Asking again would prepare a second one.
     const lost = ran.kind === "failed" && ran.reason === "proposal_unavailable" && writer.sent()
-      ? await lookUpProposal(turn) ?? (writer.gaveUp() ? "unknown" as const : null) : null;
+      ? preparedBy(turn.assistant.model, await lookUpProposal(turn)) ?? (writer.gaveUp() ? "unknown" as const : null) : null;
     result = lost && lost !== "unknown" ? lost : ran;
     outcome = outcomeOf(result);
     message = lost === "unknown" ? TURN_UNSURE_TEXT : turnResultMessage(result);
@@ -237,7 +257,7 @@ export async function handleTurn(request: Request, openWriter: OpenWriter, optio
         // It had its outcome a moment ago, so its chat was forgotten since. Now it is a new turn, and needs a place like any other.
         const late = limiter.admit(owner);
         if (!late.ok) {
-          await failQuietly(store, expected.scope, key);
+          await takeBack(store, expected.scope, key);
           return limitedResponse(late);
         }
         place = late;
@@ -246,7 +266,9 @@ export async function handleTurn(request: Request, openWriter: OpenWriter, optio
       const trace = startTurnTrace(newTraceId());
       let outcome: TurnOutcomeCode = "error";
       try {
-        const ran = await runAdmitted({ request: resolved, owner, expected, key, body, store, assistant, signal: deadline.signal,
+        // Watched from here, so a turn that ends before its model is asked still names it.
+        const watched = { ...assistant, model: trace.model(assistant.model) };
+        const ran = await runAdmitted({ request: resolved, owner, expected, key, body, store, assistant: watched, signal: deadline.signal,
           openWriter, writeMs: options.writeMs ?? WRITE_LIMIT_MS, trace }, begun.readmitted);
         outcome = ran.outcome;
         return ran.response;

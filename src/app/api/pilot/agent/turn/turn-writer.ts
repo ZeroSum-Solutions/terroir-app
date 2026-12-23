@@ -1,5 +1,6 @@
 import type { CountProposalWriter, ProposalWriter } from "@/domains/agents";
 import { TurnStopped } from "@/domains/agents/conversation";
+import { unlessStopped } from "@/domains/agents/conversation/stop";
 import { within } from "./turn-deadline";
 
 /** Opens the propose-only writer on the person's session. The route names it, so one file says how a turn can write. */
@@ -14,14 +15,14 @@ export type TurnWriter = ProposalWriter & CountProposalWriter & {
 
 /**
  * Built only when the turn proposes (a receipt or an exact count), on the person's session with a propose-only
- * transport. Building it takes a moment, so the turn's signal is looked at once more before anything is sent. A
+ * transport. Building it takes a moment, so the turn's signal ends that wait and is looked at once more before anything is sent. A
  * write is waited for at most `limitMs`; one that was not sent by then is never sent.
  */
 export function lazyTurnWriter(open: OpenWriter, signal: AbortSignal, limitMs: number): TurnWriter {
   let sent = false;
   let gaveUp = false;
   const send = <T>(write: (writer: ProposalWriter & CountProposalWriter) => Promise<T>): Promise<T> => within(limitMs, async () => {
-    const writer = await open();
+    const writer = await unlessStopped(signal, open).catch((error: unknown) => { throw signal.aborted ? new TurnStopped() : error; });
     if (signal.aborted || gaveUp) throw new TurnStopped();
     sent = true;
     return write(writer);

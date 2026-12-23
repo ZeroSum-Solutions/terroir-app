@@ -179,8 +179,26 @@ describe("limits", () => {
       return known;
     });
     expect((await ask()).status).toBe(429);
-    expect(stored()).toMatchObject({ status: "failed" });
+    // It was told that the question wasn't sent, so the chat stays forgotten and the same question can be asked again.
+    expect(store.held.size).toBe(0);
     expect(model).toHaveBeenCalledTimes(1);
+    __resetRateLimitForTests();
+    expect(await (await ask()).json()).toMatchObject({ result: { kind: "answer", text: "Six." } });
+    expect(model).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes a turn that got no place when its chat can't be taken back", async () => {
+    options = { trace, limiter: createTurnLimiter({ person: 1 }) };
+    plays(SIX);
+    await ask();
+    store.find.mockImplementationOnce(async (_scope, id) => {
+      const known = { status: "answered" as const, requestHash: store.held.get(id)!.turns.get(1)!.requestHash };
+      store.held.delete(id);
+      return known;
+    });
+    store.forget.mockRejectedValueOnce(new ConversationStoreFault("down"));
+    expect((await ask()).status).toBe(429);
+    expect(stored()).toMatchObject({ status: "failed" });
   });
 
   it("holds one place while a turn runs, and frees it after an answer, a refusal and a throw", async () => {
@@ -258,6 +276,27 @@ describe("deadline", () => {
     expect(await (await ask(FIRST_TURN, { writeMs: 20 })).json()).toMatchObject({ result: { kind: "proposal" } });
   });
 
+  it("says the simpler assistant prepared a proposal that was found again", async () => {
+    plays(LOOKUP, PROPOSE);
+    const plain = resolveAssistantMock();
+    resolveAssistantMock.mockReturnValue({ ...plain, model: { ...plain.model,
+      report: () => ({ mode: "live", model: null, fallback: "provider_error", simpler: true, costCents: 0 }) } });
+    rpc.mockImplementation(never);
+    view.mockImplementation((args) => ({ data: proposalView({ id: args.p_id, businessId: args.p_business_id, venueId: args.p_venue_id }), error: null }));
+    const body = await (await ask(FIRST_TURN, { writeMs: 20 })).json();
+    expect(body.result).toMatchObject({ kind: "proposal", simpler: true });
+    expect(body.message.endsWith(SIMPLER_NOTICE)).toBe(true);
+    expect(stored()).toMatchObject({ replyText: body.message });
+  });
+
+  it("says the turn took too long when its time ends while the writer is being made ready", async () => {
+    plays(LOOKUP, PROPOSE);
+    transportClientMock.mockImplementation(never);
+    const body = await (await ask(FIRST_TURN, { deadlineMs: 40, writeMs: 500 })).json();
+    expect(body).toMatchObject({ result: { kind: "failed", reason: "timed_out" }, message: TIMED_OUT });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it("never sends a write that wasn't ready in time", async () => {
     plays(LOOKUP, PROPOSE);
     let ready!: (client: unknown) => void;
@@ -313,6 +352,15 @@ describe("trace", () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  it("names the model of a turn that ended before it was asked anything", async () => {
+    assistant(() => SIX, () => { throw new Error("context failed"); });
+    const plain = resolveAssistantMock();
+    resolveAssistantMock.mockReturnValue({ ...plain, model: { ...plain.model,
+      report: () => ({ mode: "live", model: "claude-test-1", fallback: null, simpler: false, costCents: 0 }) } });
+    await ask();
+    expect(trace.records).toEqual([expect.objectContaining({ mode: "live", model: "claude-test-1", steps: 0, outcome: "error" })]);
   });
 
   it("records an error, and a sink that throws changes nothing", async () => {
