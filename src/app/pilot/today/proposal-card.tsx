@@ -3,6 +3,7 @@ import { packageWord } from "@/lib/pilot/package-words";
 import { useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { VenueCurrencyNote } from "@/components/pilot-assistant/venue-currency-note";
 import { proposalFailureMessage, type ProposalView } from "@/domains/agents";
 import { formatReceiptCost, receiptCostSchema } from "@/domains/pilot/receiving/cost";
 import { loadCost, postDecision, type ActionOutcome, type VenueSelection } from "./today-api";
@@ -122,6 +123,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
           {proposalFailureMessage(proposal.failureCode)}
         </p>
       ) : null}
+      <VenueCurrencyNote failureCode={proposal.failureCode} scope={scope} className="text-body-sm text-ink" />
       {summary.hasCost && proposal.createdByMe ? (
         <div className="flex flex-wrap items-center gap-sm text-body-sm text-ink">
           {cost ?? <PressButton size="sm" busy={loadingCost} onClick={showCost}>Show cost</PressButton>}

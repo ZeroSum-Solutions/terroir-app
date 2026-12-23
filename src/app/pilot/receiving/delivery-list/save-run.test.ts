@@ -69,12 +69,16 @@ describe("saving a delivery row by row", () => {
     expect(await run([row(2), row(3)], ports)).toMatchObject({ saved: 0, stopped: { sourceRow: 2, message: "Already used. An earlier try may already be in stock.", stuck: true } });
     expect(sent).toEqual([]); expect(steps).not.toContain("release 2");
   });
-  const refusing = (n: number, refused: "invalid" | "not_approved") => { const world = setup(), answer = world.ports.send;
+  const refusing = (n: number, refused: "invalid" | "not_approved" | "currency") => { const world = setup(), answer = world.ports.send;
     world.ports.send = async (submission) => submission.operationKey === id(200 + n) ? { kind: "error", message: "Check the product.", refused } : answer(submission); return world; };
   it.each(["invalid", "not_approved"] as const)("opens a first request refused as %s again, and saves the others", async (refused) => {
     const { ports, sent, steps } = refusing(3, refused);
     expect(await run([row(2), row(3), row(4)], ports)).toMatchObject({ saved: 2, refused: [{ sourceRow: 3, message: refused === "invalid" ? "Check the product." : expect.stringContaining("no longer approved") }], stopped: null });
     expect(sent.map((item) => item.operationKey)).toEqual([id(202), id(204)]); expect(steps.filter((step) => step.startsWith("release"))).toEqual(["release 3"]);
+  });
+  it("opens a waiting row again when its currency is refused, and says nothing about an earlier try", async () => {
+    const { ports, steps } = refusing(3, "currency");
+    expect(await run([waiting(3), row(4)], ports)).toEqual({ saved: 1, none: 0, refused: [{ sourceRow: 3, message: "Check the product." }], stopped: null }); expect(steps).toContain("release 3");
   });
   it("opens a waiting row again when its approval is gone, but not when its details are refused", async () => {
     const gone = refusing(3, "not_approved");

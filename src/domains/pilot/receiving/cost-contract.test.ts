@@ -5,11 +5,12 @@ const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")
 const scope = { actorUserId: id(1), businessId: id(2), venueId: id(3) };
 const base = { version: 1 as const, scope, query: "Wine", packageCount: "02", sourceRef: " Invoice ", attempt: { operationKey: id(4), candidate: {
   approvalId: id(5), packageId: id(6), volumeMl: 750, producerName: "Producer", wineName: "Wine", vintageKind: "unknown" as const, vintageYear: null, packageKind: "bottle", countryCode: null, canonicalIdentity: "wine" } } };
-const draft = { ...upgradeCostDraft(base), costAmount: "0.00", costConfirmed: true };
+const draft = { ...upgradeCostDraft(base, "USD"), costAmount: "0.00", costConfirmed: true };
 const submission = { operationKey: id(4), approvalId: id(5), packageId: id(6), packageCount: 2, packageVolumeMl: 750, sourceRef: "Invoice", expectedActorUserId: id(1), cost: { costMinor: "0", currency: "USD", basis: "per_package" } };
 describe("C8 private cost review contract", () => {
   it("upgrades v1 without changing unresolved work and projects no cost fields back to v1", () => {
-    expect(costFreeDraft(upgradeCostDraft(base))).toEqual(base);
+    expect(costFreeDraft(upgradeCostDraft(base, "USD"))).toEqual(base);
+    expect(upgradeCostDraft(base, "EUR").costCurrency).toBe("EUR");
     expect(receivingDraftSchema.safeParse(draft).success).toBe(false);
     expect(costDraftSchema.parse(draft).costAmount).toBe("0.00");
     expect(receiptSubmissionSchema.parse({ ...submission, costRecord: { id: id(7), revision: 2 } }).cost?.costMinor).toBe("0");

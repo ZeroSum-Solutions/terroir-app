@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { costCurrencySchema, parseReceiptCost, receiptCostSchema } from "./cost";
+import { costCurrencySchema, parseReceiptCost, receiptCostSchema, type CostCurrency } from "./cost";
 import { receivingDraftSchema, receivingScopeSchema, receivingId, receiptSubmissionSchema, type ReceivingDraft } from "./review-draft";
 export const costDraftSchema = receivingDraftSchema.extend({ version: z.literal(2), costAmount: z.string().max(24),
   costCurrency: costCurrencySchema, costConfirmed: z.boolean() });
@@ -21,8 +21,9 @@ export const privateCostRecordSchema = z.strictObject({ version: z.literal(1), i
   } else if (record.submission !== null) context.addIssue({ code: "custom", message: "cost_unprepared_submission" });
 });
 export type PrivateCostRecord = z.infer<typeof privateCostRecordSchema>;
-export function upgradeCostDraft(draft: ReceivingDraft): CostDraft {
-  return costDraftSchema.parse({ ...draft, version: 2, costAmount: "", costCurrency: "USD", costConfirmed: false });
+/** The currency is always given: the venue's own, or the one a person chose. */
+export function upgradeCostDraft(draft: ReceivingDraft, costCurrency: CostCurrency): CostDraft {
+  return costDraftSchema.parse({ ...draft, version: 2, costAmount: "", costCurrency, costConfirmed: false });
 }
 export function costFreeDraft(draft: CostDraft): ReceivingDraft {
   return receivingDraftSchema.parse({ version: 1, scope: draft.scope, query: draft.query, packageCount: draft.packageCount, sourceRef: draft.sourceRef, attempt: draft.attempt });

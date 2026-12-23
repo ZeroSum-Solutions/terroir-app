@@ -41,6 +41,12 @@ describe("receiving acknowledgements", () => {
     expect((await loadReceivingContext({ businessId: scope.businessId, venueId: scope.venueId })).kind)
       .toBe("unavailable");
   });
+  it("tells a refused currency apart from other refused details", async () => {
+    for (const [body, refused] of [[{ code: "stock_currency_mismatch", message: "Not saved." }, "currency"], [{ message: "Not saved." }, "invalid"]] as const) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body, { status: 400 })));
+      expect(await submitReceipt(scope, submission)).toEqual({ kind: "error", message: "Not saved.", refused });
+    }
+  });
   it("asks the catalog route for scope only so a large catalog is not downloaded", async () => {
     respond({ scope });
     await loadReceivingContext();

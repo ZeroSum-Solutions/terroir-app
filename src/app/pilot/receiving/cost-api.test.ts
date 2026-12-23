@@ -3,7 +3,7 @@ import { readCostPointer, saveCostPointer, clearCostPointer, readPrivateCost, lo
 import { upgradeCostDraft } from "@/domains/pilot/receiving/cost-contract";
 const scope = { actorUserId: "10000000-0000-4000-8000-000000000001", businessId: "10000000-0000-4000-8000-000000000002", venueId: "10000000-0000-4000-8000-000000000003" };
 const record = { version: 1 as const, id: "10000000-0000-4000-8000-000000000004", revision: 1, state: "draft" as const, scope,
-  draft: { ...upgradeCostDraft({ version: 1, scope, query: "Wine", packageCount: "1", sourceRef: "ref", attempt: null }), costAmount: "123.45", costCurrency: "KWD" as const }, submission: null };
+  draft: { ...upgradeCostDraft({ version: 1, scope, query: "Wine", packageCount: "1", sourceRef: "ref", attempt: null }, "USD"), costAmount: "123.45", costCurrency: "KWD" as const }, submission: null };
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); }); afterEach(() => vi.unstubAllGlobals());
 describe("C8 browser cost surfaces", () => {
   it("persists only an opaque reference, rejects plaintext extras, and clears only the exact acknowledged revision", () => {

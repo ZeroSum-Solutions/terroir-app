@@ -24,6 +24,7 @@ const RECEIVING: ReadonlyArray<[ProposalErrorCode, number, string]> = [
   ["STOCK_LOCATION_UNAVAILABLE", 409, "The receiving location for this venue is not available."],
   ["STOCK_ACCOUNT_UNAVAILABLE", 409, "The stock account for this venue is not available."],
   ["STOCK_REVERSAL_UNAVAILABLE", 409, "Bottles from this receipt were already used or moved, so it cannot be undone."],
+  ["STOCK_CURRENCY_MISMATCH", 409, "Not saved, and stock didn’t change: the cost isn’t in the currency this venue uses. Record the delivery again in Receiving, with the cost in the venue’s currency."],
 ];
 
 const answer = async (code: ProposalErrorCode) => {

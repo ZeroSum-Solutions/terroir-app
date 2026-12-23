@@ -11,6 +11,7 @@ import {
   createAssistantUuid, decideProposal, loadProposalDetail,
   type AssistantScope, type ProposalDecisionAction,
 } from "./assistant-api";
+import { VenueCurrencyNote } from "./venue-currency-note";
 import styles from "./pilot-assistant.module.css";
 
 type InlineProposal = AnyProposalView | AnyProposalSummary;
@@ -203,6 +204,7 @@ export function AssistantProposalInline({ proposal, scope, onUpdated }: Props) {
       {current.failureCode ? (
         <p className={styles.proposalMeta} role="status">{proposalFailureMessage(current.failureCode)}</p>
       ) : null}
+      <VenueCurrencyNote failureCode={current.failureCode} scope={scope} className={styles.proposalMeta} />
 
       {pending || canUndo ? (
         <label className={styles.reasonField}>

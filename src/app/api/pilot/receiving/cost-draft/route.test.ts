@@ -6,7 +6,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: create }));
 import { GET, POST } from "./route";
 const id = "10000000-0000-4000-8000-000000000010";
 const scope = { actorUserId: FAKE_USER, businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 };
-const draft = { ...upgradeCostDraft({ version: 1, scope, query: "Wine", packageCount: "1", sourceRef: "ref", attempt: null }), costAmount: "123.45" };
+const draft = { ...upgradeCostDraft({ version: 1, scope, query: "Wine", packageCount: "1", sourceRef: "ref", attempt: null }, "USD"), costAmount: "123.45" };
 const record = { version: 1, id, revision: 1, state: "draft", scope, draft, submission: null };
 const url = `http://localhost/api/pilot/receiving/cost-draft?businessId=${scope.businessId}&venueId=${scope.venueId}`;
 const request = (body: unknown) => new Request(url, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });

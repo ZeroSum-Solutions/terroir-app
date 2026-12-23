@@ -60,6 +60,7 @@ export function toOperationResult(value: unknown): OperationResult {
 const LEDGER_CODES = new Set<string>([
   "STOCK_COMMAND_INVALID",
   "STOCK_APPROVAL_UNAVAILABLE",
+  "STOCK_CURRENCY_MISMATCH",
   "STOCK_RECEIPT_UNAVAILABLE",
   "STOCK_REVERSAL_UNAVAILABLE",
   "STOCK_PERMISSION_DENIED",

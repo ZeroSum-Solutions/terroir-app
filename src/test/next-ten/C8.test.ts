@@ -11,7 +11,7 @@ describe("C8 source outcome binding (SQL/Auth/browser remain required)", () => {
     const candidate = { approvalId: uuid(4), packageId: uuid(5), producerName: "Producer", wineName: "Wine", vintageKind: "unknown" as const, vintageYear: null, packageKind: "bottle", volumeMl: 750, countryCode: null, canonicalIdentity: "wine" };
     const old = { version: 1 as const, scope, query: "wine", packageCount: "1", sourceRef: "reference", attempt: { operationKey: uuid(6), candidate } };
     expect(saveReceivingDraft(old)).toBe(true); expect(readReceivingDraft(scope)).toEqual(old);
-    const privateDraft = { ...upgradeCostDraft(old), costAmount: "1.234", costCurrency: "KWD" as const, costConfirmed: true };
+    const privateDraft = { ...upgradeCostDraft(old, "USD"), costAmount: "1.234", costCurrency: "KWD" as const, costConfirmed: true };
     expect(costFreeDraft(privateDraft)).toEqual(old);
     const cost = parseReceiptCost(privateDraft.costAmount, privateDraft.costCurrency)!;
     expect(formatReceiptCost(cost)).toBe("KWD 1.234 per package");

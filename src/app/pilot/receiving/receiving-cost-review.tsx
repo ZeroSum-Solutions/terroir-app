@@ -5,6 +5,7 @@ import { COST_CURRENCY_EXPONENTS, formatReceiptCost, parseReceiptCost, costCurre
 import type { useReceivingCost } from "./use-receiving-cost";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 import { INPUT } from "./receiving-styles";
+import { StartCost } from "./start-cost";
 
 /** The way out of a private review the server has not kept. The page cannot be left without it, so it never depends on a chosen wine. */
 export function CostRetentionRetry({ cost }: { cost: ReturnType<typeof useReceivingCost> }) {
@@ -14,7 +15,7 @@ export function CostRetentionRetry({ cost }: { cost: ReturnType<typeof useReceiv
 
 export function ReceivingCostReview({ cost, disabled, canDiscard = false }: { cost: ReturnType<typeof useReceivingCost>; disabled: boolean; canDiscard?: boolean }) {
   if (!cost.allowed || cost.checking) return null;
-  if (!cost.draft) return <PressButton disabled={disabled || cost.blocked} onClick={() => void cost.enable()}>Add optional cost per package</PressButton>;
+  if (!cost.draft) return <StartCost cost={cost} disabled={disabled} />;
   let summary = "No cost entered.";
   let valid = true;
   try { const value = parseReceiptCost(cost.draft.costAmount, cost.draft.costCurrency); if (value) summary = formatReceiptCost(value); }

@@ -24,7 +24,7 @@ export async function loadReceiptHistory(scope: ReceivingScope, signal?: AbortSi
     || value.costs?.some((cost) => !ids.has(cost.receiptId))) throw new Error("history_scope_mismatch"); return value;
 }
 const acknowledgementSchema = z.strictObject({ scope: receivingScopeSchema, canonicalSubmission: z.string(), status: z.literal("committed"), result: operationResultViewSchema });
-const rejectedCodes = new Set(["STOCK_OPERATION_CONFLICT", "STOCK_ALREADY_REVERSED", "STOCK_REVERSAL_UNAVAILABLE", "STOCK_RECEIPT_UNAVAILABLE", "STOCK_APPROVAL_UNAVAILABLE"]);
+const rejectedCodes = new Set(["STOCK_OPERATION_CONFLICT", "STOCK_ALREADY_REVERSED", "STOCK_REVERSAL_UNAVAILABLE", "STOCK_RECEIPT_UNAVAILABLE", "STOCK_APPROVAL_UNAVAILABLE", "STOCK_CURRENCY_MISMATCH"]);
 export async function submitCorrection(scope: ReceivingScope, value: CorrectionSubmission): Promise<{ kind: "confirmed"; result: z.infer<typeof operationResultViewSchema> } | { kind: "rejected" | "uncertain"; access?: "signed-out" | "denied" }> {
   try { const submission = correctionSubmissionSchema.parse(value); const body = JSON.stringify(submission);
     const response = await fetch(`/api/pilot/receiving/correction${receivingScopeQuery(scope)}`, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body });

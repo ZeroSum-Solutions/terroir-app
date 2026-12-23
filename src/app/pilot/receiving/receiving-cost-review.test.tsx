@@ -8,16 +8,16 @@ import type { useReceivingCost } from "./use-receiving-cost";
 const id = "10000000-0000-4000-8000-000000000001";
 const scope = { actorUserId: id, businessId: id, venueId: id };
 function view(patch: Partial<ReturnType<typeof useReceivingCost>> = {}): ReturnType<typeof useReceivingCost> {
-  return { canExposePrivate: true, costFreeAllowed: false, accessStatus: () => "verified", canDispatchRecord: vi.fn(), hasBoundPending: false, suspendAccess: vi.fn(), verifyAccess: vi.fn(), unavailableAccess: vi.fn(), purgeAccess: vi.fn(), verification: "verified", boundPending: false, identity: id, checking: false, outstanding: 0, retentionUncertain: false, phase: "idle", allowed: true, blocked: false, record: null, draft: null, notice: null, enable: vi.fn(), edit: vi.fn(), syncBase: vi.fn(), prepare: vi.fn(), complete: vi.fn(), abandon: vi.fn(), canLeave: vi.fn(), retryRetention: vi.fn(), setAmount: vi.fn(), setCurrency: vi.fn(), setConfirmed: vi.fn(), ...patch };
+  return { scope, canExposePrivate: true, costFreeAllowed: false, accessStatus: () => "verified", canDispatchRecord: vi.fn(), hasBoundPending: false, suspendAccess: vi.fn(), verifyAccess: vi.fn(), unavailableAccess: vi.fn(), purgeAccess: vi.fn(), verification: "verified", boundPending: false, identity: id, checking: false, outstanding: 0, retentionUncertain: false, phase: "idle", allowed: true, blocked: false, record: null, draft: null, notice: null, enable: vi.fn(), edit: vi.fn(), syncBase: vi.fn(), prepare: vi.fn(), complete: vi.fn(), abandon: vi.fn(), canLeave: vi.fn(), retryRetention: vi.fn(), setAmount: vi.fn(), setCurrency: vi.fn(), setConfirmed: vi.fn(), ...patch };
 }
 describe("C8 cost review licensed controls", () => {
   it("does not render private values without the fresh combined capability", () => {
-    const cost = view({ allowed: false, draft: { ...upgradeCostDraft({ version: 1, scope, query: "", packageCount: "1", sourceRef: "", attempt: null }), costAmount: "123.45" } });
+    const cost = view({ allowed: false, draft: { ...upgradeCostDraft({ version: 1, scope, query: "", packageCount: "1", sourceRef: "", attempt: null }, "USD"), costAmount: "123.45" } });
     expect(renderToStaticMarkup(<ReceivingCostReview cost={cost} disabled={false} />)).toBe("");
   });
   it("labels per-package zero explicitly and locks an already prepared review", async () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const draft = { ...upgradeCostDraft({ version: 1, scope, query: "", packageCount: "1", sourceRef: "", attempt: null }), costAmount: "0.00", costConfirmed: true };
+    const draft = { ...upgradeCostDraft({ version: 1, scope, query: "", packageCount: "1", sourceRef: "", attempt: null }, "USD"), costAmount: "0.00", costConfirmed: true };
     const host = document.createElement("div"), root = createRoot(host);
     await act(async () => root.render(<ReceivingCostReview cost={view({ draft })} disabled />));
     expect(host.textContent).toContain("USD 0.00 per package"); expect(host.querySelector("fieldset")?.disabled).toBe(true);
@@ -27,7 +27,7 @@ describe("C8 cost review licensed controls", () => {
   });
   it("offers a guarded discard only for a prepared private request", async () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const draft = { ...upgradeCostDraft({ version: 1, scope, query: "", packageCount: "1", sourceRef: "", attempt: null }), costAmount: "1.00", costConfirmed: true };
+    const draft = { ...upgradeCostDraft({ version: 1, scope, query: "", packageCount: "1", sourceRef: "", attempt: null }, "USD"), costAmount: "1.00", costConfirmed: true };
     const abandon = vi.fn(), record = (state: "draft" | "prepared") => ({ id, revision: 2, state, scope, draft, submission: null }) as unknown as ReturnType<typeof useReceivingCost>["record"];
     const render = async (cost: ReturnType<typeof useReceivingCost>, canDiscard: boolean) => { const host = document.createElement("div"), root = createRoot(host); await act(async () => root.render(<ReceivingCostReview cost={cost} disabled canDiscard={canDiscard} />)); return { host, root }; };
     const draftOnly = await render(view({ draft, record: record("draft"), abandon }), true); expect(draftOnly.host.textContent).not.toContain("Discard if not in stock"); await act(async () => draftOnly.root.unmount());

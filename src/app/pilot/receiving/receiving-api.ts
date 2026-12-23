@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CURRENCY_REFUSAL_CODE } from "@/domains/pilot/receiving/currency-refusal";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import type { ReceiptCost } from "@/domains/pilot/receiving/cost";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
@@ -186,12 +187,14 @@ function messageOf(body: unknown): string {
   return parsed.success ? parsed.data.message : UNAVAILABLE_MESSAGE;
 }
 
+export const isCurrencyRefusal = (body: unknown) => z.object({ code: z.literal(CURRENCY_REFUSAL_CODE) }).safeParse(body).success;
+
 export type SubmitOutcome =
   | { kind: "recorded"; receipt: ReceiptView }
   | { kind: "conflict"; message: string }
   | { kind: "context"; state: ContextState }
-  /** `refused` is set when the server said a definite no: the details are invalid, or the approval is gone. */
-  | { kind: "error"; message: string; refused?: "invalid" | "not_approved" };
+  /** `refused` is set when the server said a definite no: the details are invalid, the approval is gone, or the cost is in another currency than the venue's. */
+  | { kind: "error"; message: string; refused?: "invalid" | "not_approved" | "currency" };
 
 export type ReceiptSubmission = {
   operationKey: string;
@@ -233,7 +236,7 @@ export async function submitReceipt(
     // already consumed the body.
     if (response.status === 401) return { kind: "context", state: { kind: "signed-out" } };
     if (response.status === 403) return { kind: "context", state: { kind: "denied" } };
-    if (response.status === 400) return { kind: "error", message: messageOf(body), refused: "invalid" };
+    if (response.status === 400) return { kind: "error", message: messageOf(body), refused: isCurrencyRefusal(body) ? "currency" : "invalid" };
     if (response.status === 503 && z.object({ code: z.literal("stock_approval_unavailable") }).safeParse(body).success) return { kind: "error", message: messageOf(body), refused: "not_approved" };
     if (!response.ok) return { kind: "error", message: messageOf(body) };
     const parsed = receiptBodySchema.safeParse(body);

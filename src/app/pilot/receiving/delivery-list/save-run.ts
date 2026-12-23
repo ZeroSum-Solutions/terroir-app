@@ -51,12 +51,13 @@ function request(row: DeliveryRow, actorUserId: string): { candidate: LookupCand
 
 /**
  * Why a request is proven not to be in stock, or null when it may be. The ledger looks for the key before it looks at
- * the approval, so a withdrawn approval proves it for any request. Invalid details are refused before the ledger is
+ * the approval or the currency, so a withdrawn approval or a refused currency proves it for any request. Invalid details are refused before the ledger is
  * asked, so they prove it only for a request that was never sent before.
  */
 function refusal(outcome: SubmitOutcome, sentBefore: boolean): { message: string; rechoose: boolean } | null {
   if (outcome.kind !== "error") return null;
   if (outcome.refused === "not_approved") return { message: "This wine is no longer approved for this venue as it was when you chose it. Choose its wine again.", rechoose: true };
+  if (outcome.refused === "currency") return { message: outcome.message, rechoose: false };
   return outcome.refused === "invalid" && !sentBefore ? { message: outcome.message, rechoose: false } : null;
 }
 

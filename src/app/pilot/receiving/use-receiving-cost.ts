@@ -6,7 +6,7 @@ import { costDraftSchema, preparedCostSubmissionSchema, costFreeDraft, upgradeCo
 import { parseReceiptCost, type CostCurrency } from "@/domains/pilot/receiving/cost";
 import { receivingScopeSchema, type ReceivingDraft, type ReceivingScope } from "@/domains/pilot/receiving/review-draft";
 import type { PilotScopeView, ReceiptSubmission } from "./receiving-api";
-import { clearCostPointer, CostAccessError, loadCostPermission, readCostPointer, readPrivateCost, saveCostPointer, writePrivateCost } from "./cost-api";
+import { clearCostPointer, CostAccessError, CostCurrencyError, loadCostPermission, readCostPointer, readPrivateCost, saveCostPointer, writePrivateCost } from "./cost-api";
 type Verification = "checking" | "verified" | "unavailable" | "denied";
 const partitionKey = (scope: ReceivingScope) => `${scope.actorUserId}:${scope.businessId}:${scope.venueId}`;
 function gate() { let release = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
@@ -100,6 +100,8 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
   function fail(error: unknown, token: number, epoch?: number) {
     if (token !== generation.current || epoch !== undefined && epoch !== validation.current) return;
     if (error instanceof CostAccessError) purge();
+    // Nothing was made ready, and the typed cost is kept as it was, so it can be corrected right away.
+    else if (error instanceof CostCurrencyError) update({ boundPending: false, notice: null });
     else update({ blocked: true, retentionUncertain: true, notice: "The latest cost is only on this page. Keep it open and try keeping the cost again." });
   }
   function settle(token: number) {
@@ -157,10 +159,11 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     if (!saved.allowed || saved.verification !== "verified" || !saved.draft || saved.record?.state !== "draft" || saved.identity !== identity || saved.phase !== "idle") return;
     const draft = { ...saved.draft, ...base, version: 2 as const, costConfirmed: false }; update({ draft }); void enqueue(draft).catch(() => {});
   }
-  async function enable() {
+  /** `currency` is the venue's own, or the one a person chose; see StartCost. */
+  async function enable(currency: CostCurrency) {
     const base = getDraftRef.current();
     if (current.current.verification !== "verified" || current.current.identity !== identity || !base || legacyPending || !live.allowed || live.checking || current.current.record || current.current.draft || live.blocked || current.current.phase !== "idle") return;
-    const draft = upgradeCostDraft(base); update({ draft }); await enqueue(draft).catch(() => {});
+    const draft = upgradeCostDraft(base, currency); update({ draft }); await enqueue(draft).catch(() => {});
   }
   async function prepare(submission: ReceiptSubmission) {
     if (current.current.verification !== "verified" || current.current.identity !== identity || !scope || !live.allowed || live.checking || live.blocked || current.current.phase !== "idle") throw new Error("cost_not_ready");
@@ -190,7 +193,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
       if (!["prepared", "recorded"].includes(prepared.state) || JSON.stringify(prepared.submission) !== JSON.stringify(expectedSubmission) || JSON.stringify(prepared.draft) !== JSON.stringify(costDraftSchema.parse(normalized))) throw new Error("cost_request_changed");
       if (!saveCostPointer(prepared)) throw new Error("cost_pointer_unavailable");
       update({ record: prepared, draft: prepared.draft }); return prepared;
-    } catch (error) { fail(error, intent.token, intent.epoch); throw new Error("cost_prepare_unavailable"); }
+    } catch (error) { fail(error, intent.token, intent.epoch); throw error instanceof CostCurrencyError ? error : new Error("cost_prepare_unavailable"); }
     finally { if (intent.sameLifetime()) update({ phase: "idle", retentionUncertain: current.current.blocked || current.current.outstanding > 0 || savedVersion.current !== localVersion.current }); }
   }
   async function retryRetention() {
@@ -233,7 +236,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     if (!clearCostPointer(receivingScopeSchema.parse(scopeIdentity(scope!)), expected)) { update({ blocked: true }); return false; }
     recordId.current = null; localVersion.current = 0; savedVersion.current = 0; update({ record: null, draft: null, boundPending: false, notice: null }); return true;
   }
-  return { ...live, canExposePrivate, costFreeAllowed: state.identity === identity && state.verification === "denied" && !state.blocked && !state.draft && !state.record && !state.boundPending, accessStatus: () => current.current.verification, canDispatchRecord: (expected: PrivateCostRecord) => current.current.verification === "verified" && current.current.allowed && current.current.identity === partitionKey(expected.scope) && current.current.record?.id === expected.id && current.current.record?.revision === expected.revision, hasBoundPending: state.boundPending || state.record?.state === "prepared" || state.record?.state === "recorded", suspendAccess, verifyAccess, unavailableAccess, purgeAccess: purge,
+  return { ...live, scope: scope ? scopeIdentity(scope) : null, canExposePrivate, costFreeAllowed: state.identity === identity && state.verification === "denied" && !state.blocked && !state.draft && !state.record && !state.boundPending, accessStatus: () => current.current.verification, canDispatchRecord: (expected: PrivateCostRecord) => current.current.verification === "verified" && current.current.allowed && current.current.identity === partitionKey(expected.scope) && current.current.record?.id === expected.id && current.current.record?.revision === expected.revision, hasBoundPending: state.boundPending || state.record?.state === "prepared" || state.record?.state === "recorded", suspendAccess, verifyAccess, unavailableAccess, purgeAccess: purge,
     enable, edit, syncBase, prepare, complete, abandon, retryRetention, canLeave, setAmount: (costAmount: string) => edit({ costAmount }), setCurrency: (costCurrency: CostCurrency) => edit({ costCurrency }), setConfirmed: (costConfirmed: boolean) => edit({ costConfirmed }) };
 }
 function scopeIdentity(scope: PilotScopeView) { return { actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }; }

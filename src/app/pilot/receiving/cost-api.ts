@@ -1,9 +1,13 @@
 import { z } from "zod";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { costDraftWriteSchema, privateCostRecordSchema, type PrivateCostRecord } from "@/domains/pilot/receiving/cost-contract";
+import { CURRENCY_REFUSAL_CODE } from "@/domains/pilot/receiving/currency-refusal";
 import { receivingId, receivingScopeSchema, receivingStorage, scopeStorageKey, type ReceivingScope, type DraftStorage } from "@/domains/pilot/receiving/review-draft";
 
 export class CostAccessError extends Error { constructor() { super("cost_access_denied"); this.name = "CostAccessError"; } }
+/** The cost is in another currency than the venue's. A definite no: nothing was made ready or saved. Its message is for the person. */
+export class CostCurrencyError extends Error { constructor(message: string) { super(message); this.name = "CostCurrencyError"; } }
+const currencyRefusalSchema = z.object({ code: z.literal(CURRENCY_REFUSAL_CODE), message: z.string() });
 const permissionSchema = z.strictObject({ scope: receivingScopeSchema, canEnterAndViewCost: z.boolean() });
 const responseSchema = z.strictObject({ scope: receivingScopeSchema, record: privateCostRecordSchema.nullable() });
 const pointerSchema = z.strictObject({ version: z.literal(1), scope: receivingScopeSchema,
@@ -14,6 +18,7 @@ function sameScope(left: ReceivingScope, right: ReceivingScope) { return JSON.st
 async function response(request: Promise<Response>) {
   const result = await request;
   if (result.status === 401 || result.status === 403) throw new CostAccessError();
+  if (result.status === 400) { const refusal = currencyRefusalSchema.safeParse(await result.json().catch(() => null)); if (refusal.success) throw new CostCurrencyError(refusal.data.message); }
   if (!result.ok) throw new Error("cost_recovery_unavailable");
   return result.json();
 }

@@ -1,12 +1,15 @@
 import { createClient } from "@/lib/supabase/server";
 import { NO_STORE, PILOT_UUID, resolvePilotScope, pilotJson } from "@/lib/pilot/scope-context";
 import { canReceiveCost, readCostRecord, writeCostRecord } from "@/adapters/pilot/receiving-cost";
+import { currencyRefusalMessage } from "@/adapters/pilot/receiving-currency";
+import { CURRENCY_REFUSAL_CODE } from "@/domains/pilot/receiving/currency-refusal";
 import { costDraftWriteSchema } from "@/domains/pilot/receiving/cost-contract";
 import { readPilotJson, pilotBodyResponse } from "@/lib/pilot/request-body";
 import { isReceivingError } from "@/domains/pilot/receiving";
 import { noteFailure } from "@/lib/observability/note-failure";
 
 async function handle(request: Request, write: boolean): Promise<Response> {
+  let currencyRefused: (() => Promise<string>) | null = null;
   try {
     const client = await createClient();
     const first = await resolvePilotScope(request, client);
@@ -17,6 +20,8 @@ async function handle(request: Request, write: boolean): Promise<Response> {
     if (write) {
       const command = costDraftWriteSchema.safeParse(await readPilotJson(request));
       if (!command.success || (command.data.action === "save" && JSON.stringify(command.data.draft.scope) !== JSON.stringify(scope))) return pilotJson("Check the receiving review.", 400);
+      const sent = command.data.action === "prepare" ? command.data.submission.cost?.currency ?? null : null;
+      currencyRefused = () => currencyRefusalMessage(client, scope, sent);
       value = await writeCostRecord(client, scope, command.data);
     } else {
       const ids = new URL(request.url).searchParams.getAll("id");
@@ -33,6 +38,7 @@ async function handle(request: Request, write: boolean): Promise<Response> {
     noteFailure(error);
     const body = pilotBodyResponse(error); if (body) return body;
     if (isReceivingError(error)) {
+      if (error.code === "STOCK_CURRENCY_MISMATCH" && currencyRefused) return Response.json({ code: CURRENCY_REFUSAL_CODE, message: await currencyRefused() }, { status: 400, headers: NO_STORE });
       if (error.code === "STOCK_PERMISSION_DENIED") return pilotJson("Pilot access is not assigned.", 403);
       if (error.code === "STOCK_OPERATION_CONFLICT") return pilotJson("The saved receiving review changed. Reload it before continuing.", 409);
       if (error.code === "STOCK_COMMAND_INVALID") return pilotJson("Check the receiving review.", 400);

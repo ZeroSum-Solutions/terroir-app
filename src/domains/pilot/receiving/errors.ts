@@ -12,6 +12,8 @@ export const RECEIVING_ERROR_SQLSTATE = {
   STOCK_COMMAND_INVALID: "22023",
   /** Missing, withdrawn or out-of-window catalog approval. */
   STOCK_APPROVAL_UNAVAILABLE: "22023",
+  /** A new cost in another currency than the venue's own (0185). */
+  STOCK_CURRENCY_MISMATCH: "22023",
   /** The referenced receipt is not visible in the commanded scope. */
   STOCK_RECEIPT_UNAVAILABLE: "22023",
   /** The original receive movement cannot be reversed as it stands. */

@@ -120,6 +120,18 @@ describe("ProposalCard", () => {
     expect(container.textContent).toContain("Reversed (+2 receipt undone).");
   });
 
+  it("says which currency the venue uses when the cost was in another one, and reads it for nothing else", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => answer(200, { version: 1, businessId: BUSINESS, venueId: VENUE, settingsVersion: 1, timeZone: null, dayStartHour: null,
+      currency: "EUR", updatedAt: null, canEdit: false, recordedCurrencies: null, accountId: PROPOSAL }));
+    vi.stubGlobal("fetch", fetchMock);
+    await render(proposalView({ status: "failed", failureCode: "STOCK_APPROVAL_UNAVAILABLE" })); expect(fetchMock).not.toHaveBeenCalled();
+    await render(proposalView({ status: "failed", failureCode: "STOCK_CURRENCY_MISMATCH" })); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(container.textContent).toContain("Not saved, and stock didn’t change: the cost isn’t in the currency this venue uses."); expect(container.textContent).toContain("This venue records costs in EUR.");
+    fetchMock.mockImplementation(async () => answer(503, {})); await act(async () => root.render(null));
+    await render(proposalView({ status: "failed", failureCode: "STOCK_CURRENCY_MISMATCH" })); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(container.textContent).toContain("Not saved, and stock didn’t change"); expect(container.textContent).not.toContain("records costs in");
+  });
+
   it("names statuses, preserves exact bigint cost precision, and handles unknown wine names", () => {
     expect(statusText(proposalView({ status: "executed", undoState: "undone" }))).toBe("Undone");
     expect(statusText(proposalView({ status: "failed" }))).toBe("Not saved");

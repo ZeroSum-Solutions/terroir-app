@@ -34,6 +34,7 @@ async function fetcher(raw: string | URL | Request, init?: RequestInit): Promise
   if (url.pathname.endsWith("/workspaces")) return response({ contexts: [] });
   if (url.pathname.endsWith("/catalog")) return response({ scope: { ...scope, actorUserId: actor } });
   if (url.pathname.endsWith("/cost-permission")) return response({ scope: requestScope, canEnterAndViewCost: allowed });
+  if (url.pathname.endsWith("/venue-settings")) return response({ version: 1, businessId: scope.businessId, venueId: scope.venueId, settingsVersion: 1, timeZone: null, dayStartHour: null, currency: "USD", updatedAt: null, canEdit: false, recordedCurrencies: null, accountId: actor });
   if (url.pathname.endsWith("/cost-draft")) {
     if (!allowed) return response({ message: "Denied" }, 403);
     if (init?.method !== "POST") return response({ scope: requestScope, record: record?.scope.actorUserId === actor ? record : null });
@@ -66,7 +67,7 @@ async function startCost() {
   await act(async () => value.setSourceRef("Invoice"));
   await act(async () => value.delivery.edit({ planned: "1", arrived: "1", excluded: "0" }));
   await act(async () => value.delivery.confirm());
-  await act(async () => value.cost.enable());
+  await act(async () => value.cost.enable("USD"));
   await act(async () => value.cost.setAmount("0.00")); await act(async () => value.cost.setConfirmed(true));
 }
 beforeEach(() => {
@@ -93,7 +94,7 @@ describe("C8 actual receiving hook private lifecycle", () => {
     await mount(); await act(async () => value.delivery.importText("product,package_count,source_ref\nWine,1,INV-1\nWine,2,INV-1"));
     await act(async () => value.delivery.select(value.delivery.draft!.rows[0].id)); await act(async () => value.search(event));
     await act(async () => value.setPackageCount("1")); await act(async () => value.delivery.edit({ arrived: "1", excluded: "0" })); await act(async () => value.delivery.confirm());
-    await act(async () => value.cost.enable()); await act(async () => value.cost.setAmount("5.00")); await act(async () => value.cost.setConfirmed(true));
+    await act(async () => value.cost.enable("USD")); await act(async () => value.cost.setAmount("5.00")); await act(async () => value.cost.setConfirmed(true));
     loseAck = true; await act(async () => value.confirm(event)); expect(submissions).toHaveLength(1);
     const waiting = value.delivery.draft!.rows[0]; expect(waiting.status).toBe("prepared");
     await act(async () => value.saveList([waiting.id])); expect(submissions).toHaveLength(1);
@@ -123,7 +124,7 @@ describe("C8 actual receiving hook private lifecycle", () => {
   it("never falls back to plaintext when private server retention fails", async () => {
     await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
     const original = vi.mocked(fetch); original.mockImplementation(async (raw, init) => String(raw).includes("cost-draft") && init?.method === "POST" ? response({}, 503) : fetcher(raw, init));
-    await act(async () => value.cost.enable()); expect(value.cost.blocked).toBe(true);
+    await act(async () => value.cost.enable("USD")); expect(value.cost.blocked).toBe(true);
     await act(async () => value.confirm(event)); expect(submissions).toEqual([]);
     expect(Array.from({ length: localStorage.length }, (_, n) => localStorage.getItem(localStorage.key(n)!)).join()).not.toMatch(/costAmount|costCurrency|costMinor/);
   });

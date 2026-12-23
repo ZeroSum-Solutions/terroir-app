@@ -4,6 +4,8 @@ import { createStockLedgerAdapter, readCommittedBalance } from "@/adapters/pilot
 import { isReceivingError, parseReceiveCommand, receive } from "@/domains/pilot/receiving";
 import type { ReceivingErrorCode } from "@/domains/pilot/receiving";
 import { canReceiveCost, commitPreparedCost } from "@/adapters/pilot/receiving-cost";
+import { currencyRefusalMessage } from "@/adapters/pilot/receiving-currency";
+import { CURRENCY_REFUSAL_CODE } from "@/domains/pilot/receiving/currency-refusal";
 import { preparedCostSubmissionSchema } from "@/domains/pilot/receiving/cost-contract";
 import { receiptSubmissionSchema } from "@/domains/pilot/receiving/review-draft";
 import { createClient } from "@/lib/supabase/server";
@@ -50,6 +52,7 @@ function rejection(code: ReceivingErrorCode): Response {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  let currencyRefused: (() => Promise<string>) | null = null;
   try {
     const client: ReceivingDb = await createClient();
     const resolution = await resolvePilotScope(request, client);
@@ -73,6 +76,7 @@ export async function POST(request: Request): Promise<Response> {
     if ((wire && !wire.success) || (cost != null && costRecord === undefined)) return rejection("STOCK_COMMAND_INVALID");
     const costSubmission = wire?.success ? wire.data : null;
     const costValue = costSubmission?.cost;
+    currencyRefused = () => currencyRefusalMessage(client, { businessId, venueId }, costValue?.currency ?? null);
     const command = parseReceiveCommand({
       ...details,
       cost: costValue ? { costMinor: costValue.costMinor, currency: costValue.currency } : cost ?? null,
@@ -132,6 +136,9 @@ export async function POST(request: Request): Promise<Response> {
     noteFailure(error);
     if (error instanceof PilotBodyError && error.reason === "invalid") return rejection("STOCK_COMMAND_INVALID");
     const bodyResponse = pilotBodyResponse(error); if (bodyResponse) return bodyResponse;
+    if (isReceivingError(error) && error.code === "STOCK_CURRENCY_MISMATCH" && currencyRefused) {
+      return Response.json({ code: CURRENCY_REFUSAL_CODE, message: await currencyRefused() }, { status: 400, headers: NO_STORE });
+    }
     if (isReceivingError(error)) return rejection(error.code);
     // Generic to the client; the cause (transport, RPC result shape, read-back)
     // is only diagnosable from here. No identifiers or secrets in the log.

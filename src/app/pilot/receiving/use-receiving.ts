@@ -11,6 +11,7 @@ import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/deliv
 import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/delivery-storage";
 import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
+import { CostCurrencyError, reopenAfterCurrencyRefusal } from "./cost-refusal";
 import type { ReceiptSubmission } from "./receiving-api";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
 import { releaseRow, reopenRow } from "./delivery-list/release-row";
@@ -294,9 +295,9 @@ export function useReceiving(initialScope?: Selection) {
           if (generation !== generationRef.current) return;
           if (!prepared.submission) throw new Error("cost_submission_missing");
           saved = { submission: { ...prepared.submission, costRecord: { id: prepared.id, revision: prepared.revision } } };
-        } catch {
+        } catch (error) {
           if (generation !== generationRef.current) return;
-          setNotice(privateRecord ? "The saved cost couldn’t be checked, so the receipt wasn’t sent this time. An earlier try may already be in stock: send it again before starting another."
+          setNotice(error instanceof CostCurrencyError ? await reopenAfterCurrencyRefusal(error.message, submission.operationKey, false, cost, delivery) : privateRecord ? "The saved cost couldn’t be checked, so the receipt wasn’t sent this time. An earlier try may already be in stock: send it again before starting another."
             : "The cost on this receipt isn’t kept and checked yet, so nothing was saved to stock."); return;
         }
       } else {
@@ -331,7 +332,10 @@ export function useReceiving(initialScope?: Selection) {
         clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before starting another.");
       } else if (outcome.kind === "context") {
         ++generationRef.current; applyContext(outcome.state);
-      } else setNotice(outcome.message);
+      } else {
+        const words = outcome.kind === "error" && outcome.refused === "currency" && prepared ? await reopenAfterCurrencyRefusal(outcome.message, saved.submission.operationKey, true, cost, delivery) : outcome.message;
+        if (generation === generationRef.current) setNotice(words);
+      }
     } finally {
       if (generation === generationRef.current) {
         if (workingRef.current === generation) workingRef.current = null;
