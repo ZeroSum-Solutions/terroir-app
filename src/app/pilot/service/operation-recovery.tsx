@@ -3,8 +3,11 @@
 import { useEffect, useRef } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
+import { COMP_HEADING } from "./write-off/write-off-words";
 
 function heading(journal: PhysicalJournal): string {
+  const rejected = journal.status === "stale" || journal.status === "conflict";
+  if (journal.request.action === "comp") return COMP_HEADING[journal.status === "confirmed" ? "confirmed" : rejected ? "refused" : "waiting"];
   if (journal.status === "confirmed") return journal.request.action === "begin_count" ? "Count started" : journal.request.action === "materialize" ? "Bottles set up" : "Recorded";
   if (journal.status === "stale") return "Not recorded: stock changed first";
   if (journal.status === "conflict") return "Not recorded: this entry was refused";
@@ -20,9 +23,10 @@ export function OperationRecovery({ journal, summary = "", busy, blocked, retryB
   const card = useRef<HTMLElement>(null);
   const wasBusy = useRef(false);
   const pending = !!journal && journal.status !== "confirmed";
-  // A pour, waste or undo is entered on a bottle further down, and its card there says what happened. The page
+  // A pour, waste, write-off or undo is entered on a bottle further down, and its card there says what happened. The page
   // stays at that bottle and comes up here only when the entry was not confirmed and needs a next step.
-  const stays = journal?.request.action === "service" && ["pour", "waste", "undo"].includes(journal.request.command.kind);
+  const stays = journal?.request.action === "write_off" || journal?.request.action === "comp"
+    || journal?.request.action === "service" && ["pour", "waste", "undo"].includes(journal.request.command.kind);
   useEffect(() => {
     if (busy && !wasBusy.current) status.current?.focus({ preventScroll: stays });
     else if (!busy && wasBusy.current && stays && (pending || blocked)) card.current?.scrollIntoView?.({ block: "nearest" });

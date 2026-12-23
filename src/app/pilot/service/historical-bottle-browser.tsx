@@ -11,14 +11,17 @@ import { scopeQuery } from "./physical-client-api";
 
 const INACTIVE_CONTROL = "aria-disabled:cursor-not-allowed aria-disabled:border-rule aria-disabled:bg-surface aria-disabled:text-ink-disabled";
 
-export function HistoricalBottleBrowser(props: { actorUserId: string; scope: CustodyScope }) {
+/** `onChoose` puts a finished bottle back on its Service card, the only place an entry can be undone. */
+type BrowserProps = { actorUserId: string; scope: CustodyScope; onChoose?: (bottleId: string) => void };
+
+export function HistoricalBottleBrowser(props: BrowserProps) {
   const { actorUserId, scope: { actorId, tenantId, venueId } } = props;
   return <ActionIsland key={`${actorUserId}:${actorId}:${tenantId}:${venueId}`} label="Past bottles and their history" hint="Find a bottle again and see each pour, waste entry and correction." title="Every bottle here, including finished ones">
     <HistoricalBottleList {...props} />
   </ActionIsland>;
 }
 
-function HistoricalBottleList({ actorUserId, scope }: { actorUserId: string; scope: CustodyScope }) {
+function HistoricalBottleList({ actorUserId, scope, onChoose }: BrowserProps) {
   const { actorId, tenantId, venueId } = scope;
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [revision, setRevision] = useState(0);
@@ -73,6 +76,9 @@ function HistoricalBottleList({ actorUserId, scope }: { actorUserId: string; sco
           <PressButton className="mt-sm max-w-full whitespace-normal"
             aria-label={`Show history: ${row.identity.wineName}, bottle ${bottleRef(row.bottleId)}`}
             onClick={() => setSelected({ identity, bottle: row })}>Show history</PressButton>
+          {onChoose && row.status === "closed" && !row.retired ? <PressButton className="mt-sm ml-sm max-w-full whitespace-normal"
+            aria-label={`Open in Service to undo an entry: ${row.identity.wineName}, bottle ${bottleRef(row.bottleId)}`}
+            onClick={() => onChoose(row.bottleId)}>Open in Service to undo an entry</PressButton> : null}
           {chosen?.bottleId === row.bottleId ? <div className="mt-md"><BottleHistory key={`${sessionEpoch}:${row.bottleId}`} actorUserId={actorUserId} scope={scope} bottleId={row.bottleId} readOnly /></div> : null}
         </li>)}
       </ul>

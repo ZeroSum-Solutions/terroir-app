@@ -22,6 +22,7 @@ describe("plain service words", () => {
     expect(words({ kind: "pour", amountMl: 150 })).toBe("150 ml poured from Rosé");
     expect(words({ kind: "waste", amountMl: 30 })).toBe("30 ml of Rosé wasted");
     expect(words({ kind: "undo", restoreMl: 150 })).toBe("150 ml put back in Rosé");
+    expect(words({ kind: "write_off" })).toBe("Rosé written off"); expect(words({ kind: "sell_bottle" })).toBe("Whole bottle of Rosé sold");
     expect(words({ kind: "open" })).toBe("Rosé opened"); expect(words({ kind: "close" })).toBe("Rosé closed");
   });
   it("explains differences in words with the right unit", () => {

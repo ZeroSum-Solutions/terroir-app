@@ -1,0 +1,77 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { id, scope } from "@/domains/custody/fixtures.test-helper";
+import { lastDays, rangeOf } from "./losses-client-api";
+import { LossesPanel } from "./losses-panel";
+
+vi.mock("motion/react", () => ({ motion: { button: (props: Record<string, unknown>) => {
+  const { children, whileTap: _tap, transition: _transition, ...dom } = props; return createElement("button", dom, children as ReactNode);
+} } }));
+let root: Root, container: HTMLDivElement;
+beforeEach(async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => root.render(<LossesPanel actorUserId={id(90)} scope={scope} />));
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+const press = (text: string) => act(async () => [...container.querySelectorAll("button")].find(item => item.textContent === text)!.click());
+const status = () => container.querySelector('[role="status"]')!.textContent!;
+const setDay = (index: number, value: string) => act(async () => { const input = container.querySelectorAll<HTMLInputElement>('input[type="date"]')[index];
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); });
+const identity = { wineId: id(4), packageId: id(9), producerName: "Producer", wineName: "Syrah", vintageKind: "year", vintageYear: 2020, volumeMl: 750 };
+const entry = (ordinal: number, at: string, rest: object) => ({ eventId: id(100 + ordinal), bottleId: id(6), note: null, occurredAt: at, amountMl: 100, wholeBottle: false, identity, ...rest });
+function reply(url: string, body: (from: string) => object = () => ({ entryCount: 0, totals: [], entries: [], truncated: false })) {
+  const query = new URL(url, "http://localhost").searchParams, from = query.get("from")!;
+  return Response.json({ version: 1, actorUserId: id(90), scope, from, to: query.get("to"), ...body(from) });
+}
+
+it("asks for nothing until days are chosen, then reads whole days up to the end of the last one", async () => {
+  const fetch = vi.fn(async (url: string) => reply(url)); vi.stubGlobal("fetch", fetch);
+  expect(status()).toBe("Choose the days to look at."); expect(fetch).not.toHaveBeenCalled();
+  await setDay(0, "2026-10-14"); await setDay(1, "2026-10-15"); expect(fetch).not.toHaveBeenCalled(); await press("Show these days");
+  const query = new URL(fetch.mock.calls[0][0], "http://localhost").searchParams;
+  expect(query.get("from")).toBe(new Date(2026, 9, 14).toISOString()); expect(query.get("to")).toBe(new Date(2026, 9, 16).toISOString());
+  expect(query.get("businessId")).toBe(scope.tenantId); expect(status()).toContain("Nothing was recorded as lost or on the house");
+});
+it("refuses days that are backwards or too far apart before asking", async () => {
+  const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
+  await setDay(0, "2026-10-14"); await setDay(1, "2026-10-13"); expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  await press("Show these days"); expect(fetch).not.toHaveBeenCalled();
+  expect(rangeOf({ first: "2024-10-14", last: "2026-10-13" })).toBeNull(); expect(rangeOf({ first: "", last: "2026-10-13" })).toBeNull(); expect(rangeOf({ first: "2026-02-30", last: "2026-03-05" })).toBeNull();
+  expect(rangeOf({ first: "2026-10-14", last: "2026-10-14" })).not.toBeNull();
+  expect(lastDays(7, new Date(2026, 0, 3, 23, 59))).toEqual({ first: "2025-12-28", last: "2026-01-03" });
+});
+it("totals each reason in ml and bottles, apart from what was on the house, with no ids on screen", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, from => ({ entryCount: 4, truncated: false,
+    totals: [{ kind: "write_off", reason: "corked", entries: 2, wholeBottles: 1, amountMl: 1150 }, { kind: "waste", reason: null, entries: 1, wholeBottles: 0, amountMl: 30 }, { kind: "comp", reason: "staff", entries: 1, wholeBottles: 0, amountMl: 100 }],
+    entries: [entry(1, from, { kind: "write_off", reason: "corked", amountMl: 750, wholeBottle: true }), entry(2, from, { kind: "write_off", reason: "corked", amountMl: 400 }),
+      entry(3, from, { kind: "waste", reason: null, amountMl: 30, note: "Dropped glass" }), entry(4, from, { kind: "comp", reason: "staff" })] }))));
+  await press("Today");
+  expect(container.querySelector('[aria-label="Lost"]')!.textContent).toBe("LostCorked (2 entries)1,150 ml, including 1 full bottleWaste from open bottles (1 entry)30 ml");
+  expect(container.querySelector('[aria-label="On the house"]')!.textContent).toBe("On the houseStaff (1 entry)100 ml");
+  expect(container.textContent).toContain("Dropped glass"); expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+  expect(status()).toContain("4 entries.");
+});
+it("says when the list is shortened and that the totals are not", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, from => ({ entryCount: 900, truncated: true, totals: [{ kind: "comp", reason: "guest", entries: 900, wholeBottles: 0, amountMl: 90000 }], entries: [entry(1, from, { kind: "comp", reason: "guest" })] }))));
+  await press("Last 30 days"); expect(container.textContent).toContain("these are the latest 1 of 900. The totals above cover all of them");
+});
+it("shows loading, then denied, offline and failed as themselves and never as nothing lost", async () => {
+  let answer!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(done => { answer = done; }))); await press("Today");
+  expect(status()).toContain("Loading losses"); await act(async () => answer(Response.json({}, { status: 403 }))); expect(status()).toContain("so they are hidden");
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("network"); }));
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false); await press("Load again"); expect(status()).toContain("You’re offline"); online.mockRestore();
+  for (const response of [() => new Response("<html>", { status: 404 }), () => new Response("<html>"), () => Response.json({}, { status: 503 }), () => Response.json({ version: 1 })]) {
+    vi.stubGlobal("fetch", vi.fn(async () => response())); await press("Load again"); expect(status()).toContain("couldn’t load right now"); expect(container.textContent).not.toContain("Nothing was recorded");
+  }
+});
+it("refuses an answer for another account, and never shows an earlier answer under newly chosen days", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => reply(url, () => ({ actorUserId: id(91), entryCount: 0, totals: [], entries: [], truncated: false })))); await press("Today"); expect(status()).toContain("couldn’t load");
+  const waiting: ((response: Response) => void)[] = [], urls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string) => { urls.push(url); return new Promise<Response>(done => waiting.push(done)); }));
+  await press("Today"); await press("Last 7 days"); await act(async () => waiting[0](reply(urls[0]))); expect(status()).toContain("Loading losses");
+  await act(async () => waiting[1](reply(urls[1]))); expect(status()).toContain("Nothing was recorded");
+});

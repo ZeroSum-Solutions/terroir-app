@@ -8,6 +8,8 @@ import type { LocatedBottle } from "@/domains/custody/stock-read";
 import { BottleActionPanel } from "./bottle-action-panel";
 import { BottleGauge } from "./bottle-gauge";
 import { bottleStatusWord, vintageWord } from "./service-words";
+import { CompFields, WriteOffFields } from "./write-off/entry-fields";
+import { entryComplete } from "./write-off/entry-state";
 import styles from "./pilot-flow.module.css";
 
 export const INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
@@ -15,13 +17,14 @@ export type ServiceAction = BottleForm["action"];
 
 /** What the server accepts for a bottle in this state. Close needs an empty bottle. */
 export function actionsFor(row: LocatedBottle, undoable: boolean): Exclude<ServiceAction, "">[] {
-  if (row.bottle.status === "sealed") return ["open"];
+  if (row.bottle.status === "sealed") return ["open", "sell_bottle", "write_off"];
   if (row.bottle.status !== "open") return [];
-  return [row.bottle.remainingMl > 0 ? "pour" : null, row.bottle.remainingMl > 0 ? "waste" : null, row.bottle.remainingMl === 0 ? "close" : null, undoable ? "undo" : null]
-    .filter((value): value is "pour" | "waste" | "close" | "undo" => value !== null);
+  return [...(row.bottle.remainingMl > 0 ? ["pour", "waste", "write_off"] as const : ["close"] as const), ...(undoable ? ["undo"] as const : [])];
 }
-const ACTION_NAME: Record<Exclude<ServiceAction, "">, string> = { open: "Open bottle", pour: "Pour", waste: "Waste", close: "Close empty bottle", undo: "Undo last" };
-const SUBMIT_NAME: Record<Exclude<ServiceAction, "">, string> = { open: "Open this bottle", pour: "Record pour", waste: "Record waste", close: "Close bottle", undo: "Undo last pour or waste" };
+const ACTION_NAME: Record<Exclude<ServiceAction, "">, string> = { open: "Open bottle", pour: "Pour", waste: "Waste", close: "Close empty bottle", undo: "Undo last",
+  sell_bottle: "Sold the whole bottle", write_off: "Broken or bad" };
+const SUBMIT_NAME: Record<Exclude<ServiceAction, "">, string> = { open: "Open this bottle", pour: "Record pour", waste: "Record waste", close: "Close bottle", undo: "Undo last pour or waste",
+  sell_bottle: "Record bottle sold", write_off: "Take this bottle out of stock" };
 
 /** One bottle with its quick actions. The chosen bottle shows its entry form below. */
 export function ServiceBottleCard({ row, refText, selected, canAct, quickDisabled, undoable, onPick, children }: {
@@ -64,6 +67,7 @@ export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind,
   /** A saved “Undo last” whose pour is no longer the last entry has nothing to undo. */
   const undoGone = action === "undo" && !undoable && !awaiting && !outdated;
   const choices = actionsFor(row, undoable);
+  const comped = recorded && !!draft?.comp;
   return <BottleActionPanel label="Bottle actions" bottleId={row.bottle.bottleId}>
     <form className="space-y-md" onSubmit={event => { event.preventDefault(); onSubmit(); }}>
       {choices.length && !action && !recorded && !stockBehind ? <p className="text-control">Choose what happened.</p> : null}
@@ -77,14 +81,17 @@ export function ServiceActionForm({ row, draft, recorded, awaiting, stockBehind,
         <input type="text" inputMode="numeric" autoComplete="off" maxLength={10} className={`${INPUT} mt-xs`} disabled={locked} value={draft?.amount ?? ""} onChange={event => onChange({ amount: event.target.value })} />
         <span className="mt-xs block text-ink-soft">{row.bottle.remainingMl} ml left in this bottle.</span></label> : null}
       {action === "waste" ? <label className="block text-control">Why was it wasted?<input className={`${INPUT} mt-xs`} maxLength={500} disabled={locked} value={draft?.reason ?? ""} onChange={event => onChange({ reason: event.target.value })} /></label> : null}
+      {action === "pour" ? <CompFields draft={draft} locked={locked} inputClass={INPUT} onChange={onChange} /> : null}
+      {action === "write_off" ? <WriteOffFields draft={draft} remainingMl={row.bottle.remainingMl} open={row.bottle.status === "open"} locked={locked} inputClass={INPUT} onChange={onChange} /> : null}
+      {action === "sell_bottle" ? <p className="text-control">The guest bought this bottle whole. All {row.bottle.remainingMl} ml comes out of stock and the bottle is finished.</p> : null}
       {action === "close" ? <p className="text-control">This bottle is empty. Closing it takes it off the open list.</p> : null}
       {action === "undo" ? <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" checked={draft?.sameBottlePresent ?? false} disabled={locked} onChange={event => onChange({ sameBottlePresent: event.target.checked })} />This same bottle is in front of me</label> : null}
-      {recorded || stockBehind ? <p className="text-control">Your last entry for this bottle is recorded.{stockBehind ? " Refresh stock to see the new level before recording more." : choices.length ? " Choose what happened next, or press Done." : ""}</p> : null}
+      {recorded || stockBehind ? <p className="text-control">Your last entry for this bottle is recorded{comped ? " and marked as on the house" : ""}.{stockBehind ? " Refresh stock to see the new level before recording more." : choices.length ? " Choose what happened next, or press Done." : recorded && (draft?.action === "write_off" || draft?.action === "sell_bottle") ? " If it was a mistake, press Done, then undo it in this bottle’s history." : ""}</p> : null}
       {awaiting && !busy ? <p className="text-control">Sent, but not confirmed yet. It may already be recorded, so don’t enter it again: use “Check and send again” above.</p> : null}
       {outdated && draft ? <p className="text-control text-risk-ink">This bottle changed since you started this entry (it had {draft.bottle.remainingMl} ml, now {row.bottle.remainingMl} ml), so it can’t be recorded as it is. Check this bottle’s history, then cancel and enter it again only if it’s missing.</p> : null}
       {undoGone ? <p className="text-control text-risk-ink">Another entry was recorded since, so “Undo last” no longer applies. Cancel, then undo it from this bottle’s history.</p> : null}
       <div className="flex flex-wrap gap-sm">
-        {action ? <PressButton type="submit" tone="primary" busy={busy} disabled={locked || outdated || undoGone}>{SUBMIT_NAME[action]}</PressButton> : null}
+        {action && (action !== "write_off" || draft?.writeOffReason) ? <PressButton type="submit" tone="primary" busy={busy} disabled={locked || outdated || undoGone || !entryComplete(draft)}>{action === "pour" && draft?.comp ? "Record pour on the house" : SUBMIT_NAME[action]}</PressButton> : null}
         <PressButton disabled={clearDisabled} onClick={onClear}>{recorded ? "Done" : "Cancel"}</PressButton>
       </div>
     </form>

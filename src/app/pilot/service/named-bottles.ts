@@ -9,7 +9,7 @@ export function serviceNamedBottles({ actorUserId, scope }: StockWorkspace): str
   const ids: string[] = [];
   const read = readPhysicalJournal(storage, actorUserId, scope, "service");
   const request = read.ok ? read.journal?.request : undefined;
-  if (request?.action === "service") ids.push(request.command.bottleId);
+  if (request?.action === "service" || request?.action === "write_off" || request?.action === "comp") ids.push(request.command.bottleId);
   try {
     const form = readServiceForm(storage, actorUserId, scope);
     if (form) ids.push(...(form.selectedId ? [form.selectedId] : []), ...Object.keys(form.forms));

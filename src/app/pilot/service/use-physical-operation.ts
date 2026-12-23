@@ -6,6 +6,7 @@ import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/p
 import {assertPhysicalSnapshot,clearPhysicalSnapshot,freezePhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
 import {useWorkspaceAccess} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
+import {COMP_DISCARDED,COMP_NOTICE} from "./write-off/write-off-words";
 export function operationStorage():RecoveryStorage|null{try{return window.localStorage;}catch{return null;}}
 export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|"count",onConfirmed:(request?:PhysicalRequest)=>void){
  const accessCurrent=useWorkspaceAccess();
@@ -59,7 +60,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    if(!guard(pendingRequest))throw new Error("review_changed");
    const next=settlePhysicalSnapshot(storage,pending,pendingRequest,outcome.kind,outcome.kind==="confirmed"?outcome.receipt:undefined);
    restore(next,storage);
-   setNotice(next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count started. Stock has not changed yet.":request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.")
+   setNotice(request.action==="comp"&&next.journal&&next.journal.status!=="prepared"?COMP_NOTICE[next.journal.status]:next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count started. Stock has not changed yet.":request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.")
     :next.journal?.status==="uncertain"?"We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.":next.journal?.status==="stale"?"Not recorded: stock changed since you started. Discard it and reload to try again.":"Not recorded: this entry doesn’t match what is stored. Discard it and reload to try again.");
    if(next.journal?.status==="confirmed")callback.current(next.journal.request);
   }catch{if(accessCurrent()&&epoch===generation.current&&!settledElsewhere(request)){setBlocked(true);setNotice(channel==="count"?"The saved count changed in another tab or couldn’t be checked. Nothing more can be sent; reload the page to get it back.":"This device couldn’t keep track of the entry. It is still saved; reload the page, then check and send again.");}}
@@ -73,7 +74,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    restore(token,storage);setNotice(stored.status==="confirmed"?"Recorded.":"");if(stored.status==="confirmed")callback.current(stored.request);return true;
   }catch{return false;}
  }
- function abandonRejected(){if(!accessCurrent()||busyRef.current||!snapshot.current)return;try{const next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice("Discarded. Stock is reloading; enter it again once it shows.");callback.current();}catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");}}
+ function abandonRejected(){if(!accessCurrent()||busyRef.current||!snapshot.current)return;try{const comp=snapshot.current.journal?.request.action==="comp",next=clearPhysicalSnapshot(operationStorage(),snapshot.current);restore(next,operationStorage());setNotice(comp?COMP_DISCARDED:"Discarded. Stock is reloading; enter it again once it shows.");callback.current();}catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");}}
  function isRetainedCurrent(){try{if(!accessCurrent()||!snapshot.current)return false;assertPhysicalSnapshot(operationStorage(),snapshot.current);return true;}catch{return false;}}
  return {journal,snapshot:displayedSnapshot,notice,blocked,busy,submit,abandonRejected,isRetainedCurrent,pending:journal!==null&&journal.status!=="confirmed"};
 }

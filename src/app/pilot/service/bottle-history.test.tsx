@@ -72,24 +72,25 @@ describe("exact bottle history and bounded correction review", () => {
     expect(container.textContent).toContain("Undone later. This entry stays in the history."); expect(container.textContent).toContain("This undid an earlier entry.");
     expect(buttons().some(button => button.textContent?.startsWith("Undo "))).toBe(false);
   });
-  it.each(["write_off", "pour"] as const)("holds back the undo of a whole-bottle %s until Service accepts it, and says so", async kind => {
+  it.each([["write_off", "Written off", "write-off"], ["pour", "Sold whole bottle", "whole-bottle sale"]] as const)("undoes a %s that emptied a sealed bottle, in its own words", async (kind, word, undone) => {
     const before = { ...bottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };
     const after = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: 2 };
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: after, events: [historyEvent(1, { kind, before, after })] })))); const undo = vi.fn();
     await act(async () => root.render(render(undo)));
-    expect(named("Undo 750 ml")).toBeUndefined(); expect(container.textContent).toContain("can’t be undone here yet");
-    await act(async () => root.render(render(undo, { canUndoWholeBottle: true })));
-    await act(async () => named("Undo 750 ml").click());
+    expect(container.textContent).toContain(`${word} · 750 → 0 ml`);
+    await act(async () => named(`Undo ${undone}`).click());
+    expect(container.textContent).toContain("Puts 750 ml back in this bottle"); expect(container.textContent).toContain("lists it as sealed again");
+    expect(named("Put 750 ml back").disabled).toBe(true);
     await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     await act(async () => named("Put 750 ml back").click());
-    expect(undo).toHaveBeenCalledOnce(); expect(undo.mock.calls[0][0]).toMatchObject({ action: "write_off", command: { kind: "undo", restoreStatus: "sealed" } });
+    expect(undo).toHaveBeenCalledOnce(); expect(undo.mock.calls[0][0]).toMatchObject({ action: "write_off", command: { kind: "undo", restoreMl: 750, restoreStatus: "sealed" } });
   });
-  it("does not call the write-off of a part-full open bottle a whole-bottle entry", async () => {
+  it("puts a part-full open bottle back as open, and never calls it a whole bottle", async () => {
     const before = { ...bottle, status: "open" as const, remainingMl: 400, stateVersion: 1 };
     const after = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: 2 };
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: after, events: [historyEvent(1, { kind: "write_off", before, after })] }))));
-    await act(async () => root.render(render()));
-    expect(container.textContent).toContain("This entry can’t be undone here yet."); expect(container.textContent).not.toMatch(/whole.bottle/i);
+    await act(async () => root.render(render())); await act(async () => named("Undo write-off").click());
+    expect(container.textContent).toContain("lists it as open again"); expect(container.textContent).not.toMatch(/whole.bottle/i);
   });
   it("gives the reason when a written-off bottle changed afterwards", async () => {
     const before = { ...bottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };
