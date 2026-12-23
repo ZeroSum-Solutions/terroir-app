@@ -8,7 +8,6 @@ import { countSelectorKeys, type ExactCountSelector } from "@/domains/custody/co
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { operationStorage } from "../service/use-physical-operation";
 import { identityDetails, placeName, stockFacts, type StockFacts } from "./count-groups";
-import { readPendingBatch } from "@/domains/custody/batch-move.recovery";
 import { CountSetup } from "../service/batch-move/count-setup";
 import { useBatchCommand } from "../service/batch-move/use-batch-command";
 import { PLAN_TURN_BUSY, writeNewCountPlan } from "./count-plan-replace";
@@ -54,7 +53,7 @@ export function CountSlicePlanner({ data, disabled, refresh, begin }: { data: St
   begin: (selector: ExactCountSelector, operationKey: string, expectedRaw: string) => void }) {
   const accessCurrent = useWorkspaceAccess();
   const [state, setState] = useState<{ plan: CountPlan; raw: string | null } | null>(null);
-  const [error, setError] = useState(""), [settingUp, setSettingUp] = useState(false), [waits, setWaits] = useState(false), [note, setNote] = useState("");
+  const [error, setError] = useState(""), [settingUp, setSettingUp] = useState(false), [note, setNote] = useState("");
   const facts = useMemo(() => stockFacts(data), [data]);
   // Stock isn't refreshed when a set-up is recorded here: planning reads it afresh, and a refresh would pause access meanwhile.
   const setup = useBatchCommand("setup", data.actorUserId, data.scope, { stock: data, onElsewhere: refresh });
@@ -112,8 +111,8 @@ export function CountSlicePlanner({ data, disabled, refresh, begin }: { data: St
   function start(selector: ExactCountSelector, operationKey: string) {
     if (!accessCurrent() || !state?.raw || held || writing.current) return;
     // A set-up sent from another tab a moment ago may not have reached this screen yet.
-    try { if (readPendingBatch("setup", data.actorUserId, data.scope)) { setWaits(true); return; } } catch { /* Unreadable: the count itself decides. */ }
-    setWaits(false); begin(selector, operationKey, state.raw);
+    if (setup.look().pending) return;
+    begin(selector, operationKey, state.raw);
   }
   if (!state || error) return <p role="status" className="text-control text-risk-ink">{error || "Loading the count plan…"}</p>;
   const { plan } = state; const slice = plan.slices[plan.currentIndex];
@@ -129,7 +128,7 @@ export function CountSlicePlanner({ data, disabled, refresh, begin }: { data: St
     <p className="text-control text-ink-soft">{plan.slices.length > 1 ? "Larger stock is counted in parts, place by place, and each part is recorded on its own. " : ""}{skipped ? `${plural(skipped, "line")} can’t be counted here and ${skipped === 1 ? "stays" : "stay"} uncounted, so this isn’t a count of the whole venue.` : "This covers every open and sealed bottle Terroir has on record here."} Refreshing the page keeps this plan.</p>
     {slice && <><label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" data-count-slice-review checked={slice.reviewed} disabled={disabled || held || slice.status !== "planned"} onChange={event => void review(event.target.checked)} />{skipped ? "I looked over what’s in this part and what isn’t counted." : "I looked over what’s in this part."}</label>
       <PressButton tone="primary" disabled={disabled || held || !slice.reviewed || state.raw === null || slice.status !== "planned"} onClick={() => start(slice.selector, slice.beginOperationKey)}>Start counting ({plural(included, "line")})</PressButton></>}
-    {setup.pending && !setup.busy || waits ? <p role="status" className="text-control text-ink-soft">A set-up of deliveries is still waiting for an answer, so a count can’t start yet. Check again above first.</p> : null}
+    {setup.pending && !setup.busy ? <p role="status" className="text-control text-ink-soft">A set-up of deliveries is still waiting for an answer, so a count can’t start yet. Check again above first.</p> : null}
     {note ? <p role="status" className="text-control text-risk-ink">{note}</p> : null}
     {!slice && <PressButton disabled={disabled || held} onClick={() => void replan()}>Plan a new count from current stock</PressButton>}
     <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">What’s in this count ({plural(lines.length, "line")})</summary>

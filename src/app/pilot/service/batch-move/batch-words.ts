@@ -19,7 +19,8 @@ export function partialWords({ kind, requests, receipts }: BatchResult): string 
   if (kind === "confirmed" || requests.length < 2 || ready === all) return null;
   const stopped = setupLots(requests.slice(receipts.length, receipts.length + 1)), left = all - ready - stopped;
   const were = (count: number) => count === 1 ? "wasn’t" : "weren’t";
-  const parts = kind === "uncertain" ? [`${stopped} ${stopped === 1 ? "is" : "are"} waiting for an answer`, left ? `${left} ${were(left)} sent` : ""]
+  const parts = kind === "overtaken" ? [`${stopped} ${stopped === 1 ? "was" : "were"} dealt with in another tab`, left ? `${left} ${were(left)} sent` : ""]
+    : kind === "uncertain" || kind === "waiting" ? [`${stopped} ${stopped === 1 ? "is" : "are"} waiting for an answer`, left ? `${left} ${were(left)} sent` : ""]
     : ["review", "rejected", "refused"].includes(kind) ? [`${stopped} ${were(stopped)} accepted`, left ? `${left} ${were(left)} sent` : ""] : [`${stopped + left} ${were(stopped + left)} sent`];
   return `${ready} of ${all} deliveries are confirmed as set up. ${parts.filter(Boolean).join(" and ")}.`;
 }
@@ -33,14 +34,16 @@ const OTHER: Record<OtherWork, string> = {
   places: "a place change on this device still has no answer. Check it under “Places” in Service first",
 };
 /** Why nothing went out. The same for both kinds. */
-function unsent({ kind, other }: BatchResult): string | null {
+function unsent({ kind, other, receipts }: BatchResult): string | null {
+  const fresh = receipts.length ? "Nothing more was sent" : "Nothing new was sent", nothing = receipts.length ? "Nothing more was sent" : "Nothing was sent";
   switch (kind) {
-    case "other": return `Nothing new was sent, because ${OTHER[other ?? "batch"]}.`;
-    case "earlier": return "Nothing new was sent, because an earlier request, maybe from another tab, still has no answer.";
-    case "busy": return "Nothing was sent, because another tab is sending something. Try again in a moment.";
-    case "unsupported": return "Nothing was sent. This browser can’t stop two tabs from sending at once, so several bottles can’t be changed together here. Update the browser or use another one.";
-    case "blocked": return "Nothing was sent, because this device couldn’t save the request first. Reload the page, then try again.";
-    case "paused": return "Nothing was sent, because your access was being checked again. Refresh stock, then try again.";
+    case "other": return `${fresh}, because ${OTHER[other ?? "batch"]}.`;
+    case "earlier": return `${fresh}, because an earlier request, maybe from another tab, still has no answer.`;
+    case "busy": return `${nothing}, because another tab is sending something. Try again in a moment.`;
+    case "sending": return "This request is being sent right now, maybe from another tab, so it wasn’t sent again. Check again in a moment.";
+    case "unsupported": return `${nothing}. This browser can’t stop two tabs from sending at once, so several bottles can’t be changed together here. Update the browser or use another one.`;
+    case "blocked": return `${nothing}, because this device couldn’t save the request first. Reload the page, then try again.`;
+    case "paused": return `${nothing}, because your access was being checked again. Refresh stock, then try again.`;
     default: return null;
   }
 }
@@ -49,6 +52,10 @@ export function stoppedWords(action: BatchRequest["action"], result: BatchResult
   if (kind === "confirmed" || kind === "uncertain") return null;
   if (kind === "cleared") return "Cleared from this device. That changed nothing in stock.";
   if (kind === "not-cleared") return "This device couldn’t clear it. Reload the page, then try again.";
+  if (kind === "changed") return "What this device keeps changed after you looked, so nothing was cleared. Look again first.";
+  if (kind === "clear-busy") return "Another tab is sending something, so nothing was cleared. Try again in a moment.";
+  if (kind === "waiting") return "An answer came, but another tab is sending something, so it couldn’t be saved here. Check again in a moment.";
+  if (kind === "overtaken") return `Another tab got the answer for this request, or cleared it, while this one was waiting. Look at the stock${move ? " at both places before moving bottles again" : " before setting up more"}.`;
   if (kind === "elsewhere") return `The request that was waiting here is no longer on this device: another tab got its answer or cleared it. Nothing was sent from here. Look at the stock${move ? " at both places before moving bottles again" : " before setting up more"}.`;
   const none = unsent(result);
   if (none) return none;
@@ -59,10 +66,11 @@ export function stoppedWords(action: BatchRequest["action"], result: BatchResult
   if (move) return kind === "review" ? "Stock here changed after this page loaded, so nothing was moved. Check the new numbers, then try again."
     : kind === "rejected" ? "The move wasn’t accepted, so nothing was moved. A place or a delivery may have changed. Refresh stock, then try again."
       : `Nothing was moved: ${why === "signed-out" ? "you’re signed out. Sign in, then try again." : why === "denied" ? "the server says you don’t have access to move bottles here any more." : "the server didn’t accept the request. Reload the page, then try again."}`;
-  const these = receipts.length ? "The rest" : "These bottles";
-  return kind === "review" ? `Stock changed after this page loaded. ${these} weren’t set up. Refresh stock, then try again.`
-    : kind === "rejected" ? `${these} weren’t set up. A delivery may have changed. Refresh stock, then try again.`
-      : `${these} weren’t set up: ${why === "signed-out" ? "you’re signed out. Sign in, then try again." : why === "denied" ? "the server says you don’t have access to set up bottles here any more." : "the server didn’t accept the request. Reload the page, then try again."}`;
+  // Only about this request: someone else may have set these deliveries up.
+  const it = receipts.length ? "the last request" : "this request", cap = `T${it.slice(1)}`;
+  return kind === "review" ? `Stock changed after this page loaded, so ${it} set nothing up. Refresh stock, then try again.`
+    : kind === "rejected" ? `${cap} set nothing up. A delivery may have changed. Refresh stock, then try again.`
+      : `${cap} set nothing up: ${why === "signed-out" ? "you’re signed out. Sign in, then try again." : why === "denied" ? "the server says you don’t have access to set up bottles here any more." : "the server didn’t accept the request. Reload the page, then try again."}`;
 }
 export function unansweredWords(request: BatchRequest): string {
   if (request.action === "move") return `We couldn’t confirm the move of ${plural(request.command.quantity, "bottle")}. It may already be recorded. Checking again never moves them twice.`;

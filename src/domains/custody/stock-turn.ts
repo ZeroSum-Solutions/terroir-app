@@ -28,6 +28,21 @@ export async function takeStockTurn(user: string, scope: CustodyScope, waitMs = 
   });
 }
 
+/**
+ * Says that one saved request is on its way, from its send until its answer is saved. It never waits, so it may be
+ * taken inside a turn. "busy": another tab, or an earlier visit in this one, is sending the same request right now.
+ */
+export async function takeFlight(name: string): Promise<StockTurn> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks as LockManager | undefined;
+  if (!locks) return { state: "unsupported", release: none };
+  return new Promise(resolve => {
+    const failed = () => resolve({ state: "unsupported", release: none });
+    try {
+      locks.request(name, { ifAvailable: true }, lock => lock ? new Promise<void>(release => resolve({ state: "held", release })) : resolve({ state: "busy", release: none })).catch(failed);
+    } catch { failed(); }
+  });
+}
+
 /** A saved answer is worth waiting for a little longer than a new request, in short tries. */
 const TRIES = 3, TRY_MS = 2_000;
 /**

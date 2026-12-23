@@ -67,7 +67,7 @@ function DetailPlace({ place, unsure, label, panelId, data, bottleRef, bottleId,
         <div><dt className="text-ink-soft">Not set up yet</dt><dd><NotSetUp count={place.unpreparedPackages} unsure={unsure} /></dd></div>
         <div className="col-span-2"><dt className="text-ink-soft">Open bottles</dt><dd><span className="font-mono">{place.openBottles}</span> · {place.remainingOpenMl} ml left</dd></div>
       </dl>
-      {place.bottles.length === 0 ? <p className="mt-sm text-control text-ink-soft">No bottles set up one by one in this place.</p>
+      {place.bottles.length === 0 ? unsure > 0 ? null : <p className="mt-sm text-control text-ink-soft">No bottles set up one by one in this place.</p>
         : <ul aria-label={`Set-up bottles in ${label}`} className="mt-sm grid gap-sm">
           {place.bottles.map((item) => <DetailBottle key={item.bottleId} item={item} data={data} refText={bottleRef(item.bottleId)} historyId={`${panelId}-history-${item.bottleId}`}
             expanded={bottleId === item.bottleId} toggle={() => toggle(item.bottleId)} />)}

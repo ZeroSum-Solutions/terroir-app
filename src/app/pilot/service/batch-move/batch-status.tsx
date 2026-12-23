@@ -25,6 +25,6 @@ export function BatchStatus({ action, command, placeName = () => "the new place"
       {pending && !busy ? <p className="text-risk-ink">{unansweredWords(pending)}</p> : null}
     </div>
     {pending && !busy ? <PressButton className="mt-sm" disabled={disabled} onClick={onRetry ?? (() => void command.retry())}>Check again</PressButton> : null}
-    {clearable ? <BatchClear key={pending?.operationKey ?? "unreadable"} action={action} command={command} /> : null}
+    {clearable ? <BatchClear key={command.stamp} action={action} command={command} /> : null}
   </div>;
 }

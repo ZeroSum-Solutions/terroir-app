@@ -37,9 +37,9 @@ export function BatchMove({ data, onPlaces, ...props }: Props) {
   const toggleId = useId(), wasOpen = useRef(false);
   // The form and its button take turns, so closing the form gives focus back to the button.
   useEffect(() => { if (wasOpen.current && !open) document.getElementById(toggleId)?.focus(); wasOpen.current = open; }, [open, toggleId]);
-  // Also when the answer came from checking again: a form left open would move as many a second time.
+  // Also when the answer came from checking again or from another tab: a form left open would move as many a second time.
   const { result } = props.move;
-  if (open && result?.kind === "confirmed" && result.requests.some(request => request.action === "move" && request.command.packageId === props.packageId)) setOpen(false);
+  if (open && result && ["confirmed", "elsewhere", "overtaken"].includes(result.kind) && result.requests.some(request => request.action === "move" && request.command.packageId === props.packageId)) setOpen(false);
   if (places === "failed") return <div className="mt-sm @4xl:col-span-2"><p role="status" className="text-control text-ink-soft">Places couldn’t load, so bottles can’t be moved from here yet.</p>
     <PressButton className="mt-xs" onClick={() => { setPlaces(null); setAttempt(value => value + 1); }}>Load places again</PressButton></div>;
   if (!places?.permissions.placeSealed) return null;

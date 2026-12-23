@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { batchAnswer, moveRequest, setupRequest, stock, waitingLot } from "@/domains/custody/batch-move.test-helper";
 import { batchKey, keepPendingBatch, readPendingBatch } from "@/domains/custody/batch-move.recovery";
+import { takeStockTurn } from "@/domains/custody/stock-turn";
 import { installTestLocks } from "@/domains/custody/stock-turn.test-helper";
 import { countPlanKey, readCountPlan } from "@/domains/custody/count-plan-recovery";
 import { canonicalPhysicalRequest, physicalRequestSchema } from "@/domains/custody/physical-request";
@@ -95,6 +96,74 @@ describe("two tabs of one person", () => {
   });
 });
 
+const moveForm = (tab = container) => [...tab.querySelectorAll("h5")].some((node) => node.textContent?.startsWith("Move bottles of"));
+describe("one request sent from two tabs", () => {
+  /** This tab's first send stays on its way until `answer` is called; the other tab has heard of it. */
+  async function inFlight() {
+    let answer!: (response: Response | Error) => void;
+    reply = () => new Promise<Response>((resolve, reject) => { answer = (value) => value instanceof Error ? reject(value) : resolve(value); });
+    await tabs(); await chooseMove(); await click("Move 2 bottles"); await stored(null); expect(posts).toHaveLength(1);
+    return async (response: Response | Error) => { await act(async () => answer(response)); await settle(); };
+  }
+  const kept = () => JSON.parse(posts[0]) as typeof moveRequest;
+  it("sends nothing from the other tab while the first send is on its way, and lets its refusal settle it", async () => {
+    const answer = await inFlight(); await click("Check again", other);
+    expect(posts).toHaveLength(1); expect(other.textContent).toContain("This request is being sent right now");
+    await answer(denied()); expect(localStorage.length).toBe(0); expect(container.textContent).toContain("Nothing was moved");
+  });
+  it.each([["403", denied], ["401", () => new Response(null, { status: 401 })], ["409", () => Response.json({ code: "batch_review_required" }, { status: 409 })]] as const)("keeps the request when the first send gets %s after the other tab sent it too and lost the answer", async (_name, refusal) => {
+    const answer = await inFlight(); locks.remove(); reply = offline; await click("Check again", other); expect(posts).toEqual([posts[0], posts[0]]);
+    await answer(refusal());
+    expect(readPendingBatch("move", user, scope)).toEqual(kept()); expect(button("Check again")).toBeDefined(); expect(container.textContent).not.toMatch(/nothing was moved/i);
+    reply = (body) => batchAnswer(body, { replayed: true }); await click("Check again"); expect(container.textContent).toContain("it wasn’t recorded twice"); expect(localStorage.length).toBe(0);
+  });
+  it.each([["no answer", () => new Error("timed out")], ["a refusal", denied]] as const)("says another tab settled it when this one ends with %s, reads stock again and closes the form", async (_name, end) => {
+    const answer = await inFlight(); locks.remove(); reply = (body) => batchAnswer(body); await click("Check again", other); expect(localStorage.length).toBe(0); committed.mockClear();
+    expect(moveForm()).toBe(true); await answer(end());
+    expect(container.textContent).toContain("Another tab got the answer for this request"); expect(container.textContent).not.toContain("Nothing was moved"); expect(committed).toHaveBeenCalledTimes(1); expect(moveForm()).toBe(false);
+  });
+  it("closes the form in a tab that only hears another tab settled the move", async () => {
+    await tabs(); await chooseMove(other); keepPendingBatch(moveRequest); await stored(moveKey); expect(moveForm(other)).toBe(true);
+    await click("Check again"); await stored(moveKey); expect(other.textContent).toContain("no longer on this device"); expect(moveForm(other)).toBe(false);
+  });
+  it("saves an answer only in its turn, and keeps the request until then", async () => {
+    const answer = await inFlight(), turn = await takeStockTurn(user, scope); locks.giveUpAfter(5); await answer(await batchAnswer(posts[0]));
+    await vi.waitFor(async () => { await settle(); expect(container.textContent).toContain("so it couldn’t be saved here"); });
+    expect(readPendingBatch("move", user, scope)).toEqual(kept()); turn.release(); locks.giveUpAfter(null);
+    reply = (body) => batchAnswer(body, { replayed: true }); await click("Check again"); expect(localStorage.length).toBe(0); expect(container.textContent).toContain("2 bottles moved to");
+  });
+});
+
+describe("clearing exactly what was looked at", () => {
+  const ready = async () => { keepPendingBatch(moveRequest); reply = denied; await tabs(); await click("Check again"); await tick("I looked at the stock."); };
+  const ticked = () => (field("I looked at the stock.") as HTMLInputElement).checked;
+  it("starts the look over when what can’t be read changes, also before this tab hears of it", async () => {
+    localStorage.setItem(moveKey, "{x"); await tabs(); await tick("I looked at the stock."); expect(ticked()).toBe(true);
+    localStorage.setItem(moveKey, "{y"); await stored(moveKey); expect(ticked()).toBe(false);
+    await tick("I looked at the stock."); localStorage.setItem(moveKey, "{z"); await click("Clear from this device");
+    expect(localStorage.getItem(moveKey)).toBe("{z"); expect(container.textContent).toContain("changed after you looked, so nothing was cleared"); expect(ticked()).toBe(false);
+  });
+  it("clears nothing once another tab sent the request again", async () => {
+    await ready(); reply = offline; await stored(null); await click("Check again", other); await click("Clear from this device");
+    expect(readPendingBatch("move", user, scope)).toEqual(moveRequest); expect(container.textContent).toContain("changed after you looked"); expect(button("Clear from this device")).toBeUndefined();
+  });
+  it("never says clearing changed nothing when another tab got the answer first", async () => {
+    await ready(); reply = (body) => batchAnswer(body); await click("Check again", other); committed.mockClear(); await click("Clear from this device");
+    expect(container.textContent).toContain("another tab got its answer or cleared it"); expect(container.textContent).not.toContain("That changed nothing in stock"); expect(committed).toHaveBeenCalledTimes(1);
+  });
+  it("clears only in its turn, and can be pressed again", async () => {
+    await ready(); const turn = await takeStockTurn(user, scope); locks.giveUpAfter(5); await click("Clear from this device");
+    await vi.waitFor(async () => { await settle(); expect(container.textContent).toContain("so nothing was cleared. Try again"); });
+    expect(readPendingBatch("move", user, scope)).toEqual(moveRequest); turn.release(); locks.giveUpAfter(null);
+    await tick("I looked at the stock."); await click("Clear from this device"); expect(localStorage.length).toBe(0);
+  });
+  it("clears nothing when the session changes while it waits", async () => {
+    await ready(); const turn = await takeStockTurn(user, scope); await click("Clear from this device");
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); }); turn.release(); await settle();
+    expect(readPendingBatch("move", user, scope)).toEqual(moveRequest);
+  });
+});
+
 describe("a request that may never get its answer", () => {
   it("says access was removed, then lets a person who looked at the stock clear it from this device", async () => {
     keepPendingBatch(moveRequest); reply = denied; await tabs();
@@ -163,10 +232,21 @@ describe("a count beside an unanswered set-up", () => {
   beforeEach(() => begin.mockClear());
   it("keeps Start counting off, and never calls the waiting deliveries not set up", async () => {
     await planner(); await review(); expect(button("Start counting")!.disabled).toBe(false);
-    keepPendingBatch(setupRequest); await click("Start counting"); expect(begin).not.toHaveBeenCalled();
+    keepPendingBatch(setupRequest); await click("Start counting"); expect(begin).not.toHaveBeenCalled(); expect(container.textContent).toContain("so a count can’t start yet"); expect(button("Check again")).toBeDefined();
+    const entry = Object.entries({ ...localStorage }).find(([key]) => key.startsWith(batchKey("setup", user, scope)))!;
+    localStorage.removeItem(entry[0]); await stored(entry[0]); expect(container.textContent).not.toContain("so a count can’t start yet"); localStorage.setItem(...entry);
     await stored(`${batchKey("setup", user, scope)}:${setupRequest.operationKey}`);
     expect(button("Start counting")!.disabled).toBe(true); expect(container.textContent).toContain("so a count can’t start yet");
     expect(container.textContent).toContain("Waiting for an answer: these bottles may be set up already."); expect(container.textContent).not.toContain("Not set up yet");
+  });
+  it("changes the plan only in its turn, says so otherwise, and can be pressed again", async () => {
+    await planner(); const turn = await takeStockTurn(user, scope); locks.giveUpAfter(5); await review();
+    await vi.waitFor(async () => { await settle(); expect(container.textContent).toContain("so the plan wasn’t changed"); }); expect(button("Start counting")!.disabled).toBe(true);
+    turn.release(); locks.giveUpAfter(null); await review(); await settle(); expect(button("Start counting")!.disabled).toBe(false); expect(container.textContent).not.toContain("so the plan wasn’t changed");
+  });
+  it("never calls a place empty while its deliveries wait for an answer", async () => {
+    const empty = "No bottles set up one by one in this place."; await tabs({ ...waiting, bottles: [] }); await open("Stock by wine"); await click("Show places"); expect(container.textContent).toContain(empty);
+    keepPendingBatch(setupRequest); await stored(null); expect(container.textContent).toContain("waiting for an answer"); expect(container.textContent).not.toContain(empty);
   });
   it("keeps the plan a starting count was sent from, with its key and its places", async () => {
     reply = offline; await planner(); await review(); await click("Set up 2 deliveries");

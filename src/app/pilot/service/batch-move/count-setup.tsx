@@ -55,7 +55,7 @@ export function CountSetup({ data, setup, disabled, canPlan, onPlan, onWorking }
   const send = () => work(async () => finish(await setup.send(createSetupRequests(actorUserId, scope, waiting, () => crypto.randomUUID()))));
   const retry = () => work(async () => finish(await setup.retry()));
   if (!waiting.length && !setup.pending && !setup.result && !setup.unreadable) return null;
-  const elsewhere = setup.result?.kind === "elsewhere" || setup.result?.kind === "cleared", steps = stepsWords(setupSteps(waiting));
+  const elsewhere = ["elsewhere", "overtaken", "cleared"].includes(setup.result?.kind ?? ""), steps = stepsWords(setupSteps(waiting));
   const bottles = waiting.reduce((sum, lot) => sum + lot.packageCount, 0);
   return <section aria-label="Deliveries to set up" className="space-y-sm rounded-card border border-rule bg-surface p-md shadow-card">
     {waiting.length ? <p className="text-control">{plural(waiting.length, "delivery has", "deliveries have")} {plural(bottles, "bottle")} that {bottles === 1 ? "isn’t" : "aren’t"} set up yet, so {bottles === 1 ? "it" : "they"} can’t be counted. Setting up doesn’t change stock.{canPlan && !setup.pending && steps ? ` ${steps}` : ""}</p> : null}

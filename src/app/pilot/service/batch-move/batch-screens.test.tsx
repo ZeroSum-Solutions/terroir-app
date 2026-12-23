@@ -142,7 +142,7 @@ describe("moving many bottles from Stock by wine", () => {
     await act(async () => root.render(<Lease allowed><More initial={stock(many)} /></Lease>)); await settle();
     await open("Set up received bottles"); await click("Set up all 51 deliveries");
     expect(posts).toHaveLength(1); expect(readPendingBatch("setup", user, scope)).toBeNull();
-    expect(container.textContent).toContain("50 of 51 deliveries are confirmed as set up. 1 wasn’t sent."); expect(container.textContent).toContain("your access was being checked again");
+    expect(container.textContent).toContain("50 of 51 deliveries are confirmed as set up. 1 wasn’t sent."); expect(container.textContent).toContain("Nothing more was sent, because your access was being checked again"); expect(container.textContent).not.toContain("Nothing was sent");
   });
   it.each([["refused", () => Response.json({ code: "batch_review_required" }, { status: 409 })], ["confirmed", null]] as const)("keeps the saved request and “Check again” in step when a %s answer arrives after the session changed", async (_name, refusal) => {
     let answer!: () => void; reply = (body) => new Promise<Response>((resolve) => { answer = () => resolve(refusal ? refusal() : batchAnswer(body)); });
@@ -151,8 +151,10 @@ describe("moving many bottles from Stock by wine", () => {
     expect(button("Check again")).toBeDefined();
     await act(async () => answer()); await settle();
     expect(readPendingBatch("move", user, scope)).not.toBeNull(); expect(button("Check again")).toBeDefined();
-    reply = (body) => batchAnswer(body, { replayed: true }); await click("Check again");
-    expect(new Set(posts).size).toBe(1); expect(readPendingBatch("move", user, scope)).toBeNull(); expect(container.textContent).toContain("2 bottles moved to");
+    // The server repeats a recorded answer; a refused request was never recorded, so it is refused again.
+    reply = (body) => refusal ? refusal() : batchAnswer(body, { replayed: true }); await click("Check again");
+    expect(new Set(posts).size).toBe(1); expect(readPendingBatch("move", user, scope)).toBeNull(); expect(container.textContent).toContain(refusal ? "This check moved nothing" : "2 bottles moved to");
+    if (refusal) expect(container.textContent).not.toContain("2 bottles moved to"); else expect(container.textContent).toContain("it wasn’t recorded twice");
   });
   it("says so when the place the bottles are in is inside one that is no longer used", async () => {
     places = { ...workspace, places: workspace.places.map((place) => place.placeId === id(11) ? { ...place, active: false } : place) };
@@ -199,7 +201,7 @@ describe("moving many bottles from Stock by wine", () => {
     let sent = 0; reply = (body) => ++sent === 2 ? Response.json({ code: "batch_rejected" }, { status: 409 }) : batchAnswer(body);
     await act(async () => root.render(<More initial={stock(many)} />)); await settle();
     await open("Set up received bottles"); await click("Set up all 51 deliveries");
-    expect(posts).toHaveLength(2); expect(container.textContent).toContain("50 of 51 deliveries are confirmed as set up. 1 wasn’t accepted."); expect(container.textContent).toContain("The rest weren’t set up.");
+    expect(posts).toHaveLength(2); expect(container.textContent).toContain("50 of 51 deliveries are confirmed as set up. 1 wasn’t accepted."); expect(container.textContent).toContain("The last request set nothing up");
   });
 });
 
@@ -243,7 +245,7 @@ describe("setting up deliveries before a count", () => {
     let sent = 0; reply = (body) => ++sent === 2 ? Response.json({ code: "batch_rejected" }, { status: 409 }) : batchAnswer(body);
     fresh = stock(many.map((item, index) => index < 50 ? lot(item.lotId) : item));
     await planner(stock(many)); await click("Set up 51 deliveries");
-    expect(container.textContent).toContain("50 of 51 deliveries are confirmed as set up. 1 wasn’t accepted."); expect(container.textContent).toContain("The rest weren’t set up.");
+    expect(container.textContent).toContain("50 of 51 deliveries are confirmed as set up. 1 wasn’t accepted."); expect(container.textContent).toContain("The last request set nothing up");
     expect(container.textContent).not.toContain("The count below includes them."); expect(button("Set up 1 delivery and plan the count")).toBeDefined();
   });
   it("doesn’t call bottles both not set up and maybe set up when the reply is lost", async () => {
