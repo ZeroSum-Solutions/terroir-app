@@ -99,6 +99,8 @@ async function saveCurrency(page: Element, code: string) {
   await press(page, "Check changes");
   await press(page, "Save these settings");
 }
+/** Whether the tab may close without the browser asking. */
+const closing = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
 function later<T>() {
   let open!: (value: T) => void;
   const promise = new Promise<T>((done) => { open = done; });
@@ -447,6 +449,8 @@ describe("a save with no answer", () => {
     expect(page.querySelector("select")).toBeNull();
     // It is kept for later, so nobody is held on this page, or kept from signing out, until an answer comes.
     expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    // Closing the tab would lose it, so the browser asks first.
+    expect(closing()).toBe(false);
     await leave();
     page = await mount();
     expect(page.textContent).toContain(UNKNOWN);
@@ -454,6 +458,7 @@ describe("a save with no answer", () => {
     await press(page, CHECK);
     expect(status(page)).toBe("Your choices are saved.");
     expect(field(page, "Currency").value).toBe("EUR");
+    expect(closing()).toBe(true);
     expect(requestWorkspaceNavigation("/pilot")).toBe(true);
     expect(sessionStorage).toHaveLength(0);
   });

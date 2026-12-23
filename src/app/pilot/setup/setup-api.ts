@@ -164,19 +164,23 @@ export function useAnswerGuard(): () => () => boolean {
   }, []);
 }
 
-/** Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. */
-export function useLeaveGuard(dirty: boolean): void {
+/**
+ * Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. With `closing`, the
+ * browser also asks before the tab closes: for what is kept in this tab, so moving around the app is safe and closing is not.
+ */
+export function useLeaveGuard(dirty: boolean, closing = dirty): void {
   useEffect(() => {
     if (!dirty) return;
     const guard = (event: Event) => event.preventDefault();
-    const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("terroir:workspace-navigation", guard);
-    window.addEventListener("beforeunload", unload);
-    return () => {
-      window.removeEventListener("terroir:workspace-navigation", guard);
-      window.removeEventListener("beforeunload", unload);
-    };
+    return () => window.removeEventListener("terroir:workspace-navigation", guard);
   }, [dirty]);
+  useEffect(() => {
+    if (!closing) return;
+    const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", unload);
+    return () => window.removeEventListener("beforeunload", unload);
+  }, [closing]);
 }
 
 /** One place name per line; blank lines are ignored. */
