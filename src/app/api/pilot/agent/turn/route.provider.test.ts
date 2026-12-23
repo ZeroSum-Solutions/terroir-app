@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { GUIDED_DEMO_HELP_TEXT } from "@/adapters/agents/demo-model";
+import { GUIDED_DEMO_NO_TOOLS_TEXT } from "@/adapters/agents/demo-model";
 import {
   DEFAULT_ALLOWED_DATA_CLASSES,
   PROPOSE_TOOL_NAME,
@@ -194,7 +194,7 @@ describe("POST /api/pilot/agent/turn with live provider model", () => {
 
     const resB = await POST(postTurn({ startKey: startKeyB, turn: 1, message: "help", screen: { route: "/pilot/today" } }));
     expect(resB.status).toBe(200);
-    expect(await resB.json()).toMatchObject({ conversation: { id: convB, turn: 1 }, result: { kind: "answer", text: GUIDED_DEMO_HELP_TEXT } });
+    expect(await resB.json()).toMatchObject({ conversation: { id: convB, turn: 1 }, result: { kind: "answer", text: GUIDED_DEMO_NO_TOOLS_TEXT } });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(transportClientMock).not.toHaveBeenCalled();
   });

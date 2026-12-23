@@ -5,6 +5,7 @@ export const NOTE = {
   sendingBack: "The receipt you were sending is back, exactly as it was.",
   costKept: "The latest cost is kept.",
   costDiscarded: "The unsent cost was discarded.",
+  substituted: "Find the wine that came instead. The numbers of this row are kept.",
   noneAccepted: "None accepted. Nothing was added to stock.",
 } as const;
 
