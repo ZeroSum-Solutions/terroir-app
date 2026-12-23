@@ -139,7 +139,8 @@ describe("a new restaurant's opening stock", () => {
     const listApproved = async () => wines.map((line, index) => ({ approvalId: `a${index}`, businessId: "b", venueId: "v", packageId: `p${index}`, packageKind: "bottle", volumeMl: line.volumeMl, releaseId: `r${index}`,
       vintageKind: line.vintage === null ? "unknown" as const : "year" as const, vintageYear: line.vintage, wineId: `w${index}`, wineName: line.wine, producerId: `m${index}`, producerName: line.producer, countryCode: null }));
     const matches = await matchDeliveryRows({ scope: { businessId: "b", venueId: "v" }, rows: draft.rows.map((row) => ({ id: row.id, text: row.sourceProduct })) }, { catalog: { listApproved } });
-    expect(matches.filter((row) => !row.preselected)).toEqual([]);
+    // Only a row that says both a vintage and a size is taken without asking; the sheet leaves the usual size out, and some wines have no vintage.
+    expect(matches.map((row) => row.preselected)).toEqual(wines.map((line) => line.vintage !== null && line.volumeMl !== 750));
     expect(matches.map((row) => row.suggestions[0].candidate.packageId)).toEqual(wines.map((_, index) => `p${index}`));
   });
   it("says how to split a stock sheet of more than 100 wines and loads none of it by itself", () => {

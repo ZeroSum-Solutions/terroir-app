@@ -56,7 +56,7 @@ async function tick(label: string) { const box = [...container.querySelectorAll(
 async function mount() { container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await settle(); }
 async function load(list: string) { await mount(); await click("Paste a delivery list"); await type("textarea", list); await click("Load the list"); }
 const row = (n: number) => container.querySelector(`[data-delivery-row="${n}"]`)!;
-const invoice = "Invoice no\tQty\tVintage\tWine\tProducer\nINV-7\t6\t2019\tRiver Red\tExample Estate\nINV-7\t12\t2019\tHill White\tExample Estate\nINV-7\t3\t2019\tValley Rose\tExample Estate";
+const invoice = "Invoice no\tQty\tVintage\tWine\tProducer\tSize\nINV-7\t6\t2019\tRiver Red\tExample Estate\t750 ml\nINV-7\t12\t2019\tHill White\tExample Estate\t750 ml\nINV-7\t3\t2019\tValley Rose\tExample Estate\t750 ml";
 
 async function checkAll(count = 3) { await tick("Select every row"); await click("All arrived as ordered"); await click(`Check ${count} wines before saving`); }
 async function reload() { await act(async () => root.unmount()); container.remove(); await mount(); await click("Paste a delivery list"); }
@@ -116,7 +116,7 @@ describe("going on after a lost answer", () => {
 
 describe("a count that may be cases", () => {
   it("fills nothing in and reminds the person when the description says case", async () => {
-    await load("Description,Qty,Invoice\nExample Estate River Red 2019 Case,2,INV-7\nExample Estate Hill White 2019,6,INV-7");
+    await load("Description,Qty,Invoice\nExample Estate River Red 2019 Case,2,INV-7\nExample Estate Hill White 2019 750 ml,6,INV-7");
     expect(row(2).textContent).toContain("Count single bottles, not cases."); expect(row(2).textContent).not.toContain("Goes in as");
     expect(row(3).textContent).toContain("Goes in as"); expect(row(3).textContent).not.toContain("not cases");
   });

@@ -21,7 +21,7 @@ export type RowMatch = { id: string; suggestions: RowSuggestion[]; /** The first
 /** `producer` and `wine` are given together, when the list has them in columns of their own. */
 export type MatchQuestion = { id: string; text: string } & Partial<NamedColumns>;
 
-type Entry = { candidate: LookupCandidate; producer: string[]; wine: string[]; all: string[]; names: Set<string>; label: string; confirmable: boolean };
+type Entry = { candidate: LookupCandidate; producer: string[]; wine: string[]; all: string[]; names: Set<string>; confirmable: boolean };
 /** Everything the row says about each: two answers at once are kept, because then neither is certain. */
 type Reading = { words: string[]; years: number[]; nonVintage: boolean; volumeMl: number | null; kinds: string[]; /** How often it says "case". */ cases: number };
 
@@ -137,7 +137,7 @@ function kindOf({ kinds, cases }: Reading, { candidate, all }: Entry): Said {
   return kinds.every((kind) => kind === candidate.packageKind) ? "same" : "differs";
 }
 
-type Scored = RowSuggestion & { score: number; label: string; unsaid: boolean; kindUnsaid: boolean };
+type Scored = RowSuggestion & { score: number };
 /** `producer` and `wine` are set when the list has them in columns of their own. */
 type Comparisons = { all: Compare; producer: Compare | null; wine: Compare | null };
 function score(reading: Reading, compare: Comparisons, entry: Entry): Scored | null {
@@ -156,7 +156,7 @@ function score(reading: Reading, compare: Comparisons, entry: Entry): Scored | n
   if (vintage === "differs" || vintage === "unsaid" && entry.candidate.vintageKind === "year") differs.push("vintage");
   if (size === "differs") differs.push("size");
   if (kind === "differs") differs.push("kind");
-  return { candidate: entry.candidate, confirmable: entry.confirmable, differs, label: entry.label, unsaid: vintage === "unsaid" || size === "unsaid", kindUnsaid: kind === "unsaid",
+  return { candidate: entry.candidate, confirmable: entry.confirmable, differs,
     score: name + (vintage === "same" ? 0.12 : vintage === "unsaid" ? 0.04 : 0) + (size === "same" ? 0.08 : size === "unsaid" ? 0.04 : 0) };
 }
 
@@ -168,52 +168,82 @@ function entriesOf(rows: LookupCandidate[]): Entry[] {
   return rows.filter((row) => !seen.has(row.canonicalIdentity) && seen.add(row.canonicalIdentity)).map((candidate) => {
     const producer = wordsOf(candidate.producerName), wine = wordsOf(candidate.wineName);
     const all = [...producer, ...wine];
-    return { candidate, producer, wine, all, names: new Set(all),
-      label: [...new Set(all)].sort().join(" "), confirmable: times.get(candidate.canonicalIdentity) === 1 };
+    return { candidate, producer, wine, all, names: new Set(all), confirmable: times.get(candidate.canonicalIdentity) === 1 };
   });
 }
 
-const same = (a: string[], b: string[]) => a.length === b.length && a.every((word, index) => word === b[index]);
-/** The row says this wine's producer and wine in the catalog's own words and order: no word dropped, repeated, reordered or shortened. */
-function saysExactly(row: MatchQuestion, reading: Reading, { candidate }: Entry): boolean {
-  const own = new Set(normalizeIdentityText(`${candidate.producerName} ${candidate.wineName}`).split(" "));
-  if (normalizeIdentityText(row.text).split(" ").some((word) => word in SHORT && !own.has(word))) return false;
-  const words = (text: string) => readRowText(text).words;
-  if (row.producer?.trim() && row.wine?.trim()) return same(words(row.producer), words(candidate.producerName)) && same(words(row.wine), words(candidate.wineName));
-  return same(reading.words, words(`${candidate.producerName} ${candidate.wineName}`));
+/** What a row may say besides the name, each exactly once. Nothing is read loosely: a unit that does not fit the size is a mismatch. */
+const PACK_PREFIX = /(?<![\w.,])\d{1,2}\s*[x×]\s*(?=\d)/i;
+const SIZE = /(?<![\w.,])(\d+(?:\.\d+)?)\s*(ml|cl|l)(?![\w])/gi;
+const YEAR = /(?<![\w.,])(\d{4})(?![\w.,])/g;
+const NON_VINTAGE = /(?<!\w)(?:nv|n\/v|non[\s-]?vintage)(?!\w)/gi;
+const PACKAGE_WORDS: [RegExp, string][] = [[/(?<!\w)(?:bottle|btl|bt)(?!\w)/gi, "bottle"], [/(?<!\w)can(?!\w)/gi, "can"], [/(?<!\w)keg(?!\w)/gi, "keg"], [/(?<!\w)(?:bag[\s-]+in[\s-]+box|bib)(?!\w)/gi, "bag_in_box"]];
+const MILLILITRES = { ml: 1, cl: 10, l: 1000 } as const;
+const WORD_BREAK = /[\s,;|]+/;
+const wordsOnly = (text: string) => text.toLowerCase().split(WORD_BREAK).filter((word) => word !== "");
+
+/** Takes out the one match of a pattern, or says there was not exactly one. */
+function takeOne(text: string, pattern: RegExp): { rest: string; found: RegExpMatchArray } | null {
+  const found = [...text.matchAll(pattern)];
+  if (found.length !== 1) return null;
+  return { found: found[0], rest: `${text.slice(0, found[0].index)} ${text.slice(found[0].index + found[0][0].length)}` };
 }
+/**
+ * The row says this wine's producer, wine, vintage, size and package, and nothing else: the catalog's own words in
+ * its own order (only case and punctuation between words may differ), one year or NV, one size with its unit, one package.
+ */
+function saysExactly(row: MatchQuestion, { candidate }: Entry): boolean {
+  const name = wordsOnly(`${candidate.producerName} ${candidate.wineName}`);
+  if (row.producer?.trim() && row.wine?.trim()) {
+    if (!sameWords(wordsOnly(row.producer), wordsOnly(candidate.producerName)) || !sameWords(wordsOnly(row.wine), wordsOnly(candidate.wineName))) return false;
+  }
+  const words = wordsOnly(row.text);
+  const starts: number[] = [];
+  for (let at = 0; at + name.length <= words.length; at += 1) if (sameWords(words.slice(at, at + name.length), name)) starts.push(at);
+  if (name.length === 0 || starts.length !== 1) return false;
+  let rest = ` ${[...words.slice(0, starts[0]), ...words.slice(starts[0] + name.length)].join(" ")} `;
+  rest = rest.replace(PACK_PREFIX, " ");
+  const size = takeOne(rest, SIZE);
+  if (!size) return false;
+  const unit = size.found[2].toLowerCase() as keyof typeof MILLILITRES;
+  if (Math.abs(Number(size.found[1]) * MILLILITRES[unit] - candidate.volumeMl) > 1e-6) return false;
+  rest = size.rest;
+  const kinds = PACKAGE_WORDS.flatMap(([pattern, packageKind]) => [...rest.matchAll(pattern)].map(() => ({ pattern, packageKind })));
+  // The catalog keeps one package per producer, wine, vintage and size, so a row that says nothing means the usual bottle; any other package has to be said.
+  if (kinds.length > 1 || (kinds.length === 1 ? kinds[0].packageKind : "bottle") !== candidate.packageKind) return false;
+  if (kinds.length === 1) rest = takeOne(rest, kinds[0].pattern)!.rest;
+  const years = [...rest.matchAll(YEAR)], nonVintage = [...rest.matchAll(NON_VINTAGE)];
+  if (candidate.vintageKind === "year" && years.length === 1 && nonVintage.length === 0 && Number(years[0][1]) === candidate.vintageYear) rest = takeOne(rest, YEAR)!.rest;
+  else if (candidate.vintageKind === "non_vintage" && nonVintage.length === 1 && years.length === 0) rest = takeOne(rest, NON_VINTAGE)!.rest;
+  else return false;
+  return rest.trim() === "";
+}
+const sameWords = (a: string[], b: string[]) => a.length === b.length && a.every((word, index) => word === b[index]);
 function order(a: Scored, b: Scored): number {
   return b.score - a.score || a.differs.length - b.differs.length || (a.candidate.canonicalIdentity < b.candidate.canonicalIdentity ? -1 : 1);
-}
-/** With the vintage or size left out, another vintage or size of the same wine is just as likely; so is another package of the same size. */
-function hasSibling(entries: Entry[], { label, candidate, unsaid, kindUnsaid }: Scored): boolean {
-  return entries.some((entry) => entry.label === label && entry.candidate !== candidate && (unsaid || kindUnsaid && entry.candidate.packageKind !== candidate.packageKind
-    && entry.candidate.volumeMl === candidate.volumeMl && entry.candidate.vintageKind === candidate.vintageKind && entry.candidate.vintageYear === candidate.vintageYear));
 }
 function compareWords({ words, years, cases }: Reading): Compare {
   // A year or "case" is only part of a name in the catalog's own words, so it counts towards a name but never needs explaining.
   return comparing([...words, ...years.map(String), ...(cases > 0 ? CASE_WORDS : [])], words);
 }
 
-const entryOf = (entries: Entry[], { candidate }: Scored): Entry => entries.find((entry) => entry.candidate === candidate)!;
 function rankSuggestions(row: MatchQuestion, entries: Entry[]): RowMatch {
   const reading = readRowText(row.text);
   if (reading.words.length === 0) return { id: row.id, preselected: false, suggestions: [] };
   const named = row.producer?.trim() && row.wine?.trim();
   const compare: Comparisons = { all: compareWords(reading), producer: named ? compareWords(readRowText(row.producer!)) : null, wine: named ? compareWords(readRowText(row.wine!)) : null };
   const top: Scored[] = [];
-  let best: Scored | undefined;
-  let agreeing = 0;
   for (const entry of entries) {
     const item = score(reading, compare, entry);
     if (!item) continue;
-    if (item.differs.length === 0) { agreeing += 1; best = item; }
     const place = top.findIndex((other) => order(item, other) < 0);
     if (place >= 0) top.splice(place, 0, item);
     else if (top.length < MAX_SUGGESTIONS) top.push(item);
     if (top.length > MAX_SUGGESTIONS) top.pop();
   }
-  const preselected = best !== undefined && best === top[0] && agreeing === 1 && saysExactly(row, reading, entryOf(entries, best)) && best.confirmable && !hasSibling(entries, best);
+  // Only a row that states the whole identity of one wine is taken without asking; everything else is the person's choice.
+  const exact = entries.filter((entry) => entry.confirmable && saysExactly(row, entry));
+  const preselected = exact.length === 1 && top[0]?.candidate === exact[0].candidate && top[0].differs.length === 0;
   return { id: row.id, preselected, suggestions: top.map(({ candidate, differs, confirmable }) => ({ candidate, differs, confirmable })) };
 }
 

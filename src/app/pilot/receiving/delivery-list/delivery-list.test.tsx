@@ -56,7 +56,7 @@ async function tick(label: string) { const box = [...container.querySelectorAll(
 async function mount() { container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await settle(); }
 async function load(list: string) { await mount(); await click("Paste a delivery list"); await type("textarea", list); await click("Load the list"); }
 const row = (n: number) => container.querySelector(`[data-delivery-row="${n}"]`)!;
-const invoice = "Invoice no\tQty\tVintage\tWine\tProducer\nINV-7\t6\t2019\tRiver Red\tExample Estate\nINV-7\t12\t2019\tHill White\tExample Estate\nINV-7\t3\t2019\tValley Rose\tExample Estate";
+const invoice = "Invoice no\tQty\tVintage\tWine\tProducer\tSize\nINV-7\t6\t2019\tRiver Red\tExample Estate\t750 ml\nINV-7\t12\t2019\tHill White\tExample Estate\t750 ml\nINV-7\t3\t2019\tValley Rose\tExample Estate\t750 ml";
 
 describe("receiving a whole delivery", () => {
   it("fills in the matching wines, and saves three rows with three keys only after the last look", async () => {
@@ -74,7 +74,7 @@ describe("receiving a whole delivery", () => {
     expect(find("Save to stock")).toBeUndefined();
   });
   it("lets the person change a wine that was filled in, even when it was the only suggestion", async () => {
-    catalog = [wine(1, "River Red")]; await load("Wine,Vintage,Qty,Invoice\nExample Estate River Red,2019,6,INV-7");
+    catalog = [wine(1, "River Red")]; await load("Wine,Vintage,Size,Qty,Invoice\nExample Estate River Red,2019,750 ml,6,INV-7");
     expect(row(2).textContent).toContain("Goes in as Example Estate River Red"); expect(find("Match row 2 to a wine")!.disabled).toBe(false);
     await click("Match row 2 to a wine"); expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toContain("River Red"); expect(posts).toEqual([]);
   });
@@ -162,7 +162,7 @@ describe("receiving a whole delivery", () => {
     matchStatus = 200; await click("Try suggestions again"); expect(row(2).textContent).toContain("Goes in as");
   });
   it("keeps every control at a 44px or larger touch target", async () => {
-    await load("Wine,Vintage,Qty,Invoice\nExample Estate River Red,2021,6,INV-7\nExample Estate Hill White,2019,2,INV-7"); await click("Something differs in row 2"); await click("Something differs in row 3"); await tick("Row 3:"); await click("All arrived as ordered"); await click("Check 1 wine before saving");
+    await load("Wine,Vintage,Size,Qty,Invoice\nExample Estate River Red,2021,750 ml,6,INV-7\nExample Estate Hill White,2019,750 ml,2,INV-7"); await click("Something differs in row 2"); await click("Something differs in row 3"); await tick("Row 3:"); await click("All arrived as ordered"); await click("Check 1 wine before saving");
     const controls = container.querySelectorAll<HTMLElement>("button, input, select, textarea"); expect(controls.length).toBeGreaterThan(20);
     for (const control of controls) { const target = control.getAttribute("type") === "checkbox" ? control.closest("label")! : control; expect(target.className, control.outerHTML).toMatch(/(?:^| )min-h-(?:11|12|32)(?: |$)/); if (control.matches("select, textarea, input:not([type=checkbox]):not([type=file])")) expect(control.className).toContain("text-base"); }
   });
