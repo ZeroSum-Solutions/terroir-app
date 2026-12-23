@@ -5,6 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { workspacesSchema, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
+import { useRetryOnReconnect } from "../shell/connection-notice";
 import { scopeQuery } from "./physical-client-api";
 
 /**
@@ -13,7 +15,7 @@ import { scopeQuery } from "./physical-client-api";
  * service and bottle set-up need `can_service`, counts need `can_count`.
  */
 type Capabilities = WorkspaceContext["capabilities"];
-type AccessRead = { state: "checking" } | { state: "unavailable" } | { state: "ready"; contexts: WorkspaceContext[] };
+type AccessRead = { state: "checking" } | { state: "unavailable"; refused: boolean } | { state: "ready"; contexts: WorkspaceContext[] };
 type AccessValue = { read: AccessRead; retry: () => void };
 const VenueAccessContext = createContext<AccessValue | null>(null);
 
@@ -27,15 +29,17 @@ export function VenueAccessProvider({ children }: { children: ReactNode }) {
   }, [retry]);
   useEffect(() => {
     const controller = new AbortController();
-    void fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async response => {
+    void readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async response => {
       const parsed = workspacesSchema.safeParse(await response.json().catch(() => null));
       if (controller.signal.aborted) return;
-      setResult({ epoch, read: response.ok && parsed.success ? { state: "ready", contexts: parsed.data.contexts } : { state: "unavailable" } });
-    }).catch(() => { if (!controller.signal.aborted) setResult({ epoch, read: { state: "unavailable" } }); });
+      setResult({ epoch, read: response.ok && parsed.success ? { state: "ready", contexts: parsed.data.contexts } : { state: "unavailable", refused: !response.ok && response.status < 500 } });
+    }).catch(() => { if (!controller.signal.aborted) setResult({ epoch, read: { state: "unavailable", refused: false } }); });
     return () => controller.abort();
   }, [epoch]);
   // A session change hides the previous answer at once instead of showing it until the new read lands.
   const read: AccessRead = result?.epoch === epoch ? result.read : { state: "checking" };
+  // Safe beside an open entry: the screens inside stay mounted while this reads again. A refusal would only be repeated.
+  useRetryOnReconnect(read.state === "unavailable" && !read.refused, retry);
   return <VenueAccessContext.Provider value={{ read, retry }}>{children}</VenueAccessContext.Provider>;
 }
 
