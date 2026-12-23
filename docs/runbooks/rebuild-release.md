@@ -171,7 +171,18 @@ node scripts/release/pilot-readiness.mjs \
 Omit `--skip-env` when running inside the target runtime shell to also verify required
 environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
 `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,
-`NEXT_PUBLIC_APP_URL`) without printing secret values.
+`NEXT_PUBLIC_APP_URL`, `TERROIR_CLIENT_ADDRESS_HEADER`) without printing secret values.
+
+### Sign-in settings on a hosted project
+
+- Set `TERROIR_CLIENT_ADDRESS_HEADER=x-real-ip` on Railway. Then send a request with a
+  forged `X-Real-IP` through the public address and confirm that the forged value is not
+  the one counted. Without this setting every visitor shares five sign-in tries a minute.
+- Keep one replica. The sign-in limits are held in memory, so each replica counts alone.
+- In Supabase Auth, turn on secure password change and set the minimum password length to 8.
+  `supabase/config.toml` sets them for the local stack only.
+- Supabase Auth limits sign-ins by address and sees only this server's. Raise that limit, or
+  add its IP address forwarding (a code change that needs a secret key), before real use.
 
 ## Release approval checklist
 

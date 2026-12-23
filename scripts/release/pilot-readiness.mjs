@@ -16,6 +16,7 @@ const READINESS_KEYS = new Set([
 ]);
 const GIT_SHA_RE = /^[a-f0-9]{7,40}$/i;
 const COOKIE_NAME_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const CLIENT_ADDRESS_HEADERS = new Set(["x-real-ip", "x-forwarded-for", "cf-connecting-ip"]);
 const OPAQUE_KEY_RE = /^\S{16,}$/;
 
 export function isValidGitSha(value) {
@@ -56,6 +57,8 @@ export function validateEnvShape(env = process.env) {
     ["NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", (v) => OPAQUE_KEY_RE.test(v), true],
     ["SUPABASE_SERVICE_ROLE_KEY", (v) => OPAQUE_KEY_RE.test(v), true],
     ["NEXT_PUBLIC_APP_URL", (v) => isSafeHttpUrl(v, { originOnly: true }), true],
+    // Unset, every visitor shares one sign-in allowance (src/lib/auth/client-address.ts).
+    ["TERROIR_CLIENT_ADDRESS_HEADER", (v) => CLIENT_ADDRESS_HEADERS.has(v.toLowerCase()), true],
     ["NEXT_PUBLIC_SUPABASE_AUTH_COOKIE_NAME", (v) => COOKIE_NAME_RE.test(v), false],
   ];
   for (const [name, validate, required] of rules) {

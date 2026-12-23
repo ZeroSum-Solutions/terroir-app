@@ -1,53 +1,85 @@
-import { afterEach, describe, expect, it } from "vitest";
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
-import { AUTH_ATTEMPT_LIMIT, consumeAuthAttempt } from "./attempt-rate-limit";
+import {
+  __forgetSignInsForTests, AUTH_ATTEMPT_LIMIT, consumeAuthAttempt, consumeSignInAttempt, EMAIL_ATTEMPT_LIMIT, rememberSignIn,
+} from "./attempt-rate-limit";
 
-describe("anonymous authentication attempt limiter", () => {
-  afterEach(() => __resetRateLimitForTests());
+const FORWARDING = ["x-vercel-forwarded-for", "cf-connecting-ip", "x-real-ip", "x-forwarded-for"];
+const from = (address: string) => new Headers({ "x-real-ip": address });
+const EMAIL = "actor@example.test";
+const configure = (value: string) => vi.stubEnv("TERROIR_CLIENT_ADDRESS_HEADER", value);
 
-  it("limits a burst from one forwarded client address", () => {
-    const headers = new Headers({
-      "x-forwarded-for": "203.0.113.19, 10.0.0.1",
-    });
-    for (let attempt = 0; attempt < AUTH_ATTEMPT_LIMIT; attempt += 1) {
-      expect(consumeAuthAttempt(headers)).toEqual({ ok: true });
+beforeEach(() => configure("x-real-ip"));
+afterEach(() => {
+  __resetRateLimitForTests();
+  __forgetSignInsForTests();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("attempts by address", () => {
+  it("gives no fresh allowance for any forged header when none is configured", () => {
+    configure("");
+    for (let n = 0; n < AUTH_ATTEMPT_LIMIT; n++) {
+      expect(consumeAuthAttempt(new Headers({ [FORWARDING[n % 4]]: `198.51.100.${n}` })).ok).toBe(true);
     }
-    expect(consumeAuthAttempt(headers)).toMatchObject({
-      ok: false,
-      retryAfterSeconds: expect.any(Number),
-    });
+    for (const name of FORWARDING) expect(consumeAuthAttempt(new Headers({ [name]: "198.51.100.99" })).ok).toBe(false);
   });
 
-  it("does not let an oversized forwarded value create an unbounded key", () => {
-    const oversized = new Headers({ "x-forwarded-for": "x".repeat(129) });
-    for (let attempt = 0; attempt < AUTH_ATTEMPT_LIMIT; attempt += 1) {
-      expect(consumeAuthAttempt(oversized)).toEqual({ ok: true });
-    }
-    expect(consumeAuthAttempt(new Headers())).toMatchObject({ ok: false });
-  });
-
-  it("ignores rotating spoofed leftmost x-forwarded-for entries when a rightmost non-private IP is present", () => {
-    for (let attempt = 0; attempt < AUTH_ATTEMPT_LIMIT; attempt += 1) {
-      const headers = new Headers({
-        "x-forwarded-for": `198.51.100.${attempt + 1}, 203.0.113.19, 10.0.0.1`,
-      });
-      expect(consumeAuthAttempt(headers)).toEqual({ ok: true });
-    }
-    expect(
-      consumeAuthAttempt(
-        new Headers({ "x-forwarded-for": "198.51.100.250, 203.0.113.19, 10.0.0.1" }),
-      ),
-    ).toMatchObject({
-      ok: false,
-      retryAfterSeconds: expect.any(Number),
+  it("neither frees the sender nor charges the named address when another header is forged", () => {
+    const forged = (n: number) => new Headers({
+      "x-real-ip": "203.0.113.9", "x-forwarded-for": `198.51.100.${n}`, "cf-connecting-ip": "192.0.2.50", "x-vercel-forwarded-for": "192.0.2.50",
     });
+    for (let n = 0; n < AUTH_ATTEMPT_LIMIT; n++) expect(consumeAuthAttempt(forged(n)).ok).toBe(true);
+    expect(consumeAuthAttempt(forged(99)).ok).toBe(false);
+    expect(consumeAuthAttempt(from("192.0.2.50")).ok).toBe(true);
   });
 
-  it("falls back to x-real-ip when x-forwarded-for is absent", () => {
-    const headers = new Headers({ "x-real-ip": "203.0.113.42" });
-    for (let attempt = 0; attempt < AUTH_ATTEMPT_LIMIT; attempt += 1) {
-      expect(consumeAuthAttempt(headers)).toEqual({ ok: true });
-    }
-    expect(consumeAuthAttempt(headers)).toMatchObject({ ok: false });
+  it("counts separate scopes apart", () => {
+    for (let n = 0; n < AUTH_ATTEMPT_LIMIT; n++) consumeAuthAttempt(from("203.0.113.9"));
+    expect(consumeAuthAttempt(from("203.0.113.9")).ok).toBe(false);
+    expect(consumeAuthAttempt(from("203.0.113.9"), "other").ok).toBe(true);
+  });
+});
+
+describe("attempts by email", () => {
+  const spend = (email = EMAIL) => {
+    for (let n = 0; n < EMAIL_ATTEMPT_LIMIT; n++) expect(consumeSignInAttempt(from(`198.51.100.${n}`), email).ok).toBe(true);
+  };
+
+  it("stops many addresses from guessing one password together, however the email is typed", () => {
+    spend();
+    expect(consumeSignInAttempt(from("198.51.100.200"), ` ${EMAIL.toUpperCase()} `).ok).toBe(false);
+    expect(consumeSignInAttempt(from("198.51.100.201"), "someone.else@example.test").ok).toBe(true);
+  });
+
+  it("cannot be used up by one address", () => {
+    for (let n = 0; n < 50; n++) consumeSignInAttempt(from("198.51.100.7"), EMAIL);
+    expect(consumeSignInAttempt(from("203.0.113.9"), EMAIL).ok).toBe(true);
+  });
+
+  it("ends within a minute even while refused attempts keep coming", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    spend();
+    clock.mockReturnValue(1_059_000);
+    expect(consumeSignInAttempt(from("198.51.100.200"), EMAIL)).toEqual({ ok: false, retryAfterSeconds: 1 });
+    clock.mockReturnValue(1_060_000);
+    expect(consumeSignInAttempt(from("198.51.100.201"), EMAIL).ok).toBe(true);
+  });
+
+  it("lets the person in from an address they signed in from before, still five tries at a time", () => {
+    rememberSignIn(from("203.0.113.9"), EMAIL);
+    spend();
+    for (let n = 0; n < AUTH_ATTEMPT_LIMIT; n++) expect(consumeSignInAttempt(from("203.0.113.9"), EMAIL).ok).toBe(true);
+    expect(consumeSignInAttempt(from("203.0.113.9"), EMAIL).ok).toBe(false);
+  });
+
+  it("gives that exemption to no other email, no other address and no unknown address", () => {
+    rememberSignIn(from("203.0.113.9"), "someone.else@example.test");
+    rememberSignIn(new Headers(), EMAIL);
+    spend();
+    expect(consumeSignInAttempt(from("203.0.113.9"), EMAIL).ok).toBe(false);
+    expect(consumeSignInAttempt(new Headers(), EMAIL).ok).toBe(false);
   });
 });

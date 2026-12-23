@@ -31,6 +31,26 @@ type Bucket = {
 
 const buckets = new Map<string, Bucket>();
 
+/** Callers choose part of a key, so the map needs a ceiling and must forget what has expired. */
+export const MAX_BUCKETS = 50_000;
+const SWEEP_INTERVAL_MS = 60_000;
+let nextSweepAt = 0;
+
+function dropExpired(now: number): void {
+  for (const [key, bucket] of buckets) if (bucket.resetAt <= now) buckets.delete(key);
+  nextSweepAt = now + SWEEP_INTERVAL_MS;
+}
+
+/**
+ * The key that a new window is counted under. A full map never evicts a live
+ * bucket, because that would hand its caller a fresh allowance. New callers
+ * with the same limit share one bucket until space returns.
+ */
+function admittedKey(key: string, limit: number, windowMs: number, now: number): string {
+  if (now >= nextSweepAt) dropExpired(now);
+  return buckets.size < MAX_BUCKETS || buckets.has(key) ? key : `overflow:${limit}:${windowMs}`;
+}
+
 export type RateLimitResult =
   | { ok: true }
   | {
@@ -53,10 +73,11 @@ export function rateLimit(
   windowMs: number,
   now: number = Date.now(),
 ): RateLimitResult {
-  let bucket = buckets.get(key);
+  const counted = admittedKey(key, limit, windowMs, now);
+  let bucket = buckets.get(counted);
   if (!bucket || bucket.resetAt <= now) {
     bucket = { count: 0, resetAt: now + windowMs };
-    buckets.set(key, bucket);
+    buckets.set(counted, bucket);
   }
   bucket.count += 1;
   if (bucket.count > limit) {
@@ -71,4 +92,10 @@ export function rateLimit(
 /** For tests only — flush all buckets so assertions start clean. */
 export function __resetRateLimitForTests(): void {
   buckets.clear();
+  nextSweepAt = 0;
+}
+
+/** For tests only — how many buckets are held. */
+export function __bucketCountForTests(): number {
+  return buckets.size;
 }
