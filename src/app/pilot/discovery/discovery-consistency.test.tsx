@@ -10,7 +10,7 @@ vi.mock("motion/react", () => { const element = (tag: string) => function MockMo
 import { DiscoveryClient } from "./discovery-client";
 
 type Post = (path: string, body: Record<string, unknown>) => Response | Promise<Response>;
-let root: Root, container: HTMLDivElement, stock: AdviceCandidate[], post: Post, loads: number;
+let root: Root, container: HTMLDivElement, stock: AdviceCandidate[], post: Post;
 const wine = (n: number, change: Partial<AdviceCandidate> = {}): AdviceCandidate => ({ ...candidate, packageId: id(n), wineName: `Wine ${n}`, evidence: [], ...change });
 const facts = (packageId: string, count: number) => Array.from({ length: count }, (_, i) => ({ ...candidate.evidence[0], packageId, assertionId: id(1000 + i) }));
 const card = (name: string) => [...container.querySelectorAll("article")].find(c => c.querySelector("h3")?.textContent === name)!;
@@ -22,12 +22,12 @@ const include = (name: string) => act(async () => card(name).querySelector<HTMLI
 const show = () => act(async () => root.render(<DiscoveryClient />));
 
 beforeEach(() => {
-  localStorage.clear(); push.mockReset(); stock = [wine(20), wine(21)]; loads = 0; post = () => { throw new Error("Unexpected send"); };
+  localStorage.clear(); push.mockReset(); stock = [wine(20), wine(21)]; post = () => { throw new Error("Unexpected send"); };
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") return post(url, JSON.parse(String(init.body)));
-    loads++; return Response.json({ scope, title: "Authorized venue", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: stock });
+    return Response.json({ scope, title: "Authorized venue", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: true, providerStatus: "configured", candidates: stock });
   }));
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
