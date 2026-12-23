@@ -3,6 +3,7 @@ import { lookupApprovedProduct } from "@/domains/pilot/receiving";
 import type { LookupCandidate, LookupResult } from "@/domains/pilot/receiving";
 import { createClient } from "@/lib/supabase/server";
 import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 /**
  * Acceptance case 1: scoped product lookup over the approved catalog.
@@ -85,6 +86,7 @@ export async function GET(request: Request): Promise<Response> {
       result: resultDto(result),
     }, { status: 200, headers: NO_STORE });
   } catch (error) {
+    noteFailure(error);
     console.error("[pilot/receiving/lookup] lookup failed", errorSummary(error));
     return pilotJson("Pilot data is temporarily unavailable.", 503);
   }

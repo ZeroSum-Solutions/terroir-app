@@ -4,6 +4,7 @@ import { isProposalError, proposalRefusalMessage, type ProposalErrorCode, type V
 import { pilotBodyResponse } from "@/lib/pilot/request-body";
 import { NO_STORE, pilotJson, resolvePilotScope, type PilotScopeResolution } from "@/lib/pilot/scope-context";
 import { createClient } from "@/lib/supabase/server";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 export type ResolvedProposalScope = Extract<PilotScopeResolution, { kind: "resolved" }>;
 
@@ -31,6 +32,7 @@ const STATUS: Partial<Record<ProposalErrorCode, number>> = {
 
 /** Maps a refusal to its status and a person-facing sentence; faults are 503. */
 export function proposalErrorResponse(error: unknown): Response {
+  noteFailure(error);
   const body = pilotBodyResponse(error);
   if (body) return body;
   if (isProposalError(error)) {

@@ -1,5 +1,7 @@
 import { randomInt } from "node:crypto";
 
+import { safeCode, type FailureCode } from "./failure-codes";
+
 /**
  * The local failure reporter: one JSON line per server failure, with a
  * reference a person can quote. No outside service receives anything.
@@ -26,6 +28,8 @@ export type Failure = Readonly<{
   /** The HTTP method. */
   operation: string;
   error: unknown;
+  /** Used only when the error and its causes carry no known code. */
+  fallbackCode?: string | null;
   status: number;
   /** A reference already given to the person. Omit it to make a new one. */
   reference?: string;
@@ -63,8 +67,7 @@ export function reportFailure(failure: Failure, sink: FailureSink = stderrSink):
       release: releaseSha(),
       route: routeTemplate(failure.route),
       operation: /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(failure.operation) ? failure.operation : "OTHER",
-      errorName: safeErrorName(failure.error),
-      errorCode: safeErrorCode(failure.error),
+      ...describeError(failure.error, failure.fallbackCode),
     });
   } catch {
     // Reporting must not change what the person sees.
@@ -80,30 +83,41 @@ export function routeTemplate(path: string): string {
     segment.length <= 24 && /^[a-z]+(?:-[a-z]+)*$/.test(segment) ? segment : "[id]").join("/")}`;
 }
 
+/** An error whose own fields throw when read must still leave a record. */
+function describeError(error: unknown, fallbackCode: string | null = null): Pick<FailureRecord, "errorName" | "errorCode"> {
+  try {
+    return { errorName: safeErrorName(error), errorCode: safeErrorCode(error) ?? safeCode(fallbackCode) };
+  } catch {
+    return { errorName: "Error", errorCode: null };
+  }
+}
+
 /** Only names shaped like an error class; anything else could be a value. */
-function safeErrorName(error: unknown): string {
-  if (!(error instanceof Error)) return "UnknownError";
+export function safeErrorName(error: unknown): string {
+  // The database client returns its error as a plain object, not as an Error.
+  if (!(error instanceof Error)) return isRecord(error) && typeof error.code === "string" && typeof error.message === "string" ? "DatabaseError" : "UnknownError";
   const name: unknown = error.name;
   return typeof name === "string" && /^[A-Z][A-Za-z]{0,32}(?:Error|Exception|Fault|Refusal|Unavailable)$/.test(name) ? name : "Error";
 }
 
-/** PostgreSQL error classes, so an arbitrary five-digit number is not taken for a code. */
-const SQLSTATE = /^(?:0[0-389ABFLPZ]|10|2[0-8BDF]|3[489BDF]|4[024]|5[34578]|72|F0|HV|P0|XX)[0-9A-Z]{3}$/;
+/** Errors that are named by class and carry no usable code of their own. An aborted fetch has a numeric one. */
+const CODE_BY_NAME: Readonly<Record<string, FailureCode>> = {
+  TimeoutError: "UPSTREAM_TIMEOUT", AbortError: "UPSTREAM_ABORTED", ZodError: "DATA_SHAPE_INVALID",
+};
 
-export function safeCode(code: unknown): string | null {
-  if (typeof code !== "string") return null;
-  // Letters and underscores only: ECONNREFUSED, UND_ERR_SOCKET, STOCK_PERMISSION_DENIED.
-  const known = /^[A-Z]{2,20}(?:_[A-Z]{1,20}){0,5}$/.test(code) || /^PGRST(?:\d{1,3}|X\d{2})$/.test(code)
-    || /^HTTP_[45]\d{2}$/.test(code) || SQLSTATE.test(code);
-  return known ? code : null;
+/** The first known code on the error or its causes: "fetch failed", for one, keeps ECONNREFUSED on its cause. */
+export function safeErrorCode(error: unknown): string | null {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && isRecord(current); depth += 1) {
+    const code = safeCode(current.code) ?? (current instanceof Error && Object.hasOwn(CODE_BY_NAME, current.name) ? CODE_BY_NAME[current.name] : null);
+    if (code) return code;
+    current = current.cause;
+  }
+  return null;
 }
 
-function safeErrorCode(error: unknown): string | null {
-  if (!(error instanceof Error)) return null;
-  const own = safeCode((error as { code?: unknown }).code);
-  if (own) return own;
-  // fetch reports "fetch failed" and keeps the reason, such as ECONNREFUSED, on its cause.
-  return error.cause instanceof Error ? safeCode((error.cause as { code?: unknown }).code) : null;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
 /** The same sources and shape the health route reports. */

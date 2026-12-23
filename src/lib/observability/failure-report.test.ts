@@ -1,11 +1,17 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { memorySink, newReference, reportFailure, routeTemplate, safeCode, stderrSink } from "./failure-report";
+import { z } from "zod";
+import { safeCode } from "./failure-codes";
+import { memorySink, newReference, reportFailure, routeTemplate, stderrSink } from "./failure-report";
 
 const EMAIL = "guest@example.test";
 const TOKEN = "eyJhbGciOiJIUzI1NiJ9.c2VjcmV0.c2ln";
 const COST = "1234.56";
 const ID = "3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b";
+
+/** Values shaped like a code: capitals, underscores, a code prefix, or five digits. */
+const LOOKALIKES = ["SECRETTOKENVALUE", "PRIVATE_GUEST_NAME", "EPRIVATEGUEST", "ERR_PRIVATE_GUEST", "UND_ERR_PRIVATE_GUEST",
+  "PGRST_PRIVATE", "HTTP_PRIVATE", "STOCK_PRIVATE_GUEST", "123456", "90210"];
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -25,9 +31,9 @@ describe("reportFailure", () => {
   });
 
   it("leaves an email, a token, a cost and an id out, wherever the error carries them", () => {
-    for (const secret of [EMAIL, TOKEN, COST, ID, "SECRETTOKENVALUE", "123456"]) {
-      const error = Object.assign(new Error(`failed for ${secret}`, { cause: Object.assign(new Error(secret), { code: `${secret}!` }) }), {
-        name: secret, code: `${secret}.`, stack: `Error: ${secret}`, details: secret, body: { secret },
+    for (const secret of [EMAIL, TOKEN, COST, ID, ...LOOKALIKES]) {
+      const error = Object.assign(new Error(`failed for ${secret}`, { cause: Object.assign(new Error(secret), { code: secret }) }), {
+        name: secret, code: secret, stack: `Error: ${secret}`, details: secret, body: { secret },
       });
       const { records } = report(error, { route: `/api/pilot/stock/${ID}?email=${EMAIL}&token=${TOKEN}&cost=${COST}`, operation: secret });
       expect(records).toHaveLength(1);
@@ -46,7 +52,8 @@ describe("reportFailure", () => {
     const broken = { write: () => { throw new Error("disk full"); } };
     expect(reportFailure({ route: "/x", operation: "GET", status: 503, error: null }, broken)).toMatch(/^[2-9A-Z]{4}-[2-9A-Z]{4}$/);
     const hostile = Object.defineProperty(new Error("x"), "code", { get() { throw new Error("no"); } });
-    expect(report(hostile).reference).not.toBeNull();
+    const { reference, records } = report(hostile);
+    expect(records).toEqual([expect.objectContaining({ reference, errorName: "Error", errorCode: null })]);
   });
 
   it("prints one JSON line to stderr", () => {
@@ -65,11 +72,27 @@ describe("safe fields", () => {
     expect(report(error).records[0]).toMatchObject({ errorName: "TypeError", errorCode: "ECONNREFUSED" });
   });
 
-  it("accepts known code shapes only", () => {
-    for (const code of ["ECONNREFUSED", "UND_ERR_SOCKET", "STOCK_PERMISSION_DENIED", "PGRST301", "PGRSTX00", "42501", "P0001", "HTTP_502"]) {
+  it("reads a database error returned as a plain object, alone or as a cause", () => {
+    const database = { code: "40001", message: "private", details: EMAIL, hint: null };
+    expect(report(database).records[0]).toMatchObject({ errorName: "DatabaseError", errorCode: "40001" });
+    expect(report(new Error("setup", { cause: database })).records[0]).toMatchObject({ errorName: "Error", errorCode: "40001" });
+  });
+
+  it("gives a timeout, an abort and a schema failure a fixed code", () => {
+    const parsed = z.object({ id: z.string() }).safeParse({ id: 1 });
+    for (const [error, name, code] of [
+      [new DOMException(EMAIL, "TimeoutError"), "TimeoutError", "UPSTREAM_TIMEOUT"],
+      [new DOMException(EMAIL, "AbortError"), "AbortError", "UPSTREAM_ABORTED"],
+      [parsed.error, "ZodError", "DATA_SHAPE_INVALID"],
+    ] as const) expect(report(error).records[0]).toMatchObject({ errorName: name, errorCode: code });
+  });
+
+  it("accepts known codes only", () => {
+    for (const code of ["ECONNREFUSED", "UND_ERR_SOCKET", "STOCK_PERMISSION_DENIED", "PGRST301", "CATALOG_TOO_LARGE", "PGRSTX00", "42501", "P0001", "HTTP_502"]) {
       expect(safeCode(code)).toBe(code);
     }
-    for (const code of ["12500", "99999", "AKIA2EXAMPLE", "guest", "", "HTTP_200", 42501, null]) expect(safeCode(code)).toBeNull();
+    expect(safeCode("reconciliation_read_unavailable")).toBe("RECONCILIATION_READ_UNAVAILABLE");
+    for (const code of ["12500", "99999", "AKIA2EXAMPLE", "guest", "", "HTTP_200", 42501, null, ...LOOKALIKES]) expect(safeCode(code)).toBeNull();
   });
 
   it("turns a path into a template", () => {

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { noteFailure } from "@/lib/observability/note-failure";
+
 /**
  * Paged reads for `resolvePilotScope`.
  *
@@ -67,4 +69,13 @@ export async function readAllPages<T>(
     }
   }
   return { ok: false, reason: "pages" };
+}
+
+/** Passes the first failed read on to the failure record, before the caller answers 503. */
+export function noteFailedRead(...reads: ScopeRead<unknown>[]): void {
+  const failed = reads.find((read) => !read.ok);
+  if (!failed || failed.ok) return;
+  if (failed.reason === "shape") return noteFailure(null, "DATA_SHAPE_INVALID");
+  if (failed.reason === "count" || failed.reason === "pages") return noteFailure(null, "SCOPE_READ_INCOMPLETE");
+  noteFailure({ code: failed.reason, message: "" });
 }

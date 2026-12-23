@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { observePilotFailures, REFERENCE_HEADER, reportUncaught } from "./failure-observer";
 import { memorySink, type FailureSink } from "./failure-report";
+import { noteFailure } from "./note-failure";
 import { serve, type Answer } from "./observed-server.test-helper";
 
 const cleanups: (() => unknown)[] = [];
@@ -80,15 +81,15 @@ describe("observePilotFailures", () => {
     cleanups.push(upstream.close);
     const sink = memorySink();
     const origin = await start(async (request) => {
-      await (await fetch(upstream.origin + (request.url?.endsWith("/count") ? "/bad" : "/other"))).text();
+      await (await fetch(upstream.origin + (request.url?.endsWith("/history") ? "/bad" : "/other"))).text();
       return unavailable();
     }, sink);
     for (let round = 0; round < 3; round += 1) {
-      await Promise.all(["count", "stock"].map(async (path) => (await fetch(`${origin}/api/pilot/${path}`)).text()));
+      await Promise.all(["receiving/history", "stock"].map(async (path) => (await fetch(`${origin}/api/pilot/${path}`)).text()));
     }
     expect(sink.records).toHaveLength(6);
     for (const record of sink.records) {
-      expect(record.errorCode).toBe(record.route.endsWith("/count") ? "42501" : "HTTP_502");
+      expect(record.errorCode).toBe(record.route.endsWith("/history") ? "42501" : "HTTP_502");
     }
   });
 
@@ -101,6 +102,107 @@ describe("observePilotFailures", () => {
     const response = await fetch(`${origin}/api/pilot/stock`);
     expect(sink.records).toHaveLength(1);
     expect(sink.records[0]).toMatchObject({ reference: response.headers.get(REFERENCE_HEADER), route: "/api/pilot/stock", errorName: "RangeError" });
+  });
+});
+
+describe("the cause of a handled failure", () => {
+  /** Runs one request whose handler does `work` and then answers 503, and returns its record. */
+  async function recorded(work: () => unknown) {
+    const sink = memorySink();
+    const origin = await start(async () => { await work(); return unavailable(); }, sink);
+    expect((await fetch(`${origin}/api/pilot/stock`)).status).toBe(503);
+    expect(sink.records).toHaveLength(1);
+    return sink.records[0];
+  }
+  async function upstream(answer: Answer) {
+    const server = await serve(answer);
+    cleanups.push(server.close);
+    return server.origin;
+  }
+  const conflict = () => new Response("", { status: 409, headers: { "Proxy-Status": "PostgREST; error=40001" } });
+
+  it("is the error the route noted, not a harmless upstream refusal", async () => {
+    const origin = await upstream(() => new Response("", { status: 404 }));
+    expect(await recorded(async () => { await fetch(origin); noteFailure(new TypeError("schema drift")); }))
+      .toMatchObject({ errorName: "TypeError", errorCode: null });
+  });
+
+  it("takes the upstream code when the noted error only wraps the failed call", async () => {
+    const origin = await upstream(conflict);
+    expect(await recorded(async () => { await fetch(origin); noteFailure(new Error("read failed")); }))
+      .toMatchObject({ errorName: "Error", errorCode: "40001" });
+  });
+
+  it("is a fixed code for a branch with no error, and the last note wins", async () => {
+    expect(await recorded(() => { noteFailure(new Error("x")); noteFailure(null, "CATALOG_TOO_LARGE"); }))
+      .toMatchObject({ errorName: "HandledFailureError", errorCode: "CATALOG_TOO_LARGE" });
+  });
+
+  it("falls back to the upstream failure when the note is empty", async () => {
+    const target = await refusedUrl();
+    expect(await recorded(async () => { await fetch(target).catch(() => {}); noteFailure(null); }))
+      .toMatchObject({ errorName: "UpstreamError", errorCode: "ECONNREFUSED" });
+  });
+
+  it("is reached from a separately bundled copy of noteFailure", async () => {
+    vi.resetModules();
+    const other = await import("./note-failure");
+    expect(other.noteFailure).not.toBe(noteFailure);
+    expect(await recorded(() => other.noteFailure(new RangeError("x")))).toMatchObject({ errorName: "RangeError" });
+  });
+
+  it("forgets an upstream failure that a retry got past", async () => {
+    let calls = 0;
+    const origin = await upstream(() => (calls += 1) === 1 ? conflict() : new Response("ok"));
+    expect(await recorded(async () => { await (await fetch(origin)).text(); await (await fetch(origin)).text(); }))
+      .toMatchObject({ errorName: "HandledFailureError", errorCode: "HTTP_503" });
+  });
+
+  it("keeps a refused connection over a refusal and a success that ran beside it", async () => {
+    const target = await refusedUrl();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const origin = await upstream(async (request) => { await held; return new Response("", { status: request.url === "/ok" ? 200 : 404 }); });
+    expect(await recorded(async () => {
+      const beside = [fetch(`${origin}/ok`), fetch(`${origin}/missing`)];
+      await fetch(target).catch(() => {});
+      release();
+      await Promise.all(beside);
+    })).toMatchObject({ errorName: "UpstreamError", errorCode: "ECONNREFUSED" });
+  });
+
+  it("names an upstream timeout, noted or not", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    cleanups.push(() => release());
+    const origin = await upstream(async () => { await held; return new Response(); });
+    const timeOut = () => fetch(origin, { signal: AbortSignal.timeout(50) }).catch((error: unknown) => error);
+    expect(await recorded(timeOut)).toMatchObject({ errorName: "UpstreamError", errorCode: "UPSTREAM_TIMEOUT" });
+    expect(await recorded(async () => noteFailure(await timeOut()))).toMatchObject({ errorName: "TimeoutError", errorCode: "UPSTREAM_TIMEOUT" });
+  });
+
+  it("does nothing outside a watched request", () => {
+    expect(() => noteFailure(new Error("x"))).not.toThrow();
+  });
+});
+
+describe("the watcher", () => {
+  it("replaces an earlier one, so a second registration does not report twice", async () => {
+    const first = memorySink();
+    const second = memorySink();
+    cleanups.push(observePilotFailures(first));
+    const origin = await start(unavailable, second);
+    const response = await fetch(`${origin}/api/pilot/stock`);
+    expect(first.records).toEqual([]);
+    expect(second.records).toMatchObject([{ reference: response.headers.get(REFERENCE_HEADER) }]);
+  });
+
+  it("logs a known route and never an address as typed", async () => {
+    const sink = memorySink();
+    const origin = await start(unavailable, sink);
+    const id = "3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b";
+    for (const path of ["agent/conversations/private-guest", `agent/conversations/${id}`, "private-guest"]) await fetch(`${origin}/api/pilot/${path}`);
+    expect(sink.records.map((record) => record.route)).toEqual(["/api/pilot/unknown", "/api/pilot/agent/conversations/[id]", "/api/pilot/unknown"]);
   });
 });
 

@@ -5,6 +5,7 @@ import {
   getSupabasePublicConfig,
   isProductionRuntime,
 } from "@/lib/supabase/config";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 const PUBLIC_PATHS = [
   "/login",
@@ -44,6 +45,7 @@ export async function updateSession(request: NextRequest) {
 
   if (!config) {
     if (isProductionRuntime()) {
+      noteFailure(null, "AUTH_NOT_CONFIGURED");
       return new NextResponse("Service unavailable.", { status: 503 });
     }
     return isPublic(pathname) ? response : redirectToLogin(request);

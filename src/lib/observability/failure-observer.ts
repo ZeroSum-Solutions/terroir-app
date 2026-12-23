@@ -2,26 +2,44 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { newReference, reportFailure, safeCode, stderrSink, type FailureSink } from "./failure-report";
+import { classifyPilotRoute } from "@/lib/pilot/route-policy";
+
+import { safeCode } from "./failure-codes";
+import { newReference, reportFailure, safeErrorCode, safeErrorName, stderrSink, type Failure, type FailureSink } from "./failure-report";
+import { REQUEST_STORE, type NotedFailure } from "./note-failure";
 import { opaqueDigest } from "./opaque-digest";
 
 /**
  * Watches the HTTP server once, from instrumentation, so no pilot route has to
- * report its own failures.
+ * report its own failures. A route only passes on what it caught (`noteFailure`).
  *
  * Pilot routes catch their errors and answer 503, so Next's `onRequestError`
  * never sees them. Node publishes every request with its response object, and
  * every outgoing fetch, on diagnostics channels. That is enough to give each
- * failed pilot response a reference and to name the upstream failure behind it
- * (a refused connection, a database error code).
+ * failed pilot response a reference. The record names the error the route
+ * noted, and otherwise the upstream call that failed (a refused connection, a
+ * database error code).
+ *
+ * Known limit: Node accepts connections slightly before Next runs `register()`.
+ * A request that arrives in that window and fails gets no reference and no
+ * record. The health check holds traffic back until the server has answered.
  *
  * A subscriber that throws becomes an uncaught exception, so each is guarded.
  */
 export const REFERENCE_HEADER = "X-Terroir-Reference";
 
-type Observed = { readonly reference: string; upstream: UpstreamError | null; reported: boolean };
+type Observed = {
+  readonly reference: string;
+  noted: NotedFailure | null;
+  upstream: Upstream | null;
+  reported: boolean;
+};
 
-/** The last upstream call that failed while the request ran. The likely cause, not a proven one. */
+/** Which failure is the likelier cause when calls overlap: no answer, then a server error, then a refusal. */
+const RANK = { refusal: 1, server: 2, transport: 3 } as const;
+type Upstream = Readonly<{ error: UpstreamError; rank: number; at: number }>;
+
+/** An upstream call that failed while the request ran. The likely cause, not a proven one. */
 class UpstreamError extends Error {
   constructor(readonly code: string | null) {
     super("upstream");
@@ -29,17 +47,41 @@ class UpstreamError extends Error {
   }
 }
 
-/** The route answered 5xx and no upstream call failed; the swallowed error is not visible here. */
+/** The route answered 5xx with no error behind it, or did not note the one it caught. */
 class HandledFailureError extends Error {
   readonly code: string;
-  constructor(status: number) {
+  constructor(code: string) {
     super("handled");
     this.name = "HandledFailureError";
-    this.code = `HTTP_${status}`;
+    this.code = code;
   }
 }
 
-const requests = new AsyncLocalStorage<Observed | undefined>();
+const ACTIVE = Symbol.for("terroir.observability.stop");
+/** Shared by every bundle in the process: `noteFailure` runs in the routes' bundles. */
+const shared = globalThis as { [REQUEST_STORE]?: AsyncLocalStorage<Observed | undefined>; [ACTIVE]?: () => void };
+const requests = shared[REQUEST_STORE] ??= new AsyncLocalStorage<Observed | undefined>();
+
+/** A mistake in the code, not a wrapper around a failed call, so no upstream code is added to it. */
+const CODE_FAULTS: ReadonlySet<string> = new Set(["TypeError", "ReferenceError", "RangeError", "SyntaxError"]);
+
+/** The cause the route noted, then the upstream failure, then only the status. */
+function cause(observed: Observed, status: number): Pick<Failure, "error" | "fallbackCode"> {
+  const { noted, upstream } = observed;
+  const error = noted?.error ?? null;
+  if (error === null) return { error: noted?.code ? new HandledFailureError(noted.code) : upstream?.error ?? new HandledFailureError(`HTTP_${status}`) };
+  return { error, fallbackCode: upstreamCode(error, upstream) ?? noted?.code };
+}
+
+function upstreamCode(error: unknown, upstream: Upstream | null): string | null {
+  try { return CODE_FAULTS.has(safeErrorName(error)) ? null : upstream?.error.code ?? null; } catch { return null; }
+}
+
+/** The known route this address belongs to, so an odd address is never logged as typed. */
+function pilotRoute(url: string, method: string): string {
+  const path = url.split(/[?#]/, 1)[0];
+  return classifyPilotRoute(path, method) === "candidate-api" ? path : "/api/pilot/unknown";
+}
 
 function guarded(handle: (message: unknown) => void): (message: unknown) => void {
   return (message) => {
@@ -51,16 +93,18 @@ function isPilotApi(url: string | undefined): url is string {
   return url !== undefined && /^\/api\/pilot(?:[/?]|$)/.test(url);
 }
 
-/** Starts watching and returns a function that stops. Call it once per process. */
+/** Starts watching and returns a function that stops. Starting again replaces the earlier watcher. */
 export function observePilotFailures(sink: FailureSink = stderrSink): () => void {
-  const calls = new WeakMap<object, Observed>();
+  shared[ACTIVE]?.();
+  const calls = new WeakMap<object, { observed: Observed; startedAt: number }>();
+  let clock = 0;
 
   const onRequest = guarded((message) => {
     const { request, response } = message as { request: IncomingMessage; response: ServerResponse };
     const url = request.url;
     // Always entered, so a reused connection never carries the previous request's state.
     if (!isPilotApi(url)) { requests.enterWith(undefined); return; }
-    const observed: Observed = { reference: newReference(), upstream: null, reported: false };
+    const observed: Observed = { reference: newReference(), noted: null, upstream: null, reported: false };
     requests.enterWith(observed);
 
     const writeHead = response.writeHead;
@@ -71,8 +115,9 @@ export function observePilotFailures(sink: FailureSink = stderrSink): () => void
           response.setHeader(REFERENCE_HEADER, observed.reference);
           if (!observed.reported) {
             observed.reported = true;
-            reportFailure({ route: url, operation: request.method ?? "", status, reference: observed.reference,
-              error: observed.upstream ?? new HandledFailureError(status) }, sink);
+            const operation = request.method ?? "";
+            reportFailure({ route: pilotRoute(url, operation), operation, status, reference: observed.reference,
+              ...cause(observed, status) }, sink);
           }
         }
       } catch { /* The response goes out unchanged. */ }
@@ -84,18 +129,29 @@ export function observePilotFailures(sink: FailureSink = stderrSink): () => void
   // socket's, which can belong to another request. So the call is matched by object.
   const onCall = guarded((message) => {
     const observed = requests.getStore();
-    if (observed) calls.set((message as { request: object }).request, observed);
+    if (observed) calls.set((message as { request: object }).request, { observed, startedAt: clock += 1 });
   });
+  const failed = (observed: Observed, rank: number, code: string | null) => {
+    if (observed.upstream && observed.upstream.rank > rank) return;
+    observed.upstream = { error: new UpstreamError(code), rank, at: clock += 1 };
+  };
   const onCallHeaders = guarded((message) => {
     const { request, response } = message as { request: object; response: { statusCode: number; headers: Buffer[] } };
-    const observed = calls.get(request);
-    if (!observed || response.statusCode < 400) return;
-    observed.upstream = new UpstreamError(proxyStatusCode(response.headers) ?? safeCode(`HTTP_${response.statusCode}`));
+    const call = calls.get(request);
+    if (!call) return;
+    if (response.statusCode >= 400) {
+      failed(call.observed, response.statusCode >= 500 ? RANK.server : RANK.refusal,
+        proxyStatusCode(response.headers) ?? safeCode(`HTTP_${response.statusCode}`));
+    } else if (call.observed.upstream && call.startedAt > call.observed.upstream.at) {
+      // Started after the failure and worked: the request got past it, as a retry does.
+      // A call that ran alongside the failure proves nothing about it.
+      call.observed.upstream = null;
+    }
   });
   const onCallError = guarded((message) => {
-    const { request, error } = message as { request: object; error: { code?: unknown } | null };
-    const observed = calls.get(request);
-    if (observed) observed.upstream = new UpstreamError(safeCode(error?.code));
+    const { request, error } = message as { request: object; error: unknown };
+    const call = calls.get(request);
+    if (call) failed(call.observed, RANK.transport, safeErrorCode(error));
   });
 
   const channels = [
@@ -105,7 +161,12 @@ export function observePilotFailures(sink: FailureSink = stderrSink): () => void
     ["undici:request:error", onCallError],
   ] as const;
   for (const [name, handler] of channels) subscribe(name, handler);
-  return () => { for (const [name, handler] of channels) unsubscribe(name, handler); };
+  const stop = () => {
+    for (const [name, handler] of channels) unsubscribe(name, handler);
+    if (shared[ACTIVE] === stop) delete shared[ACTIVE];
+  };
+  shared[ACTIVE] = stop;
+  return stop;
 }
 
 /** PostgREST names its error in a header: `Proxy-Status: PostgREST; error=42501`. */
