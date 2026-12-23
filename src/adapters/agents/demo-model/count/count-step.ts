@@ -15,8 +15,11 @@ const MAX_SEALED_COUNT = 1000;
 const MAX_ML_COUNT = 999_999_999;
 const MAX_OPTIONS = 6;
 
+/** Words that narrow a wine down but name none. */
+const NOT_A_NAME = new Set(["nv", "non", "vintage", "nonvintage"]);
+
 const REFUSALS = {
-  packed: "Cases, packs and sizes aren’t counted here, so no count was prepared. Say how many single sealed bottles there are, for example “I counted 24 bottles of Nebbiolo”.",
+  packed: "Cases, packs, sizes and parts of a bottle aren’t counted here, so no count was prepared. Say how many single sealed bottles there are, for example “I counted 24 bottles of Nebbiolo”.",
   open: "An open bottle is counted by the ml left in it, not by number, so no count was prepared. Say it for one bottle, for example “I counted 450 ml of Nebbiolo”.",
 } as const;
 
@@ -139,7 +142,7 @@ export function resolveCountStep(context: AgentContext, request: CountRequest, s
   if (!followUp && intent.isThisRef) {
     // Before anything is listed: a bad amount must not name a wine that "this" is not.
     const away = (item: CountCandidate) => !screen || !groupMatchesEntity(item.group, screen);
-    if (screen ? (choice.kind === "which" ? open.every(away) : open.some(away)) : intent.wineTokens.length === 0) {
+    if (screen ? (choice.kind === "which" ? open.every(away) : open.some(away)) : !intent.wineTokens.some((word) => /\p{L}/u.test(word) && !NOT_A_NAME.has(word))) {
       const shown = screen ? stock.output.groups.find((group) => groupMatchesEntity(group, screen))?.wine : undefined;
       const text = !screen ? "“This” is the wine on screen, and none is open" : `“This” is the wine on screen${shown ? ` (${shown})` : ""}, and no ${intent.unit === "sealed" ? "sealed stock" : "open bottle"} of it matches that`;
       return { kind: "say", text: `${text}, so no count was prepared. Name the wine, vintage and place you counted.` };
