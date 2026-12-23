@@ -11,9 +11,10 @@ import { PRIMARY_LINK } from "./setup-api";
 
 const ROW_LINK = "flex min-h-11 items-center justify-between gap-sm border-b border-rule px-2xs py-sm text-control text-ink transition-colors hover:text-accent focus-ring motion-reduce:transition-none";
 
-/** Route owners can refuse a transition while they still hold an unsaved draft. */
+/** Route owners can refuse a transition while they still hold an unsaved draft. A click that opens a new tab leaves nothing. */
 export function guarded(href: string) {
   return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     if (!requestWorkspaceNavigation(href)) event.preventDefault();
   };
 }

@@ -511,8 +511,8 @@ describe("restaurant setup", () => {
     routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
     const container = await mount();
     const link = [...container.querySelectorAll("a")].find((item) => item.textContent === words)!;
-    const follow = async () => {
-      const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    const follow = async (how: MouseEventInit = {}) => {
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true, ...how });
       let held = false;
       const stop = (event: Event) => { held = event.defaultPrevented; event.preventDefault(); };
       window.addEventListener("click", stop, { once: true });
@@ -522,6 +522,8 @@ describe("restaurant setup", () => {
     expect(await follow()).toBe(false);
     await act(async () => type(field(container, "Producer"), "Half Typed Estate"));
     expect(await follow()).toBe(true);
+    // A click that opens a new tab leaves nothing.
+    for (const how of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) expect(await follow(how)).toBe(false);
   });
 
   it("keeps saying a save may have gone through while rows are pasted and leaving is held", async () => {
