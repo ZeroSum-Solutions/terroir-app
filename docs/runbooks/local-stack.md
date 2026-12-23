@@ -151,6 +151,8 @@ bash scripts/local/serve-private.sh --origin=https://<name>.ts.net:<port>
 tailscale serve --bg --https=<port> http://127.0.0.1:3145
 ```
 
+- Sign-in tries are counted by the address `tailscale serve` writes in `X-Forwarded-For`.
+  The start script sets this. Do not put another proxy in front.
 - The origin is fixed when the app is built. A different address needs a new start.
 - Use `tailscale serve` only. Never use `tailscale funnel`: it makes the address public.
 - Put `TERROIR_AGENT_MODEL=guided-demo` in front to answer Ask Terroir from the keyless demo.

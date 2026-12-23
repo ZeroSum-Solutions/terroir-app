@@ -47,8 +47,10 @@ export function PilotClient() {
     event.preventDefault(); readController.current?.abort(); const epoch = ++generation.current; interacted.current = true;
     const formElement = event.currentTarget; const form = new FormData(formElement); setSubmitting(true);
     try {
-      const response = await fetch("/api/pilot/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
+      const response = await fetch("/api/pilot/session", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", redirect: "error", body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
       formElement.reset();
+      const answer: unknown = response.ok ? await response.json() : null;
+      if (response.ok && (!answer || typeof answer !== "object" || !("authenticated" in answer) || answer.authenticated !== true)) throw new Error("Sign-in rejected");
       if (response.ok) {
         const current = epoch === generation.current;
         announcePilotSessionChange();
@@ -84,7 +86,7 @@ export function PilotClient() {
       <section className={CARD}>
         <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign in to Terroir</h1>
         <p className="mt-xs text-control text-ink-soft">Use the email and password you were given.</p>
-        <form className="mt-lg space-y-md" onSubmit={signIn}>
+        <form method="post" className="mt-lg space-y-md" onSubmit={signIn}>
           <label className="block text-body-sm font-medium text-ink" htmlFor="pilot-email">
             Email
             <input className={INPUT} id="pilot-email" name="email" type="email" autoComplete="username" required />
