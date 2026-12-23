@@ -312,7 +312,9 @@ describe("someone who is not an owner", () => {
   it("shows the words to copy by hand when the browser can't, and finds the wine once an owner added it", async () => {
     vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: undefined } }));
     await load(); await count(); await click("Copy details for an owner, row 3"); expect(row(3).textContent).toContain("Select the words below"); expect(row(3).textContent).toContain("Delivery row: 3");
-    catalog = [...catalog, wine(2, "Other House", "Unknown Wine", 2015)]; await click("Look again for row 3"); expect(row(3).textContent).toContain("Goes in as Other House Unknown Wine"); expect(row(3).textContent).toContain(COUNTED);
+    catalog = [...catalog, wine(2, "Other House", "Unknown Wine", 2015)]; await click("Look again for row 3");
+    // The row says that something differs, so the wine is offered and the person chooses it.
+    expect(row(3).textContent).not.toContain("Goes in as"); await click("Use Other House Unknown Wine · 2015 · 750 ml bottle for row 3"); expect(row(3).textContent).toContain("Goes in as Other House Unknown Wine"); expect(row(3).textContent).toContain(COUNTED);
   });
   it("shows which wine is missing after a single search", async () => { await mount(); await search("Other House Unknown"); expect(text()).toContain("Other House Unknown isn’t on the wine list at Venue."); expect(text()).not.toContain("This row stays here"); expect(find("Add this wine")).toBeUndefined(); expect(find("Copy details for an owner")).toBeDefined(); });
 });

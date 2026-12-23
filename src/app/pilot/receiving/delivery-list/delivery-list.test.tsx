@@ -160,6 +160,11 @@ describe("receiving a whole delivery", () => {
     await load("Producer,Wine,Vintage,Size,Unit,Qty,Package,Invoice\nExample Estate,River Red,2019,750 ml,bottle,6,can,INV-7\nExample Estate,Hill White,2019,750 ml,bottle,6,,INV-7");
     expect(row(2).textContent).not.toContain("Goes in as"); expect(find("Use Example Estate River Red · 2019 · 750 ml bottle for row 2")).toBeDefined(); expect(row(3).textContent).toContain("Goes in as");
   });
+  it("searches without the word for the package, which the search doesn't know", async () => {
+    await load("Producer,Wine,Vintage,Size,Unit,Qty,Price,Invoice\nExample Estate,River Red,2019,750 ml,btl,6,12,INV-7"); await click("Match row 2 to a wine");
+    await click("Find wine"); const asked = vi.mocked(fetch).mock.calls.map(([url]) => String(url)).find((url) => url.includes("/receiving/lookup"))!;
+    expect(new URL(asked, "http://x").searchParams.get("q")).toBe("Example Estate River Red 2019 750 ml");
+  });
   it("explains a list it can't load at all", async () => { await load("6,River Red\n12,Hill White"); expect(text()).toContain("The first row must name the columns"); expect(container.querySelector("[data-delivery-row]")).toBeNull(); });
   it("still matches by hand when suggestions are not available", async () => {
     matchStatus = 404; await load(invoice); expect(text()).toContain("Suggestions can’t load right now."); expect(find("Match row 2 to a wine")!.disabled).toBe(false);

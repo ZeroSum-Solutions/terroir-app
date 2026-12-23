@@ -171,7 +171,8 @@ function readRow(values: Fields, sourceRow: number, unread: boolean): DeliveryLi
   const product = unit === "" || before.toLowerCase().endsWith(` ${unit}`) ? before : `${before} ${unit}`;
   // The unit "b" may be a bottle or a box.
   // A wine and a description beside each other may name two things, so together they are never taken as one name.
-  const verbatim = !unread && names === name && (values.wine === "" || values.description === "") && asWritten(values.vintage, vintageText)
+  // A note or a difference may say that another wine came, so such a row is never taken at its word.
+  const verbatim = !unread && values.note === "" && disposition.data === "none" && names === name && (values.wine === "" || values.description === "") && asWritten(values.vintage, vintageText)
     && (asWritten(values.size, size) || values.size !== "" && asWritten(values.size, `${volume} ml`)) && SINGLES.has(values.unit.toLowerCase()) && values.unit.toLowerCase() !== "b";
   if (!isLedgerText(product, 200) || product.length > 200) return "The wine’s name is longer than 200 characters or has characters that can’t be saved.";
   const wineColumns = [values.wine, values.description].filter(Boolean).join(" ");

@@ -21,6 +21,9 @@ type Attempt = { candidate: LookupCandidateView; operationKey: string };
 
 const CHOOSE_ROW = "Choose this wine’s row in the delivery list first, or clear the list.";
 
+/** A last "bottle" after a size says how the wine is packed. The search knows a wine by its name, year and size, so it would find nothing. */
+const searchWords = (query: string) => query.replace(/(\d\s*(?:ml|l))\s+bottle\s*$/i, "$1");
+
 /** Every async response belongs to one context generation; storage owns the exact uncertain attempt. */
 export function useReceiving(initialScope?: Selection) {
   const [context, setContext] = useState<ContextState>({ kind: "loading" });
@@ -228,7 +231,7 @@ export function useReceiving(initialScope?: Selection) {
     const generation = generationRef.current;
     workingRef.current = generation;
     setInteracted(true); setBusy(true); setNotice(null); setRecorded(null); setAttempt(null); setLookup(null);
-    const outcome = await lookupProduct(scope, query);
+    const outcome = await lookupProduct(scope, searchWords(query));
     if (generation !== generationRef.current) return;
     workingRef.current = null;
     if (outcome.kind === "context") {

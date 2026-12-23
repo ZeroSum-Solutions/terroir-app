@@ -28,8 +28,8 @@ function questions({ draft }: Delivery): MatchQuestion[] {
 
 /**
  * Asks for suggestions once each time the list opens. A full, single agreement is filled in for a row that has no
- * wine yet; everything else waits for the person. A substituted row is never filled in: the list names the wine that
- * was ordered, not the one that came. Nothing here is saved to stock.
+ * wine yet; everything else waits for the person. A row with a note or a difference is never filled in: the list names
+ * the wine that was ordered, and the note may say that another one came. Nothing here is saved to stock.
  */
 export function useSuggestions(scope: PilotScopeView, delivery: Delivery): Suggestions {
   const [answer, setAnswer] = useState<{ matches: Map<string, RowMatchView> | null } | null>(null);
@@ -43,7 +43,7 @@ export function useSuggestions(scope: PilotScopeView, delivery: Delivery): Sugge
       if (!live) return;
       const { draft, changeRows } = deliveryRef.current, sure = (row: DeliveryRow) => { const match = matches?.get(row.id); return match?.preselected ? match.suggestions[0].candidate : null; };
       const open = (draft?.rows ?? []).filter((row) => row.status === "review");
-      const fill = open.filter((row) => row.candidate === null && row.id !== draft?.activeRowId && row.disposition !== "substitution" && row.product === row.sourceProduct && sure(row));
+      const fill = open.filter((row) => row.candidate === null && row.id !== draft?.activeRowId && row.disposition === "none" && row.note.trim() === "" && row.product === row.sourceProduct && sure(row));
       if (fill.length) changeRows(fill.map((row) => row.id), (row) => editDeliveryRow(row, { candidate: sure(row), operationKey: crypto.randomUUID() }));
       setAnswer({ matches });
     });

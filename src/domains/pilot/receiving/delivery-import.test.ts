@@ -124,6 +124,8 @@ describe("filling in a wine from a list", () => {
     ["description,qty,unit\nEstate Red 2019 750 ml bottle,6,each", ["Estate", "Red", 2019]],
   ])("takes a row that says everything as the catalog prints it (%#)", async (text, line) => { expect(await fills(text, line)).toBe(true); });
   it.each<[why: string, text: string, ...Line[]]>([
+    ["a note that names another wine", "Description,Qty,Arrived,Accepted,Excluded,Disposition,Note,Invoice\nEstate Reserve 2019 750 ml bottle,6,6,6,0,delivery_difference,Delivered Estate The Reserve 2019 750 ml bottle instead,INV-7", ["Estate", "Reserve", 2019], ["Estate", "The Reserve", 2019]],
+    ["a note alone", "description,qty,note\nEstate Red 2019 750 ml bottle,6,2018 came", ["Estate", "Red", 2019]],
     ["a rounded size", "producer,wine,vintage,size,unit,qty\nEstate,Red,2019,749.6 ml,can,6", ["Estate", "Red", 2019, 750, "can"]],
     ["a rounded size in the unit column", "description,unit,qty\nEstate Red 2019,749.6ml,6", ["Estate", "Red", 2019]],
     ["a size with no unit", "producer,wine,vintage,size,unit,qty\nEstate,Red,2019,750,bottle,6", ["Estate", "Red", 2019]],
