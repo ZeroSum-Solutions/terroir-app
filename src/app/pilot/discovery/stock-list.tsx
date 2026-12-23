@@ -2,12 +2,13 @@
 import styles from "../service/pilot-flow.module.css";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
+import { packageWord } from "@/lib/pilot/package-words";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
 import { venueTimeInSentence } from "../today/venue-time";
 import type { WineMatch, WineSearch } from "@/domains/wine-knowledge/find-wines";
 import { listWords } from "@/domains/wine-knowledge/plain-words";
-import { SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
+import { SHORTLIST_LIMIT, hasTooManyFacts, type EvidenceFilter } from "./shortlist";
 import { ReadAs, SearchLimits } from "./search-summary";
 import { WhyMatch } from "./why-match";
 import { FILTER_OPTIONS, INPUT, evidenceWords, factsLine, plural, sourceKindLabel, wineLabel } from "./discovery-words";
@@ -15,7 +16,7 @@ import { FILTER_OPTIONS, INPUT, evidenceWords, factsLine, plural, sourceKindLabe
 export type Availability = { packageId: string; destination: string; checkedAt: string };
 
 type Props = {
-  stock: AdviceCandidate[]; visible: AdviceCandidate[]; nearest: AdviceCandidate[]; search: WineSearch | null; task: "pairing" | "occasion";
+  stock: AdviceCandidate[]; visible: AdviceCandidate[]; nearest: AdviceCandidate[]; hidden: number; search: WineSearch | null; task: "pairing" | "occasion";
   adviceOn: boolean; canFilter: boolean; selectionIds: string[]; selectionNotice: string;
   query: string; filter: EvidenceFilter; busy: boolean; blocked: boolean;
   destination: "service" | "collection"; availability: Availability | null; canChooseForFacts: boolean;
@@ -54,6 +55,7 @@ export function StockList(p: Props) {
     {p.search ? <ReadAs search={p.search} /> : null}
     <div className="mt-md space-y-md">{p.visible.map(c => <WineCard key={c.packageId} c={c} match={matches.get(c.packageId)} {...p} />)}</div>
     {!p.stock.length ? <p className="mt-sm">No wines are in stock here right now.</p>
+      : p.hidden ? <p className="mt-sm">{plural(p.hidden, "wine in stock matches", "wines in stock match")} this search, but the wine facts filter hides {p.hidden === 1 ? "it" : "them"}. Choose “All wines” in the filter to see {p.hidden === 1 ? "it" : "them"}.</p>
       : !p.visible.length && !p.nearest.length ? <p className="mt-sm">No wines match this search{p.canFilter ? " and filter" : ""}.{p.adviceOn ? " Your chosen wines are unchanged." : ""}</p> : null}
     {p.nearest.length ? <section aria-labelledby="discovery-nearest-heading" className="mt-md">
       <h3 id="discovery-nearest-heading" className="font-serif text-subheading">Nearest wines, not {listWords(missing, "or")}</h3>
@@ -74,16 +76,16 @@ function WineCard({ c, match, ...p }: Props & { c: AdviceCandidate; match: WineM
     <div>
         <h3 className={styles.wineTitle}>{c.wineName}</h3>
         <p className="mt-xs text-control text-ink-soft">{c.producerName}</p>
-        <p className="mt-xs text-control">{vintage === null ? <span className={styles.mono}>{c.vintageYear}</span> : vintage} · <span className={styles.mono}>{c.volumeMl}</span> ml</p>
+        <p className="mt-xs text-control">{vintage === null ? <span className={styles.mono}>{c.vintageYear}</span> : vintage} · <span className={styles.mono}>{c.volumeMl}</span> ml{c.packageKind ? ` ${packageWord(c.packageKind, 1)}` : ""}</p>
     </div>
     {match ? <WhyMatch match={match} /> : null}
     <div className={styles.facts}>
-      <p><strong>{c.sealedPackages}</strong><span>{c.sealedPackages === 1 ? "sealed bottle" : "sealed bottles"}</span></p>
-      <p><strong>{c.openBottles}</strong><span>{c.openBottles === 1 ? "open bottle with wine" : "open bottles with wine"}</span></p>
+      <p><strong>{c.sealedPackages}</strong><span>sealed {packageWord(c.packageKind, c.sealedPackages)}</span></p>
+      <p><strong>{c.openBottles}</strong><span>open {packageWord(c.packageKind, c.openBottles)} with wine</span></p>
     </div>
     {p.adviceOn && <>
       <label className="mt-sm flex min-h-11 items-center gap-sm text-control">
-        <input type="checkbox" aria-label={`Ask about ${wineLabel(c)}`} aria-disabled={!included && p.selectionIds.length >= SHORTLIST_LIMIT} className="size-5 shrink-0" checked={included} disabled={p.busy || p.blocked} onChange={() => p.onToggle(c)} />
+        <input type="checkbox" aria-label={`Ask about ${wineLabel(c)}`} aria-disabled={!included && (p.selectionIds.length >= SHORTLIST_LIMIT || hasTooManyFacts(c))} className="size-5 shrink-0" checked={included} disabled={p.busy || p.blocked} onChange={() => p.onToggle(c)} />
         <span>Ask about this wine</span>
       </label>
       <p className={`mt-xs text-control ${status !== "ready" ? styles.riskNote : ""}`}>Wine facts: {evidenceWords(status)}{status !== "ready" ? ". Advice can't rank this wine for this request." : ""}</p>

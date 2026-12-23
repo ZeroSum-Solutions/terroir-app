@@ -2,7 +2,7 @@ import type { TypeSafeJevClient } from "@/adapters/llm/typesafe-jev";
 import { agreedGrapes } from "@/domains/wine-knowledge/recorded-facts";
 import { evaluateWineDecision, type WineDecisionInput } from "@/domains/wine-decisions/decision";
 import {
-  adviceRequestSchema, adviceResultSchema, adviceLabelBinding,
+  adviceRequestSchema, adviceResultSchema, adviceLabelBinding, sizeWords,
   type AdviceCandidate, type AdviceNoteReason, type AdviceRequest, type AdviceResult,
 } from "./contract";
 
@@ -36,11 +36,6 @@ export function evidenceNotes(candidate: AdviceCandidate, task: Task): AdviceNot
   return notes;
 }
 
-/** The recorded facts that make a wine rankable for this task, so a choice can always be traced to them. */
-export function supportingAssertionIds(candidate: AdviceCandidate, task: Task): string[] {
-  return candidate.evidence.filter(({ facts }) => NEEDED[task].some(field => facts[field] !== null)).map(e => e.assertionId);
-}
-
 type Evidence = AdviceCandidate["evidence"][number];
 /** The kinds of source these records are, each with its latest date. */
 function sourcesOf(records: readonly Evidence[]) {
@@ -56,10 +51,13 @@ function sourcesOf(records: readonly Evidence[]) {
  * Each fact once, and only when the sources agree on it. Facts stand beside the kinds of source that state them and
  * the latest date of each, so no fact ever carries the date of a record that says nothing about it.
  * However many times a wine was recorded this stays short. A very long grape list is left out, since no task needs it.
+ * `assertionIds` are the records that state what was included, so a choice can always be traced to all of them.
  */
-function traits(candidate: AdviceCandidate): string {
+function traits(candidate: AdviceCandidate): { value: string; assertionIds: string[] } {
+  const stated = new Set<Evidence>();
   const groups = new Map<string, { facts: Record<string, string | string[]>; sources: ReturnType<typeof sourcesOf> }>();
   const add = (field: string, value: string | string[], records: readonly Evidence[]) => {
+    for (const record of records) stated.add(record);
     const sources = sourcesOf(records), key = JSON.stringify(sources);
     const group = groups.get(key) ?? { facts: {}, sources };
     group.facts[field] = value;
@@ -69,20 +67,21 @@ function traits(candidate: AdviceCandidate): string {
     const values = [...recordedValues(candidate, field)];
     if (values.length === 1) add(field, values[0], candidate.evidence.filter(e => e.facts[field] !== null));
   }
-  const withoutGrapes = JSON.stringify([...groups.values()]);
+  const included = () => ({ value: JSON.stringify([...groups.values()]), assertionIds: candidate.evidence.filter(e => stated.has(e)).map(e => e.assertionId) });
+  const withoutGrapes = included();
   const grapes = agreedGrapes(candidate);
   if (!grapes?.length) return withoutGrapes;
   add("grapes", grapes, candidate.evidence.filter(e => e.facts.grapes.length > 0));
-  const withGrapes = JSON.stringify([...groups.values()]);
-  return withGrapes.length <= MAX_TRAITS_LENGTH ? withGrapes : withoutGrapes;
+  const withGrapes = included();
+  return withGrapes.value.length <= MAX_TRAITS_LENGTH ? withGrapes : withoutGrapes;
 }
 
 /** No SQL, scopes, counts, locations, photos, costs, bearer or source-ref text reach the model. */
 export function decisionInput(request: AdviceRequest, candidates: AdviceCandidate[]): WineDecisionInput {
   return {
     task: request.task, disclosure: "private", query: request.query,
-    candidates: candidates.map((c, i) => ({ id: `wine_${i}`, description: `${c.producerName} / ${c.wineName} / ${c.vintageYear ?? c.vintageKind} / ${c.volumeMl} ml`.slice(0, 1000) })),
-    evidence: candidates.map((c, i) => ({ key: `wine_${i}_traits`, sourceId: `owner_sources_${i}`, value: traits(c) })),
+    candidates: candidates.map((c, i) => ({ id: `wine_${i}`, description: `${c.producerName} / ${c.wineName} / ${c.vintageYear ?? c.vintageKind} / ${sizeWords(c)}`.slice(0, 1000) })),
+    evidence: candidates.map((c, i) => ({ key: `wine_${i}_traits`, sourceId: `owner_sources_${i}`, value: traits(c).value })),
   };
 }
 
@@ -130,6 +129,6 @@ export async function evaluateStockAdvice(client: TypeSafeJevClient, value: Advi
   if (!winner) return adviceResultSchema.parse({ ...base, status: "unavailable", reason: "candidate_mismatch" });
   return adviceResultSchema.parse({
     ...base, status: "recommendation", reason: "provisional_thresholds", packageId: winner.packageId,
-    confidence: decision.confidence, supportingAssertionIds: supportingAssertionIds(winner, request.task),
+    confidence: decision.confidence, supportingAssertionIds: traits(winner).assertionIds,
   });
 }

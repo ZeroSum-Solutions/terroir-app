@@ -143,14 +143,14 @@ describe("pilot shell chrome", () => {
 
 describe("running the business", () => {
   const owner: WorkspaceContext = { ...longVenue, owner: true };
-  it("lists Purchasing for everyone at a venue, and Set up and Team only for the business's owner", async () => {
+  it("lists Purchasing for everyone at a venue, and Set up, Venue settings and Team only for the business's owner", async () => {
     const scope = `?businessId=${id(1)}&venueId=${id(2)}`;
     const purchasing = ["Purchasing", `/pilot/purchasing${scope}`];
     expect(manageEntries(longVenue).map((entry) => [entry.label, entry.href])).toEqual([purchasing]); expect(manageEntries(personal)).toEqual([]);
-    expect(manageEntries(owner).map((entry) => [entry.label, entry.href])).toEqual([purchasing, ["Set up", `/pilot/setup${scope}`], ["Team", `/pilot/team${scope}`]]);
+    expect(manageEntries(owner).map((entry) => [entry.label, entry.href])).toEqual([purchasing, ["Set up", `/pilot/setup${scope}`], ["Venue settings", `/pilot/setup/venue${scope}`], ["Team", `/pilot/team${scope}`]]);
     expect(workEntries(owner).map((entry) => entry.label)).toEqual(["Today", "Service", "Receive", "Count", "Discover"]);
     const container = await mount([owner]);
-    expect([...container.querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing", "Set up", "Team"]);
+    expect([...container.querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing", "Set up", "Venue settings", "Team"]);
     expect([...(await mount([longVenue])).querySelectorAll('nav[aria-label="Manage"] a')].map((link) => link.textContent)).toEqual(["Purchasing"]);
     route.query = `tenantId=${personal.tenantId}`;
     const cellar = await mount([personal]);

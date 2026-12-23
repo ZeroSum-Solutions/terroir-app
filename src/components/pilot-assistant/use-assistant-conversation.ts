@@ -12,7 +12,7 @@ import type { AssistantThreadEntry } from "./assistant-thread-item";
 import type { Kept } from "./kept-questions";
 import { lostTurn } from "./lost-turn";
 import { proposalCard, readChat, type ChatTarget, type ShownChat } from "./read-chat";
-import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
+import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, unanswered, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
 import { findStoppedTurn } from "./stopped-turn";
 import { entriesFromReload, entryFromTurnResponse, withEntry, withNewer } from "./thread-entries";
 import {
@@ -374,6 +374,7 @@ export function useAssistantConversation(params: {
     canRetry: failedAttempt !== null && !replaced, replaced, retryOpensChat: failedAttempt?.kind === "reload" && failedAttempt.target.id === undefined,
     /** What Retry sends, when the message box doesn't hold it. */
     retrySends: failedAttempt?.kind === "turn" && !replaced && draft.trim() !== failedAttempt.message ? failedAttempt.message : null,
+    unanswered: unanswered(open, conversationId, entries, failedAttempt),
     /** The very questions that Retry and Send again would send as they were first asked. */
     resends: {
       retry: failedAttempt?.kind === "turn" && !replaced ? failedAttempt : null,

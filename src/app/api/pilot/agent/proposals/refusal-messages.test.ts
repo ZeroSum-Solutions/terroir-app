@@ -4,9 +4,9 @@ import { ProposalError, type ProposalErrorCode } from "@/domains/agents";
 import { proposalErrorResponse } from "@/lib/pilot/agent-proposal-http";
 
 /**
- * The receiving refusals answer byte for byte as they did before count
- * proposals (0172): same status, same code, same sentence. A count refusal
- * that needs other words has its own code.
+ * The receiving refusals keep their status, code and exact sentence. Since 0172
+ * a confirmed count of the same bottles also blocks a receipt's undo, so that
+ * sentence names it. A count refusal that needs other words has its own code.
  */
 const RECEIVING: ReadonlyArray<[ProposalErrorCode, number, string]> = [
   ["STOCK_AUTH_REQUIRED", 401, "Sign in required."],
@@ -23,7 +23,7 @@ const RECEIVING: ReadonlyArray<[ProposalErrorCode, number, string]> = [
   ["STOCK_RECEIPT_UNAVAILABLE", 409, "The delivery this recorded is no longer available here."],
   ["STOCK_LOCATION_UNAVAILABLE", 409, "The receiving location for this venue is not available."],
   ["STOCK_ACCOUNT_UNAVAILABLE", 409, "The stock account for this venue is not available."],
-  ["STOCK_REVERSAL_UNAVAILABLE", 409, "Bottles from this receipt were already used or moved, so it cannot be undone."],
+  ["STOCK_REVERSAL_UNAVAILABLE", 409, "Bottles from this receipt were already used, moved or counted, so it cannot be undone. If a confirmed count includes them, undo that count first."],
 ];
 
 const answer = async (code: ProposalErrorCode) => {
@@ -32,7 +32,7 @@ const answer = async (code: ProposalErrorCode) => {
 };
 
 describe("proposal refusal messages", () => {
-  it.each(RECEIVING)("answers %s on a receiving path exactly as before", async (code, status, message) => {
+  it.each(RECEIVING)("answers %s on a receiving path with its exact sentence", async (code, status, message) => {
     expect(await answer(code)).toEqual({ status, body: JSON.stringify({ code, message }) });
   });
 

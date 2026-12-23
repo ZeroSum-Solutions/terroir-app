@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BUSINESS,
   VENUE,
+  countProposalRead,
   countProposalSummary,
-  countProposalView,
   countResult,
   executedResult,
   proposalView,
@@ -202,7 +202,7 @@ describe("TodayClient unified inbox", () => {
     expect(container.querySelector("[role='alert']")?.textContent).toContain("Count reviews can't load right now.");
 
     const summary = countProposalSummary({ id: id(30), status: "pending" });
-    const detail = countProposalView({ id: id(30), status: "pending" });
+    const detail = countProposalRead({ id: id(30), status: "pending" });
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
       if (url.includes(`proposalId=${id(30)}`)) return Promise.resolve(json(200, { scope, proposal: detail }));
       if (url.includes("kind=count.commit")) return Promise.resolve(json(200, { scope, proposals: [summary], skipped: 0 }));
