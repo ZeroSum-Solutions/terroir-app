@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { catalogEntry, identity, lot, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
 import { converse, guidedConversation } from "../demo-conversation.test-helper";
 
-const named = (n: number, producerName: string, wineName: string, vintageYear = 2020) => identity(n, { producerName, wineName, vintageYear });
+const named = (n: number, producerName: string, wineName: string, more: { volumeMl?: number } = {}) => identity(n, { producerName, wineName, vintageYear: 2020, ...more });
 const holding = (...wines: ReturnType<typeof named>[]): FakeData => ({
   stock: { lots: wines.map((one, index) => lot(index + 1, 1, 4, one, { locationLabel: "Cellar" })), bottles: [] },
   catalog: wines.map((one, index) => catalogEntry(index + 1, one)),
@@ -71,7 +71,7 @@ describe("one reading of a name for counts and deliveries", () => {
     expect(await both(words, named(1, producer, name))).toEqual([0, 0]);
   });
 
-  it.each([["Cuvée A", "Alpha", "Cuvée A"], ["the Chablis", "Alpha", "Chablis"], ["Cuvée 2", "Block 1", "Cuvée 2"]])(
+  it.each([["Cuvée A", "Alpha", "Cuvée A"], ["the Chablis", "Alpha", "Chablis"], ["a Chablis", "Alpha", "Chablis"], ["an Amarone", "Alpha", "Amarone"], ["Cuvée 2", "Block 1", "Cuvée 2"]])(
     "prepares both for %s when the wine is %s %s", async (words, producer, name) => {
       expect(await both(words, named(1, producer, name))).toEqual([1, 1]);
     });
@@ -83,11 +83,42 @@ describe("one reading of a name for counts and deliveries", () => {
     expect(last).not.toContain("A Mano");
   });
 
-  it.each(["I counted", "Receive"])("asks whether a number is the amount or part of the name: %s", async (verb) => {
+  it.each([["I counted", "If you counted 389, say “389 bottles”."], ["Receive", "If 389 arrived, say “389 bottles”."]])("says why a number that is part of the name wasn't used: %s", async (verb, advice) => {
     const start = [`${verb} 2 cases of Bin 389`, "389"], data = holding(named(1, "Alpha", "Bin 389"));
     const asked = await converse(start, data);
     expect([asked.counts, asked.receives]).toEqual([[], []]);
+    expect(asked.last).toContain(`“389” is also part of a wine’s name, vintage or size, so it wasn’t used. ${advice}`);
     const settled = await converse([...start, "389 bottles"], data);
     expect(settled.counts.length + settled.receives.length).toBe(1);
+    const next = await converse([...start, "5000"], data);
+    expect(next.last).not.toContain("389” is also part");
+  });
+});
+
+describe("one reading of magnum for counts and deliveries", () => {
+  const NAME = named(1, "Alpha", "Magnum Red"), SIZE = named(2, "Alpha", "Red", { volumeMl: 1500 });
+  const picked = async (messages: string[], ...wines: ReturnType<typeof named>[]) => {
+    const { counts, receives, last } = await converse(messages, holding(...wines));
+    return { cards: counts.length + receives.length, last, wine: receives[0]?.[0] ?? (counts[0] ? wines[Number(JSON.stringify(counts[0]).match(/3(\d\d)"/)![1]) - 1].packageId : undefined) };
+  };
+
+  it.each(["I counted", "Receive"])("asks when it may be a name or a size, and takes the size that is said next: %s", async (verb) => {
+    const asked = await picked([`${verb} 6 magnum Red`], NAME, SIZE);
+    expect(asked.cards).toBe(0);
+    expect(asked.last).toContain("- Alpha · Magnum Red");
+    expect(asked.last).toContain("- Alpha · Red");
+    expect((await picked([`${verb} 6 magnum Red`, "magnums"], NAME, SIZE)).wine).toBe(SIZE.packageId);
+  });
+
+  it.each(["I counted", "Receive"])("only ever takes magnums for the size: %s", async (verb) => {
+    expect((await picked([`${verb} 6 magnums of Red`], NAME, SIZE)).wine).toBe(SIZE.packageId);
+    expect((await picked([`${verb} 6 magnums of Red`], NAME)).cards).toBe(0);
+  });
+
+  it("asks for a yes to a delivery of a wine with magnum in its name, and takes it", async () => {
+    const asked = await picked(["Receive 6 bottles of Magnum Red"], NAME);
+    expect(asked.cards).toBe(0);
+    expect(asked.last).toMatch(/^“Magnum” is in its name, but it isn’t a 1,500 ml bottle\. Is it the one that arrived\?/);
+    expect((await picked(["Receive 6 bottles of Magnum Red", "yes"], NAME)).wine).toBe(NAME.packageId);
   });
 });

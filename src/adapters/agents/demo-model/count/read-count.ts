@@ -31,6 +31,8 @@ export type CountIntentDraft = {
   unitPhrase?: string[];
   /** Single letters with the words around them, because "Cuvée A" is not "A Mano, Cuvée B". */
   letters?: SaidLetter[];
+  /** Said with the next question about the amount: why the last number wasn't used. */
+  note?: string;
   /** The container that was said, when it was one. */
   container?: ReceivingPackageKind;
   /** The size that was said. */
@@ -45,7 +47,7 @@ export type CountIntentDraft = {
   opened?: true;
 };
 
-/** `article`: "a" before a wine that was poured from, which is part of a name only when the name has a letter in that very spot. */
+/** `article`: "a" before the wine, which is part of a name only when the name has a letter in that very spot. */
 export type SaidLetter = { word: string; before?: string; after?: string; article?: true };
 
 const NUMBER = "-?\\d+(?:\\.\\d+)?";
@@ -106,8 +108,8 @@ function unitFirst(text: string): { said?: string; state?: string; isContainer?:
 }
 
 /** Each single letter with the words said around it. */
-const lettersIn = (words: readonly string[], inMl: boolean): SaidLetter[] => words.flatMap((word, at) => (/^[a-z]$/.test(word)
-  ? [{ word, before: words[at - 1], after: words[at + 1], ...(inMl && at === 0 && word === "a" ? { article: true as const } : {}) }] : []));
+const lettersIn = (words: readonly string[]): SaidLetter[] => words.flatMap((word, at) => (/^[a-z]$/.test(word)
+  ? [{ word, before: words[at - 1], after: words[at + 1], ...(at === 0 && word === "a" ? { article: true as const } : {}) }] : []));
 
 /**
  * Reads a message as one plain count. `unclear`: it says a count and more than
@@ -140,11 +142,11 @@ export function readCount(raw: string): CountIntentDraft | { kind: "count_unclea
   const unitWord = first.said ?? last?.[1], spoken = unitOf(unitWord);
 
   // "Alpha's Nebbiolo": the "s" is no letter of a name.
-  const lead = (last ? size.rest.slice(0, last.index) : size.rest).replace(LEADING, " ").replace(inMl ? /^\s*an\b/i : /$^/, " ").replace(/['’]s\b/gi, " ");
+  const lead = (last ? size.rest.slice(0, last.index) : size.rest).replace(LEADING, " ").replace(/^\s*an\b/i, " ").replace(/['’]s\b/gi, " ");
   const spokenWords = onPage ? [] : foldWords(lead);
   const words = spokenWords.filter((word) => !JOINING.has(word) && !(/^(?:sealed|unopened)$/.test(word) && !inMl) && !(/^(?:open|opened)$/.test(word) && inMl));
   const wineShort = mayEndName && !onPage ? foldWords(without(words.join(" "), LEFT)) : undefined;
-  const letters = lettersIn(spokenWords, inMl);
+  const letters = lettersIn(spokenWords);
   const beside = first.said !== undefined ? spokenWords[0] : spokenWords.at(-1);
   const unitPhrase = unitWord !== undefined && !first.isContainer && MAY_BE_NAME.test(unitWord) && beside !== undefined
     ? (first.said !== undefined ? [unitWord.toLowerCase(), beside] : [beside, unitWord.toLowerCase()]) : undefined;

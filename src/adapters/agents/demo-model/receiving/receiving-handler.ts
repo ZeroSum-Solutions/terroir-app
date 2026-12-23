@@ -132,6 +132,11 @@ function namesTwo(wineQuery: string, wines: readonly Wine[]): boolean {
   return fitting.some((found, index) => fitting.slice(index + 1).some((other) => !found.some((wine) => other.includes(wine))));
 }
 
+/** "6 magnum Red" may be Red in magnums or a wine called Magnum Red. "Magnums" and a size in ml are only ever a size. */
+const SAYS_SIZE = /\bmagnums\b|\d\s*(?:ml|cl|l|lit(?:er|re)s?)\b/i;
+const mayBeMagnumName = ({ volumeMl, rawQuery, wineQuery }: ReceivingIntentDraft, wine: Wine) =>
+  volumeMl === 1500 && wine.volumeMl !== 1500 && !SAYS_SIZE.test(rawQuery) && foldWords(nameOf(wine)).includes("magnum") && fitsWine(wine, `magnum ${wineQuery}`);
+
 const labelOf = (wine: Wine) => wineWithKind(wine.wine, wine.packageKind);
 const listOf = (wines: readonly Wine[]) => wines.slice(0, MAX_OPTIONS).map((wine) => `\n- ${labelOf(wine)}`).join("");
 const HINT = "Which one arrived? Answer with more of its name, its vintage or its size:";
@@ -150,7 +155,8 @@ function settle(intent: ReceivingIntentDraft, { wines, match }: CatalogSearchOut
   // The search lists every wine of that name. The vintage, size or container said rules out the ones that hold another.
   const agreeing = wines.filter((wine) => !fieldDisagrees(intent, wine));
   const named = wines.filter((wine) => fitsWine(wine, intent.wineQuery));
-  const rows = agreeing.some((wine) => named.includes(wine)) ? agreeing : named.length > 0 ? named : [...wines];
+  const magnums = followUp ? [] : wines.filter((wine) => mayBeMagnumName(intent, wine) && !fieldDisagrees({ ...intent, volumeMl: undefined }, wine));
+  const rows = agreeing.some((wine) => named.includes(wine)) ? [...agreeing, ...magnums] : magnums.length > 0 ? magnums : named.length > 0 ? named : [...wines];
   const choice: Choice<Wine> = followUp ? choose(wines, (wine) => parseOption(labelOf(wine)), followUp)
     : rows.length === 1 ? { kind: "one", row: rows[0], sure: false } : { kind: "which", rows, lead: "which" };
   if (choice.kind === "none") return { ask: { kind: "say", text: `Nothing else on your wine list matches “${intent.wineQuery}”, so no delivery was prepared. Check the name or vintage, or add the wine to your list first.` } };
@@ -168,7 +174,7 @@ function settle(intent: ReceivingIntentDraft, { wines, match }: CatalogSearchOut
   if (repeated?.declined === labelOf(target)) return { ask: confirm("refused", target) };
   const answered = followUp !== undefined || repeated !== undefined;
   if (fieldDisagrees(intent, target)) {
-    return { ask: answered ? confirm("differs", target) : { kind: "say", text: `The closest wine on your list is ${labelOf(target)}, but its vintage, size or container differs from what you said. Say it again with the exact wine to go ahead.` } };
+    return { ask: answered || magnums.includes(target) ? confirm(magnums.includes(target) ? "magnum" : "differs", target) : { kind: "say", text: `The closest wine on your list is ${labelOf(target)}, but its vintage, size or container differs from what you said. Say it again with the exact wine to go ahead.` } };
   }
   if (isPartial(intent, target, match, followUp)) {
     return { ask: answered || match === "close" ? confirm("partial", target)

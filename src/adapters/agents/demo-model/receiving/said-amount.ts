@@ -31,7 +31,8 @@ export function withoutUnusable(text: string): { rest: string; unit?: string } |
 }
 
 export const AMOUNT_NOTE = "A dozen or a range isn’t used, so give one whole number.";
-export const isPartNote = (value: string, unit: string) => `“${value}” is also part of a wine’s name, vintage or size, so it wasn’t used. If ${value} arrived, say “${value} ${unit}”.`;
+export const isPartNote = (value: string, unit: string, about: "count" | "receive" = "receive") =>
+  `“${value}” is also part of a wine’s name, vintage or size, so it wasn’t used. If ${about === "count" ? `you counted ${value}` : `${value} arrived`}, say “${value} ${unit}”.`;
 
 const WITH_UNIT = new RegExp(`(?<![\\w.-])\\d+\\s*${UNIT}`, "gi");
 const AND_MORE = new RegExp(`(?:\\band\\b|\\bplus\\b|&)\\s*(?:also\\s+|then\\s+)?(\\d+)\\s+(?!(?:ml|cl|l|or|to)\\b)(?:of\\s+)?(?:the\\s+)?[\\p{L}\\d]`, "giu");

@@ -115,7 +115,7 @@ export function resolveCountStep(context: AgentContext, asSaid: CountRequest, st
     const unitLabel = intent.unit === "ml" ? "the ml left in the bottle" : `${SEALED_NAMES[kinds.size === 1 ? [...kinds][0] : kinds.size > 1 ? "mixed" : "bottle"]}, from 0 to ${MAX_SEALED_COUNT.toLocaleString("en-US")}`;
     // A wine nobody named is not put forward here: an amount on its own would then stand as a yes to it.
     const names = open.length === 0 || (choice.kind === "confirm" && choice.why === "unnamed") ? [] : [open.length === 1 ? "The wine is:" : "It could be:", ...listOf(open)];
-    return { kind: "say", text: [`${COUNT_AMOUNT} ${unitLabel}. ${intent.cases ? "Cases hold different numbers, so no count was prepared." : "No count was prepared."}`, ...names].join("\n") };
+    return { kind: "say", text: [`${COUNT_AMOUNT} ${unitLabel}. ${intent.cases ? "Cases hold different numbers, so no count was prepared." : "No count was prepared."}${intent.note ? ` ${intent.note}` : ""}`, ...names].join("\n") };
   }
   if (followUp && isStray(followUp, asked)) return stray;
 

@@ -159,9 +159,11 @@ const partOfWine = (options: Listed["options"], value: string) => options.some((
 /** The amount question again, saying why a number that may be the wine's own wasn't used. */
 function askWhich(pending: Pending, value: string): Joinable {
   const { request, listed: { options }, reply } = pending;
-  if (request.kind !== "receive" || !partOfWine(options, value) && !options.some((option) => option.vintage === value)) return askAgain(pending);
+  if (!partOfWine(options, value) && !options.some((option) => option.vintage === value)) return askAgain(pending);
+  if (request.kind === "count" && request.intent.unit === "ml") return askAgain({ ...pending, request: { ...request, intent: { ...request.intent, note: isPartNote(value, "ml", "count") } } });
   const unit = { can: "cans", keg: "kegs", bag_in_box: "boxes" }[String(options.length === 1 ? options[0].kind : askedKind(reply))] ?? "bottles";
-  return askAgain({ ...pending, request: { ...request, intent: { ...request.intent, note: isPartNote(value, unit) } } });
+  const note = isPartNote(value, unit, request.kind);
+  return askAgain({ ...pending, request: request.kind === "count" ? { ...request, intent: { ...request.intent, note } } : { ...request, intent: { ...request.intent, note } } });
 }
 
 /** An amount given in answer to a question about the amount. One in the wrong unit is not used, so the question comes again. */
@@ -214,7 +216,8 @@ const mayBeWords = (raw: string, fresh: GuidedRequest): fresh is StandsAlone =>
 /** The request with the answer joined to it, or null when the message isn't an answer. */
 function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | null {
   if (pending.request.kind === "receive") return joinReceive(pending, raw, fresh);
-  return joinText(pending, raw, fresh);
+  const { note: _, ...intent } = pending.request.intent;
+  return joinText({ ...pending, request: { ...pending.request, intent } }, raw, fresh);
 }
 
 /** A reply about a delivery: what no wine can hold is read first, then the rest as an answer. */
