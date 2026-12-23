@@ -6,7 +6,10 @@ import {
   BUSINESS,
   DIGEST,
   PROPOSAL,
+  PLACE,
   VENUE,
+  WINE_IDENTITY,
+  countProposalRead,
   countProposalSummary,
   countProposalView,
   countResult,
@@ -48,12 +51,12 @@ afterEach(async () => {
 });
 
 const button = (name: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === name);
-const viewFixture = (overrides?: Record<string, unknown>) => countProposalView(overrides) as CountProposalView;
+const viewFixture = (overrides?: Record<string, unknown>) => countProposalRead(overrides);
 const summaryFixture = (overrides?: Record<string, unknown>) => countProposalSummary(overrides) as CountProposalSummary;
 
-async function renderCard(proposal: CountProposalView | CountProposalSummary = viewFixture(), onChange = vi.fn()) {
+async function renderCard(proposal: CountProposalView | CountProposalSummary = viewFixture(), onChange = vi.fn(), onReload?: () => void) {
   await act(async () => {
-    root.render(<CountProposalCard proposal={proposal} scope={scope} onChange={onChange} />);
+    root.render(<CountProposalCard proposal={proposal} scope={scope} onChange={onChange} onReload={onReload} />);
   });
   return onChange;
 }
@@ -97,7 +100,7 @@ describe("CountProposalCard", () => {
     const text = container.textContent ?? "";
     expect(text).toContain("Waiting for a decision");
     expect(text).toContain("Synthetic Venue A1");
-    expect(text).toContain("Sample Reserve · Synthetic shelf · open bottle");
+    expect(text).toContain("Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · open bottle");
     expect(text).toContain("Records say 500 ml, counted 400 ml (100 ml less)");
     expect(text).toContain("Records say 4 sealed, counted 3 sealed (1 fewer)");
 
@@ -207,5 +210,81 @@ describe("CountProposalCard", () => {
     );
     expect(onChange).toHaveBeenCalledWith(fresh);
     expect(countStatusText(fresh)).toBe("Out of date: stock changed");
+  });
+
+  const executed = { status: "executed", undoEligible: true, canUndo: true, result: countResult() };
+  const text = () => container.textContent ?? "";
+  const names = () => [...container.querySelectorAll("[aria-label='Counted items'] li p:first-child")].map((item) => item.textContent);
+
+  it("tells two vintages of one wine apart, and one delivery in two places with the same name", async () => {
+    const sealed = viewFixture().items[1];
+    if (sealed.kind !== "sealed") throw new Error("fixture order changed");
+    const other = "52000000-0000-0000-0000-000000abcdef";
+    await renderCard(viewFixture({ items: [sealed, { ...sealed, lotId: "51000000-0000-0000-0000-000000000009", identity: { ...WINE_IDENTITY, vintageYear: 2020 } }] }));
+    expect(names()).toEqual(["Sample Estate · Sample Reserve · 2019 · 750 ml · Synthetic shelf · sealed bottles", "Sample Estate · Sample Reserve · 2020 · 750 ml · Synthetic shelf · sealed bottles"]);
+    await renderCard(viewFixture({ items: [sealed, { ...sealed, custodyLocationId: other }] }));
+    expect(names()).toEqual([expect.stringContaining(`place ${PLACE.slice(-6)}`), expect.stringContaining("place abcdef")]);
+  });
+
+  it("holds confirm and undo, but not reject, until it can say which wines these are", async () => {
+    const plain = countProposalView() as CountProposalView;
+    const fetchMock = vi.fn().mockResolvedValue(answer(200, { scope, proposal: viewFixture() }));
+    vi.stubGlobal("fetch", fetchMock);
+    await renderCard(plain);
+    expect(button("Confirm count")!.disabled).toBe(true);
+    expect(button("Reject")!.disabled).toBe(false);
+    expect(text()).toContain("The producer, vintage and size of these wines aren’t shown, so this can’t be confirmed yet.");
+    await act(async () => button("Check the wines again")!.click());
+    expect(button("Confirm count")!.disabled).toBe(false);
+    expect(names()[0]).toContain("Sample Estate · Sample Reserve · 2019 · 750 ml");
+    await renderCard({ ...plain, ...executed, id: "a0000000-0000-0000-0000-000000000002" } as CountProposalView);
+    expect(button("Undo count")!.disabled).toBe(true);
+  });
+
+  it("asks for the amounts before undo, then says exactly what undoing changes", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(200, { scope, proposal: viewFixture(executed) })));
+    await renderCard(summaryFixture(executed));
+    expect(button("Undo count")!.disabled).toBe(true);
+    expect(text()).toContain("Look at the amounts before you undo.");
+    await act(async () => button("Check the amounts")!.click());
+    expect(button("Undo count")!.disabled).toBe(false);
+    const effects = [...container.querySelectorAll("[aria-label='What undoing changes'] li")].map((item) => item.textContent);
+    expect(effects).toEqual([
+      expect.stringMatching(/2019 · 750 ml · Synthetic shelf · open bottle: puts back 100 ml, from 400 ml to 500 ml$/),
+      expect.stringMatching(/sealed bottles: puts back 1 sealed, from 3 sealed to 4 sealed$/),
+    ]);
+  });
+
+  it("keeps a rejection when details asked for earlier arrive after it", async () => {
+    let arrive: (response: Response) => void = () => undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string) => (url.includes("/reject")
+      ? Promise.resolve(answer(200, { scope, proposal: viewFixture({ status: "rejected" }) }))
+      : new Promise<Response>((resolve) => { arrive = resolve; }))));
+    const onChange = vi.fn((next: CountProposalView) => root.render(<CountProposalCard proposal={next} scope={scope} onChange={onChange} />));
+    await renderCard(summaryFixture(), onChange);
+    await act(async () => button("Check the amounts")!.click());
+    await typeReason("Recount needed");
+    await act(async () => button("Reject")!.click());
+    expect(text()).toContain("Rejected");
+    await act(async () => arrive(answer(200, { scope, proposal: viewFixture() })));
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange.mock.lastCall![0].status).toBe("rejected");
+    expect(text()).toContain("Rejected");
+    expect(button("Confirm count")).toBeUndefined();
+  });
+
+  it("takes the decision from a refresh, and keeps the amounts already opened", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer(200, { scope, proposal: viewFixture(executed) })));
+    await renderCard(summaryFixture(executed));
+    await act(async () => button("Check the amounts")!.click());
+    await renderCard(summaryFixture({ ...executed, undoState: "undone", undoEligible: false, canUndo: false, undoResult: countResult() }));
+    expect(text()).toContain("Undone");
+    expect(button("Undo count")).toBeUndefined();
+    expect(names()).toHaveLength(2);
+  });
+
+  it("doesn't blame a count or a move when undo is blocked by any later change", async () => {
+    await renderCard(viewFixture({ ...executed, undoEligible: false, canUndo: false }));
+    expect(text()).toContain("this stock changed after the count. A bottle was poured, wasted, counted or moved.");
   });
 });

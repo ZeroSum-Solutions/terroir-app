@@ -10,6 +10,8 @@ export {
   countStatusText,
 } from "./count-proposal-card";
 
+export { carryCountItems, hasCountItems } from "./count-items";
+
 export {
   STALE_VERSION_CODES,
   buildProposalQuery,

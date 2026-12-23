@@ -2,7 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BUSINESS, VENUE, countProposalView, countResult, executedResult, proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { BUSINESS, VENUE, countProposalRead, countProposalView, countResult, executedResult, proposalView } from "@/domains/agents/proposal-view.test-helper";
 import type { BriefCard, BriefSourceState } from "@/domains/agents/brief/contract";
 import { TodayClient } from "../today-client";
 import { BRIEF_READ_MS } from "./use-brief";
@@ -67,7 +67,7 @@ const checkAgain = () => button("Check again");
 /** One pending count as the list gives it, then its details as the card asks for them. */
 const countSummary = () => { const { items: _items, ...summary } = countProposalView({ id: id(42), status: "pending" }); return summary; };
 async function openCount() {
-  vi.mocked(fetch).mockImplementationOnce(async () => json(200, { scope, proposal: countProposalView({ id: id(42), status: "pending" }) }));
+  vi.mocked(fetch).mockImplementationOnce(async () => json(200, { scope, proposal: countProposalRead({ id: id(42), status: "pending" }) }));
   await act(async () => button("Check the amounts")!.click());
   await settle();
 }

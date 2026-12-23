@@ -1,0 +1,61 @@
+import { mlWords, type CountProposalSummary, type CountProposalView } from "@/domains/agents";
+import { wineLabel } from "@/domains/agents/tools/labels";
+
+export type CountItem = CountProposalView["items"][number];
+export type AnyCountProposal = CountProposalView | CountProposalSummary;
+
+export function hasCountItems(proposal: AnyCountProposal): proposal is CountProposalView {
+  return "items" in proposal && Array.isArray(proposal.items);
+}
+
+/**
+ * `next` with the items already read for it. The items and their wines never change for one id and digest, so they
+ * outlive a refresh. The decision never comes from `known`: status and undo are always as `next` says.
+ */
+export function carryCountItems<T extends AnyCountProposal>(known: AnyCountProposal | null | undefined, next: T): T | CountProposalView {
+  if (!known || known.id !== next.id || known.digest !== next.digest || !hasCountItems(known)) return next;
+  if (!hasCountItems(next)) return { ...next, items: known.items };
+  const wines = new Map(known.items.map((item) => [item.lotId, item.identity]));
+  return { ...next, items: next.items.map((item) => ({ ...item, identity: item.identity ?? wines.get(item.lotId) })) };
+}
+
+/** True when every item says exactly which wine it is, so a person can tell two vintages apart before deciding. */
+export const everyWineKnown = (items: readonly CountItem[]) => items.every((item) => item.identity !== undefined);
+
+export const countItemKey = (item: CountItem) => (item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`);
+
+const reading = (item: CountItem) => [
+  item.identity ? wineLabel(item.identity) : item.wineName?.trim() || "Unknown wine",
+  item.locationLabel?.trim(),
+  item.kind === "bottle" ? "open bottle" : "sealed bottles",
+].filter(Boolean).join(" · ");
+
+/** The end of an id, or all of it when another id ends the same way. */
+const shortCode = (id: string, others: readonly string[]) => (
+  others.some((other) => other !== id && other.slice(-6) === id.slice(-6)) ? id : id.slice(-6));
+
+/** Producer, wine, vintage, size and place. Codes are added only when two counted things would read the same. */
+export function countItemLabel(item: CountItem, items: readonly CountItem[]): string {
+  const label = reading(item);
+  const alike = items.filter((other) => reading(other) === label);
+  if (alike.length < 2) return label;
+  if (item.kind === "bottle") return `${label} ${shortCode(item.bottleId, alike.flatMap((other) => (other.kind === "bottle" ? [other.bottleId] : [])))}`;
+  const sealed = alike.flatMap((other) => (other.kind === "sealed" ? [other] : []));
+  const lots = new Set(sealed.map((other) => other.lotId)), places = new Set(sealed.map((other) => other.custodyLocationId));
+  return [
+    label,
+    ...(lots.size > 1 ? [`delivery ${shortCode(item.lotId, [...lots])}`] : []),
+    ...(places.size > 1 ? [`place ${shortCode(item.custodyLocationId, [...places])}`] : []),
+  ].join(" · ");
+}
+
+export const recordedAmount = (item: CountItem) => (item.kind === "bottle" ? mlWords(item.expectedRemainingMl) : `${item.expectedPackages} sealed`);
+export const countedAmount = (item: CountItem) => (item.kind === "bottle" ? mlWords(item.countedRemainingMl) : `${item.countedPackages} sealed`);
+
+/** What undoing does to one item: the count is replaced by what the records said before it. */
+export function undoEffect(item: CountItem): string {
+  const change = item.kind === "bottle" ? item.expectedRemainingMl - item.countedRemainingMl : item.expectedPackages - item.countedPackages;
+  if (change === 0) return `stays at ${recordedAmount(item)}`;
+  const amount = item.kind === "bottle" ? mlWords(Math.abs(change)) : `${Math.abs(change)} sealed`;
+  return `${change > 0 ? "puts back" : "takes off"} ${amount}, from ${countedAmount(item)} to ${recordedAmount(item)}`;
+}

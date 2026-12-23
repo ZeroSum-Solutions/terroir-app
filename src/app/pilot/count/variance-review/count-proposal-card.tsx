@@ -1,12 +1,10 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
   countDifference,
-  countItemCode,
   countedThings,
-  mlWords,
   proposalFailureMessage,
   type CountProposalSummary,
   type CountProposalView,
@@ -19,8 +17,16 @@ import {
   type CountActionOutcome,
   type VenueSelection,
 } from "./count-proposal-api";
-
-type CountBasisItem = CountProposalView["items"][number];
+import {
+  carryCountItems,
+  countItemKey,
+  countItemLabel,
+  countedAmount,
+  everyWineKnown,
+  hasCountItems,
+  recordedAmount,
+  undoEffect,
+} from "./count-items";
 
 const COUNT_STATUS_TEXT: Record<CountProposalSummary["status"], string> = {
   pending: "Waiting for a decision",
@@ -34,13 +40,6 @@ export function countStatusText(proposal: CountProposalSummary): string {
   return proposal.undoState === "undone" ? "Undone" : COUNT_STATUS_TEXT[proposal.status];
 }
 
-/** A short code is added only when two counted things would otherwise read the same. */
-function formatItemLabel(item: CountBasisItem, items: readonly CountBasisItem[]): string {
-  const code = countItemCode(item, items);
-  const label = [item.wineName?.trim() || "Unknown wine", item.locationLabel, item.kind === "bottle" ? "open bottle" : "sealed bottles"].filter(Boolean).join(" · ");
-  return code ? `${label} ${code}` : label;
-}
-
 type Props = {
   proposal: CountProposalView | CountProposalSummary;
   scope: VenueSelection;
@@ -49,10 +48,6 @@ type Props = {
   /** False only when this person is known to lack the count grant the server checks on confirm and reject. */
   canDecide?: boolean;
 };
-
-function hasCountItems(proposal: CountProposalView | CountProposalSummary): proposal is CountProposalView {
-  return "items" in proposal && Array.isArray(proposal.items);
-}
 
 /** Review card for one exact-count proposal with Confirm, Reject, Undo, and stale-version handling. */
 export function CountProposalCard({ proposal, scope, onChange, onReload, canDecide = true }: Props) {
@@ -63,13 +58,14 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
   const [reason, setReason] = useState("");
   const [notice, setNotice] = useState<{ text: string; isStale: boolean } | null>(null);
   const undoKey = useRef<string | null>(null);
+  const newest = useRef(proposal);
+  const decisions = useRef(0);
+  useEffect(() => { newest.current = proposal; }, [proposal]);
 
-  const current: CountProposalView | CountProposalSummary = hasCountItems(proposal)
-    ? proposal
-    : loadedDetail?.scopeKey === scopeKey && loadedDetail.proposal.id === proposal.id
-      ? loadedDetail.proposal
-      : proposal;
-  const items: CountBasisItem[] | null = hasCountItems(current) ? current.items : null;
+  // Only the items come from what was opened here. Whether it is decided or undone is always as the screen last read it.
+  const current = carryCountItems(loadedDetail?.scopeKey === scopeKey ? loadedDetail.proposal : null, proposal);
+  const items = hasCountItems(current) ? current.items : null;
+  const winesKnown = items !== null && everyWineKnown(items);
   const { summary } = current;
   const created = formatVenueTime(current.createdAt);
   const waiting = current.status === "pending";
@@ -80,7 +76,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
   const undoPermissionBlocked = executedActive && current.undoEligible && !current.canUndo;
 
   async function act(action: "confirm" | "reject" | "undo") {
-    if (action === "confirm" && !items) return;
+    if (action !== "reject" && !winesKnown) return;
     if (action !== "confirm" && reason.trim() === "") {
       setNotice({ text: "Add a short reason first.", isStale: false });
       return;
@@ -90,6 +86,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
     if (action !== "confirm") body.reason = reason.trim();
     if (action === "undo" && undoKey.current) body.undoKey = undoKey.current;
 
+    decisions.current += 1;
     setBusy(true);
     setNotice(null);
     const outcome: CountActionOutcome = await postCountDecision(action, scope, body);
@@ -97,8 +94,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
 
     if (outcome.kind === "done") {
       setReason("");
-      setLoadedDetail({ scopeKey, proposal: outcome.proposal });
-      onChange(outcome.proposal);
+      onChange(carryCountItems(current, outcome.proposal));
       return;
     }
     if (outcome.kind === "refused") {
@@ -110,14 +106,17 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
   }
 
   async function fetchProposalDetail(errorText: string) {
+    const asked = proposal, decided = decisions.current;
     setLoadingDetail(true);
     const result = await loadCountProposal(scope, current.id);
     setLoadingDetail(false);
     if (result.kind === "loaded") {
       setLoadedDetail({ scopeKey, proposal: result.proposal });
-      setNotice(null);
-      onChange(result.proposal);
-    } else {
+      // A decision or a refresh since this was asked for is newer, so only the items are taken from this answer.
+      const overtaken = newest.current !== asked || decisions.current !== decided;
+      if (!overtaken) setNotice(null);
+      onChange(overtaken ? carryCountItems(result.proposal, newest.current) as CountProposalView : result.proposal);
+    } else if (decisions.current === decided) {
       setNotice({ text: errorText, isStale: false });
     }
   }
@@ -128,7 +127,6 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
 
   async function reloadStaleProposal() {
     if (onReload) {
-      setLoadedDetail(null);
       setNotice(null);
       onReload();
       return;
@@ -157,35 +155,40 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
 
       {items ? (
         <ul className="flex flex-col gap-xs" aria-label="Counted items">
-          {items.map((item) => {
-            const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
-            const expectedText = item.kind === "bottle"
-              ? mlWords(item.expectedRemainingMl)
-              : `${item.expectedPackages} sealed`;
-            const observedText = item.kind === "bottle"
-              ? mlWords(item.countedRemainingMl)
-              : `${item.countedPackages} sealed`;
-            return (
-              <li key={key} className="rounded-lg border border-rule bg-surface-raised/90 p-sm text-sm">
-                <p className="break-words font-medium text-ink">{formatItemLabel(item, items)}</p>
-                <p className="mt-2xs text-ink-soft">
-                  Records say {expectedText}, counted {observedText} ({countDifference(item)})
-                </p>
-              </li>
-            );
-          })}
+          {items.map((item) => (
+            <li key={countItemKey(item)} className="rounded-lg border border-rule bg-surface-raised/90 p-sm text-sm">
+              <p className="break-words font-medium text-ink">{countItemLabel(item, items)}</p>
+              <p className="mt-2xs text-ink-soft">
+                Records say {recordedAmount(item)}, counted {countedAmount(item)} ({countDifference(item)})
+              </p>
+            </li>
+          ))}
         </ul>
       ) : (
         <div className="flex flex-wrap items-center gap-sm rounded-lg border border-rule bg-surface-raised p-sm">
           <PressButton size="sm" busy={loadingDetail} onClick={inspectCountItems}>Check the amounts</PressButton>
-          {pending ? <span className="text-xs text-ink-soft">Look at the amounts before you confirm.</span> : null}
+          {pending || undoable ? <span className="text-xs text-ink-soft">Look at the amounts before you {pending ? "confirm" : "undo"}.</span> : null}
         </div>
       )}
+      {items && !winesKnown ? (
+        <div role="status" className="flex flex-wrap items-center gap-sm rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
+          <p>The producer, vintage and size of these wines aren’t shown{pending || undoable ? `, so this can’t be ${pending ? "confirmed" : "undone"} yet` : ""}.</p>
+          <PressButton size="sm" busy={loadingDetail} onClick={inspectCountItems}>Check the wines again</PressButton>
+        </div>
+      ) : null}
 
       {current.failureCode ? (
         <p role="status" className="rounded-lg border border-risk-ink/35 bg-risk-wash p-sm text-body-sm text-risk-ink">
           {proposalFailureMessage(current.failureCode)}
         </p>
+      ) : null}
+      {undoable && items ? (
+        <div className="text-sm text-ink-soft">
+          <p className="font-medium text-ink">Undoing changes stock like this</p>
+          <ul aria-label="What undoing changes" className="mt-2xs flex flex-col gap-2xs">
+            {items.map((item) => <li key={countItemKey(item)} className="break-words">{countItemLabel(item, items)}: {undoEffect(item)}</li>)}
+          </ul>
+        </div>
       ) : null}
       {undoable && summary.undoRestoresWithNewBottles ? (
         <p className="text-sm text-ink-soft">Undoing puts the sealed bottles back as new entries in stock.</p>
@@ -197,7 +200,7 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-sm text-ink-soft">
-          This can’t be undone, because these bottles were counted or moved afterwards.
+          This can’t be undone, because this stock changed after the count. A bottle was poured, wasted, counted or moved.
         </p>
       ) : null}
       {undoPermissionBlocked ? (
@@ -220,9 +223,9 @@ export function CountProposalCard({ proposal, scope, onChange, onReload, canDeci
 
       {pending || undoable ? (
         <div className="flex flex-wrap gap-sm pt-2xs">
-          {pending ? <PressButton tone="primary" busy={busy} disabled={!items} onClick={() => act("confirm")}>Confirm count</PressButton> : null}
+          {pending ? <PressButton tone="primary" busy={busy} disabled={!winesKnown} onClick={() => act("confirm")}>Confirm count</PressButton> : null}
           {pending ? <PressButton busy={busy} onClick={() => act("reject")}>Reject</PressButton> : null}
-          {undoable ? <PressButton tone="danger" busy={busy} onClick={() => act("undo")}>Undo count</PressButton> : null}
+          {undoable ? <PressButton tone="danger" busy={busy} disabled={!winesKnown} onClick={() => act("undo")}>Undo count</PressButton> : null}
         </div>
       ) : null}
 
