@@ -29,6 +29,11 @@ async function open() {
   return container;
 }
 const find = (container: ParentNode, text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === text);
+async function startPour(container: ParentNode) {
+  await act(async () => pour(container).click());
+  const amount = container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(amount, "125"); amount.dispatchEvent(new Event("input", { bubbles: true })); });
+}
 async function click(container: ParentNode, text: string) { const found = find(container, text); if (!found) throw new Error(`Missing button ${text}`); await act(async () => found.click()); }
 const lastEntry = (container: ParentNode) => container.querySelector('[aria-label="Last entry"]')!;
 const pour = (container: ParentNode) => container.querySelector<HTMLButtonElement>(`[data-bottle-id="${bottle.bottleId}"] [data-bottle-action="pour"]`)!;
@@ -80,4 +85,9 @@ it.each([[1000, true], [1001, false]])("a delivery of %i bottles is offered for 
   expect(item.textContent).toContain(`${count} bottles`);
   expect(!!find(item, `Set up ${count} bottles`)).toBe(offered);
   expect(item.textContent!.includes("This delivery is too large to set up here. The most is 1,000 bottles.")).toBe(!offered);
+});
+it.each([[1000, true], [1001, false]])("asks to finish the bottle entry first only when that frees a setup button: %i bottles, %s", async (count, asked) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(stockWith(count))));
+  const container = await open(); await startPour(container);
+  expect(container.textContent!.includes("Finish or clear the bottle entry above first.")).toBe(asked);
 });

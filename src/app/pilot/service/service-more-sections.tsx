@@ -24,7 +24,7 @@ export function ServiceMore({ data, canAct, viewOnly, setupLots, setupDisabled, 
     <h3 id="service-more" className="border-t border-rule pt-lg text-control font-medium text-ink-soft">Stock, places and past bottles</h3>
     <MoreSection key={viewOnly ? "view-only" : "full"} title="Stock by wine" hint="Every wine here, with open and sealed bottles by place." defaultOpen={viewOnly}><VenueWineView data={data} /></MoreSection>
     {canAct ? <MoreSection title={`Set up received bottles (${setupLots.length})`} hint="Received bottles need setting up once before you can open or count them. This doesn’t change stock." forceOpen={false}>
-      {setupHint && setupLots.length ? <p role="status" className="mb-sm text-control text-ink-soft">{setupHint}</p> : null}
+      {setupHint && setupLots.some(lot => lot.packageCount <= SETUP_BOTTLES_MAX) ? <p role="status" className="mb-sm text-control text-ink-soft">{setupHint}</p> : null}
       {setupLots.length ? <ul aria-label="Received bottles to set up" className="grid gap-sm">{setupLots.map(lot => <li key={`${lot.lotId}:${lot.custodyLocationId}`} className="rounded-card border border-rule p-md">
         <p className="text-control font-medium">{lot.identity.wineName}</p>
         <p className="text-control text-ink-soft">{lot.identity.producerName} · {vintageWord(lot.identity)} · {lot.locationLabel} · {plural(lot.packageCount, "bottle")}</p>
