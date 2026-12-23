@@ -49,7 +49,29 @@ async function discardAndLeave() {
   expect(mayLeave()).toBe(true); expect(localStorage.getItem(key)).toBe(before); nothingShown();
 }
 
+/** This tab holds Label A only because the browser couldn't save it: what is saved hasn't changed since. */
+async function holdUnsaved() {
+  localStorage.setItem(key, JSON.stringify(draft("Start"))); await show(); await openForm();
+  const real = window.localStorage, full = vi.spyOn(window, "localStorage", "get").mockReturnValue({ getItem: k => real.getItem(k), setItem: () => { throw new Error("full"); }, removeItem: k => real.removeItem(k), clear: () => real.clear(), key: n => real.key(n), length: real.length });
+  await fill("Label A"); full.mockRestore(); expect(mayLeave()).toBe(false); expect(readAdviceDraft(scope)).toEqual(draft("Start"));
+}
+
 describe("held work after access was refused", () => {
+  it.each([401, 403])("asks the server again before it compares versions of a list that is too large, and hides them on a %s", async status => {
+    await hold(); answer = refuse(413, scope); await comeBack(); await press(CHECK); expect(container.textContent).toContain("This tab: Label A");
+    answer = refuse(status); await press(CHECK); nothingShown(); expect(readAdviceDraft(scope)).toEqual(draft("Label B")); await discardAndLeave();
+  });
+
+  it("asks the server again before the first comparison too", async () => {
+    await hold(); answer = refuse(413, scope); await comeBack();
+    answer = refuse(413, otherPerson); await press(CHECK); nothingShown(); expect(readAdviceDraft(scope)).toEqual(draft("Label B"));
+  });
+
+  it("is saved to its own place when nobody else is known to be here", async () => {
+    await holdUnsaved(); answer = refuse(500); await comeBack(); await press(CHECK);
+    nothingShown(); expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true);
+  });
+
   it.each([[401, "return"], [403, "return"], [401, "proposal"], [403, "proposal"]])("is hidden after a %s on a %s, until its owner's stock loads again", async (status, way) => {
     await hold(); await press(CHECK); expect(container.textContent).toContain("This tab: Label A");
     answer = refuse(status); await (way === "return" ? comeBack() : proposal());
@@ -82,6 +104,19 @@ describe("held work after access was refused", () => {
 });
 
 describe("held work beside another place or person", () => {
+  it.each([["stock is shown", () => stockOf(otherPerson)], ["their list is too large", () => refuse(413, otherPerson)]])("is never written by someone else while %s, and waits for its owner", async (_when, theirs) => {
+    await holdUnsaved(); answer = theirs(); await comeBack(); await press(CHECK);
+    nothingShown(); expect(readAdviceDraft(scope)).toEqual(draft("Start")); expect(mayLeave()).toBe(false);
+    answer = stockOf(scope); await comeBack(); await press(CHECK);
+    expect(readAdviceDraft(scope)).toEqual(draft("Label A")); expect(mayLeave()).toBe(true);
+  });
+
+  it("is hidden when someone else's stock arrives behind the screen", async () => {
+    await hold(); await press(CHECK); expect(container.textContent).toContain("This tab: Label A");
+    answer = stockOf(otherPerson); await proposal(); nothingShown();
+    await press(CHECK); nothingShown(); expect(readAdviceDraft(scope)).toEqual(draft("Label B")); await discardAndLeave();
+  });
+
   it.each([["two versions", JSON.stringify(draft("Label B"))], ["an unreadable saved copy", "{not a draft"]])("is never offered at another venue, and doesn't trap the person, with %s", async (_name, saved) => {
     await hold(saved); answer = stockOf(otherVenue); await comeBack();
     expect(container.textContent).toContain(candidate.wineName); nothingShown(); expect(find(KEEP_OWN)).toBeUndefined();

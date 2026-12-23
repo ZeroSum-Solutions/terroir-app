@@ -171,7 +171,7 @@ describe("a reconnect beside other open entries", () => {
     const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
     await type(request(), "Held dinner"); full.mockRestore();
     answer = () => { throw new TypeError("network"); }; await show(<DiscoveryClient selectionQuery={`?tenantId=${id(1)}`} />);
-    expect(container.textContent).toContain("Changes in this tab couldn't be saved"); expect(container.querySelector("textarea")).toBeNull();
+    expect(container.textContent).toContain("This tab has unsaved work"); expect(container.textContent).not.toContain("Held dinner"); expect(container.querySelector("textarea")).toBeNull();
     const reads = sent.length; await reconnect(); expect(sent).toHaveLength(reads);
     answer = () => Response.json(stockList); await show(<DiscoveryClient />); expect(request().value).toBe("Held dinner");
   });

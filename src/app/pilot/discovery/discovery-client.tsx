@@ -74,11 +74,11 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
    if(consentedBinding!==consentBinding(workspace.scope,d.task,d.query,shortlist)){resetAdvice();setError("The request or its wine facts changed. Check what will be shared and tick consent again.");return;}
    request={scope:workspace.scope,requestId:crypto.randomUUID(),task:d.task,query:d.query.trim(),consent:true,consentVersion:"wine-advice-private-v1",context:shortlistContext(shortlist)};
  }catch{if(hasDraftWork(d))holdDraft(d,undefined);setBlocked(true);resetAdvice();return;}const epoch=generation.current;busyRef.current=true;setBusy(true);setConsent(false);setResult(null);setError("");try{const r=await requestAdvice(request);if(epoch===generation.current)setResult(r);}catch(e){if(epoch===generation.current)setError(e instanceof Error?e.message:"Advice is unavailable right now.");}finally{if(epoch===generation.current){busyRef.current=false;setBusy(false);}}}
- /** Saves held work that can be saved without a question. It goes only to its own account and place, and nothing of it is shown. */
- function saveHeld(except:AdviceScope|null){for(const {draft:held,basisRaw} of [...heldDrafts.current.values()])if(!(except&&sameAdviceScope(held.scope,except))&&retryHeldAdviceDraft(held,basisRaw))releaseDraft(held);}
+ /** Saves held work that can be saved without a question, to its own account and place. Nothing of it is shown, and nobody the server names writes someone else's. */
+ function saveHeld(who:AdviceScope|null,except?:AdviceScope){for(const {draft:held,basisRaw} of [...heldDrafts.current.values()])if(!(who&&who.actorUserId!==held.scope.actorUserId)&&!(except&&sameAdviceScope(held.scope,except))&&retryHeldAdviceDraft(held,basisRaw))releaseDraft(held);}
  async function retryStorage(){if(!workspace||busyRef.current)return;const epoch=++generation.current;resetAdvice();busyRef.current=true;setBusy(true);setError("");setHeldWords("");setQuestion(null);try{
    const freshWorkspace=await loadDiscovery(selectionQuery);if(epoch!==generation.current)return;if(!sameAdviceScope(freshWorkspace.scope,workspace.scope)){setRevision(v=>v+1);return;}
-   saveHeld(workspace.scope);const record=heldDrafts.current.get(adviceStorageKey(workspace.scope));const old=record?.draft??draftRef.current;let retained:AdviceDraft;
+   saveHeld(workspace.scope,workspace.scope);const record=heldDrafts.current.get(adviceStorageKey(workspace.scope));const old=record?.draft??draftRef.current;let retained:AdviceDraft;
    const ask=(held:AdviceDraft|null)=>{setLoaded({key,workspace:freshWorkspace});setQuestion(heldQuestion(freshWorkspace.scope,held));setBlocked(true);};
    if(record||old?.journal?.status==="uncertain"){
      const recovered=old?retryHeldAdviceDraft(old,record?.basisRaw):null;if(!recovered){if(old)holdDraft(old,record?.basisRaw);ask(old);return;}retained=recovered;
@@ -86,8 +86,12 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
    else retained=openDraft(workspace.scope).draft;
    const snapshot=readAdviceDraftSnapshot(retained.scope);if(JSON.stringify(snapshot.draft)!==JSON.stringify(retained))throw new Error("Recovery changed again");draftRef.current=retained;draftRawRef.current=snapshot.raw;setDraft(retained);releaseDraft(retained);setLoaded({key,workspace:freshWorkspace});setBlocked(false);
  }catch(e){if(epoch===generation.current){if(e instanceof DiscoveryRefusedError)failed(e);else{setBlocked(true);setError(UNCHECKED);}}}finally{if(epoch===generation.current){busyRef.current=false;setBusy(false);}}}
- /** Checks held work while stock isn't shown, so a failed load never keeps the person here. Only the person the server named is asked about their own. */
- function checkHeld(){saveHeld(null);const own=confirmed&&heldDrafts.current.get(adviceStorageKey(confirmed));setQuestion(own?heldQuestion(own.draft.scope,own.draft):null);
+ /** Checks held work while stock isn't shown, so a failed load never keeps the person here. The server is asked again first, and only the person it names now is asked about their own. */
+ async function checkHeld(){if(busyRef.current)return;const epoch=++generation.current;busyRef.current=true;setBusy(true);setQuestion(null);setHeldWords("");let who:AdviceScope|null=null;
+   try{const w=await loadDiscovery(selectionQuery);if(epoch!==generation.current)return;saveHeld(w.scope);setRevision(v=>v+1);return;}
+   catch(e){if(epoch!==generation.current)return;failed(e);who=e instanceof DiscoveryRefusedError?e.scope:null;}
+   finally{if(epoch===generation.current){busyRef.current=false;setBusy(false);}}
+   saveHeld(who);const own=who&&heldDrafts.current.get(adviceStorageKey(who));setQuestion(own?heldQuestion(own.draft.scope,own.draft):null);
    setHeldWords(own?"":heldDrafts.current.size?UNCHECKED:"Your work is saved in this browser. You can leave this page.");
  }
  /** Goes on with the version that was kept, once it is really saved. Without one, the question is asked again about what is saved now. */
@@ -136,7 +140,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
 {heldWords&&<p role="status" className="mt-sm">{heldWords}</p>}{question&&<OwnHeldWork question={question} stock={workspace?availableCandidates(workspace.candidates):null} busy={busy} onChoose={chooseVersion} onKeep={keepOwn} onDiscard={discardOwn}/>}</>;
  if(!workspace)return <section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
 <p className="break-words">{error||"Loading wines in stock…"}</p>{error&&ownHeld&&<p className="mt-xs">{UNRETAINED}</p>}
-{error&&heldFor.length?<PressButton className="mt-sm" onClick={checkHeld}>Check saved work again</PressButton>:null}{error&&heldWork}
+{error&&heldFor.length?<PressButton className="mt-sm" disabled={busy} onClick={()=>void checkHeld()}>Check saved work again</PressButton>:null}{error&&heldWork}
 {error&&<div className="mt-sm flex flex-wrap gap-sm"><PressButton onClick={()=>setRevision(v=>v+1)}>Try again</PressButton>{heldFor.length
   // Signing in here would take the held work with it, so it opens beside this tab.
   ?<a className={SECONDARY_LINK} href="/pilot" target="_blank" rel="noopener">Sign in in another tab</a>
