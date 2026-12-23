@@ -5,6 +5,9 @@ import { collectionAccessSchema } from "@/domains/pilot/collection/contract";
 import { id, scope } from "@/domains/custody/fixtures.test-helper";
 import { READ_LIMIT_MS, ReadTimeoutError } from "@/lib/pilot/read-fetch";
 import { preserveAndResetCollectionDraft } from "../collection/draft-repair";
+import { loadPos } from "../count/pos-api";
+import { loadPosImportCatalog } from "../count/pos-import-api";
+import { loadMappingWorkspace } from "../count/pos-mappings-api";
 import { lookupProduct } from "../receiving/receiving-api";
 import { fetchExactPackageBottles, fetchPagedStock } from "../service/stock-browser/stock-browser-api";
 import { loadVenuePlaces } from "../service/venue-places-api";
@@ -35,6 +38,9 @@ describe("smaller reads that never answer", () => {
     ["the bottles of one wine", () => fetchExactPackageBottles({ actorUserId, scope, packageId: id(16) }), (outcome) => expect(outcome).toEqual({ kind: "unavailable" })],
     ["the receiving search", () => lookupProduct(receivingScope, "Clos"), (outcome) => expect(outcome).toMatchObject({ kind: "error" })],
     ["the list of places", () => loadVenuePlaces(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
+    ["the sales records", () => loadPos(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
+    ["the choices for a sales file", () => loadPosImportCatalog(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
+    ["the matched menu items", () => loadMappingWorkspace(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
     ["the check before a form starts over", () => preserveAndResetCollectionDraft(collection as never, "form", "{", "{}", localStorage, new AbortController().signal), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
   ])("ends %s at the limit", async (_name, read, check) => {
     const settled = vi.fn(); void read().then(settled, settled);
