@@ -9,7 +9,7 @@ const sql = (...path: string[]) => readFileSync(join(process.cwd(), "supabase", 
 const NAME = "0189_count_reversed_delivery";
 
 const COMMIT = "public.pilot_commit_count", RULE = "agent_internal.count_undo_eligible", VIEW = "agent_internal.count_view";
-const LOT = "stock_internal.lot_delivery_reversed", UNDO = "agent_internal.count_undo_reversed";
+const LOT = "stock_internal.lot_delivery_reversed", UNDO = "agent_internal.count_undo_reversed", READ = "public.pilot_read_count_deliveries";
 
 /** From the argument list to the end of the body. */
 function definition(text: string, name: string): string {
@@ -45,16 +45,18 @@ describe("migration 0189", () => {
     expect(key).toContain(`'{"undoBlock":"delivery_reversed"}'::jsonb else '{}'::jsonb end`);
     expect(without(view, key)).toBe(before[2]![1]);
   });
-  it("puts all three bodies back in the down file and drops the two checks", () => {
+  it("puts all three bodies back in the down file and drops the two checks and the read", () => {
     for (const [name, body] of before) expect(definition(down, name)).toBe(body);
-    expect(down.match(/^drop .*$/gm)).toEqual([`drop function ${UNDO}(public.agent_proposals);`, `drop function ${LOT}(uuid);`]);
+    expect(down.match(/^drop .*$/gm)).toEqual([`drop function ${UNDO}(public.agent_proposals);`, `drop function ${LOT}(uuid);`, `drop function ${READ}(uuid,uuid);`]);
     expect(down.match(/^create .*?\(/gm)).toEqual(before.map(([name]) => `create or replace function ${name}(`));
   });
-  it("gives nobody new rights: only the two new checks are touched, and only to close them", () => {
-    expect(up.match(/^create function .*?\(/gm)).toEqual([`create function ${LOT}(`, `create function ${UNDO}(`]);
+  it("closes the two new checks to everyone and opens the new read to signed-in people only", () => {
+    expect(up.match(/^create function .*?\(/gm)).toEqual([`create function ${LOT}(`, `create function ${UNDO}(`, `create function ${READ}(`]);
     expect(up.match(/^create or replace function .*?\(/gm)).toEqual(before.map(([name]) => `create or replace function ${name}(`));
-    expect(up.match(/^(grant|revoke|drop|alter) .*$/gm)).toEqual([`${LOT}(uuid)`, `${UNDO}(public.agent_proposals)`].map((name) =>
-      `revoke execute on function ${name} from public,anon,authenticated,service_role;`));
+    expect(up.match(/^(grant|revoke|drop|alter) .*$/gm)).toEqual([
+      ...[`${LOT}(uuid)`, `${UNDO}(public.agent_proposals)`].map((name) => `revoke execute on function ${name} from public,anon,authenticated,service_role;`),
+      `revoke all on function ${READ}(uuid,uuid) from public,anon,authenticated,service_role;`,
+      `grant execute on function ${READ}(uuid,uuid) to authenticated;`]);
     expect(down).not.toMatch(/^(grant|revoke|alter) /m);
   });
   it("is covered by the forward and rollback suites", () => {

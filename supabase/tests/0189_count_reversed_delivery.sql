@@ -89,6 +89,12 @@ create function pg_temp.move(n integer,p_key text,p_from uuid,p_to uuid) returns
 create function pg_temp.begin_at(n integer,p_key text,p_place uuid) returns void language sql as $$insert into count_results values('session-'||n,public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
  jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',jsonb_build_array(jsonb_build_object('lotId',pg_temp.lot(p_key),'custodyLocationId',p_place)))))$$;
 create function pg_temp.operations(n integer) returns bigint language sql stable security definer as $$select count(*) from public.stock_operations where operation_key=pg_temp.k(n)$$;
+-- What Count reads about the venue's deliveries, and which of the two lists one is in.
+create function pg_temp.facts() returns jsonb language sql stable as $$select public.pilot_read_count_deliveries('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001')$$;
+create function pg_temp.listed(p_key text) returns text language sql stable as $$select concat_ws(' ',case when f->'reversed' ? pg_temp.lot(p_key)::text then 'reversed' end,
+ case when f->'countedToZero' ? pg_temp.lot(p_key)::text then 'zero' end) from pg_temp.facts() f$$;
+create function pg_temp.guard(p_key text) returns boolean language sql stable security definer as $$select stock_internal.lot_delivery_reversed(pg_temp.lot(p_key))$$;
+create function pg_temp.rows() returns text language sql stable security definer as $$select concat_ws(' ',(select count(*) from public.stock_operations),(select count(*) from public.stock_postings),(select count(*) from public.physical_bottles))$$;
 create function pg_temp.refused(p_command text,p_name text) returns text language sql as $$select throws_ok(p_command,'22023','PHYSICAL_COUNT_DELIVERY_REVERSED',p_name)$$;
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
 -- The same person at the second venue.
@@ -98,6 +104,7 @@ select 'f1536000-0000-4000-8000-000000000021',actor_id,tenant_id,tenant_kind,sco
 insert into public.pilot_catalog_approvals(id,package_id,business_id,venue_id,source_system,source_ref,approved_by)
 select 'f1537400-0000-4000-8000-000000000021',package_id,business_id,'f1535000-0000-4000-8000-000000000002',source_system,source_ref,approved_by from public.pilot_catalog_approvals where id='f1537400-0000-4000-8000-000000000001';
 create function pg_temp.second(n integer,c jsonb) returns jsonb language sql as $$select public.pilot_commit_receipt('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002',pg_temp.k(n),c)$$;
+select is((select proacl::text from pg_proc where oid='public.pilot_read_count_deliveries(uuid,uuid)'::regprocedure),'{postgres=X/postgres,authenticated=X/postgres}','only a signed-in person may call the read');
 select is((select proacl::text from pg_proc where oid='public.pilot_commit_count(uuid,uuid,uuid,jsonb)'::regprocedure),'{postgres=X/postgres,authenticated=X/postgres}','the count command keeps its rights');
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-000000000001","role":"authenticated"}',true);
@@ -237,6 +244,50 @@ select is(pg_temp.stock('moved')||' '||pg_temp.operations(707),'0 0 0','moved an
 select lives_ok($$select pg_temp.commit_count(706,0)$$,'moved and reversed: that count can still say zero');
 select pg_temp.begin_at(708,'moved',pg_temp.k(900));
 select pg_temp.refused($$select pg_temp.commit_count(708,1)$$,'moved and reversed: nor does one begun after it');
+-- The read Count makes. It answers for these deliveries as the rule above does.
+select is(string_agg(key,', ' order by key),null,'the read and the refusal agree on every delivery') from unnest(array['first','back100','typo100','fixed100','sold100','legacy','standing','one','two','three','moved']) key
+ where (pg_temp.listed(key) like 'reversed%') is distinct from pg_temp.guard(key);
+select is(pg_temp.listed('back100')||', '||pg_temp.listed('typo100')||', '||pg_temp.listed('fixed100'),'reversed, reversed, ','taken back and replaced are listed as one fact, the replacement is not');
+select pg_temp.deliver(800,'gone',2);
+select is(pg_temp.listed('gone'),'','a delivery with bottles is in neither list');
+select pg_temp.begin_count(802,'gone',true);
+select pg_temp.commit_count(802,0);
+select is(pg_temp.listed('gone'),'zero','counted to zero, it is listed');
+select pg_temp.begin_count(804,'gone',true);
+select lives_ok($$select pg_temp.commit_count(804,2)$$,'and such a delivery can be counted again');
+select is(pg_temp.listed('gone'),'','which takes it off the list');
+insert into count_results values('waiting',pg_temp.send(810,pg_temp.wine(1,3)||'{"version":1,"kind":"receive","source_ref":"Synthetic delivery","cost":null}'));
+select is(pg_temp.listed('waiting'),'','a delivery never set up is not listed');
+select pg_temp.deliver(820,'drunk',1);
+insert into count_results values('open822',pg_temp.serve(822,'drunk','open','{"preservationMethod":"none"}'));
+insert into count_results values('pour823',pg_temp.serve(823,'drunk','pour',(select jsonb_build_object('amountMl',s.remaining_ml) from public.pilot_stock_bottles s where s.lot_id=pg_temp.lot('drunk') and s.status='open')));
+select is(pg_temp.stock('drunk')||' '||pg_temp.listed('drunk'),'0 1 ','nor is one whose bottles were finished: those are still on record');
+insert into count_results values('rows',to_jsonb(pg_temp.rows()));
+insert into count_results values('facts',pg_temp.facts());
+select is(pg_temp.facts(),pg_temp.r('facts'),'read again it gives the same answer');
+select is(to_jsonb(pg_temp.rows()),pg_temp.r('rows'),'and writes nothing');
+select is(public.pilot_read_count_deliveries('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002')->'reversed',jsonb_build_array(pg_temp.lot('second-in')),'another venue answers with its own deliveries only');
+-- A shelf with a standing delivery and one taken back after it, counted as one line.
+select pg_temp.deliver(830,'stands',6);
+select pg_temp.deliver(832,'later',2);
+insert into count_results values('later-back',pg_temp.send(834,pg_temp.reverse('later')));
+insert into count_results values('session-836',public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(836),jsonb_build_object('version',2,'bottleIds','[]'::jsonb,
+ 'lotLocations',(select jsonb_agg(jsonb_build_object('lotId',pg_temp.lot(key),'custodyLocationId',pg_temp.r('home'))) from unnest(array['stands','later']) key))));
+create function pg_temp.shelf(p_stands integer,p_later integer) returns jsonb language sql as $$select pg_temp.send_count(836,c||jsonb_build_object('sealedEntries',(select jsonb_agg(e||jsonb_build_object('targetPackages',
+ case when e->>'lotId'=pg_temp.lot('later')::text then p_later else p_stands end)) from jsonb_array_elements(c->'sealedEntries') e))) from pg_temp.command(836,0,null) c$$;
+insert into count_results values('rows-before',to_jsonb(pg_temp.rows()));
+select pg_temp.refused($$select pg_temp.shelf(7,1)$$,'one extra on each is refused');
+select is(pg_temp.stock('stands')||' '||pg_temp.stock('later'),'6 6 0 0','as a whole');
+select is(to_jsonb(pg_temp.rows()),pg_temp.r('rows-before'),'with no row left behind');
+select lives_ok($$select pg_temp.shelf(8,0)$$,'both extra on the standing delivery is accepted');
+select is(pg_temp.stock('stands')||' '||pg_temp.stock('later'),'8 8 0 0','and stock is as counted');
+-- Who may not read it.
+select throws_ok($$select public.pilot_read_count_deliveries('f1534000-0000-4000-8000-000000000001',null)$$,'42501','COUNT_DELIVERIES_DENIED','a read without a venue is refused');
+select throws_ok($$select public.pilot_read_count_deliveries('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000099')$$,'42501','COUNT_DELIVERIES_DENIED','so is a venue this person has no access to');
+reset role;
+update public.scope_grants set can_view_catalog=false where id='f1536000-0000-4000-8000-000000000021';
+set local role authenticated;
+select throws_ok($$select public.pilot_read_count_deliveries('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000002')$$,'42501','COUNT_DELIVERIES_DENIED','and a venue whose stock this person may not see');
 reset role;
 select lives_ok('set constraints all immediate','deferred integrity');
 select * from finish();

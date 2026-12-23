@@ -23081,6 +23081,7 @@ end $$;
 -- own, and an answered key, a stale count, a wrong venue and a bad command get the answer they had before.
 -- Undoing an assistant count that lowered a reversed delivery would raise it again: that undo is no longer offered, and
 -- the view says so in "undoBlock", a key it has only then. Rights are unchanged; the two new checks are for the owner only.
+-- Count reads what it needs to know about the venue's deliveries from one new function, for a signed-in person with stock access.
 
 -- The lot's own receipt, found through the line it came in on, was reversed.
 create function stock_internal.lot_delivery_reversed(p_lot_id uuid) returns boolean
@@ -23167,3 +23168,30 @@ language sql stable security definer set search_path='' as $$
    from jsonb_array_elements(p.basis->'lots') l join jsonb_array_elements(p.binding->'sealed') x
     on x->>'lotId'=l->>'lotId' and x->>'custodyLocationId'=l->>'custodyLocationId'
    left join jsonb_array_elements(p.basis->'display'->'lots') d on d->>'lotId'=l->>'lotId' and d->>'custodyLocationId'=l->>'custodyLocationId')) end $$;
+-- For Count, one venue's deliveries in one read: those taken back or replaced, on which nothing more can be counted, and
+-- those set up before that hold nothing now, sealed or opened, which can be counted again. Lot ids only; it writes nothing.
+create function public.pilot_read_count_deliveries(p_tenant_id uuid,p_venue_id uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare res jsonb;
+begin
+ if auth.role() is distinct from 'authenticated' or auth.uid() is null or p_tenant_id is null or p_venue_id is null
+ or not coalesce(scope_internal.scope_capability(p_tenant_id,p_venue_id,'catalog'),false) then
+ raise exception using errcode='42501',message='COUNT_DELIVERIES_DENIED';end if;
+ with lots as (
+  select sb.lot_id,rl.receipt_id,sum(sb.quantity)=0 as is_empty from public.custody_locations c
+  join public.stock_accounts a on a.custody_location_id=c.id and a.kind in ('available_sealed','opened_packages') and a.unit_kind='package'
+  join public.stock_balances sb on sb.account_id=a.id join public.stock_lots l on l.id=sb.lot_id
+  join public.receipt_line_dispositions d on d.id=l.origin_disposition_id join public.receipt_lines rl on rl.id=d.receipt_line_id
+  where c.tenant_id=p_tenant_id and c.venue_id=p_venue_id and rl.owner_tenant_id=p_tenant_id and rl.venue_id=p_venue_id group by sb.lot_id,rl.receipt_id
+ ),facts as (
+  select lots.lot_id,lots.is_empty,exists(select 1 from public.stock_movements received join public.stock_movements undone
+   on undone.reverses_movement_id=received.id and undone.kind='reverse' where received.receipt_id=lots.receipt_id and received.kind='receive') as reversed from lots)
+ select jsonb_build_object('version',1,'tenantId',p_tenant_id,'venueId',p_venue_id,
+  'reversed',coalesce(jsonb_agg(f.lot_id order by f.lot_id) filter (where f.reversed),'[]'::jsonb),
+  'countedToZero',coalesce(jsonb_agg(f.lot_id order by f.lot_id) filter (where f.is_empty and not f.reversed
+   and exists(select 1 from public.physical_bottles b where b.lot_id=f.lot_id)),'[]'::jsonb)) into res from facts f;
+ return res;
+end $$;
+revoke all on function public.pilot_read_count_deliveries(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.pilot_read_count_deliveries(uuid,uuid) to authenticated;
+notify pgrst,'reload schema';

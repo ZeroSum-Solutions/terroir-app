@@ -1,4 +1,5 @@
--- Puts the 0168 count command and the 0172 undo rule and view back, word for word, then drops the two checks.
+-- Puts the 0168 count command and the 0172 undo rule and view back, word for word, then drops the two checks and
+-- Count's read.
 -- Rights never changed and no stored row does.
 create or replace function public.pilot_commit_count(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
@@ -56,3 +57,5 @@ language sql stable security definer set search_path='' as $$
    left join jsonb_array_elements(p.basis->'display'->'lots') d on d->>'lotId'=l->>'lotId' and d->>'custodyLocationId'=l->>'custodyLocationId')) end $$;
 drop function agent_internal.count_undo_reversed(public.agent_proposals);
 drop function stock_internal.lot_delivery_reversed(uuid);
+drop function public.pilot_read_count_deliveries(uuid,uuid);
+notify pgrst,'reload schema';
