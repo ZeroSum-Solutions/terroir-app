@@ -15,7 +15,10 @@ export class ReadTimeoutError extends Error {
   constructor() { super(READ_TIMEOUT_MESSAGE); this.name = "ReadTimeoutError"; }
 }
 
-export type ReadInit = Omit<RequestInit, "method" | "body"> & { method?: "GET"; body?: never };
+export type ReadInit = Omit<RequestInit, "method" | "body"> & { method?: "GET"; body?: never;
+  /** Called right before every request that is really sent, also one sent again after a pause. */
+  onSend?: () => void;
+};
 
 /**
  * The limit covers the answer's body as well as its first byte: the timer is left running, because
@@ -23,9 +26,9 @@ export type ReadInit = Omit<RequestInit, "method" | "body"> & { method?: "GET"; 
  * the caller's own reason and never as a timeout.
  */
 export async function readFetch(url: string, init: ReadInit = {}, limitMs = READ_LIMIT_MS): Promise<Response> {
-  const { signal: caller, ...rest } = init;
+  const { signal: caller, onSend, ...rest } = init;
   if ((rest.method ?? "GET") !== "GET" || rest.body !== undefined) throw new TypeError("readFetch only reads; send writes with fetch");
-  return limitRead((signal) => fetchUnlessPaused(url, rest, signal), caller, limitMs);
+  return limitRead((signal) => fetchUnlessPaused(url, rest, signal, onSend), caller, limitMs);
 }
 
 /** While any of these is on, no read goes out. */
@@ -54,7 +57,7 @@ export function pauseReads(): () => void {
   };
 }
 
-async function fetchUnlessPaused(url: string, init: Omit<ReadInit, "signal">, signal: AbortSignal): Promise<Response> {
+async function fetchUnlessPaused(url: string, init: Omit<ReadInit, "signal" | "onSend">, signal: AbortSignal, onSend?: () => void): Promise<Response> {
   for (;;) {
     while (held) await held.over;
     signal.throwIfAborted();
@@ -63,6 +66,7 @@ async function fetchUnlessPaused(url: string, init: Omit<ReadInit, "signal">, si
     signal.addEventListener("abort", () => read.abort(signal.reason), { once: true });
     unanswered.add(read);
     try {
+      onSend?.();
       return await fetch(url, { ...init, signal: read.signal });
     } catch (error) {
       // Only a pause stops the read without its caller or limit.

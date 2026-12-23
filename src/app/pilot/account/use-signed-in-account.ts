@@ -41,9 +41,11 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
   useEffect(() => {
     const controller = new AbortController();
     readRef.current = controller;
-    const check = startCheck();
-    void readAccount(controller.signal).then((next) => {
+    // Numbered when it is sent: one that a sign-out held back or stopped may be answered about someone else.
+    let sent = 0;
+    void readAccount(controller.signal, () => { sent = startCheck(); }).then((next) => {
       if (controller.signal.aborted) return;
+      const check = sent || startCheck();
       // Another screen's newer check was answered first, so this one asks again.
       if (isOvertaken(check, next.kind === "ready" ? next.account.accountId : null)) return setRevision((value) => value + 1);
       // Someone else than before starts every screen over, through the listener above.
@@ -69,9 +71,9 @@ export function heldAccount(state: AccountState): HeldAccount | null {
   return state.kind === "loading" ? state.held : null;
 }
 
-async function readAccount(signal: AbortSignal): Promise<AccountState> {
+async function readAccount(signal: AbortSignal, onSend: () => void): Promise<AccountState> {
   try {
-    const response = await readFetch("/api/pilot/account", { cache: "no-store", signal });
+    const response = await readFetch("/api/pilot/account", { cache: "no-store", signal, onSend });
     if (response.status === 401) return { kind: "signed-out" };
     const parsed = response.ok ? signedInAccountSchema.safeParse(await response.json()) : null;
     return parsed?.success ? { kind: "ready", account: parsed.data } : { kind: "unavailable" };

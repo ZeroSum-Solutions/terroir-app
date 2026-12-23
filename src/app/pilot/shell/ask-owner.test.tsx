@@ -4,25 +4,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { chatServer, jsonResponse, scopeOf } from "@/components/pilot-assistant/chat-fetch.test-helper";
 import { PROPOSAL, proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { pauseReads, READ_LIMIT_MS } from "@/lib/pilot/read-fetch";
 import { AccountScreen } from "../account/account-screen";
 import { WorkspaceNavigation } from "../workspace-navigation";
 
-const route = vi.hoisted(() => ({ pathname: "/pilot/today" }));
-vi.mock("next/navigation", () => ({ usePathname: () => route.pathname, useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+const route = vi.hoisted(() => ({ pathname: "/pilot/today", query: "" }));
+vi.mock("next/navigation", () => ({ usePathname: () => route.pathname, useSearchParams: () => new URLSearchParams(route.query), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 
 const { businessId, venueId } = scopeOf();
 const venue = { kind: "business", tenantId: businessId, tenantName: "Example Group", venueId, venueName: "Cellar Bar North",
   capabilities: { receive: true, correct: true, service: true, count: true, collection: false } };
 const FIRST = "a0000000-0000-4000-8000-000000000001", SECOND = "a0000000-0000-4000-8000-000000000002";
-const person = (accountId: string) => () => Response.json({ accountId, email: "someone@example.test" });
-const refused = () => new Response(null, { status: 503 });
+const person = (accountId: string) => () => Response.json({ accountId, email: accountId === FIRST ? "first@example.test" : "second@example.test" });
+const refused = () => new Response(null, { status: 503 }), ended = () => new Response(null, { status: 401 });
 /** An account read that waits until the test answers it. */
 function held() {
   let done!: (response: Response) => void;
   return { answer: () => new Promise<Response>((resolve) => { done = resolve; }), reply: (response: Response) => act(async () => done(response)) };
 }
 
+let venues: typeof venue[];
+/** How many account reads were sent. */
+let reads: number;
 let account: () => Response | Promise<Response>;
 let container: HTMLElement;
 let root: Root;
@@ -32,7 +36,7 @@ const show = (pathname: string) => act(async () => {
   root.render(<><WorkspaceNavigation />{pathname === "/pilot/account" ? <AccountScreen /> : null}</>);
 });
 const press = (name: string) => act(async () => {
-  [...container.querySelectorAll("button")].find((item) => item.getAttribute("aria-label") === name || item.textContent?.trim() === name)!.click();
+  [...container.querySelectorAll("button")].find((item) => item.getAttribute("aria-label") === name || item.textContent?.trim() === name || item.querySelector("span span")?.textContent === name)!.click();
 });
 const drawer = () => container.querySelector<HTMLElement>('[data-testid="global-ask-drawer"]');
 const box = () => drawer()!.querySelector<HTMLInputElement>('input[placeholder^="Ask about"]')!;
@@ -45,18 +49,24 @@ const cameBack = () => act(async () => { window.dispatchEvent(new CustomEvent("t
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   window.dispatchEvent(new Event("terroir:session-changed"));
+  route.query = ""; venues = [venue]; reads = 0;
   account = refused;
   const server = chatServer();
   server.turn.mockImplementation(() => jsonResponse({ scope: scopeOf(), conversation: { id: "c0000000-0000-0000-0000-000000000001", turn: 1 }, message: "Here’s a delivery to check.",
     result: { kind: "proposal", text: "Here’s a delivery to check.", proposal: proposalView({ id: PROPOSAL, status: "pending" }) } }));
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    if (url === "/api/pilot/account") return account();
-    return url === "/api/pilot/workspaces" ? Response.json({ contexts: [venue] }) : server.fetch(url, init);
+    if (url === "/api/pilot/account") {
+      reads += 1;
+      // As in a browser, a read that is stopped fails at once.
+      const stopped = new Promise<never>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true }));
+      return Promise.race([account(), stopped]);
+    }
+    return url === "/api/pilot/workspaces" ? Response.json({ contexts: venues }) : server.fetch(url, init);
   });
   container = document.createElement("div"); document.body.append(container);
   root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 
 describe("whose Ask Terroir this is", () => {
   it("starts over when the page first learns who is here after it was used", async () => {
@@ -94,22 +104,59 @@ describe("whose Ask Terroir this is", () => {
     await press("Ask Terroir"); await type("Receive six bottles.");
     await slow.reply(person(FIRST)());
     expect(drawer()!.hidden).toBe(false); expect(box().value).toBe("Receive six bottles.");
+    // Also through a check that starts after it was opened.
+    account = person(FIRST);
+    await show("/pilot/account");
+    expect(reads).toBe(3);
+    expect(drawer()!.hidden).toBe(false); expect(box().value).toBe("Receive six bottles.");
+  });
+
+  it("starts over when a sign-out stopped the check that was running, and the one sent after it names someone else", async () => {
+    account = held().answer;
+    await show("/pilot/today");
+    await press("Ask Terroir"); await type("Receive six bottles."); await press("Close Ask Terroir");
+    // The sign-out fails, so nothing tells this page that anyone changed.
+    let resume!: () => void;
+    await act(async () => { resume = pauseReads(); });
+    account = person(SECOND);
+    await act(async () => resume());
+    expect(reads).toBe(2);
+    await press("Ask Terroir");
+    expect(box().value).toBe("");
   });
 });
 
 describe("an account answer that a newer check overtook", () => {
   const email = () => container.querySelector('[data-testid="signed-in-email"]')!.textContent;
+  const DRAFT = `terroir:pilot-setup:${SECOND}:draft`;
 
-  it.each([["the person before", person(FIRST)], ["a failure", refused], ["an ended sign-in", () => new Response(null, { status: 401 })]])("changes nothing on another screen when it is %s", async (_, late) => {
+  it.each([["the person before", person(FIRST)], ["a failure", refused], ["an ended sign-in", ended]])("changes nothing on another screen when it is %s", async (_, late) => {
     const changes = vi.fn(); window.addEventListener("terroir:session-changed", changes);
     const menu = held(); account = menu.answer;
     await show("/pilot/today");
     account = person(SECOND);
     await show("/pilot/account");
+    sessionStorage.setItem(DRAFT, "typed");
+    const again = held(); account = again.answer;
     await menu.reply(late());
+    // The menu asks again, and says nothing until that is answered.
+    expect(email()).toBe("Checking…");
+    await again.reply(person(SECOND)());
     window.removeEventListener("terroir:session-changed", changes);
-    expect(changes).not.toHaveBeenCalled();
-    // The menu asked again, and shows who is here now.
-    expect(email()).toBe("someone@example.test");
+    expect(email()).toBe("second@example.test");
+    expect(changes).not.toHaveBeenCalled(); expect(sessionStorage.getItem(DRAFT)).toBe("typed");
+  });
+
+  it("settles as unavailable when a check never got to be sent", async () => {
+    account = person(FIRST);
+    await show("/pilot/today");
+    vi.useFakeTimers();
+    const resume = pauseReads();
+    try {
+      reads = 0;
+      await cameBack();
+      await act(async () => { await vi.advanceTimersByTimeAsync(READ_LIMIT_MS); });
+      expect(reads).toBe(0); expect(email()).toBe("Can't show this right now");
+    } finally { resume(); vi.useRealTimers(); }
   });
 });
