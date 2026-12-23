@@ -207,6 +207,9 @@ describe("a delivery the server or the list says no to", () => {
     answers = [kind]; past = [{ packageId: id(401), sourceRef: "INV-7" }]; await load(invoice); await checkAll(); await click("Save 3 wines to stock");
     // The look before saving read past receipts too. That was before the refusal, so it does not count.
     expect(posts).toHaveLength(1); expect(text()).toContain("1 waiting for an answer · 2 not saved yet"); expect(find("Open row 2 for changes")).toBeUndefined();
+    // One way on, everywhere on the page: nothing asks to send it again, or says that it stays locked until it is saved.
+    for (const other of ["Send it again", "Send this receipt again", "try again", "stay locked until"]) expect(document.body.textContent).not.toContain(other);
+    expect(find("Retry saved receipt")).toBeUndefined(); expect(find("Send row 2 again")).toBeUndefined(); expect(text()).toContain("Look at its past receipts in the delivery list");
     past = null; await click("Look at past receipts for row 2"); expect(find("Open row 2 for changes")).toBeUndefined();
     past = [{ packageId: id(401), sourceRef: "INV-7" }]; await click("Look at past receipts for row 2");
     expect(container.querySelector("[data-stuck-row]")!.textContent).toContain("Opening the row sends nothing. If this delivery is already in stock, open the row and don’t save it again.");

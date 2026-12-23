@@ -78,7 +78,7 @@ describe("saving a delivery row by row", () => {
   });
   it("keeps a first request that is refused as invalid, because another window may have sent it too", async () => {
     const { ports, sent, steps } = refusing(3, "invalid");
-    expect(await run([row(2), row(3), row(4)], ports)).toMatchObject({ saved: 1, refused: [], stopped: { sourceRow: 3, stuck: true, message: "Check the product. An earlier try may already be in stock." } });
+    expect(await run([row(2), row(3), row(4)], ports)).toMatchObject({ saved: 1, refused: [], stopped: { sourceRow: 3, stuck: true, message: "This receipt can’t be saved as it is. An earlier try may already be in stock." } });
     expect(sent.map((item) => item.operationKey)).toEqual([id(202)]); expect(steps).not.toContain("release 3");
   });
   it("opens a waiting row again when its approval is gone, but not when its details are refused", async () => {

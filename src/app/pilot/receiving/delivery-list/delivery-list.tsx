@@ -17,7 +17,7 @@ import { ListRow } from "./list-row";
 import { loadWineReceipts, winesOf } from "./past-receipts";
 import { repeatWarnings, type RepeatWarning } from "./repeat-invoice";
 import { SaveCheck } from "./save-check";
-import { isChecked, isWaiting, type SaveResult } from "./save-run";
+import { isChecked, isWaiting, stuckRow, type SaveResult } from "./save-run";
 import { StuckRow } from "./stuck-row";
 import { useSuggestions } from "./use-suggestions";
 
@@ -81,7 +81,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   const rest = waiting && result?.stopped?.sourceRow === waiting.sourceRow && batch.rows.has(waiting.id) ? open.filter((row) => agreed(row) && isChecked(row) && isReady(row)) : [];
   // Any row that changes, here or in the entry form, can turn another one into a repeat.
   const checking = check && check.stamp === stampOf(rows) ? check : null;
-  const stuck = result?.stopped?.stuck && waiting?.status === "prepared" && waiting.sourceRow === result.stopped.sourceRow ? waiting : null;
+  const stuck = stuckRow(rows, result);
   const latest = useRef({ delivery, save, rows, blocked: false });
   useEffect(() => { latest.current = { delivery, save, rows, blocked: locked || delivery.blocked || costOpen || waiting !== null }; });
   const numbers = new Set(open.map((row) => row.sourceRef.trim()));
@@ -181,7 +181,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
       </div>
       <p role="status" className="text-body-sm text-ink-soft">{note || `${ticked.length} of ${open.length} selected.`}</p>
     </> : null}
-    <div className="grid gap-sm">{rows.map((row) => <ListRow key={row.id} row={row} match={suggestions.of(row)} looking={suggestions.state === "loading"} ticked={ticks.has(row.id)} locked={still} inForm={delivery.draft?.activeRowId === row.id}
+    <div className="grid gap-sm">{rows.map((row) => <ListRow key={row.id} row={row} match={suggestions.of(row)} looking={suggestions.state === "loading"} stuck={!costOpen && row.id === stuck?.id} ticked={ticks.has(row.id)} locked={still} inForm={delivery.draft?.activeRowId === row.id}
       onTick={(on) => tick([row.id], on)} onChange={(patch) => change([row.id], () => patch)} onSearch={() => { setCheck(null); delivery.select(row.id); }}
       onChoose={(candidate) => change([row.id], (item) => ({ candidate, operationKey: item.operationKey ?? crypto.randomUUID() }))}
       missing={isMissing(row) ? <MissingWine key={String(isSubstitution(row))} scope={scope} ownership={ownership} facts={factsOf(row, named, Boolean(suggestions.of(row)?.suggestions.length))} locked={still} slot={slotFor(scope.venueId, row.id, isSubstitution(row))}

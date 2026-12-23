@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { CsvReview } from "./csv-review";
-import { isWaiting } from "./delivery-list/save-run";
+import { isWaiting, stuckRow } from "./delivery-list/save-run";
 import { useAnswerGuard } from "../setup/setup-api";
 import { forgetSearchTyping, MissingFromSearch } from "./missing-wine/missing-from-search";
 import { ReceiptHistory } from "./receipt-history";
@@ -70,6 +70,8 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
   const denied = access.kind === "known" && !access.canReceive;
   // A kept receipt with no waiting row in the list goes first: the browser keeps one copy, so another row could not be sent.
   const strayCopy = pending !== null && !costOpen && !delivery.draft?.rows.some(isWaiting);
+  // A row that can't be saved as it is has one way on, in the delivery list, so nothing here may ask to send it again.
+  const stuck = pending && !savingList && !costOpen && !recoveryBlocked && !denied ? stuckRow(delivery.draft?.rows ?? [], listSave?.result) : null;
   const listLocked = busy || recoveryBlocked || denied || strayCopy || Boolean(cost.draft);
   const searchLocked = busy || pending !== null || recoveryBlocked || rowLocked || denied;
   const guarded = cost.retentionUncertain || cost.outstanding > 0 || cost.phase !== "idle" || Boolean(delivery.blocked && delivery.draft);
@@ -106,10 +108,11 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       {(pending || recoveryBlocked) && !savingList ? (
         <p role="status" className="text-body-sm text-grey">
           {recoveryBlocked ? "This browser couldn’t keep or check your receiving entries, so nothing more can be sent yet."
+            : stuck ? `Row ${stuck.sourceRow} can’t be saved as it is. Look at its past receipts in the delivery list before anything else is saved.`
             : "The receipt below isn’t confirmed as recorded. Send it again before starting another."}
         </p>
       ) : null}
-      {pending && !savingList ? <PendingReceipt pending={pending} venueName={scope.venueName} /> : null}
+      {pending && !savingList && !stuck ? <PendingReceipt pending={pending} venueName={scope.venueName} /> : null}
       {lookup?.kind === "ambiguous" ? <MatchList lookup={lookup} disabled={searchLocked} headingRef={resultHeadingRef} onChoose={chooseCandidate} /> : null}
       {lookup?.kind === "not_found" ? (
         <div className="space-y-md">
@@ -120,7 +123,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       {denied ? <p role="status" className="text-body-sm text-grey">Your receiving access at this venue has ended. {pending || rowLocked || cost.boundPending
         ? "The save below may already be in stock. Ask an owner to restore your access, then send it again."
         : "Keep this page open until your entries below are kept."}</p> : null}
-      {savingList ? null : <ReceiptForm receiving={receiving} scope={scope} rowLocked={rowLocked} ended={denied} headingRef={resultHeadingRef} onConfirm={confirm} />}
+      {savingList || stuck ? null : <ReceiptForm receiving={receiving} scope={scope} rowLocked={rowLocked} ended={denied} headingRef={resultHeadingRef} onConfirm={confirm} />}
       <RecordedReceipt receiving={receiving} scope={scope} headingRef={resultHeadingRef}
         onAnother={() => { receiveAnother(); document.getElementById("receiving-query")?.focus(); }} />
 

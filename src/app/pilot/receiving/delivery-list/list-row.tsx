@@ -11,19 +11,19 @@ import { countWords, differsWords, hasDifference, wineWords } from "./list-words
 import { isWaiting } from "./save-run";
 
 type Props = {
-  row: DeliveryRow; match: RowMatchView | null; looking: boolean; ticked: boolean; locked: boolean; inForm: boolean;
+  row: DeliveryRow; match: RowMatchView | null; looking: boolean; stuck: boolean; ticked: boolean; locked: boolean; inForm: boolean;
   onTick: (ticked: boolean) => void; onChange: (patch: DeliveryPatch) => void; onChoose: (candidate: LookupCandidateView) => void; onSearch: () => void;
   /** What to do when the wine is not on the wine list. */ missing?: ReactNode;
 };
 const FIELDS = [["planned", "Ordered"], ["arrived", "Arrived"], ["accepted", "Accepted into stock"], ["excluded", "Turned away"]] as const;
 
-function finished(row: DeliveryRow): string | null {
+function finished(row: DeliveryRow, stuck: boolean): string | null {
   if (row.receipt || row.legacyReceiptId) return `Saved to stock: ${countWords(row)}${row.candidate ? ` of ${wineWords(row.candidate)}` : ""}.`;
   if (row.status === "zero") return "None accepted. Nothing was added to stock.";
-  return isWaiting(row) ? "Not confirmed as saved yet. Send this receipt again." : null;
+  return isWaiting(row) ? `Not confirmed as saved yet. ${stuck ? "Look at its past receipts above." : "Send this receipt again."}` : null;
 }
 
-function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch, missing }: Omit<Props, "ticked" | "onTick" | "onChange">) {
+function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch, missing }: Omit<Props, "stuck" | "ticked" | "onTick" | "onChange">) {
   const others = (match?.suggestions ?? []).filter(({ candidate }) => candidate.packageId !== row.candidate?.packageId || candidate.approvalId !== row.candidate?.approvalId);
   const chosen = match?.suggestions.find(({ candidate }) => candidate.packageId === row.candidate?.packageId);
   const [changing, setChanging] = useState(false);
@@ -46,9 +46,9 @@ function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch, 
 
 /** One line of the delivery: tick it, check its wine, and say what differs. */
 export function ListRow(props: Props) {
-  const { row, ticked, locked, onTick, onChange } = props;
+  const { row, stuck, ticked, locked, onTick, onChange } = props;
   const [open, setOpen] = useState(false), panel = useId();
-  const done = finished(row), issues = done ? [] : deliveryIssues(row), pack = done ? null : packNotation(row.sourceProduct) ?? caseWord(row.sourceProduct), name = row.sourceProduct || row.product;
+  const done = finished(row, stuck), issues = done ? [] : deliveryIssues(row), pack = done ? null : packNotation(row.sourceProduct) ?? caseWord(row.sourceProduct), name = row.sourceProduct || row.product;
   return <article className="rounded-card border border-rule p-md" data-delivery-row={row.sourceRow}>
     {done ? <h4 className="break-words text-control">Row {row.sourceRow}: {name}</h4>
       : <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" className="focus-ring h-5 w-5 shrink-0" checked={ticked} disabled={locked} onChange={(event) => onTick(event.target.checked)} />

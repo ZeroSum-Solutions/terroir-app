@@ -38,6 +38,9 @@ export type SavePorts = {
 };
 
 export const isWaiting = (row: DeliveryRow) => row.status === "prepared" || row.status === "legacy_pending";
+/** The waiting row that the last save stopped at and that sending again can't help. Past receipts are its only way on. */
+export const stuckRow = (rows: readonly DeliveryRow[], result: SaveResult | null | undefined) =>
+  result?.stopped?.stuck ? rows.find((row) => row.status === "prepared" && row.sourceRow === result.stopped?.sourceRow) ?? null : null;
 /** Someone checked exactly these numbers, and nothing changed since. */
 export const isChecked = (row: DeliveryRow) => row.status === "review" && row.confirmedRevision === row.revision;
 
@@ -99,7 +102,8 @@ export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string
       continue;
     }
     if (outcome.kind === "conflict" || outcome.kind === "error" && outcome.refused) {
-      return stop(row, `${outcome.message} An earlier try may already be in stock.`, false, row.status !== "legacy_pending");
+      // The server's words for invalid details ask to try again, which can't help here.
+      return stop(row, `${outcome.kind === "conflict" ? outcome.message : "This receipt can’t be saved as it is."} An earlier try may already be in stock.`, false, row.status !== "legacy_pending");
     }
     if (outcome.kind !== "recorded") return stop(row, `${outcome.message} This receipt may already be in stock, and sending it again won’t add it twice.`);
     if (!ports.acknowledge(kept.submission, outcome.receipt)) {
