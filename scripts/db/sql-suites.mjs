@@ -35,6 +35,7 @@ export const FORWARD_SQL_SUITES = [
   "supabase/tests/0176_service_write_offs.sql",
   "supabase/tests/0177_write_off_guards.sql",
   "supabase/tests/0178_batch_setup_and_move.sql",
+  "supabase/tests/0184_batch_integrity.sql",
   "supabase/tests/agent_catalog_search.test.sql",
   "supabase/tests/agent_count_proposals.test.sql",
   "supabase/tests/agent_conversation_state.test.sql",
