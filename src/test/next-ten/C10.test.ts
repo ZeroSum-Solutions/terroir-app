@@ -81,7 +81,7 @@ describe("C10 source: exact bounded count coverage", () => {
     for (const receipt of [{ ...session, selector: { ...session.selector, bottleIds: [id(999)] } }, { ...session, scope: { ...scope, venueId: id(999) } },
       { ...session, bottles: [] }, { ...session, bottles: [...session.bottles, session.bottles[0]] }, { ...session, version: 1 }]) expect(matchesPhysicalReceipt(request, receipt)).toBe(false);
   });
-  it("reloads exact reviewed operation identities and archives only after explicit resolution", () => {
+  it("reloads exact reviewed operation identities and replans only after explicit resolution", () => {
     const storage = new TestStorage(); const record = plan(observedStock(1)); record.slices[0].reviewed = true;
     const raw = saveCountPlan(storage, record, null); expect(readCountPlan(storage, id(90), scope).raw).toBe(raw);
     const session = sessionFor(record); bindCountPlanSession(storage, id(90), scope, session);
@@ -90,7 +90,7 @@ describe("C10 source: exact bounded count coverage", () => {
     resolveCountPlanSession(storage, id(90), scope, session, true);
     const completed = readCountPlan(storage, id(90), scope); expect(completed.plan?.slices[0].countOperationKey).toBe(record.slices[0].countOperationKey);
     replaceResolvedCountPlan(storage, plan(observedStock(2)), completed.raw);
-    expect([...storage.values.values()]).toContain(completed.raw);
+    expect([...storage.values.values()]).not.toContain(completed.raw);
     const original = readCountPlan(storage, id(90), scope).raw!;
     storage.setItem(countPlanKey(id(91), scope), original);
     expect(() => readCountPlan(storage, id(91), scope)).toThrow();

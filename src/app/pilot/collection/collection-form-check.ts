@@ -12,6 +12,8 @@ export type CheckedField = (typeof CHECKED_FIELDS)[number];
 export type FieldProblems = Partial<Record<CheckedField, string>>;
 
 const MAX_SOURCE_LENGTH = 400;
+/** The ledger refuses these in a reference. The edges are trimmed away before sending, so only inner ones count. */
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** A whole number written in digits and inside the limits, or null. */
 function wholeNumber(value: string, min: number, max: number): number | null {
@@ -40,7 +42,8 @@ export function checkCollectionStep(step: CollectionStep, draft: CollectionFormD
   const note = (field: CheckedField, problem: string | undefined) => { if (problem) problems[field] = problem; };
   if (step !== "location") {
     note("consent", draft.consent ? undefined : "Tick this box to agree before saving.");
-    note("source", textProblem(draft.source, "Say where these details came from, such as the label.", MAX_SOURCE_LENGTH));
+    note("source", textProblem(draft.source, "Say where these details came from, such as the label.", MAX_SOURCE_LENGTH)
+      ?? (CONTROL_CHARACTER.test(draft.source.trim()) ? "Use plain text here, with no tabs or line breaks." : undefined));
   }
   const consent = { sourceRef: draft.source, consent: true, consentVersion: "collection-v1" } as const;
 
