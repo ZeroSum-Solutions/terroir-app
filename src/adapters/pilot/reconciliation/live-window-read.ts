@@ -78,7 +78,7 @@ export async function fetchVenueRecords(
     readScopedPages(
       client, "stock_movements",
       "id,owner_tenant_id,venue_id,receipt_id,kind,occurred_at,reverses_movement_id",
-      "id", movementRowSchema, scope, { inFilter: { column: "kind", values: ["receive", "reverse"] } },
+      "id", movementRowSchema, scope, { narrow: (query) => query.in("kind", ["receive", "reverse"]) },
     ),
     readScopedPages(
       client, "pilot_v1_approved_catalog",
@@ -108,9 +108,7 @@ export function fetchEventsBetween(
   client: ReceivingDb, scope: CustodyScope, from: string, through: string,
 ): Promise<PhysicalEventRow[]> {
   return readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
-    inFilter: { column: "event_kind", values: WINDOW_EVENT_KINDS },
-    gteFilter: { column: "occurred_at", value: from },
-    lteFilter: { column: "occurred_at", value: through },
+    narrow: (query) => query.in("event_kind", WINDOW_EVENT_KINDS).gte("occurred_at", from).lte("occurred_at", through),
   });
 }
 

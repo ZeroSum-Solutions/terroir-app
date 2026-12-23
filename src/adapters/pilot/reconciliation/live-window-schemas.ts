@@ -9,6 +9,8 @@ export type ReconciliationReadErrorCode =
   | "reconciliation_scope_mismatch"
   | "reconciliation_cursor_invalid"
   | "reconciliation_limit_exceeded"
+  /** Rows kept arriving while they were read, so no complete set was seen. Trying again can help. */
+  | "reconciliation_records_changed"
   | "reconciliation_session_unknown";
 
 export class ReconciliationReadError extends Error {

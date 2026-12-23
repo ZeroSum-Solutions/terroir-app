@@ -2,6 +2,7 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import { micros, type ReconciliationInput } from "@/domains/pilot/reconciliation/contract";
 import type { ReceivingDb } from "../receiving-catalog";
 import { parseInstant } from "./live-window-assemble";
+import type { ReadQuery } from "./live-window-complete-read";
 import { readScopedPages } from "./live-window-read-pages";
 import {
   pourCompRowSchema,
@@ -19,17 +20,15 @@ const MAX_LOSSES = 50_000;
 export async function readWindowLosses(
   client: ReceivingDb, scope: CustodyScope, bounds: { openingAt: string; cutoff: string },
 ): Promise<Losses> {
-  const within = (column: string) => ({
-    gteFilter: { column, value: bounds.openingAt }, lteFilter: { column, value: bounds.cutoff }, maxRows: MAX_LOSSES,
-  });
+  const within = (query: ReadQuery, column: string) => query.gte(column, bounds.openingAt).lte(column, bounds.cutoff);
   const [writeOffs, comps] = await Promise.all([
     readScopedPages(
       client, "stock_movements", "id,owner_tenant_id,venue_id,kind,reason_code,occurred_at",
-      "id", writeOffMovementRowSchema, scope, { eqFilter: { kind: "write_off" }, ...within("occurred_at") },
+      "id", writeOffMovementRowSchema, scope, { narrow: (query) => within(query.eq("kind", "write_off"), "occurred_at"), maxRows: MAX_LOSSES },
     ),
     readScopedPages(
       client, "pilot_pour_comps", "id,owner_tenant_id,venue_id,pour_event_id,recorded_at",
-      "id", pourCompRowSchema, scope, within("recorded_at"),
+      "id", pourCompRowSchema, scope, { narrow: (query) => within(query, "recorded_at"), maxRows: MAX_LOSSES },
     ),
   ]);
   return { writeOffs, comps };

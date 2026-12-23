@@ -1,7 +1,9 @@
 import type { z } from "zod";
 
 import type { CustodyScope } from "@/domains/custody/contract";
+import { chunked, inTurns } from "../pos-window-read";
 import type { ReceivingDb } from "../receiving-catalog";
+import { readComplete, type ReadQuery, type ReadRefusal } from "./live-window-complete-read";
 import {
   eventRowSchema,
   lotRowSchema,
@@ -10,11 +12,10 @@ import {
   type CountReconciliationRow,
   type LotHistoryRow,
   type PhysicalEventRow,
+  type ReconciliationReadErrorCode,
 } from "./live-window-schemas";
 
 export const MAX_ROWS_PER_TABLE = 10_000;
-export const PAGE_SIZE = 1000;
-const CHUNK_SIZE = 100;
 
 export const EVENT_COLUMNS = "id,operation_id,owner_tenant_id,venue_id,bottle_id,lot_id,custody_location_id,"
   + "event_kind,before_state,after_state,occurred_at,reverses_event_id,movement_id";
@@ -24,13 +25,19 @@ export const LOT_PROJECTION = "id,owner_tenant_id,package_id,package_volume_ml,o
   + "line:receipt_lines!receipt_line_dispositions_receipt_line_id_owner_tenant_id_fkey!inner(id,owner_tenant_id,venue_id,received_package_id,received_packages,identity_snapshot,receipt_id,"
   + "receipt:receipts!receipt_lines_receipt_id_owner_tenant_id_venue_id_fkey!inner(id,owner_tenant_id,venue_id,received_at)))";
 
+const REFUSALS: Record<ReadRefusal, ReconciliationReadErrorCode> = {
+  unavailable: "reconciliation_read_unavailable",
+  too_many: "reconciliation_limit_exceeded",
+  cursor: "reconciliation_cursor_invalid",
+  changed: "reconciliation_records_changed",
+};
+export const refuseRead = (reason: ReadRefusal) => new ReconciliationReadError(REFUSALS[reason]);
+
 export type ScopedPageOptions = {
   ownerColumn?: string;
   venueColumn?: string;
-  eqFilter?: Record<string, string>;
-  inFilter?: { column: string; values: readonly string[] };
-  gteFilter?: { column: string; value: string };
-  lteFilter?: { column: string; value: string };
+  /** Filters beside the owner and venue ones, which are always applied. */
+  narrow?: (query: ReadQuery) => ReadQuery;
   maxRows?: number;
 };
 
@@ -40,6 +47,7 @@ function parseRow<T>(schema: z.ZodType<T>, raw: unknown): T {
   return parsed.data;
 }
 
+/** Every matching row of one of the venue's tables. More than `maxRows` is refused, never cut. */
 export async function readScopedPages<T extends Record<string, unknown>>(
   client: ReceivingDb,
   table: string,
@@ -51,59 +59,35 @@ export async function readScopedPages<T extends Record<string, unknown>>(
 ): Promise<T[]> {
   const ownerColumn = options.ownerColumn ?? "owner_tenant_id";
   const venueColumn = options.venueColumn ?? "venue_id";
-  const rows: T[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    let query = client.from(table).select(columns)
-      .eq(ownerColumn, scope.tenantId)
-      .eq(venueColumn, scope.venueId);
-    if (options.eqFilter) {
-      for (const [col, val] of Object.entries(options.eqFilter)) query = query.eq(col, val);
-    }
-    if (options.inFilter) query = query.in(options.inFilter.column, [...options.inFilter.values]);
-    if (options.gteFilter) query = query.gte(options.gteFilter.column, options.gteFilter.value);
-    if (options.lteFilter) query = query.lte(options.lteFilter.column, options.lteFilter.value);
-    query = query.order(key).range(0, PAGE_SIZE - 1);
-    if (cursor) query = query.gt(key, cursor);
-    const { data, error } = await query;
-    if (error || !Array.isArray(data)) throw new ReconciliationReadError("reconciliation_read_unavailable");
-    if (rows.length + data.length > (options.maxRows ?? MAX_ROWS_PER_TABLE)) {
-      throw new ReconciliationReadError("reconciliation_limit_exceeded");
-    }
-    if (data.length === 0) return rows;
-    for (const item of data) {
-      const parsed = parseRow(schema, item);
-      if (parsed[ownerColumn] !== scope.tenantId || parsed[venueColumn] !== scope.venueId) {
+  return readComplete({
+    client, table, columns, key, keyOf: (row) => String(row[key]), maxRows: options.maxRows ?? MAX_ROWS_PER_TABLE,
+    refuse: refuseRead,
+    narrow: (query) => {
+      const own = query.eq(ownerColumn, scope.tenantId).eq(venueColumn, scope.venueId);
+      return options.narrow ? options.narrow(own) : own;
+    },
+    parse: (item) => {
+      const row = parseRow(schema, item);
+      if (row[ownerColumn] !== scope.tenantId || row[venueColumn] !== scope.venueId) {
         throw new ReconciliationReadError("reconciliation_scope_mismatch");
       }
-      const next = String(parsed[key]);
-      if (cursor && next <= cursor) throw new ReconciliationReadError("reconciliation_cursor_invalid");
-      cursor = next;
-      rows.push(parsed);
-    }
-  }
+      return row;
+    },
+  });
 }
 
 export async function readHistoricalLots(client: ReceivingDb, scope: CustodyScope): Promise<LotHistoryRow[]> {
-  const rows: LotHistoryRow[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    let query = client.from("stock_lots").select(LOT_PROJECTION)
+  return readComplete({
+    client, table: "stock_lots", columns: LOT_PROJECTION, key: "id", keyOf: (row) => row.id,
+    maxRows: MAX_ROWS_PER_TABLE, refuse: refuseRead,
+    narrow: (query) => query
       .eq("owner_tenant_id", scope.tenantId)
       .eq("disposition.owner_tenant_id", scope.tenantId)
       .eq("disposition.line.owner_tenant_id", scope.tenantId)
       .eq("disposition.line.venue_id", scope.venueId)
       .eq("disposition.line.receipt.owner_tenant_id", scope.tenantId)
-      .eq("disposition.line.receipt.venue_id", scope.venueId)
-      .order("id").range(0, PAGE_SIZE - 1);
-    if (cursor) query = query.gt("id", cursor);
-    const { data, error } = await query;
-    if (error || !Array.isArray(data)) throw new ReconciliationReadError("reconciliation_read_unavailable");
-    if (rows.length + data.length > MAX_ROWS_PER_TABLE) {
-      throw new ReconciliationReadError("reconciliation_limit_exceeded");
-    }
-    if (data.length === 0) return rows;
-    for (const item of data) {
+      .eq("disposition.line.receipt.venue_id", scope.venueId),
+    parse: (item) => {
       const r = parseRow(lotRowSchema, item);
       const d = r.disposition;
       const l = d.line;
@@ -113,60 +97,47 @@ export async function readHistoricalLots(client: ReceivingDb, scope: CustodyScop
         || r.package_id !== l.received_package_id || l.identity_snapshot.package_id !== r.package_id) {
         throw new ReconciliationReadError("reconciliation_scope_mismatch");
       }
-      if (cursor && r.id <= cursor) throw new ReconciliationReadError("reconciliation_cursor_invalid");
-      cursor = r.id;
-      rows.push(r);
-    }
-  }
+      return r;
+    },
+  });
 }
 
 export async function readSessionReconciliations(
   client: ReceivingDb,
   sessionIds: readonly string[],
 ): Promise<CountReconciliationRow[]> {
-  if (sessionIds.length === 0) return [];
   const allowed = new Set(sessionIds);
-  const out: CountReconciliationRow[] = [];
-  for (let i = 0; i < sessionIds.length; i += CHUNK_SIZE) {
-    const chunk = sessionIds.slice(i, i + CHUNK_SIZE);
-    const { data, error } = await client.from("pilot_count_reconciliations")
-      .select("session_id,operation_id,observed_at")
-      .in("session_id", chunk)
-      .order("session_id");
-    if (error || !Array.isArray(data)) throw new ReconciliationReadError("reconciliation_read_unavailable");
-    for (const item of data) {
+  return inTurns(chunked(sessionIds).map((chunk) => () => readComplete({
+    client, table: "pilot_count_reconciliations", columns: "session_id,operation_id,observed_at",
+    key: "session_id", keyOf: (row) => row.session_id, maxRows: MAX_ROWS_PER_TABLE, refuse: refuseRead,
+    narrow: (query) => query.in("session_id", chunk),
+    parse: (item) => {
       const row = parseRow(reconciliationRowSchema, item);
       if (!allowed.has(row.session_id)) throw new ReconciliationReadError("reconciliation_scope_mismatch");
-      out.push(row);
-    }
-  }
-  return out;
+      return row;
+    },
+  })));
 }
 
+/** Every row of a venue table whose `column` holds one of `values`. Each list is read to its end. */
+export async function readScopedByValues<T extends Record<string, unknown>>(
+  client: ReceivingDb, table: string, columns: string, schema: z.ZodType<T>, scope: CustodyScope,
+  column: keyof T & string, values: readonly string[],
+): Promise<T[]> {
+  const allowed = new Set(values);
+  const rows = await inTurns(chunked([...allowed].sort()).map((chunk) => () =>
+    readScopedPages(client, table, columns, "id", schema, scope, { narrow: (query) => query.in(column, chunk) })));
+  if (rows.some((row) => !allowed.has(String(row[column])))) throw new ReconciliationReadError("reconciliation_scope_mismatch");
+  return rows;
+}
+
+/** The events with these ids. One that cannot be read is refused, never left out. */
 export async function readReferencedEvents(
-  client: ReceivingDb,
-  scope: CustodyScope,
-  ids: readonly string[],
+  client: ReceivingDb, scope: CustodyScope, ids: readonly string[],
 ): Promise<PhysicalEventRow[]> {
-  if (ids.length === 0) return [];
-  const allowed = new Set(ids);
-  const out: PhysicalEventRow[] = [];
-  for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
-    const chunk = ids.slice(i, i + CHUNK_SIZE);
-    const { data, error } = await client.from("physical_stock_events")
-      .select(EVENT_COLUMNS)
-      .eq("owner_tenant_id", scope.tenantId)
-      .eq("venue_id", scope.venueId)
-      .in("id", chunk)
-      .order("id");
-    if (error || !Array.isArray(data)) throw new ReconciliationReadError("reconciliation_read_unavailable");
-    for (const item of data) {
-      const row = parseRow(eventRowSchema, item);
-      if (row.owner_tenant_id !== scope.tenantId || row.venue_id !== scope.venueId || !allowed.has(row.id)) {
-        throw new ReconciliationReadError("reconciliation_scope_mismatch");
-      }
-      out.push(row);
-    }
+  const rows = await readScopedByValues(client, "physical_stock_events", EVENT_COLUMNS, eventRowSchema, scope, "id", ids);
+  if (rows.length !== new Set(ids).size) {
+    throw new ReconciliationReadError("reconciliation_read_unavailable", "referenced_event_missing");
   }
-  return out;
+  return rows;
 }
