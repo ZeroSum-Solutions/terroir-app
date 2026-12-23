@@ -262,8 +262,11 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
    * The database checks only the deliveries in this count. The bottles outside it, which a person may have taken off a
    * whole-shelf number, are read again here: when they changed, nothing is sent and those lines lose their tick.
    */
-  async function outsideStillAsShown(current: CountForm): Promise<boolean> {
+  async function outsideStillAsShown(current: CountForm, unchanged: () => boolean): Promise<boolean> {
     const fresh = await readStockNow(data.actorUserId, scope);
+    // Another tab may have gone on meanwhile: what it saved since is not this answer's to replace.
+    if (!stillUnsent()) return false;
+    if (!unchanged()) { setNotice({ message: "Something changed while stock was being checked, so nothing was sent. Look over the count, then record it again.", tone: "risk" }); return false; }
     if (!fresh) {
       setNotice({ message: "Stock couldn’t be checked just before recording, so nothing was sent. Your numbers and ticks are saved. Try again.", tone: "risk" }); return false;
     }
@@ -290,8 +293,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       const request=countRequestFromForm(form,operationKey), guard = requestGuard(request);
       if (form.session.lots.length) {
         checkingRef.current = true; setChecking(true); setNotice({ message: "Checking stock before recording…", tone: "retained" });
-        if (!await outsideStillAsShown(form)) return;
-        if (!guard(request)) { setNotice({ message: "Something changed while stock was being checked, so nothing was sent. Look over the count, then record it again.", tone: "risk" }); return; }
+        if (!await outsideStillAsShown(form, () => guard(request))) return;
       }
       // What was said about a tick or an edit no longer holds once the count goes out: the outcome speaks for itself.
       setNotice({ message: "", tone: "retained" }); resendAsked.current = "";

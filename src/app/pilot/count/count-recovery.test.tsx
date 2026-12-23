@@ -177,6 +177,18 @@ describe("two tabs with one count", () => {
     expect(second.said()).toContain("This count was sent or changed in another tab"); expect(readCountForm(localStorage, user, scope)).not.toBeNull(); expect(plan().slices[0].status).toBe("active");
     await act(async () => release()); expect(first.said()).toContain(RECORDED); expect(journal()?.status).toBe("confirmed");
   });
+  it.each(["looked at the shelf again", "sent the count"])("writes nothing from a stock check that ends after the other tab has %s", async what => {
+    const first = await tab(); await first.start(); await first.type(SEALED, "3"); await first.tick(); const second = what === "sent the count" ? await tab() : null;
+    let release!: () => void; const hold = new Promise<void>(resolve => { release = resolve; }), answer = fetch, late = stock(4);
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => { vi.stubGlobal("fetch", answer); void url; void init; await hold; return Response.json(late); });
+    await first.press("Record count"); expect(first.said()).toContain("Checking stock before recording");
+    if (second) { answers = ["lost"]; await second.press("Record count"); expect(counts()).toHaveLength(1); }
+    else { now = stock(1); const other = await tab(); await other.tick(); }
+    const key = countOutsideKey(readCountForm(localStorage, user, scope)!), before = localStorage.getItem(key), sentBefore = counts().length; expect(before).toContain(second ? ":2}" : ":1}");
+    await act(async () => release());
+    expect(localStorage.getItem(key)).toBe(before); expect(counts()).toHaveLength(sentBefore);
+    expect(first.said()).toContain(second ? "This count was sent or changed in another tab" : "Something changed while stock was being checked, so nothing was sent");
+  });
   it("takes no number and no tick for a count the other tab has sent", async () => {
     const first = await tab(); await first.start(); const second = await tab(), third = await tab(); await first.tick(); answers = ["lost"]; await first.press("Record count");
     const form = localStorage.getItem(countFormKey(user, scope));
