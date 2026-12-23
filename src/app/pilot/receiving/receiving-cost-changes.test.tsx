@@ -1,11 +1,13 @@
 import { act, useLayoutEffect, type FormEvent } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof import("./receive-access-api")>(), loadReceiveAccess: async () => ({ canReceive: true, canCorrect: true }) }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/receiving", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn() }) }));
 import { approvalGone, receivingServer, testId, testPartition, testScope, unavailable, type CostWrite } from "./receiving-server.test-helper";
 import { ReceivingClient } from "./receiving-client";
+import { CostRetentionRetry } from "./receiving-cost-review";
 import { useReceiving } from "./use-receiving";
 
 const event = { preventDefault() {} } as FormEvent<HTMLFormElement>;
@@ -100,9 +102,15 @@ describe("a cost another window changed", () => {
     expect(value.cost.conflict).toBeNull(); expect(value.cost.blocked).toBe(false); expect(server.open()?.draft.costAmount).toBe("12.00");
   });
 
-  it("answers no, and writes nothing, when there is no kept cost to try again", async () => {
-    await mount(); await sixReds(); await act(async () => value.cost.setAmount("12"));
-    await act(async () => { expect(await value.cost.retryRetention()).toBe(false); }); expect(server.writes).toEqual([]);
+  it("keeps a new price typed here when another window discarded the cost, and offers no second try", async () => {
+    await mount(); await sixReds(); await price("12.00");
+    const kept = server.open()!; server.write({ action: "abandon", id: kept.id, expectedRevision: kept.revision });
+    await price("13.00"); expect(value.cost.blocked).toBe(true); expect(renderToStaticMarkup(<CostRetentionRetry cost={value.cost} />)).toContain("Try keeping the cost again");
+    await act(async () => { expect(await value.cost.retryRetention()).toBe(true); });
+    expect(server.open()).toBeFalsy(); expect(value.cost.draft).toMatchObject({ costAmount: "13.00", costConfirmed: false });
+    expect(renderToStaticMarkup(<CostRetentionRetry cost={value.cost} />)).toBe("");
+    await act(async () => value.cost.setConfirmed(true));
+    expect(server.open()?.draft.costAmount).toBe("13.00"); expect(server.open()?.id).not.toBe(kept.id);
   });
 });
 
