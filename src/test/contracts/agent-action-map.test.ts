@@ -182,7 +182,7 @@ describe("the real data wording", () => {
     expect(flat).not.toContain("It reads text markers and does not parse the code");
     expect(flat).toContain("The assistant's only write path is its runtime transport allowlist");
     expect(flat).not.toContain("can only reach what its runtime transport allowlist names");
-    expect(all).toContain("`agent/turn` is not in the route policy on main (`src/lib/pilot/route-policy.ts`), so it answers 404 until that policy entry lands");
+    expect(all).toContain("`agent/turn` is in the route policy (`src/lib/pilot/route-policy.ts`), so people reach it from Ask Terroir");
     expect(all).toContain("`pageExtensions` set in a module that the root config imports and spreads");
     expect(all).toContain("builds the method name at run time");
     expect(flat).not.toContain("A rowed route file of another name or place fails the test until that inventory reads it");

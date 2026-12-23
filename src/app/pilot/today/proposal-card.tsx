@@ -59,6 +59,7 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
   const [notice, setNotice] = useState("");
   const [reason, setReason] = useState("");
   const [cost, setCost] = useState<string | null>(null);
+  const [costFailed, setCostFailed] = useState(false);
   // Retained across retries: a repeated undo with this key replays, never doubles.
   const undoKey = useRef<string | null>(null);
   const { summary } = proposal;
@@ -88,10 +89,11 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
   }
 
   async function showCost() {
-    setLoadingCost(true);
+    setLoadingCost(true); setCostFailed(false);
     try {
       const answer = await loadCost(scope, proposal.id);
-      setCost(answer ? formatCost(answer.cost) ?? "No cost on this proposal." : "Cost is not available to you.");
+      if (answer.kind === "unavailable") { setCostFailed(true); return; }
+      setCost(answer.kind === "loaded" ? formatCost(answer.cost.cost) ?? "No cost on this proposal." : "Cost is not available to you.");
     } finally {
       setLoadingCost(false);
     }
@@ -121,7 +123,10 @@ export function ProposalCard({ proposal, scope, onChange, canDecide = true }: Pr
         </p>
       ) : null}
       {summary.hasCost && proposal.createdByMe ? (
-        <p className="text-body-sm text-ink">{cost ?? <PressButton size="sm" busy={loadingCost} onClick={showCost}>Show cost</PressButton>}</p>
+        <div className="flex flex-wrap items-center gap-sm text-body-sm text-ink">
+          {cost ?? <PressButton size="sm" busy={loadingCost} onClick={showCost}>Show cost</PressButton>}
+          {costFailed ? <p role="alert">The cost couldn’t load. Try again.</p> : null}
+        </div>
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">

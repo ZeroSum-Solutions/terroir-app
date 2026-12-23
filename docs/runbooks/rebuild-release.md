@@ -171,14 +171,29 @@ node scripts/release/pilot-readiness.mjs \
 Omit `--skip-env` when running inside the target runtime shell to also verify required
 environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
 `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,
-`NEXT_PUBLIC_APP_URL`) without printing secret values.
+`NEXT_PUBLIC_APP_URL`, `TERROIR_CLIENT_ADDRESS_HEADER`) without printing secret values.
+
+### Sign-in settings on a hosted project
+
+- Before the first deployment, set `TERROIR_CLIENT_ADDRESS_HEADER=x-real-ip` on Railway.
+  Without it every visitor shares five sign-in tries a minute.
+- Then check that the host overwrites that header. Use a made-up email and two networks.
+  From network A, send five sign-ins, each with a different forged `X-Real-IP`. Within the
+  same minute, send one without a forged header from A: it must be refused with 429. Send
+  one from network B: it must not be. If A is not refused, forged values are counted. If B is
+  refused too, the header arrives doubled or unreadable and all visitors share one allowance.
+- Keep one replica. The sign-in limits are held in memory, so each replica counts alone.
+- In Supabase Auth, turn on secure password change and set the minimum password length to 8.
+  `supabase/config.toml` sets them for the local stack only.
+- Supabase Auth limits sign-ins by address and sees only this server's. Raise that limit, or
+  add its IP address forwarding (a code change that needs a secret key), before real use.
 
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0177`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0178`) applied cleanly on the isolated candidate database.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
 - [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.

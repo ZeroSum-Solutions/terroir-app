@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { workspacesSchema, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { announcePilotSessionChange, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
+import { useRetryOnReconnect } from "./shell/connection-notice";
 import { WorkspaceHome } from "./home/workspace-home";
 import { PressButton } from "@/components/terroir-ui/press-button";
 
@@ -28,7 +30,7 @@ export function PilotClient() {
     readController.current?.abort(); const controller = new AbortController(); readController.current = controller;
     setState({ kind: "loading" }); setSelection(null);
     try {
-      const response = await fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
+      const response = await readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal });
       const parsed = response.ok ? workspacesSchema.safeParse(await response.json().catch(() => null)) : null;
       if (epoch !== generation.current) return;
       setState(response.status === 401 ? { kind: "signed-out" } : response.status === 403 ? { kind: "denied" } : response.ok && parsed?.success ? { kind: "ready", contexts: parsed.data.contexts } : { kind: "unavailable" });
@@ -41,14 +43,17 @@ export function PilotClient() {
     window.addEventListener("terroir:session-changed", changed);
     return () => { active = false; requests.current++; controller.current?.abort(); window.removeEventListener("terroir:session-changed", changed); };
   }, [load]);
+  useRetryOnReconnect(state.kind === "unavailable", () => void load());
   useEffect(() => { if (interacted.current) headingRef.current?.focus(); }, [state.kind, selection]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); readController.current?.abort(); const epoch = ++generation.current; interacted.current = true;
     const formElement = event.currentTarget; const form = new FormData(formElement); setSubmitting(true);
     try {
-      const response = await fetch("/api/pilot/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
+      const response = await fetch("/api/pilot/session", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", redirect: "error", body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
       formElement.reset();
+      const answer: unknown = response.ok ? await response.json() : null;
+      if (response.ok && (!answer || typeof answer !== "object" || !("authenticated" in answer) || answer.authenticated !== true)) throw new Error("Sign-in rejected");
       if (response.ok) {
         const current = epoch === generation.current;
         announcePilotSessionChange();
@@ -84,7 +89,7 @@ export function PilotClient() {
       <section className={CARD}>
         <h1 className="font-serif text-heading-sm focus-ring" ref={headingRef} tabIndex={-1}>Sign in to Terroir</h1>
         <p className="mt-xs text-control text-ink-soft">Use the email and password you were given.</p>
-        <form className="mt-lg space-y-md" onSubmit={signIn}>
+        <form method="post" className="mt-lg space-y-md" onSubmit={signIn}>
           <label className="block text-body-sm font-medium text-ink" htmlFor="pilot-email">
             Email
             <input className={INPUT} id="pilot-email" name="email" type="email" autoComplete="username" required />

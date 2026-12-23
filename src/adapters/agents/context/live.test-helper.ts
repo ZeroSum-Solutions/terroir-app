@@ -118,7 +118,7 @@ export function venueGrantIdOf(fixture: PilotFreshFixture, name: PilotFreshActor
   return id;
 }
 
-const RAISABLE = new Set(["can_service", "can_count"]);
+const RAISABLE = new Set(["can_service", "can_count", "can_manage_places", "can_place_sealed"]);
 
 /**
  * Turns capability flags on for the actor's venue grant at this venue and puts
@@ -126,7 +126,7 @@ const RAISABLE = new Set(["can_service", "can_count"]);
  * killed first, `pnpm verify:phase` restores the journaled prior values.
  */
 export function raiseGrantFlags(
-  fixture: PilotFreshFixture, name: PilotFreshActorName, venueId: string, flags: ("can_service" | "can_count")[],
+  fixture: PilotFreshFixture, name: PilotFreshActorName, venueId: string, flags: ("can_service" | "can_count" | "can_manage_places" | "can_place_sealed")[],
 ): void {
   if (flags.length === 0 || flags.some((flag) => !RAISABLE.has(flag))) throw new Error("unsupported grant flag");
   const grantId = venueGrantIdOf(fixture, name, venueId);

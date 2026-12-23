@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 150,
+    "extensionDiscoveredCount": 156,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -607,6 +607,12 @@
       "semanticAliasContext": []
     },
     {
+      "operationId": "api:GET:/api/pilot/agent/conversations",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
       "operationId": "api:GET:/api/pilot/agent/conversations/{param}",
       "classification": "extension",
       "concreteRequirementId": null,
@@ -656,6 +662,12 @@
     },
     {
       "operationId": "api:POST:/api/pilot/agent/turn",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/brief",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []
@@ -757,6 +769,12 @@
       "semanticAliasContext": []
     },
     {
+      "operationId": "api:POST:/api/pilot/places/batch",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
       "operationId": "api:GET:/api/pilot/pos",
       "classification": "extension",
       "concreteRequirementId": null,
@@ -788,6 +806,12 @@
     },
     {
       "operationId": "api:POST:/api/pilot/pos/mappings",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/purchasing",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []
@@ -838,6 +862,12 @@
       "classification": "extension",
       "concreteRequirementId": null,
       "operationId": "api:GET:/api/pilot/receiving/lookup",
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/receiving/match",
+      "classification": "extension",
+      "concreteRequirementId": null,
       "semanticAliasContext": []
     },
     {
@@ -896,6 +926,12 @@
     },
     {
       "operationId": "api:GET:/api/pilot/stock/export",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/stock/open-age",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []

@@ -5,6 +5,7 @@ import { ActionIsland } from "@/components/terroir-ui/action-island";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { parseHistoricalBottlePage, type HistoricalBottlePage, type HistoricalBottleSummary } from "@/domains/custody/bottle-history-catalog";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { BottleHistory } from "./bottle-history";
 import { bottleStatusWord, plural, refsFor, timeInSentence, vintageWord } from "./service-words";
 import { scopeQuery } from "./physical-client-api";
@@ -41,7 +42,7 @@ function HistoricalBottleList({ actorUserId, scope, onChoose }: BrowserProps) {
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await fetch(`/api/pilot/physical/history/bottles${scopeQuery({ businessId: tenantId, venueId })}${after ? `&after=${encodeURIComponent(after)}` : ""}`,
+        const response = await readFetch(`/api/pilot/physical/history/bottles${scopeQuery({ businessId: tenantId, venueId })}${after ? `&after=${encodeURIComponent(after)}` : ""}`,
           { cache: "no-store", signal: controller.signal });
         if (controller.signal.aborted) return;
         if (response.status === 401 || response.status === 403) { setResolved({ identity, kind: "denied" }); return; }
