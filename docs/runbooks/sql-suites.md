@@ -20,7 +20,9 @@ The rows that do accumulate on the shared stack come from the live Vitest suites
 `pnpm verify:phase` (retained pilot runs keep immutable ledger rows on purpose; see
 "Maintenance of retained and leftover runs" in [local-stack.md](local-stack.md)), not from
 these modes. The multi-session concurrency drills under `scripts/local/` are separate
-scripts and are not part of `db:test:concurrency`.
+scripts and are not part of `db:test:concurrency`. So is the one for 0182, which commits
+synthetic rows and removes them:
+`bash scripts/local/candidate-env.sh node scripts/db/account-race.mjs`.
 
 ## Forward: safe to repeat on the shared stack
 
