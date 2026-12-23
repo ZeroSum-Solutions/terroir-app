@@ -9,6 +9,7 @@ import {
   readSessionReconciliations,
   type ScopedPageOptions,
 } from "./live-window-read-pages";
+import { readWindowLosses } from "./live-window-losses";
 import {
   catalogRowSchema,
   eventRowSchema,
@@ -23,13 +24,7 @@ import {
 } from "./live-window-schemas";
 
 const COUNT_EVENT_KINDS = ["count", "sealed_count"] as const;
-/**
- * `write_off` is not here yet, so a standing write-off is not a named loss in the window and
- * the bottle it ended fails the coverage check. Read it, map it and let it end the bottle in
- * `hasComparableCoverage` before the service route accepts write-offs
- * (src/test/contracts/write-off-route-order.test.ts holds that order).
- */
-export const WINDOW_EVENT_KINDS = ["count", "sealed_count", "open", "close", "pour", "waste", "undo"] as const;
+export const WINDOW_EVENT_KINDS = ["count", "sealed_count", "open", "close", "pour", "waste", "write_off", "undo"] as const;
 
 export type WindowReadBounds = {
   openingAt?: string;
@@ -102,7 +97,7 @@ export async function fetchWindowReconciliationData(
       lteFilter: { column: "occurred_at", value: bounds.cutoff },
     };
 
-  const [events, lots, movements, catalog, observations, links] = await Promise.all([
+  const [events, lots, movements, catalog, observations, links, losses] = await Promise.all([
     readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, eventOptions),
     readHistoricalLots(client, scope),
     fullWindow
@@ -131,6 +126,9 @@ export async function fetchWindowReconciliationData(
         "id", linkRowSchema, scope,
       )
       : Promise.resolve([]),
+    bounds.openingAt && includePos
+      ? readWindowLosses(client, scope, { openingAt: bounds.openingAt, cutoff: bounds.cutoff })
+      : Promise.resolve({ writeOffs: [], comps: [] }),
   ]);
 
   if (bounds.openingAt) {
@@ -156,6 +154,9 @@ export async function fetchWindowReconciliationData(
         missing.add(link.physical_event_id);
       }
     }
+    for (const comp of losses.comps) {
+      if (!seenEventIds.has(comp.pour_event_id)) missing.add(comp.pour_event_id);
+    }
     if (missing.size > 0) {
       const extras = await readReferencedEvents(client, scope, [...missing].sort());
       for (const extra of extras) {
@@ -167,5 +168,5 @@ export async function fetchWindowReconciliationData(
     }
   }
 
-  return { sessions, reconciliations, events, lots, movements, observations, links, catalog };
+  return { sessions, reconciliations, events, lots, movements, ...losses, observations, links, catalog };
 }

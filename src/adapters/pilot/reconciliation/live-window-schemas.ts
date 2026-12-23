@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { custodyId } from "@/domains/custody/contract";
+import { writeOffReasonSchema } from "@/domains/custody/write-off";
 import { posObservationSchema } from "@/domains/pilot/pos/contract";
 
 export type ReconciliationReadErrorCode =
@@ -29,7 +30,7 @@ export const eventRowSchema = z.object({
   bottle_id: custodyId.nullable(), lot_id: custodyId, custody_location_id: custodyId.optional(),
   event_kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "sealed_count", "write_off"]),
   before_state: z.unknown(), after_state: z.unknown(), occurred_at: z.string(),
-  reverses_event_id: custodyId.nullable(),
+  reverses_event_id: custodyId.nullable(), movement_id: custodyId.nullish(),
 });
 
 const identitySnapshotSchema = z.object({
@@ -54,6 +55,16 @@ export const lotRowSchema = z.object({
 export const movementRowSchema = z.object({
   id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, receipt_id: custodyId,
   kind: z.enum(["receive", "reverse"]), occurred_at: z.string(), reverses_movement_id: custodyId.nullable(),
+});
+
+/** The ledger movement behind one write-off event; it holds the reason. */
+export const writeOffMovementRowSchema = z.object({
+  id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId,
+  kind: z.literal("write_off"), reason_code: writeOffReasonSchema, occurred_at: z.string(),
+});
+
+export const pourCompRowSchema = z.object({
+  id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, pour_event_id: custodyId, recorded_at: z.string(),
 });
 
 export const observationRowSchema = z.object({
@@ -81,6 +92,8 @@ export type CountReconciliationRow = z.infer<typeof reconciliationRowSchema>;
 export type PhysicalEventRow = z.infer<typeof eventRowSchema>;
 export type LotHistoryRow = z.infer<typeof lotRowSchema>;
 export type StockMovementRow = z.infer<typeof movementRowSchema>;
+export type WriteOffMovementRow = z.infer<typeof writeOffMovementRowSchema>;
+export type PourCompRow = z.infer<typeof pourCompRowSchema>;
 export type PosObservationRow = z.infer<typeof observationRowSchema>;
 export type PosLinkRow = z.infer<typeof linkRowSchema>;
 export type CatalogLabelRow = z.infer<typeof catalogRowSchema>;
@@ -91,6 +104,8 @@ export type RawLiveWindowData = {
   events: PhysicalEventRow[];
   lots: LotHistoryRow[];
   movements: StockMovementRow[];
+  writeOffs: WriteOffMovementRow[];
+  comps: PourCompRow[];
   observations: PosObservationRow[];
   links: PosLinkRow[];
   catalog: CatalogLabelRow[];

@@ -23,6 +23,7 @@ import {
   hasComparableCoverage,
   summarizePackageStatus,
 } from "./live-window-checks";
+import { buildLossMovements } from "./live-window-losses";
 import {
   fetchCommittedSessions,
   fetchWindowReconciliationData,
@@ -172,8 +173,8 @@ export async function readLiveReconciliationWindow(
   const readyIds = new Set(readyPackages.map((p) => p.packageId));
   let reconciled: ScopedReconciliationView | null = null;
   if (readyPackages.length > 0) {
-    const movements = buildMovements(raw, readyIds);
     const events = buildPhysicalEvents(raw, lotMeta, readyIds);
+    const movements = [...buildMovements(raw, readyIds), ...buildLossMovements(raw, events, opening.cutoffMicros)];
     const eventIds = new Set(events.map((e) => e.id));
     // Run venue-wide observations through reconcile() before any packageId filter so conflicting multi-package revisions stay visible.
     const observations = buildObservations(raw.observations, readyIds);

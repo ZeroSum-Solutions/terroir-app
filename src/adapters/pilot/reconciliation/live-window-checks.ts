@@ -6,6 +6,7 @@ import {
 } from "@/domains/pilot/reconciliation/contract";
 import { shortEvidenceId, type EvidenceCitation } from "./evidence-index";
 import { parseInstant, type PackageCount } from "./live-window-assemble";
+import { writeOffTransitions } from "./live-window-losses";
 import {
   ReconciliationReadError,
   type PhysicalEventRow,
@@ -30,7 +31,7 @@ function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean 
 
 /**
  * Verifies opening and closing counts covered comparable bottles and sealed lot-locations.
- * Allows legitimate in-window open/close bottle lifecycle transitions; refuses partial count mismatches.
+ * Allows legitimate in-window open/close/write-off bottle lifecycle transitions; refuses partial count mismatches.
  */
 export function hasComparableCoverage(
   opening: PackageCount,
@@ -52,11 +53,14 @@ export function hasComparableCoverage(
     else closedInWindow.add(ev.bottle_id);
   }
 
+  const writeOffs = writeOffTransitions(windowEvents, openingMicros, cutoffMicros);
+  for (const bottleId of writeOffs.ended) closedInWindow.add(bottleId);
+
   for (const bottleId of opening.countedBottleIds) {
     if (!closing.countedBottleIds.has(bottleId) && !closedInWindow.has(bottleId)) return false;
   }
   for (const bottleId of closing.countedBottleIds) {
-    if (opening.countedBottleIds.has(bottleId)) continue;
+    if (opening.countedBottleIds.has(bottleId) || writeOffs.restored.has(bottleId)) continue;
     const opened = openedInWindow.get(bottleId);
     if (!opened) return false;
     const fromCoveredLot = opened.custody_location_id
