@@ -6,6 +6,9 @@ import { forgetConversation, listConversations, type AssistantScope, type PastCh
 
 export type PastChatsState = { status: "loading" | "ready" | "failed"; chats: PastChat[]; message: string | null };
 
+/** Why a chat wasn't forgotten. */
+export type ForgetProblem = { id: string; message: string };
+
 const EMPTY: PastChatsState = { status: "loading", chats: [], message: null };
 
 /**
@@ -18,6 +21,11 @@ export function usePastChats(scope: AssistantScope, active: boolean) {
   const scopeKey = `${businessId}\0${venueId}`;
   const [trackedScopeKey, setTrackedScopeKey] = useState(scopeKey);
   const [state, setState] = useState<PastChatsState>(EMPTY);
+  // Kept here and not in the list, so both outlive a closed list.
+  const [forgetting, setForgetting] = useState<string | null>(null);
+  const [problem, setProblem] = useState<ForgetProblem | null>(null);
+  // A list read that began before a chat was forgotten still names it.
+  const forgotten = useRef(new Set<string>());
   const listRef = useRef<AbortController | null>(null);
   const forgetRef = useRef<AbortController | null>(null);
   const loadedFor = useRef<string | null>(null);
@@ -25,6 +33,8 @@ export function usePastChats(scope: AssistantScope, active: boolean) {
   if (trackedScopeKey !== scopeKey) {
     setTrackedScopeKey(scopeKey);
     setState(EMPTY);
+    setForgetting(null);
+    setProblem(null);
   }
 
   function abortAll() {
@@ -40,7 +50,7 @@ export function usePastChats(scope: AssistantScope, active: boolean) {
       const outcome = await listConversations({ scope, signal: controller.signal });
       if (controller.signal.aborted) return;
       setState(outcome.kind === "ok"
-        ? { status: "ready", chats: outcome.data, message: null }
+        ? { status: "ready", chats: outcome.data.filter((chat) => !forgotten.current.has(chat.id)), message: null }
         : { status: "failed", chats: [], message: outcome.kind === "signed-out" || outcome.kind === "denied"
           ? outcome.message : "Your past chats couldn’t be loaded." });
     } catch {
@@ -72,27 +82,37 @@ export function usePastChats(scope: AssistantScope, active: boolean) {
       abortAll();
       loadedFor.current = null;
       setState(EMPTY);
+      setForgetting(null);
+      setProblem(null);
     };
     window.addEventListener("terroir:session-changed", onSessionChanged);
     return () => window.removeEventListener("terroir:session-changed", onSessionChanged);
   }, []);
 
-  /** Forgets one chat. Answers what went wrong, null when it is gone, or undefined when the venue or person changed. */
-  async function forget(id: string): Promise<string | null | undefined> {
-    forgetRef.current?.abort();
+  /** Forgets one chat. True once it is gone; false when it isn't, with `problem` saying why, or when the venue or person changed. */
+  async function forget(id: string): Promise<boolean> {
+    if (forgetting !== null) return false;
     const controller = new AbortController();
     forgetRef.current = controller;
+    setForgetting(id);
+    setProblem(null);
     try {
       const outcome = await forgetConversation({ scope, conversationId: id, signal: controller.signal });
-      if (controller.signal.aborted) return undefined;
+      if (controller.signal.aborted) return false;
+      setForgetting(null);
       // A chat that isn't there any more is as forgotten as one deleted now.
-      if (outcome.kind !== "ok" && outcome.status !== 404) return outcome.message;
+      if (outcome.kind !== "ok" && outcome.status !== 404) {
+        setProblem({ id, message: outcome.message });
+        return false;
+      }
+      forgotten.current.add(id);
       setState((current) => ({ ...current, chats: current.chats.filter((chat) => chat.id !== id) }));
-      return null;
+      return true;
     } catch {
-      return undefined;
+      // Only an abort lands here, and whatever aborted it has already cleared the state.
+      return false;
     }
   }
 
-  return { ...state, load, forget };
+  return { ...state, forgetting, problem, clearProblem: () => setProblem(null), load, forget };
 }

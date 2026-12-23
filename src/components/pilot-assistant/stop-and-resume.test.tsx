@@ -119,7 +119,7 @@ describe("Stop", () => {
     await click("Stop");
     expect(container.querySelector('[data-pending] [role="status"]')?.textContent).toBe("Stopping…");
     await settle(4000);
-    expect(container.textContent).toContain("Stopped. Your question wasn’t asked.");
+    expect(container.textContent).toContain("Stopped. We didn’t find your question on the server.");
     expect(input().value).toBe("What is in stock?");
     await ask("Which bottles are open?");
     const [first, second] = server.sent("POST", TURN).map((item) => item.body!);

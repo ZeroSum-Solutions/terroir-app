@@ -32,8 +32,8 @@ function storedReply(turn: ReloadedTurn): string {
   return turn.status === "pending" ? "Still working on this." : "This wasn’t answered.";
 }
 
-/** The thread for a chat read from the server. `shown` is the full proposal of one of its turns, when it was loaded too. */
-export function entriesFromReload(conversationId: string, turns: readonly ReloadedTurn[], shown?: AnyProposalView): AssistantThreadEntry[] {
+/** The thread for a chat read from the server. `shown` are the full proposals that were loaded with it. */
+export function entriesFromReload(conversationId: string, turns: readonly ReloadedTurn[], shown: readonly AnyProposalView[] = []): AssistantThreadEntry[] {
   return turns.map((turn) => {
     const failed = turn.resultKind === "failed" || turn.resultKind === "refused";
     return {
@@ -42,7 +42,8 @@ export function entriesFromReload(conversationId: string, turns: readonly Reload
       personText: turn.personText,
       replyText: storedReply(turn),
       readStateBadge: failed && turn.replyText !== TURN_STOPPED_TEXT ? "unavailable" : undefined,
-      proposal: shown && turn.proposalId === shown.id ? shown : undefined,
+      proposal: shown.find((proposal) => proposal.id === turn.proposalId),
+      pending: turn.status === "pending" || undefined,
       reloadedProposal: turn.proposalId ? { id: turn.proposalId, status: turn.proposalStatus } : undefined,
     };
   });

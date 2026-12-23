@@ -40,6 +40,8 @@ export function chatServer(chats: { chat: PastChat; turns: ReloadedTurn[] }[] = 
     list: vi.fn<() => Response | Promise<Response>>(() => jsonResponse({ scope: scopeOf(), conversations: [...held.values()].map((entry) => entry.chat) })),
     turn: vi.fn<(body: Record<string, unknown>) => Response | Promise<Response>>(() => jsonResponse({ message: "No answer scripted." }, 503)),
     proposal: vi.fn<() => Response | Promise<Response>>(() => jsonResponse({ message: "Unavailable." }, 503)),
+    /** Awaited before a chat is forgotten; answering with a response refuses instead. */
+    forget: vi.fn<() => Response | void | Promise<Response | void>>(() => undefined),
     sent: (method: string, path?: string) => requests.filter((item) => item.method === method && (path === undefined || item.path === path)),
     fetch: (url: string, init?: RequestInit): Promise<Response> => new Promise((resolve, reject) => {
       const path = pathOf(url), method = init?.method ?? "GET", signal = init?.signal ?? undefined;
@@ -55,6 +57,8 @@ export function chatServer(chats: { chat: PastChat; turns: ReloadedTurn[] }[] = 
         const id = path.slice(LIST_PATH.length + 1), entry = held.get(id);
         if (!entry) return jsonResponse({ message: "This conversation is not available here. Start a new conversation." }, 404);
         if (method === "DELETE") {
+          const refused = await server.forget();
+          if (refused) return refused;
           held.delete(id);
           return jsonResponse({ scope: scopeOf(), conversation: { id }, forgotten: true });
         }

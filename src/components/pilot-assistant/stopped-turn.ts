@@ -1,8 +1,7 @@
-import type { AnyProposalView } from "@/domains/agents";
 import {
-  listConversations, loadProposalDetail, reloadConversation,
-  type AssistantApiErrorOutcome, type AssistantScope, type ReloadConversationData,
+  listConversations, reloadConversation, type AssistantApiErrorOutcome, type AssistantScope, type ReloadConversationData,
 } from "./assistant-api";
+import { proposalsOf, type ShownChat } from "./read-chat";
 
 /** Waits between looks at a stopped turn: the server needs a moment to notice the Stop and store how the turn ended. */
 const LOOK_AFTER_MS = [0, 400, 800, 1600] as const;
@@ -10,10 +9,12 @@ const LOOK_AFTER_MS = [0, 400, 800, 1600] as const;
 const LOOKS_FOR_MISSING = 3;
 
 export type StoppedTurn =
-  /** The server holds the turn. It may still be pending; `proposal` is set when it prepared something. */
-  | { kind: "held"; chat: ReloadConversationData; proposal?: AnyProposalView }
-  /** The server never got the question. */
-  | { kind: "not-sent" }
+  /** The server holds the turn. It may still be pending. */
+  | ({ kind: "held" } & ShownChat)
+  /** Another question took the turn first, from another tab or an earlier try. The stopped one wasn't asked. */
+  | ({ kind: "other" } & ShownChat)
+  /** The server doesn't hold the question. */
+  | { kind: "not-found" }
   /** It couldn't be checked. */
   | { kind: "unknown"; conversationId: string | null; error: AssistantApiErrorOutcome };
 
@@ -32,9 +33,13 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
  * when `signal` aborts.
  */
 export async function findStoppedTurn(params: {
-  scope: AssistantScope; turn: number; conversationId?: string; startKey?: string; signal: AbortSignal;
+  scope: AssistantScope; turn: number; message: string; conversationId?: string; startKey?: string;
+  /** Earlier turns of this chat still being waited for. */
+  waiting: readonly number[]; signal: AbortSignal;
 }): Promise<StoppedTurn> {
-  const { scope, turn, startKey, signal } = params;
+  const { scope, turn, message, startKey, waiting, signal } = params;
+  const shown = async (kind: "held" | "other", chat: ReloadConversationData): Promise<StoppedTurn> =>
+    ({ kind, chat, proposals: await proposalsOf(chat, [...waiting, turn], scope, signal) });
   let conversationId = params.conversationId ?? null;
   let held: ReloadConversationData | null = null;
   for (const [look, wait] of LOOK_AFTER_MS.entries()) {
@@ -49,15 +54,12 @@ export async function findStoppedTurn(params: {
       if (read.kind !== "ok") return { kind: "unknown", conversationId, error: read };
       const stored = read.data.turns.find((item) => item.turn === turn);
       if (stored) {
+        if (stored.personText !== message) return shown("other", read.data);
         held = read.data;
-        if (stored.status !== "pending") {
-          if (!stored.proposalId) return { kind: "held", chat: held };
-          const detail = await loadProposalDetail({ scope, proposalId: stored.proposalId, signal });
-          return { kind: "held", chat: held, proposal: detail.kind === "ok" ? detail.data.proposal : undefined };
-        }
+        if (stored.status !== "pending") return shown("held", held);
       }
     }
-    if (!held && look + 1 >= LOOKS_FOR_MISSING) return { kind: "not-sent" };
+    if (!held && look + 1 >= LOOKS_FOR_MISSING) return { kind: "not-found" };
   }
-  return held ? { kind: "held", chat: held } : { kind: "not-sent" };
+  return held ? shown("held", held) : { kind: "not-found" };
 }

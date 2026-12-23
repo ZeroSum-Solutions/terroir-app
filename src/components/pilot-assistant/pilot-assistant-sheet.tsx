@@ -5,7 +5,7 @@ import { ArrowUp, ChevronRight, ClipboardCheck, GlassWater, History, Plus, Rotat
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
-import type { AssistantEntityContext, AssistantScope } from "./assistant-api";
+import type { AssistantEntityContext, AssistantScope, PastChat } from "./assistant-api";
 import { AssistantThreadItem } from "./assistant-thread-item";
 import { AssistantPendingItem } from "./assistant-pending-item";
 import { PastChats } from "./past-chats";
@@ -51,9 +51,9 @@ export function PilotAssistantSheet({
     onProposalChanged?.();
   }, [scope.businessId, scope.venueId, onProposalChanged]);
 
-  const state = useAssistantConversation({ scope, route, selectedEntity, onProposalChanged: handleProposalChanged });
-  const { locked, pending } = state;
   const chats = usePastChats(scope, isOpen && visible);
+  const state = useAssistantConversation({ scope, route, selectedEntity, onProposalChanged: handleProposalChanged, held: chats.forgetting !== null });
+  const { locked, pending } = state;
   const [pastOpen, setPastOpen] = useState(false);
   // Where New chat was chosen: the last chat is offered only until then.
   const [startedAfreshIn, setStartedAfreshIn] = useState<string | null>(null);
@@ -72,23 +72,26 @@ export function PilotAssistantSheet({
   }
 
   function closePast() {
+    // Read in the list already, so it isn't said again beside the chat.
+    chats.clearProblem();
     setPastOpen(false);
     pastButtonRef.current?.focus();
   }
 
-  function openChat(id: string) {
+  function openChat(chat: PastChat) {
     if (pastOpen) closePast();
-    void state.reload(id);
+    void state.reload(chat);
   }
 
-  async function forgetChat(id: string) {
-    const wrong = await chats.forget(id);
-    if (wrong === null) state.chatForgotten(id);
-    return wrong;
+  async function forgetChat(chat: PastChat) {
+    const gone = await chats.forget(chat.id);
+    if (gone) state.chatForgotten(chat);
+    return gone;
   }
 
   function startNewChat() {
     setPastOpen(false);
+    chats.clearProblem();
     setStartedAfreshIn(scope.venueId);
     state.newChat();
   }
@@ -131,9 +134,14 @@ export function PilotAssistantSheet({
     placedAt.current = thread.scrollTop;
   }, [latestTurn, threadShown]);
 
+  function send(text: string) {
+    chats.clearProblem();
+    state.sendText(text);
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    state.sendText(state.draft);
+    send(state.draft);
   }
 
   /** The button turns back into Ask as the turn settles, so its own click must not submit, and a double click on Ask must not stop. */
@@ -181,7 +189,7 @@ export function PilotAssistantSheet({
             <button type="button" className={styles.iconButton} onClick={() => void state.reload()} disabled={!state.conversationId || locked} aria-label="Reload chat" title="Reload chat">
               <RotateCcw className={styles.icon} aria-hidden="true" />
             </button>
-            <button type="button" className={styles.newThreadBtn} onClick={startNewChat} disabled={(!state.conversationId && isEmpty) || locked} aria-label="New chat" title="Start a new chat. This one stays in Past chats.">
+            <button type="button" className={styles.newThreadBtn} onClick={startNewChat} disabled={!state.canStartNew || locked} aria-label="New chat" title="Start a new chat. This one stays in Past chats.">
               <Plus className={styles.icon} aria-hidden="true" />
               <span className={past.newChatLabel}>New chat</span>
             </button>
@@ -207,7 +215,7 @@ export function PilotAssistantSheet({
           <div className={styles.alertActions}>
             {state.canRetry ? (
               <PressButton tone="secondary" className={styles.glassActionBtn} onClick={state.retry} disabled={locked}>
-                Retry
+                {state.retryOpensChat ? "Open that chat" : "Retry"}
               </PressButton>
             ) : null}
             {state.alert.kind === "conflict" && state.conversationId ? (
@@ -221,16 +229,25 @@ export function PilotAssistantSheet({
       {state.notice && !pastOpen ? (
         <div className={past.notice} role="status">
           <p className={past.note}>{state.notice.message}</p>
-          {state.notice.canReload ? (
-            <PressButton tone="secondary" className={styles.glassActionBtn} onClick={() => void state.reload()} disabled={locked}>
-              Reload
+          {state.notice.action ? (
+            <PressButton tone="secondary" className={styles.glassActionBtn} onClick={() => (state.notice?.action === "check" ? state.retry() : void state.reload())} disabled={locked}>
+              {state.notice.action === "check" ? "Check again" : "Reload"}
             </PressButton>
+          ) : null}
+        </div>
+      ) : null}
+      {!pastOpen && (chats.forgetting || chats.problem) ? (
+        <div className={past.notice} role={chats.problem ? "alert" : "status"}>
+          <p className={past.note}>{chats.problem ? `That chat wasn’t forgotten. ${chats.problem.message}` : "Forgetting that chat…"}</p>
+          {chats.problem ? (
+            <PressButton tone="secondary" className={styles.glassActionBtn} onClick={openPast}>Past chats</PressButton>
           ) : null}
         </div>
       ) : null}
       {pastOpen ? (
         <PastChats status={chats.status} chats={chats.chats} message={chats.message} venueLabel={venueLabel} openId={state.conversationId}
-          locked={locked} onOpen={openChat} onForget={forgetChat} onRetry={chats.load} onClose={closePast} />
+          locked={locked} forgetting={chats.forgetting} problem={chats.problem}
+          onOpen={openChat} onForget={forgetChat} onClearProblem={chats.clearProblem} onRetry={chats.load} onClose={closePast} />
       ) : null}
 
       <div className={past.threadPane} hidden={pastOpen}>
@@ -248,7 +265,7 @@ export function PilotAssistantSheet({
             </div>
             <div className={styles.starterGrid} role="group" aria-label="Quick starter questions">
               {lastChat ? (
-                <button type="button" className={styles.starterCard} disabled={locked} onClick={() => openChat(lastChat.id)}>
+                <button type="button" className={styles.starterCard} disabled={locked} onClick={() => openChat(lastChat)}>
                   <span className={styles.starterIconBox} aria-hidden="true">
                     <History className={styles.icon} />
                   </span>
@@ -266,7 +283,7 @@ export function PilotAssistantSheet({
                   className={styles.starterCard}
                   aria-label={title}
                   disabled={locked}
-                  onClick={() => state.sendText(prompt)}
+                  onClick={() => send(prompt)}
                 >
                   <span className={styles.starterIconBox} aria-hidden="true">
                     <Icon className={styles.icon} />
@@ -303,7 +320,7 @@ export function PilotAssistantSheet({
               type="button"
               className={styles.quickChip}
               disabled={locked}
-              onClick={() => state.sendText(prompt)}
+              onClick={() => send(prompt)}
             >
               {chip}
             </button>
