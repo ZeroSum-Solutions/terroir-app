@@ -7,7 +7,8 @@ export type ReconciliationReadErrorCode =
   | "reconciliation_read_unavailable"
   | "reconciliation_scope_mismatch"
   | "reconciliation_cursor_invalid"
-  | "reconciliation_limit_exceeded";
+  | "reconciliation_limit_exceeded"
+  | "reconciliation_session_unknown";
 
 export class ReconciliationReadError extends Error {
   constructor(readonly code: ReconciliationReadErrorCode, message?: string) {
@@ -86,8 +87,6 @@ export type PosLinkRow = z.infer<typeof linkRowSchema>;
 export type CatalogLabelRow = z.infer<typeof catalogRowSchema>;
 
 export type RawLiveWindowData = {
-  sessions: CountSessionRow[];
-  reconciliations: CountReconciliationRow[];
   events: PhysicalEventRow[];
   lots: LotHistoryRow[];
   movements: StockMovementRow[];
