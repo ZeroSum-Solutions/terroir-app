@@ -117,3 +117,44 @@ it("drops mapping field errors once the saved values are read again",async()=>{
  const kept=readMappingRecovery(actorUserId,scope);localStorage.setItem(mappingRecoveryKey(actorUserId,scope),JSON.stringify({...kept,draft:{...kept.draft,recipeDenominatorUnits:"1"}}));
  await click("Refresh versions and recovery");await until(()=>field("Recipe denominator source units").value==="1");expect(field("Recipe denominator source units").getAttribute("aria-invalid")).toBeNull();
 });
+
+const navigates=()=>{const e=new Event("terroir:workspace-navigation",{cancelable:true});window.dispatchEvent(e);return !e.defaultPrevented;};
+it.each(["mapping","v2"] as const)("keeps guarding an unconfirmed %s send while a refresh has failed, and lets go once it is settled",async panel=>{
+ const v2=panel==="v2",refresh=v2?"Refresh mapping heads and v2 recovery":"Refresh versions and recovery",reload=v2?"Reload v2 access and recovery":"Reload mapping access and recovery",retry=v2?"Retry exact saved v2 batch":"Retry exact saved mapping";
+ let fail=false;vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>fail?Response.json({},{status:503}):lost(url,init)));
+ if(v2){await mountV2();await parse();await reviewMapped();await click("Retain and commit reviewed v2 batch");}else{await mountMapping();await fillMapping("1");await click("Retain and append mapping version");}
+ await until(()=>enabled(retry));fail=true;await click(refresh);await until(()=>container.textContent!.includes("unavailable"));
+ expect(container.textContent).toContain("A send that isn’t confirmed yet is still kept on this device");expect(leaves()).toBe(false);expect(navigates()).toBe(false);
+ await close();expect(enabled(reload)).toBe(true);
+ fail=false;await click(reload);await until(()=>enabled(retry));expect(leaves()).toBe(false);
+ fail=true;await click(refresh);await until(()=>container.textContent!.includes("unavailable"));
+ if(v2){const kept=readV2Recovery(actorUserId,scope);localStorage.setItem(v2RecoveryKey(actorUserId,scope),JSON.stringify({...kept,journal:{...kept.journal,status:"rejected"}}));}
+ else{const kept=readMappingRecovery(actorUserId,scope);localStorage.setItem(mappingRecoveryKey(actorUserId,scope),JSON.stringify({...kept,journal:{...kept.journal,status:"rejected"}}));}
+ fail=false;await click(reload);await until(()=>enabled(refresh));expect(leaves()).toBe(true);expect(navigates()).toBe(true);
+});
+
+it("never adds a v2 row edit to a row another tab has since interpreted differently",async()=>{
+ vi.stubGlobal("fetch",vi.fn(lost));await mountV2();await parse();await fill("V2 row 1 disposition","accepted");await fill("V2 row 1 ml","150");
+ const full=refuseWrites();await fill("V2 row 1 ml","250");full.mockRestore();expect(field("V2 row 1 ml").value).toBe("250");
+ const kept=readV2Recovery(actorUserId,scope),version=mappingCatalog.versions[0];
+ localStorage.setItem(v2RecoveryKey(actorUserId,scope),JSON.stringify({...kept,draft:{...kept.draft,reviews:[{...kept.draft.reviews[0],interpretation:"mapped",mapping:version,packageId:version.packageId,quantityMl:"300"}]}}));
+ const theirs=readV2Recovery(actorUserId,scope).draft;
+ await click("Refresh mapping heads and v2 recovery");await until(()=>container.textContent!.includes("This row was changed since"));
+ expect(container.textContent).toContain("Row 1 whole ml: 250 here, 300 saved");expect(enabled("Keep my change")).toBe(false);expect(leaves()).toBe(false);
+ await click("Use what is saved");await until(()=>enabled("Refresh mapping heads and v2 recovery"));expect(readV2Recovery(actorUserId,scope).draft).toEqual(theirs);expect(leaves()).toBe(true);
+});
+
+async function heldNumerator(){await mountMapping();await fill("Exact source item key","item-A");await fill("Recipe numerator ml","150");await fill("Review evidence","Old notes");const full=refuseWrites();await fill("Recipe numerator ml","250");full.mockRestore();}
+function otherMappingTab(patch:Record<string,unknown>){const kept=readMappingRecovery(actorUserId,scope);localStorage.setItem(mappingRecoveryKey(actorUserId,scope),JSON.stringify({...kept,draft:{...kept.draft,...patch}}));}
+it("keeps only the mapping field that was edited, and leaves another tab's newer fields alone",async()=>{
+ vi.stubGlobal("fetch",vi.fn(lost));await heldNumerator();otherMappingTab({evidence:"New notes"});
+ await click("Refresh versions and recovery");await until(()=>enabled("Refresh versions and recovery"));
+ expect(field("Recipe numerator ml").value).toBe("250");expect(field("Review evidence").value).toBe("New notes");expect(container.textContent).not.toContain("Review evidence: ");
+ await click("Keep my change");expect(readMappingRecovery(actorUserId,scope).draft).toMatchObject({recipeNumeratorMl:"250",evidence:"New notes"});expect(leaves()).toBe(true);
+});
+it.each([{sourceItemId:"item-B"},{seriesId:id(90),expectedHeadVersionId:id(91)}])("never adds a mapping edit to another item or version: %o",async patch=>{
+ vi.stubGlobal("fetch",vi.fn(lost));await heldNumerator();otherMappingTab(patch);
+ await click("Refresh versions and recovery");await until(()=>container.textContent!.includes("another item or version now"));
+ expect(container.textContent).toContain("Recipe numerator ml: 250 here, 150 saved");expect(field("Recipe numerator ml").value).toBe("150");expect(enabled("Keep my change")).toBe(false);expect(leaves()).toBe(false);
+ await click("Use what is saved");await until(()=>enabled("Refresh versions and recovery"));expect(readMappingRecovery(actorUserId,scope).draft).toMatchObject({...patch,recipeNumeratorMl:"150"});expect(leaves()).toBe(true);
+});

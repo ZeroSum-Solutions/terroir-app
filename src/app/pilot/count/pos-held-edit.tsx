@@ -17,3 +17,8 @@ export function PosHeldEdit({ changes, blocked, disabled, onKeep, onDiscard }: {
     </div>
   </div>;
 }
+
+/** Shown while a refresh has failed, so an unconfirmed send never seems to be gone. */
+export function PosKeptSend({ show }: { show: boolean }) {
+  return show ? <p className="text-control">A send that isn’t confirmed yet is still kept on this device. Reload to check it before you leave, and don’t enter it again.</p> : null;
+}
