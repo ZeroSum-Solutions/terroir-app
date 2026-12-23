@@ -1,0 +1,94 @@
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AdviceCandidate, AdviceResult as Result } from "@/domains/pilot/advice/contract";
+import { candidate, facts, id, scope } from "@/domains/pilot/advice/fixtures.test-helper";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("motion/react", () => {
+  const element = (tag: string) => function MockMotion({ children, className, disabled, onClick }: { children?: ReactNode; className?: string; disabled?: boolean; onClick?: () => void }) {
+    return createElement(tag, { className, disabled, onClick }, children);
+  };
+  return { motion: { button: element("button"), section: element("section"), span: element("span") } };
+});
+import { AdviceResult } from "./advice-panel";
+import { DiscoveryClient } from "./discovery-client";
+
+const wine = (n: number, wineName: string, own: Partial<typeof facts> | null): AdviceCandidate => ({
+  ...candidate, packageId: id(n), producerName: "Maker", wineName,
+  evidence: own ? [{ ...candidate.evidence[0], packageId: id(n), assertionId: id(n + 100), sourceRef: `Tasting ${n}`, facts: { ...facts, ...own } as typeof facts }] : [],
+});
+const lightWhite = wine(20, "Alpha", { grapes: ["Riesling"], style: "white" as never, body: "light" as never });
+const fullRed = wine(21, "Beta", {});
+const unknown = wine(22, "Fred", null);
+const workspace = { scope, title: "Venue", observedAt: "2026-10-11T12:00:00Z", canAssertFacts: false, providerStatus: "not_configured", candidates: [lightWhite, fullRed, unknown] };
+
+let root: Root, container: HTMLDivElement;
+const fetchMock = vi.fn();
+beforeEach(() => {
+  localStorage.clear();
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  fetchMock.mockReset().mockImplementation(async () => Response.json(workspace));
+  vi.stubGlobal("fetch", fetchMock);
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+
+const search = (value: string) => act(async () => {
+  const input = container.querySelector<HTMLInputElement>('input[aria-label="Search wines in stock"]')!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const names = () => [...container.querySelectorAll("article h3")].map(h => h.textContent);
+
+describe("finding a wine with no advice service connected", () => {
+  it("lists A to Z when the box is empty, with no Why line", async () => {
+    await act(async () => root.render(<DiscoveryClient />));
+    expect(names()).toEqual(["Alpha", "Beta", "Fred"]);
+    expect(container.querySelector("[data-why]")).toBeNull();
+    expect(container.textContent).not.toContain("connected yet");
+  });
+  it("shows why a wine suits a dish and which recorded facts say so", async () => {
+    await act(async () => root.render(<DiscoveryClient />));
+    await search("steak");
+    expect(names()).toEqual(["Beta"]);
+    const why = container.querySelector("article [data-why]")!;
+    expect(why.textContent).toContain("Why: Red suits steak. Full body suits steak. Dry suits steak.");
+    expect(why.textContent).toContain("Team tasting · Tasting 21 · noted ");
+    expect([...why.querySelectorAll("[data-cited-assertion-id]")].map(e => e.getAttribute("data-cited-assertion-id"))).toEqual([id(121)]);
+    expect(container.textContent).toContain("Terroir pairing guide, version 1");
+    expect(container.querySelector("details li")?.textContent).toContain("Maker · Fred · 2020 · 750 ml: style, body, sweetness not recorded.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+  it("finds a wine with no facts by name and says that is all it matched", async () => {
+    await act(async () => root.render(<DiscoveryClient />));
+    await search("fred");
+    expect(names()).toEqual(["Fred"]);
+    expect(container.querySelector("[data-why]")!.textContent).toBe("Found by name: the label matches “fred”.");
+  });
+  it("says so when nothing matches", async () => {
+    await act(async () => root.render(<DiscoveryClient />));
+    await search("nowhere");
+    expect(names()).toEqual([]);
+    expect(container.textContent).toContain("Not used: “nowhere”.");
+    expect(container.textContent).toContain("No wines match this search.");
+  });
+});
+
+describe("the advice service's choice", () => {
+  const base = { scope, checkedAt: "2026-10-11T12:00:00Z", confidence: null, seller: "unavailable" };
+  const render = (result: Partial<Result>, recommended: AdviceCandidate | null) => act(async () =>
+    root.render(<AdviceResult result={{ ...base, ...result } as Result} recommended={recommended} chosen={workspace.candidates} query="steak" />));
+  it("shows the same reasons and sources beside it, and names what it left out", async () => {
+    await render({ status: "recommendation", reason: "provisional_thresholds", packageId: fullRed.packageId, supportingAssertionIds: [id(121)], excluded: [{ packageId: unknown.packageId, reason: "missing_evidence" }], notes: [{ packageId: fullRed.packageId, reason: "grapes_differ" }] }, fullRed);
+    expect(container.textContent).toContain("Suggestion");
+    expect(container.textContent).toContain("Red suits steak.");
+    expect(container.textContent).toContain("Team tasting · Tasting 21");
+    expect(container.textContent).toContain("Maker · Fred · 2020 · 750 ml: it needs more recorded facts.");
+    expect(container.textContent).toContain("Maker · Beta · 2020 · 750 ml: its sources list different grapes.");
+  });
+  it("asks for facts when none of the chosen wines was ready", async () => {
+    await render({ status: "manual_review", reason: "no_wine_ready", packageId: null, supportingAssertionIds: [], excluded: [], notes: [] }, null);
+    expect(container.textContent).toContain("More wine facts needed");
+  });
+});

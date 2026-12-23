@@ -5,13 +5,16 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
 import { venueTimeInSentence } from "../today/venue-time";
+import type { WineMatch, WineSearch } from "@/domains/wine-knowledge/find-wines";
 import { SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
+import { SearchSummary } from "./search-summary";
+import { WhyMatch } from "./why-match";
 import { FILTER_OPTIONS, INPUT, evidenceWords, factsLine, plural, sourceKindLabel, wineLabel } from "./discovery-words";
 
 export type Availability = { packageId: string; destination: string; checkedAt: string };
 
 type Props = {
-  stock: AdviceCandidate[]; visible: AdviceCandidate[]; task: "pairing" | "occasion";
+  stock: AdviceCandidate[]; visible: AdviceCandidate[]; search: WineSearch | null; task: "pairing" | "occasion";
   adviceOn: boolean; canFilter: boolean; selectionIds: string[]; selectionNotice: string;
   query: string; filter: EvidenceFilter; busy: boolean; blocked: boolean;
   destination: "service" | "collection"; availability: Availability | null; canChooseForFacts: boolean;
@@ -20,9 +23,10 @@ type Props = {
   onChooseForFacts: (c: AdviceCandidate) => void;
 };
 
-/** The wines in stock: search, filter and the per-wine actions. Works whether or not advice is connected. */
+/** The wines in stock: search by name or dish, filter and the per-wine actions. Works whether or not advice is connected. */
 export function StockList(p: Props) {
   const chosen = p.selectionIds.length;
+  const matches = new Map(p.search?.matches.map(m => [m.packageId, m]));
   const status = p.adviceOn
     ? `${plural(p.visible.length, "wine", "wines")} shown · ${chosen} of ${SHORTLIST_LIMIT} chosen for advice. ${p.selectionNotice || (chosen === SHORTLIST_LIMIT ? "Remove a chosen wine to add another." : "Filtering keeps your choices.")}`
     : `${plural(p.visible.length, "wine", "wines")} shown.`;
@@ -33,7 +37,8 @@ export function StockList(p: Props) {
     </div>
     <div className={`mt-sm grid gap-sm ${p.canFilter ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : ""}`}>
       <label className="grid content-start gap-xs text-control">Search wines in stock
-        <input type="search" aria-label="Search wines in stock" placeholder="Producer, wine, vintage, size or grape" className={INPUT} value={p.query} disabled={p.busy} onChange={e => p.onQuery(e.target.value)} />
+        <input type="search" aria-label="Search wines in stock" aria-describedby="discovery-search-help" maxLength={200} className={INPUT} value={p.query} disabled={p.busy} onChange={e => p.onQuery(e.target.value)} />
+        <span id="discovery-search-help" className="text-ink-soft">A wine, vintage, grape, style or dish, such as “dry white” or “grilled lamb”.</span>
       </label>
       {p.canFilter ? <label className="grid content-start gap-xs text-control">Filter by wine facts
         <SelectField aria-label="Filter by wine facts" className={INPUT} value={p.filter} disabled={p.busy} onChange={e => p.onFilter(e.target.value as EvidenceFilter)}>
@@ -42,14 +47,15 @@ export function StockList(p: Props) {
       </label> : null}
     </div>
     <p role="status" aria-atomic="true" className="mt-sm text-control text-ink-soft">{status}</p>
-    <div className="mt-md space-y-md">{p.visible.map(c => <WineCard key={c.packageId} c={c} {...p} />)}</div>
+    {p.search ? <SearchSummary search={p.search} stock={p.stock} /> : null}
+    <div className="mt-md space-y-md">{p.visible.map(c => <WineCard key={c.packageId} c={c} match={matches.get(c.packageId)} {...p} />)}</div>
     {!p.stock.length ? <p className="mt-sm">No wines are in stock here right now.</p>
-      : !p.visible.length ? <p className="mt-sm">No wines match this search and filter.{p.adviceOn ? " Your chosen wines are unchanged." : ""}</p> : null}
-    {p.stock.length ? <p className="mt-md text-control text-ink-soft">Wine facts are what your team recorded from a label, tasting or producer document, with the date they noted it.{p.adviceOn ? "" : " Pairing advice isn't connected yet, so wines are listed A to Z."}</p> : null}
+      : !p.visible.length ? <p className="mt-sm">No wines match this search{p.canFilter ? " and filter" : ""}.{p.adviceOn ? " Your chosen wines are unchanged." : ""}</p> : null}
+    {p.stock.length ? <p className="mt-md text-control text-ink-soft">Wine facts are what your team recorded from a label, tasting or producer document, with the date they noted it.{p.search ? "" : " Wines are listed A to Z until you search."}</p> : null}
   </section>;
 }
 
-function WineCard({ c, ...p }: Props & { c: AdviceCandidate }) {
+function WineCard({ c, match, ...p }: Props & { c: AdviceCandidate; match: WineMatch | undefined }) {
   const status = evidenceStatus(c, p.task);
   const included = p.selectionIds.includes(c.packageId);
   const vintage = c.vintageYear !== null ? null : c.vintageKind === "non_vintage" ? "NV" : "Vintage unknown";
@@ -60,6 +66,7 @@ function WineCard({ c, ...p }: Props & { c: AdviceCandidate }) {
         <p className="mt-xs text-control text-ink-soft">{c.producerName}</p>
         <p className="mt-xs text-control">{vintage === null ? <span className={styles.mono}>{c.vintageYear}</span> : vintage} · <span className={styles.mono}>{c.volumeMl}</span> ml</p>
     </div>
+    {match ? <WhyMatch match={match} /> : null}
     <div className={styles.facts}>
       <p><strong>{c.sealedPackages}</strong><span>{c.sealedPackages === 1 ? "sealed bottle" : "sealed bottles"}</span></p>
       <p><strong>{c.openBottles}</strong><span>{c.openBottles === 1 ? "open bottle with wine" : "open bottles with wine"}</span></p>

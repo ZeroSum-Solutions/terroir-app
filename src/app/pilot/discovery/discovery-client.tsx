@@ -5,7 +5,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { adviceResultSchema,type AdviceWorkspace,type AdviceCandidate,type AdviceRequest,assertionRequestSchema,sameAdviceScope } from "@/domains/pilot/advice/contract";
 import { readAdviceDraft,readAdviceDraftSnapshot,saveAdviceDraft,beginAdviceJournal,settleAdviceJournal,clearAdviceJournal,adviceStorageKey,adviceStorage,retryHeldAdviceDraft,sameAdviceJournalIdentity,type AdviceDraft } from "@/domains/pilot/advice/recovery";
-import { availableCandidates, searchCandidates, selectedCandidates, shortlistContext, consentBinding, SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
+import { availableCandidates, searchStock, selectedCandidates, shortlistContext, consentBinding, SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
 import { loadDiscovery,requestAdvice,recheckWine,submitAssertion } from "./discovery-api";
 import type { z } from "zod";
 import { venueTimeInSentence } from "../today/venue-time";
@@ -74,14 +74,14 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
  if(!workspace)return <section aria-live="polite" className="rounded-card border border-rule bg-surface p-md shadow-card">
 <p className="break-words">{error||"Loading wines in stock…"}</p>{unretained&&<p className="mt-xs">{UNRETAINED}</p>}{error&&<div className="mt-sm flex flex-wrap gap-sm"><PressButton onClick={()=>setRevision(v=>v+1)}>Try again</PressButton><PressButton onClick={()=>{if(requestWorkspaceNavigation("/pilot"))router.push("/pilot");}}>Go to sign-in</PressButton></div>}</section>;
  const pending=draft?.journal?.status==="uncertain";
- const selectionIds=draft?.selectedPackageIds??[];const shortlist=selectedCandidates(workspace.candidates,selectionIds);const stock=availableCandidates(workspace.candidates);const canFilter=workspace.providerStatus==="configured"||workspace.canAssertFacts;const visible=searchCandidates(workspace.candidates,stockQuery,canFilter?evidenceFilter:"all",draft?.task??"pairing");
+ const selectionIds=draft?.selectedPackageIds??[];const shortlist=selectedCandidates(workspace.candidates,selectionIds);const stock=availableCandidates(workspace.candidates);const canFilter=workspace.providerStatus==="configured"||workspace.canAssertFacts;const {visible,search}=searchStock(workspace.candidates,stockQuery,canFilter?evidenceFilter:"all",draft?.task??"pairing");
  const selected=stock.find(c=>c.packageId===draft?.assertion.packageId);const recommended=result?.packageId?shortlist?.find(c=>c.packageId===result.packageId):null;
  const currentBinding=draft&&shortlist?.length?consentBinding(workspace.scope,draft.task,draft.query,shortlist):null;const hasConsent=consent&&currentBinding!==null&&consentedBinding===currentBinding;
  const adviceOn=workspace.providerStatus==="configured";
  const chooseForFacts=(c:AdviceCandidate)=>{if(draftRef.current)change({assertion:{...draftRef.current.assertion,packageId:c.packageId}});};
  const clearRejected=()=>{if(busyRef.current||blocked)return;try{if(draftRef.current?.journal){const retained=clearAdviceJournal(draftRef.current.journal);if(retained){const snapshot=readAdviceDraftSnapshot(retained.scope);draftRef.current=snapshot.draft;draftRawRef.current=snapshot.raw;setDraft(snapshot.draft);resetAdvice();}else setBlocked(true);}}catch{setBlocked(true);setError("Saved work changed. Nothing was overwritten; check saved work again before editing.");}};
  const checkedAt=venueTimeInSentence(workspace.observedAt);
- const stockList=<StockList stock={stock} visible={visible} task={draft?.task??"pairing"} adviceOn={adviceOn} canFilter={canFilter} selectionIds={selectionIds} selectionNotice={selectionNotice} query={stockQuery} filter={evidenceFilter} busy={busy} blocked={blocked} destination={workspace.scope.venueId===null?"collection":"service"} availability={availability} canChooseForFacts={workspace.canAssertFacts&&!pending} onQuery={v=>{setStockQuery(v);resetAdvice();}} onFilter={v=>{setEvidenceFilter(v);resetAdvice();}} onRefresh={()=>setRevision(v=>v+1)} onToggle={toggleWine} onCheck={c=>void check(c)} onContinue={c=>void continueWine(c)} onChooseForFacts={chooseForFacts}/>;
+ const stockList=<StockList stock={stock} visible={visible} search={search} task={draft?.task??"pairing"} adviceOn={adviceOn} canFilter={canFilter} selectionIds={selectionIds} selectionNotice={selectionNotice} query={stockQuery} filter={evidenceFilter} busy={busy} blocked={blocked} destination={workspace.scope.venueId===null?"collection":"service"} availability={availability} canChooseForFacts={workspace.canAssertFacts&&!pending} onQuery={v=>{setStockQuery(v);resetAdvice();}} onFilter={v=>{setEvidenceFilter(v);resetAdvice();}} onRefresh={()=>setRevision(v=>v+1)} onToggle={toggleWine} onCheck={c=>void check(c)} onContinue={c=>void continueWine(c)} onChooseForFacts={chooseForFacts}/>;
  return <div className="space-y-md">
 <p className="break-words text-control text-ink-soft"><span className="font-medium text-ink">{workspace.title}</span>{checkedAt?<span className="block">Stock as of {checkedAt}. Looking here doesn’t reserve a bottle.</span>:null}</p>
  {(blocked||unretained)&&<section role="alert" className="rounded-card border border-rule bg-surface p-md shadow-card">
@@ -89,7 +89,7 @@ export function DiscoveryClient({selectionQuery=""}:{selectionQuery?:string}){
 <PressButton disabled={busy} onClick={()=>void retryStorage()}>Check saved work again</PressButton>
 </section>}
  {adviceOn?<AdvicePanel draft={draft} shortlist={shortlist} selectionIds={selectionIds} hasConsent={hasConsent} busy={busy} blocked={blocked} onChange={change} onConsent={checked=>{setConsent(checked);setConsentedBinding(checked?currentBinding:null);}} onEvaluate={()=>void evaluate()}/>:null}
- {error&&<p role="alert" className="break-words">{error}</p>}{result&&<AdviceResult result={result} recommended={recommended}/>}
+ {error&&<p role="alert" className="break-words">{error}</p>}{result&&<AdviceResult result={result} recommended={recommended} chosen={shortlist??[]} query={draft?.query??""}/>}
  {stockList}
  {draft?.journal&&<FactsOutcome journal={draft.journal} busy={busy} blocked={blocked} canAssert={workspace.canAssertFacts} onRetry={()=>void assertFacts()} onClear={clearRejected}/>}
  {workspace.canAssertFacts&&draft&&!pending&&<FactsForm assertion={draft.assertion} selected={selected} busy={busy} blocked={blocked} consent={assertConsent} word={assertWord} onConsent={setAssertConsent} onWord={setAssertWord} onChange={changeAssertion} onSubmit={()=>void assertFacts()}/>}
