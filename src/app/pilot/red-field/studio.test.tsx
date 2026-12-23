@@ -3,6 +3,12 @@ import { cleanup, click, mount } from "@/test/render";
 import type { RedScreen } from "./model";
 import { RedFieldStudio } from "./studio";
 
+// Vitest imports a photo as a plain path, so next/image has no size to read.
+vi.mock("next/image", () => ({ default: ({ src, alt, className }: { src: string; alt: string; className?: string }) => (
+  // eslint-disable-next-line @next/next/no-img-element
+  <img src={src} alt={alt} className={className} />
+) }));
+
 beforeEach(() => {
   vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
   vi.spyOn(window, "matchMedia").mockImplementation((media) => ({

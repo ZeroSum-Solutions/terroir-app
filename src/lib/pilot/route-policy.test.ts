@@ -184,7 +184,10 @@ describe("candidate route policy", () => {
   });
 
   it.each([
-    "/pilot/cellar",
+    "/pilot/cellars",
+    // The live cellar is one page, not a subtree.
+    "/pilot/cellar/",
+    "/pilot/cellar/bins",
     "/pilot/",
     // Registering /pilot/receiving admits that one page, not a subtree.
     "/pilot/receiving/",
