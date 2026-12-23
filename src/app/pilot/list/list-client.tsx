@@ -17,7 +17,7 @@ export function ListClient({ initialScope }: { initialScope?: VenueChoice }) {
   const venue = useMemo(() => businessId && venueId ? { businessId, venueId } : null, [businessId, venueId]);
   if (isBrokenVenueLink(initialScope)) return <BrokenVenueLink />;
   if (!venue) return <VenuePicker key={session.changes} />;
-  return <ListWorkspace key={`${session.changes}:${venue.businessId}:${venue.venueId}`} venue={venue} checks={session.checks} />;
+  return <ListWorkspace key={`${session.changes}:${venue.businessId}:${venue.venueId}`} venue={venue} />;
 }
 
 type Venue = Extract<WorkspaceContext, { kind: "business" }>;

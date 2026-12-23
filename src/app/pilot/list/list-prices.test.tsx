@@ -89,3 +89,24 @@ it("reads again every minute, and stops saying now when that fails", async () =>
     expect(text()).toBe("This account can’t see the list price here.");
   } finally { vi.useRealTimers(); }
 });
+
+it("keeps the newest price when the first question about the same wine is answered last", async () => {
+  await show(1);
+  const first = last();
+  await show(2);
+  await show(1);
+  await last().answer(priceAnswer([series(1, "4800", id(302))]));
+  expect(text()).toContain("List price now: Bottle USD 48.00");
+  await first.answer(priceAnswer([series(1, "4000")]));
+  expect(text()).toContain("List price now: Bottle USD 48.00");
+});
+
+it("asks no more after a refusal", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await show(1);
+    await last().answer({ message: "no" }, 403);
+    await act(async () => { await vi.advanceTimersByTimeAsync(125_000); });
+    expect(requests).toHaveLength(1);
+  } finally { vi.useRealTimers(); }
+});

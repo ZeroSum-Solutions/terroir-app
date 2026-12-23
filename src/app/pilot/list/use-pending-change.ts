@@ -31,13 +31,15 @@ export function usePendingChange(asked: Asked | null, onEnded: (kept: Kept, outc
   }, [key, answerGuard]);
 
   async function again() {
-    if (!pending || pending.sending) return;
-    const { kept } = pending, current = answerGuard();
+    // Asked now, not when the button was drawn: a second press in the same moment sends nothing.
+    const now = asked && pendingRequest(asked);
+    if (!now || now.sending) return;
+    const { kept } = now, current = answerGuard();
     const outcome = await sendKept(kept, { again: true });
     if (!current()) return;
-    if (outcome.state === "unclear") return setTried(kept.request.requestKey);
+    setTried(outcome.state === "unclear" ? kept.request.requestKey : null);
+    if (outcome.state === "unclear") return;
     takeEnd(kept.request.requestKey);
-    setTried(kept.request.requestKey);
     latest.current.onEnded(kept, outcome);
   }
   return { pending, tried: tried !== null && tried === key, again: () => void again() };

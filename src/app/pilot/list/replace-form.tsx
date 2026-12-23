@@ -12,7 +12,7 @@ import { accessLost, findTarget } from "./list-api";
 import { STOCK_WORDS, useListChange, type ChangeProps } from "./list-changes";
 
 /** Starts from the wine as it is, so only the mistake needs typing. */
-export function ReplaceForm(props: ChangeProps) {
+export function ReplaceForm(props: ChangeProps & { onLost: (sent: { status: number; message: string }) => void }) {
   const { row, asked } = props;
   const [start] = useState({ producer: row.producer, wine: row.wine, vintage: row.vintageKind === "unknown" ? "" : describeVintage({ vintageKind: row.vintageKind, vintageYear: row.vintageYear ?? undefined }), size: describeVolume(row.volumeMl) });
   const [fields, setFields] = useState(start);
@@ -41,7 +41,7 @@ export function ReplaceForm(props: ChangeProps) {
     setLooking(false);
     if (target.ok && target.data.state !== "new") return setProblem(LIST_REFUSALS.LIST_TARGET_EXISTS.message);
     if (target.ok) return setChecked({ wine: line.data, target: target.data });
-    if (accessLost(target)) return props.onRefused(target);
+    if (accessLost(target)) return props.onLost(target);
     setProblem(target.message);
   }
   const box = (name: keyof typeof fields, label: string, hint?: string) => (

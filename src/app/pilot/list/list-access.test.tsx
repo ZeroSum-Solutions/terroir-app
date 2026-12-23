@@ -1,6 +1,6 @@
 import { createElement, type ReactNode } from "react";
 import { expect, it, vi } from "vitest";
-import { backToTab, button, field, id, later, LIST, marginAnswer, MARGINS, mount, page, press, reads, refuse, row, series, settle, site, text, type } from "./list-page.test-helper";
+import { backToTab, button, field, id, later, LIST, marginAnswer, MARGINS, mount, page, press, priceAnswer, PRICES, reads, refuse, row, series, settle, site, text, type } from "./list-page.test-helper";
 
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 
@@ -18,7 +18,8 @@ it("drops the owner's pages when showing more finds a smaller role, and reads th
   await settle();
   expect(text()).not.toContain(PLAN);
   expect(text()).toContain("USD 50.00");
-  expect(reads(LIST)).toHaveLength(3);
+  // Showing more reads from the first page again, so the smaller role is seen there already.
+  expect(reads(LIST)).toHaveLength(2);
   expect(button("Set prices")).toBeUndefined();
 });
 
@@ -36,7 +37,7 @@ it("closes the open editor and the chosen wines when the role is smaller, and sa
 });
 
 it("hides every price while access is checked, keeps what was typed, and stays hidden until a check succeeds", async () => {
-  site.routes = { [`GET ${LIST}`]: () => owner() };
+  site.routes = { [`GET ${LIST}`]: () => owner(), [`GET ${PRICES}`]: () => priceAnswer([series(1, "5000", id(301), { newestPriceId: id(399), next: plan })]) };
   await mount();
   await press("Set prices for Domaine");
   await type("Bottle", "61");

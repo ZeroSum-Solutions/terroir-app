@@ -6,42 +6,54 @@ import { LIST_REFUSALS, wineWords } from "@/domains/pilot/list/contract";
 import { PRICE_SAVE_LIMIT, type PriceSeries, type SavedPrices } from "@/domains/pilot/pricing/contract";
 import type { PriceCurrency } from "@/domains/pilot/pricing/money";
 import { CARD, INPUT, useAnswerGuard, useLeaveGuard } from "../setup/setup-api";
-import { accessLost, readOwnerPrices, type Asked } from "./list-api";
+import type { Asked } from "./list-api";
 import { sendKept, takeEnd, type Kept } from "./pending";
 import { GlassSize, PriceBox } from "./price-box";
-import { fieldFor, fieldsFor, leftTheList, rebase, reviewPrices, startProblem, startsAfterPlan, type PriceField, type PricedWine } from "./price-form";
-import { useMinuteRead } from "./use-minute-read";
+import { fieldFor, fieldsFor, rebase, reviewPrices, startProblem, startsAfterPlan, type PriceField, type PricedWine } from "./price-form";
 
-/** What the editor was opened with. It stays as it was while the editor is open, whatever the page behind it reads. */
+/** What the editor was opened with. It stays as it was while the editor is open, whatever the page behind it reads; only its prices follow. */
 export type PriceSheet = { asked: Asked; wines: PricedWine[]; prices: PriceSeries[]; offers?: PriceSeries[]; currency: PriceCurrency; timeZone: string | null };
 type Props = {
-  sheet: PriceSheet; onSaved: (answer: SavedPrices, later: boolean) => void; onClose: () => void; onUnclear: () => void;
+  sheet: PriceSheet;
+  /** The prices as the page last read them. `old` is true when that is not known to be how they are now. */
+  prices: PriceSeries[]; old: boolean;
+  onSaved: (answer: SavedPrices, later: boolean) => void; onClose: () => void; onUnclear: () => void;
   onRefused: (refusal: { status: number; code: string; message: string }) => void;
 };
 /** The page behind the editor is no longer what was reviewed, so the editor closes and the list is read again. */
 const LEAVES = new Set(["LIST_CHANGED", "LIST_CURRENCY_CHANGED", "LIST_CURRENCY_NOT_SET", "LIST_TIME_ZONE_CHANGED", "LIST_TIME_ZONE_NOT_SET"]);
 
-/** Type, review before and after, then save. The save names every price that was read when the form opened, so one that moved is refused. */
-export function PriceEditor({ sheet, onSaved, onClose, onUnclear, onRefused }: Props) {
-  const { asked, wines, prices, offers = [], currency, timeZone } = sheet;
-  const [fields, setFields] = useState(() => fieldsFor(wines, prices, offers));
+/** Type, review before and after, then save. The save names every price the review showed, so one that moved is refused. */
+export function PriceEditor({ sheet, prices, old, onSaved, onClose, onUnclear, onRefused }: Props) {
+  const { asked, wines, offers = [], currency, timeZone } = sheet;
+  /** The boxes as the person last typed in them. What they are compared with always comes from the reading. */
+  const [typed, setTyped] = useState(() => fieldsFor(wines, sheet.prices, offers));
   const [later, setLater] = useState(false);
   const [startsAt, setStartsAt] = useState("");
-  const [step, setStep] = useState<"edit" | "review">("edit");
+  /** Exactly what the review shows. Null while typing. */
+  const [reviewed, setReviewed] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
-  const [busy, setBusy] = useState(false);
+  /** The prices the save on its way was reviewed with: what is on screen stays still until its answer. */
+  const [sending, setSending] = useState<PriceSeries[] | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
-  const [old, setOld] = useState(false);
-  /** Grows with every save, so a read that started before it changes nothing after it. */
-  const saves = useRef(0);
   const answerGuard = useAnswerGuard();
+  const busy = sending !== null;
+  const fields = rebase(typed, sending ?? prices);
   const review = reviewPrices(fields, { currency, timeZone, startsAt: later ? startsAt : null });
+  const shown = JSON.stringify([review.lines, fields.map((field) => [field.key, field.current?.priceId, field.next?.priceId, field.newestPriceId])]);
+  // Set while rendering, so lines that nobody reviewed are never beside the button that saves.
+  if (reviewed !== null && reviewed !== shown) {
+    setReviewed(null);
+    setMessage("A price changed while this was open. Check the marked prices before you save.");
+  }
+  const step = reviewed === null ? "edit" : "review";
   useLeaveGuard(busy || review.lines.length > 0 || review.problems.size > 0);
   useEffect(() => { heading.current?.focus(); }, [step]);
 
-  const update = (key: string, change: Partial<PriceField>) => setFields((all) => all.map((field) => field.key === key ? { ...field, ...change } : field));
+  /** Typing starts from what the box shows now, so the rest of that box is not taken back to an older price. */
+  const update = (key: string, change: Partial<PriceField>) => setTyped(fields.map((field) => field.key === key ? { ...field, ...change } : field));
 
   function toReview() {
     setChecked(true);
@@ -52,28 +64,10 @@ export function PriceEditor({ sheet, onSaved, onClose, onUnclear, onRefused }: P
     if (timeZone && startsAfterPlan(fields, review.lines, timeZone)) return setMessage(LIST_REFUSALS.LIST_PLAN_WAITING.message);
     if (review.lines.length === 0) return setMessage("Nothing is different yet.");
     if (review.lines.length > PRICE_SAVE_LIMIT) return setMessage(`Save up to ${PRICE_SAVE_LIMIT} prices at a time.`);
-    setStep("review");
+    setReviewed(shown);
   }
-
-  /** The prices read now take the place of those the form was opened with. False when the form had to close. */
-  function follow(now: PriceSeries[]): boolean {
-    if (leftTheList(fields, now)) { onRefused({ status: 409, code: "LIST_CHANGED", message: LIST_REFUSALS.LIST_CHANGED.message }); return false; }
-    setFields((all) => rebase(all, now));
-    setOld(false);
-    return true;
-  }
-  useMinuteRead(!busy, async () => {
-    const current = answerGuard(), before = saves.current;
-    const now = await readOwnerPrices(asked, wines.map((wine) => wine.packageId));
-    if (!current() || saves.current !== before) return;
-    if (!now.ok) return accessLost(now) ? onRefused(now) : setOld(true);
-    if (!follow(now.data) || rebase(fields, now.data).every((field, index) => field === fields[index])) return;
-    setMessage("A price changed while this was open. Check the marked prices before you save.");
-    setStep("edit");
-  });
 
   async function save() {
-    saves.current += 1;
     const planned = review.lines.some((line) => line.startsAt !== null);
     const named = wines.filter((wine) => review.packageIds.includes(wine.packageId)).map(wineWords);
     const kept: Kept = {
@@ -82,7 +76,7 @@ export function PriceEditor({ sheet, onSaved, onClose, onUnclear, onRefused }: P
       words: `${planned ? `Prices from ${startsAt.replace("T", " ")}` : "Prices"} for ${named.slice(0, 3).join("; ")}${named.length > 3 ? ` and ${named.length - 3} more` : ""}.`,
     };
     const current = answerGuard();
-    setBusy(true);
+    setSending(prices);
     setMessage(null);
     const outcome = await sendKept(kept, { again: false });
     if (!current()) return;
@@ -90,16 +84,10 @@ export function PriceEditor({ sheet, onSaved, onClose, onUnclear, onRefused }: P
     if (outcome.state === "priced") return onSaved(outcome.answer, planned);
     if (outcome.state !== "refused") return onUnclear();
     if (outcome.status === 403 || LEAVES.has(outcome.code)) return onRefused(outcome);
-    if (outcome.code === "LIST_PRICE_STALE") {
-      const now = await readOwnerPrices(asked, wines.map((wine) => wine.packageId));
-      if (!current()) return;
-      if (!now.ok && accessLost(now)) return onRefused(now);
-      if (now.ok && !follow(now.data)) return;
-      if (!now.ok) setOld(true);
-      setMessage(now.ok ? outcome.message : `${outcome.message} The current price couldn't be read; close this and open it again.`);
-      setStep("edit");
-    } else setMessage(outcome.message);
-    setBusy(false);
+    // The page reads again after every save, so the price that is there now comes by itself.
+    if (outcome.code === "LIST_PRICE_STALE") setReviewed(null);
+    setMessage(outcome.message);
+    setSending(null);
   }
 
   return (
@@ -115,7 +103,7 @@ export function PriceEditor({ sheet, onSaved, onClose, onUnclear, onRefused }: P
               {fields.filter((field) => field.packageId === wine.packageId).map((field) => (
                 <PriceBox key={field.key} field={field} old={old} timeZone={timeZone} problem={checked ? review.problems.get(field.key) : undefined} onChange={(change) => update(field.key, change)} />
               ))}
-              <GlassSize wine={wine} fields={fields} onAdd={(pourMl) => setFields((all) => [...all, fieldFor(wine, { serving: "glass", pourMl })])} />
+              <GlassSize wine={wine} fields={fields} onAdd={(pourMl) => setTyped([...fields, fieldFor(wine, { serving: "glass", pourMl })])} />
             </fieldset>
           ))}
           {timeZone ? (
@@ -149,7 +137,7 @@ export function PriceEditor({ sheet, onSaved, onClose, onUnclear, onRefused }: P
       <div className="mt-lg flex flex-wrap gap-sm">
         {step === "edit"
           ? <><PressButton tone="primary" onClick={toReview}>Review prices</PressButton><PressButton onClick={onClose}>Cancel</PressButton></>
-          : <><PressButton tone="primary" busy={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save prices"}</PressButton><PressButton disabled={busy} onClick={() => { setMessage(null); setStep("edit"); }}>Back</PressButton></>}
+          : <><PressButton tone="primary" busy={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save prices"}</PressButton><PressButton disabled={busy} onClick={() => { setMessage(null); setReviewed(null); }}>Back</PressButton></>}
       </div>
     </section>
   );

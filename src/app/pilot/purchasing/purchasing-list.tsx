@@ -8,7 +8,7 @@ import { groupRows, searchRows } from "./purchasing-order";
 import { PurchasingMargins } from "./purchasing-margins";
 import { PurchasingRowCard } from "./purchasing-row";
 import { groupWords, timeInSentence, wineWords } from "./purchasing-words";
-import type { CostCheck } from "./use-cost-check";
+import { useCostCheck } from "./use-cost-check";
 
 /** What someone typed and opened. The owner of the screen keeps it, so a new period or a re-check does not lose it. */
 export type ListView = { query: string; open: string | null };
@@ -38,10 +38,15 @@ function ListNotes({ data }: { data: PurchasingFigures }) {
   </>;
 }
 
-export function PurchasingList({ data, view, onView, check }: { data: PurchasingFigures; view: ListView; onView: (next: ListView) => void; check: CostCheck }) {
+export function PurchasingList({ data, view, onView, onCostRefused, onAccessLost }: {
+  data: PurchasingFigures; view: ListView; onView: (next: ListView) => void;
+  /** This person may not see cost any more. */ onCostRefused: () => void;
+  /** More than cost is gone, or someone else is signed in. */ onAccessLost: () => void;
+}) {
   const prefix = useId();
   const box = useRef<HTMLInputElement>(null);
   const days = data.window.days;
+  const check = useCostCheck(data, view.open, onCostRefused, onAccessLost);
   const names = useMemo(() => rowNames(data), [data]);
   const shown = useMemo(() => searchRows(data.rows, view.query), [data, view.query]);
   const groups = useMemo(() => groupRows(shown), [shown]);
@@ -53,6 +58,12 @@ export function PurchasingList({ data, view, onView, check }: { data: Purchasing
     </section>;
   }
 
+  /** A wine never opens with the costs of before it was checked. */
+  const toggle = (row: PurchasingFigures["rows"][number]) => {
+    const opens = view.open !== row.packageId;
+    onView({ ...view, open: opens ? row.packageId : null });
+    if (opens && row.cost) check.again();
+  };
   // A wine the search hides closes, instead of opening again later.
   const search = (query: string) => onView({ query, open: view.open !== null && searchRows(data.rows, query).some((row) => row.packageId === view.open) ? view.open : null });
   return (
@@ -76,7 +87,7 @@ export function PurchasingList({ data, view, onView, check }: { data: Purchasing
           <ul aria-labelledby={headingId} className="grid min-w-0 gap-sm">
             {rows.map((row) => <PurchasingRowCard key={row.packageId} row={row} days={days} name={names.get(row.packageId) ?? wineWords(row)}
               margins={<PurchasingMargins packageId={row.packageId} check={check} />} costs={check.costs}
-              open={view.open === row.packageId} onToggle={() => onView({ ...view, open: view.open === row.packageId ? null : row.packageId })} />)}
+              open={view.open === row.packageId} onToggle={() => toggle(row)} />)}
           </ul>
         </section>;
       })}

@@ -29,7 +29,7 @@ const inFlight = new Set<string>();
 /** How a request ended, until someone who shows it takes it. The form that sent it may have left the page by then. */
 const ended = new Map<string, Ended>();
 const listeners = new Set<() => void>();
-let version = 0;
+let version = 0, ends = 0;
 function changed(): void {
   version += 1;
   for (const listener of [...listeners]) listener();
@@ -40,6 +40,8 @@ export function subscribePending(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 export const pendingVersion = () => version;
+/** How many changes sent from this tab have ended, clearly or not. What was read before the last end may be old. */
+export const sendsEnded = () => ends;
 
 function readAll(name: string): Kept[] {
   let stored: Kept[] = [];
@@ -119,6 +121,7 @@ export async function sendKept(kept: Kept, options: { again: boolean }): Promise
     return outcome;
   } finally {
     inFlight.delete(key);
+    ends += 1;
     changed();
   }
 }

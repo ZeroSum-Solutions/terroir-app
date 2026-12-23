@@ -111,21 +111,19 @@ export function reviewPrices(fields: readonly PriceField[], options: { currency:
   return review;
 }
 
-/** A wine that had a price and has no series in a new answer is not on the list any more: a price is never deleted. */
-export const leftTheList = (fields: readonly PriceField[], prices: readonly PriceSeries[]): boolean =>
-  fields.some((field) => field.newestPriceId !== null && !prices.some((item) => item.packageId === field.packageId));
-
 /**
  * After a refusal or a new read: the prices read now replace what was read before. Boxes nobody touched follow them; touched ones
  * stay and are marked, so the person sees the current price next to their own before saving again. A planned price
- * that has started changes the current one without a new save, so all three ids are compared.
+ * that has started changes the current one without a new save, so all three ids are compared. An empty box for a way
+ * the wine was not sold says nothing yet, so it follows too: it must not end a price someone else has set since.
  */
 export function rebase(fields: readonly PriceField[], prices: readonly PriceSeries[]): PriceField[] {
   return fields.map((field) => {
     const now = prices.find((item) => item.packageId === field.packageId && item.pourMl === field.pourMl);
     const newestPriceId = now?.newestPriceId ?? null, current = now?.current ?? null, next = now?.next ?? null;
     if (newestPriceId === field.newestPriceId && current?.priceId === field.current?.priceId && next?.priceId === field.next?.priceId) return field;
-    const untouched = !field.offered && field.typed === typedFor(field.current) && field.taxBasis === (field.current?.taxBasis ?? "");
+    const empty = field.typed.trim() === "" && (field.current?.amountMinor ?? null) === null;
+    const untouched = empty || (!field.offered && field.typed === typedFor(field.current) && field.taxBasis === (field.current?.taxBasis ?? ""));
     return { ...field, current, next, newestPriceId, cancelPlanned: false, moved: newestPriceId === field.newestPriceId ? "started" : "saved",
       ...(untouched ? { typed: typedFor(current), taxBasis: current?.taxBasis ?? "" } : {}) };
   });

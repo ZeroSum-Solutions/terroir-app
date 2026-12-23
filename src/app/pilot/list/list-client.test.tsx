@@ -171,7 +171,7 @@ describe("the old price offered after a correction", () => {
   it("is the one read after the correction, not the one the page still had", async () => {
     await corrected(() => priceAnswer([series(1, "5600", id(302))]));
     expect(field("Bottle").value).toBe("56.00");
-    expect(reads(PRICES).map((call) => [call.params.get("offList"), call.params.get("packageIds")])).toEqual([["yes", `${id(101)},${id(102)}`]]);
+    expect(reads(PRICES).map((call) => [call.params.get("offList"), call.params.get("packageIds")])).toEqual([["yes", id(101)], [null, id(102)]]);
   });
 
   it.each<[string, () => unknown]>([["could not be read", () => refuse(503, "SETUP_UNAVAILABLE", "x")], ["is not in the answer", () => priceAnswer([])]])("is not offered when it %s", async (_, prices) => {

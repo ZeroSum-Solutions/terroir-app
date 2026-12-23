@@ -15,7 +15,7 @@ const BATCH = 50;
 const address = (path: string, venue: VenueChoice, more: Record<string, string>) =>
   `${path}?${new URLSearchParams({ businessId: venue.businessId, venueId: venue.venueId, ...more })}`;
 const sameVenue = (venue: VenueChoice, answer: VenueChoice) => answer.businessId === venue.businessId && answer.venueId === venue.venueId;
-const otherAnswer = { ok: false, status: 403, code: "LIST_OTHER_ANSWER", message: "Your access changed. Open the wine list again." } as const;
+export const OTHER_ANSWER = { ok: false, status: 403, code: "LIST_OTHER_ANSWER", message: "Your access changed. Open the wine list again." } as const;
 
 /** Whether an answer means the caller may no longer see this page: everything read earlier leaves the screen. */
 export const accessLost = (sent: { status: number }) => sent.status === 401 || sent.status === 403;
@@ -25,7 +25,7 @@ export async function readListPage(venue: VenueChoice, page: { view: ListView; s
   if (page.search) more.search = page.search;
   if (page.after) more.after = page.after;
   const sent = await sendSetup(address(LIST_URL, venue, more), listPageSchema, { signal });
-  if (sent.ok && !(sameVenue(venue, sent.data.list) && sameVenue(venue, sent.data.prices) && sent.data.list.view === page.view)) return otherAnswer;
+  if (sent.ok && !(sameVenue(venue, sent.data.list) && sameVenue(venue, sent.data.prices) && sent.data.list.view === page.view)) return OTHER_ANSWER;
   return sent;
 }
 
@@ -34,7 +34,7 @@ async function inBatches<T extends Asked, R>(asked: Asked, path: string, ids: re
   for (let index = 0; index < ids.length; index += BATCH) {
     const sent = await sendSetup(address(path, asked, { packageIds: ids.slice(index, index + BATCH).join(","), ...more }), schema);
     if (!sent.ok) return sent;
-    if (!sameVenue(asked, sent.data) || sent.data.accountId !== asked.accountId) return otherAnswer;
+    if (!sameVenue(asked, sent.data) || sent.data.accountId !== asked.accountId) return OTHER_ANSWER;
     all.push(...rows(sent.data));
   }
   return { ok: true, data: all };
@@ -46,7 +46,7 @@ export function readPrices(asked: Asked, ids: readonly string[]): Promise<Sent<P
 export async function readOwnerPrices(asked: Asked, ids: readonly string[], offList = false): Promise<Sent<PriceSeries[]>> {
   const sent = await inBatches(asked, PRICES_URL, ids, pricesAnswerSchema, (value) => [value], offList ? { offList: "yes" } : {});
   if (!sent.ok) return sent;
-  return sent.data.every((value) => value.canEdit) ? { ok: true, data: sent.data.flatMap((value) => value.prices) } : otherAnswer;
+  return sent.data.every((value) => value.canEdit) ? { ok: true, data: sent.data.flatMap((value) => value.prices) } : OTHER_ANSWER;
 }
 export function readMargins(asked: Asked, ids: readonly string[]): Promise<Sent<MarginRow[]>> {
   return inBatches(asked, "/api/pilot/list/margins", ids, marginsSchema, (value) => value.rows);
@@ -60,7 +60,7 @@ export async function findTarget(asked: Asked, wine: WineLine): Promise<Sent<Rep
     do {
       const sent = await readListPage(asked, { view, search, after });
       if (!sent.ok) return sent;
-      if (sent.data.accountId !== asked.accountId) return otherAnswer;
+      if (sent.data.accountId !== asked.accountId) return OTHER_ANSWER;
       const found = sent.data.list.wines.find((row) => sameWine(wine, row));
       if (found) return { ok: true, data: { state: view, approvalId: found.approvalId } };
       after = sent.data.list.nextCursor ?? undefined;

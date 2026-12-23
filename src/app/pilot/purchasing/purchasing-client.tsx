@@ -9,7 +9,6 @@ import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { loadPurchasing, purchasingHref, type PurchasingFigures, type PurchasingLoad, type VenueSelection } from "./purchasing-api";
 import { PurchasingList, type ListView } from "./purchasing-list";
 import { timeInSentence } from "./purchasing-words";
-import { useCostCheck } from "./use-cost-check";
 
 const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
 const PERIODS: readonly WindowDays[] = [7, 28, 90];
@@ -118,7 +117,6 @@ export function PurchasingClient({ initialScope }: { initialScope?: VenueSelecti
   // Typing belongs to one account at one venue. Another account or venue starts clean.
   const owner = figures && `${figures.actorUserId}:${figures.scope.tenantId}:${figures.scope.venueId}`;
   const view = kept && kept.owner === owner ? kept.view : EMPTY_VIEW;
-  const check = useCostCheck(asked, figures, view.open, dropCosts, recheckAccess);
   /** Set by a press on a control above the list, until its answer arrives. */
   const pressed = useRef(false);
   const notice = useRef<HTMLDivElement>(null);
@@ -142,7 +140,7 @@ export function PurchasingClient({ initialScope }: { initialScope?: VenueSelecti
   else if (load.kind === "loaded" && owner) {
     const { data } = load;
     stamp = `${data.context.venueName}, as of ${timeInSentence(data.asOf)}`;
-    body = <PurchasingList data={data} check={check} view={view} onView={(view) => setKept({ owner, view })} />;
+    body = <PurchasingList data={data} onCostRefused={dropCosts} onAccessLost={recheckAccess} view={view} onView={(view) => setKept({ owner, view })} />;
   } else {
     // Asking again does not help with too much history, so that answer does not suggest it.
     failed = load.kind !== "withheld" || load.canRetry;

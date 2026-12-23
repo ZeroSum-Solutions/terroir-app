@@ -142,3 +142,24 @@ it("reads an open wine's margin again every minute, and shows no cost when that 
     expect(text()).toContain("The margin couldn’t be shown.");
   } finally { vi.useRealTimers(); }
 });
+
+it("checks every minute that costs may still be seen while every wine is closed", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const minute = () => act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    await act(async () => root.render(<PurchasingClient initialScope={{ businessId: BUSINESS, venueId: VENUE }} />));
+    await last().answer(200, figures([row(1, { cost }), row(2, { cost })]));
+    expect(text()).toContain("USD 16.50");
+    await minute();
+    expect(marginReads()).toHaveLength(1);
+    await last().answer(503, { message: "Try again in a moment." });
+    expect(text()).not.toMatch(/USD/);
+    await minute();
+    await last().answer(200, margins([]));
+    expect(text()).toContain("USD 16.50");
+    await minute();
+    await last().answer(403, DENIED);
+    expect(text()).not.toMatch(/USD|Latest cost/);
+    expect(text()).toContain("Your access changed, so costs and margins are no longer shown.");
+  } finally { vi.useRealTimers(); }
+});

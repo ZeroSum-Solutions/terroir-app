@@ -6,7 +6,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { LIST_SEARCH_LIMIT, type ListChangeAnswer, type ListPage, type ListRow } from "@/domains/pilot/list/contract";
 import { COST_TAX_WORDS } from "@/domains/pilot/pricing/margin";
 import { CARD, INPUT, PRIMARY_LINK, useAnswerGuard } from "../setup/setup-api";
-import { accessLost, readOwnerPrices, type Asked, type VenueChoice } from "./list-api";
+import { accessLost, findTarget, readOwnerPrices, type Asked, type VenueChoice } from "./list-api";
 import { PutBackDialog, RemoveDialog } from "./list-changes";
 import type { Ended, Kept } from "./pending";
 import { PriceEditor, type PriceSheet } from "./price-editor";
@@ -21,7 +21,7 @@ const ALREADY_SAVED = "That was already saved the first time. The list below sho
 /** What is open keeps everything it was opened with; `id` starts each one fresh. */
 type Open = { id: number } & ({ kind: "prices"; sheet: PriceSheet } | { kind: "replace" | "remove" | "put_back"; asked: Asked; row: ListRow; prices: ListPage["prices"] });
 
-export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: number }) {
+export function ListWorkspace({ venue }: { venue: VenueChoice }) {
   const [open, setOpen] = useState<Open | null>(null);
   const [notice, setNotice] = useState<{ text: string; alert: boolean } | null>(null);
   const [selected, setSelected] = useState<Map<string, ListRow>>(new Map());
@@ -31,24 +31,26 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
   const turn = useRef(0);
 
   const close = () => { turn.current += 1; setOpen(null); };
-  const list = useListPage(venue, checks, (why) => { close(); setSelected(new Map()); setNotice(why ? { text: why, alert: true } : null); });
+  const list = useListPage(venue, open?.kind === "prices" ? open.sheet : null, {
+    closed: (why) => { close(); setSelected(new Map()); setNotice(why ? { text: why, alert: true } : null); },
+    note: (text) => setNotice({ text, alert: true }),
+  });
   const { page, problem, loading, view, confirmed } = list;
   const canEdit = page?.list.canEdit ?? false;
   const asked = page ? { ...venue, accountId: page.accountId } : null;
   const { pending, tried, again } = usePendingChange(canEdit ? asked : null, answered);
 
+  /** Every change that was sent has the list read again by itself, whatever its answer. */
   function finish(text: string, alert = false) {
     close();
     setSelected(new Map());
     setNotice({ text, alert });
-    list.refresh();
     top.current?.focus();
   }
-  /** The page now shows the kept request, and reads the list so the person sees what is there. */
+  /** The page now shows the kept request. */
   function becameUnclear() {
     close();
     setNotice(null);
-    list.refresh();
     top.current?.focus();
   }
   const refused = (refusal: { status: number; code: string; message: string }) =>
@@ -69,23 +71,31 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
     if (!sent.ok) return accessLost(sent) ? list.lost(sent) : setNotice({ text: sent.message, alert: true });
     setNotice(null);
     openSheet({ asked, wines, prices: sent.data.filter((item) => ids.includes(item.packageId)), currency, timeZone });
+    if (!ids.every((id) => shown.has(id))) list.again();
   }
 
   /**
-   * After a replacement the old wine's last prices, read after it, are offered for the new one: the page may have had
-   * older ones. Without that read nothing is offered. Nothing is copied until a person saves.
+   * After a replacement the old wine's last prices are offered for the new one. Only they come from the read that also
+   * answers for wines off the list. The new wine's own price is asked as for any other, and only while this very
+   * replacement is still what puts it on the list. Nothing is copied until a person saves.
    */
   async function replaced(result: ListChangeAnswer, from: { asked: Asked; row: ListRow; prices: ListPage["prices"] }) {
-    finish(`Replaced. ${result.wine.producer} ${result.wine.wine} is on the list.`);
-    if (!from.prices.currency) return;
-    const current = answerGuard(), mine = turn.current;
-    const sent = await readOwnerPrices(from.asked, [from.row.packageId, result.wine.packageId], true);
-    if (!current() || turn.current !== mine) return;
-    if (!sent.ok && accessLost(sent)) return list.lost(sent);
-    const offers = sent.ok ? sent.data.filter((item) => item.packageId === from.row.packageId && item.current && item.current.amountMinor !== null) : [];
-    if (sent.ok && offers.length > 0) openSheet({ asked: from.asked, wines: [{ ...result.wine, approvalId: result.approvalId }],
-      prices: sent.data.filter((item) => item.packageId === result.wine.packageId), offers, currency: from.prices.currency, timeZone: from.prices.timeZone });
-    else if (!sent.ok) setNotice({ text: "Replaced. The old prices couldn't be offered just now; set the new wine's prices from the list.", alert: true });
+    const { currency, timeZone } = from.prices, name = `${result.wine.producer} ${result.wine.wine}`;
+    finish(`Replaced. ${name} is on the list.`);
+    if (!currency) return;
+    const current = answerGuard(), mine = turn.current, newest = () => current() && turn.current === mine;
+    const old = await readOwnerPrices(from.asked, [from.row.packageId], true);
+    if (!newest()) return;
+    const offers = old.ok ? old.data.filter((item) => item.current && item.current.amountMinor !== null) : [];
+    if (old.ok && offers.length === 0) return;
+    const target = old.ok ? await findTarget(from.asked, { ...result.wine, vintageYear: result.wine.vintageYear ?? undefined }) : old;
+    if (!newest()) return;
+    if (target.ok && (target.data.state !== "listed" || target.data.approvalId !== result.approvalId)) return setNotice({ text: `Replaced. Someone changed ${name} on the list since, so the old prices aren't offered.`, alert: true });
+    const own = target.ok ? await readOwnerPrices(from.asked, [result.wine.packageId]) : target;
+    if (!newest()) return;
+    if (own.ok) openSheet({ asked: from.asked, wines: [{ ...result.wine, approvalId: result.approvalId }], prices: own.data, offers, currency, timeZone });
+    else if (accessLost(own)) list.lost(own);
+    else setNotice({ text: "Replaced. The old prices couldn't be offered just now; set the new wine's prices from the list.", alert: true });
   }
 
   /** An answer given again tells what was saved then, not how the list is now, so it says only that. */
@@ -124,7 +134,7 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
         <p role="alert" className="text-control text-risk-ink">{problem.message}</p>
         {problem.status === 401 ? <Link href="/login" className={`mt-md ${PRIMARY_LINK}`}>Sign in</Link>
           : problem.status === 403 ? <Link href="/pilot" className={`mt-md ${PRIMARY_LINK}`}>Choose another venue</Link>
-            : <PressButton className="mt-md" busy={loading} onClick={list.refresh}>Try again</PressButton>}
+            : <PressButton className="mt-md" busy={loading} onClick={list.again}>Try again</PressButton>}
       </div>
     );
   }
@@ -136,12 +146,12 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
         {page ? <p className="text-control text-ink-soft break-words">{page.businessName}, {page.venueName}</p> : null}
         {notice ? <p role={notice.alert ? "alert" : "status"} className={`mt-xs text-control ${notice.alert ? "text-risk-ink" : ""}`}>{notice.text}</p> : null}
         {problem ? <p role="alert" className="mt-xs text-control text-risk-ink">This list may be out of date. {problem.message}</p> : null}
-        {problem && page ? <PressButton size="sm" className="mt-xs" busy={loading} onClick={list.refresh}>Check again</PressButton> : null}
+        {problem && page ? <PressButton size="sm" className="mt-xs" busy={loading} onClick={list.again}>Check again</PressButton> : null}
         {open?.kind === "prices" && !confirmed ? <p role="status" className="mt-xs text-control">{loading ? "Checking your access again." : "The prices are hidden until your access is checked."} What you typed is kept.</p> : null}
       </div>
       {pending && !open ? <UnclearNotice pending={pending} tried={tried} onAgain={again} /> : null}
-      {open?.kind === "prices" ? <div hidden={!confirmed} inert={!confirmed}><PriceEditor key={open.id} sheet={open.sheet} onClose={close} onUnclear={becameUnclear} onRefused={refused} onSaved={(answer, later) => priced(answer.replayed, later)} /></div> : null}
-      {change?.kind === "replace" ? <ReplaceForm key={change.id} asked={change.asked} row={change.row} onClose={close} onRefused={refused} onUnclear={becameUnclear} onDone={(answer) => changed(answer, change)} /> : null}
+      {open?.kind === "prices" ? <div hidden={!confirmed} inert={!confirmed}><PriceEditor key={open.id} sheet={open.sheet} prices={list.formPrices} old={list.formOld} onClose={close} onUnclear={becameUnclear} onRefused={refused} onSaved={(answer, later) => priced(answer.replayed, later)} /></div> : null}
+      {change?.kind === "replace" ? <ReplaceForm key={change.id} onLost={list.lost} asked={change.asked} row={change.row} onClose={close} onRefused={refused} onUnclear={becameUnclear} onDone={(answer) => changed(answer, change)} /> : null}
       {change?.kind === "remove" ? <RemoveDialog key={change.id} asked={change.asked} row={change.row} onClose={close} onRefused={refused} onUnclear={becameUnclear} onDone={(answer) => changed(answer)} /> : null}
       {change?.kind === "put_back" ? <PutBackDialog key={change.id} asked={change.asked} row={change.row} onClose={close} onRefused={refused} onUnclear={becameUnclear} onDone={(answer) => changed(answer)} /> : null}
 
@@ -159,13 +169,13 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
           <p role="status" className="text-control text-ink-soft">{loading ? "Looking…" : `${page.list.total} ${page.list.total === 1 ? "wine" : "wines"}`}</p>
           <div className="flex flex-wrap gap-sm">
             {canEdit && selected.size > 0 && page.prices.currency && page.list.view === "listed" ? <PressButton tone="primary" disabled={pending !== null || !confirmed} onClick={() => void openPrices([...selected.values()])}>Set prices for {selected.size} {selected.size === 1 ? "wine" : "wines"}</PressButton> : null}
-            {page.canSeeMargin && page.list.view === "listed" && page.list.wines.length > 0 && !list.margins ? <PressButton busy={list.marginsBusy} disabled={loading} onClick={() => void list.showMargins().then((text) => { if (text) setNotice({ text, alert: true }); })}>Show margins</PressButton> : null}
+            {page.canSeeMargin && page.list.view === "listed" && page.list.wines.length > 0 && !list.margins ? <PressButton busy={loading} disabled={!confirmed} onClick={list.showMargins}>Show margins</PressButton> : null}
           </div>
           {list.margins ? <p className="text-caption text-ink-soft">Margin is the list price less the latest recorded cost. It is not what you earned on sales. {COST_TAX_WORDS}</p> : null}
         </div>
         {page.list.wines.length === 0 ? <Empty venue={venue} list={page.list} searched={list.searched} />
           : <WineRows page={page} money={confirmed ? "shown" : loading ? "checking" : "hidden"} margins={list.margins} held={pending !== null} selected={new Set(selected.keys())} onSelect={select} onAction={act} />}
-        {page.list.nextCursor ? <div><PressButton busy={loading} onClick={() => void list.more()}>Show more wines</PressButton></div> : null}
+        {page.list.nextCursor ? <div><PressButton busy={loading} onClick={list.more}>Show more wines</PressButton></div> : null}
       </>}
     </div>
   );
