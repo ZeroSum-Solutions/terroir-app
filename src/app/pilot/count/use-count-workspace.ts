@@ -19,7 +19,7 @@ import { captureFrozenCountPrestate, recoverFrozenCount } from "./count-frozen-r
 import { countGroupLines, countGroupTails, sealedTargetsFor, stockFacts, type CountGroupLine, type StockFacts } from "./count-groups";
 import { movedNotice, outsideMoved, outsideShown, outsideSinceSent, readOutsideSeen, readStockNow, resendWarning, retainOutsideSeen, showOutsideChanges, type OutsideSeen } from "./count-outside";
 import { countLines, countProgress, countReviewKey, filterCountLines, readCountReviews, readCountReviewSnapshot, retainCountReviewSnapshot, type CountReviews } from "./count-progress";
-import { createCountRequestGuard, isOlderCount, recoveryMessage } from "./count-request-guard";
+import { CLOSED, createCountRequestGuard, isOlderCount, recoveryMessage } from "./count-request-guard";
 import { groupWalkByPlace, summarizeCountWalk } from "./count-walk";
 import type { CountEndStatus } from "./count-walk-summary";
 import { useCountArchive } from "./use-count-archive";
@@ -84,7 +84,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       planRaw.current = readCountPlan(operationStorage(), data.actorUserId, scope).raw;
       startTransition(() => {
         setForm(saved.form,saved.raw); setRetired(saved.retired); setStorageBlocked(false); setOlderCount(false);
-        if (saved.retired) setNotice({ message: "This count was closed. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" });
+        if (saved.retired) setNotice({ message: CLOSED, tone: "risk" });
       });
     } catch (error) {
       restoreConfirmed.current = false;
@@ -103,7 +103,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       if (existing.form) {
         if (existing.retired) {
           if (!form) retainedRaw.current = existing.raw;
-          startTransition(() => { if (!form) setForm(existing.form,existing.raw); setRetired(true); setNotice({ message: "This count was closed. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" }); });
+          startTransition(() => { if (!form) setForm(existing.form,existing.raw); setRetired(true); setNotice({ message: CLOSED, tone: "risk" }); });
           return;
         }
         if (existing.form.session.sessionId !== session.data.sessionId) {
@@ -207,7 +207,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     try {
       const storage = operationStorage();
       const current = readCountRecoverySnapshot(storage, data.actorUserId, scope);
-      if (current.retired) { setRetired(true); setStorageBlocked(false); setNotice({ message: "This count was closed. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" }); return; }
+      if (current.retired) { setRetired(true); setStorageBlocked(false); setNotice({ message: CLOSED, tone: "risk" }); return; }
       if (!stillUnsent()) return;
       const wanted = JSON.stringify(form);
       // A previous write may have succeeded while its readback failed. Identical bytes need no rewrite.
@@ -230,7 +230,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       restoreConfirmed.current = false;
       retainedRaw.current = saved.raw;
       setForm(saved.form,saved.raw); setRetired(saved.retired); setStorageBlocked(false); setOlderCount(false);
-      setNotice({ message: saved.retired ? "This count was closed. Its numbers are kept for reading only. Clear it to start a new count." : "The saved count can be read again. Nothing was changed.", tone: saved.retired ? "risk" : "retained" });
+      setNotice({ message: saved.retired ? CLOSED : "The saved count can be read again. Nothing was changed.", tone: saved.retired ? "risk" : "retained" });
     } catch (error) { setStorageBlocked(true); setOlderCount(isOlderCount(error)); setNotice({ message: recoveryMessage(error), tone: "risk" }); }
   }
   function setAsideOlder() {

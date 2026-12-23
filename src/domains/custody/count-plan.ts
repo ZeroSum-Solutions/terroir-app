@@ -101,13 +101,16 @@ function stockUnits(data: StockWorkspace): Unit[] {
 }
 /**
  * What current stock has that the plan doesn't count or name as left out, and what the plan still has to count that
- * stock no longer has in a form that can be counted. Parts already recorded or set aside are not looked at again.
+ * stock no longer has in a form that can be counted. A line that lost its sealed total is one the plan no longer counts,
+ * also when its part was recorded, unless it is still to count and so named already. Parts already recorded or set aside are not looked at again.
  */
 export function compareCountPlan(plan: CountPlan, input: StockWorkspace): { added: number; removed: number } {
   const current = stockUnits(parseStockWorkspace(input)).flatMap(unit => unit.targets);
   const saved = new Map(plan.targets.map(target => [target.key, target.disposition])), countable = new Set(current.filter(target => target.disposition === "planned").map(target => target.key));
-  const waiting = plan.slices.slice(plan.currentIndex).flatMap(slice => countSelectorKeys(slice.selector));
-  return { added: current.filter(target => target.disposition === "planned" ? saved.get(target.key) !== "planned" : !saved.has(target.key)).length,
+  const waiting = plan.slices.slice(plan.currentIndex).flatMap(slice => countSelectorKeys(slice.selector)), toCount = new Set(waiting);
+  const uncounted = (target: CountPlan["targets"][number]) => target.disposition === "planned" ? saved.get(target.key) !== "planned"
+    : !saved.has(target.key) || target.reason === UNTOTALLED && saved.get(target.key) === "planned" && !toCount.has(target.key);
+  return { added: current.filter(uncounted).length,
     removed: waiting.filter(key => !countable.has(key)).length };
 }
 export function createCountPlan(input: StockWorkspace, uuid: () => string, observedAt: string): CountPlan {

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { countFormKey, countLotTargetKey, freshCountForm, readCountForm, saveCountForm } from "@/domains/custody/count-form";
+import { countFormKey, countLotTargetKey, freshCountForm, readCountForm, retireCountSession, saveCountForm } from "@/domains/custody/count-form";
 import { countPlanKey, readCountPlan } from "@/domains/custody/count-plan-recovery";
 import { canonicalCountSessionPayload } from "@/domains/custody/count-session";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
@@ -316,6 +316,12 @@ describe("closing a count", () => {
     copy.sealedTargets[countLotTargetKey(other)] = "1"; localStorage.setItem(key, JSON.stringify(copy));
     const back = await tab(); expect(kept(back)?.textContent).toContain("Numbers from the last count that wasn’t recorded");
     await back.start(); await back.tick(); await back.press("Record count"); await back.press("Start another count"); expect(kept(back)).not.toBeNull(); expect(localStorage.getItem(key)).not.toBeNull();
+  });
+  it("doesn’t say a closed count can’t be recorded while it was sent and has no answer, nor once it is recorded", async () => {
+    const page = await tab(); await page.start(); await page.tick(); answers = ["lost"]; await page.press("Record count"); await page.close();
+    retireCountSession(localStorage, user, scope, readCountForm(localStorage, user, scope)!.session.sessionId); const back = await tab();
+    expect(back.said()).toContain("This count was closed after it was sent, so it may still be recorded"); expect(back.said()).not.toContain("it can’t be recorded"); expect(back.said()).not.toContain("Clear it to start a new count");
+    await back.press(AGAIN); expect(back.said()).toContain(RECORDED); expect(back.said()).not.toContain("it can’t be recorded"); expect(back.said()).not.toContain("it may still be recorded");
   });
   it("leaves no ticks or outside amounts behind for closed counts", async () => {
     const page = await tab();

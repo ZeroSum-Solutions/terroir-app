@@ -18,6 +18,9 @@ export function recoveryMessage(error: unknown): string {
     : "The count saved on this device couldn’t be read, so it can’t be recorded. Nothing was changed. Reload the page.";
 }
 
+/** The card of the count says what can still be done with it: that depends on whether it was sent. */
+export const CLOSED = "This count was closed. Its numbers are kept for reading only.";
+
 /** This exact request is saved as sent and still unanswered. Sending it again only finds out what became of it. */
 function awaitingAnswer(storage: RecoveryStorage, request: PhysicalRequest): boolean {
   const journal = readPhysicalJournalSnapshot(storage, request.actorUserId, request.scope, "count").journal;

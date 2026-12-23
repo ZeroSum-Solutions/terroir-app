@@ -46,7 +46,7 @@ export function CountWorkspace({ data, refresh, readState, panels }: { data: Sto
     {!form&&countAttempt&&(operation.journal?.status==="uncertain"||operation.journal?.status==="prepared")&&<SentCountPanel attempt={countAttempt} />}
     {count.planBehind&&<PlanBehindPanel onRetry={count.settleAgain} />}
     {refusedCount&&<RefusedNumbers refused={refusedCount} />}
-    {!form ? (canAct ? <CountSlicePlanner data={data} stockCurrent={readState === "current"} disabled={locked} begin={(selector, key, raw) => void count.begin(selector, key, raw)} /> : null) : <section aria-label="This count"><CountSessionCard form={form} retired={retired} unsupported={unsupportedForm} recorded={recorded} />
+    {!form ? (canAct ? <CountSlicePlanner data={data} stockCurrent={readState === "current"} disabled={locked} begin={(selector, key, raw) => void count.begin(selector, key, raw)} /> : null) : <section aria-label="This count"><CountSessionCard form={form} retired={retired} waiting={countAttempt?.command.sessionId === form.session.sessionId && (operation.journal?.status === "prepared" || operation.journal?.status === "uncertain")} unsupported={unsupportedForm} recorded={recorded} />
     <CountProgressPanel lines={lines} progress={progress} shown={visibleLines.length} query={query} place={place} view={view} onQuery={setQuery} onPlace={setPlace} onView={setView}>
       <CountWalkControls key={form.session.sessionId} lines={lines} visibleKeys={visibleKeys} query={query} place={place} view={view} disabled={locked || recorded} onView={setView} onClearFilters={() => { setQuery(""); setPlace(""); setView("all"); }} />
     </CountProgressPanel><CountRecentStrip key={form.session.sessionId} entries={recentEntries} visibleKeys={visibleKeys} disabled={locked || recorded} />

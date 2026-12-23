@@ -51,6 +51,12 @@ describe("what a plan names", () => {
     const done: CountPlan = { ...made, currentIndex: 1, slices: [{ ...made.slices[0], status: "complete", sessionId: id(1) }] };
     expect(compareCountPlan(done, stock(2))).toEqual({ added: 0, removed: 0 });
   });
+  it("says a sealed total went missing, once, also after its part was recorded", () => {
+    const made = plan(stock(2, 1)), now = stock(2, 1); now.lots = now.lots.slice(1);
+    const done: CountPlan = { ...made, currentIndex: 1, slices: [{ ...made.slices[0], status: "complete", sessionId: id(1) }] };
+    expect(compareCountPlan(done, now)).toEqual({ added: 1, removed: 0 }); expect(compareCountPlan(made, now)).toEqual({ added: 0, removed: 1 });
+    expect(compareCountPlan(plan(now), now)).toEqual({ added: 0, removed: 0 });
+  });
 });
 
 describe("a plan fits the device", () => {
