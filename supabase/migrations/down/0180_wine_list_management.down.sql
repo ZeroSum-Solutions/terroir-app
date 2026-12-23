@@ -7,6 +7,8 @@ do $$begin
  if to_regclass('public.pilot_wine_prices') is not null then
  raise exception using errcode='55000',message='WINE_LIST_DOWN_REQUIRES_DOWN_0181';end if;
 end $$;
+-- The grant gate comes first, as in every write here, so a write in progress finishes first.
+select scope_internal.grant_membership_gate(true);
 lock table public.pilot_list_requests,public.pilot_list_replacements in access exclusive mode;
 do $$begin
  if exists(select 1 from public.pilot_list_replacements) or exists(select 1 from public.pilot_list_requests) then

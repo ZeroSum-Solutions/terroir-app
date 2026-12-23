@@ -30,7 +30,10 @@ These cannot be rolled back cleanly; the convention does not apply:
 ```bash
 # Apply the down for a specific migration (manual, not part of the
 # normal deploy pipeline):
-psql $DATABASE_URL -f supabase/migrations/down/0018_reconcile_hardening.down.sql
+# One transaction that stops at the first error: a down file that refuses
+# (its guards raise) must not run the drops below the guard.
+psql "$DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 \
+  -f supabase/migrations/down/0018_reconcile_hardening.down.sql
 
 # Or via the Supabase MCP `apply_migration` tool with the file
 # contents as the query. Record the rollback in the council run

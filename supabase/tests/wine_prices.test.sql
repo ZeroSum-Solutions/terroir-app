@@ -1,4 +1,4 @@
--- 0181 selling prices. Run as postgres against the bootstrapped candidate; rollback-only. Synthetic data only.
+-- 0181 selling prices, as 0184 leaves them (wine_list_guards.test.sql has 0184's own checks). Run as postgres against the bootstrapped candidate; rollback-only. Synthetic data only.
 -- Needs 0179 (venue settings) and 0180. Two saves at the same moment are serialized on the business row; the race itself
 -- is not staged here, because price rows cannot be deleted afterwards by a live test.
 \set AUTOCOMMIT off
@@ -18,14 +18,18 @@ create temporary table s_results(name text primary key,r jsonb not null);
 grant all on s_ids,s_results to authenticated;
 create function pg_temp.id(p text) returns uuid language sql stable as $$ select id from s_ids where name=p $$;
 create function pg_temp.r(p text) returns jsonb language sql stable as $$ select r from s_results where name=p $$;
-create function pg_temp.line(p_approval uuid,p_serving text,p_pour integer,p_expected uuid,p_amount text,p_tax text,p_starts text) returns jsonb language sql immutable as $$
- select jsonb_build_object('approvalId',p_approval,'serving',p_serving,'pourMl',p_pour,'expectedPriceId',p_expected,'amountMinor',p_amount,'taxBasis',p_tax,'startsAt',p_starts) $$;
+-- The price in force, as a page read just now would name it. This suite is about the newest price; 0184's suite sends other ones.
+create function pg_temp.in_force(p_approval uuid,p_serving text,p_pour integer) returns uuid language sql stable security definer as $$
+ select p.id from public.pilot_wine_prices p join public.pilot_catalog_approvals a on a.id=p_approval and a.package_id=p.package_id and a.business_id=p.owner_tenant_id and a.venue_id=p.venue_id
+ where p.serving=p_serving and p.pour_ml is not distinct from p_pour and p.effective_from<=clock_timestamp() order by p.ordinal desc limit 1 $$;
+create function pg_temp.line(p_approval uuid,p_serving text,p_pour integer,p_expected uuid,p_amount text,p_tax text,p_starts text) returns jsonb language sql stable as $$
+ select jsonb_build_object('approvalId',p_approval,'serving',p_serving,'pourMl',p_pour,'expectedPriceId',p_expected,'expectedCurrentPriceId',pg_temp.in_force(p_approval,p_serving,p_pour),'amountMinor',p_amount,'taxBasis',p_tax,'startsAt',p_starts) $$;
 create function pg_temp.save(k integer,p_currency text,p_lines jsonb) returns jsonb language sql as $$
- select public.pilot_set_wine_prices(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),p_currency,p_lines) $$;
+ select public.pilot_set_wine_prices(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),p_currency,'Europe/Paris',p_lines) $$;
 create function pg_temp.bottle(k integer,p_expected uuid,p_amount text) returns jsonb language sql as $$
  select pg_temp.save(k,'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,p_expected,p_amount,case when p_amount is not null then 'before_tax' end,null))) $$;
 create function pg_temp.read() returns jsonb language sql as $$
- select public.pilot_read_wine_prices(pg_temp.id('business'),pg_temp.id('venue'),array[pg_temp.id('alpha-package'),pg_temp.id('beta-package')]) $$;
+ select public.pilot_read_wine_prices(pg_temp.id('business'),pg_temp.id('venue'),array[pg_temp.id('alpha-package'),pg_temp.id('beta-package')],false) $$;
 create function pg_temp.series(p_serving text,p_pour integer) returns jsonb language sql as $$
  select x.value from jsonb_array_elements(pg_temp.read()->'prices') x where x.value->>'packageId'=pg_temp.id('alpha-package')::text and x.value->>'serving'=p_serving
   and (x.value->>'pourMl')::integer is not distinct from p_pour $$;
@@ -64,10 +68,10 @@ select pg_temp.as_user(4);
 select throws_ok($$select pg_temp.bottle(10,null,'4800')$$,'42501','SETUP_NOT_OWNER','another owner cannot set a price');
 select throws_ok($$select pg_temp.read()$$,'42501','LIST_DENIED','another business cannot read prices');
 select pg_temp.as_user(1);
-select throws_ok($$select public.pilot_set_wine_prices(pg_temp.key(10),pg_temp.id('business'),pg_temp.id('terrace'),'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'4800','before_tax',null)))$$,
+select throws_ok($$select public.pilot_set_wine_prices(pg_temp.key(10),pg_temp.id('business'),pg_temp.id('terrace'),'EUR',null,jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'4800','before_tax',null)))$$,
  '55000','LIST_CURRENCY_NOT_SET','the other venue has its own settings');
 select public.pilot_setup_save_venue_settings(pg_temp.key(6),pg_temp.id('business'),pg_temp.id('terrace'),0,'{"timeZone":null,"dayStartHour":null,"currency":"EUR"}');
-select throws_ok($$select public.pilot_set_wine_prices(pg_temp.key(10),pg_temp.id('business'),pg_temp.id('terrace'),'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'4800','before_tax',null)))$$,
+select throws_ok($$select public.pilot_set_wine_prices(pg_temp.key(10),pg_temp.id('business'),pg_temp.id('terrace'),'EUR',null,jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'4800','before_tax',null)))$$,
  'PT409','LIST_CHANGED','with a currency there too, a wine listed at one venue takes no price at the other');
 
 -- What a line may say.
@@ -91,11 +95,11 @@ select throws_ok($$select pg_temp.save(10,'EUR',jsonb_build_array(pg_temp.line(p
 select throws_ok($$select pg_temp.save(10,'USD',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'900','before_tax',null)))$$,'PT409','LIST_CURRENCY_CHANGED','another currency is refused');
 
 -- The first save, its replay, and several glass sizes.
-insert into s_results select 'first',pg_temp.save(11,'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'4800','before_tax',null),
- pg_temp.line(pg_temp.id('alpha'),'glass',150,null,'1100','before_tax',null),pg_temp.line(pg_temp.id('alpha'),'glass',75,null,'600','before_tax',null)));
+insert into s_results select 'first-lines',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'4800','before_tax',null),
+ pg_temp.line(pg_temp.id('alpha'),'glass',150,null,'1100','before_tax',null),pg_temp.line(pg_temp.id('alpha'),'glass',75,null,'600','before_tax',null));
+insert into s_results select 'first',pg_temp.save(11,'EUR',pg_temp.r('first-lines'));
 insert into s_ids select 'first-bottle',(pg_temp.r('first')#>>'{lines,0,priceId}')::uuid;
-select is(pg_temp.save(11,'EUR',jsonb_build_array(pg_temp.line(pg_temp.id('alpha'),'bottle',null,null,'4800','before_tax',null),
- pg_temp.line(pg_temp.id('alpha'),'glass',150,null,'1100','before_tax',null),pg_temp.line(pg_temp.id('alpha'),'glass',75,null,'600','before_tax',null))),
+select is(pg_temp.save(11,'EUR',pg_temp.r('first-lines')),
  pg_temp.r('first')||'{"replayed":true}'::jsonb,'the same save sent twice gives the same answer');
 select throws_ok($$select pg_temp.bottle(11,null,'4900')$$,'23505','SETUP_KEY_CONFLICT','a used key with another price is refused');
 select is(pg_temp.series('bottle',null)#>>'{current,amountMinor}','4800','the bottle price is in effect at once');
@@ -203,23 +207,44 @@ select ok(not has_table_privilege(who,'public.pilot_wine_prices','SELECT,INSERT,
 select ok(p.prosecdef and coalesce(p.proconfig,'{}')@>array['search_path=""'] and pg_get_userbyid(p.proowner)=current_user
   and has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE'),
  f||' runs as its owner with an empty search path, for signed-in people only')
- from unnest(array['public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb)','public.pilot_read_wine_prices(uuid,uuid,uuid[])']) f join pg_proc p on p.oid=f::regprocedure;
+ from unnest(array['public.pilot_set_wine_prices(uuid,uuid,uuid,text,text,jsonb)','public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean)']) f join pg_proc p on p.oid=f::regprocedure;
 select ok(coalesce(p.proconfig,'{}')@>array['search_path=""'] and pg_get_userbyid(p.proowner)=current_user and not has_function_privilege('anon',p.oid,'EXECUTE')
   and not has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE'),f||' has an empty search path and no caller from outside')
  from unnest(array['list_internal.venue_terms(uuid,uuid)','list_internal.price_line_valid(jsonb)','list_internal.venue_instant(text,text)','list_internal.price_json(uuid,bigint,text,text,timestamptz)',
   'setup_internal.venue_money_currencies(uuid,uuid)','setup_internal.venue_cost_currencies(uuid,uuid)']) f join pg_proc p on p.oid=f::regprocedure;
 -- The business is locked before the currency, the time zone and the newest price are read. Comments are taken out first.
 select ok(regexp_replace(prosrc,'[-]{2}[^\n]*','','g') ~ 'list_internal\.begin_write\(.*list_internal\.venue_terms\(.*list_internal\.lock_listed\(.*from public\.pilot_wine_prices .*insert into public\.pilot_wine_prices',
- 'the lock comes before every value the save is checked against') from pg_proc where oid='public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb)'::regprocedure;
+ 'the lock comes before every value the save is checked against') from pg_proc where oid='public.pilot_set_wine_prices(uuid,uuid,uuid,text,text,jsonb)'::regprocedure;
 select is(setup_internal.venue_money_currencies(pg_temp.id('business'),pg_temp.id('venue')),array['EUR'],'a price counts as recorded money');
 select is(setup_internal.venue_cost_currencies(pg_temp.id('business'),pg_temp.id('venue')),array[]::text[],'without counting as a cost');
 
--- The row guard of supabase/migrations/down/0181_wine_prices.down.sql, word for word (compared in scripts/db/sql-suites.test.mjs).
+-- The guards of supabase/migrations/down/0181_wine_prices.down.sql, word for word (compared in scripts/db/sql-suites.test.mjs).
+select throws_ok($down$
+do $$begin
+ if to_regprocedure('public.pilot_read_wine_prices(uuid,uuid,uuid[],boolean)') is not null then
+ raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_DOWN_0184';end if;
+end $$;
+$down$,'55000','WINE_PRICES_DOWN_REQUIRES_DOWN_0184','prices do not go while the guards of 0184 use them');
 select throws_ok($down$
 do $$begin
  if exists(select 1 from public.pilot_wine_prices) or exists(select 1 from public.pilot_list_requests where kind='set_prices') then
  raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
 $down$,'55000','WINE_PRICES_DOWN_REQUIRES_NO_ROWS','the down migration never deletes price history or a stored answer');
+
+-- Each half of a row guard on its own. The changes and the guard run in one inner step that is always undone, so
+-- nothing is deleted; NOT_REFUSED means the guard let the down file go on.
+create function pg_temp.guard_after(p_setup text,p_guard text) returns text language plpgsql as $$
+begin
+ begin execute p_setup;execute p_guard;raise exception 'NOT_REFUSED';
+ exception when others then return sqlerrm;end;
+end $$;
+select is(pg_temp.guard_after(c.setup,$guard$do $$begin
+ if exists(select 1 from public.pilot_wine_prices) or exists(select 1 from public.pilot_list_requests where kind='set_prices') then
+ raise exception using errcode='55000',message='WINE_PRICES_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$guard$),c.answer,c.label) from (values
+ ('alter table public.pilot_wine_prices disable trigger user;delete from public.pilot_wine_prices','WINE_PRICES_DOWN_REQUIRES_NO_ROWS','a stored price save without a price is enough to refuse'),
+ ('delete from public.pilot_list_requests where kind=''set_prices''','WINE_PRICES_DOWN_REQUIRES_NO_ROWS','and so is a price'),
+ ('alter table public.pilot_wine_prices disable trigger user;delete from public.pilot_wine_prices;delete from public.pilot_list_requests where kind=''set_prices''','NOT_REFUSED','without both the way back is open')) c(setup,answer,label);
 
 select * from finish();

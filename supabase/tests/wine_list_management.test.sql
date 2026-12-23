@@ -1,4 +1,4 @@
--- 0180 managing the wine list. Run as postgres against the bootstrapped candidate; rollback-only.
+-- 0180 managing the wine list, as 0184 leaves it (wine_list_guards.test.sql has 0184's own checks). Run as postgres against the bootstrapped candidate; rollback-only.
 -- Synthetic accounts and wines only. Two removals at the same moment are in the live suite
 -- (src/adapters/pilot/list/wine-list-live.test.ts); this file checks that the business lock comes first.
 \set AUTOCOMMIT off
@@ -24,7 +24,7 @@ create function pg_temp.wine(p_wine text,p_year integer,p_ml integer) returns js
  select jsonb_build_object('producer','Domaine Synthétique','wine',p_wine,'vintageKind','year','vintageYear',p_year,'volumeMl',p_ml) $$;
 create function pg_temp.remove(k integer,a uuid) returns jsonb language sql as $$ select public.pilot_list_remove(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),a) $$;
 create function pg_temp.put_back(k integer,a uuid) returns jsonb language sql as $$ select public.pilot_list_put_back(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),a) $$;
-create function pg_temp.replace_with(k integer,a uuid,w jsonb) returns jsonb language sql as $$ select public.pilot_list_replace(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),a,w) $$;
+create function pg_temp.replace_with(k integer,a uuid,w jsonb) returns jsonb language sql as $$ select public.pilot_list_replace(pg_temp.key(k),pg_temp.id('business'),pg_temp.id('venue'),a,w,'{"state":"new"}') $$;
 create function pg_temp.page(p_view text,p_search text) returns jsonb language sql as $$ select public.pilot_read_wine_list(pg_temp.id('business'),pg_temp.id('venue'),p_view,p_search,null,50) $$;
 create function pg_temp.names(p jsonb) returns text[] language sql immutable as $$ select array(select w.value->>'wine' from jsonb_array_elements(p->'wines') with ordinality w order by w.ordinality) $$;
 create function pg_temp.map_item(k integer,p_series integer,p_item text,p_head text,p_package uuid,p_from timestamptz) returns jsonb language sql as $$
@@ -188,11 +188,14 @@ select is((pg_temp.replace_with(18,(pg_temp.r('back')->>'approvalId')::uuid,pg_t
 select is(pg_temp.names(pg_temp.page('listed',null)),array['Alpha','Better','Delta','Gamma'],'the corrected wine is on the list');
 select is(pg_temp.page('listed','better')#>>'{wines,0,replaces,wine}','Beta','an owner sees what it replaced');
 select is(pg_temp.page('removed',null)#>>'{wines,0,replacedBy,wine}','Better','and what the old one became');
--- Replacing with a wine already on the list lists nothing twice.
-insert into s_results select 'merge',pg_temp.replace_with(19,(pg_temp.r('replace')->>'approvalId')::uuid,pg_temp.wine('Gamma',2021,1500));
-select is(pg_temp.r('merge')->>'outcome','already_listed','a wine already listed is said to be');
-select is(pg_temp.r('merge')->>'approvalId',pg_temp.id('gamma')::text,'and keeps its approval');
-select is(pg_temp.names(pg_temp.page('listed',null)),array['Alpha','Delta','Gamma'],'there is no duplicate');
+-- What was replaced is for owners: another reader gets the same row without it.
+select pg_temp.as_user(3);
+select is(pg_temp.names(pg_temp.page('listed','better')),array['Better'],'a server reads the corrected wine');
+select is(pg_temp.page('listed','better')#>'{wines,0,replaces}','null'::jsonb,'but not what it replaced');
+select pg_temp.as_user(1);
+-- Replacing with a wine already on the list is refused and changes nothing.
+select throws_ok($$select pg_temp.replace_with(19,(pg_temp.r('replace')->>'approvalId')::uuid,pg_temp.wine('Gamma',2021,1500))$$,'PT409','LIST_TARGET_EXISTS','a wine already listed is not replaced into');
+select is(pg_temp.names(pg_temp.page('listed',null)),array['Alpha','Better','Delta','Gamma'],'and both stay as they were');
 reset role;
 select is(pg_temp.stock(),(select before from s_stock),'replacing moves no stock and changes no name on a receipt');
 select is((select count(*) from public.pilot_wines),(select wines+1 from s_stock),'one wine row was added and none was renamed away');
@@ -255,7 +258,7 @@ select is((select array_agg(p.oid::regprocedure::text) from pg_proc p where p.pr
 select ok(p.prosecdef and coalesce(p.proconfig,'{}')@>array['search_path=""'] and pg_get_userbyid(p.proowner)=current_user
   and has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE'),
  f||' runs as its owner with an empty search path, for signed-in people only')
- from unnest(array['public.pilot_list_remove(uuid,uuid,uuid,uuid)','public.pilot_list_put_back(uuid,uuid,uuid,uuid)','public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb)',
+ from unnest(array['public.pilot_list_remove(uuid,uuid,uuid,uuid)','public.pilot_list_put_back(uuid,uuid,uuid,uuid)','public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb,jsonb)',
   'public.pilot_read_wine_list(uuid,uuid,text,text,uuid,integer)']) f join pg_proc p on p.oid=f::regprocedure;
 
 -- The lock order is the one receiving uses. Comments are taken out first, and a step that is missing fails.
@@ -264,7 +267,7 @@ select ok(pg_temp.source('list_internal.begin_write(text,uuid,uuid,uuid,jsonb)')
  ~ 'setup_internal\.serialize_caller\(.*scope_internal\.grant_membership_gate\(false\).*setup_internal\.owner_actor\(.*list_internal\.replay\(.*setup_internal\.lock_business\(.*public\.venues .*for share',
  'the caller, the grant gate, the owner, the replay, the business and then the venue');
 select ok(pg_temp.source(f) ~ 'list_internal\.begin_write\(.*list_internal\.lock_listed\(.*list_internal\.refuse_open_use\(.*set withdrawn_at=',f||' locks the approval and checks its use before it withdraws it')
- from unnest(array['public.pilot_list_remove(uuid,uuid,uuid,uuid)','public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb)']) f;
+ from unnest(array['public.pilot_list_remove(uuid,uuid,uuid,uuid)','public.pilot_list_replace(uuid,uuid,uuid,uuid,jsonb,jsonb)']) f;
 
 -- The guards of supabase/migrations/down/0180_wine_list_management.down.sql, word for word: a check that needs no
 -- database (scripts/db/sql-suites.test.mjs) compares them with the file.
@@ -280,5 +283,20 @@ do $$begin
  raise exception using errcode='55000',message='WINE_LIST_DOWN_REQUIRES_NO_ROWS';end if;
 end $$;
 $down$,'55000','WINE_LIST_DOWN_REQUIRES_NO_ROWS','the down migration never deletes the record of a replacement or a stored answer');
+
+-- Each half of a row guard on its own. The changes and the guard run in one inner step that is always undone, so
+-- nothing is deleted; NOT_REFUSED means the guard let the down file go on.
+create function pg_temp.guard_after(p_setup text,p_guard text) returns text language plpgsql as $$
+begin
+ begin execute p_setup;execute p_guard;raise exception 'NOT_REFUSED';
+ exception when others then return sqlerrm;end;
+end $$;
+select is(pg_temp.guard_after(c.setup,$guard$do $$begin
+ if exists(select 1 from public.pilot_list_replacements) or exists(select 1 from public.pilot_list_requests) then
+ raise exception using errcode='55000',message='WINE_LIST_DOWN_REQUIRES_NO_ROWS';end if;
+end $$;$guard$),c.answer,c.label) from (values
+ ('alter table public.pilot_list_replacements disable trigger user;delete from public.pilot_list_replacements;delete from public.pilot_list_requests where kind<>''remove''','WINE_LIST_DOWN_REQUIRES_NO_ROWS','a stored removal alone is enough to refuse'),
+ ('delete from public.pilot_list_requests','WINE_LIST_DOWN_REQUIRES_NO_ROWS','and so is the record of a replacement'),
+ ('alter table public.pilot_list_replacements disable trigger user;delete from public.pilot_list_replacements;delete from public.pilot_list_requests','NOT_REFUSED','without both the way back is open')) c(setup,answer,label);
 
 select * from finish();
