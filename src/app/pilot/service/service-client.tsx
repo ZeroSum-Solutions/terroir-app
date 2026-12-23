@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import { sameScope } from "@/domains/custody/contract";
-import { readPhysicalJournalSnapshot } from "@/domains/custody/physical-recovery";
 import { takeStockTurn } from "@/domains/custody/stock-turn";
 import { captureWorkflowAdmission, assertWorkflowAdmissionCurrent, verifyWorkflowAdmissionDigests } from "@/domains/custody/workflow-admission";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custody/physical-request";
@@ -103,12 +102,14 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const dirty = draft ? serviceFormMeaningful(draft) && !recorded : false;
   const activeDirty = dirty || operation.pending || !!mark || !!kept.orphans.length;
   const blocker = markBlocker({ ability: ability.state, readState, editorConflict: !!editor.editor.conflict, storageBlocked, operationBlocked: operation.blocked, otherPending: operation.pending && operation.journal?.request.action !== "comp", placementOpen: placementDirty, batchSending: batchWork.sending });
-  const afterPour = useMarkAfterPour({ open: mark, stage, busy: operation.busy, readState, blocker, send: markOnTheHouse });
+  // A refresh that failed leaves the request it followed marked as busy, though nothing is being sent any more.
+  const sending = operation.busy && readState !== "stale";
+  const afterPour = useMarkAfterPour({ open: mark, stage, busy: sending, readState, blocker, send: markOnTheHouse });
   /** Changes with every confirmed entry, also one from another tab, so lists read before it can say they are behind. */
   const confirmedKey = operation.journal?.status === "confirmed" ? operation.journal.request.operationKey : null;
   const [revision, setRevision] = useState(confirmedKey);
   if (confirmedKey && confirmedKey !== revision) setRevision(confirmedKey);
-  const canLeave = stage === "unsent" && !operation.busy && readState !== "refreshing" && !afterPour.armed;
+  const canLeave = stage === "unsent" && !sending && readState !== "refreshing" && !afterPour.armed;
   /** Entries whose undo the server has refused while this page is open. */
   const [refusedUndos, setRefusedUndos] = useState<Record<string, string>>({});
   const refusedRequest = operation.refusal?.code === "PHYSICAL_REVERSAL_INVALID" && operation.refusal.operationKey === operation.journal?.request.operationKey ? sent : null;
@@ -225,7 +226,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     kept.changed(); operation.abandonRejected();
   }
   /** The person's confirmed choices are kept first; what is sent never comes from a form after that. */
-  async function submitScoped(request: PhysicalRequest, confirmedMark?: SentMark): Promise<void> {
+  async function submitScoped(request: PhysicalRequest, confirmedMark?: SentMark): Promise<boolean | void> {
     if (submitting() || !editor.current()) return;
     const lock = accessCurrent, storage = sentStorage(), marks = request.action === "comp", again = operation.pending && canonicalPhysicalRequest(operation.journal!.request) === canonicalPhysicalRequest(request);
     submittingRef.current = lock;
@@ -257,7 +258,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       // One the journal holds may already have reached the server, so checking it is always allowed.
       const markable = () => !marks || again || mayMark(storage, request);
       if (!markable()) { setFormNotice({ message: COMP_LEAVE_LATE, tone: "risk" }); return; }
-      await operation.submit(request, undefined, (outgoing, pending) => {
+      return await operation.submit(request, undefined, (outgoing, pending) => {
         if (!editor.current() || !markable() || pending.raw === null || canonicalPhysicalRequest(outgoing) !== canonicalPhysicalRequest(request)) return false;
         assertWorkflowAdmissionCurrent(admission, operationStorage(), makeFrame(outgoing), pending.raw);
         turn.release();
@@ -290,10 +291,9 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       }
       const command = createServiceCommand(draft?.bottle ?? selected.bottle, data.scope, input), comp = action === "pour" ? draft?.comp : undefined;
       const confirmedMark = comp ? markFrom(crypto.randomUUID(), comp.reason, comp.note) : undefined;
-      await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey, action: "service", command }, confirmedMark);
-      // Only a pour confirmed just now, in this window, is marked without another press.
-      const answer = confirmedMark ? readPhysicalJournalSnapshot(sentStorage(), actorUserId, data.scope, "service").journal : null;
-      if (confirmedMark && answer?.status === "confirmed" && answer.request.operationKey === operationKey) afterPour.arm(confirmedMark.operationKey);
+      const recordedNow = await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey, action: "service", command }, confirmedMark);
+      // Only a pour this press recorded is marked without another one. After a retry or an access check, a person decides.
+      if (confirmedMark && recordedNow) afterPour.arm(confirmedMark.operationKey);
     } catch { if (!editor.current()) return; setFormNotice({ message: "Check the entry: amounts are whole ml above zero and no more than what’s left, waste needs a reason, and only an empty bottle can be closed.", tone: "risk" }); }
   }
   async function undoHistory(request: PhysicalRequest) {
@@ -317,7 +317,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     const { journal, notice } = operation, waiting = journal?.status === "prepared" || journal?.status === "uncertain";
     if (ability.state === "denied" && waiting) return journal.request.action === "comp" ? "The pour is recorded. Marking it as on the house needs Service access." : "We couldn’t confirm this entry was recorded, and sending it again needs Service access. It is kept on this device.";
     if (undoRefusal) return `Not undone. ${undoRefusal.words}`;
-    if (stage === "unsent" && !operation.busy) return `${COMP_UNSENT} ${afterPour.armed && readState === "refreshing" ? "Stock is reloading, then it’s marked." : blocker ?? COMP_PRESS}`;
+    if (stage === "unsent" && !sending) return `${COMP_UNSENT} ${afterPour.armed && readState === "refreshing" ? "Stock is reloading, then it’s marked." : blocker ?? COMP_PRESS}`;
     if (placementDirty) return "A place change is still open under “Places and moving bottles”. Finish or clear it before recording pours.";
     return held && !operation.pending ? BATCH_WAITING : notice;
   }

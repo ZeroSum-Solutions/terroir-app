@@ -123,7 +123,7 @@ describe("workspace visibility lease invalidates physical dispatch", () => {
     const digest=vi.spyOn(crypto.subtle,"digest").mockImplementationOnce(()=>new Promise<ArrayBuffer>(done=>{release=done;}));
     const write=vi.spyOn(Storage.prototype,"setItem");
     const count:PhysicalRequest={version:1,actorUserId:workspace.actorUserId,scope,operationKey:id(91),action:"begin_count",command:{version:1,bottleIds:[bottle.bottleId],lotIds:[]}};
-    let pending!:Promise<void>;await act(async()=>{pending=old.submit(count);});expect(digest).toHaveBeenCalledOnce();
+    let pending!:Promise<unknown>;await act(async()=>{pending=old.submit(count);});expect(digest).toHaveBeenCalledOnce();
     await act(async()=>{suspend();});await act(async()=>resolve({kind:"loaded",data:workspace}));
     await act(async()=>{release(new Uint8Array(32).buffer);await pending;});
     expect(write).not.toHaveBeenCalled();expect(send).not.toHaveBeenCalled();

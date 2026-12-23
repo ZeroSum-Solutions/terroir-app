@@ -1,13 +1,8 @@
 import { act, createElement, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bottle, id, scope, secondBottle } from "@/domains/custody/fixtures.test-helper";
-import { historyFixture } from "@/domains/custody/bottle-history.test-helper";
-import type { BottleHistoryEvent } from "@/domains/custody/bottle-history";
-import { canonicalServicePayload, previewServiceCommand, type PhysicalBottle } from "@/domains/custody/physical-command";
-import { canonicalPhysicalRequest, physicalRequestSchema, type PhysicalRequest } from "@/domains/custody/physical-request";
-import { canonicalDisposalPayload, canonicalPourCompPayload, COMP_REASONS, previewDisposalCommand, WRITE_OFF_REASONS } from "@/domains/custody/write-off";
-import { ServiceClient } from "../service-client";
+import { bottle } from "@/domains/custody/fixtures.test-helper";
+import { COMP_REASONS, WRITE_OFF_REASONS } from "@/domains/custody/write-off";
+import { endScreens, leave, mount, pourFor, sealed, server, startScreens, undoFirst, type Screen } from "./service-screen.test-helper";
 
 vi.mock("motion/react", () => {
   const element = (tag: string) => function MockMotionElement(props: Record<string, unknown>) {
@@ -17,96 +12,11 @@ vi.mock("motion/react", () => {
   };
   return { motion: { button: element("button"), section: element("section"), span: element("span") } };
 });
-const sealed: PhysicalBottle = { ...secondBottle, status: "sealed", remainingMl: secondBottle.capturedCapacityMl };
-/** Requests so far, so a test can wait until the screen has stopped asking instead of for a fixed time. */
-const calls = { count: 0 };
-type Reply = "ok" | "lost" | "never-arrived" | { code: string };
-/** The database's part: one stock, one record per operation key, one comp per pour. */
-function server(replies: Reply[] = []) {
-  const stock = new Map<string, PhysicalBottle>([[bottle.bottleId, bottle], [sealed.bottleId, sealed]]);
-  const receipts = new Map<string, unknown>(), sent: PhysicalRequest[] = [], bodies: string[] = [], events: BottleHistoryEvent[] = [], comps: string[] = [];
-  const live = { failStock: false };
-  calls.count = 0;
-  const identity = (row: PhysicalBottle) => ({ wineId: row.wineId, packageId: id(16), producerName: "Producer", wineName: "Wine", vintageKind: "year", vintageYear: 2021, volumeMl: row.capturedCapacityMl });
-  function commit(request: PhysicalRequest) {
-    const base = { version: 1, ...scope, operationKey: request.operationKey }, eventId = id(300 + receipts.size);
-    if (request.action === "comp") {
-      comps.push(request.command.pourEventId);
-      return { ...base, kind: "pour_comp", canonicalPayload: canonicalPourCompPayload(request.command), compId: eventId, pourEventId: request.command.pourEventId, stockEffect: "none", replayed: false };
-    }
-    if (request.action !== "service" && request.action !== "write_off") throw new Error("fixture");
-    const before = stock.get(request.command.bottleId)!;
-    const postState = request.action === "service" ? previewServiceCommand(request.command, before, scope) : previewDisposalCommand(request.command, before, scope);
-    stock.set(before.bottleId, postState);
-    const at = `2026-10-14T12:00:00.${String(receipts.size + 1).padStart(6, "0")}Z`, kind = request.command.kind === "sell_bottle" ? "pour" : request.command.kind;
-    const undone = "reversalOfOperationKey" in request.command ? request.command.reversalOfOperationKey : null;
-    events.push({ eventId, operationKey: request.operationKey, bottleId: before.bottleId, lotId: before.lotId, custodyLocationId: id(15), actorRef: scope.actorId, kind, occurredAt: at, recordedAt: at,
-      before, after: postState, reversesEventId: events.find(event => event.operationKey === undone)?.eventId ?? null });
-    return request.action === "service" ? { ...base, kind: "physical_service", canonicalPayload: canonicalServicePayload(request.command), eventId, replayed: false, postState }
-      : { ...base, kind: "bottle_disposal", canonicalPayload: canonicalDisposalPayload(request.command), eventId, postState, replayed: false };
-  }
-  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-    calls.count++;
-    if (init?.method === "POST") {
-      const request = physicalRequestSchema.parse(JSON.parse(String(init.body))), reply = replies.shift() ?? "ok";
-      sent.push(request); bodies.push(String(init.body));
-      if (reply === "never-arrived") throw new Error("network");
-      if (typeof reply === "object") return Response.json(reply, { status: 409 });
-      if (!receipts.has(request.operationKey)) receipts.set(request.operationKey, commit(request));
-      if (reply === "lost") throw new Error("lost ack");
-      return Response.json({ actorUserId: request.actorUserId, scope, operationKey: request.operationKey, canonicalRequest: canonicalPhysicalRequest(request), receipt: receipts.get(request.operationKey) });
-    }
-    const observation = { startedAt: "2026-10-16T12:00:00.000Z", completedAt: "2026-10-16T12:00:01.000Z", consistency: "multiquery" };
-    if (url.startsWith("/api/pilot/physical/history/bottles")) return Response.json({ version: 1, actorUserId: id(90), scope, after: null, nextAfter: null, observation,
-      bottles: [...stock.values()].map(row => ({ bottleId: row.bottleId, lotId: row.lotId, custodyLocationId: id(15), status: row.status, retired: false, identity: identity(row) })).sort((a, b) => a.bottleId < b.bottleId ? -1 : 1) });
-    if (url.startsWith("/api/pilot/physical/history")) {
-      const chosen = new URL(url, "http://localhost").searchParams.get("bottleId")!;
-      return Response.json(historyFixture({ bottle: stock.get(chosen)!, events: events.filter(event => event.bottleId === chosen) }));
-    }
-    if (live.failStock) return new Response("", { status: 503 });
-    const named = new URL(url, "http://localhost").searchParams.getAll("bottleId");
-    return Response.json({ actorUserId: id(90), scope, context: { businessName: "Business A", venueName: "Venue A" }, lots: [],
-      bottles: [...stock.values()].filter(row => row.status !== "closed" || named.includes(row.bottleId)).map(row => ({ bottle: row, custodyLocationId: id(15), locationLabel: "Bin A5", identity: identity(row) })) });
-  });
-  vi.stubGlobal("fetch", fetch);
-  return { sent, bodies, stock, comps, events, live };
-}
-const roots: Root[] = [];
-beforeEach(() => {
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear();
-  vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
-});
-async function leave() { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; }
-afterEach(async () => { await leave(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-async function mount() {
-  const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root);
-  await act(async () => root.render(<ServiceClient initialScope={{ businessId: scope.tenantId, venueId: scope.venueId }} />));
-  const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button")];
-  const find = (text: string) => buttons().find(item => item.textContent?.trim() === text);
-  const settle = async () => {
-    for (let quiet = 0, seen = "", turns = 0; quiet < 5; turns++) {
-      if (turns > 400) throw new Error(`The screen never settled: ${container.textContent}`);
-      await act(async () => { await new Promise(done => setTimeout(done, 5)); });
-      const now = `${calls.count}:${container.innerHTML}`, busy = /Sending…|Refreshing stock|Marking it as on the house…|Loading/.test(container.textContent ?? "") || !!container.querySelector('[aria-busy="true"]');
-      quiet = now === seen && !busy ? quiet + 1 : 0; seen = now;
-    }
-  };
-  const card = (bottleId: string) => container.querySelector<HTMLElement>(`li[data-bottle-id="${bottleId}"]`)!;
-  return { container, find, card, settle, text: () => container.textContent!,
-    press: async (text: string) => { const found = find(text); if (!found) throw new Error(`Missing ${text}`); await act(async () => found.click()); await settle(); },
-    pressIn: async (bottleId: string, text: string) => { const found = [...card(bottleId).querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === text); if (!found) throw new Error(`Missing ${text} on card`); await act(async () => found.click()); await settle(); },
-    quick: async (bottleId: string, kind: string) => { await act(async () => container.querySelector<HTMLButtonElement>(`[data-bottle-id="${bottleId}"] [data-bottle-action="${kind}"]`)!.click()); },
-    type: async (label: string, value: string) => { const input = [...container.querySelectorAll("form label")].find(item => item.textContent?.startsWith(label))!.querySelector("input")!;
-      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); }); } };
-}
-type Screen = Awaited<ReturnType<typeof mount>>;
-async function pourFor(screen: Screen, who: string, note = "") {
-  await screen.quick(bottle.bottleId, "pour"); await screen.type("Amount poured", "125"); await screen.press(who);
-  if (note) await screen.type(who === "Other" ? "What happened?" : "Note", note);
-}
-async function undoFirst(screen: Screen, name: string) {
-  await screen.press(name); await act(async () => screen.container.querySelector<HTMLInputElement>('[aria-label="Check the undo"] input')!.click()); await screen.press(`Put ${name.includes("sale") ? sealed.capturedCapacityMl : bottle.remainingMl} ml back`);
-}
+beforeEach(startScreens);
+afterEach(endScreens);
+const choose = async (screen: Screen, label: string, day: string) => { const input = [...screen.container.querySelectorAll("label")].find(item => item.textContent?.startsWith(label))!.querySelector("input")!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, day); input.dispatchEvent(new Event("input", { bubbles: true })); }); };
+const lossesOf = (screen: Screen) => [...screen.container.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent?.startsWith("Losses and comps"))!.textContent!;
 
 describe("broken or bad", () => {
   it.each(WRITE_OFF_REASONS)("records %s from an open bottle with the reason first and one confirm", async reason => {
@@ -152,6 +62,8 @@ describe("undo from history", () => {
     await screen.press("Done"); await screen.press("Bottle history"); await undoFirst(screen, undo);
     expect(sent[1]).toMatchObject({ action: "write_off", command: { kind: "undo", restoreStatus: status, reversalOfOperationKey: sent[0].operationKey, confirmsSameBottlePresent: true } });
     expect(stock.get(start.bottleId)).toMatchObject({ status, remainingMl: start.remainingMl });
+    const card = screen.card(start.bottleId).textContent!; expect(card).toContain(status === "sealed" ? "Sealed" : "Open"); expect(card).toContain(`${start.remainingMl} ml`); expect(card).not.toContain("Finished bottle");
+    expect(screen.said()).toContain("Recorded."); await screen.press("Bottle history"); expect(screen.find(undo)).toBeUndefined(); expect(screen.card(start.bottleId).textContent).toContain("Undone later.");
   });
   it("finds a finished bottle again after another one was chosen", async () => {
     const { sent } = server(), screen = await mount();
@@ -163,15 +75,44 @@ describe("undo from history", () => {
   });
 });
 
+describe("what a refusal means", () => {
+  it("says a later count covers the bottle once the server refuses, and stops offering that undo", async () => {
+    const { sent, live } = server(), screen = await mount(); await screen.quick(sealed.bottleId, "sell_bottle"); await screen.press("Record bottle sold"); await screen.press("Done"); await screen.press("Bottle history");
+    live.counted = true; await undoFirst(screen, "Undo whole-bottle sale");
+    expect(sent).toHaveLength(2); expect(screen.said()).toContain("Not undone. A later count covers this bottle, so this can no longer be undone.");
+    await screen.press("Discard and reload stock"); if (!screen.find("Refresh history")) await screen.press("Bottle history");
+    expect(screen.card(sealed.bottleId).textContent).toContain("A later count covers this bottle, so this can no longer be undone."); expect(screen.find("Undo whole-bottle sale")).toBeUndefined();
+  });
+  it("takes a first 400 as not recorded, clears that entry with it, and keeps an earlier try unknown", async () => {
+    const invalid = { code: "PHYSICAL_COMMAND_INVALID", status: 400 }, { sent } = server([invalid, "lost", invalid]), screen = await mount();
+    await screen.quick(sealed.bottleId, "write_off"); await screen.press("Broken"); await screen.press("Take this bottle out of stock");
+    expect(screen.said()).toContain("Not recorded: the server didn’t accept this entry"); expect(screen.find("Check and send again")).toBeUndefined();
+    await screen.press("Discard and reload stock"); expect(screen.find("Take this bottle out of stock")).toBeUndefined(); expect(localStorage.getItem([...Object.keys(localStorage)].find(key => key.startsWith("terroir:service-form"))!)).not.toContain("broken");
+    await screen.pressIn(sealed.bottleId, "Broken or bad"); await screen.press("Corked"); await screen.press("Take this bottle out of stock"); await screen.press("Check and send again");
+    expect(sent).toHaveLength(3); expect(screen.said()).toContain("an earlier try may have been recorded"); expect(screen.said()).not.toContain("Not recorded:"); expect(screen.find("Discard and reload stock")).toBeUndefined();
+  });
+});
+
+describe("losses after stock changes", () => {
+  it("says the list is behind after a write-off and an undo, and leaves the undone entry out once loaded again", async () => {
+    server(); const screen = await mount(); await choose(screen, "First day", "2026-10-13"); await choose(screen, "Last day", "2026-10-15"); await screen.press("Show these days"); expect(lossesOf(screen)).toContain("Nothing was recorded");
+    await screen.quick(bottle.bottleId, "write_off"); await screen.press("Corked"); await screen.press("Take this bottle out of stock"); expect(lossesOf(screen)).toContain("may be out of date");
+    await screen.press("Load again"); expect(lossesOf(screen)).toContain("400 ml"); expect(lossesOf(screen)).toContain("Corked"); expect(lossesOf(screen)).not.toContain("out of date");
+    await screen.press("Done"); await screen.press("Bottle history"); await undoFirst(screen, "Undo write-off"); expect(lossesOf(screen)).toContain("may be out of date");
+    await screen.press("Load again"); expect(lossesOf(screen)).toContain("Nothing was recorded"); expect(lossesOf(screen)).not.toContain("Corked");
+  });
+});
+
 describe("on the house", () => {
   it.each(COMP_REASONS)("records the pour, then marks that pour for %s, from one confirm", async reason => {
     const { sent, comps, events } = server(), screen = await mount();
     await pourFor(screen, reason[0].toUpperCase() + reason.slice(1));
     if (reason === "other") { expect(screen.find("Record pour on the house")!.disabled).toBe(true); await screen.type("What happened?", "Birthday"); }
     await screen.press("Record pour on the house"); await screen.settle();
-    expect(sent.map(request => request.action)).toEqual(["service", "comp"]); expect(comps).toEqual([events[0].eventId]);
+    expect(sent.map(request => request.action)).toEqual(["service", "comp"]); expect(comps.map(comp => comp.pourEventId)).toEqual([events[0].eventId]);
     expect(sent[1].command).toMatchObject({ kind: "comp", reason, note: reason === "other" ? "Birthday" : null, pourEventId: events[0].eventId, amountMl: 125 });
-    expect(screen.text()).toContain("The pour is recorded and marked as on the house."); expect(screen.text()).toContain("recorded and marked as on the house");
+    expect(screen.text()).toContain("The pour is recorded and marked as on the house."); expect(screen.said()).toContain("The pour is recorded and marked as on the house.");
+    expect(screen.card(bottle.bottleId).textContent).toContain("recorded and marked as on the house"); expect(document.activeElement!.closest("li")).toBe(screen.card(bottle.bottleId));
     await screen.press("Done"); expect(screen.find("Done")).toBeUndefined(); expect(sent).toHaveLength(2);
   });
   it("sends only the pour when nothing is on the house", async () => {
@@ -182,9 +123,10 @@ describe("on the house", () => {
     await pourFor(screen, "Staff"); await screen.press("Record pour on the house"); await screen.settle();
     expect(screen.text()).toContain("The pour of 125 ml is recorded."); expect(screen.text()).toContain("it won’t be marked twice");
     // Nothing offers the pour again, also after a reload, and no other bottle can take its place.
+    expect([...screen.card(sealed.bottleId).querySelectorAll<HTMLButtonElement>("[data-bottle-action]")].map(item => item.disabled)).not.toContain(false);
     await leave(); screen = await mount(); expect(sent).toHaveLength(2); expect(screen.find("Record pour on the house")).toBeUndefined(); expect(screen.text()).toContain("The pour of 125 ml is recorded.");
     await screen.press("Check and send again"); expect(sent).toHaveLength(3); expect(bodies[2]).toBe(bodies[1]); expect(comps).toHaveLength(1);
-    expect(stock.get(bottle.bottleId)!.remainingMl).toBe(bottle.remainingMl - 125); expect(screen.text()).toContain("marked as on the house");
+    expect(stock.get(bottle.bottleId)!.remainingMl).toBe(bottle.remainingMl - 125); expect(screen.said()).toContain("The pour is recorded and marked as on the house."); expect(screen.text()).not.toMatch(/couldn’t confirm|isn’t marked/);
   });
   it("asks for the mark after the pour itself had to be checked", async () => {
     const { sent, bodies, comps } = server(["lost"]), screen = await mount(); await pourFor(screen, "Tasting"); await screen.press("Record pour on the house");

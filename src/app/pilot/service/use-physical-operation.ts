@@ -39,7 +39,8 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
  },[actorUserId,actorId,tenantId,venueId,channel]);
  useEffect(()=>{if(accessCurrent()){busyRef.current=false;startTransition(()=>{setBusy(false);setNotice(shown=>shown==="Sending…"?UNCONFIRMED:shown);});}},[accessCurrent]);
  function restore(token:PhysicalSnapshot,storage:RecoveryStorage|null){assertPhysicalSnapshot(storage,token);snapshot.current=token;setPresentation({journal:token.journal,snapshot:token});}
- async function submit(request:PhysicalRequest,beforeDispatch?:(outgoing:PhysicalRequest)=>boolean,finalTransportOnly?:(outgoing:PhysicalRequest,pending:PhysicalSnapshot)=>boolean,maybeSent=false){
+ /** True only when this very request was answered as recorded, to the window that is still waiting for it. */
+ async function submit(request:PhysicalRequest,beforeDispatch?:(outgoing:PhysicalRequest)=>boolean,finalTransportOnly?:(outgoing:PhysicalRequest,pending:PhysicalSnapshot)=>boolean,maybeSent=false):Promise<boolean|void>{
   const expected=snapshot.current;if(!accessCurrent()||busyRef.current||blocked||!expected)return;
   if(journal?.status==="confirmed"&&journal.canonicalRequest===canonicalPhysicalRequest(request)){setNotice("Already recorded.");return;}
   if(journal&&["stale","conflict"].includes(journal.status)){setNotice("Deal with the refused entry above before sending another.");return;}
@@ -75,7 +76,7 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    setRefusal("code" in outcome&&outcome.code?{operationKey:request.operationKey,code:outcome.code}:null);
    setNotice(refused&&(sentBefore||request.action!=="comp")?sentBefore?REFUSED_AGAIN:REFUSED:request.action==="comp"&&next.journal&&next.journal.status!=="prepared"?COMP_NOTICE[next.journal.status]:next.journal?.status==="confirmed"?(request.action==="begin_count"?"Count started. Stock has not changed yet.":request.action==="materialize"?"Bottles set up. Stock has not changed.":"Recorded.")
     :next.journal?.status==="uncertain"?UNCONFIRMED:next.journal?.status==="stale"?"Not recorded: stock changed since you started. Discard it and reload to try again.":"Not recorded: this entry doesn’t match what is stored. Discard it and reload to try again.");
-   if(next.journal?.status==="confirmed")callback.current(next.journal.request);
+   if(next.journal?.status==="confirmed"){callback.current(next.journal.request);return true;}
   }catch{if(accessCurrent()&&epoch===generation.current&&!settledElsewhere(request)){setBlocked(true);setNotice(channel==="count"?"The saved count changed in another tab or couldn’t be checked. Nothing more can be sent; reload the page to get it back.":"This device couldn’t keep track of the entry. It is still saved; reload the page, then check and send again.");}}
   finally{if(accessCurrent()&&epoch===generation.current){busyRef.current=false;setBusy(false);}}
  }
