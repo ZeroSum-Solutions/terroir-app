@@ -1,3 +1,4 @@
+import { HISTORY_TEXT_LIMIT } from "@/domains/agents/conversation/conversation-state";
 import type { ModelMessage } from "@/domains/agents/model";
 import { asksAboutHealthOrDiet } from "@/domains/agents/tools";
 import { latestUserIndex } from "../current-turn";
@@ -76,14 +77,14 @@ const yearOf = ({ vintages }: Answer): number | "NV" | undefined => {
   return said === undefined ? undefined : said === "nv" ? "NV" : Number(said);
 };
 
-/** The amount and the reference an answer gives. A reference already set is never replaced, and ml is never an amount that arrived. */
+/** The amount and the reference an answer gives. A reference said again replaces the one before it, and ml is never an amount that arrived. */
 function receiveWith(intent: ReceivingIntentDraft, answer: Answer | null, said: SaidAmount | undefined): ReceivingIntentDraft {
   const amount = said?.unit === "ml" ? undefined : said;
   const container = containerOf(amount);
   return {
-    ...withQuantity(intent, amount), ...(amount ? { unit: amount.unit === "case" ? "case" as const : "bottle" as const } : {}),
+    ...withQuantity(intent, amount), ...(amount ? { unit: amount.unit === "case" ? "case" as const : "bottle" as const, bareNumber: undefined } : {}),
     ...(container === undefined ? {} : { container }),
-    ...(answer?.sourceRef !== undefined && intent.sourceRef === undefined ? { sourceRef: answer.sourceRef } : {}),
+    ...(answer?.sourceRef !== undefined ? { sourceRef: answer.sourceRef } : {}),
   };
 }
 
@@ -113,9 +114,9 @@ function joinAnswer(pending: Pending, { answer, amount }: ReadAnswer): Joinable 
 }
 
 /** The request without its wine. */
-function bareRequest({ quantity, rawQuantity, unit, sourceRef, rawQuery, container, packageKind }: ReceivingIntentDraft): ReceivingIntentDraft {
+function bareRequest({ quantity, rawQuantity, bareNumber, unit, sourceRef, rawQuery, container, packageKind }: ReceivingIntentDraft): ReceivingIntentDraft {
   const said = container ?? packageKind;
-  return { kind: "receive", quantity, rawQuantity, unit, rawQuery, wineQuery: "", ...(sourceRef ? { sourceRef } : {}), ...(said ? { container: said } : {}) };
+  return { kind: "receive", quantity, rawQuantity, unit, rawQuery, wineQuery: "", ...(bareNumber ? { bareNumber } : {}), ...(sourceRef ? { sourceRef } : {}), ...(said ? { container: said } : {}) };
 }
 
 /**
@@ -150,10 +151,17 @@ function askedKind(reply: string): SaidAmount["unit"] {
 /** The amount question again, with nothing changed. */
 const askAgain = (pending: Pending): Joinable => ({ ...pending.request, before: undefined, followUp: followUpTo(pending, null) }) as Joinable;
 
+/** "750" after a 750 ml wine, "389" after Bin 389: with no unit, it may be the wine that was read out and not how many arrived. */
+const partOfWine = (options: Listed["options"], value: string) => options.some((option) => option.volumeMl === Number(value) || option.name.includes(value));
+
+/** The reference an answer gives stays, even where the rest of it isn't used. */
+const withReference = (pending: Pending, answer: Answer): Pending =>
+  (pending.request.kind === "receive" ? { ...pending, request: { ...pending.request, intent: receiveWith(pending.request.intent, answer, undefined) } } : pending);
+
 /** An amount given in answer to a question about the amount. One in the wrong unit is not used, so the question comes again. */
 function joinAmount(pending: Pending, said: SaidAmount, answer: Answer | null = null): Joinable {
   const { request, question, reply } = pending;
-  if (said.unit === null && isYear(said.value)) return askAgain(pending);
+  if (said.unit === null && (isYear(said.value) || (request.kind === "receive" && partOfWine(pending.listed.options, said.value)))) return askAgain(pending);
   const followUp = followUpTo(pending, answer !== null && identifies(answer) ? answer : null, said);
   if (request.kind === "count") {
     const wanted = request.intent.unit === "ml" ? "ml" : "bottle";
@@ -204,10 +212,10 @@ function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | n
   const read = readAnswer(text, { about: request.kind, options: listed.options, quantity: request.intent.quantity, inMl, openWords });
   if (!read) return unreadable(pending, text, fresh, wantsAmount);
   if (wantsAmount) {
-    if (read.answer.problem) return askAgain(pending);
+    if (read.answer.problem) return askAgain(withReference(pending, read.answer));
     // "12 bottles of the 2019": the amount asked for, with the wine said again.
     if (read.amount) return joinAmount(pending, read.amount, read.answer);
-    return identifies(read.answer) ? joinAnswer(pending, read) : askAgain(pending);
+    return identifies(read.answer) ? joinAnswer(pending, read) : askAgain(withReference(pending, read.answer));
   }
   if (question.wants === "new_words" && request.kind === "receive") return joinNewWords(request.intent, listed, read);
   return joinAnswer(pending, read);
@@ -255,7 +263,9 @@ export function resolveRequest(messages: readonly ModelMessage[]): ResolvedReque
     for (let after = index + 1; messages[after].role !== "user"; after += 1) {
       if (messages[after].role === "assistant" && messages[after].callId === undefined) reply = messages[after].text;
     }
-    pending = openAfter(resolveOne(messages[index].text, pending), reply);
+    // What a clipped message went on to say is lost, such as a reference, so nothing is prepared from the rest of it.
+    const clipped = Array.from(messages[index].text).length >= HISTORY_TEXT_LIMIT;
+    pending = clipped ? null : openAfter(resolveOne(messages[index].text, pending), reply);
   }
   return resolveOne(messages[last].text, pending);
 }

@@ -26,7 +26,7 @@ function answer(data: CatalogSearchOutput, truncated: boolean, { details }: Cata
   // A yes needs the list to hold what was asked. A near miss is shown as one.
   const agrees = (wine: CatalogSearchOutput["wines"][number]) => (details.vintage === undefined || wine.vintage === details.vintage)
     && (details.volumeMl === undefined || wine.volumeMl === details.volumeMl) && (details.packageKind === undefined || wine.packageKind === details.packageKind);
-  const exact = data.wines.filter((wine) => agrees(wine) && (data.match === "close" || data.match === "all" || fitsWords(wine.wine, details.wineQuery)));
+  const exact = data.wines.filter((wine) => agrees(wine) && (data.match === "all" || fitsWords(wine.wine, details.wineQuery ?? "")));
   const wines = exact.length > 0 ? exact : data.wines;
   if (exact.length === 1 && !cut) {
     const how = canReceive ? [`When it arrives, say “Receive 6 ${PLURAL_KIND[wines[0].packageKind] ?? "bottles"} of” and its name, with your own number.`] : access;

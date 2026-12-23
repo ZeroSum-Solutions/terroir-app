@@ -21,6 +21,7 @@ const PLACE_NOUN = new Set([
 const ARTICLES = new Set(["the", "our", "my", "a", "an"]);
 /** "In total" and "at hand" name no place. */
 const NO_PLACE = new Set(["all", "total", "stock", "hand", "here", "there"]);
+const TO_A_PLACE = /\b(?:in|into|to|at|on|onto)(?: (?:the|our|my|a|an))?$/;
 const REF = /\b(?:ref(?:erence)?|invoice|inv|purchase\s+order|po)\b\s*(?:(?:number|no|is|was)\b\.?\s*|[:#]\s*)*([a-z0-9._/-]*\d[a-z0-9._/-]*)/i;
 
 /** "Bin 389" said as what was counted, when no listed place has that name: a wine. */
@@ -71,6 +72,8 @@ function readWords(tokens: readonly string[], answer: Answer, { about, options, 
       }
       if (next > start) { i = next - 1; continue; }
     }
+    // "The 2019 in the bar": a delivery holds no place, and "bar" must not find a Barolo instead.
+    if (about === "receive" && PLACE_NOUN.has(word) && !inNames([word]) && TO_A_PLACE.test(tokens.slice(0, i).join(" "))) { answer.problem = "again"; continue; }
     if (about === "count" && NO_PLACE.has(word) && (before === "in" || before === "at")) continue;
     if (about === "count" && PLACE_NOUN.has(word)) {
       // "Bin 389" can be a wine: it is one when a name holds it and no place does.
