@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServiceClient } from "./service-client";
 import { exportWorkspace } from "@/domains/custody/inventory-export.fixtures.test-helper";
+import { EXPORT_TOO_LARGE_MESSAGE } from "@/domains/custody/stock-read";
 import { InventoryExportControl } from "./inventory-export-control";
 import { id, scope } from "@/domains/custody/fixtures.test-helper";
 vi.mock("motion/react",()=>({motion:Object.fromEntries(["button","section","span"].map(tag=>[tag,(props:Record<string,unknown>)=>{const {children,whileTap:_tap,transition:_transition,initial:_initial,layout:_layout,layoutDependency:_dependency,animate:_animate,layoutId:_layoutId,...dom}=props;return createElement(tag,dom,children as ReactNode);}]))}));
@@ -43,6 +44,10 @@ describe("explicit private inventory download control",()=>{
  it("suppresses a late response body after session invalidation",async()=>{
   const file=response();let finish!:(b:Blob)=>void;vi.spyOn(file,"blob").mockImplementation(()=>new Promise<Blob>(done=>{finish=done;}));vi.stubGlobal("fetch",vi.fn().mockResolvedValue(file));const {container}=await mount();await press(container);
   await act(async()=>window.dispatchEvent(new Event("terroir:session-changed")));await act(async()=>finish(new Blob(["late"])));expect(click).not.toHaveBeenCalled();expect(container.textContent).toContain("You signed in or out");
+ });
+ it("says a list past the size limit can't be made, without telling the person to try again",async()=>{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({code:"stock_too_large",message:EXPORT_TOO_LARGE_MESSAGE},{status:413})));const {container}=await mount();await press(container);
+  expect(container.textContent).toContain(EXPORT_TOO_LARGE_MESSAGE);expect(container.textContent).not.toContain("Try again.");expect(click).not.toHaveBeenCalled();
  });
  it("downloads no partial file for denied, wrong-scope, malformed, backwards-window or unavailable responses",async()=>{
   for(const result of [new Response("denied",{status:403}),new Response("unavailable",{status:503}),response({"X-Terroir-Export-Venue":id(99)}),response({"X-Terroir-Export-Actor":id(91)}),response({"Content-Type":"text/html"}),response({"X-Terroir-Export-Completed":"2026-10-15T05:00:00.000Z"}),response({"X-Terroir-Export-Rows":"100001"}),response({"Content-Disposition":'attachment; filename="../../private.csv"'})]){
