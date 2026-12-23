@@ -13,16 +13,16 @@ function client(lots: unknown[]) {
   let reads = 0;
   const db = { from: (table: string) => {
     let keyset = false;
-    if (table === "pilot_stock_lots") reads += 1;
+    if (table === "stock_cellar") reads += 1;
     const next = () => { keyset = true; return q; };
     const q = { select: () => q, eq: () => q, is: () => q, order: () => q, range: () => q, gt: (column: string) => (column === "remaining_ml" ? q : next()), or: next,
-      then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: table === "pilot_stock_lots" && !keyset ? lots : [], error: null }).then(resolve) };
+      then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: table === "stock_cellar" && !keyset ? lots : [], error: null }).then(resolve) };
     return q;
   } } as unknown as ReceivingDb;
   return { db, reads: () => reads };
 }
 const { businessId, venueId } = context().place;
-const lot = (more: object = {}) => ({ lot_id: uuid(20), custody_location_id: uuid(30), owner_tenant_id: businessId, venue_id: venueId, package_count: 2,
+const lot = (more: object = {}) => ({ lot_id: uuid(20), custody_location_id: uuid(30), owner_tenant_id: businessId, venue_id: venueId, package_count: 2, posting_version: 1,
   identity_snapshot: { package_id: uuid(40), producer_name: "Maker", wine_name: "Hill", vintage_kind: "year", vintage_year: 2020, volume_ml: 750 }, ...more });
 const registry = (db: ReceivingDb) => createReadToolRegistry({ ...fakePorts({}).ports, wineKnowledge: createWineKnowledgePort(db, () => NOW) });
 
