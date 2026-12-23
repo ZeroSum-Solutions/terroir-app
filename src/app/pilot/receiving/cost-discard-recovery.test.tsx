@@ -248,6 +248,12 @@ describe("a cost discard with a second window open", () => {
     await act(async () => value.confirm(event)); expect(stock).toHaveLength(1); expect(keptRow().status).toBe("recorded");
     await reload(); expect(pointer()).toBeNull(); expect(value.recoveryBlocked).toBe(false); expect(value.pending).toBeNull();
   });
+  it("lets go of the cost reference as soon as the copy without a cost is settled, without a reload", async () => {
+    await loseDiscardAnswer(); const submission = keptRow().submission;
+    expect(preparePendingReceipt(scope, candidate, submission)).not.toBeNull(); stock.push(submission);
+    await reload(); expect(pointer()).not.toBeNull();
+    await act(async () => value.confirm(event)); expect(keptRow().status).toBe("recorded"); expect(pointer()).toBeNull();
+  });
   it("changes nothing while the browser can’t say whether a copy without a cost went out", async () => {
     await loseDiscardAnswer(); const submission = keptRow().submission; await unmount();
     expect(preparePendingReceipt(scope, candidate, submission)).not.toBeNull(); stock.push(submission);
