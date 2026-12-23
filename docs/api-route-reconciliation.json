@@ -9,7 +9,7 @@
     "concreteRequirementCount": 32,
     "exactDiscoveredCount": 17,
     "plannedPromiseCount": 15,
-    "extensionDiscoveredCount": 158,
+    "extensionDiscoveredCount": 160,
     "crossCuttingRequirementCount": 6,
     "ter020LeafCount": 8
   },
@@ -914,6 +914,18 @@
     },
     {
       "operationId": "api:POST:/api/pilot/setup",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:GET:/api/pilot/setup/venue-settings",
+      "classification": "extension",
+      "concreteRequirementId": null,
+      "semanticAliasContext": []
+    },
+    {
+      "operationId": "api:POST:/api/pilot/setup/venue-settings",
       "classification": "extension",
       "concreteRequirementId": null,
       "semanticAliasContext": []
