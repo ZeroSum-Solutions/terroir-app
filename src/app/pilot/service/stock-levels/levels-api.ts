@@ -10,7 +10,7 @@ export type LevelTarget = { account: string; businessId: string; venueId: string
 
 export type LevelRead =
   | { kind: "ready"; level: StockLevel }
-  /** Nothing to offer: this person may not set levels here, or the wine is not on the venue's list. */
+  /** Nothing to offer: this person may not set levels here, the wine is not on the venue's list, or this server has no levels (404). */
   | { kind: "hidden" }
   | { kind: "failed" };
 
@@ -18,7 +18,7 @@ export type LevelRead =
 export async function readLevel(target: LevelTarget, signal?: AbortSignal): Promise<LevelRead> {
   const { businessId, venueId, packageId } = target;
   const sent = await sendSetup(`${STOCK_LEVELS_API}?${new URLSearchParams({ businessId, venueId, packageId })}`, stockLevelsViewSchema, { signal });
-  if (!sent.ok) return { kind: sent.status === 401 || sent.status === 403 ? "hidden" : "failed" };
+  if (!sent.ok) return { kind: [401, 403, 404].includes(sent.status) ? "hidden" : "failed" };
   const { data } = sent, level = data.levels.find((item) => item.packageId === packageId);
   return data.accountId === target.account && data.canEdit && level ? { kind: "ready", level } : { kind: "hidden" };
 }

@@ -93,6 +93,7 @@ describe("Keep at least", () => {
     ["a wine that is not on the list", () => Response.json(stored(6, 1, { levels: [] }))],
     ["another account's answer", () => Response.json(stored(6, 1, { accountId: id(91) }))],
     ["a refused read", () => Response.json({ code: "STOCK_LEVEL_DENIED", message: "No." }, { status: 403 })],
+    ["a server without this route", () => new Response("Not found", { status: 404 })],
   ])("shows nothing for %s", async (_name, answer) => {
     reads = [answer];
     await open();
