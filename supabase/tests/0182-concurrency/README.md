@@ -25,5 +25,5 @@ Without that observation the schedule fails, because it would prove nothing.
 | Deletion, then turned on | `delete-account.sql` | `turn-on.sql` answers `stays off` | `check-stays-off.sql`: off |
 | Turned on, then deletion | `turn-on.sql` answers `on` | `delete-account.sql` | `check-stays-off.sql`: off |
 
-Last recorded run: 2026-12-23 on the local stack at 0183, from a temporary checkout that also held 0183. Both refusals
+Last recorded run: 2026-12-23 on the local stack at 0183, from a temporary checkout that also held 0183. All three refusals
 and all six schedules passed, with 0 rows left behind.
