@@ -273,7 +273,7 @@ doesn't wait for calls that are already running, and `pnpm db:migrate` doesn't e
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186` and `0187`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187` and `0190`) applied cleanly on the isolated candidate database.
 - [ ] On a database already in use, no call from before `0187` was left, and the undo check after it was read.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
