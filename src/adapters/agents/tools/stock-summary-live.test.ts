@@ -68,7 +68,7 @@ function fullReadClient(client: ReceivingDb): ReceivingDb {
   return {
     from: (real.from as (view: string) => unknown).bind(client),
     rpc: (name: string, args: Record<string, unknown>) => name === "pilot_stock_summary"
-      ? Promise.resolve({ data: null, error: { code: "PGRST202", message: "missing" } })
+      ? Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public.pilot_stock_summary(p_after)" } })
       : real.rpc.call(client, name, args),
   } as unknown as ReceivingDb;
 }

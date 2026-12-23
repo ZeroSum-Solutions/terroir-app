@@ -217,10 +217,14 @@ export function liveAnswer(venue: Venue, cap: number) {
   return rows.length > cap ? { count: cap + 1, rows: [] } : { count: rows.length, rows };
 }
 
-/** What the API answers when the database has no 0186, word for word. */
-export const LIVE_BOTTLES_MISSING = { code: "PGRST202", hint: null,
-  details: "Searched for the function public.pilot_stock_live_bottles with parameters p_business_id, p_cap, p_venue_id or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.",
-  message: "Could not find the function public.pilot_stock_live_bottles(p_business_id, p_cap, p_venue_id) in the schema cache" };
+/** What the API answers when the database does not have the function, word for word. */
+const missing = (fn: string, params: string) => ({ code: "PGRST202", hint: null,
+  details: `Searched for the function public.${fn} with parameters ${params} or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.`,
+  message: `Could not find the function public.${fn}(${params}) in the schema cache` });
+export const LIVE_BOTTLES_MISSING = missing("pilot_stock_live_bottles", "p_business_id, p_cap, p_venue_id");
+export const SUMMARY_MISSING = missing("pilot_stock_summary", "p_after, p_business_id, p_limit, p_venue_id");
+/** The answer for whichever stock function was called, on a database with neither. */
+export const stockFunctionMissing = (fn: string) => (fn === "pilot_stock_summary" ? SUMMARY_MISSING : LIVE_BOTTLES_MISSING);
 
 export type ClientOptions = {
   /** "missing": the function is not there, so the port falls back to the full read. */
@@ -280,7 +284,7 @@ export function venueClient(venue: Venue, options: ClientOptions) {
         const inScope = args.p_business_id === venue.businessId && args.p_venue_id === venue.venueId;
         return { data: inScope ? liveAnswer(venue, args.p_cap as number) : { count: 0, rows: [] }, error: null };
       }
-      if (fn !== "pilot_stock_summary" || options.summary === "missing") return { data: null, error: { code: "PGRST202" } };
+      if (fn !== "pilot_stock_summary" || options.summary === "missing") return { data: null, error: SUMMARY_MISSING };
       const limit = args.p_limit as number;
       if (args.p_business_id !== venue.businessId || args.p_venue_id !== venue.venueId) return { data: null, error: { code: "42501" } };
       if (!Number.isInteger(limit) || limit < 1 || limit > 500) return { data: null, error: { code: "22023" } };

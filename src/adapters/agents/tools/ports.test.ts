@@ -5,6 +5,7 @@ import { BottleHistoryUnavailable, readBottleHistory } from "@/adapters/pilot/bo
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import { readApprovedCatalog, ReceivingAdapterError, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readReceiptHistory } from "@/adapters/pilot/receiving-history";
+import { SUMMARY_MISSING } from "@/adapters/pilot/stock-query/stock-venue.test-helper";
 import {
   BottleReadUnavailable, CatalogReadUnavailable, createAgentReadToolRegistry, createAgentToolPorts, ReceiptCostUnavailable,
 } from "./index";
@@ -44,7 +45,7 @@ function stubClient(results: Record<string, Answer | Answer[]>) {
     return counted(result[Math.min(n, result.length) - 1]);
   };
   // No stock summary function (before migration 0174): the stock port keeps the full read these tests pin.
-  const client = { rpc: async () => ({ data: null, error: { code: "PGRST202" } }), from(table: string) {
+  const client = { rpc: async () => ({ data: null, error: SUMMARY_MISSING }), from(table: string) {
     const query: Record<string, unknown> = {};
     for (const method of ["select", "eq", "in", "not", "order", "limit"]) {
       query[method] = (...args: unknown[]) => { calls.push([table, method, ...args]); return query; };

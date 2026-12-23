@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readStockSummary } from "./stock-summary";
-import { generateVenue, summaryPage, venueClient, type Venue } from "./stock-venue.test-helper";
+import { generateVenue, LIVE_BOTTLES_MISSING, SUMMARY_MISSING, summaryPage, venueClient, type Venue } from "./stock-venue.test-helper";
 
 const NOW = new Date("2026-06-15T12:00:00.000Z");
 const now = () => NOW;
@@ -35,16 +35,27 @@ describe("stock summary reader", () => {
   });
 
   it("returns null when the function is missing, so the caller keeps the full read", async () => {
-    for (const code of ["42883", "PGRST202"]) {
-      expect(await readStockSummary(bent(venue, (data) => data, () => ({ code })), scope, now)).toBeNull();
+    const sql = { code: "42883", message: "function public.pilot_stock_summary(p_business_id => uuid, p_venue_id => uuid, p_after => text, p_limit => integer) does not exist" };
+    for (const error of [SUMMARY_MISSING, sql]) {
+      expect(await readStockSummary(bent(venue, (data) => data, () => error), scope, now)).toBeNull();
     }
+  });
+
+  it.each([
+    ["a function missing inside it", { code: "42883", message: "function scope_internal.scope_visible(uuid, uuid) does not exist" }],
+    ["another function missing from the API", LIVE_BOTTLES_MISSING],
+    ["the function under other arguments", { ...SUMMARY_MISSING, hint: "Perhaps you meant to call the function public.pilot_stock_summary(p_business_id, p_venue_id)" }],
+    ["a missing-function code with no words", { code: "PGRST202" }],
+    ["a refused permission", { code: "42501", message: "permission denied for function pilot_stock_summary" }],
+  ])("reports %s as unavailable", async (_name, error) => {
+    await expect(readStockSummary(bent(venue, (data) => data, () => error), scope, now)).rejects.toThrow("stock_read_unavailable");
   });
 
   it("reports every other failure as unavailable, a missing function after the first page included", async () => {
     await expect(readStockSummary(bent(venue, (data) => data, () => ({ code: "57014" })), scope, now)).rejects.toThrow("stock_read_unavailable");
     await expect(readStockSummary(bent(venue, (data) => data, () => ({ code: "22023" })), scope, now)).rejects.toThrow("stock_read_unavailable");
     const big = generateVenue(7, { places: 2, inactivePlace: false, lotsPerPackage: 40 });
-    await expect(readStockSummary(bent(big, (data) => data, (n) => (n === 1 ? { code: "PGRST202" } : null)), scope, now))
+    await expect(readStockSummary(bent(big, (data) => data, (n) => (n === 1 ? SUMMARY_MISSING : null)), scope, now))
       .rejects.toThrow("stock_read_unavailable");
   });
 
