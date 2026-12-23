@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deliveryScope } from "./delivery.fixtures.test-helper";
-import { importDeliveryList, packNotation, readDeliveryList, withoutPack } from "./delivery-import";
+import { doubtfulRows, importDeliveryList, packNotation, readDeliveryList, withoutPack } from "./delivery-import";
 import { importDeliveryCsv } from "./delivery-review";
 import { matchDeliveryRows } from "./match-rows";
 
@@ -170,5 +170,18 @@ describe("a new restaurant's opening stock", () => {
     const text = sheet(["Producer", "Wine", "Qty"], ...Array.from({ length: 240 }, (_, index) => ["Example Estate", `Wine ${index}`, "6"]));
     expect(readDeliveryList(text).refusal).toBe("This list has 240 rows. Load up to 100 at a time: split it, keep the column names at the top of each part, and save one part before loading the next.");
     expect(() => load(text)).toThrow("240 rows");
+  });
+});
+
+describe("doubtfulRows", () => {
+  const rows = [2, 3].map((sourceRow) => ({ sourceRow })) as Parameters<typeof doubtfulRows>[0]["rows"], old = (sourceText: string) => [...doubtfulRows({ kind: "csv", sourceText, rows })];
+  it("names each loaded row whose unit would be refused today", () => {
+    expect(old("wine,qty,unit\nReserve Red,2,\u7bb1\nReserve White,3,bottle")).toEqual([[2, expect.stringContaining("may not count single bottles")]]);
+    expect(old("wine,wine name,qty\nReserve Red,Red,2\nReserve White,White,3").map(([sourceRow]) => sourceRow)).toEqual([2, 3]);
+  });
+  it("doubts nothing in a list that loads today or in the original formats", () => {
+    expect(old("wine,qty,unit\nReserve Red,2,bottle")).toEqual([]);
+    expect(old("product,package_count,source_ref\nReserve Red,many,INV-7")).toEqual([]);
+    expect([...doubtfulRows({ kind: "manual", sourceText: "", rows })]).toEqual([]);
   });
 });

@@ -172,4 +172,13 @@ describe("lookupApprovedProduct", () => {
   it.each([["Ch\u00e2teau Nº5, 750ml", "chateau n 5 750 ml"], ["C\u0153ur 1er", "c\u0153ur 1 er"], ["\u304c\u3064 12\u5e74", "\u304c\u3064 12 \u5e74"], ["M\u02bbkai", "m kai"]])("normalizes %s", (text, expected) => {
     expect(normalizeIdentityText(text)).toBe(expected);
   });
+
+  it("keeps letters apart that only a mark tells apart in another script, and still forgives accents", async () => {
+    expect(normalizeIdentityText("Kura \u041c\u0430\u0439")).not.toBe(normalizeIdentityText("Kura \u041c\u0430\u0438"));
+    expect(normalizeIdentityText("\u039e\u03b9\u03bd\u03cc\u03bc\u03b1\u03c5\u03c1\u03bf")).toBe(normalizeIdentityText("\u039e\u0399\u039d\u039f\u039c\u0391\u03a5\u03a1\u039f"));
+    expect(normalizeIdentityText("Vi\u1ec7t \u0043\u0327\u0301a")).toBe("viet ca");
+    const only = row({ producerName: "Kura", wineName: "\u041c\u0430\u0438" });
+    const found = await lookupApprovedProduct({ scope: { businessId: BUSINESS, venueId: VENUE } as never, text: "Kura \u041c\u0430\u0439 2019 750 ml" }, { catalog: { listApproved: async () => [only] } });
+    expect(found.kind).toBe("not_found");
+  });
 });

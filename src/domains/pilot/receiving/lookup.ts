@@ -46,12 +46,14 @@ function vintageToken(row: ApprovedCatalogRow): string {
  * collapse every other character to a single space. Two spellings that differ
  * only in punctuation, accents or casing normalize to the same identity. The
  * letters and numbers of every script stay: one of them can be all that tells
- * two wines apart. Ordinal signs and letter-like apostrophes are punctuation.
+ * two wines apart. Accents go only from Latin and Greek letters: in another
+ * script the same mark can make another letter, such as the Cyrillic short i.
+ * Ordinal signs and letter-like apostrophes are punctuation.
  */
 export function normalizeIdentityText(value: string): string {
   return value
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/(?<!(?![\p{Script=Latin}\p{Script=Greek}])\p{L}\p{M}*)[\u0300-\u036f]/gu, "")
     .replace(/[\u00aa\u00ba\u02b0-\u02ff]/g, " ")
     .toLowerCase()
     .replace(/(\d)(\p{L})/gu, "$1 $2")

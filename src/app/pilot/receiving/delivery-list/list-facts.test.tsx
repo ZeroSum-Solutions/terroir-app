@@ -22,7 +22,7 @@ describe("what the delivery list says about its numbers", () => {
   });
   it("says that the number of a receipt saved by an older version is unknown", () => {
     const row = { ...newDeliveryRow(id(9), 2, "Old wine", "INV-1"), status: "legacy_recorded" as const, legacyReceiptId: id(10) };
-    const show = (patch: Partial<DeliveryRow>) => text(renderToStaticMarkup(<ListRow row={{ ...row, ...patch }} match={null} looking={false} ticked={false} locked={false} inForm={false} onTick={nothing} onChange={nothing} onChoose={nothing} onSearch={nothing} />));
+    const show = (patch: Partial<DeliveryRow>) => text(renderToStaticMarkup(<ListRow doubt={null} counted={false} onCounted={() => {}} row={{ ...row, ...patch }} match={null} looking={false} ticked={false} locked={false} inForm={false} onTick={nothing} onChange={nothing} onChoose={nothing} onSearch={nothing} />));
     expect(show({})).toContain("Saved to stock · quantity unknown.");
     expect(show({ accepted: "6", candidate: deliveryCandidate })).toContain("Saved to stock: 6 bottles of");
   });

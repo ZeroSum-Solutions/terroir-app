@@ -87,6 +87,11 @@ export function isListedTwice(result: LookupResultView | null, wine: LookupCandi
   return result?.kind === "ambiguous" && (result.reason === "duplicate_identity" || (result.duplicates ?? []).includes(wine.approvalId)
     || result.candidates.filter((item) => item.canonicalIdentity === wine.canonicalIdentity).length > 1);
 }
+/** Asks the catalog about a wine chosen earlier: a copy may have been added since. An answer that doesn't come is no proof, and the save itself then says so. */
+export async function isListedTwiceNow(scope: PilotScopeView, wine: LookupCandidateView): Promise<boolean> {
+  const outcome = await lookupProduct(scope, wine.canonicalIdentity);
+  return outcome.kind === "result" && outcome.result.kind === "ambiguous" && outcome.result.candidates.some((item) => item.canonicalIdentity === wine.canonicalIdentity) && isListedTwice(outcome.result, wine);
+}
 export const LISTED_TWICE = "The catalog lists this wine more than once, so it can’t be chosen here. Ask an owner to merge the copies.";
 
 const authenticatedScopeSchema = scopeSchema.extend({ actorUserId: UUID });

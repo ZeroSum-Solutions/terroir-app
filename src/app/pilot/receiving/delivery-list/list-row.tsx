@@ -5,14 +5,15 @@ import { SelectField } from "@/components/terroir-ui/select-field";
 import { deliveryIssues, dispositionSchema, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { caseWord, packNotation } from "@/domains/pilot/receiving/delivery-import";
 import { INPUT } from "../receiving-styles";
-import type { LookupCandidateView } from "../receiving-api";
+import { LISTED_TWICE, type LookupCandidateView } from "../receiving-api";
 import type { RowMatchView } from "./match-api";
-import { countWords, differsWords, hasDifference, wineWords } from "./list-words";
+import { countWords, differsWords, hasDifference, isChosenTwice, wineWords } from "./list-words";
 import { isWaiting } from "./save-run";
 
 type Props = {
   row: DeliveryRow; match: RowMatchView | null; looking: boolean; ticked: boolean; locked: boolean; inForm: boolean;
   onTick: (ticked: boolean) => void; onChange: (patch: DeliveryPatch) => void; onChoose: (candidate: LookupCandidateView) => void; onSearch: () => void;
+  /** Why this row’s number may be wrong, and whether the person counted again. */ doubt: string | null; counted: boolean; onCounted: (counted: boolean) => void;
   /** What to do when the wine is not on the wine list. */ missing?: ReactNode;
 };
 const FIELDS = [["planned", "Ordered"], ["arrived", "Arrived"], ["accepted", "Accepted into stock"], ["excluded", "Turned away"]] as const;
@@ -25,14 +26,15 @@ function finished(row: DeliveryRow): string | null {
   return isWaiting(row) ? "Not confirmed as saved yet. Send this receipt again." : null;
 }
 
-function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch, missing }: Omit<Props, "ticked" | "onTick" | "onChange">) {
+function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch, missing }: Omit<Props, "ticked" | "onTick" | "onChange" | "doubt" | "counted" | "onCounted">) {
   const others = (match?.suggestions ?? []).filter(({ candidate }) => candidate.packageId !== row.candidate?.packageId || candidate.approvalId !== row.candidate?.approvalId);
   const chosen = match?.suggestions.find(({ candidate }) => candidate.packageId === row.candidate?.packageId);
   const [changing, setChanging] = useState(false);
-  const warning = chosen ? differsWords(chosen.differs) : null;
+  const twice = isChosenTwice(row, match), warning = chosen ? differsWords(chosen.differs) : null;
   return <div className="mt-sm space-y-sm">
     {row.candidate ? <p tabIndex={-1} data-row-wine className="break-words text-control focus-ring">Goes in as <span className="font-medium">{wineWords(row.candidate)}</span></p>
       : <p className="text-body-sm text-grey">{looking ? "Looking for this wine…" : row.disposition === "substitution" ? "Choose the wine that came instead." : others.length ? "Which wine is it?" : "No suggestion for this row. Match it by hand."}</p>}
+    {twice ? <p className="text-body-sm text-risk-ink">{LISTED_TWICE}</p> : null}
     {warning ? <p className="text-body-sm text-risk-ink">{warning}</p> : null}
     {row.candidate && others.length && !changing ? <PressButton className="mr-sm" aria-expanded={false} disabled={locked} onClick={() => setChanging(true)}>Other suggestions for row {row.sourceRow}</PressButton> : null}
     {!row.candidate || changing ? others.length ? <ul aria-label={`Suggested wines for row ${row.sourceRow}`} className="grid gap-sm">{others.map(({ candidate, differs, confirmable }) => <li key={`${candidate.approvalId}:${candidate.packageId}`} className="min-w-0 rounded-card border border-rule bg-surface p-sm">
@@ -48,9 +50,9 @@ function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch, 
 
 /** One line of the delivery: tick it, check its wine, and say what differs. */
 export function ListRow(props: Props) {
-  const { row, ticked, locked, onTick, onChange } = props;
+  const { row, ticked, locked, onTick, onChange, doubt, counted, onCounted } = props;
   const [open, setOpen] = useState(false), panel = useId();
-  const done = finished(row), issues = done ? [] : deliveryIssues(row), pack = done ? null : packNotation(row.sourceProduct) ?? caseWord(row.sourceProduct), name = row.sourceProduct || row.product;
+  const done = finished(row), issues = done ? [] : [...deliveryIssues(row), ...(doubt && !counted ? ["Check the count of this row."] : []), ...(isChosenTwice(row, props.match) ? ["Choose a wine that the catalog lists once."] : [])], pack = done ? null : packNotation(row.sourceProduct) ?? caseWord(row.sourceProduct), name = row.sourceProduct || row.product;
   return <article className="rounded-card border border-rule p-md" data-delivery-row={row.sourceRow}>
     {done ? <h4 className="break-words text-control">Row {row.sourceRow}: {name}</h4>
       : <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" className="focus-ring h-5 w-5 shrink-0" checked={ticked} disabled={locked} onChange={(event) => onTick(event.target.checked)} />
@@ -59,6 +61,8 @@ export function ListRow(props: Props) {
     {row.disposition !== "none" || row.note ? <p className="mt-xs break-words text-body-sm text-ink-soft">What differs: {row.note || "no reason given yet"}</p> : null}
     {pack ? <p className="mt-xs text-body-sm text-ink-soft">The list says “{pack}”. Count single bottles, not cases.</p> : null}
     {done ? <p className="mt-xs text-control">{done}</p> : <>
+      {doubt ? <div className="mt-sm"><p className="break-words text-body-sm text-risk-ink">{doubt}</p>
+        <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" className="focus-ring h-5 w-5 shrink-0" checked={counted} disabled={locked} onChange={(event) => onCounted(event.target.checked)} />The numbers of row {row.sourceRow} count single bottles</label></div> : null}
       <Suggestions {...props} />
       <PressButton className="mt-sm" aria-expanded={open} aria-controls={panel} disabled={locked} onClick={() => setOpen(!open)}>{open ? "Close the numbers" : hasDifference(row) ? `Change what differs in row ${row.sourceRow}` : `Something differs in row ${row.sourceRow}`}</PressButton>
       {open ? <fieldset id={panel} disabled={locked} className="mt-sm grid gap-sm sm:grid-cols-2">

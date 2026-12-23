@@ -15,7 +15,7 @@ const partition = { actorUserId: id(90), businessId: id(1), venueId: id(2) };
 const row = (receipt: number, patch: Partial<ReceiptHistoryRow> = {}): ReceiptHistoryRow => ({ receiptId: id(receipt), businessId: id(1), venueId: id(2), packageId: id(30), sourceRef: `INV-${receipt}`,
   receivedAt: `2026-10-${String(receipt % 28 + 1).padStart(2, "0")}T12:00:00+00:00`, correctsReceiptId: null, packageCount: 6, packageVolumeMl: 750, producerName: "Producer", wineName: `Wine ${receipt}`, vintageKind: "year", vintageYear: 2021,
   reversed: false, reversedAt: null, correctionEventId: null, ...patch });
-const wine = { approvalId: id(801), packageId: id(31), producerName: "Right", wineName: "Bottle", vintageKind: "year", vintageYear: 2020, packageKind: "bottle", volumeMl: 750, countryCode: "FR", canonicalIdentity: "right bottle 2020 750 ml" };
+const wine = { approvalId: id(801), packageId: id(31), producerName: "Right", wineName: "Bottle", vintageKind: "year" as const, vintageYear: 2020, packageKind: "bottle", volumeMl: 750, countryCode: "FR", canonicalIdentity: "right bottle 2020 750 ml" };
 const page = (rows: ReceiptHistoryRow[], patch: Partial<ReceiptHistoryPage> = {}): ReceiptHistoryPage => ({ scope: partition, permissions: { canReceive: true, canCorrect: true, canReplace: true }, rows, replacements: [], nextCursor: null, ...patch });
 const euros = (receipt: number) => ({ receiptId: id(receipt), cost: { costMinor: "1250", currency: "EUR" as const, basis: "per_package" as const } });
 
@@ -309,5 +309,27 @@ describe("an open list keeps up", () => {
     history = () => Response.json(page([])); const { box, root } = await open(); await fill(box, "Wine, producer", "red"); await act(async () => { box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle();
     history = () => Response.json(page([row(7)])); asked = []; await act(async () => root.render(<ReceiptHistory scope={scope} candidate={null} saved={1} />)); await settle();
     expect(titles(box)).toEqual(["Producer Wine 7"]); expect(asked.map((params) => params.get("q"))).toEqual(["red"]);
+  });
+});
+
+describe("what changed while the person was busy", () => {
+  it("says that the list is behind when a search cut its refresh short and then failed", async () => {
+    history = () => Response.json(page([row(6)], { nextCursor: "older" })); correction = () => Response.json({ code: "STOCK_REVERSAL_UNAVAILABLE" }, { status: 409 });
+    const { box } = await open(); await click(box, "Correct this receipt"); await fill(box, "Why it’s being corrected", "Wrong");
+    history = () => new Promise(() => {}); await click(box, "Save correction");
+    const search = async () => { await act(async () => { box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle(); };
+    history = () => Response.json({}, { status: 503 }); await search(); history = () => Response.json(page([row(4)])); await click(box, "Show older receipts");
+    expect(titles(box)).toHaveLength(2); expect(box.textContent).toContain("couldn’t be brought up to date");
+    history = () => Response.json(page([row(6)])); await search(); expect(box.textContent).not.toContain("couldn’t be brought up to date");
+  });
+  it("takes back a replacement that the catalog now lists twice, and checks the one from the receiving form first", async () => {
+    const { box, root } = await open(), twice = () => Response.json({ scope, result: { kind: "ambiguous", confirmable: false, reason: "duplicate_identity", candidates: [wine, { ...wine, approvalId: id(802) }] } });
+    await click(box, "Correct this receipt"); await fill(box, "What needs to happen", "replace"); await fill(box, "Find the right wine", "right"); await click(box, "Find wine"); await click(box, "Use this wine"); expect(box.textContent).toContain("Right wine: Right Bottle");
+    found = twice; await fill(box, "Find the right wine", "right"); await click(box, "Find wine"); expect(box.textContent).toContain("Right wine: none chosen yet"); expect(box.textContent).toContain("The catalog lists this wine more than once");
+    await act(async () => root.render(<ReceiptHistory scope={scope} candidate={wine} />)); await click(box, "Use the wine chosen in the receiving form"); expect(box.textContent).toContain("Right wine: none chosen yet"); expect(box.textContent).toContain("none can be chosen here");
+    let answer: (response: Response) => void = () => {}; found = () => new Promise((resolve) => { answer = resolve; });
+    await act(async () => named(box, "Use the wine chosen in the receiving form")!.click()); await fill(box, "Why it’s being corrected", "Typed meanwhile");
+    await act(async () => answer(Response.json({ scope, result: { kind: "exact", confirmable: true, candidate: wine } }))); await settle();
+    expect(box.textContent).toContain("Right wine: Right Bottle"); expect(JSON.stringify({ ...localStorage })).toContain("Typed meanwhile");
   });
 });

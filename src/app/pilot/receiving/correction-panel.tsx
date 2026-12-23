@@ -10,18 +10,23 @@ import { submitCorrection } from "./history-api";
 import type { LookupCandidateView, LookupOutcome } from "./receiving-api";
 import { ReplacementFields } from "./history/replacement-fields";
 import { useOriginalCosts, type OriginalCosts } from "./history/use-original-costs";
+import type { UnsavedCorrection } from "./history/unsaved-correction";
 import { severalWines } from "./history/receipt-list";
 import { INPUT } from "./receiving-styles";
 import { formatVenueTime } from "../today/venue-time";
 import { shortRef } from "../service/service-words";
 const bottles = (count: number, ml: number) => `${count} ${count === 1 ? "package" : "packages"} of ${ml} ml`;
 const JOURNAL_HEADING = { uncertain: "Correction not confirmed yet", rejected: "Correction refused", confirmed: "Correction recorded" } as const;
+const NOT_SAVED = "This device couldn’t save the correction, so nothing was sent. What you entered is still here.";
+const ELSEWHERE = "This correction changed in another window, so your last change here wasn’t kept. Check what’s shown now.";
 /** Only a confirmed correction may sound done. */
 const DEED = { reverse: { done: "taken back out of stock", asked: "asked to take it back out of stock" }, replace: { done: "taken back and replaced", asked: "asked to take it back and replace it" } } as const;
-export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, search, costs = null, receiptLines, refresh, children }: { scope: ReceivingScope; canCorrect: boolean; canReplace: boolean;
+export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, search, costs = null, unsaved, receiptLines, refresh, children }: { scope: ReceivingScope; canCorrect: boolean; canReplace: boolean;
   candidate: LookupCandidateView | null; search?: (text: string) => Promise<LookupOutcome>;
   /** Null for a person who may not see costs. */
   costs?: OriginalCosts | null;
+  /** Holds what this device could not save while the panel is off the screen. */
+  unsaved?: UnsavedCorrection;
   /** Every wine on one receipt, as shown or, with `fresh`, as it is saved now. Throws when it can’t be read. */
   receiptLines?: (receiptId: string, fresh?: boolean) => Promise<readonly ReceiptHistoryRow[]>;
   /** Reads the receipts again; the id is the receipt whose correction was just answered. */
@@ -32,11 +37,13 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
   const [blocked, setBlocked] = useState(true); const [busy, setBusy] = useState(false); const [notice, setNotice] = useState(""); const busyRef = useRef(false); const generation = useRef(0);
   /** What this window last read from the device or saved there, so a change made in another window is noticed. */
   const stored = useRef<CorrectionState | null>(null);
-  function take(next: CorrectionState) { stored.current = next; setState(next); }
+  function take(next: CorrectionState) { unsaved?.clear(); stored.current = next; setState(next); }
   const [chosen, setChosen] = useState<string | null>(null); const status = useRef<HTMLParagraphElement>(null);
   const scopeKey = JSON.stringify(receivingScopeSchema.parse(scope));
-  useEffect(() => { generation.current += 1; try { const restored = readCorrectionState(scope); stored.current = restored; startTransition(() => { setState(restored); setBlocked(false); }); }
-    catch { startTransition(() => { setBlocked(true); setNotice("This device can’t read its saved correction, so no correction can be started."); }); }
+  useEffect(() => { generation.current += 1; const held = unsaved?.read(scope) ?? null;
+    try { const restored = readCorrectionState(scope), typed = held && JSON.stringify(restored) === JSON.stringify(held.stored) ? held.next : null; stored.current = restored; if (!typed) unsaved?.clear();
+      startTransition(() => { setState(typed ?? restored); setBlocked(typed !== null); setChosen(typed?.draft?.row.receiptId ?? null); setNotice(typed ? NOT_SAVED : held ? ELSEWHERE : ""); }); }
+    catch { startTransition(() => { if (held) { stored.current = held.stored; setState(held.next); } setBlocked(true); setNotice("This device can’t read its saved correction, so no correction can be started."); }); }
     return () => { generation.current += 1; };
   // Scope is fully represented by the canonical primitive key.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -49,10 +56,10 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
     if (saveCorrectionState(next, undefined, stored.current?.draft ?? null)) { setBlocked(!restoreStored()); return true; }
     let current: CorrectionState | null = null; try { current = readCorrectionState(scope); } catch { /* Nothing on this device can be read, so there is nothing to compare. */ }
     if (current && JSON.stringify(current) !== JSON.stringify(stored.current)) {
-      take(current); setBlocked(false); setNotice("This correction changed in another window, so your last change here wasn’t kept. Check what’s shown now."); return false;
+      take(current); setBlocked(false); setNotice(ELSEWHERE); return false;
     }
     // Kept on screen exactly as entered: “Try saving” sends this same entry to the device again.
-    setState(next); setBlocked(true); setNotice("This device couldn’t save the correction, so nothing was sent. What you entered is still here."); return false; }
+    unsaved?.keep({ next, stored: stored.current }); setState(next); setBlocked(true); setNotice(NOT_SAVED); return false; }
   function clear(draft?:CorrectionState["draft"]){if(!state.journal)return false;const cleared=clearCorrectionOperation(scope,state.journal,draft,undefined,stored.current?.draft??null);if(!cleared){restoreStored();setNotice("This correction changed in another window. Check it below before clearing it.");return false;}take(cleared);return true;}
   function select(row:ReceiptHistoryRow){const draft={row,mode:"reverse" as const,reason:"",sourceRef:row.sourceRef,packageCount:String(row.packageCount),candidate:null};if(state.journal?clear(draft):retain({...state,draft})){setNotice("");setChosen(row.receiptId);}}
   const pending = state.journal && state.journal.status !== "confirmed";

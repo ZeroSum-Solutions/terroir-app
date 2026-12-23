@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { saveReceivingDraft, receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
 import { isLedgerText } from "@/domains/pilot/receiving/text-rules";
-import { canChoose, loadReceivingContext, lookupProduct, submitReceipt } from "./receiving-api";
+import { canChoose, isListedTwiceNow, LISTED_TWICE, loadReceivingContext, lookupProduct, submitReceipt } from "./receiving-api";
 import type { ContextState, LookupCandidateView, LookupResultView, PilotScopeView, ReceiptView } from "./receiving-api";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useDeliveryReview } from "./use-delivery-review";
@@ -53,6 +53,8 @@ export function useReceiving(initialScope?: Selection) {
   const generationRef = useRef(0);
   const workingRef = useRef<number | null>(null);
   const selectingRef = useRef(false);
+  /** The key of the wine last chosen from an answer on this screen. A wine kept from earlier is looked up again before its first send. */
+  const chosenNow = useRef<string | null>(null);
   const retentionGuardRef = useRef<() => boolean>(() => true);
 
   const costRow = useCostRow(accessActions, setNotice, setRecoveryBlocked), { catchUp, restart } = costRow;
@@ -197,7 +199,7 @@ export function useReceiving(initialScope?: Selection) {
     if (!retained) { setNotice(delivery.changedElsewhere() ? null : patch.attempt && delivery.full ? FULL : patch.attempt && delivery.needsRow ? CHOOSE_ROW : "This browser couldn’t keep that change, so nothing can be sent yet."); return; }
     const saved = saveReceivingDraft(next); draftRef.current = next; cost.syncBase(next);
     if (patch.query !== undefined) { setQuery(patch.query); setLookup(null); } if (patch.packageCount !== undefined) setPackageCount(patch.packageCount);
-    if (patch.sourceRef !== undefined) setSourceRef(patch.sourceRef); if (patch.attempt !== undefined) setAttempt(patch.attempt);
+    if (patch.sourceRef !== undefined) setSourceRef(patch.sourceRef); if (patch.attempt !== undefined) { setAttempt(patch.attempt); chosenNow.current = patch.attempt?.operationKey ?? null; }
     setRecoveryBlocked(!saved); if (!saved) setNotice("This browser couldn’t keep your entry, so nothing can be sent yet.");
   }
   /** Another tab's change is asked about on its own. Only a browser that can't keep the list stops everything until a reload. */
@@ -253,7 +255,7 @@ export function useReceiving(initialScope?: Selection) {
         if (!bound && delivery.changedElsewhere()) { /* Kept with the list the person chooses. */ }
         else if (!saveReceivingDraft(draft) || !bound) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet."); }
       }
-      setAttempt(nextAttempt);
+      setAttempt(nextAttempt); chosenNow.current = nextAttempt?.operationKey ?? null;
     }
     setBusy(false);
   }
@@ -293,6 +295,11 @@ export function useReceiving(initialScope?: Selection) {
       setNotice("The cost was checked for other details than this receipt has now, so nothing was sent. Check the cost again, then save."); return;
     }
     const generation = generationRef.current;
+    if (!pending && delivery.row?.status === "review" && chosenNow.current !== attempt.operationKey) {
+      workingRef.current = generation; setBusy(true); setNotice(null);
+      const twice = await isListedTwiceNow(scope, attempt.candidate); if (generation !== generationRef.current) return;
+      workingRef.current = null; setBusy(false); if (twice) { setNotice(LISTED_TWICE); return; }
+    }
     await sendReceipt({ scope, candidate: attempt.candidate, submission, pending, privateRecord }, {
       cost: { ...cost, abandon: abandonCost }, delivery, froze: costRow.froze, unfreeze: costRow.unfreeze, bound: () => accessActions.current?.cost.isBound() !== false,
       sent: () => setStockChanges(count => count + 1), unkeep: () => setPending(null),

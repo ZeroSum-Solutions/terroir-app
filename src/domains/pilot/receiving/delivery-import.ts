@@ -1,5 +1,5 @@
 import { describeVolume, parseVintage, parseVolume, readRecords, type PastedRecord } from "@/domains/setup/wine-csv";
-import { deliveryDraftSchema, deliveryRowSchema, dispositionSchema, importDeliveryCsv, newDeliveryRow, wholeCount, type DeliveryDraft, type DeliveryRow } from "./delivery-review";
+import { deliveryDraftSchema, deliveryRowSchema, dispositionSchema, importDeliveryCsv, isOriginalFormat, newDeliveryRow, wholeCount, type DeliveryDraft, type DeliveryRow } from "./delivery-review";
 import { normalizeIdentityText } from "./lookup";
 import { MAX_RECEIVING_CSV_BYTES } from "./reviewed-csv";
 import type { ReceivingScope } from "./review-draft";
@@ -221,6 +221,17 @@ export function readDeliveryList(input: string): DeliveryList {
     else rows.push(row);
   });
   return { rows, problems, unread: columns.unread, refusal: rows.length === 0 ? "No row of this list could be read. Fix the rows below, then load it again." : null };
+}
+
+/**
+ * Why a row that is already loaded may hold the wrong number, by its source row: a list loaded before its units were read this
+ * closely keeps its rows. The two original formats have no column that says what is counted, so nothing in them is in doubt.
+ */
+export function doubtfulRows(draft: Pick<DeliveryDraft, "kind" | "sourceText" | "rows">): ReadonlyMap<number, string> {
+  if (draft.kind !== "csv" || isOriginalFormat(draft.sourceText)) return new Map();
+  const { rows, problems, refusal } = readDeliveryList(draft.sourceText);
+  if (refusal !== null && !rows.length && !problems.length) return new Map(draft.rows.map((row) => [row.sourceRow, refusal]));
+  return new Map(problems.map((problem) => [problem.sourceRow, problem.reason]));
 }
 
 /**

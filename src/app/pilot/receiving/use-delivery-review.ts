@@ -1,10 +1,10 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
 import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery, isReleasedBy, newDeliveryRow, prepareDeliveryRow, recordDeliveryRow, releaseDeliveryRow, zeroDeliveryRow,
   type DeliveryDraft, type DeliveryPatch, type DeliveryRow, type ReleaseProof, type RowCost } from "@/domains/pilot/receiving/delivery-review";
-import { importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
+import { doubtfulRows, importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
 import { adoptLegacyPending, deliveryChangedElsewhere, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
 import type { LookupCandidateView, PilotScopeView, ReceiptSubmission, ReceiptView } from "./receiving-api";
 /** The most rows one list can hold. */
@@ -41,6 +41,9 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
         const snapshot = readDeliveryDraftSnapshot(partition, () => crypto.randomUUID());
         let draft = snapshot.value;
         if (pendingRef.current) draft = adoptLegacyPending(draft, forList(pendingRef.current));
+        // A tick from before this row was in doubt says nothing about the doubt, so its numbers are looked at again.
+        const doubts = doubtfulRows(draft), unsure = (row: DeliveryRow) => row.status === "review" && row.confirmedRevision !== null && doubts.has(row.sourceRow);
+        if (draft.rows.some(unsure)) draft = { ...draft, rows: draft.rows.map(row => unsure(row) ? { ...row, confirmedRevision: null } : row) };
         const base = baseRef.current();
         if (!draft.rows.length && !pendingRef.current && base?.attempt) {
           const row = { ...newDeliveryRow(base.attempt.operationKey, 1, base.query, base.sourceRef), accepted: base.packageCount,
@@ -81,6 +84,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     return () => { window.removeEventListener("beforeunload", unload); window.removeEventListener("terroir:workspace-navigation", guard); window.removeEventListener("terroir:session-changed", clear); };
   }, [update]);
   const live = state.identity === identity && identity !== null ? state : { ...state, draft: null, other: null, blocked: true };
+  const list = live.draft, doubts = useMemo(() => list ? doubtfulRows(list) : new Map<number, string>(), [list]);
   function current() { const value = ref.current; if (suspended.current || value.identity !== identity || value.blocked || !value.draft) throw new Error("delivery_unavailable"); return value.draft; }
   function changeRow(row: DeliveryRow) { const draft = current(); return retain({ ...draft, rows: draft.rows.map(item => item.id === row.id ? row : item) }); }
   function active() { const draft = current(); return draft.rows.find(row => row.id === draft.activeRowId) ?? null; }
@@ -193,6 +197,8 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   function purgeAccess() { ++generation.current; suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
   return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
     /** A pasted list is open but no row is chosen, so a wine has nowhere to go. */
+    /** Why the number of an unsent row may not be bottles, or null. */
+    doubt: (row: DeliveryRow) => row.status === "review" ? doubts.get(row.sourceRow) ?? null : null,
     needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, adoptReview, resolveOther,
     /** Every row a hand-made list can hold is used, so another wine has no place in it. */
     full: live.draft?.kind === "manual" && live.draft.rows.length >= MAX_ROWS && live.draft.activeRowId === null,

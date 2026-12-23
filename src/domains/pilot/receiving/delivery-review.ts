@@ -127,9 +127,14 @@ export function zeroDeliveryRow(row: DeliveryRow): DeliveryRow {
   if (row.status !== "review" || row.accepted !== "0" || row.confirmedRevision !== row.revision || deliveryIssues(row).length) throw new Error("delivery_review_incomplete");
   return { ...row, status: "zero" };
 }
+const LEGACY_HEADER = "product,package_count,source_ref", FULL_HEADER = "product,planned,arrived,accepted,excluded,disposition,note,source_ref";
+/** True for a list with exactly the columns of one of the two original formats. */
+export function isOriginalFormat(text: string): boolean {
+  try { return [LEGACY_HEADER, FULL_HEADER].includes(parseReceivingCsvTable(text)[0]?.join(",") ?? ""); } catch { return false; }
+}
 export function importDeliveryCsv(scope: ReceivingScope, text: string, uuid: () => string): DeliveryDraft {
-  const cells = parseReceivingCsvTable(text), legacy = cells[0]?.join(",") === "product,package_count,source_ref";
-  if (!legacy && cells[0]?.join(",") !== "product,planned,arrived,accepted,excluded,disposition,note,source_ref") throw new Error("Use product,planned,arrived,accepted,excluded,disposition,note,source_ref or the legacy three-column headers.");
+  const cells = parseReceivingCsvTable(text), legacy = cells[0]?.join(",") === LEGACY_HEADER;
+  if (!legacy && cells[0]?.join(",") !== FULL_HEADER) throw new Error("Use product,planned,arrived,accepted,excluded,disposition,note,source_ref or the legacy three-column headers.");
   if (cells.length < 2) throw new Error("Add at least one delivery row.");
   const rows = cells.slice(1).map((fields, index) => {
     if (fields.length !== (legacy ? 3 : 8)) throw new Error(`CSV row ${index + 2} has an unexpected number of cells.`);

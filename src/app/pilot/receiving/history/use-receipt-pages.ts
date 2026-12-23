@@ -34,7 +34,7 @@ export function useReceiptPages(scope: ReceivingScope, saved = 0) {
   const openId = useRef<string | null>(null);
   /** A refresh still owed to the list, when it failed or another read cut it short, with every receipt it must read again. */
   const owed = useRef<string[] | null>(null);
-  /** A refresh that failed. It stays until the list really was read again: another page that loads doesn't make up for it. */
+  /** A refresh that failed or was cut short. It stays until the list really was read again: another page that loads doesn't make up for it. */
   const [stale, setStale] = useState(false);
 
   /**
@@ -103,7 +103,7 @@ export function useReceiptPages(scope: ReceivingScope, saved = 0) {
   /** Reads again after a change. `receiptId` is the receipt a correction touched. */
   async function refresh(receiptId?: string): Promise<boolean> {
     const filter = wanted.current, touched = [...new Set([...owed.current ?? [], ...receiptId ? [receiptId] : []])]; owed.current = touched;
-    const done = run("refresh", async (signal) => {
+    const done = await run("refresh", async (signal) => {
       const shown = openId.current;
       const [newest, open, ...corrected] = await Promise.all([read(signal, { filter, cursor: null }),
         shown ? loadOne(shown, signal) : null, ...touched.filter((id) => id !== shown).map((id) => loadOne(id, signal))]);
@@ -113,6 +113,8 @@ export function useReceiptPages(scope: ReceivingScope, saved = 0) {
       setView((current) => withoutLostCosts(current?.filter === filter ? refreshedView(current, newest, again) : firstView(filter, newest), answers));
       if (shown && open && openId.current === shown) setOne(withoutLostCosts(firstView({ ...ALL_RECEIPTS, receiptId: shown }, open), answers));
     }, () => void refresh(), () => setStale(true));
+    // Another read took its place. If that one doesn’t bring the list up to date, the warning has to be there.
+    if (!done && owed.current) setStale(true);
     return done;
   }
 

@@ -1,7 +1,7 @@
 "use client";
 import styles from "../service/pilot-flow.module.css";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { useRetryOnReconnect } from "../shell/connection-notice";
 import { CsvReview } from "./csv-review";
@@ -10,6 +10,7 @@ import { isWaiting } from "./delivery-list/save-run";
 import { useAnswerGuard } from "../setup/setup-api";
 import { forgetSearchTyping, MissingFromSearch } from "./missing-wine/missing-from-search";
 import { ReceiptHistory } from "./receipt-history";
+import { unsavedCorrection } from "./history/unsaved-correction";
 import { isNote } from "./receiving-notes";
 import { useReceiving } from "./use-receiving";
 import { useReceiveAccess } from "./receive-access";
@@ -45,6 +46,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
     selectContext, reloadContext, retryCheckingAccess, accessSuspended, search, confirm, chooseCandidate, receiveAnother, listSave, saveList, reopenListRow, resetListSave, costOpen, clearedList, stockChanges, resolveList, startNewDelivery,
   } = receiving;
   const guard = useAnswerGuard();
+  const [unsaved] = useState(unsavedCorrection);
   const access = useReceiveAccess(context.kind === "ready" && !accessSuspended ? context.scope : null);
   const resultHeadingRef = useRef<HTMLHeadingElement>(null);
   // While the list saves, and while it waits to send a row again, the person is working in the list: the form must not pull focus away.
@@ -81,7 +83,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
   const unanswered = pending !== null || recoveryBlocked || guarded || cost.boundPending
     || Boolean(delivery.draft?.rows.some((row) => row.status === "prepared" || row.status === "legacy_pending"));
   const retainedWork = pending !== null || recoveryBlocked || Boolean(delivery.draft?.rows.length) || Boolean(cost.draft) || cost.outstanding > 0 || cost.retentionUncertain;
-  const history = <ReceiptHistory scope={scope} candidate={attempt?.candidate ?? null} saved={stockChanges} />;
+  const history = <ReceiptHistory scope={scope} candidate={attempt?.candidate ?? null} saved={stockChanges} unsaved={unsaved} />;
 
   if (access.kind === "checking" && !retainedWork) return <p role="status" className="min-h-12 text-body text-grey">Checking your access…</p>;
   if (denied && !unanswered) {

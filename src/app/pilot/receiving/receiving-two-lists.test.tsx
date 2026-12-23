@@ -1,6 +1,6 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { approvalGone, unavailable } from "./receiving-server.test-helper";
+import { approvalGone, testId, testScope, unavailable } from "./receiving-server.test-helper";
 import { receivingTabs, submitEvent, type Tab } from "./receiving-tabs.test-helper";
 
 let web: ReturnType<typeof receivingTabs>;
@@ -63,4 +63,12 @@ it("can discard the cost again after a refused receipt's first discard failed", 
   expect(tab.v.notice).toContain("discard it below"); expect(tab.v.cost.blocked).toBe(true);
   await act(async () => { expect(await tab.v.cost.abandon()).toBe(true); });
   expect(tab.v.cost.draft).toBeNull(); expect(rows(tab)).toMatchObject([{ status: "review" }]); expect(tab.v.recoveryBlocked).toBe(false);
+});
+
+it("looks up a wine kept from an earlier visit before its first send, and never before a resend", async () => {
+  const first = await web.open(); await web.row(first, "Red", "6", "INV-7"); await web.closeAll();
+  const twice = (path: string) => path === "/lookup" ? new Response(JSON.stringify({ scope: testScope, result: { kind: "ambiguous", confirmable: false, reason: "duplicate_identity", candidates: [web.server.wines.red, { ...web.server.wines.red, approvalId: testId(190) }] } }), { headers: { "Content-Type": "application/json" } }) : undefined;
+  const tab = await web.open(); web.server.before = twice; await web.save(tab); expect(web.server.submissions).toEqual([]); expect(tab.v.notice).toContain("more than once"); expect(tab.v.busy).toBe(false);
+  web.server.before = null; web.losing(); await web.save(tab); expect(web.inStock()).toBe(1); await web.closeAll(); web.online(); web.server.before = twice;
+  const later = await web.open(); await web.save(later); expect(later.v.recorded).not.toBeNull(); expect(web.inStock()).toBe(1);
 });
