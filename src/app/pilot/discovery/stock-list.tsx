@@ -7,7 +7,7 @@ import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
 import { venueTimeInSentence } from "../today/venue-time";
 import type { WineMatch, WineSearch } from "@/domains/wine-knowledge/find-wines";
 import { SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
-import { SearchSummary } from "./search-summary";
+import { ReadAs, SearchLimits } from "./search-summary";
 import { WhyMatch } from "./why-match";
 import { FILTER_OPTIONS, INPUT, evidenceWords, factsLine, plural, sourceKindLabel, wineLabel } from "./discovery-words";
 
@@ -47,10 +47,11 @@ export function StockList(p: Props) {
       </label> : null}
     </div>
     <p role="status" aria-atomic="true" className="mt-sm text-control text-ink-soft">{status}</p>
-    {p.search ? <SearchSummary search={p.search} stock={p.stock} /> : null}
+    {p.search ? <ReadAs search={p.search} /> : null}
     <div className="mt-md space-y-md">{p.visible.map(c => <WineCard key={c.packageId} c={c} match={matches.get(c.packageId)} {...p} />)}</div>
     {!p.stock.length ? <p className="mt-sm">No wines are in stock here right now.</p>
       : !p.visible.length ? <p className="mt-sm">No wines match this search{p.canFilter ? " and filter" : ""}.{p.adviceOn ? " Your chosen wines are unchanged." : ""}</p> : null}
+    {p.search ? <SearchLimits search={p.search} stock={p.stock} /> : null}
     {p.stock.length ? <p className="mt-md text-control text-ink-soft">Wine facts are what your team recorded from a label, tasting or producer document, with the date they noted it.{p.search ? "" : " Wines are listed A to Z until you search."}</p> : null}
   </section>;
 }
@@ -78,10 +79,7 @@ function WineCard({ c, match, ...p }: Props & { c: AdviceCandidate; match: WineM
       </label>
       <p className={`mt-xs text-control ${status !== "ready" ? styles.riskNote : ""}`}>Wine facts: {evidenceWords(status)}{status !== "ready" ? ". Advice can't rank this wine for this request." : ""}</p>
     </>}
-    {c.evidence.map(e => <div key={e.assertionId} className="mt-xs break-words text-control text-grey">
-      <p>{sourceKindLabel(e.sourceKind)} · {e.sourceRef} · noted {venueTimeInSentence(e.observedAt) ?? "on an unknown date"}</p>
-      <p>{factsLine(e.facts)}</p>
-    </div>)}
+    {match?.reasons.length ? <details className="mt-sm text-control"><summary>All recorded facts</summary><RecordedFacts wine={c} /></details> : <RecordedFacts wine={c} />}
     {!c.evidence.length && <p className="mt-xs text-control text-ink-soft">No wine facts recorded yet.</p>}
     <div className="mt-md flex flex-wrap items-start gap-sm">
       <PressButton disabled={p.busy || p.blocked} onClick={() => p.onCheck(c)}>Check stock again</PressButton>
@@ -92,4 +90,11 @@ function WineCard({ c, match, ...p }: Props & { c: AdviceCandidate; match: WineM
       {p.canChooseForFacts && <PressButton disabled={p.busy || p.blocked} onClick={() => p.onChooseForFacts(c)}>Record facts for this wine</PressButton>}
     </div>
   </article>;
+}
+
+function RecordedFacts({ wine }: { wine: AdviceCandidate }) {
+  return wine.evidence.map(e => <div key={e.assertionId} className="mt-xs break-words text-control text-grey">
+    <p>{sourceKindLabel(e.sourceKind)} · {e.sourceRef} · noted {venueTimeInSentence(e.observedAt) ?? "on an unknown date"}</p>
+    <p>{factsLine(e.facts)}</p>
+  </div>);
 }
