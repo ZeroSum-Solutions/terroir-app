@@ -11,8 +11,9 @@ import { bottleStatusWord, readableTime, refsFor, shortRef, timeInSentence } fro
 
 type Read = { identity: { key: string }; kind: "loaded"; history: History } | { identity: { key: string }; kind: "unavailable" | "denied" };
 type Props = { actorUserId: string; scope: CustodyScope; bottleId: string } & (
-  { readOnly: true; stateVersion?: never; locked?: never; onUndo?: never; canUndoWholeBottle?: never }
+  { readOnly: true; stateVersion?: never; locked?: never; onUndo?: never; onBottle?: never; canUndoWholeBottle?: never }
   | { readOnly?: false; stateVersion: number; locked: boolean; onUndo: (request: PhysicalRequest) => Promise<void>;
+    /** The bottle as the loaded history knows it, which can be newer than the stock on screen. */ onBottle?: (bottle: History["bottle"]) => void;
     /** Off until Service accepts the undo of a write-off or a whole-bottle sale. */ canUndoWholeBottle?: boolean }
 );
 const EVENT_WORD: Record<BottleHistoryEvent["kind"], string> = { open: "Opened", pour: "Pour", waste: "Waste", close: "Closed", undo: "Undo", count: "Count", move: "Moved", write_off: "Written off" };
@@ -28,7 +29,7 @@ const REASONS: Record<string, string> = {
 const NOT_HERE_YET = "This entry can’t be undone here yet.";
 const reasonWords = (reason: string) => REASONS[reason] ?? "This entry can’t be undone.";
 
-export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, locked, onUndo, canUndoWholeBottle = false, readOnly = false }: Props) {
+export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, locked, onUndo, onBottle, canUndoWholeBottle = false, readOnly = false }: Props) {
   const { actorId, tenantId, venueId } = scope;
   const [version, setVersion] = useState(0);
   const [resolved, setResolved] = useState<Read | null>(null);
@@ -64,6 +65,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
   }, [actorUserId, actorId, tenantId, venueId, bottleId, requestIdentity]);
   const state = resolved?.identity === requestIdentity ? resolved : null;
   const history = state?.kind === "loaded" ? state.history : null;
+  useEffect(() => { if (history) onBottle?.(history.bottle); }, [history, onBottle]);
   const binding = history ? `${key}:${JSON.stringify(history)}` : "";
   const activeReview = review?.binding === binding ? review : null;
   const chosen = history?.events.find(event => event.eventId === activeReview?.eventId);

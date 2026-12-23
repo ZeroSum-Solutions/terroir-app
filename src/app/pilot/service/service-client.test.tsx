@@ -454,6 +454,38 @@ describe("real-data service workflow", () => {
     expect(container.textContent).toContain("Open bottles (0)"); expect(container.querySelector('[aria-label="Open bottles"]')).toBeNull();
     expect(container.querySelector('[aria-label="Finished bottle"]')!.contains(card(container))).toBe(true);
   });
+  it("holds Undo last while the bottle's history is newer than the stock shown", async () => {
+    let stock = workspace; const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/pilot/physical/history")) return Response.json(historyFixture({ bottle: { ...bottle, remainingMl: 375, stateVersion: bottle.stateVersion + 2 } }));
+      if (init?.method !== "POST") return Response.json(stock);
+      const request = physicalRequestSchema.parse(JSON.parse(String(init.body))), { postState, response } = answer(request); sent.push(request.action); stock = withBottle(postState); return response();
+    }));
+    const { container } = await mount(); await selectPour(container); await click(button(container, "Record pour"));
+    await vi.waitFor(() => expect(button(container, "Undo last").disabled).toBe(false)); await click(button(container, "Undo last"));
+    await click(card(container).querySelector<HTMLInputElement>('form input[type="checkbox"]')!); expect(button(container, "Undo last pour or waste").disabled).toBe(false);
+    expect(card(container).textContent).not.toContain("history is newer");
+    // The bottle was counted on another device; its history is read before stock is.
+    await click(button(container, "Bottle history")); await vi.waitFor(() => expect(card(container).textContent).toContain("Now: Open · 375 of 750 ml left"));
+    expect(button(container, "Undo last").disabled).toBe(true); expect(button(container, "Undo last pour or waste").disabled).toBe(true);
+    expect(card(container).textContent).toContain("This bottle’s history is newer than the stock shown. Refresh stock before you undo.");
+    await act(async () => card(container).querySelector("form")!.requestSubmit()); expect(sent).toHaveLength(1);
+    stock = withBottle({ ...bottle, remainingMl: 375, stateVersion: bottle.stateVersion + 2 }); await click(button(container, "Refresh stock"));
+    await vi.waitFor(() => expect(card(container).textContent).toContain("375 ml left"));
+    expect(card(container).textContent).not.toContain("history is newer"); expect(button(container, "Undo last pour or waste").disabled).toBe(true); expect(sent).toHaveLength(1);
+  });
+  it("says why Undo last waits right after a pour, when only the history is open", async () => {
+    let stock = workspace;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/pilot/physical/history")) return Response.json(historyFixture({ bottle: { ...bottle, remainingMl: 375, stateVersion: bottle.stateVersion + 2 } }));
+      if (init?.method !== "POST") return Response.json(stock);
+      const { postState, response } = answer(physicalRequestSchema.parse(JSON.parse(String(init.body)))); stock = withBottle(postState); return response();
+    }));
+    const { container } = await mount(); await selectPour(container); await click(button(container, "Record pour"));
+    await vi.waitFor(() => expect(button(container, "Undo last").disabled).toBe(false)); await click(button(container, "Bottle history"));
+    await vi.waitFor(() => expect(button(container, "Undo last").disabled).toBe(true));
+    expect(card(container).textContent).toContain("Refresh stock before you undo.");
+  });
   it("offers only a discard for an entry the server refused", async () => {
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => init?.method === "POST" ? Response.json({ code: "PHYSICAL_IDENTITY_MISMATCH" }, { status: 409 }) : Response.json(workspace)));
     const { container } = await mount(); await selectPour(container); await click(button(container, "Record pour"));

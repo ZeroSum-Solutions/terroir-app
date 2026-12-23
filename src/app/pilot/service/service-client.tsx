@@ -56,6 +56,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const submittingRef = useRef(false);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
+  /** The bottle as its loaded history last showed it. */
+  const [historyBottle, setHistoryBottle] = useState<{ bottleId: string; stateVersion: number } | null>(null);
   const focusEntry = useRef<string | null>(null);
   // A confirmed request never replaces the aggregate forms record. Another
   // visible window may have added a different form while its ACK was pending.
@@ -93,6 +95,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   /** Undo last only works while that entry is the bottle's latest change; anything older is undone from its history. */
   const reversible = last && (last.kind === "pour" || last.kind === "waste") && last.bottleId === selectedId
     && selected?.bottle.stateVersion === last.expectedVersion + 1 ? last : null;
+  /** The history already shows a later change than stock does, so “Undo last” may no longer be the last entry. */
+  const historyAhead = !!selected && historyBottle?.bottleId === selectedId && historyBottle.stateVersion > selected.bottle.stateVersion;
   useEffect(() => {
     const guard = (event: Event) => { if (storageBlocked) { event.preventDefault(); setFormNotice({ message: "This device can’t save entries right now. Stay on this page; your entry is still here.", tone: "risk" }); } };
     window.addEventListener("terroir:workspace-navigation", guard);
@@ -176,6 +180,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       if (action === "open") input = { operationKey, kind: "open", preservationMethod: draft?.preservationMethod ?? "none" };
       else if (action === "close") input = { operationKey, kind: "close" };
       else if (action === "undo") {
+        if (historyAhead) return;
         if (!reversible || !sameBottlePresent) throw new Error("same_bottle_unconfirmed");
         input = { operationKey, kind: "undo", reversalOfOperationKey: reversible.operationKey,
           restoreMl: reversible.amountMl, confirmsSameBottlePresent: true };
@@ -210,8 +215,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
       quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
       {selected && selected.bottle.bottleId === row.bottle.bottleId ? <>
-        <ServiceActionForm key={selectedId} row={selected} draft={draft} recorded={recorded} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoable={!!reversible} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
-        <div className="mt-sm"><ActionIsland key={`${selectedId}:${historyFor === selectedId}`} defaultOpen={historyFor === selectedId} label="Bottle history" title="This bottle’s history" dirty={operation.pending}><BottleHistory actorUserId={actorUserId} scope={data.scope} bottleId={selected.bottle.bottleId} stateVersion={selected.bottle.stateVersion} locked={locked || dirty || finishedEntry} onUndo={undoHistory} /></ActionIsland></div>
+        <ServiceActionForm key={selectedId} row={selected} draft={draft} recorded={recorded} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoable={!!reversible} historyAhead={historyAhead} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
+        <div className="mt-sm"><ActionIsland key={`${selectedId}:${historyFor === selectedId}`} defaultOpen={historyFor === selectedId} label="Bottle history" title="This bottle’s history" dirty={operation.pending}><BottleHistory actorUserId={actorUserId} scope={data.scope} bottleId={selected.bottle.bottleId} stateVersion={selected.bottle.stateVersion} locked={locked || dirty || finishedEntry} onUndo={undoHistory} onBottle={setHistoryBottle} /></ActionIsland></div>
       </> : null}</ServiceBottleCard>} /> : null}
     <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
     <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} disabled={readBehind} onNotice={setFormNotice} />
