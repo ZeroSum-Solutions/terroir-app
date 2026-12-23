@@ -1,5 +1,5 @@
-import type { AddWinesResult } from "@/domains/setup/onboarding-contract";
-import { readDeliveryList, type NamedColumns } from "@/domains/pilot/receiving/delivery-import";
+import type { AddWinesResult, WineLine } from "@/domains/setup/onboarding-contract";
+import { caseWord, packNotation, readDeliveryList, VOLUME, type NamedColumns } from "@/domains/pilot/receiving/delivery-import";
 import type { DeliveryDraft, DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { normalizeIdentityText } from "@/domains/pilot/receiving/lookup";
 import type { LookupCandidateView, LookupResultView } from "../receiving-api";
@@ -22,6 +22,16 @@ export type MissingWineFacts = {
 };
 
 export type AddedWine = AddWinesResult["wines"][number];
+/** A wine on the list, whether it was just added or was there before. */
+export type ListedWine = Pick<AddedWine, "producer" | "wine" | "vintageKind" | "vintageYear" | "volumeMl" | "packageId" | "approvalId">;
+type Identity = Pick<WineLine, "producer" | "wine" | "vintageKind" | "volumeMl"> & { vintageYear?: number | null };
+
+/**
+ * Where one missing wine keeps its typing and request key. A row that becomes a substitution gets a place of its own:
+ * what was typed before is the wine that did not come.
+ */
+export const slotFor = (venueId: string, place: string, substituted: boolean) => `missing:${venueId}:${place}${substituted ? ":instead" : ""}`;
+
 
 /** The producer and wine columns of each row of a pasted list, by row number. */
 export function namedColumns(draft: DeliveryDraft | null): ReadonlyMap<number, NamedColumns> {
@@ -29,23 +39,54 @@ export function namedColumns(draft: DeliveryDraft | null): ReadonlyMap<number, N
   return new Map(readDeliveryList(draft.sourceText).rows.flatMap((row) => row.named ? [[row.sourceRow, row.named] as const] : []));
 }
 
+/** The wine column can come with a description that also says the year, the size or the pack. That is no wine's name. */
+function nameOnly(text: string): string {
+  return /(?<!\d)(?:19|20)\d\d(?!\d)|\b(?:nv|non[ -]vintage)\b/i.test(text) || text.search(VOLUME) >= 0 || packNotation(text) || caseWord(text) ? "" : text;
+}
+
 export function factsOf(row: DeliveryRow, named: ReadonlyMap<number, NamedColumns>, offered: boolean): MissingWineFacts {
-  const substituted = row.disposition === "substitution";
-  return { words: row.sourceProduct || row.product, named: substituted ? null : named.get(row.sourceRow) ?? null, row, substituted, offered };
+  const substituted = row.disposition === "substitution", columns = substituted ? undefined : named.get(row.sourceRow);
+  return { words: row.sourceProduct || row.product, named: columns ? { producer: columns.producer, wine: nameOnly(columns.wine) } : null, row, substituted, offered };
+}
+
+function endOf(wine: Identity): string {
+  return `${wine.vintageKind === "year" ? String(wine.vintageYear) : wine.vintageKind === "non_vintage" ? "nv" : "unknown"} ${wine.volumeMl} ml`;
+}
+/** What the lookup compares, at full length. */
+const identityOf = (wine: Identity) => `${normalizeIdentityText(`${wine.producer} ${wine.wine}`)} ${endOf(wine)}`.trim();
+/** The names without case, accents and punctuation, but with the letters of every script, which the lookup leaves out. */
+const lettersOf = (wine: Identity) => `${wine.producer} ${wine.wine}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+const namesOf = (item: LookupCandidateView) => ({ ...item, producer: item.producerName, wine: item.wineName });
+
+/** Every wine in an answer that the lookup takes for this one. More than one of them can't be received. */
+function sameAs(result: LookupResultView, wine: Identity): LookupCandidateView[] {
+  if (result.kind === "not_found") return [];
+  return (result.kind === "exact" ? [result.candidate] : result.candidates).filter((item) => identityOf(namesOf(item)) === identityOf(wine));
+}
+
+/**
+ * Whether a wine about to be added is on the list already. The list takes another accent or comma for a new wine, but
+ * the lookup does not: a second entry would stop both from being received. `alike` is another wine, or another
+ * package, that the lookup can't tell from this one.
+ */
+export function alreadyListed(result: LookupResultView, wine: Identity): LookupCandidateView | "twice" | { alike: string } | null {
+  const same = sameAs(result, wine), [found] = same;
+  if (!found) return null;
+  if (same.length > 1) return "twice";
+  return found.packageKind === "bottle" && lettersOf(namesOf(found)) === lettersOf(wine) ? found : { alike: `${found.producerName} ${found.wineName}` };
 }
 
 /** The search that finds this wine by its full identity, shortened in the names only when it would be too long to send. */
-export function queryFor(wine: Pick<AddedWine, "producer" | "wine" | "vintageKind" | "vintageYear" | "volumeMl">): string {
-  const vintage = wine.vintageKind === "year" ? String(wine.vintageYear) : wine.vintageKind === "non_vintage" ? "nv" : "unknown";
-  const end = `${vintage} ${wine.volumeMl} ml`;
+export function queryFor(wine: Identity): string {
+  const end = endOf(wine);
   return `${normalizeIdentityText(`${wine.producer} ${wine.wine}`).slice(0, MAX_QUERY - end.length - 1)} ${end}`.trim();
 }
 
 /** The wine with the approval the server just named, and no other. A wine the catalog has twice can't be received. */
-export function pickAdded(result: LookupResultView, wine: AddedWine): LookupCandidateView | "twice" | null {
+export function pickAdded(result: LookupResultView, wine: ListedWine): LookupCandidateView | "twice" | null {
   if (result.kind === "not_found") return null;
   const found = (result.kind === "exact" ? [result.candidate] : result.candidates).find((item) => item.approvalId === wine.approvalId && item.packageId === wine.packageId);
-  if (result.kind === "ambiguous" && result.reason === "duplicate_identity") return "twice";
+  if (result.kind === "ambiguous" && result.reason === "duplicate_identity" || sameAs(result, wine).length > 1) return "twice";
   return found ?? null;
 }
 

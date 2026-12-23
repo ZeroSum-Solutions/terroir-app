@@ -5,7 +5,8 @@ import { useEffect, useRef } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { CsvReview } from "./csv-review";
 import { isWaiting } from "./delivery-list/save-run";
-import { MissingFromSearch } from "./missing-wine/missing-from-search";
+import { useAnswerGuard } from "../setup/setup-api";
+import { forgetSearchTyping, MissingFromSearch } from "./missing-wine/missing-from-search";
 import { ReceiptHistory } from "./receipt-history";
 import { isNote } from "./receiving-notes";
 import { useReceiving } from "./use-receiving";
@@ -41,6 +42,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
     context, query, setQuery, lookup, attempt, cost, delivery, notice, recorded, busy, pending, recoveryBlocked, interacted, selectingKey,
     selectContext, reloadContext, retryCheckingAccess, accessSuspended, search, confirm, chooseCandidate, receiveAnother, listSave, saveList, reopenListRow, resetListSave, costOpen,
   } = receiving;
+  const guard = useAnswerGuard();
   const access = useReceiveAccess(context.kind === "ready" && !accessSuspended ? context.scope : null);
   const resultHeadingRef = useRef<HTMLHeadingElement>(null);
   // While the list saves, and while it waits to send a row again, the person is working in the list: the form must not pull focus away.
@@ -89,7 +91,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
         <label className="block text-control font-medium" htmlFor="receiving-query">
           Which wine arrived?
           <input className={INPUT} disabled={searchLocked} maxLength={200} id="receiving-query" name="q" aria-describedby="receiving-query-hint"
-            onChange={(event) => setQuery(event.target.value)} placeholder="Producer, wine, vintage or size" value={query} />
+            onChange={(event) => { forgetSearchTyping(scope); setQuery(event.target.value); }} placeholder="Producer, wine, vintage or size" value={query} />
         </label>
         <p className="text-body-sm text-grey" id="receiving-query-hint">Type it from the invoice or label. Photos of invoices can’t be read yet.</p>
         <button aria-busy={busy} className={`${attempt ? SECONDARY : PRIMARY} w-full sm:w-auto`} data-pilot-receiving-search disabled={searchLocked} type="submit">
@@ -109,7 +111,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
       {lookup?.kind === "not_found" ? (
         <div className="space-y-md">
           <p className="text-body text-grey" role="status">No wine in this venue’s catalog matches that search. Try the producer’s name alone.</p>
-          {attempt || denied ? null : <MissingFromSearch receiving={receiving} scope={scope} locked={searchLocked} />}
+          {attempt || denied || delivery.needsRow || !query.trim() ? null : <MissingFromSearch receiving={receiving} scope={scope} locked={searchLocked} guard={guard} />}
         </div>
       ) : null}
       {denied ? <p role="status" className="text-body-sm text-grey">Your receiving access at this venue has ended. {pending || rowLocked || cost.boundPending

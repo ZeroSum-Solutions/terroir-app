@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest";
 import { id } from "@/domains/custody/fixtures.test-helper";
 import { lookupApprovedProduct } from "@/domains/pilot/receiving/lookup";
 import { reviewedPackageSchema } from "@/domains/pilot/receiving/review-draft";
+import { newDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import type { ApprovedCatalogRow } from "@/domains/pilot/receiving/types";
 import type { LookupResultView } from "../receiving-api";
-import { noteForOwner, pickAdded, queryFor, type AddedWine, type MissingWineFacts } from "./details";
+import { alreadyListed, factsOf, noteForOwner, pickAdded, queryFor, type AddedWine, type MissingWineFacts } from "./details";
 
 const scope = { businessId: id(1), venueId: id(2) };
 const added = (patch: Partial<AddedWine> = {}): AddedWine => ({ line: 1, producer: "Château Example", wine: "Côte d’Or 1er", vintageKind: "year", vintageYear: 2020, volumeMl: 750, packageId: id(41), approvalId: id(31), outcome: "added", ...patch });
@@ -49,5 +50,38 @@ describe("the note for an owner", () => {
   it("leaves out what nobody stated, and never calls the ordered wine the one that came", () => {
     expect(noteForOwner({ ...facts, row: null }, "Venue")).not.toContain("Ordered");
     const note = noteForOwner({ ...facts, substituted: true }, "Venue"); expect(note).toContain("It came instead of: Other House Unknown Wine 2015"); expect(note).not.toContain("Wine: ");
+  });
+});
+
+describe("what the form may be filled in with", () => {
+  const row = { ...newDeliveryRow(id(80), 2, "Other House Unknown Wine", "INV-7") };
+  const wineOf = (wine: string) => factsOf(row, new Map([[2, { producer: "Other House", wine }]]), false).named;
+  it.each(["Unknown Wine 2015", "Unknown Wine 750 ml", "Unknown Wine 1.5L", "Unknown Wine 6x750", "Unknown Wine NV", "Unknown Wine case"])("leaves the wine blank for “%s”", (wine) => {
+    expect(wineOf(wine)).toEqual({ producer: "Other House", wine: "" });
+  });
+  it.each(["Unknown Wine", "1865 Reserve", "Cuvée No. 7", "1er Cru"])("keeps “%s”", (wine) => { expect(wineOf(wine)).toEqual({ producer: "Other House", wine }); });
+  it("gives nothing for a wine that came instead", () => { expect(factsOf({ ...row, disposition: "substitution" }, new Map([[2, { producer: "Other House", wine: "Unknown Wine" }]]), false).named).toBeNull(); });
+});
+
+describe("a wine that is on the list before it is added", () => {
+  const line = { producer: "Chateau Example", wine: "Cote d'Or 1er", vintageKind: "year", vintageYear: 2020, volumeMl: 750 } as const;
+  it("is the same wine under another accent or punctuation, and no other vintage or size", async () => {
+    const wine = added();
+    expect(alreadyListed(await look(wine, [listed(wine)]), line)).toMatchObject({ approvalId: wine.approvalId });
+    expect(alreadyListed(await look(wine, [listed(wine, { vintageYear: 2019 })]), line)).toBeNull(); expect(alreadyListed(await look(wine, []), line)).toBeNull();
+    expect(alreadyListed(await look(wine, [listed(wine), listed(wine, { approvalId: id(99) })]), line)).toBe("twice");
+  });
+  it("is found when its names are too long for one search", async () => {
+    const wine = added({ producer: `Example ${"Estate ".repeat(25)}`.trim(), wine: `River ${"Parcel ".repeat(25)}`.trim() });
+    const other = listed(wine, { approvalId: id(32), packageId: id(42), wineName: `${wine.wine} Two` });
+    expect(alreadyListed(await look(wine, [other, listed(wine)]), wine)).toMatchObject({ approvalId: wine.approvalId });
+    expect(alreadyListed(await look(wine, [other]), wine)).toBeNull();
+    expect(pickAdded(await look(wine, [listed(wine), listed(wine, { approvalId: id(99), packageId: id(98) })]), wine)).toBe("twice");
+  });
+  it("is never a can or another wine that the search reads the same way", async () => {
+    const wine = added(), can = await look(wine, [listed(wine, { packageKind: "can" })]);
+    expect(alreadyListed(can, line)).toEqual({ alike: "Château Example Côte d’Or 1er" });
+    const greek = added({ producer: "Κτήμα", wine: "Άλφα" }); expect(alreadyListed(await look(greek, [listed(greek)]), { ...greek, wine: "Βήτα" })).toEqual({ alike: "Κτήμα Άλφα" });
+    expect(alreadyListed(await look(greek, [listed(greek)]), { ...greek, wine: "άλφα" })).toMatchObject({ approvalId: greek.approvalId });
   });
 });

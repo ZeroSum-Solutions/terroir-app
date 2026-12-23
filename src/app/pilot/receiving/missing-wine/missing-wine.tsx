@@ -2,6 +2,7 @@
 import { useId, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { PilotScopeView } from "../receiving-api";
+import { saveDraft, type useAnswerGuard } from "../../setup/setup-api";
 import { AddWine, typedFields, type UseAdded } from "./add-wine";
 import { AskOwner } from "./ask-owner";
 import type { MissingWineFacts } from "./details";
@@ -11,6 +12,10 @@ type Props = {
   scope: PilotScopeView; ownership: Ownership; facts: MissingWineFacts; locked: boolean;
   /** Keeps this wine's typing and request key apart from another row's. */
   slot: string; onAdded: UseAdded;
+  /** The screen's own guard: it outlives this step, so an answer that comes after the step is gone can still be told. */
+  guard: ReturnType<typeof useAnswerGuard>;
+  /** Says what became of a wine whose row or search changed before the answer came. */
+  onLeft: (message: string) => void;
   /** Asks again for wines, for someone who waited for an owner. */
   onLookAgain?: () => void;
 };
@@ -27,11 +32,16 @@ export function MissingWine(props: Props) {
   return ownership.state === "owner" ? <OwnerStep {...props} account={account} /> : <AskOwner facts={facts} venueName={scope.venueName} locked={locked} onLookAgain={props.onLookAgain} />;
 }
 
-function OwnerStep({ scope, account, slot, facts, locked, onAdded }: Props & { account: string }) {
+function OwnerStep({ scope, account, slot, facts, locked, onAdded, guard, onLeft }: Props & { account: string }) {
   const [open, setOpen] = useState(() => typedFields(account, slot, facts.words) !== null), panel = useId();
-  const row = facts.row?.sourceRow;
+  const [busy, setBusy] = useState(false), row = facts.row?.sourceRow;
+  function toggle() {
+    // Closing gives the typing up. A request that got no answer keeps its key, so the same wine typed again is the same request.
+    if (open) saveDraft(account, slot, null);
+    setOpen(!open);
+  }
   return <div className="space-y-sm" data-missing-wine="owner">
-    <PressButton aria-expanded={open} aria-controls={panel} aria-label={row ? `${open ? "Close adding" : "Add this wine"} for row ${row}` : undefined} disabled={locked} onClick={() => setOpen(!open)}>{open ? "Close adding" : "Add this wine"}</PressButton>
-    {open ? <div id={panel} className="rounded-card border border-rule bg-surface p-md"><AddWine scope={scope} account={account} slot={slot} facts={facts} locked={locked} onAdded={onAdded} /></div> : null}
+    <PressButton aria-expanded={open} aria-controls={panel} aria-label={row ? `${open ? "Close adding" : "Add this wine"} for row ${row}` : undefined} disabled={locked || busy} onClick={toggle}>{open ? "Close adding" : "Add this wine"}</PressButton>
+    {open ? <div id={panel} className="rounded-card border border-rule bg-surface p-md"><AddWine scope={scope} account={account} slot={slot} facts={facts} locked={locked} busy={busy} setBusy={setBusy} guard={guard} onAdded={onAdded} onLeft={onLeft} /></div> : null}
   </div>;
 }

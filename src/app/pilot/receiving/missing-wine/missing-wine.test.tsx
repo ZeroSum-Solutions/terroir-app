@@ -17,8 +17,8 @@ const scope = { actorUserId: id(90), businessId: id(1), venueId: id(2), business
 const wine = (n: number, producerName: string, wineName: string, vintageYear = 2019): ApprovedCatalogRow => ({ approvalId: id(300 + n), businessId: scope.businessId, venueId: scope.venueId, packageId: id(400 + n), packageKind: "bottle", volumeMl: 750,
   releaseId: id(500 + n), vintageKind: "year", vintageYear, wineId: id(600 + n), wineName, producerId: id(700 + n), producerName, countryCode: null });
 type AddBody = ReturnType<typeof addWinesRequestSchema.parse>;
-type Answer = "lost" | "denied" | "never" | null;
-let root: Root, container: HTMLDivElement, catalog: ApprovedCatalogRow[], owner: boolean, statusCode: number, statusReads: number, adds: AddBody[], addAnswers: Answer[], receipts: ReturnType<typeof receiptSubmissionSchema.parse>[], others: string[], lookupDown: boolean, held: (() => void) | null;
+type Answer = "lost" | "unsaved" | "denied" | "never" | null;
+let root: Root, container: HTMLDivElement, catalog: ApprovedCatalogRow[], owner: boolean, statusCode: number, statusReads: number, adds: AddBody[], addAnswers: Answer[], receipts: ReturnType<typeof receiptSubmissionSchema.parse>[], others: string[], lookupDown: boolean, held: (() => void) | null, onAdd: (() => void) | null, holdLookup: boolean;
 
 const plain = (row: unknown) => reviewedPackageSchema.strip().parse(row);
 /** The server as this screen sees it. Adding a wine only ever lists it, once per identity; stock comes from receipts alone. */
@@ -29,7 +29,8 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
     return Response.json({ version: 1, accountId: scope.actorUserId, actor: "active", otherAccess: !owner, owned: owner ? [{ businessId: scope.businessId, businessName: "Business", venues: [] }] : [] });
   }
   if (url === "/api/pilot/setup/wines") {
-    const request = addWinesRequestSchema.parse(body); adds.push(request); const answer = addAnswers.shift();
+    const request = addWinesRequestSchema.parse(body); adds.push(request); onAdd?.(); const answer = addAnswers.shift();
+    if (answer === "unsaved") throw new Error("Never arrived");
     if (answer === "denied") return Response.json({ code: "SETUP_NOT_OWNER", message: "Only the restaurant's owner can do this." }, { status: 403 });
     const [line] = request.wines, same = (row: ApprovedCatalogRow) => row.producerName === line.producer && row.wineName === line.wine && row.vintageYear === (line.vintageYear ?? null) && row.vintageKind === line.vintageKind && row.volumeMl === line.volumeMl;
     const known = catalog.find(same);
@@ -46,6 +47,7 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
   }
   if (url.includes("/receiving/lookup")) {
     if (lookupDown) return Response.json({ message: "Pilot data is temporarily unavailable." }, { status: 503 });
+    if (holdLookup) { holdLookup = false; await new Promise<void>((resolve) => { held = resolve; }); }
     const text = new URL(url, "http://localhost").searchParams.get("q")!, result = await lookupApprovedProduct({ scope, text } as never, port);
     return Response.json({ scope, result: result.kind === "exact" ? { ...result, candidate: plain(result.candidate) } : result.kind === "ambiguous" ? { ...result, candidates: result.candidates.map(plain) } : result });
   }
@@ -60,14 +62,14 @@ async function server(raw: string | URL | Request, init?: RequestInit): Promise<
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear(); sessionStorage.clear();
-  catalog = [wine(1, "Example Estate", "River Red")]; owner = true; statusCode = 200; statusReads = 0; adds = []; addAnswers = []; receipts = []; others = []; lookupDown = false; held = null;
+  catalog = [wine(1, "Example Estate", "River Red")]; owner = true; statusCode = 200; statusReads = 0; adds = []; addAnswers = []; receipts = []; others = []; lookupDown = false; held = null; onAdd = null; holdLookup = false;
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
   vi.stubGlobal("fetch", vi.fn(server));
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.innerHTML = ""; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const text = () => container.textContent ?? "";
-const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((element) => (element.getAttribute("aria-label") ?? element.textContent)?.trim() === label);
+const find = (wanted: string) => { const label = wanted.replace(SEARCH, ""); return [...container.querySelectorAll<HTMLButtonElement>("button")].find((element) => (element.getAttribute("aria-label") ?? element.textContent)?.trim() === label && (label === wanted || !element.closest("[data-delivery-row]"))); };
 async function settle() { for (let turn = 0; turn < 6; turn += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); }
 async function click(label: string) { const target = find(label); if (!target) throw new Error(`Missing ${label}`); if (target.disabled) throw new Error(`Disabled ${label}`); await act(async () => target.click()); await settle(); }
 async function put(element: HTMLElement | null | undefined, value: string) {
@@ -75,6 +77,12 @@ async function put(element: HTMLElement | null | undefined, value: string) {
   await act(async () => { Object.getOwnPropertyDescriptor(prototype.prototype, "value")!.set!.call(element, value); element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
 }
 const field = (name: string) => [...container.querySelectorAll("[data-missing-wine] label")].find((label) => label.textContent?.startsWith(name))?.querySelector("input");
+/** The four fields of the one open form, in order. */
+const typed = () => ["Producer", "Wine", "Vintage", "Bottle size"].map((name) => field(name)?.value);
+const fill = async (vintage: string, size: string) => { await put(field("Vintage"), vintage); await put(field("Bottle size"), size); };
+const SEARCH = "search: ";
+/** The same button in the search above the list, where the list has one too. */
+const inSearch = (label: string) => `${SEARCH}${label}`;
 async function tick(label: string) { const box = [...container.querySelectorAll("label")].find((element) => element.textContent?.trim().startsWith(label))!.querySelector<HTMLInputElement>("input")!; await act(async () => box.click()); }
 async function mount() { container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await settle(); }
 async function remount() { await act(async () => root.unmount()); container.remove(); await mount(); }
@@ -105,37 +113,46 @@ describe("an owner and a wine that is not on the list", () => {
     await tick("Row 3:"); await click("Check 1 wine before saving"); expect(receipts).toEqual([]); await click("Save 1 wine to stock");
     expect(receipts).toHaveLength(1); expect(receipts[0]).toMatchObject({ approvalId: catalog[1].approvalId, packageCount: 2, sourceRef: "INV-7" });
   });
-  it("chooses the wine that is already listed", async () => {
+  it("chooses the wine that is already listed, and sends no add", async () => {
     await load("Wine,Qty,Invoice\nExample Estate River Red 2019 750 ml,6,INV-7\nHouse pour number nine,4,INV-7"); await click(ADD);
     expect(field("Producer")!.value).toBe(""); expect(field("Wine")!.value).toBe("");
     for (const [name, value] of [["Producer", "Example Estate"], ["Wine", "River Red"], ["Vintage", "2019"], ["Bottle size", "75cl"]]) await put(field(name), value);
-    await click("Add to the wine list"); expect(catalog).toHaveLength(1); expect(row(3).textContent).toContain("Goes in as Example Estate River Red"); expect(row(3).textContent).toContain("Ordered 4");
+    await click("Add to the wine list"); expect(adds).toEqual([]); expect(catalog).toHaveLength(1); expect(row(3).textContent).toContain("Goes in as Example Estate River Red"); expect(row(3).textContent).toContain("Ordered 4"); expect(sessionStorage.length).toBe(0);
   });
-  it("sends the same request again after a lost answer, and lists the wine once", async () => {
+  it("chooses the listed wine when someone else listed it just before the add arrived", async () => {
+    onAdd = () => { catalog = [...catalog, wine(2, "Other House", "Unknown Wine", 2015)]; };
+    await load(); await count(); await click(ADD); await fill("2015", "750"); await click("Add to the wine list");
+    expect(adds).toHaveLength(1); expect(catalog).toHaveLength(2); expect(row(3).textContent).toContain("Goes in as Other House Unknown Wine · 2015"); expect(row(3).textContent).toContain(COUNTED);
+  });
+  it("finds the wine after a lost answer that was saved, and lists it once", async () => {
     addAnswers = ["lost"]; await load(); await count(); await click(ADD); await put(field("Vintage"), "2015"); await put(field("Bottle size"), "750"); await click("Add to the wine list");
     expect(row(3).textContent).toContain("Your delivery numbers are unchanged."); expect(row(3).textContent).not.toContain("Goes in as");
+    await click("Add to the wine list"); expect(adds).toHaveLength(1); expect(catalog).toHaveLength(2); expect(row(3).textContent).toContain("Goes in as Other House"); expect(row(3).textContent).toContain(COUNTED); expect(sessionStorage.length).toBe(0);
+  });
+  it("sends the same request again when the first one never arrived", async () => {
+    addAnswers = ["unsaved"]; await load(); await count(); await click(ADD); await fill("2015", "750"); await click("Add to the wine list"); expect(catalog).toHaveLength(1);
     await click("Add to the wine list"); expect(adds).toHaveLength(2); expect(adds[1]).toEqual(adds[0]); expect(catalog).toHaveLength(2); expect(row(3).textContent).toContain("Goes in as Other House"); expect(row(3).textContent).toContain(COUNTED);
   });
-  it("brings the typing back and sends the same request when the page went away before the answer", async () => {
+  it("brings the typing back and finds the wine when the page went away before the answer", async () => {
     addAnswers = ["never"]; await load(); await count(); await click(ADD); await put(field("Vintage"), "NV"); await put(field("Bottle size"), "1.5 L"); await click("Add to the wine list"); expect(adds).toHaveLength(1);
     await remount(); held!(); await settle(); await click("Paste a delivery list");
     expect(field("Producer")!.value).toBe("Other House"); expect(field("Vintage")!.value).toBe("NV"); expect(field("Bottle size")!.value).toBe("1.5 L"); expect(row(3).textContent).not.toContain("Goes in as");
-    await click("Add to the wine list"); expect(adds[1]).toEqual(adds[0]); expect(row(3).textContent).toContain("Goes in as Other House Unknown Wine · non-vintage · 1500 ml bottle"); expect(row(3).textContent).toContain(COUNTED);
+    await click("Add to the wine list"); expect(adds).toHaveLength(1); expect(row(3).textContent).toContain("Goes in as Other House Unknown Wine · non-vintage · 1500 ml bottle"); expect(row(3).textContent).toContain(COUNTED);
   });
   it("changes nothing in the delivery when the server says no", async () => {
     addAnswers = ["denied"]; await load(); await count(); await click(ADD); await put(field("Vintage"), "2015"); await put(field("Bottle size"), "750"); const before = storedRows(), lookups = vi.mocked(fetch).mock.calls.length;
-    await click("Add to the wine list"); expect(text()).toContain("Only the restaurant's owner can do this."); expect(storedRows()).toBe(before); expect(find("Copy details for an owner, row 3")).toBeDefined(); expect(vi.mocked(fetch).mock.calls.length).toBe(lookups + 1);
+    await click("Add to the wine list"); expect(text()).toContain("Only the restaurant's owner can do this."); expect(storedRows()).toBe(before); expect(find("Copy details for an owner, row 3")).toBeDefined(); expect(vi.mocked(fetch).mock.calls.length).toBe(lookups + 2);
     expect(field("Vintage")!.value).toBe("2015"); expect(row(3).textContent).toContain(COUNTED); expect(row(3).textContent).not.toContain("Goes in as");
   });
   it("says the wine is listed when it can't be looked up, and chooses it later without adding it again", async () => {
-    await load(); await count(); await click(ADD); await put(field("Vintage"), "unknown"); await put(field("Bottle size"), "750"); lookupDown = true; await click("Add to the wine list");
+    await load(); await count(); await click(ADD); await put(field("Vintage"), "unknown"); await put(field("Bottle size"), "750"); onAdd = () => { lookupDown = true; }; await click("Add to the wine list");
     expect(row(3).textContent).toContain("is on the wine list at Venue"); expect(row(3).textContent).toContain("couldn’t be looked up yet"); expect(row(3).textContent).toContain(COUNTED);
     lookupDown = false; await click("Choose it for this delivery"); expect(adds).toHaveLength(1); expect(row(3).textContent).toContain("Goes in as Other House Unknown Wine · vintage not given");
   });
   it("leaves the row alone when another wine was chosen while the answer was on its way", async () => {
     addAnswers = ["never"]; await load("Producer,Wine,Vintage,Size,Qty,Invoice\nExample Estate,River Red,2021,750 ml,6,INV-7"); await click("Add this wine for row 2"); await put(field("Vintage"), "2021"); await put(field("Bottle size"), "750"); await click("Add to the wine list");
     await click("Use Example Estate River Red · 2019 · 750 ml bottle for row 2"); const before = storedRows(); held!(); await settle();
-    expect(row(2).textContent).toContain("Goes in as Example Estate River Red · 2019"); expect(storedRows()).toBe(before);
+    expect(row(2).textContent).toContain("Goes in as Example Estate River Red · 2019"); expect(storedRows()).toBe(before); expect(text()).toContain("Example Estate River Red is on the wine list now, but it was not chosen for row 2, because row 2 changed first.");
   });
   it("does not fill in the ordered wine when another one came instead", async () => {
     await load(); await click("Something differs in row 3"); await put(row(3).querySelector<HTMLElement>('[name="disposition"]'), "substitution"); await settle(); await click(ADD);
@@ -164,6 +181,91 @@ describe("an owner and a wine that is not on the list", () => {
     await load(); await click(ADD);
     for (const control of container.querySelectorAll<HTMLElement>("[data-missing-wine] button, [data-missing-wine] input")) expect(control.className).toMatch(/min-h-1[12]\b/);
   });
+});
+
+describe("a row that becomes a substitution", () => {
+  const substitute = async () => { await put(row(3).querySelector<HTMLElement>('[name="disposition"]'), "substitution"); await settle(); };
+  it("starts the open form again without the ordered wine, also after a reload", async () => {
+    await load(); await click("Something differs in row 3"); await click(ADD); await fill("2015", "750"); await substitute();
+    if (find(ADD)) await click(ADD);
+    expect(typed()).toEqual(["", "", "", ""]); expect(row(3).textContent).toContain("Type the wine that came");
+    await remount(); await click("Paste a delivery list"); if (find(ADD)) await click(ADD); expect(typed()).toEqual(["", "", "", ""]);
+  });
+  it("never gets the ordered wine from an add that was on its way", async () => {
+    addAnswers = ["never"]; await load(); await click("Something differs in row 3"); await click(ADD); await fill("2015", "750"); await click("Add to the wine list"); expect(adds).toHaveLength(1);
+    await substitute(); const before = storedRows(); held!(); await settle();
+    expect(row(3).textContent).not.toContain("Goes in as"); expect(storedRows()).toBe(before); expect(text()).toContain("Other House Unknown Wine is on the wine list now, but it was not chosen for row 3, because row 3 changed first.");
+    await click(ADD); expect(typed()).toEqual(["", "", "", ""]);
+  });
+  it("sends no add when the row changed while the wine list was being checked", async () => {
+    await load(); await click("Something differs in row 3"); await click(ADD); await fill("2015", "750"); holdLookup = true; await click("Add to the wine list");
+    await substitute(); held!(); await settle(); expect(adds).toEqual([]); expect(row(3).textContent).not.toContain("Goes in as"); expect(text()).toContain("Other House Unknown Wine was not added to the wine list, because row 3 changed first.");
+  });
+  it("never gets the ordered wine from an add that was sent from the search", async () => {
+    addAnswers = ["never"]; await load(); await click("Something differs in row 3"); await click("Match row 3 to a wine"); await click("Find wine"); await click(inSearch("Add this wine for row 3"));
+    await fill("2015", "750"); await click("Add to the wine list"); expect(adds).toHaveLength(1); await substitute(); held!(); await settle();
+    expect(row(3).textContent).not.toContain("Goes in as"); expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull(); expect(text()).toContain("Other House Unknown Wine is on the wine list now, but it was not chosen for row 3, because row 3 changed first.");
+  });
+});
+
+describe("a wine the list already has under another spelling", () => {
+  const accented = "Producer,Wine,Qty,Invoice\nExample Estate,River Red,6,INV-7\nChateau Example,\"River, Red\",4,INV-7";
+  it("chooses the listed wine instead of listing it a second time", async () => {
+    catalog = [wine(1, "Château Example", "River Red")]; await load(accented); await click(ADD); expect(typed().slice(0, 2)).toEqual(["Chateau Example", "River, Red"]);
+    await fill("2019", "750"); await click("Add to the wine list"); expect(adds).toEqual([]); expect(catalog).toHaveLength(1); expect(row(3).textContent).toContain("Goes in as Château Example River Red · 2019");
+  });
+  it("adds nothing when the list has it twice already", async () => {
+    catalog = [wine(1, "Château Example", "River Red"), wine(2, "Chateau Example", "River Red")]; await load(accented); await click(ADD); await fill("2019", "750"); await click("Add to the wine list");
+    expect(adds).toEqual([]); expect(row(3).textContent).toContain("has this wine twice"); expect(row(3).textContent).not.toContain("Goes in as");
+  });
+  it("neither adds nor chooses when the search can't tell two different names apart", async () => {
+    catalog = [{ ...wine(1, "Κτήμα", "Άλφα") }]; await load(); await click(ADD); await put(field("Producer"), "Οίκος"); await put(field("Wine"), "Βήτα"); await fill("2019", "750"); await click("Add to the wine list");
+    expect(adds).toEqual([]); expect(row(3).textContent).toContain("can’t tell the two apart"); expect(row(3).textContent).not.toContain("Goes in as");
+  });
+  it("adds nothing while the wine list can't be checked", async () => {
+    await load(); await count(); await click(ADD); await fill("2015", "750"); lookupDown = true; await click("Add to the wine list");
+    expect(adds).toEqual([]); expect(row(3).textContent).toContain("couldn’t be checked"); expect(row(3).textContent).toContain(COUNTED); expect(typed()[2]).toBe("2015");
+    lookupDown = false; await click("Add to the wine list"); expect(adds).toHaveLength(1); expect(row(3).textContent).toContain("Goes in as Other House");
+  });
+});
+
+describe("the missing-wine step of the single search", () => {
+  it("goes away with the search when an edit in the list empties the entry form", async () => {
+    await load(); await click("Something differs in row 3"); await click("Match row 3 to a wine"); await click("Find wine"); expect(find(inSearch("Add this wine for row 3"))).toBeDefined();
+    await put(row(3).querySelector<HTMLElement>('[name="arrived"]'), "3"); await settle();
+    expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe(""); expect(text()).not.toContain("No wine in this venue’s catalog matches"); expect(container.querySelectorAll("[data-missing-wine]")).toHaveLength(1);
+  });
+  it("goes away when a list is loaded after a search that found nothing", async () => {
+    await mount(); await search("Other House Unknown"); expect(find("Add this wine")).toBeDefined(); await click("Paste a delivery list"); await put(container.querySelector("textarea"), list); await click("Load the list");
+    expect(text()).not.toContain("No wine in this venue’s catalog matches"); expect(find("Add this wine")).toBeUndefined(); expect(find(ADD)).toBeDefined();
+  });
+  it("never starts one row from what was typed for another with the same words", async () => {
+    await load("Wine,Qty,Invoice\nHouse Red,6,INV-7\nHouse Red,4,INV-7");
+    await click("Match row 2 to a wine"); await click("Find wine"); await click(inSearch("Add this wine for row 2")); await put(field("Producer"), "House"); await put(field("Wine"), "Cuvee A"); await fill("2019", "750");
+    await click("Match row 3 to a wine"); await click("Find wine"); if (find(inSearch(ADD))) await click(inSearch(ADD)); expect(typed()).toEqual(["", "", "", ""]);
+  });
+  it("forgets the typing when the owner closes the form, or goes on to another search", async () => {
+    const open = async () => { await search("House Red"); if (find("Add this wine")) await click("Add this wine"); };
+    await mount(); await open(); await put(field("Producer"), "House"); await fill("2019", "750"); await click("Close adding"); await click("Add this wine"); expect(typed()).toEqual(["", "", "", ""]);
+    await put(field("Producer"), "House"); await search("Example Estate River Red 2019 750 ml"); await open(); expect(typed()).toEqual(["", "", "", ""]);
+  });
+  it("says what became of the wine when the search was changed before the answer", async () => {
+    addAnswers = ["never"]; await mount(); await search("Other House Unknown"); await click("Add this wine"); await put(field("Producer"), "Other House"); await put(field("Wine"), "Unknown Wine"); await fill("2015", "750"); await click("Add to the wine list");
+    expect(find("Close adding")!.disabled).toBe(true);
+    await put(container.querySelector<HTMLElement>("#receiving-query"), "Example"); held!(); await settle();
+    expect(container.querySelector("[data-pilot-receiving-notice]")!.textContent).toContain("Other House Unknown Wine is on the wine list now, but it was not chosen, because the search changed first."); expect(container.querySelector("[data-pilot-receiving-confirm]")).toBeNull();
+  });
+});
+
+it("leaves the wine blank when only a description with its year and size names it", async () => {
+  await load("Producer,Description,Qty,Invoice\nExample Estate,River Red 2019 750 ml,6,INV-7\nOther House,Unknown Wine 2015 750 ml,4,INV-7"); await click(ADD);
+  expect(typed()).toEqual(["Other House", "", "", ""]); expect(row(3).textContent).toContain("Type the wine’s name from the label");
+});
+
+it("forgets the typing on a sign-out, and keeps it on a return to the tab", async () => {
+  await load(); await click(ADD); await fill("2015", "750"); expect(sessionStorage.length).toBeGreaterThan(0);
+  await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); }); await settle(); expect(sessionStorage.length).toBeGreaterThan(0);
+  await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); }); await settle(); expect(sessionStorage.length).toBe(0);
 });
 
 describe("someone who is not an owner", () => {
