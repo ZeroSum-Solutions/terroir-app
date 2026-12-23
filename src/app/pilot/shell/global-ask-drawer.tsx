@@ -105,14 +105,15 @@ export function GlobalAskDrawer({
   if (onScreen && dropped && !isDropped) setDropped(null);
   const selectedEntity = isDropped ? null : onScreen;
   const renderDrawer = isOpen || (sameScope && activeVenue !== null);
+  // Kept only with the conversation it is about, so the next one never counts as opened when an earlier one was.
+  if (drawerState && !renderDrawer) setDrawerState(null);
 
   const openDrawer = useCallback(() => {
     if (disabled) return;
     const active = typeof document === "undefined" ? null : document.activeElement;
     openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
     const now = checksStarted();
-    setDrawerState((before) => ({ epoch: drawerEpoch, workspaceKey: currentKey, open: true,
-      since: before?.epoch === drawerEpoch && before.workspaceKey === currentKey ? before.since : now }));
+    setDrawerState((before) => ({ epoch: drawerEpoch, workspaceKey: currentKey, open: true, since: before?.since ?? now }));
   }, [disabled, drawerEpoch, currentKey]);
 
   const closeDrawer = useCallback((returnFocus: boolean) => {

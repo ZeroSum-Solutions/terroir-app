@@ -15,6 +15,7 @@ vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, u
 const { businessId, venueId } = scopeOf();
 const venue = { kind: "business", tenantId: businessId, tenantName: "Example Group", venueId, venueName: "Cellar Bar North",
   capabilities: { receive: true, correct: true, service: true, count: true, collection: false } };
+const other = { ...venue, venueId: "20000000-0000-4000-8000-000000000009", venueName: "Tasting Room South" };
 const FIRST = "a0000000-0000-4000-8000-000000000001", SECOND = "a0000000-0000-4000-8000-000000000002";
 const person = (accountId: string) => () => Response.json({ accountId, email: accountId === FIRST ? "first@example.test" : "second@example.test" });
 const refused = () => new Response(null, { status: 503 }), ended = () => new Response(null, { status: 401 });
@@ -123,6 +124,48 @@ describe("whose Ask Terroir this is", () => {
     expect(reads).toBe(2);
     await press("Ask Terroir");
     expect(box().value).toBe("");
+  });
+
+  describe("when a conversation is opened while a check is already running", () => {
+    /** Types into the drawer that is open, lets the check name the same person, and expects the words to be there still. */
+    async function keepsNewWords(slow: ReturnType<typeof held>) {
+      await type("Receive six bottles.");
+      await slow.reply(person(FIRST)());
+      expect(drawer()?.hidden).toBe(false); expect(box().value).toBe("Receive six bottles.");
+    }
+
+    it("keeps its words although an empty venue picker was opened and closed before", async () => {
+      venues = [venue, other];
+      await show("/pilot/today");
+      await press("Ask Terroir"); await press("Close Ask Terroir");
+      const slow = held(); account = slow.answer;
+      await show("/pilot/account");
+      await press("Ask Terroir"); await press(venue.venueName);
+      await keepsNewWords(slow);
+    });
+
+    it("keeps its words although a venue picked on another screen was left behind", async () => {
+      venues = [venue, other];
+      await show("/pilot/today");
+      await press("Ask Terroir"); await press(venue.venueName); await press("Close Ask Terroir");
+      const slow = held(); account = slow.answer;
+      await show("/pilot/account");
+      await press("Ask Terroir"); await press(venue.venueName);
+      await keepsNewWords(slow);
+    });
+
+    it.each([["another venue", "/pilot/account", `businessId=${businessId}&venueId=${other.venueId}`], ["the tour", "/pilot/tour", ""]])("keeps its words after a visit to %s", async (_, pathname, query) => {
+      venues = [venue, other];
+      const here = `businessId=${businessId}&venueId=${venueId}`;
+      route.query = here;
+      await show("/pilot/today");
+      await press("Ask Terroir"); await press("Close Ask Terroir");
+      const slow = held(); account = slow.answer;
+      route.query = query; await show(pathname);
+      route.query = here; await show("/pilot/account");
+      await press("Ask Terroir");
+      await keepsNewWords(slow);
+    });
   });
 });
 
