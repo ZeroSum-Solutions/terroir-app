@@ -201,29 +201,22 @@ describe("fluid component interactions", () => {
     expect(container.querySelector('[role="region"]')).not.toBeNull();
   });
 
-  it("requires an explicit onboarding choice, preserves Back choices, and focuses each step", async () => {
+  it("finishes onboarding with one tap, and changes nothing before it", async () => {
     const complete = vi.fn();
     const { container } = await mount(<PersonaOnboarding onComplete={complete} />);
-    expect(button(container, "Continue").disabled).toBe(true);
-    await click(container.querySelector<HTMLInputElement>('input[value="collector"]')!);
-    await click(button(container, "Continue"));
-    expect(document.activeElement).toBe(container.querySelector("h2"));
-    expect(button(container, "Continue").disabled).toBe(true);
-    await click(container.querySelector<HTMLInputElement>('input[value="cellar"]')!);
-    await click(button(container, "Back"));
-    expect(container.querySelector<HTMLInputElement>('input[value="collector"]')?.checked).toBe(true);
-    expect(document.activeElement).toBe(container.querySelector("h2"));
-    await click(button(container, "Continue"));
-    expect(container.querySelector<HTMLInputElement>('input[value="cellar"]')?.checked).toBe(true);
-    await click(button(container, "Continue"));
-    await click(button(container, "Open my preview"));
-    expect(complete).toHaveBeenCalledWith({ version: 1, mode: "collector", goal: "cellar" });
+    expect(document.activeElement).toBe(container.querySelector("h1"));
+    expect(complete).not.toHaveBeenCalled();
+    await click(container.querySelector<HTMLButtonElement>('[data-mode="collector"]')!);
+    expect(complete).toHaveBeenCalledExactlyOnceWith({ version: 1, mode: "collector", goal: "browse" });
   });
 
-  it("offers only the experiences it is given, and starts without a choice when the saved one isn't among them", async () => {
-    const { container } = await mount(<PersonaOnboarding modes={["service", "discovery"]} initial={{ version: 1, mode: "collector", goal: "browse" }} onComplete={vi.fn()} />);
-    expect([...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map((input) => input.value)).toEqual(["service", "discovery"]);
-    expect(container.querySelector("input:checked")).toBeNull();
-    expect(button(container, "Continue").disabled).toBe(true);
+  it("offers only the experiences it is given, and marks the saved one without losing its details", async () => {
+    const complete = vi.fn();
+    const saved = { version: 1, mode: "service", goal: "pour", serviceRole: "sommelier" } as const;
+    const { container } = await mount(<PersonaOnboarding modes={["service", "discovery"]} initial={saved} onComplete={complete} />);
+    expect([...container.querySelectorAll("button")].map((item) => item.dataset.mode)).toEqual(["service", "discovery"]);
+    expect(container.querySelector("[aria-current]")?.textContent).toContain("Now");
+    await click(container.querySelector<HTMLButtonElement>('[data-mode="service"]')!);
+    expect(complete).toHaveBeenCalledWith(saved);
   });
 });

@@ -7,8 +7,8 @@
 }
 .content { width: 100%; max-width: 960px; margin-inline: auto; }
 .prose { max-width: var(--container-prose); }
-.pageHead { margin-bottom: 28px; }
-.pageHead h1, .flow h1 { font-size: clamp(32px, 6vw, 44px); line-height: 1.08; letter-spacing: -0.035em; }
+.pageHead { margin-bottom: 24px; }
+.pageHead h1, .flow h1 { font-size: clamp(44px, 13vw, 72px); font-weight: 800; line-height: 0.95; letter-spacing: -0.03em; }
 .pageHead p { margin-top: 10px; max-width: 54ch; color: var(--t-ink-soft); font-size: 15px; line-height: 1.5; }
 .flow h2 { line-height: 1.2; }
 .flow h3 { line-height: 1.3; }
@@ -28,7 +28,7 @@
 }
 /* Disclosure toggles take the same token ring as .focus-ring instead of the UA default. */
 .flow summary:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-.card { border: 1px solid var(--t-rule); border-radius: 24px; background: var(--t-surface); box-shadow: inset 0 1px 0 var(--t-card-highlight), var(--t-shadow-card); padding: 24px; }
+.card { border-radius: 28px; background: var(--t-surface); padding: 20px; }
 .selected { border-color: var(--t-mark) !important; box-shadow: inset 0 1px 0 var(--t-card-highlight), inset 0 0 0 1px var(--t-mark), 0 10px 26px -10px color-mix(in srgb, var(--t-mark) 28%, transparent), var(--t-shadow-card); }
 .location { display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; padding: 4px 12px; border: 1px solid color-mix(in srgb, var(--t-mark) 28%, var(--t-rule)); border-radius: 999px; background: color-mix(in srgb, var(--t-mark) 8%, var(--t-surface-raised)); box-shadow: inset 0 1px 0 var(--t-card-highlight); color: var(--t-mark); font: 560 12px/1.4 var(--font-mono); letter-spacing: 0.01em; overflow-wrap: anywhere; }
 .wineTitle { font-family: var(--font-serif); font-size: 24px; line-height: 1.2; letter-spacing: -0.015em; }
@@ -38,7 +38,7 @@
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .gauge { inline-size: 100%; block-size: 10px; overflow: hidden; border-radius: 999px; border: 1px solid var(--t-rule-strong); background: var(--t-surface-sunken); }
 .gaugeFill { block-size: 100%; background: var(--t-mark); transform-origin: left; transition: transform 260ms cubic-bezier(.2,.8,.2,1); }
-.receiptForm { border: 1px solid var(--t-rule); border-radius: 24px; background: var(--t-surface); box-shadow: inset 0 1px 0 var(--t-card-highlight), var(--t-shadow-card); padding: 24px; }
+.receiptForm { border-radius: 28px; background: var(--t-surface); padding: 20px; }
 @media (min-width: 640px) { .flow { padding: 32px 28px 48px; } }
 @media (prefers-reduced-motion: reduce) { .gaugeFill { transition: none; } }
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-block: 16px; }

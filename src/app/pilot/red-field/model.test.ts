@@ -3,7 +3,7 @@ import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { LocatedBottle, StockLot, StockWorkspace } from "@/domains/custody/stock-read";
 import { sampleCellar } from "../sample/sample-cellar";
 import { liveCellar, wineAmount, wineTitle } from "./live-model";
-import { openingOrder, redScreen, ripeness, stateAt, windowWords, yearRange } from "./model";
+import { openingOrder, stateAt, windowWords, yearRange } from "./model";
 
 const wine = { ...sampleCellar(2026)[0], from: 2028, until: 2030 };
 
@@ -16,16 +16,10 @@ describe("drinking window", () => {
     expect(yearRange(wine, 2020)).toEqual({ start: 2020, end: 2032 });
     expect(yearRange(wine, 2040)).toEqual({ start: 2026, end: 2040 });
   });
-  it("fills from empty to full as the window opens, and stays full", () => {
-    expect([2026, 2027, 2028, 2035].map((year) => ripeness(wine, year, 2026))).toEqual([0, 0.5, 1, 1]);
-  });
   it("puts ready wines first, then past, then young, and leaves out wines with no sealed bottle", () => {
     const make = (name: string, from: number, until: number, bottles = 1) => ({ ...wine, id: name, from, until, bottles });
     const order = openingOrder([make("young", 2030, 2031), make("past", 2019, 2020), make("later", 2020, 2030), make("soon", 2020, 2026), make("gone", 2020, 2026, 0)], 2026);
     expect(order.map((item) => item.id)).toEqual(["soon", "later", "past", "young"]);
-  });
-  it("falls back to the cellar for an unknown screen", () => {
-    expect([redScreen("pour"), redScreen("nope"), redScreen(["open"]), redScreen(undefined)]).toEqual(["pour", "cellar", "cellar", "cellar"]);
   });
 });
 

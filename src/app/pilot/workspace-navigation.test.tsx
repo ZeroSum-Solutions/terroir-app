@@ -49,7 +49,7 @@ describe("authenticated workspace navigation", () => {
     expect([...personalContainer.querySelectorAll("nav a")].map((link) => link.textContent))
       .toEqual(["Collection", "Discover"]);
   });
-  it("exposes a subtle Sample tour link when signed out and omits global Ask on /pilot/tour and /pilot/design", async () => {
+  it("exposes a subtle Sample tour link when signed out and leaves the tour to its own header", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
     const signedOut = await mount();
     expect(signedOut.querySelector('a[href="/pilot/tour"]')?.textContent).toBe("Sample tour");
@@ -59,12 +59,7 @@ describe("authenticated workspace navigation", () => {
     stubWorkspaces(Response.json({ contexts: [venue] }));
     route.pathname = "/pilot/tour";
     const tour = await mount();
-    expect(tour.querySelector('[data-testid="global-ask-trigger"]')).toBeNull();
-    expect(tour.querySelector('a[href="/pilot/tour"]')).toBeNull();
-
-    route.pathname = "/pilot/design/red-field";
-    const design = await mount();
-    expect(design.innerHTML).toBe("");
+    expect(tour.innerHTML).toBe("");
   });
   it("lets an unsafe recovery store cancel a workspace switch", async () => {
     stubWorkspaces(Response.json({ contexts: [venue, personal] }));

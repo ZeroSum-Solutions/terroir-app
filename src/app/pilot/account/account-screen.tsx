@@ -8,7 +8,6 @@ export function AccountScreen() {
       <div className={`${styles.content} ${styles.prose}`}>
         <header className={styles.pageHead}>
           <h1 className="font-serif">Your account</h1>
-          <p>See who is signed in, change your password or sign out.</p>
         </header>
         <AccountClient />
       </div>

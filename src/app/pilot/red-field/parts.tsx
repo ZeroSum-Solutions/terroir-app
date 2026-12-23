@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 
 const TONES = {
   ink: "bg-(--rf-ink) text-(--rf-white) hover:bg-(--rf-red)",
-  field: "bg-(--rf-field) text-(--rf-ink) hover:bg-(--rf-ink) hover:text-(--rf-white)",
+  field: "border border-(--rf-edge) bg-(--rf-field) text-(--rf-ink) hover:bg-(--rf-ink) hover:text-(--rf-white)",
   red: "bg-(--rf-red) text-(--rf-white) hover:bg-(--rf-ink)",
 };
 export const action = (tone: keyof typeof TONES, className?: string) =>

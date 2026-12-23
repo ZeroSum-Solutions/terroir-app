@@ -219,10 +219,9 @@ describe("GlobalAskDrawer", () => {
     unsubscribe();
   });
 
-  it("stays unmounted on /pilot/tour, /pilot/design, and personal-only accounts", async () => {
+  it("stays unmounted on /pilot/tour and personal-only accounts", async () => {
     for (const props of [
       { pathname: "/pilot/tour" },
-      { pathname: "/pilot/design/red-field" },
       { pathname: "/pilot/collection", contexts: [PERSONAL_CTX], current: PERSONAL_CTX },
     ] satisfies Partial<GlobalAskDrawerProps>[]) {
       renderDrawer(props);

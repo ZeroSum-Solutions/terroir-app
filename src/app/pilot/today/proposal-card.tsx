@@ -146,7 +146,7 @@ export function ProposalCard({ proposal, scope, onChange, onRead, canDecide = tr
 
   return (
     <article
-      className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-lg shadow-card"
+      className="flex min-w-0 flex-col gap-sm rounded-card bg-surface p-lg"
       data-proposal-id={proposal.id}
       aria-label={`Receipt: ${formatProposalWine(summary)}`}
     >

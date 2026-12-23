@@ -83,8 +83,9 @@ describe("words not sent yet", () => {
     expect(sheet.input().value).toBe("");
     await sheet.click("New chat");
     expect(sheet.input().value).toBe("Receive two");
-    await sheet.click("New chat");
-    expect(sheet.input().value).toBe("Receive two");
+    // An empty chat has no New chat button, and focus has moved to the question.
+    expect(document.querySelector('[aria-label="New chat"]')).toBeNull();
+    expect(document.activeElement).toBe(sheet.input());
   });
 
   it("go with a failed question to its own chat, and are not brought back once it is answered there", async () => {

@@ -13,6 +13,8 @@
   --rf-white: #ffffff;
   --rf-soft: #5a5856;
   --rf-pink: #f0a9b4;
+  /* The edge of a control: at least 3:1 on both grounds. */
+  --rf-edge: #767672;
   --rf-display: "Funnel Display", ui-sans-serif, system-ui, sans-serif;
   color-scheme: light;
   background: var(--rf-field);
@@ -21,6 +23,8 @@
 }
 [data-look="red-field"] .rf-display { font-family: var(--rf-display); }
 [data-look="red-field"] :focus-visible { outline: 3px solid var(--rf-ink); outline-offset: 3px; }
+/* This look is always light, so its mark is too. */
+[data-look="red-field"] [data-brand-mark] > :last-child { background-image: url("../../../components/terroir-ui/brand/bar-ink.png") !important; }
 /* A scrolling list clips a ring drawn outside its items. */
 [data-look="red-field"] .rf-scroll :focus-visible { outline-offset: -3px; }
 [data-look="red-field"] .rf-scroll { scrollbar-width: none; }

@@ -35,7 +35,7 @@ export function UnsearchedCounts({ counts, scope, onRead }: {
   }
 
   return (
-    <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
+    <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card bg-surface p-lg">
       <p className="text-control text-ink-soft">
         {counts.length} {one ? "count wasn’t" : "counts weren’t"} searched for wines, because {one ? "its" : "their"} wines haven’t been looked up.
         {failed ? " Some couldn’t load. Try again." : ""}

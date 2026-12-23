@@ -45,7 +45,7 @@ export function AdvisorySection({ state, scope, onRetry }: { state: BriefState; 
       <h2 id="today-advisory-heading" className="font-serif text-subheading text-ink">Worth a look</h2>
       {cards.map((card) => <AdvisoryCard key={card.key} card={card} scope={scope} />)}
       {failed.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
+        <div className="flex flex-wrap items-center justify-between gap-sm rounded-card bg-surface p-md sm:px-lg">
           <div className="flex min-w-0 flex-col gap-2xs">
             {failed.map((text) => <p key={text} className="text-body-sm text-ink-soft">{text}</p>)}
           </div>
@@ -62,7 +62,7 @@ export function AdvisorySection({ state, scope, onRetry }: { state: BriefState; 
 function AdvisoryCard({ card, scope }: { card: BriefCard; scope: VenueSelection }) {
   const headingId = `advisory-${card.kind}`;
   return (
-    <article aria-labelledby={headingId} data-advisory-key={card.key} className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-md shadow-card sm:p-lg">
+    <article aria-labelledby={headingId} data-advisory-key={card.key} className="flex min-w-0 flex-col gap-sm rounded-card bg-surface p-md sm:p-lg">
       <h3 id={headingId} className="text-body-lg font-medium text-ink">{card.title}</h3>
       <p className="text-body-sm text-ink-soft">{card.detail}</p>
       <ul className="flex min-w-0 flex-col divide-y divide-rule border-y border-rule">

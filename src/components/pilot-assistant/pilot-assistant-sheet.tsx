@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import { ArrowUp, ChevronRight, ClipboardCheck, GlassWater, History, Plus, RotateCcw, Sparkles, Square, Wine, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowUp, History, Plus, RotateCcw, Sparkles, Square, X } from "lucide-react";
+import { BrandMark } from "@/components/terroir-ui/brand/brand-mark";
+import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 
 import type { AssistantEntityContext, AssistantScope, PastChat } from "./assistant-api";
 import { AssistantMessages } from "./assistant-messages";
@@ -17,9 +20,9 @@ import past from "./past-chats.module.css";
 import styles from "./pilot-assistant.module.css";
 
 const STARTER_PROMPTS = [
-  { prompt: "What's in stock here?", title: "What's in stock here?", chip: "In stock", subtitle: "Every wine, how many bottles, and where they are", icon: Wine },
-  { prompt: "Which bottles are open?", title: "Which bottles are open?", chip: "Open bottles", subtitle: "Open bottles and how much is left in each", icon: GlassWater },
-  { prompt: "Why are we short?", title: "Why are we short?", chip: "Why are we short?", subtitle: "Where the last count and the records don’t agree", icon: ClipboardCheck },
+  { prompt: "What's in stock here?", title: "What's in stock here?", chip: "In stock" },
+  { prompt: "Which bottles are open?", title: "Which bottles are open?", chip: "Open bottles" },
+  { prompt: "Why are we short?", title: "Why are we short?", chip: "Why are we short?" },
 ] as const;
 
 const AFRESH = " Start a new chat to ask about what’s on screen now.";
@@ -28,6 +31,8 @@ export type PilotAssistantSheetProps = {
   scope: AssistantScope;
   route: string;
   selectedEntity?: AssistantEntityContext | null;
+  /** The venue's Service screen, when this person may use it. */
+  serviceHref?: string;
   /** Offers a way to ask without what is chosen on screen. */
   onDropEntity?: () => void;
   /** What was dropped, until a question asked without it is answered: `onDropUsed` then gives the same object back. */
@@ -42,7 +47,7 @@ export type PilotAssistantSheetProps = {
 };
 
 export function PilotAssistantSheet({
-  scope, route, selectedEntity = null, onDropEntity, dropped = null, onDropUsed, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
+  scope, route, serviceHref, selectedEntity = null, onDropEntity, dropped = null, onDropUsed, onProposalChanged, open, defaultOpen = true, onOpenChange, visible = true,
 }: PilotAssistantSheetProps) {
   const headingId = useId();
   const inputId = useId();
@@ -97,11 +102,13 @@ export function PilotAssistantSheet({
     return gone;
   }
 
-  function startNewChat() {
+  function startNewChat(event: MouseEvent) {
     setPastOpen(false);
     chats.clearProblem();
     setStartedAfreshIn(scope.venueId);
     state.newChat();
+    // The button leaves with the old chat. A tap must not bring up a phone's keyboard.
+    if (event.detail === 0) inputRef.current?.focus();
   }
 
   useEffect(() => {
@@ -191,7 +198,7 @@ export function PilotAssistantSheet({
       <header className={styles.header}>
         <div className={styles.headerTop}>
           <div className={styles.statusPill}>
-            <span className={styles.orbMini} aria-hidden="true" />
+            <BrandMark className={styles.headerMark} />
             <h2 id={headingId} className={styles.title}>Ask Terroir</h2>
           </div>
 
@@ -199,6 +206,8 @@ export function PilotAssistantSheet({
             <button ref={pastButtonRef} type="button" className={styles.iconButton} onClick={() => (pastOpen ? closePast() : openPast())} aria-expanded={pastOpen} aria-label="Past chats" title="Past chats">
               <History className={styles.icon} aria-hidden="true" />
             </button>
+            {/* An empty chat has nothing to reload or leave. */}
+            {state.conversationId || state.canStartNew || locked ? <>
             <button type="button" className={styles.iconButton} onClick={() => void state.reload()} disabled={!state.conversationId || locked} aria-label="Reload chat" title="Reload chat">
               <RotateCcw className={styles.icon} aria-hidden="true" />
             </button>
@@ -206,6 +215,7 @@ export function PilotAssistantSheet({
               <Plus className={styles.icon} aria-hidden="true" />
               <span className={past.newChatLabel}>New chat</span>
             </button>
+            </> : null}
             {onOpenChange ? (
               <button type="button" className={styles.iconButton} onClick={() => setSheetOpen(false)} aria-label="Close Ask Terroir">
                 <X className={styles.icon} aria-hidden="true" />
@@ -231,49 +241,23 @@ export function PilotAssistantSheet({
       <div ref={threadRef} className={styles.threadWrap} role="log" aria-live="polite" aria-label="Ask Terroir conversation">
         {isEmpty ? (
           <div className={styles.heroWrap}>
-            <div className={styles.orbBadge} aria-hidden="true">
-              <Sparkles className={styles.orbIcon} strokeWidth={1.9} />
-            </div>
-            <div className={styles.heroCopy}>
-              <h3 className={styles.heroTitle}>What&apos;s on your mind in the cellar?</h3>
-              <p className={styles.emptyState}>
-                Ask what’s in stock or what’s open at <strong>{venueLabel}</strong>, or tell me what you counted or received. Stock only changes when you confirm.
-              </p>
-            </div>
-            <div className={styles.starterGrid} role="group" aria-label="Quick starter questions">
+            <h3 className={styles.heroTitle}>What do you need?</h3>
+            <div className={styles.starterList} role="group" aria-label="Quick starter questions">
               {lastChat ? (
-                <button type="button" className={styles.starterCard} disabled={locked} onClick={() => openChat(lastChat)}>
-                  <span className={styles.starterIconBox} aria-hidden="true">
-                    <History className={styles.icon} />
-                  </span>
-                  <span className={styles.starterBody}>
-                    <span className={styles.starterTitle}>Continue newest chat</span>
-                    <span className={styles.starterSubtitle}>{lastChat.firstQuestion}</span>
-                  </span>
-                  <ChevronRight className={styles.starterArrow} aria-hidden="true" />
+                <button type="button" className={styles.starterRow} disabled={locked} onClick={() => openChat(lastChat)}>
+                  <span>Continue newest chat</span>
+                  <span className={styles.starterNote}>{lastChat.firstQuestion}</span>
                 </button>
               ) : null}
-              {starters.map(({ prompt, title, subtitle, icon: Icon, noteId }) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  className={styles.starterCard}
-                  aria-label={title}
-                  aria-describedby={noteId}
-                  disabled={locked}
-                  onClick={() => send(prompt)}
-                >
-                  <span className={styles.starterIconBox} aria-hidden="true">
-                    <Icon className={styles.icon} />
-                  </span>
-                  <span className={styles.starterBody}>
-                    <span className={styles.starterTitle}>{title}</span>
-                    <span className={styles.starterSubtitle}>{subtitle}</span>
-                  </span>
-                  <ChevronRight className={styles.starterArrow} aria-hidden="true" />
-                </button>
+              {starters.map(({ prompt, title, noteId }) => (
+                <button key={prompt} type="button" className={styles.starterRow} aria-label={title} aria-describedby={noteId} disabled={locked} onClick={() => send(prompt)}>{title}</button>
               ))}
             </div>
+            {/* Ask can't pour, open or close a bottle, so it leads to the screen that can. */}
+            {serviceHref ? (
+              <Link href={serviceHref} className={styles.handOff} onClick={(event) => { if (requestWorkspaceNavigation(serviceHref)) onOpenChange?.(false); else event.preventDefault(); }}>Pour, open or close on Service</Link>
+            ) : null}
+            <p className={styles.emptyState}>Stock only changes when you confirm.</p>
           </div>
         ) : (
           <>

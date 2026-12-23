@@ -16,7 +16,7 @@ import { nextMove, tasting, type AskPersona, type Reply } from "./ask-model";
 const SPRING = { type: "spring", stiffness: 150, damping: 22 } as const;
 const POURS = [75, 150, 250];
 const NEXT = "min-h-14 rounded-full text-[17px] hover:bg-black/80";
-const ROUND = "grid size-12 place-items-center rounded-full bg-(--rf-white) transition active:scale-95 disabled:opacity-45";
+const ROUND = "grid size-12 place-items-center rounded-full border border-(--rf-edge) bg-(--rf-white) transition active:scale-95 disabled:opacity-45";
 
 type PieceProps = {
   reply: Reply; wines: TourWine[]; persona: AskPersona; currentYear: number;
@@ -92,7 +92,7 @@ function Feature({ reply, wine, wines, persona, currentYear, onConfirm, onNext }
         {persona === "discover" ? <p className="mt-3 max-w-[34ch] text-[17px] leading-snug">{tasting(wine, currentYear)}</p> : null}
       </div>
       <motion.div layoutId={`bottle-${wine.id}`} initial={reduced ? false : { y: 50, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={reduced ? { duration: 0 } : SPRING}>
-        <Bottle eager photo={photoFor(wine.colour, wine.id)} className={cn("w-auto max-w-none", reply.wines.length > 1 ? "lg:h-[42svh]" : "lg:h-[52svh]", reply.wines.length > 1 && move ? "h-[31svh]" : "h-[41svh]")} />
+        <Bottle eager photo={photoFor(wine.colour, wine.id)} className={cn("w-auto max-w-none", reply.wines.length > 1 ? "lg:h-[42svh]" : "lg:h-[52svh]", reply.wines.length > 1 && move ? "h-[31svh]" : "h-[41svh]", "[@media(max-height:640px)]:h-[24svh]")} />
       </motion.div>
 
       <div className="col-span-2 grid gap-3 lg:col-span-1 lg:pb-1">
@@ -105,7 +105,7 @@ function Feature({ reply, wine, wines, persona, currentYear, onConfirm, onNext }
         </motion.div> : <>
           {reply.piece === "window" ? <Years wine={wine} currentYear={currentYear} year={year} onYear={setYear} /> : null}
           {sizes.length > 1 ? <fieldset className="flex gap-2"><legend className="sr-only">Pour size</legend>
-            {sizes.map((size) => <label key={size} className="relative flex min-h-12 flex-1 cursor-pointer items-center justify-center rounded-full bg-(--rf-white) text-[17px] font-semibold tabular-nums transition has-checked:bg-(--rf-ink) has-checked:text-(--rf-white) has-focus-visible:outline-3 has-focus-visible:outline-offset-2">
+            {sizes.map((size) => <label key={size} className="relative flex min-h-12 flex-1 cursor-pointer items-center justify-center rounded-full border border-(--rf-edge) bg-(--rf-white) text-[17px] font-semibold tabular-nums transition has-checked:bg-(--rf-ink) has-checked:text-(--rf-white) has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--rf-ink)">
               <input type="radio" name={`pour-${wine.id}`} checked={ml === size} onChange={() => setMl(size)} className="absolute inset-0 cursor-pointer opacity-0" />{size} ml
             </label>)}
           </fieldset> : null}
@@ -132,7 +132,7 @@ function Years({ wine, currentYear, year, onYear }: { wine: TourWine; currentYea
   return (
     <div>
       <div className="relative h-11">
-        <div aria-hidden="true" className="absolute inset-x-0 top-[19px] h-1.5 overflow-hidden rounded-full bg-black/15">
+        <div aria-hidden="true" className="absolute inset-x-0 top-[19px] h-1.5 overflow-hidden rounded-full border border-(--rf-edge)">
           <div className="absolute inset-y-0 bg-(--rf-ink)" style={{ left: `${at(wine.from)}%`, right: `${100 - at(wine.until)}%` }} />
         </div>
         <input type="range" min={start} max={end} step={1} value={year} onChange={(event) => onYear(Number(event.target.value))}

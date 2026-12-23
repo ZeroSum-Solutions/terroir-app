@@ -88,7 +88,7 @@ describe("candidate route policy", () => {
     const fontUrls = [...fontCss.matchAll(/url\("(\.\/fonts\/[^"]+)"\)/g)].map((match) => match[1]);
     expect(new Set(fontUrls).size).toBe(4);
     for (const url of fontUrls) expect(existsSync(resolve(process.cwd(), "src/app", url))).toBe(true);
-    for (const pathname of ["/icon.svg", "/terroir-v3/fonts/geist-normal-latin.woff2", "/terroir-v3/NOTICE.md", "/pilot/design", "/pilot/design/ask"]) {
+    for (const pathname of ["/icon.svg", "/terroir-v3/fonts/geist-normal-latin.woff2", "/terroir-v3/NOTICE.md", "/pilot/design", "/pilot/design/ask", "/pilot/design/red-field"]) {
       expect(classifyPilotRoute(pathname, "GET")).toBe("denied");
     }
   });
@@ -96,7 +96,6 @@ describe("candidate route policy", () => {
   it.each([
     ["/pilot", "candidate-page"],
     ["/pilot/receiving", "candidate-page"],
-    ["/pilot/design/red-field", "candidate-page"],
     ["/pilot/cellar", "candidate-page"],
     ["/pilot/start", "candidate-page"],
     ["/pilot/service", "candidate-page"],
@@ -135,7 +134,7 @@ describe("candidate route policy", () => {
   it.each([
     ["HEAD", "/pilot"],
     ["HEAD", "/pilot/receiving"],
-    ["HEAD", "/pilot/design/red-field"],
+    ["HEAD", "/pilot/tour"],
     ["HEAD", "/api/pilot/catalog"],
     ["POST", "/api/pilot/session"],
     ["DELETE", "/api/pilot/session"],
@@ -250,8 +249,8 @@ describe("candidate route policy", () => {
     ["PUT", "/api/pilot/session"],
     ["POST", "/pilot/receiving"],
     ["PUT", "/pilot/receiving"],
-    ["POST", "/pilot/design/red-field"],
-    ["PUT", "/pilot/design/red-field"],
+    ["POST", "/pilot/tour"],
+    ["PUT", "/pilot/tour"],
     ["HEAD", "/api/pilot/receiving/lookup"],
     ["POST", "/api/pilot/receiving/lookup"],
     ["GET", "/api/pilot/receiving"],

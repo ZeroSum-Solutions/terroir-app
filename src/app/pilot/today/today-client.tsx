@@ -110,20 +110,17 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
   const readReceipt = useCallback((read: ProposalView, asked: ProposalView) => takeRead(takeReceiptRead(loadedHere(), read, asked)), [loadedHere, takeRead]);
   const readCount = useCallback((read: CountProposalView, asked: CountProposalItem) => takeRead(takeCountRead(loadedHere(), read, asked)), [loadedHere, takeRead]);
   useRetryOnReconnect(load?.kind === "unavailable", refresh);
-  const openAssistant = useCallback(() => {
-    window.dispatchEvent(new CustomEvent("terroir:open-assistant"));
-  }, []);
 
   if (load === null || (load.kind === "loaded" && access.kind === "checking")) {
     return (
-      <div className="rounded-card border border-rule bg-surface p-lg shadow-card">
+      <div className="rounded-card bg-surface p-lg">
         <p role="status" className="text-control text-ink-soft">Loading today…</p>
       </div>
     );
   }
   if (load.kind === "signed-out") {
     return (
-      <div className="rounded-card border border-rule bg-surface p-lg shadow-card">
+      <div className="rounded-card bg-surface p-lg">
         <p className="text-control text-ink">
           Sign in to see what needs a decision.{" "}
           <Link className="font-medium underline underline-offset-4 focus-ring" href="/pilot">Sign in</Link>
@@ -133,14 +130,14 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
   }
   if (load.kind === "denied") {
     return (
-      <div className="rounded-card border border-rule bg-surface p-lg shadow-card">
+      <div className="rounded-card bg-surface p-lg">
         <p className="text-control text-ink-soft">This account doesn&apos;t have access to this venue. Choose another venue from the menu, or ask an owner to check your role.</p>
       </div>
     );
   }
   if (load.kind === "unavailable") {
     return (
-      <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card bg-surface p-lg">
         <p className="text-control text-ink">Today can&apos;t load right now. Nothing has changed.</p>
         <PressButton size="sm" onClick={refresh}>Try again</PressButton>
       </div>
@@ -148,7 +145,7 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
   }
   if (load.kind === "choices") {
     return (
-      <nav aria-label="Choose a venue" className="space-y-md rounded-card border border-rule bg-surface p-lg shadow-card">
+      <nav aria-label="Choose a venue" className="space-y-md rounded-card bg-surface p-lg">
         <p className="text-control font-medium text-ink">Choose a venue.</p>
         <ul className="flex flex-col gap-sm">
           {load.contexts.map((context) => (
@@ -177,7 +174,7 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
   return (
     <div className="flex min-w-0 flex-col gap-lg">
       {load.stale ? (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card bg-surface p-lg">
           <p className="text-control text-ink">Today couldn&apos;t refresh. This is the list from before, and anything you typed is still here.</p>
           <PressButton size="sm" onClick={refresh}>Retry</PressButton>
         </div>
@@ -188,7 +185,6 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
         partial={partial}
         waiting={load.stale || waitingReceiving + waitingCounts > 0}
         countsLoaded={countsLoaded || load.stale === true}
-        onAsk={openAssistant}
         onRetry={refresh}
       />
       {empty && countsLoaded && noAdvice ? <TodayEmpty scope={load.scope} capabilities={capabilities} /> : null}

@@ -63,13 +63,13 @@ export function AskHome({ persona, start, onWine, onDish }: {
   }
   const fact = facts[persona];
   return (
-    <section className="relative isolate mx-auto flex min-h-dvh max-w-[90rem] flex-col bg-(--rf-field) pb-28 pt-28 lg:pt-36">
+    <section className="relative isolate mx-auto flex min-h-dvh max-w-[90rem] flex-col bg-(--rf-field) pb-28 pt-28 lg:pt-36 [@media(max-height:640px)]:pt-20">
       <h1 tabIndex={-1} className={cn(TITLE, "px-5 lg:px-10")}>{title}</h1>
       {start.wines.length === 0 ? <p className="mt-6 px-5 text-xl text-(--rf-soft) lg:px-10">{persona === "serve" ? "Nothing is open yet." : persona === "run" ? "Nothing is running low." : "Nothing is ready yet."}</p> : null}
-      <ul aria-label={persona === "serve" ? "Open bottles" : persona === "run" ? "Running low" : "Ready to open"} className="rf-scroll mt-auto flex snap-x scroll-px-5 items-end gap-8 overflow-x-auto overflow-y-hidden px-5 pt-8 lg:gap-14 lg:px-10">
+      <ul aria-label={persona === "serve" ? "Open bottles" : persona === "run" ? "Running low" : "Ready to open"} className="rf-scroll mt-auto flex snap-x scroll-px-5 items-start gap-8 overflow-x-auto overflow-y-hidden px-5 pt-8 lg:gap-14 lg:px-10">
         {start.wines.map((wine, index) => <li key={wine.id} className="shrink-0 snap-start">
           <button type="button" onClick={() => onWine(wine)} className="group block w-[34vw] max-w-[150px] text-left lg:w-[170px] lg:max-w-none">
-            <motion.span {...enter(index)} layoutId={`bottle-${wine.id}`} className="block"><Bottle eager={index < 4} photo={photoFor(wine.colour, wine.id)} className="mx-auto h-[42svh] w-auto max-w-none transition-transform duration-500 group-hover:-translate-y-2 lg:h-[46svh]" /></motion.span>
+            <motion.span {...enter(index)} layoutId={`bottle-${wine.id}`} className="block"><Bottle eager={index < 4} photo={photoFor(wine.colour, wine.id)} className="mx-auto h-[42svh] w-auto [@media(max-height:640px)]:h-[26svh] max-w-none transition-transform duration-500 group-hover:-translate-y-2 lg:h-[46svh]" /></motion.span>
             <span className="rf-display mt-4 block text-3xl font-extrabold tabular-nums tracking-tight">{fact(wine)}</span>
             <span className="mt-1 block truncate text-[15px] font-medium text-(--rf-soft)">{wine.name} {wine.vintage}</span>
           </button>

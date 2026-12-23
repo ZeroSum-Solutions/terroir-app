@@ -167,11 +167,8 @@ describe("TodayClient unified inbox", () => {
     // Receipts, counts and advice: one read each.
     expect(fetchCalls).toBe(3);
 
-    const openListener = vi.fn();
-    window.addEventListener("terroir:open-assistant", openListener);
-    await act(async () => findButton("Ask Terroir")!.click());
-    expect(openListener).toHaveBeenCalledTimes(1);
-    window.removeEventListener("terroir:open-assistant", openListener);
+    // Ask Terroir is in the header, so the page has no second one.
+    expect(findButton("Ask Terroir")).toBeFalsy();
 
     await act(async () => {
       window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: { businessId: id(999), venueId: id(998) } }));
@@ -231,7 +228,7 @@ describe("TodayClient unified inbox", () => {
     expect(container.querySelector("[role='status']")?.textContent).toBe("Nothing needs a decision.");
     expect([...container.querySelectorAll("a")].find((link) => link.textContent === "See what is running low")?.getAttribute("href"))
       .toBe(`/pilot/purchasing?businessId=${scope.businessId}&venueId=${scope.venueId}`);
-    expect(container.textContent).toContain("Deliveries saved on the Receive screen go straight into stock");
+    expect(container.textContent).toContain("Deliveries saved on Receive go straight into stock");
     expect(container.textContent).not.toMatch(/nothing (was|has been) received/i);
     const receive = container.querySelector<HTMLAnchorElement>("a[href^='/pilot/receiving']");
     expect(receive?.textContent).toBe("Receive a delivery");

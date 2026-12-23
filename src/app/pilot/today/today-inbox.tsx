@@ -15,7 +15,7 @@ const PILL_TRACK =
 const PILL_ITEM =
   "min-h-11 rounded-pill px-3.5 text-body-sm font-medium tracking-tight transition-[background,background-color,color,box-shadow] duration-150 focus-ring";
 const PILL_ACTIVE =
-  "bg-primary text-seal-ink";
+  "bg-surface-inverse text-on-inverse";
 const PILL_IDLE = "text-ink-soft hover:bg-surface/80 hover:text-ink";
 
 export type CountProposalItem = CountProposalSummary | CountProposalView;
@@ -235,7 +235,7 @@ export function TodayInbox({
       ) : null}
 
       {showFilters ? (
-        <details className="group min-w-0 rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
+        <details className="group min-w-0 rounded-card bg-surface p-md sm:px-lg">
           <summary className="flex min-h-11 cursor-pointer items-center text-control font-medium text-ink focus-ring">
             Filter or search {totalCount} items{filtersActive ? " · filters on" : ""}
           </summary>
@@ -267,7 +267,7 @@ export function TodayInbox({
       ) : null}
 
       {entries.length === 0 && totalCount > 0 && filtersActive ? (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
+        <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card bg-surface p-lg">
           <p className="text-control text-ink-soft">{unsearched.length > 0 ? "Nothing matches in what was searched." : "Nothing matches these filters."}</p>
           <PressButton size="sm" onClick={clearFilters}>Clear filters</PressButton>
         </div>

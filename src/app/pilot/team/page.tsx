@@ -10,8 +10,7 @@ export default function TeamPage() {
     <main className={styles.flow}>
       <div className={`${styles.content} ${styles.prose}`}>
         <header className={styles.pageHead}>
-          <h1 className="font-serif">Team access</h1>
-          <p>Choose who can open your restaurant and what each person can do.</p>
+          <h1 className="font-serif">Team</h1>
         </header>
         <Suspense fallback={<p role="status" className="text-control text-ink-soft">Loading your team…</p>}>
           <TeamClient />

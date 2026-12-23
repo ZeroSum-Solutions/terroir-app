@@ -18,7 +18,7 @@ type PersonaContent = {
   choice: string; short: string; title: string; hint: string;
 };
 export const ASK_PERSONAS: Record<AskPersona, PersonaContent> = {
-  serve: { mode: "service", serviceRole: "server", role: "staff", choice: "I pour and serve", short: "Service", title: "What are you pouring?", hint: "Ask for a wine, a bin or a dish" },
+  serve: { mode: "service", serviceRole: "server", role: "staff", choice: "I pour and serve", short: "Service", title: "What are you pouring?", hint: "Ask for a wine, bin or dish" },
   run: { mode: "service", serviceRole: "owner", role: "owner", choice: "I run the wine program", short: "Program", title: "What needs you today?", hint: "Ask about stock, cost or a wine" },
   collect: { mode: "collector", role: "collector", choice: "I keep a collection", short: "Collection", title: "What will you open?", hint: "Ask about a bottle or a year" },
   // Discovery reads as staff do, so cost never reaches someone who is only choosing a wine.

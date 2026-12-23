@@ -42,9 +42,9 @@ export function AskBar({ hint, ideas, onAsk }: { hint: string; ideas: string[]; 
         {open ? <motion.div key="scrim" aria-hidden="true" className="fixed inset-0 z-30 bg-linear-to-t from-(--rf-field) from-40% to-transparent" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : 0.3 }} onClick={() => setOpen(false)} /> : null}
       </AnimatePresence>
       <form ref={root} onSubmit={submit} className="fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto w-[calc(100%-2rem)] max-w-[34rem]">
-        <div className="flex h-16 items-center gap-2 rounded-full bg-(--rf-white) pl-6 pr-2 shadow-[0_10px_40px_rgb(0_0_0/0.10)] has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-(--rf-ink)">
+        <div className="flex h-16 items-center gap-2 rounded-full border border-(--rf-edge) bg-(--rf-white) pl-5 pr-2 sm:pl-6 shadow-[0_10px_40px_rgb(0_0_0/0.10)] has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-(--rf-ink)">
           <input ref={field} value={text} onFocus={() => setOpen(true)} onChange={(event) => setText(event.target.value)} aria-label="Ask Terroir" aria-controls={open && !text ? ideasId : undefined} placeholder={hint} autoComplete="off" enterKeyHint="send"
-            className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-medium outline-none! placeholder:text-(--rf-soft) placeholder:opacity-100" />
+            className="h-full min-w-0 flex-1 bg-transparent text-base sm:text-[17px] font-medium outline-none! placeholder:text-(--rf-soft) placeholder:opacity-100" />
           <button type="submit" aria-label="Ask" disabled={!text.trim()} className="grid size-12 shrink-0 place-items-center rounded-full bg-(--rf-ink) text-(--rf-white) transition active:scale-95 disabled:bg-(--rf-field) disabled:text-(--rf-soft)">
             <ArrowUp size={22} strokeWidth={2.25} aria-hidden="true" />
           </button>

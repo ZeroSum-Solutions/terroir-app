@@ -12,7 +12,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       <div className={styles.content}>
         <header className={styles.pageHead}>
           <h1 className="font-serif">Purchasing</h1>
-          <p>What this venue is running low on, from its own stock and pours. Nothing here places an order or changes stock.</p>
+          <p>Nothing here places an order.</p>
         </header>
         <PurchasingClient initialScope={initialScope} />
       </div>

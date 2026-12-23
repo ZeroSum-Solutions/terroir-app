@@ -5,7 +5,7 @@ export type PilotRouteKind =
   | "denied";
 
 const CANDIDATE_PAGES = new Set([
-  "/pilot", "/pilot/receiving", "/pilot/design/red-field", "/pilot/start",
+  "/pilot", "/pilot/receiving", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
   "/pilot/today", "/pilot/cellar", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing", "/pilot/account",
 ]);

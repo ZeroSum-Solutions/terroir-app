@@ -29,23 +29,16 @@
 }
 
 .header {
-  display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; flex-shrink: 0; border-bottom: 1px solid var(--t-rule);
-  background: var(--t-surface);
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; flex-shrink: 0;
+  background: var(--t-canvas);
 
 }
 .headerTop { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
-.statusPill {
-  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; max-width: 100%;
-  padding: 5px 7px 5px 10px; border-radius: 9999px;
-  border: 1px solid var(--t-rule);
-  background: var(--t-surface-raised);
-  
-}
-.orbMini {
-  width: 10px; height: 10px; border-radius: 9999px; flex-shrink: 0;
-  background: var(--t-primary);
-}
-.title { margin: 0; font-family: var(--font-sans); font-size: 13px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--t-ink); white-space: nowrap; }
+.statusPill { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.headerMark { inline-size: 20px; }
+.title { margin: 0; font-family: var(--font-sans); font-size: 15px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--t-ink); white-space: nowrap; }
+/* With all four buttons showing, the mark alone says whose sheet this is. The heading stays for screen readers. */
+@media (max-width: 379px) { .statusPill:has(+ .headerActions > :nth-child(4)) .title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 .venueBadge {
   display: inline-flex; align-items: center; max-width: 100%; padding: 3px 9px; border-radius: 9999px;
   border: 1px solid var(--t-rule-strong); background: var(--t-surface);
@@ -88,7 +81,7 @@
   border-color: var(--t-rule); box-shadow: none; transform: none;
 }
 
-.launcherBtn:focus-visible, .iconButton:focus-visible, .newThreadBtn:focus-visible, .starterCard:focus-visible,
+.launcherBtn:focus-visible, .iconButton:focus-visible, .newThreadBtn:focus-visible, .starterRow:focus-visible, .handOff:focus-visible,
 .quickChip:focus-visible, .evidenceSummary:focus-visible, .sendButton:focus-visible, .reasonInput:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
 
 .alertBanner {
@@ -105,47 +98,21 @@
   background: var(--t-canvas);
 }
 
-.heroWrap {
-  position: relative; display: flex; flex-direction: column; align-items: center; text-align: center;
-  gap: 16px; padding: 20px 14px 14px; border-radius: 22px; overflow: hidden;
-  border: 1px solid var(--t-rule);
-  background: var(--t-surface);
-  box-shadow: var(--t-shadow-card);
+.heroWrap { display: flex; flex-direction: column; min-height: 100%; padding: 8px 6px 4px; }
+.heroTitle { margin: 0; font-family: var(--font-serif); font-size: clamp(40px, 12vw, 52px); font-weight: 800; line-height: 0.95; letter-spacing: -0.03em; text-wrap: balance; color: var(--t-ink); }
+.emptyState { margin: 12px 0 0; color: var(--t-ink-soft); font-size: 14px; line-height: 1.45; }
+/* Questions are words, not cards: the list sits low, where a thumb reaches it. */
+.starterList { display: flex; flex-direction: column; margin-top: auto; padding-top: 24px; }
+.starterRow {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; width: 100%; min-height: 60px; padding: 10px 0;
+  border: 0; border-bottom: 1px solid var(--t-rule-strong); background: transparent; color: var(--t-ink);
+  font-family: var(--font-serif); font-size: 22px; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; text-align: left; overflow-wrap: anywhere;
+  cursor: pointer; touch-action: manipulation; transition: transform var(--motion-fast) var(--ease-standard);
 }
-.orbBadge {
-  position: relative; display: inline-flex; align-items: center; justify-content: center;
-  width: 56px; height: 56px; border-radius: 9999px; color: var(--t-seal-ink);
-  background: var(--t-primary);
-  box-shadow: var(--t-shadow-card);
-}
-.orbIcon { width: 24px; height: 24px; }
-.heroCopy { display: flex; flex-direction: column; gap: 6px; max-width: 320px; }
-.heroTitle { margin: 0; font-family: var(--font-serif); font-size: 24px; font-weight: 500; line-height: 1.18; letter-spacing: -0.022em; color: var(--t-ink); }
-.emptyState { margin: 0; color: var(--t-ink-soft); font-size: 13.5px; line-height: 1.48; }
-
-.starterGrid { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.starterCard {
-  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 10px 14px; border-radius: 16px;
-  border: 1px solid var(--t-rule);
-  background: var(--t-surface);
-
-  color: var(--t-ink); text-align: left; cursor: pointer; touch-action: manipulation;
-  
-  transition: transform var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
-}
-.starterCard:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--t-edge); background: var(--t-surface-raised); }
-.starterCard:active:not(:disabled) { transform: scale(0.985); }
-.starterCard:disabled { cursor: not-allowed; opacity: 0.55; box-shadow: none; transform: none; }
-.starterIconBox {
-  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 11px;
-  border: 1px solid var(--t-rule-strong);
-  background: var(--t-surface-raised);
-  color: var(--t-mark);
-}
-.starterBody { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-.starterTitle { font-size: 13.5px; font-weight: 600; line-height: 1.3; color: var(--t-ink); }
-.starterSubtitle { font-size: 12px; line-height: 1.35; color: var(--t-ink-soft); }
-.starterArrow { width: 16px; height: 16px; color: var(--t-grey); flex-shrink: 0; }
+.starterRow:hover:not(:disabled) { transform: translateX(6px); }
+.starterRow:disabled { cursor: not-allowed; color: var(--t-ink-disabled); }
+.starterNote { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 14px/1.4 var(--font-sans); letter-spacing: 0; color: var(--t-ink-soft); }
+.handOff { display: flex; align-items: center; min-height: 48px; color: var(--t-ink); font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 
 .quickStrip { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px 4px; background: var(--t-canvas); flex-shrink: 0; }
 .quickChip { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 13px; border-radius: 9999px; font-size: 13px; font-weight: 560; color: var(--t-ink-soft); }
@@ -215,10 +182,8 @@
 .composerDock { padding: 10px 14px 14px; background: var(--t-canvas); flex-shrink: 0; }
 .composer {
   display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 18px; border-radius: 9999px;
-  border: 1px solid var(--t-rule);
+  border: 1px solid var(--t-edge);
   background: var(--t-surface);
-
-  box-shadow: var(--t-shadow-glass);
   transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
 .composer:has(.composerInput:focus-visible) { outline: 2px solid var(--t-focus); outline-offset: 2px; border-color: var(--t-edge); }
@@ -228,17 +193,14 @@
 
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-@keyframes orbPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
-
 @media (prefers-reduced-transparency: reduce) {
-  .header, .heroWrap, .newThreadBtn, .iconButton, .quickChip, .starterCard, .assistantBubble, .proposalCard, .composer, .glassActionBtn {
+  .header, .newThreadBtn, .iconButton, .quickChip, .assistantBubble, .proposalCard, .composer, .glassActionBtn {
     background: var(--t-surface);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .orbBadge { animation: none; }
-  .launcherBtn, .iconButton, .newThreadBtn, .starterCard, .quickChip, .composer, .sendButton, .primaryActionBtn, .glassActionBtn { transition: none; }
-  .launcherBtn:hover, .launcherBtn:active, .starterCard:hover:not(:disabled), .starterCard:active:not(:disabled),
+  .launcherBtn, .iconButton, .newThreadBtn, .starterRow, .quickChip, .composer, .sendButton, .primaryActionBtn, .glassActionBtn { transition: none; }
+  .launcherBtn:hover, .launcherBtn:active, .starterRow:hover:not(:disabled),
   .sendButton:hover:not(:disabled), .sendButton:active:not(:disabled), .newThreadBtn:hover:not(:disabled), .newThreadBtn:active:not(:disabled),
   .iconButton:hover:not(:disabled), .iconButton:active:not(:disabled), .quickChip:hover:not(:disabled), .quickChip:active:not(:disabled) { transform: none; }
 }

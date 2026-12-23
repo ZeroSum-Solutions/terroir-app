@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { LayoutGroup, motion, MotionConfig } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { BrandMark } from "@/components/terroir-ui/brand/brand-mark";
 import { useTerroirReducedMotion } from "@/components/terroir-ui/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import { sampleCellar } from "../../sample/sample-cellar";
@@ -9,6 +11,7 @@ import type { Change } from "../../sample/stock";
 import type { TourWine } from "../../sample/types";
 import { Bottle, photoFor } from "../bottle";
 import { bottles } from "../model";
+import { RedButton } from "../parts";
 import { AskBar } from "./ask-bar";
 import { AskHome, PersonaPicker } from "./ask-home";
 import { ASK_PERSONAS, aboutPour, aboutWindow, opening, reply, suggestions, type AskPersona, type Reply } from "./ask-model";
@@ -88,7 +91,7 @@ export function AskStudio({ currentYear, initialPersona }: { currentYear: number
     <div data-look="red-field" data-chrome="own" className="min-h-dvh">
       <p role="status" className="sr-only">{spoken ? `${spoken.lead} ${spoken.detail ?? ""}` : ""}</p>
       <header className={cn("inset-x-0 top-0 z-20 mx-auto flex max-w-[90rem] items-center justify-between px-5 pb-2 pt-[calc(1rem+env(safe-area-inset-top))] lg:px-10 lg:pt-6", turns.length > 0 ? "fixed bg-(--rf-field)" : "absolute")}>
-        <p className="flex min-h-11 items-baseline gap-3"><span className="rf-display text-2xl font-extrabold leading-[2.75rem] tracking-tight">Terroir</span><span className="text-[15px] font-medium text-(--rf-soft)">Sample wines</span></p>
+        <p className="flex min-h-11 items-center gap-3"><Link href="/pilot" aria-label="Leave the tour" className="flex min-h-11 items-center gap-2"><BrandMark state="arrive" /><span className="rf-display text-2xl font-extrabold tracking-tight">Terroir</span></Link><span className="text-[15px] font-medium text-(--rf-soft)">Sample wines</span></p>
         {persona ? <button type="button" aria-label={turns.length > 0 ? "Start over" : `${ASK_PERSONAS[persona].short}. Change who is asking`} onClick={() => pick(turns.length > 0 ? persona : null)} className="min-h-11 text-[15px] font-semibold underline decoration-1 underline-offset-4">{turns.length > 0 ? "Start over" : ASK_PERSONAS[persona].short}</button> : null}
       </header>
       {persona && persona !== "discover" && turns.length === 0 && undoable(recent) ? <p className="absolute inset-x-5 top-[calc(3.75rem+env(safe-area-inset-top))] z-20 mx-auto flex max-w-[87.5rem] items-center gap-3 text-[15px] font-medium lg:inset-x-10 lg:top-20">
@@ -134,8 +137,8 @@ function Done({ change, undo }: { change: Change; undo?: () => void }) {
         <span className={cn(bigNumber(`${left}`), "text-(--rf-red)")}>{left}</span>
         <span className="mt-2 block text-lg font-semibold leading-tight">{pour ? "ml left" : change.next.bottles === 1 ? "bottle left" : "bottles left"}</span>
       </p>
-      <motion.div layoutId={`bottle-${change.wine.id}`}><Bottle eager photo={photoFor(change.wine.colour, change.wine.id)} className="h-[41svh] w-auto max-w-none lg:h-[52svh]" /></motion.div>
-      {undo ? <button type="button" onClick={undo} className="col-span-2 min-h-14 lg:col-span-1 rounded-full bg-(--rf-white) px-7 text-[17px] font-semibold transition active:scale-95">Undo</button> : null}
+      <motion.div layoutId={`bottle-${change.wine.id}`}><Bottle eager photo={photoFor(change.wine.colour, change.wine.id)} className="h-[41svh] w-auto max-w-none [@media(max-height:640px)]:h-[30svh] lg:h-[52svh]" /></motion.div>
+      {undo ? <RedButton tone="field" onClick={undo} className="col-span-2 min-h-14 rounded-full bg-(--rf-white) px-7 text-[17px] lg:col-span-1">Undo</RedButton> : null}
     </div>
   );
 }

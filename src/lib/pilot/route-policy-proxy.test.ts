@@ -272,7 +272,6 @@ describe("candidate proxy containment", () => {
   it.each([
     "src/app/pilot/page.tsx",
     "src/app/pilot/receiving/page.tsx",
-    "src/app/pilot/design/red-field/page.tsx",
     "src/app/pilot/tour/page.tsx",
     "src/app/pilot/cellar/page.tsx",
     "src/app/pilot/start/page.tsx",

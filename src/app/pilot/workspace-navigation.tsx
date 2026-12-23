@@ -37,6 +37,7 @@ function EntryLinks({ entries, pathname }: { entries: NavigationEntry[]; pathnam
 
 export function WorkspaceNavigation() {
   const pathname = usePathname();
+  const onTour = pathname === "/pilot/tour" || pathname.startsWith("/pilot/tour/");
   const params = useSearchParams();
   const router = useRouter();
   const wide = useWideLayout();
@@ -59,7 +60,7 @@ export function WorkspaceNavigation() {
   }, []);
 
   useEffect(() => {
-    if (pathname === "/pilot/design" || pathname.startsWith("/pilot/design/")) return;
+    if (onTour) return;
     const controller = new AbortController();
     // A repeat read that fails must not take away a good answer for the same session: that would close
     // Ask Terroir, stop a question on its way and lose the one being typed.
@@ -74,7 +75,7 @@ export function WorkspaceNavigation() {
       if (response.ok && parsed.success) setState({ kind: "ready", sessionRevision, contexts: parsed.data.contexts }); else failed();
     }).catch(() => { if (!controller.signal.aborted) failed(); });
     return () => controller.abort();
-  }, [pathname, sessionRevision]);
+  }, [onTour, pathname, sessionRevision]);
 
   useRetryOnReconnect(state.kind === "unavailable", () => setSessionRevision((value) => value + 1));
 
@@ -89,11 +90,10 @@ export function WorkspaceNavigation() {
     if (requestWorkspaceNavigation(destination)) router.replace(destination);
   }, [destination, router]);
 
-  if (pathname === "/pilot/design" || pathname.startsWith("/pilot/design/")) return null;
+  // The tour brings its own header, and its wines belong to no workspace.
+  if (onTour) return null;
   const current = selectedWorkspace(contexts, params);
-  const onTour = pathname === "/pilot/tour" || pathname.startsWith("/pilot/tour/");
-  const showTourLink = !onTour
-    && (state.kind === "signed-out" || (state.kind === "ready" && !current));
+  const showTourLink = state.kind === "signed-out" || (state.kind === "ready" && !current);
   const askAvailable = ready && isAskAvailable(pathname, contexts);
   const manage = current ? manageEntries(current) : [];
   const ask = askAvailable ? <AskTerroirButton className="shell-ask focus-ring" /> : null;

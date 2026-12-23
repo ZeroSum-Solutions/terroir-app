@@ -11,7 +11,7 @@ export default function SetupPage() {
       <div className={`${styles.content} ${styles.prose}`}>
         <header className={styles.pageHead}>
           <h1 className="font-serif">Set up your restaurant</h1>
-          <p>Three short steps. You can leave and come back; what you saved stays saved.</p>
+          <p>Leave any time. What you saved stays saved.</p>
         </header>
         <Suspense fallback={<p role="status" className="text-control text-ink-soft">Loading your setup…</p>}>
           <SetupClient />
