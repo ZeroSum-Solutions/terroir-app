@@ -61,15 +61,16 @@ it("purges old POS evidence when only reconciliation permission is revoked while
 });
 
 it.each([
- [413,"This venue has more records than this screen can load at once"],
- [503,"Your access couldn’t be checked."],
-])("says why sales can’t be shown when the check on returning to the tab answers %i",async(status,words)=>{
+ [413,"This venue has more records than this screen can load at once",false],
+ [503,"Your access couldn’t be checked.",true],
+])("says why sales can’t be shown when the check on returning to the tab answers %i, and offers a retry only when it can help",async(status,words,retry)=>{
  let checking=false;
  vi.stubGlobal("fetch",vi.fn(async()=>checking?Response.json({error:"refused"},{status}):Response.json(workspace)));
  await mount();checking=true;
  await act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
  const shown=[...container.querySelectorAll("[role=status]")].filter(item=>!item.closest("[hidden]")).map(item=>item.textContent).join(" ");
  expect(shown).toContain(words);expect(shown).toContain("Anything you haven’t sent is still here.");expect(shown).not.toContain("Checking your access");
+ expect([...container.querySelectorAll("button")].some(item=>item.textContent==="Retry feature access")).toBe(retry);
 });
 
 it("keeps POS evidence hidden on a failed feature check even after stock succeeds, then restores its exact node on retry",async()=>{

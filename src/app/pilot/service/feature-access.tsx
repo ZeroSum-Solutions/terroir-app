@@ -9,7 +9,7 @@ import { createWorkspaceAccess, useWorkspaceAccess, useWorkspaceAllowed, Workspa
 export function FeatureAccessBoundary<T>({ verify, admitted, children, deniedMessage, onDenied, explain }: {
   verify: (signal: AbortSignal) => Promise<T>; admitted: (value: T) => boolean;
   children: (authority: T | undefined) => ReactNode; deniedMessage?: string; onDenied?: () => void;
-  /** Words for a failed check that has a known reason; null keeps the general ones. Must keep its identity. */
+  /** Words for a failed check that trying again can't change; no retry is offered. Null keeps the general ones. Must keep its identity. */
   explain?: (error: unknown) => string | null;
 }) {
   const parentCurrent = useWorkspaceAccess(), parentAllowed = useWorkspaceAllowed();
@@ -44,7 +44,7 @@ export function FeatureAccessBoundary<T>({ verify, admitted, children, deniedMes
   if (result.state === "denied") return <p role="status">{deniedMessage ?? "You no longer have access to this. Anything entered before can’t be reopened here."}</p>;
   const status = result.state === "unavailable" ? result.reason ?? "Your access couldn’t be checked." : result.purged ? "Checking your access…" : "Checking your access again.";
   return <><p role="status" hidden={allowed}>{result.purged ? status : `${status} Anything you haven’t sent is still here.`}</p>
-    {result.state === "unavailable" ? <PressButton onClick={() => recheck()}>Retry feature access</PressButton> : null}
+    {result.state === "unavailable" && !result.reason ? <PressButton onClick={() => recheck()}>Retry feature access</PressButton> : null}
     <div ref={surface} hidden={!allowed} inert={!allowed} aria-hidden={!allowed || undefined}>
       <WorkspaceAccessContext.Provider value={lease}>{result.purged ? null : children(result.authority)}</WorkspaceAccessContext.Provider>
     </div></>;
