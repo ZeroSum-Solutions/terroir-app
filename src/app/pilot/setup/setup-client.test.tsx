@@ -433,6 +433,208 @@ describe("restaurant setup", () => {
     expect([...container.querySelectorAll("details")].find((item) => item.querySelector("summary")?.textContent === "Type one wine")!.open).toBe(true);
   });
 
+  it("lets someone leave with a row still to fix, and shows that row when they come back", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const container = await mount();
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,,2020,750 ml"));
+    await act(async () => button(container, "Read these rows").click());
+    expect(container.textContent).toContain("1 row was not added");
+    expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
+    // Signing out clears what this tab keeps, and says itself why it was held.
+    expect(requestWorkspaceNavigation("sign-out")).toBe(false);
+    await leavePage();
+    const back = await mount();
+    const rows = field(back, "Rows to read");
+    expect(rows.value).toContain("Domaine Example,,2020,750 ml");
+    expect(rows.closest("details")!.open).toBe(true);
+  });
+
+  it("still holds the page while wines are being saved, and when this browser can't keep the rows", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }), "POST /api/pilot/setup/wines": never };
+    const container = await mount();
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,Village Rouge,2020,750 ml"));
+    await act(async () => button(container, "Read these rows").click());
+    expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    await act(async () => type(field(container, "Rows to read"), "Another"));
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("can't keep these wines");
+    full.mockRestore();
+    await act(async () => type(field(container, "Rows to read"), ""));
+    expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
+    await act(async () => button(container, "Save 1 wine").click());
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+    expect(container.querySelector("[role=alert]")?.textContent).toBe("Your wines are still being saved. Wait for the result.");
+  });
+
+  it("holds the page while a wine is half typed beside a pasted list, and says so where it was typed", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const container = await mount();
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,,2020,750 ml"));
+    await act(async () => type(field(container, "Producer"), "Half Typed Estate"));
+    const typing = field(container, "Producer").closest("details")!;
+    typing.open = false;
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+    expect(typing.querySelector("[role=alert]")?.textContent).toBe("This wine isn't on the review list yet. Add it, or clear its boxes, then leave.");
+    expect(typing.open).toBe(true);
+    // Clearing the boxes is enough, the bottle size too, and the words go with them.
+    await act(async () => type(field(container, "Producer"), ""));
+    await act(async () => type(field(container, "Bottle size"), ""));
+    expect(typing.querySelector("[role=alert]")).toBeNull();
+    expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
+    await act(async () => type(field(container, "Bottle size"), "1.5 L"));
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+  });
+
+  it("brings the reason into view each time leaving is held", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }), "POST /api/pilot/setup/wines": never };
+    const seen: string[] = [];
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value(this: HTMLElement) { seen.push(this.textContent ?? ""); } });
+    try {
+      const container = await mount();
+      await act(async () => type(field(container, "Producer"), "Half Typed Estate"));
+      for (const times of [1, 2]) {
+        await act(async () => { requestWorkspaceNavigation("/pilot/service"); });
+        expect(seen).toHaveLength(times);
+      }
+      expect(seen[1]).toContain("isn't on the review list yet");
+      await act(async () => type(field(container, "Wine"), "Rouge"));
+      await act(async () => button(container, "Add to the review list").click());
+      await act(async () => button(container, "Save 1 wine").click());
+      expect(seen).toHaveLength(2);
+      await act(async () => { requestWorkspaceNavigation("/pilot/service"); });
+      expect(seen[2]).toContain("still being saved");
+    } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+  });
+
+  it.each(["Set this venue's time zone and currency", "Give your team access"])("asks before the link \"%s\" leaves something unfinished", async (words) => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const container = await mount();
+    const link = [...container.querySelectorAll("a")].find((item) => item.textContent === words)!;
+    const follow = async (how: MouseEventInit = {}) => {
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true, ...how });
+      let held = false;
+      const stop = (event: Event) => { held = event.defaultPrevented; event.preventDefault(); };
+      window.addEventListener("click", stop, { once: true });
+      await act(async () => { link.dispatchEvent(click); });
+      return held;
+    };
+    expect(await follow()).toBe(false);
+    await act(async () => type(field(container, "Producer"), "Half Typed Estate"));
+    expect(await follow()).toBe(true);
+    // A click that opens a new tab leaves nothing.
+    for (const how of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) expect(await follow(how)).toBe(false);
+  });
+
+  it("keeps saying a save may have gone through while rows are pasted and leaving is held", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }), "POST /api/pilot/setup/wines": () => Promise.reject(new TypeError("offline")) };
+    const container = await mount();
+    const says = (words: string) => [...container.querySelectorAll("[role=alert]")].filter((item) => item.textContent?.includes(words)).length;
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,Village Rouge,2020,750 ml"));
+    await act(async () => button(container, "Read these rows").click());
+    await act(async () => button(container, "Save 1 wine").click()); await settle();
+    expect(says("don't know if this was saved")).toBe(1);
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    await act(async () => type(field(container, "Rows to read"), "Another"));
+    expect(says("don't know if this was saved")).toBe(1);
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+    expect([says("don't know if this was saved"), says("can't keep these wines")]).toEqual([1, 1]);
+    // Editing answers only the reason for holding the page.
+    await act(async () => type(field(container, "Rows to read"), "Another one"));
+    expect([says("don't know if this was saved"), says("can't keep these wines")]).toEqual([1, 0]);
+    full.mockRestore();
+    routes["POST /api/pilot/setup/wines"] = never;
+    await act(async () => button(container, "Save 1 wine").click());
+    expect(says("don't know if this was saved")).toBe(0);
+  });
+
+  it("gives one reason and one scroll when a half-typed wine and full storage both hold the page, the wine first", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const seen: string[] = [];
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value(this: HTMLElement) { seen.push(this.textContent ?? ""); } });
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    try {
+      const container = await mount();
+      const leave = () => act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+      // Whichever box was typed in last, the order is the same.
+      for (const [label, value] of [["Rows to read", "Another"], ["Producer", "Half Typed Estate"], ["Rows to read", "Another one"], ["Wine", "Rouge"]]) {
+        await act(async () => type(field(container, label), value));
+        if (field(container, "Producer").value === "") continue;
+        seen.length = 0; await leave();
+        expect(seen).toEqual([expect.stringContaining("isn't on the review list yet")]);
+        expect(container.querySelectorAll("[role=alert]")).toHaveLength(1);
+      }
+      for (const label of ["Producer", "Wine"]) await act(async () => type(field(container, label), ""));
+      seen.length = 0; await leave();
+      expect(seen).toEqual([expect.stringContaining("can't keep these wines")]);
+    } finally { full.mockRestore(); Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+  });
+
+  it.each([
+    ["a half-typed wine", ["Producer"]],
+    ["pasted rows", ["Rows to read"]],
+    ["a venue's new name and rooms", ["Venue name", "Add rooms"]],
+    ["another venue", ["New venue name", "Its rooms"]],
+    ["a new restaurant", ["Restaurant name", "First venue"]],
+  ])("lets someone clear %s, then leave or sign out, when the account check fails", async (what, labels) => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    if (what === "a new restaurant") routes["GET /api/pilot/setup"] = () => Response.json(empty);
+    const container = await mount(), working = routes["GET /api/pilot/setup"];
+    const before = labels.map((label) => field(container, label).value);
+    for (const label of labels) await act(async () => type(field(container, label), "Half typed"));
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await act(async () => { visibilityCheck(); }); await settle();
+    await act(async () => { expect(requestWorkspaceNavigation("sign-out")).toBe(false); });
+    await act(async () => button(visible(container), "Clear what I typed") && button(container, "Clear what I typed").click());
+    for (const place of ["/pilot/service", "sign-out"]) expect(requestWorkspaceNavigation(place)).toBe(true);
+    expect(sessionStorage.length).toBe(0);
+    routes["GET /api/pilot/setup"] = working;
+    await act(async () => button(container, "Try again").click()); await settle();
+    expect(labels.map((label) => field(container, label).value)).toEqual(before);
+  });
+
+  it.each([
+    ["succeeds", () => Response.json({ version: 1, kind: "add_wines", businessId: id(1), venueId: id(2), wines: [], added: 1, alreadyListed: 0, listedAgain: 0, replayed: false }), "Saved to the wine list: 1 added."],
+    ["fails", () => Response.json({ message: "The save got no answer." }, { status: 503 }), "The save got no answer."],
+  ])("still holds the page for a save on its way after clearing, and says how it ended when it %s", async (_how, reply, words) => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    let answer: (value: Response) => void = () => undefined;
+    routes["POST /api/pilot/setup/wines"] = () => new Promise<Response>((done) => { answer = done; });
+    const container = await mount(), working = routes["GET /api/pilot/setup"];
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,Village Rouge,2020,750 ml\n,No producer,2020,750 ml"));
+    await act(async () => button(container, "Read these rows").click());
+    await act(async () => type(field(container, "Producer"), "Half Typed Estate"));
+    await act(async () => button(container, "Save 1 wine").click());
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await act(async () => { visibilityCheck(); }); await settle();
+    await act(async () => button(container, "Clear what I typed").click());
+    for (const place of ["/pilot/service", "sign-out"]) await act(async () => { expect(requestWorkspaceNavigation(place)).toBe(false); });
+    routes["GET /api/pilot/setup"] = working;
+    await act(async () => button(container, "Try again").click()); await settle();
+    expect(visible(container).textContent).toContain("Your wines are still being saved.");
+    await act(async () => answer(reply())); await settle();
+    expect(visible(container).textContent).toContain(words);
+    expect(visible(container).textContent).not.toContain("still being saved");
+    // The answer brings nothing cleared back.
+    expect([field(container, "Rows to read").value, field(container, "Producer").value]).toEqual(["", ""]);
+    expect(requestWorkspaceNavigation("sign-out")).toBe(true);
+  });
+
+  it("clears an unknown save outcome with the wines it was about", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    routes["POST /api/pilot/setup/wines"] = () => Promise.reject(new TypeError("offline"));
+    const container = await mount();
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,Village Rouge,2020,750 ml"));
+    await act(async () => button(container, "Read these rows").click());
+    await act(async () => button(container, "Save 1 wine").click()); await settle();
+    expect(container.textContent).toContain("don't know if this was saved");
+    routes["GET /api/pilot/setup"] = () => Response.json({ message: "Setup is busy." }, { status: 503 });
+    await act(async () => { visibilityCheck(); }); await settle();
+    await act(async () => button(container, "Clear what I typed").click());
+    expect(container.textContent).not.toContain("don't know if this was saved");
+    expect(requestWorkspaceNavigation("sign-out")).toBe(true);
+  });
+
   it("lets an owner of two restaurants choose which one to set up, and names it", async () => {
     const second = { businessId: id(4), businessName: "Second Table", venues: [{ ...venue, venueId: id(5), venueName: "Patio" }] };
     routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, owned: [...owned.owned, second] }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };

@@ -174,11 +174,18 @@ export function useAnswerGuard(): () => () => boolean {
   }, []);
 }
 
-/** Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. */
-export function useLeaveGuard(dirty: boolean): void {
+/**
+ * Holds the page while unsaved typing or a send is in progress, the same way other pilot drafts do. A form whose
+ * typing is kept in this tab passes `hold`: it is asked on each in-app link, and says why when it answers true.
+ * Signing out clears what the tab keeps, so that is always held; the sign-out button says why itself.
+ */
+export function useLeaveGuard(dirty: boolean, hold?: () => boolean): void {
   useEffect(() => {
     if (!dirty) return;
-    const guard = (event: Event) => event.preventDefault();
+    const guard = (event: Event) => {
+      const signingOut = event instanceof CustomEvent && event.detail?.destination === "sign-out";
+      if (signingOut || !hold || hold()) event.preventDefault();
+    };
     const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("terroir:workspace-navigation", guard);
     window.addEventListener("beforeunload", unload);
@@ -186,7 +193,36 @@ export function useLeaveGuard(dirty: boolean): void {
       window.removeEventListener("terroir:workspace-navigation", guard);
       window.removeEventListener("beforeunload", unload);
     };
-  }, [dirty]);
+  }, [dirty, hold]);
+}
+
+/**
+ * For the words that say why leaving was held: put `reason` on them and call `show` with each refusal. They come into
+ * view once they are drawn, out of a folded section too.
+ */
+export function useHeldReason() {
+  const reason = useRef<HTMLParagraphElement>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (refusals === 0 || !reason.current) return;
+    const folded = reason.current.closest("details");
+    if (folded) folded.open = true;
+    reason.current.scrollIntoView?.({ block: "nearest" });
+  }, [refusals]);
+  return { reason, show: useCallback(() => setRefusals((value) => value + 1), []) };
+}
+
+/**
+ * Runs `clear` when the person asks to drop what they typed, which is when `cleared` grows. A form clears its own
+ * fields and stays on the page, so a send on its way still holds it and still gets its answer.
+ */
+export function useOnClear(cleared: number, clear: () => void): void {
+  const seen = useRef(cleared);
+  useEffect(() => {
+    if (seen.current === cleared) return;
+    seen.current = cleared;
+    clear();
+  });
 }
 
 /** One place name per line; blank lines are ignored. */
