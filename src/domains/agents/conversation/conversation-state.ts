@@ -128,7 +128,9 @@ export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: numbe
   ]);
 }
 
-export type StoredConversation = Readonly<{ id: string; lastTurn: number; turns: StoredTurn[] }>;
+/** A turn as a reload returns it. `overdue` marks one left unfinished for so long that its first attempt is presumed lost. */
+export type ReloadableTurn = StoredTurn & Readonly<{ overdue?: true }>;
+export type StoredConversation = Readonly<{ id: string; lastTurn: number; turns: ReloadableTurn[] }>;
 
 /** One of the caller's chats as the list shows it. `startKey` is the key the caller's own browser made for it. */
 export type StoredChat = Readonly<{ id: string; startKey: string; createdAt: string; lastTurn: number; firstQuestion: string }>;
@@ -211,9 +213,9 @@ export type ConversationStore = {
   /** The newest answered turns before `beforeTurn` (at most HISTORY_TURN_LIMIT), for model history. */
   history(scope: ConversationScope, conversationId: string, beforeTurn: number): Promise<StoredTurn[]>;
   /** How one turn stands, by its number, or null when the caller has no such turn. */
-  find(scope: ConversationScope, conversationId: string, turn: number): Promise<Omit<StoredTurnState, "admittedAt"> | null>;
-  /** The newest `limit` turns, oldest first, or null when the caller has no such conversation. */
-  read(scope: ConversationScope, conversationId: string, limit: number): Promise<StoredConversation | null>;
+  find(scope: ConversationScope, conversationId: string, turn: number): Promise<(Omit<StoredTurnState, "admittedAt"> & Pick<StoredTurn, "personText">) | null>;
+  /** The newest `limit` turns, or the newest before `beforeTurn`, oldest first; null when the caller has no such conversation. */
+  read(scope: ConversationScope, conversationId: string, limit: number, beforeTurn?: number): Promise<StoredConversation | null>;
   /** The caller's newest `limit` chats in this venue, newest first. */
   list(scope: ConversationScope, limit: number): Promise<StoredChat[]>;
   /** Deletes the caller's conversation and its turns; proposals and stock are untouched. */

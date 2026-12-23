@@ -1,4 +1,4 @@
-import { ConversationStoreFault, createConversationStore } from "@/adapters/agents/conversation-store";
+import { createConversationStore } from "@/adapters/agents/conversation-store";
 import type { VenueScope } from "@/domains/agents";
 import {
   ADMISSION_REFUSALS, FAILED_TURN, TURN_UNSURE_TEXT, canonicalId, historyFromTurns, requestHash, resolveConversationClaim,
@@ -17,10 +17,12 @@ import {
   ASSISTANT_UNAVAILABLE, CONVERSATION_UNAVAILABLE, conversationErrorResponse, storedTurnJson,
 } from "../conversations/conversation-http";
 import { resolveTurnAssistant, type TurnAssistant } from "./assistant";
-import { earlierProposal } from "./earlier-proposal";
-import { LOOKUP_LIMIT_MS, STORE_LIMIT_MS, TURN_DEADLINE_MS, WRITE_LIMIT_MS, startDeadline, within } from "./turn-deadline";
+import { lookUpProposal } from "./earlier-proposal";
+import { recoverTurn } from "./recover-turn";
+import { stored } from "./store-call";
+import { TURN_DEADLINE_MS, WRITE_LIMIT_MS, startDeadline } from "./turn-deadline";
 import { createTurnLimiter, limitedResponse, type TurnLimiter, type TurnPlace } from "./turn-limits";
-import { turnRequestSchema, type TurnRequest } from "./turn-request";
+import { recoverRequestSchema, turnRequestSchema, type TurnRequest } from "./turn-request";
 import { logTraceSink, newTraceId, writeTrace, type TurnTraceSink } from "./turn-trace-sink";
 import { lazyTurnWriter, type OpenWriter, type TurnWriter } from "./turn-writer";
 
@@ -50,10 +52,6 @@ function contextMatches(context: Readonly<TurnContext>, expected: Expected): boo
 }
 
 type TurnKey = Readonly<{ conversationId: string; turn: number; requestHash: string }>;
-
-/** One conversation-store call that no turn deadline covers. One that hangs is a fault like any other. */
-const stored = <T>(call: () => Promise<T>): Promise<T> => within(STORE_LIMIT_MS, call,
-  () => new ConversationStoreFault("timeout", { cause: Object.assign(new Error("timeout"), { name: "TimeoutError" }) }));
 
 /** Marks an admitted turn failed after an error; the original error is what the caller sees. */
 async function failQuietly(store: ConversationStore, scope: Readonly<VenueScope>, key: TurnKey): Promise<void> {
@@ -110,7 +108,7 @@ type Turn = Readonly<{
 }>;
 
 /** Marks a found proposal when the simpler assistant prepared it, as the turn itself would have. */
-function preparedBy(model: TurnAssistant["model"], found: Awaited<ReturnType<typeof lookUpProposal>>) {
+function preparedBy(model: TurnAssistant["model"], found: Awaited<ReturnType<typeof madeBy>>) {
   if (!found || found === "unknown") return found;
   try {
     return model.report?.().simpler === true ? { ...found, simpler: true as const } : found;
@@ -119,9 +117,7 @@ function preparedBy(model: TurnAssistant["model"], found: Awaited<ReturnType<typ
   }
 }
 
-/** The proposal this turn may have made, or "unknown" when it can't be found out in time. */
-const lookUpProposal = ({ request, owner, key }: Turn) => within(LOOKUP_LIMIT_MS, () => earlierProposal(request.client, owner, key),
-  () => new Error("proposal_lookup_timeout")).catch(() => "unknown" as const);
+const madeBy = ({ request, owner, key }: Turn) => lookUpProposal(request.client, owner, key);
 
 /** History, context and the model loop, or the response to send when no context could be built. The signal ends any of them. */
 async function answerFrom(turn: Turn, writer: TurnWriter): Promise<TurnResult | Response> {
@@ -157,7 +153,7 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
     return { response: proposalJson({ ...reply, result, message }), outcome };
   };
   // A turn run again may have prepared something before its first attempt was lost. Then that is its outcome.
-  const earlier = readmitted ? await lookUpProposal(turn) : null;
+  const earlier = readmitted ? await madeBy(turn) : null;
   if (earlier && earlier !== "unknown") return finish(earlier, turnResultMessage(earlier), "earlier_proposal");
   // Running it again could end in words that say nothing of the proposal that may be waiting on Today.
   if (earlier === "unknown") {
@@ -177,7 +173,7 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
     }
     // The database may have saved a proposal whose reply was lost. Asking again would prepare a second one.
     const lost = ran.kind === "failed" && ran.reason === "proposal_unavailable" && writer.sent()
-      ? preparedBy(turn.assistant.model, await lookUpProposal(turn)) ?? (writer.gaveUp() ? "unknown" as const : null) : null;
+      ? preparedBy(turn.assistant.model, await madeBy(turn)) ?? (writer.gaveUp() ? "unknown" as const : null) : null;
     result = lost && lost !== "unknown" ? lost : ran;
     outcome = outcomeOf(result);
     message = lost === "unknown" ? TURN_UNSURE_TEXT : turnResultMessage(result);
@@ -215,11 +211,17 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
  * turn asked for again is still given its outcome. A turn that runs out of time
  * is stored as failed (turn-deadline.ts). Each admitted turn leaves one line with
  * no words or ids in it (turn-trace.ts).
+ *
+ * A body with `recover` ends a turn that was left unfinished, without running it
+ * again (recover-turn.ts).
  */
 export async function handleTurn(request: Request, openWriter: OpenWriter, options: TurnHandlerOptions = {}): Promise<Response> {
   return withProposalScope(request, async (resolved) => {
     const { client, scope, actorUserId, actorId } = resolved;
-    const parsed = turnRequestSchema.safeParse(await readPilotJson(request));
+    const sent = await readPilotJson(request);
+    const recovery = recoverRequestSchema.safeParse(sent);
+    if (recovery.success) return recoverTurn(resolved, recovery.data);
+    const parsed = turnRequestSchema.safeParse(sent);
     if (!parsed.success) return pilotJson("Check the message details.", 400);
     const assistant = resolveTurnAssistant(client);
     if (!assistant) { noteFailure(null, "ASSISTANT_NOT_CONFIGURED"); return pilotJson("The assistant is not configured.", 503); }

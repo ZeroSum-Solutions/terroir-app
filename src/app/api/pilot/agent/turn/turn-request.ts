@@ -35,3 +35,9 @@ export const turnRequestSchema = z.strictObject({
 }).refine((body) => (body.conversationId === undefined) !== (body.startKey === undefined), "conversationId or startKey")
   .refine((body) => body.startKey === undefined || body.turn === 1, "a startKey begins at turn 1");
 export type TurnRequest = z.infer<typeof turnRequestSchema>;
+
+/** Ends a turn that was left unfinished, by its number alone: the stored turn holds everything else. */
+export const recoverRequestSchema = z.strictObject({
+  conversationId: agentId.transform(canonicalId), turn: z.number().int().min(1).max(10_000), recover: z.literal(true),
+});
+export type RecoverRequest = z.infer<typeof recoverRequestSchema>;

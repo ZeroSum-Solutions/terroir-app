@@ -12,6 +12,8 @@ function failure(code: string | undefined): BatchFailure {
   if (code === "PT409") return "batch_review_required";
   return ["22023", "23505", "23514"].includes(code ?? "") ? "batch_rejected" : "batch_uncertain";
 }
+// Migration 0184 closed both commands to everyone, so today every call ends as batch_denied. 0184 says what must be fixed
+// before the batch screens open them again.
 export async function commitBatch(client: ReceivingDb, value: BatchRequest): Promise<BatchReceipt> {
   const request = batchRequestSchema.parse(value);
   const { data, error } = await client.rpc(
