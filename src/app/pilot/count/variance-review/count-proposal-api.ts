@@ -41,6 +41,8 @@ export const STALE_VERSION_CODES = new Set<string>([
   "AGENT_COUNT_BASIS_CHANGED",
   "AGENT_PROPOSAL_DIGEST_MISMATCH",
   "AGENT_PROPOSAL_CLOSED",
+  "AGENT_PROPOSAL_ALREADY_UNDONE",
+  "AGENT_COUNT_UNDO_UNAVAILABLE",
 ]);
 
 export function buildProposalQuery(selection?: VenueSelection, extra?: Record<string, string>): string {
