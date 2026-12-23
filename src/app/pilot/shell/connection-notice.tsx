@@ -14,12 +14,13 @@ function watchConnection(changed: () => void) {
  * Says when the device reports no connection. That report is only a hint, so nothing is disabled or
  * held back because of it. The status region is always there, so screen readers hear the words arrive.
  * It takes its own space and stays in view while scrolling; lit-rack.css keeps focused fields clear of it.
+ * On a short window, or on a screen with its own sticky header (the tour), it scrolls away instead.
  */
 export function ConnectionNotice() {
   const offline = useSyncExternalStore(watchConnection, () => navigator.onLine === false, () => false);
   return (
     <div role="status" data-offline={offline ? "true" : undefined}
-      className="sticky top-0 z-[var(--z-sticky)] [@media(max-height:480px)]:static">
+      className="sticky top-0 z-[var(--z-sticky)] [@media(max-height:480px)]:static [&:has(~*_header.sticky)]:static">
       {offline ? <p className="border-b border-rule-strong bg-surface px-md pb-sm pt-[max(var(--spacing-sm),var(--safe-top))] text-body-sm font-medium text-ink shadow-card">{OFFLINE_WORDS}</p> : null}
     </div>
   );
