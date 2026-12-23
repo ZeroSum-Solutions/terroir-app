@@ -168,6 +168,7 @@ select pg_temp.recount(34,'plain',0);
 select is(pg_temp.send(33,pg_temp.reverse('plain')),pg_temp.r('plain-back'),'the same key returns its first answer after a later count');
 select pg_temp.deliver(41,'typo',8);
 insert into correct_results values('fixed',pg_temp.send(43,pg_temp.replace('typo',1,6)));
+select is(pg_temp.stock('typo')||' '||pg_temp.counts_again('typo'),'0 0 false','a replaced delivery is not offered for a count');
 select pg_temp.recount(44,'typo',0);
 insert into correct_results values('fixed-back',pg_temp.send(46,pg_temp.reverse('fixed')));
 select is(pg_temp.stock('fixed'),'0 0','a count of the emptied original says nothing about a replacement with another number');
