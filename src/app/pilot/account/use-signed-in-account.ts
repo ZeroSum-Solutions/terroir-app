@@ -47,7 +47,7 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
       if (controller.signal.aborted) return;
       const check = sent || startCheck();
       // Another screen's newer check was answered first, so this one asks again.
-      if (isOvertaken(check, next.kind === "ready" ? next.account.accountId : null)) return setRevision((value) => value + 1);
+      if (isOvertaken(check)) return setRevision((value) => value + 1);
       // Someone else than before starts every screen over, through the listener above.
       if (next.kind === "ready" && !confirmAccount(next.account.accountId, check)) return;
       // Setup typing another account left in this tab goes; this account's own stays.

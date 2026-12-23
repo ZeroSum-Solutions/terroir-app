@@ -26,10 +26,10 @@ export const sessionCount = (): number => sessions;
 
 export const startCheck = (): number => ++checks;
 export const checksStarted = (): number => checks;
-/** Notes an answer, unless a check started after it was answered first and this one says something else: it is out of date. */
-export function isOvertaken(check: number, accountId: string | null): boolean {
-  if (check < answered && (accountId === null || accountId !== confirmed)) return true;
-  answered = Math.max(answered, check);
+/** Notes an answer, unless a check started after it was answered first: this one is then out of date, whatever it says. */
+export function isOvertaken(check: number): boolean {
+  if (check < answered) return true;
+  answered = check;
   return false;
 }
 /** Calls `listener` when a page that knew no one learns who is here, with the number of the check that told. */

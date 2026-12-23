@@ -147,6 +147,36 @@ describe("an account answer that a newer check overtook", () => {
     expect(changes).not.toHaveBeenCalled(); expect(sessionStorage.getItem(DRAFT)).toBe("typed");
   });
 
+  /** Both screens check again after a return to the tab. The Account page's newer check is answered first. */
+  async function bothCheck(newer: Response) {
+    account = person(FIRST);
+    await show("/pilot/account");
+    const menu = held(), page = held(), waiting = [menu, page]; account = () => waiting.shift()!.answer();
+    await cameBack();
+    reads = 0;
+    await page.reply(newer);
+    return menu;
+  }
+
+  it.each([["an ended sign-in", ended], ["a failure", refused]])("doesn't bring back the person before when the newer check found %s", async (_, newer) => {
+    const menu = await bothCheck(newer());
+    sessionStorage.setItem(DRAFT, "typed");
+    const again = held(); account = again.answer;
+    await menu.reply(person(FIRST)());
+    expect(email()).toBe("Checking…"); expect(container.textContent).not.toContain("first@example.test");
+    expect(sessionStorage.getItem(DRAFT)).toBe("typed");
+    await again.reply(newer());
+    expect(container.textContent).not.toContain("first@example.test"); expect(reads).toBe(1);
+  });
+
+  it("is asked again once for the same person, and both screens settle", async () => {
+    const menu = await bothCheck(person(FIRST)());
+    account = person(FIRST);
+    await menu.reply(person(FIRST)());
+    expect(reads).toBe(1); expect(email()).toBe("first@example.test");
+    expect(container.querySelector('[data-testid="account-email"]')!.textContent).toBe("first@example.test");
+  });
+
   it("settles as unavailable when a check never got to be sent", async () => {
     account = person(FIRST);
     await show("/pilot/today");
