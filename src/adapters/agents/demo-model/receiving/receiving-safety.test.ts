@@ -91,11 +91,15 @@ describe("a wine that only resembles the one said", () => {
 });
 
 describe("a place said with a delivery", () => {
-  it.each(["Receive 6 bottles of Nebbiolo in the cellar", "Receive 6 bottles of Nebbiolo to Rack 2 ref INV-4", "Receive 0 bottles of Nebbiolo into the back bar"])("is answered, never dropped: %s", async (text) => {
+  it.each(["Receive 6 bottles of Nebbiolo in the cellar", "Receive 6 bottles of Nebbiolo to Rack 2, ref INV-4", "Receive 0 bottles of Nebbiolo into the back bar"])("is answered, never dropped: %s", async (text) => {
     const { said, sent } = await talk(listing(NEBBIOLO), text, "Nebbiolo");
     expect(said[0]).toMatch(/^Every delivery is recorded in Venue stock/);
     expect(said[0]).toMatch(/say it again without “(?:in the cellar|to Rack 2|into the back bar)”/);
     expect(sent).toEqual([]);
+  });
+
+  it("takes Venue stock, where every delivery goes", async () => {
+    expect((await talk(listing(NEBBIOLO), "Receive 6 bottles of Nebbiolo in Venue stock ref INV-4")).sent).toEqual([expect.objectContaining({ packageCount: "6", sourceRef: "INV-4" })]);
   });
 
   it("leaves a wine whose name holds such words alone", async () => {

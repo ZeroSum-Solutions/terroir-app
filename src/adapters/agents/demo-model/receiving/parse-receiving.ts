@@ -94,7 +94,8 @@ export function parseReceivingIntent(raw: string): ReceivingIntentDraft | null {
 
   const rawQuantity = match[1];
   const { unit, packageKind } = parseUnitToken(match[2]);
-  const details = parseWineDetails(match[3]);
+  // Venue stock is where every delivery goes, so saying it asks for nothing else.
+  const details = parseWineDetails(match[3].replace(/\s+(?:in|into|to)\s+(?:the\s+)?venue\s+stock\b/i, ""));
   if (!details.wineQuery) return null;
 
   return {
@@ -118,6 +119,6 @@ const PLACE = /(?:^|\s)((?:in(?:to)?|to|at|on(?:to)?)\s+(?!\d)(?:(?:the|our|my)\
 
 /** The place a delivery was said to go to, when no wine on the list has those words in its name: "in the cellar". */
 export function placeSaid(wineQuery: string, isName: (words: string) => boolean): string | undefined {
-  const words = PLACE.exec(wineQuery)?.[1];
+  const words = PLACE.exec(wineQuery)?.[1].replace(/[\s,;.]+$/, "");
   return words === undefined || isName(words) ? undefined : words;
 }

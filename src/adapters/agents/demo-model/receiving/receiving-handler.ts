@@ -178,7 +178,7 @@ export function handleReceivingStep(input: ModelInput, intent: ReceivingIntentDr
 
   const place = placeSaid(intent.wineQuery, (said) => wines.some((wine) => fitsWords(wine.wine, said)));
   if (place !== undefined) {
-    return { kind: "say", text: `Every delivery is recorded in Venue stock, so one can’t be prepared here for “${place}”. No delivery was prepared. To record it in Venue stock, say it again without “${place}”.` };
+    return { kind: "say", text: `Every delivery is recorded in Venue stock when you confirm it, so “${place}” can’t be used here. No delivery was prepared. To record it in Venue stock, say it again without “${place}”.` };
   }
   const only = settled && "target" in settled ? settled.target : undefined;
   if (!Number.isInteger(intent.quantity) || intent.quantity < 1 || intent.quantity > MAX_PACKAGE_COUNT || (only && holdsNumber(intent, only))) {
