@@ -4,8 +4,9 @@ import { z } from "zod";
 // Leaf modules only, not the agents or conversation barrels: the store live suite
 // runs through the live-suite admission scan, which walks every local import.
 import {
-  ConversationRefusal, HISTORY_TURN_LIMIT,
-  type BeginResult, type ConversationRefusalCode, type ConversationScope, type ConversationStore, type StoredConversation, type StoredTurn,
+  ConversationRefusal, HISTORY_TURN_LIMIT, chatQuestion,
+  type BeginResult, type ConversationRefusalCode, type ConversationScope, type ConversationStore,
+  type StoredChat, type StoredConversation, type StoredTurn,
 } from "@/domains/agents/conversation/conversation-state";
 import { PROPOSAL_ERROR_CODES, ProposalError, type ProposalErrorCode } from "@/domains/agents/proposal";
 
@@ -63,7 +64,13 @@ const turnRowSchema = z.object({
   turn: turnNumber, status, person_text: z.string(), reply_text: z.string().nullable(),
   result_kind: resultKind.nullable(), proposal_id: uuid.nullable(),
 });
+const turnStateSchema = z.object({ status, request_hash: z.string() });
 const conversationRowSchema = z.object({ id: uuid, last_turn: z.number().int().min(0) });
+const chatRowSchema = z.object({
+  id: uuid, start_key: uuid, last_turn: z.number().int().min(0), created_at: z.string().min(1),
+  business_id: uuid, venue_id: uuid,
+});
+const firstQuestionSchema = z.object({ conversation_id: uuid, person_text: z.string() });
 const TURN_COLUMNS = "turn,status,person_text,reply_text,result_kind,proposal_id";
 
 const toTurn = (row: z.infer<typeof turnRowSchema>): StoredTurn => ({
@@ -143,12 +150,35 @@ export function createConversationStore(client: ConversationStoreClient): Conver
         .order("turn", { ascending: false }).limit(HISTORY_TURN_LIMIT), z.array(turnRowSchema).max(HISTORY_TURN_LIMIT));
       return rows.map(toTurn).reverse();
     },
+    find: async (scope, conversationId, turn) => {
+      const conversation = await readScopedConversation(client, scope, conversationId);
+      if (!conversation) return null;
+      const row = await read(client.from("agent_conversation_turns").select("status,request_hash")
+        .eq("conversation_id", conversation.id).eq("turn", turn).maybeSingle(), turnStateSchema.nullable());
+      return row && { status: row.status, requestHash: row.request_hash };
+    },
     read: async (scope, conversationId, limit): Promise<StoredConversation | null> => {
       const conversation = await readScopedConversation(client, scope, conversationId);
       if (!conversation) return null;
       const rows = await read(client.from("agent_conversation_turns").select(TURN_COLUMNS)
         .eq("conversation_id", conversation.id).order("turn", { ascending: false }).limit(limit), z.array(turnRowSchema).max(limit));
       return { id: conversation.id, lastTurn: conversation.last_turn, turns: rows.map(toTurn).reverse() };
+    },
+    list: async (scope, limit): Promise<StoredChat[]> => {
+      const rows = await read(client.from("agent_conversations").select("id,start_key,last_turn,created_at,business_id,venue_id")
+        .eq("business_id", scope.businessId).eq("venue_id", scope.venueId)
+        .order("created_at", { ascending: false }).order("id", { ascending: true }).limit(limit), z.array(chatRowSchema).max(limit));
+      const here = rows.filter((row) => row.business_id === scope.businessId.toLowerCase() && row.venue_id === scope.venueId.toLowerCase());
+      if (here.length === 0) return [];
+      const questions = await read(client.from("agent_conversation_turns").select("conversation_id,person_text")
+        .eq("turn", 1).in("conversation_id", here.map((row) => row.id)).limit(limit), z.array(firstQuestionSchema).max(limit));
+      const first = new Map(questions.map((row) => [row.conversation_id, row.person_text]));
+      // A chat forgotten between the two reads has no first question any more, so it is left out.
+      return here.flatMap((row) => {
+        const question = first.get(row.id);
+        return question === undefined ? [] : [{ id: row.id, startKey: row.start_key, createdAt: row.created_at,
+          lastTurn: row.last_turn, firstQuestion: chatQuestion(question) }];
+      });
     },
     forget: async (scope, conversationId) =>
       (await call(client, "pilot_agent_conversation_forget", { ...scoped(scope), p_conversation_id: conversationId }, forgetSchema)).forgotten,

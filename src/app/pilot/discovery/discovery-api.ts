@@ -1,12 +1,15 @@
 import { z } from "zod";
+import { readFetch } from "@/lib/pilot/read-fetch";
 import { adviceWorkspaceSchema,adviceResultSchema,recheckResultSchema,assertionReceiptSchema,adviceScopeSchema,sameAdviceScope,matchesAssertion,adviceQuery,adviceRequestSchema,recheckRequestSchema,assertionRequestSchema,type AdviceScope,type AdviceRequest,type AssertionRequest } from "@/domains/pilot/advice/contract";
 async function responseValue<T>(response:Response,schema:z.ZodType<T>,message:string):Promise<T>{
   const parsed=schema.safeParse(await response.json().catch(()=>null));
   if(!parsed.success)throw new Error(message);return parsed.data;
 }
+/** The server answered and said no: signed out, no access, or no place chosen. Asking again gets the same answer. */
+export class DiscoveryRefusedError extends Error {}
 export async function loadDiscovery(query:string,signal?:AbortSignal){
-  const response=await fetch(`/api/pilot/discovery${query}`,{cache:"no-store",signal});
-  if(!response.ok)throw new Error(response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":"Choose where to look in the menu, then try again.");
+  const response=await readFetch(`/api/pilot/discovery${query}`,{cache:"no-store",signal});
+  if(!response.ok)throw new (response.status<500?DiscoveryRefusedError:Error)(response.status===401?"Sign in to see the wines in stock.":response.status===403?"This account can't see stock here. Ask an owner to check your role.":"Choose where to look in the menu, then try again.");
   const value=await responseValue(response,adviceWorkspaceSchema,"The stock list couldn't be read. Try again.");
   const params=new URLSearchParams(query);const expected=value.scope.venueId===null?{tenantId:value.scope.tenantId}:{businessId:value.scope.tenantId,venueId:value.scope.venueId};
   for(const key of ["tenantId","businessId","venueId"]){const selected=params.getAll(key);if(selected.length&&(selected.length!==1||selected[0]!==expected[key as keyof typeof expected]))throw new Error("The stock list came back for a different place. Try again.");}return value;
@@ -17,8 +20,12 @@ export async function requestAdvice(value:AdviceRequest){
   const response=await fetch(`/api/pilot/discovery/advice${adviceQuery(request.scope)}`,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body});
   if(!response.ok)throw new Error("Advice is unavailable. Your stock remains unchanged.");
   const message="Advice response does not match this request.";const result=await responseValue(response,adviceResultSchema,message);
-  const sent=new Set(request.context.map(c=>c.packageId));
-  if(!sameAdviceScope(result.scope,request.scope)||result.requestId!==request.requestId||result.canonicalRequest!==body||!result.candidatePackageIds.every(id=>sent.has(id))||(result.packageId!==null&&!sent.has(result.packageId)))throw new Error(message);return result;
+  const sent=new Map(request.context.map(c=>[c.packageId,new Set(c.assertionIds)]));const answered=[...result.candidatePackageIds,...result.excluded.map(e=>e.packageId)];
+  // Every wine sent is ranked or left out by name. Only a review because stock changed judges none of them.
+  const stockChanged=result.status==="manual_review"&&result.reason==="context_changed"&&answered.length===0;
+  const accountedFor=answered.every(id=>sent.has(id))&&(answered.length===sent.size||stockChanged);
+  const recommended=result.packageId===null?undefined:sent.get(result.packageId);
+  if(!sameAdviceScope(result.scope,request.scope)||result.requestId!==request.requestId||result.canonicalRequest!==body||!accountedFor||(result.packageId!==null&&!recommended)||!result.supportingAssertionIds.every(id=>recommended?.has(id)))throw new Error(message);return result;
 }
 export async function recheckWine(scope:AdviceScope,packageId:string){
   const parsed=recheckRequestSchema.safeParse({scope,packageId});if(!parsed.success)throw new Error("Choose a wine in this stock list.");

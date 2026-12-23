@@ -20,6 +20,7 @@ const validEnv = (overrides = {}) => ({
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_secret_value_123456",
   SUPABASE_SERVICE_ROLE_KEY: "sb_secret_service_role_value_987654",
   NEXT_PUBLIC_APP_URL: "https://pilot-candidate.example.com",
+  TERROIR_CLIENT_ADDRESS_HEADER: "x-real-ip",
   TERROIR_AGENT_MODEL: "guided-demo",
   ...overrides,
 });
@@ -71,6 +72,24 @@ test("validateEnvShape verifies required keys and never prints secret values", (
     env.SUPABASE_SERVICE_ROLE_KEY,
   ]) {
     assert.equal(serialized.includes(secret), false, `leaked ${secret}`);
+  }
+});
+
+test("validateEnvShape requires an https app origin", () => {
+  assert.equal(validateEnvShape(validEnv()).checks.NEXT_PUBLIC_APP_URL.valid, true);
+  for (const value of ["http://pilot-candidate.example.com", "http://127.0.0.1:3140"]) {
+    const result = validateEnvShape(validEnv({ NEXT_PUBLIC_APP_URL: value }));
+    assert.equal(result.ok, false, value);
+    assert.equal(result.checks.NEXT_PUBLIC_APP_URL.valid, false, value);
+  }
+});
+
+test("validateEnvShape requires one supported client address header", () => {
+  for (const value of ["x-real-ip", "X-Forwarded-For", "cf-connecting-ip"]) {
+    assert.equal(validateEnvShape(validEnv({ TERROIR_CLIENT_ADDRESS_HEADER: value })).ok, true, value);
+  }
+  for (const value of [undefined, "", "x-client-ip", "x-real-ip,x-forwarded-for"]) {
+    assert.equal(validateEnvShape(validEnv({ TERROIR_CLIENT_ADDRESS_HEADER: value })).ok, false, String(value));
   }
 });
 

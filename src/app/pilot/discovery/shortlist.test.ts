@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { candidate, id, scope } from "@/domains/pilot/advice/fixtures.test-helper";
-import { availableCandidates, searchCandidates, selectedCandidates, shortlistContext, consentBinding } from "./shortlist";
+import { availableCandidates, searchStock, selectedCandidates, shortlistContext, consentBinding } from "./shortlist";
+
+const searchCandidates = (...args: Parameters<typeof searchStock>) => searchStock(...args).visible;
 
 describe("explicit authorized stock shortlist", () => {
   const stock = Array.from({ length: 9 }, (_, i) => ({ ...candidate, packageId: id(20 + i), wineName: `Wine ${i + 1}`, evidence: candidate.evidence.map(e => ({ ...e, packageId: id(20 + i), assertionId: id(40 + i) })) }));

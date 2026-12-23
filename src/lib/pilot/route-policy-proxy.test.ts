@@ -7,10 +7,11 @@ import {
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import nextConfig from "../../../next.config";
 import { config, proxy } from "../../proxy";
 import { getAppOrigin } from "@/lib/auth/redirects";
+import { NON_PAGE_CSP } from "@/lib/security/response-headers";
 
 describe("candidate proxy containment", () => {
   it("lets proxy deny trailing-slash variants before Next canonicalization", () => {
@@ -53,7 +54,36 @@ describe("candidate proxy containment", () => {
     expect(response.status).toBe(404);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("content-security-policy")).toBe(NON_PAGE_CSP);
     await expect(response.text()).resolves.toBe("Not found.");
+  });
+
+  it("refuses a sandboxed page's write when the app origin is misconfigured", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "foo://localhost/");
+    const response = proxy(new NextRequest("http://127.0.0.1:3100/api/pilot/session", { method: "POST", headers: { Origin: "null" } }));
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it.each(["/sw.js", "/offline.html"])("passes reads of the offline file %s and denies writes", async (pathname) => {
+    for (const method of ["GET", "HEAD"]) {
+      expect(proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { method })).headers.get("x-middleware-next")).toBe("1");
+    }
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { method }));
+      expect(response.status).toBe(404);
+      expect(response.headers.get("x-middleware-next")).toBeNull();
+    }
+  });
+
+  it.each(["/sw.js/", "/sw.js.map", "/service-worker.js", "/offline", "/offline.html/"])("denies the near match %s of an offline file", (pathname) => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { method }));
+      expect(response.status).toBe(404);
+      expect(response.headers.get("x-middleware-next")).toBeNull();
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
   });
 
   it("passes the root entrance as a document and denies router transport to it", async () => {
@@ -99,7 +129,7 @@ describe("candidate proxy containment", () => {
     expect(response.status).toBe(404);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
-    expect(response.headers.get("content-security-policy")).toBeNull();
+    expect(response.headers.get("content-security-policy")).toBe(NON_PAGE_CSP);
     if (method !== "HEAD") await expect(response.text()).resolves.toBe("Not found.");
   });
 
@@ -155,6 +185,13 @@ describe("candidate proxy containment", () => {
     ["DELETE", "/api/pilot/session"],
     ["GET", "/api/pilot/receiving/lookup"],
     ["POST", "/api/pilot/receiving"],
+    ["GET", "/api/pilot/purchasing"],
+    ["GET", "/api/pilot/brief"],
+    ["GET", "/api/pilot/stock/open-age"],
+    ["GET", "/api/pilot/agent/conversations"],
+    ["POST", "/api/pilot/receiving/match"],
+    ["GET", "/api/pilot/account"],
+    ["POST", "/api/pilot/account/password"],
   ])("passes registered API method %s %s", (method, pathname) => {
     const request = new NextRequest(`http://127.0.0.1:3100${pathname}`, {
       method, headers: { Origin: getAppOrigin() },
@@ -164,7 +201,7 @@ describe("candidate proxy containment", () => {
     expect(response.headers.get("x-middleware-next")).toBe("1");
   });
 
-  it.each(["/api/pilot/receiving", "/api/pilot/receiving/correction", "/api/pilot/service", "/api/pilot/count", "/api/pilot/session", "/api/pilot/collection", "/api/pilot/collection/photo", "/api/pilot/discovery/advice", "/api/pilot/discovery/recheck", "/api/pilot/discovery/facts", "/api/pilot/setup", "/api/pilot/setup/venues", "/api/pilot/setup/wines", "/api/pilot/team", "/api/pilot/team/revoke"])("rejects cross-origin and missing-origin writes before routing %s", (pathname) => {
+  it.each(["/api/pilot/receiving", "/api/pilot/receiving/match", "/api/pilot/receiving/correction", "/api/pilot/service", "/api/pilot/count", "/api/pilot/session", "/api/pilot/collection", "/api/pilot/collection/photo", "/api/pilot/discovery/advice", "/api/pilot/discovery/recheck", "/api/pilot/discovery/facts", "/api/pilot/setup", "/api/pilot/setup/venues", "/api/pilot/setup/wines", "/api/pilot/team", "/api/pilot/team/revoke", "/api/pilot/account/password"])("rejects cross-origin and missing-origin writes before routing %s", (pathname) => {
     for (const origin of [undefined, "http://localhost:9999", "null", "https://outside.example"]) {
       const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, {
         method: "POST", headers: { "Content-Type": "text/plain", ...(origin ? { Origin: origin } : {}) }, body: "{}",
@@ -172,6 +209,22 @@ describe("candidate proxy containment", () => {
       expect(response.status).toBe(403);
       expect(response.headers.get("x-middleware-next")).toBeNull();
       expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+  });
+
+  it.each([
+    ["/api/pilot/purchasing", "GET"],
+    ["/api/pilot/brief", "GET"],
+    ["/api/pilot/stock/open-age", "GET"],
+    ["/api/pilot/agent/conversations", "GET"],
+    ["/api/pilot/receiving/match", "POST"],
+    ["/api/pilot/account", "GET"],
+    ["/api/pilot/account/password", "POST"],
+  ])("answers 404 for every method on %s except %s", (pathname, allowed) => {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].filter((name) => name !== allowed)) {
+      const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { method, headers: { Origin: getAppOrigin() } }));
+      expect(response.status, method).toBe(404);
+      expect(response.headers.get("x-middleware-next")).toBeNull();
     }
   });
 

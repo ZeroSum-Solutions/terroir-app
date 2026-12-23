@@ -1,13 +1,15 @@
 import { z } from "zod";
 
 import { custodyId } from "@/domains/custody/contract";
+import { writeOffReasonSchema } from "@/domains/custody/write-off";
 import { posObservationSchema } from "@/domains/pilot/pos/contract";
 
 export type ReconciliationReadErrorCode =
   | "reconciliation_read_unavailable"
   | "reconciliation_scope_mismatch"
   | "reconciliation_cursor_invalid"
-  | "reconciliation_limit_exceeded";
+  | "reconciliation_limit_exceeded"
+  | "reconciliation_session_unknown";
 
 export class ReconciliationReadError extends Error {
   constructor(readonly code: ReconciliationReadErrorCode, message?: string) {
@@ -27,14 +29,14 @@ export const reconciliationRowSchema = z.object({
 export const eventRowSchema = z.object({
   id: custodyId, operation_id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId,
   bottle_id: custodyId.nullable(), lot_id: custodyId, custody_location_id: custodyId.optional(),
-  event_kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "sealed_count"]),
+  event_kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "sealed_count", "write_off"]),
   before_state: z.unknown(), after_state: z.unknown(), occurred_at: z.string(),
-  reverses_event_id: custodyId.nullable(),
+  reverses_event_id: custodyId.nullable(), movement_id: custodyId.nullish(),
 });
 
 const identitySnapshotSchema = z.object({
   wine_id: custodyId, package_id: custodyId, producer_name: z.string(), wine_name: z.string(),
-  vintage_year: z.number().int().nullable(),
+  vintage_kind: z.enum(["unknown", "non_vintage", "year"]).optional(), vintage_year: z.number().int().nullable(),
 });
 
 export const lotRowSchema = z.object({
@@ -54,6 +56,16 @@ export const lotRowSchema = z.object({
 export const movementRowSchema = z.object({
   id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, receipt_id: custodyId,
   kind: z.enum(["receive", "reverse"]), occurred_at: z.string(), reverses_movement_id: custodyId.nullable(),
+});
+
+/** The ledger movement behind one write-off event; it holds the reason. */
+export const writeOffMovementRowSchema = z.object({
+  id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId,
+  kind: z.literal("write_off"), reason_code: writeOffReasonSchema, occurred_at: z.string(),
+});
+
+export const pourCompRowSchema = z.object({
+  id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, pour_event_id: custodyId, recorded_at: z.string(),
 });
 
 export const observationRowSchema = z.object({
@@ -81,16 +93,18 @@ export type CountReconciliationRow = z.infer<typeof reconciliationRowSchema>;
 export type PhysicalEventRow = z.infer<typeof eventRowSchema>;
 export type LotHistoryRow = z.infer<typeof lotRowSchema>;
 export type StockMovementRow = z.infer<typeof movementRowSchema>;
+export type WriteOffMovementRow = z.infer<typeof writeOffMovementRowSchema>;
+export type PourCompRow = z.infer<typeof pourCompRowSchema>;
 export type PosObservationRow = z.infer<typeof observationRowSchema>;
 export type PosLinkRow = z.infer<typeof linkRowSchema>;
 export type CatalogLabelRow = z.infer<typeof catalogRowSchema>;
 
 export type RawLiveWindowData = {
-  sessions: CountSessionRow[];
-  reconciliations: CountReconciliationRow[];
   events: PhysicalEventRow[];
   lots: LotHistoryRow[];
   movements: StockMovementRow[];
+  writeOffs: WriteOffMovementRow[];
+  comps: PourCompRow[];
   observations: PosObservationRow[];
   links: PosLinkRow[];
   catalog: CatalogLabelRow[];

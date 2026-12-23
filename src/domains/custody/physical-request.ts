@@ -3,6 +3,7 @@ import { beginCountSelectorSchema, countSelectorKeys } from "./count-selector";
 import { custodyId, custodyScopeSchema, parseContract, sameScope } from "./contract";
 import { canonicalCountSessionPayload, countSessionCommandSchema, countSessionSchema, matchCountSessionReceipt } from "./count-session";
 import { canonicalServicePayload, matchServiceReceipt, serviceCommandSchema, serviceReceiptSchema } from "./physical-command";
+import { canonicalDisposalPayload, canonicalPourCompPayload, disposalCommandSchema, matchDisposalReceipt, matchPourCompReceipt, pourCompCommandSchema } from "./write-off";
 
 const base = { version: z.literal(1), actorUserId: custodyId, scope: custodyScopeSchema, operationKey: custodyId };
 export const beginCountCommandSchema = beginCountSelectorSchema;
@@ -12,7 +13,10 @@ export const physicalRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({ ...base, action: z.literal("materialize"), command: materializeCommandSchema }),
   z.strictObject({ ...base, action: z.literal("begin_count"), command: beginCountCommandSchema }),
   z.strictObject({ ...base, action: z.literal("count"), command: countSessionCommandSchema }),
-]).refine((request) => (request.action !== "service" && request.action !== "count")
+  /** A write-off, a whole-bottle sale, or the undo of one. */
+  z.strictObject({ ...base, action: z.literal("write_off"), command: disposalCommandSchema }),
+  z.strictObject({ ...base, action: z.literal("comp"), command: pourCompCommandSchema }),
+]).refine((request) => request.action === "materialize" || request.action === "begin_count"
   || (request.operationKey === request.command.operationKey && sameScope(request.scope, request.command)));
 export type PhysicalRequest = z.infer<typeof physicalRequestSchema>;
 export const materializeReceiptSchema = z.strictObject({
@@ -27,6 +31,8 @@ export function matchesPhysicalReceipt(value: unknown, receipt: unknown): boolea
     const request = parseContract(physicalRequestSchema, value);
     if (request.action === "service") return matchServiceReceipt(request.command, receipt);
     if (request.action === "count") return matchCountSessionReceipt(request.command, receipt);
+    if (request.action === "write_off") return matchDisposalReceipt(request.command, receipt);
+    if (request.action === "comp") return matchPourCompReceipt(request.command, receipt);
     if (request.action === "materialize") {
       const result = parseContract(materializeReceiptSchema, receipt);
       return sameScope(request.scope, result) && result.operationKey === request.operationKey && result.lotId === request.command.lotId;
@@ -49,6 +55,8 @@ export function matchesPhysicalReceipt(value: unknown, receipt: unknown): boolea
 export function commandPayload(request: PhysicalRequest): string {
   if (request.action === "service") return canonicalServicePayload(request.command);
   if (request.action === "count") return canonicalCountSessionPayload(request.command);
+  if (request.action === "write_off") return canonicalDisposalPayload(request.command);
+  if (request.action === "comp") return canonicalPourCompPayload(request.command);
   return JSON.stringify(request.command);
 }
 export function parseServiceReceipt(value: unknown) { return parseContract(serviceReceiptSchema, value); }

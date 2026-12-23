@@ -118,7 +118,8 @@ const MISMATCHES = {
   "a different version": (rows) => { rows[1][0] = "0009"; },
   "different recorded statements": (rows) => { rows[2][2] = "0".repeat(32); },
   "a recorded row the checkout does not have": (rows) => { rows.push(["0006", "foxtrot", "0".repeat(32), 1]); },
-  "a legacy history with no recorded statements": (rows) => { for (const row of rows) { row[2] = null; row[3] = 0; } },
+  "a legacy history with no recorded statements": (rows) => { for (const row of rows) { row[2] = null; row[3] = null; } },
+  "a history that recorded empty statements": (rows) => { for (const row of rows) { row[2] = null; row[3] = 0; } },
   "a row out of order": (rows) => { [rows[0], rows[1]] = [rows[1], rows[0]]; },
 };
 
@@ -215,9 +216,9 @@ test("revert of any version but the newest is refused", () => withFixture((f) =>
 test("revert needs the full history with recorded statements", () => withFixture((f) => {
   const partial = fakeStack(f, recorded(f, 4));
   assert.throws(() => main(["--revert", "0004"], deps(f, partial.stack).deps), /does not match/);
-  const legacyRows = recorded(f, 5).map(([version, name]) => [version, name, null, 0]);
+  const legacyRows = recorded(f, 5).map(([version, name]) => [version, name, null, null]);
   const legacy = fakeStack(f, legacyRows);
-  assert.throws(() => main(["--revert", "0005"], deps(f, legacy.stack).deps), /does not match this checkout's migrations in full/);
+  assert.throws(() => main(["--revert", "0005"], deps(f, legacy.stack).deps), /recorded no file text/);
   assert.equal(partial.state.writes.length + legacy.state.writes.length, 0);
 }));
 

@@ -164,7 +164,8 @@ describe("TodayClient unified inbox", () => {
     }));
 
     await renderToday();
-    expect(fetchCalls).toBe(2);
+    // Receipts, counts and advice: one read each.
+    expect(fetchCalls).toBe(3);
 
     const openListener = vi.fn();
     window.addEventListener("terroir:open-assistant", openListener);
@@ -175,19 +176,19 @@ describe("TodayClient unified inbox", () => {
     await act(async () => {
       window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: { businessId: id(999), venueId: id(998) } }));
     });
-    expect(fetchCalls).toBe(2);
+    expect(fetchCalls).toBe(3);
 
     await act(async () => {
       window.dispatchEvent(new CustomEvent("terroir:proposal-changed", { detail: scope }));
       await Promise.resolve();
     });
-    expect(fetchCalls).toBe(4);
+    expect(fetchCalls).toBe(6);
 
     await act(async () => {
       window.dispatchEvent(new Event("terroir:session-changed"));
       await Promise.resolve();
     });
-    expect(fetchCalls).toBe(6);
+    expect(fetchCalls).toBe(9);
   });
 
   it("preserves partial-load count error banner and CountProposalCard mandatory quantity inspection", async () => {
@@ -228,6 +229,8 @@ describe("TodayClient unified inbox", () => {
     await renderToday();
     await act(async () => { await Promise.resolve(); });
     expect(container.querySelector("[role='status']")?.textContent).toBe("Nothing needs a decision.");
+    expect([...container.querySelectorAll("a")].find((link) => link.textContent === "See what is running low")?.getAttribute("href"))
+      .toBe(`/pilot/purchasing?businessId=${scope.businessId}&venueId=${scope.venueId}`);
     expect(container.textContent).toContain("Deliveries saved on the Receive screen go straight into stock");
     expect(container.textContent).not.toMatch(/nothing (was|has been) received/i);
     const receive = container.querySelector<HTMLAnchorElement>("a[href^='/pilot/receiving']");
@@ -243,6 +246,17 @@ describe("TodayClient unified inbox", () => {
     await act(async () => { await Promise.resolve(); });
     expect(container.querySelector("a[href^='/pilot/receiving']")).toBeNull();
     expect(container.querySelector("a[href^='/pilot/discovery']")?.textContent).toBe("Look up wine in stock");
+    expect(container.querySelector("a[href^='/pilot/purchasing']")?.textContent).toBe("See what is running low");
+  });
+
+  it("links to Purchasing at the venue the server chose when the address names none", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => (url.includes("kind=count.commit")
+      ? Promise.resolve(json(200, { scope, proposals: [], skipped: 0 }))
+      : Promise.resolve(json(200, { scope, proposals: [] })))));
+    await act(async () => { root.render(<TodayClient />); });
+    await act(async () => { await Promise.resolve(); });
+    expect(container.querySelector("a[href^='/pilot/purchasing']")?.getAttribute("href"))
+      .toBe(`/pilot/purchasing?businessId=${scope.businessId}&venueId=${scope.venueId}`);
   });
 
   it("hides confirm and reject from someone known to lack receiving, keeps them when access is unknown, and skips filters for a short list", async () => {

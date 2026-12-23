@@ -1,0 +1,57 @@
+import { z } from "zod";
+import { custodyId, custodyScopeSchema, wholeMl } from "./contract";
+import { stockIdentitySchema } from "./stock-read";
+import { micros } from "@/domains/pilot/reconciliation/contract";
+import { compReasonSchema, writeOffReasonSchema } from "./write-off";
+
+const time = z.string().datetime({ offset: true });
+const MAX_DAYS = 400;
+/** From is included, to is not. The database refuses the same ranges (LOSSES_RANGE_INVALID). */
+export const lossesRangeSchema = z.strictObject({ from: time, to: time, limit: z.number().int().min(1).max(500).default(200) })
+  .refine(({ from, to }) => !Number.isNaN(Date.parse(from)) && !Number.isNaN(Date.parse(to)) && micros(from) < micros(to) && micros(to) - micros(from) <= BigInt(MAX_DAYS) * BigInt(86_400_000_000));
+export type LossesRange = z.input<typeof lossesRangeSchema>;
+
+const reasons = [
+  { kind: z.literal("write_off"), reason: writeOffReasonSchema },
+  /** Waste recorded from an open bottle has free words instead of a reason: they are the entry's note. */
+  { kind: z.literal("waste"), reason: z.null() },
+  { kind: z.literal("comp"), reason: compReasonSchema },
+] as const;
+const total = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const totalFields = { entries: total.min(1), wholeBottles: total, amountMl: total };
+const entryFields = { eventId: custodyId, bottleId: custodyId, note: z.string().max(1000).nullable(), occurredAt: time,
+  amountMl: wholeMl.min(1), wholeBottle: z.boolean(), identity: stockIdentitySchema };
+export const lossTotalSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ ...reasons[0], ...totalFields }), z.strictObject({ ...reasons[1], ...totalFields }), z.strictObject({ ...reasons[2], ...totalFields }),
+]);
+export const lossEntrySchema = z.discriminatedUnion("kind", [
+  z.strictObject({ ...reasons[0], ...entryFields }), z.strictObject({ ...reasons[1], ...entryFields }), z.strictObject({ ...reasons[2], ...entryFields }),
+]);
+const groupKey = (row: { kind: string; reason: string | null }) => `${row.kind}:${row.reason ?? ""}`;
+export const lossesSchema = z.strictObject({
+  version: z.literal(1), actorUserId: custodyId, scope: custodyScopeSchema, from: time, to: time,
+  /** Every entry of the period. `entries` holds only the latest ones when `truncated` is true. */
+  entryCount: total, totals: z.array(lossTotalSchema), entries: z.array(lossEntrySchema).max(500), truncated: z.boolean(),
+}).superRefine((losses, ctx) => {
+  const byGroup = new Map(losses.totals.map((row) => [groupKey(row), row]));
+  const shown = new Map<string, { entries: number; wholeBottles: number; amountMl: number }>();
+  for (const entry of losses.entries) {
+    const sum = shown.get(groupKey(entry)) ?? { entries: 0, wholeBottles: 0, amountMl: 0 };
+    shown.set(groupKey(entry), { entries: sum.entries + 1, wholeBottles: sum.wholeBottles + Number(entry.wholeBottle), amountMl: sum.amountMl + entry.amountMl });
+  }
+  const covers = [...shown].every(([key, sum]) => {
+    const row = byGroup.get(key);
+    return !!row && (losses.truncated ? sum.entries <= row.entries && sum.wholeBottles <= row.wholeBottles && sum.amountMl <= row.amountMl
+      : sum.entries === row.entries && sum.wholeBottles === row.wholeBottles && sum.amountMl === row.amountMl);
+  });
+  if (!covers || byGroup.size !== losses.totals.length || (!losses.truncated && shown.size !== byGroup.size)
+    || new Set(losses.entries.map((entry) => entry.eventId)).size !== losses.entries.length
+    || losses.totals.reduce((sum, row) => sum + row.entries, 0) !== losses.entryCount
+    || losses.truncated !== (losses.entries.length < losses.entryCount)
+    || losses.entries.some((entry) => micros(entry.occurredAt) < micros(losses.from) || micros(entry.occurredAt) >= micros(losses.to))) {
+    ctx.addIssue({ code: "custom", message: "Loss totals do not match their entries" });
+  }
+});
+export type Losses = z.infer<typeof lossesSchema>;
+export type LossEntry = z.infer<typeof lossEntrySchema>;
+export type LossTotal = z.infer<typeof lossTotalSchema>;

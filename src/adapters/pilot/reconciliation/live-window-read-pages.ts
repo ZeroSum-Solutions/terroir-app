@@ -12,12 +12,12 @@ import {
   type PhysicalEventRow,
 } from "./live-window-schemas";
 
-const MAX_ROWS_PER_TABLE = 10_000;
-const PAGE_SIZE = 1000;
+export const MAX_ROWS_PER_TABLE = 10_000;
+export const PAGE_SIZE = 1000;
 const CHUNK_SIZE = 100;
 
 export const EVENT_COLUMNS = "id,operation_id,owner_tenant_id,venue_id,bottle_id,lot_id,custody_location_id,"
-  + "event_kind,before_state,after_state,occurred_at,reverses_event_id";
+  + "event_kind,before_state,after_state,occurred_at,reverses_event_id,movement_id";
 
 export const LOT_PROJECTION = "id,owner_tenant_id,package_id,package_volume_ml,origin_disposition_id,"
   + "disposition:receipt_line_dispositions!stock_lots_origin_disposition_id_owner_tenant_id_fkey!inner(id,owner_tenant_id,receipt_line_id,"
@@ -31,6 +31,7 @@ export type ScopedPageOptions = {
   inFilter?: { column: string; values: readonly string[] };
   gteFilter?: { column: string; value: string };
   lteFilter?: { column: string; value: string };
+  maxRows?: number;
 };
 
 function parseRow<T>(schema: z.ZodType<T>, raw: unknown): T {
@@ -66,7 +67,7 @@ export async function readScopedPages<T extends Record<string, unknown>>(
     if (cursor) query = query.gt(key, cursor);
     const { data, error } = await query;
     if (error || !Array.isArray(data)) throw new ReconciliationReadError("reconciliation_read_unavailable");
-    if (rows.length + data.length > MAX_ROWS_PER_TABLE) {
+    if (rows.length + data.length > (options.maxRows ?? MAX_ROWS_PER_TABLE)) {
       throw new ReconciliationReadError("reconciliation_limit_exceeded");
     }
     if (data.length === 0) return rows;

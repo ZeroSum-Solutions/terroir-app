@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 export const INPUT = "mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 export const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
@@ -17,9 +18,9 @@ const OFFLINE = "We couldn't reach Terroir. Check the connection and try again. 
 /** Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. */
 export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<Sent<T>> {
   try {
-    const response = await fetch(url, options.body === undefined
-      ? { cache: "no-store", signal: options.signal }
-      : { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal });
+    const response = await (options.body === undefined
+      ? readFetch(url, { cache: "no-store", signal: options.signal })
+      : fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }));
     const payload: unknown = await response.json().catch(() => null);
     if (response.ok) {
       const parsed = schema.safeParse(payload);
@@ -62,8 +63,10 @@ export function requestKeyFor(account: string, slot: string, body: unknown): str
   return key;
 }
 
-export function finishRequestKey(account: string, slot: string): void {
+/** Ends the key kept for this place. With `sentKey`, only if it is still that one: a newer request may have taken the place. */
+export function finishRequestKey(account: string, slot: string, sentKey?: string): void {
   const keys = readKeys(account);
+  if (sentKey !== undefined && keys[slot]?.key !== sentKey) return;
   delete keys[slot];
   try {
     if (Object.keys(keys).length === 0) sessionStorage.removeItem(keyStore(account));
@@ -77,9 +80,9 @@ export function finishRequestKey(account: string, slot: string): void {
  * no answer, a sign-in answer (the route checks the session again after the work, so the change may be saved),
  * a timeout, a busy or failed server, or an answer the page could not read.
  */
-export function settleRequestKey(account: string, slot: string, sent: Sent<unknown>): void {
+export function settleRequestKey(account: string, slot: string, sent: Sent<unknown>, sentKey?: string): void {
   if (!sent.ok && (sent.status === 0 || sent.status === 401 || sent.status === 408 || sent.status === 429 || sent.status >= 500)) return;
-  finishRequestKey(account, slot);
+  finishRequestKey(account, slot, sentKey);
 }
 
 export function readDraft(account: string, slot: string): string | null {

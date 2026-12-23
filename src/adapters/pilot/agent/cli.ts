@@ -8,7 +8,7 @@ import { createTerroirMcpServer } from "./mcp-server";
 import { findReadCommand, READ_COMMANDS } from "./read-commands";
 import { runReadCommand } from "./run-command";
 
-export const AGENT_CLI_VERSION = "0.1.0";
+export const AGENT_CLI_VERSION = "0.2.0";
 const STRICT_POSITIVE_INT = /^[1-9][0-9]*$/;
 
 export type CliIo = {
@@ -37,6 +37,11 @@ export function parseCliInput(args: string[]): Record<string, unknown> {
       venueId: { type: "string" },
       limit: { type: "string" },
       cursor: { type: "string" },
+      query: { type: "string" },
+      placeId: { type: "string" },
+      packageId: { type: "string" },
+      afterBottleId: { type: "string" },
+      bottleId: { type: "string" },
     },
   });
   const out: Record<string, unknown> = {};

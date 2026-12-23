@@ -21,8 +21,8 @@ function frame(value: AdmissionFrame) {
   let body: string, targets: string[];
   if (value.workflow === "service") {
     const r = request as PhysicalRequest;
-    if (r.action !== "service" && r.action !== "materialize") throw new Error("service_workflow_required");
-    body = canonicalPhysicalRequest(r); targets = r.action === "service" ? [r.command.bottleId, r.command.lotId] : [r.command.lotId];
+    if (r.action === "begin_count" || r.action === "count") throw new Error("service_workflow_required");
+    body = canonicalPhysicalRequest(r); targets = r.action === "materialize" ? [r.command.lotId] : r.action === "comp" ? [r.command.bottleId, r.command.pourEventId] : [r.command.bottleId, r.command.lotId];
   } else {
     const r = request as VenuePlaceRequest; body = canonicalVenuePlaceRequest(r);
     targets = r.command.kind === "create" ? [r.command.placeId, r.command.parentId] : [r.command.bottleId, r.command.lotId, r.command.sourcePlaceId, r.command.destinationPlaceId];

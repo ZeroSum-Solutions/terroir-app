@@ -8,7 +8,10 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { selectedWorkspace, workspacesSchema, workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/personas/workspace-context";
 import { installPilotSessionBridge, isPilotVisibilityCheck, requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
+import { readFetch } from "@/lib/pilot/read-fetch";
+import { useRetryOnReconnect } from "./shell/connection-notice";
 import { AskTerroirButton, GlobalAskDrawer, firstPath, isAskAvailable, manageEntries, workEntries, type NavigationEntry } from "./shell";
+import { AccountMenu, useMenuSignOut } from "./shell/account-menu";
 import { useSettingsMenu } from "./shell/settings-menu";
 import { useWideLayout } from "./shell/use-wide-layout";
 import { VenueSwitcher } from "./shell/venue-switcher";
@@ -41,13 +44,15 @@ export function WorkspaceNavigation() {
   const [sessionRevision, setSessionRevision] = useState(0);
   const attempted = useRef<string | null>(null);
   const settings = useSettingsMenu(`${sessionRevision}:${pathname}?${params.toString()}`);
+  const signOut = useMenuSignOut(pathname, state.kind === "signed-out");
 
   useEffect(() => {
     const disposeBridge = installPilotSessionBridge();
     const changed = (event: Event) => {
       // Someone else may be signed in now, so the home page may be left again.
       if (!isPilotVisibilityCheck(event)) attempted.current = null;
-      setState({ kind: "loading" }); setSessionRevision((value) => value + 1);
+      // Signed out stays shown while a return to the tab asks again: there is no one to hide, and no one to sign out.
+      setState((previous) => previous.kind === "signed-out" && isPilotVisibilityCheck(event) ? previous : { kind: "loading" }); setSessionRevision((value) => value + 1);
     };
     window.addEventListener("terroir:session-changed", changed);
     return () => { disposeBridge(); window.removeEventListener("terroir:session-changed", changed); };
@@ -56,17 +61,22 @@ export function WorkspaceNavigation() {
   useEffect(() => {
     if (pathname === "/pilot/design" || pathname.startsWith("/pilot/design/")) return;
     const controller = new AbortController();
-    void fetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
+    // A repeat read that fails must not take away a good answer for the same session: that would close
+    // Ask Terroir, stop a question on its way and lose the one being typed.
+    const failed = () => setState((shown) => shown.kind === "ready" && shown.sessionRevision === sessionRevision ? shown : { kind: "unavailable" });
+    void readFetch("/api/pilot/workspaces", { cache: "no-store", signal: controller.signal }).then(async (response) => {
       if (controller.signal.aborted) return;
       if (response.status === 401) { setState({ kind: "signed-out" }); return; }
       // Signed in, with no access to anything yet: an answer, not a failure.
       if (response.status === 403) { setState({ kind: "ready", sessionRevision, contexts: [] }); return; }
       const parsed = workspacesSchema.safeParse(await response.json().catch(() => null));
       if (controller.signal.aborted) return;
-      setState(response.ok && parsed.success ? { kind: "ready", sessionRevision, contexts: parsed.data.contexts } : { kind: "unavailable" });
-    }).catch(() => { if (!controller.signal.aborted) setState({ kind: "unavailable" }); });
+      if (response.ok && parsed.success) setState({ kind: "ready", sessionRevision, contexts: parsed.data.contexts }); else failed();
+    }).catch(() => { if (!controller.signal.aborted) failed(); });
     return () => controller.abort();
   }, [pathname, sessionRevision]);
+
+  useRetryOnReconnect(state.kind === "unavailable", () => setSessionRevision((value) => value + 1));
 
   const ready = state.kind === "ready" && state.sessionRevision === sessionRevision;
   const contexts = ready ? state.contexts : [];
@@ -109,6 +119,8 @@ export function WorkspaceNavigation() {
             {contexts.map((context) => { const href = workspaceHref(firstPath(context), context); return <Link key={workspaceKey(context)} href={href} onClick={guarded(href)} className="focus-ring">{context.kind === "business" ? `${context.venueName} · ${context.tenantName}` : `${context.tenantName} · Personal`}</Link>; })}
           </nav> : state.kind === "unavailable" ? <div className="lit-rack-chooser"><p>Workspace navigation is unavailable.</p><button type="button" className="focus-ring" onClick={() => setSessionRevision((value) => value + 1)}>Try again</button></div> : null}
           {wide ? ask : null}
+          {/* Outside the menu, which may have closed by the time the answer comes. */}
+          {signOut.problem ? <p role="alert" className="lit-rack-notice">{signOut.problem}</p> : null}
           {settings.panel(<>
             {manage.length > 0 ? <nav aria-label="Manage" className="lit-rack-manage">
               <p className="lit-rack-section-label">Manage</p>
@@ -120,6 +132,8 @@ export function WorkspaceNavigation() {
               {/* Plain link: /login is a document-only entrance. */}
               {state.kind === "signed-out" ? <a href="/login" onClick={guarded("/login")} className="focus-ring"><LogIn size={20} strokeWidth={1.75} aria-hidden="true" /><span>Sign in</span></a> : null}
             </div>
+            {/* Also while the venue list is being read or can't be: leaving a shared tablet never depends on it. */}
+            {state.kind === "signed-out" ? null : <AccountMenu current={current} pathname={pathname} leaving={signOut.leaving} onSignOut={signOut.signOut} onFollow={guarded} />}
             <ThemeToggle className="lit-rack-theme" />
           </>)}
         </div>

@@ -1,17 +1,14 @@
 import { parseModelStep, type ModelStep } from "@/domains/agents/model";
+import { PROPOSE_TOOL_NAME, type RedactedToolOffer } from "./offered-tools";
 import { DEFAULT_DEADLINE_MS, type ServerProviderConfig } from "./policy";
 import type { RedactedMessage, RedactedOutboundPayload } from "./redact-payload";
 
-export const PROPOSE_TOOL_NAME = "terroir_propose" as const;
-
 const ANTHROPIC_VERSION = "2023-06-01";
 const DEFAULT_MAX_TOKENS = 1024;
-const PROPOSE_TOOL_SPEC = Object.freeze({
-  name: PROPOSE_TOOL_NAME,
-  description: "Prepare one inventory proposal intent for human review using only ref_N tokens from this turn.",
-  inputJsonSchema: { type: "object", properties: { intent: { type: "object" } }, required: ["intent"], additionalProperties: false },
-});
 
+/** Every tool in the request. `terroir_propose` is there only when this person may have something prepared. */
+const toolsOf = (payload: RedactedOutboundPayload): RedactedToolOffer[] =>
+  (payload.proposeTool ? [...payload.tools, payload.proposeTool] : [...payload.tools]);
 export type ProviderTransportErrorCode =
   | "timeout"
   | "rate_limited"
@@ -36,6 +33,8 @@ export type ExecuteProviderStepInput = Readonly<{
   payload: RedactedOutboundPayload;
   deadlineMs: number;
   fetchImpl?: typeof fetch;
+  /** The person's Stop. It cancels the request and rejects with its own reason, never as a timeout. */
+  signal?: AbortSignal;
 }>;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -76,8 +75,12 @@ function buildAnthropicBody(config: ServerProviderConfig, payload: RedactedOutbo
       messages.push({ role: msg.role, content: msg.text });
     }
   }
-  const tools = [...payload.tools, PROPOSE_TOOL_SPEC].map((t) => ({ name: t.name, description: t.description, input_schema: t.inputJsonSchema }));
-  return { model: config.model, max_tokens: DEFAULT_MAX_TOKENS, system: payload.systemPrompt, messages, tools };
+  const tools = toolsOf(payload).map((t) => ({ name: t.name, description: t.description, input_schema: t.inputJsonSchema }));
+  return {
+    model: config.model, max_tokens: DEFAULT_MAX_TOKENS, system: payload.systemPrompt, messages,
+    // One step is one decision, so the model may call one tool at most. A choice without tools is refused by the provider.
+    ...(tools.length > 0 ? { tools, tool_choice: { type: "auto", disable_parallel_tool_use: true } } : {}),
+  };
 }
 
 function buildOpenAiBody(config: ServerProviderConfig, payload: RedactedOutboundPayload): Record<string, unknown> {
@@ -100,33 +103,35 @@ function buildOpenAiBody(config: ServerProviderConfig, payload: RedactedOutbound
       messages.push({ role: msg.role, content: msg.text });
     }
   }
-  const tools = [...payload.tools, PROPOSE_TOOL_SPEC].map((t) => ({
+  const tools = toolsOf(payload).map((t) => ({
     type: "function",
     function: { name: t.name, description: t.description, parameters: t.inputJsonSchema },
   }));
-  return { model: config.model, max_tokens: DEFAULT_MAX_TOKENS, messages, tools, parallel_tool_calls: false };
+  return { model: config.model, max_tokens: DEFAULT_MAX_TOKENS, messages, ...(tools.length > 0 ? { tools, parallel_tool_calls: false } : {}) };
 }
 
 function validateToolDecision(callId: string, name: string, input: unknown, offeredNames: ReadonlySet<string>): ModelStep {
   if (!callId.trim() || !isPlainObject(input)) {
     throw new ProviderTransportError("malformed_response", "Provider tool call is missing a valid id or object input.");
   }
+  if (!offeredNames.has(name)) throw new ProviderTransportError("unoffered_tool", "Provider called a tool it was not offered.");
   if (name === PROPOSE_TOOL_NAME) {
     if (!isPlainObject(input.intent) || Object.keys(input.intent).length === 0) {
       throw new ProviderTransportError("malformed_response", "Provider proposal step is missing an intent object.");
     }
     return parseModelStep({ kind: "propose", intent: input.intent });
   }
-  if (!offeredNames.has(name)) {
-    throw new ProviderTransportError("unoffered_tool", `Provider called unoffered tool: ${name}`);
-  }
   return parseModelStep({ kind: "tool", callId, name, input });
 }
+
+/** A reply that ran out of room may be missing the part that matters, so it is never shown as a whole answer. */
+const CUT_OFF = "Provider response was cut off at the token limit.";
 
 function parseAnthropicResponse(body: unknown, offeredNames: ReadonlySet<string>): ModelStep {
   if (!isPlainObject(body) || !Array.isArray(body.content)) {
     throw new ProviderTransportError("malformed_response", "Anthropic response missing content blocks.");
   }
+  if (body.stop_reason === "max_tokens") throw new ProviderTransportError("malformed_response", CUT_OFF);
   const toolBlocks: Array<Record<string, unknown>> = [];
   const texts: string[] = [];
   for (const block of body.content) {
@@ -157,6 +162,7 @@ function parseOpenAiResponse(body: unknown, offeredNames: ReadonlySet<string>): 
   if (!isPlainObject(first) || !isPlainObject(first.message)) {
     throw new ProviderTransportError("malformed_response", "OpenAI response missing choice message.");
   }
+  if (first.finish_reason === "length") throw new ProviderTransportError("malformed_response", CUT_OFF);
   const message = first.message;
   const rawCalls = message.tool_calls;
   if (rawCalls !== undefined && rawCalls !== null) {
@@ -217,8 +223,11 @@ export async function executeProviderStep(input: ExecuteProviderStepInput): Prom
     : { "content-type": "application/json", authorization: `Bearer ${config.apiKey}` };
   const requestBody = isAnthropic ? buildAnthropicBody(config, payload) : buildOpenAiBody(config, payload);
 
+  input.signal?.throwIfAborted();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), deadlineMs);
+  const stop = () => controller.abort();
+  input.signal?.addEventListener("abort", stop, { once: true });
   let rawText: string;
   try {
     let response: Response;
@@ -242,8 +251,12 @@ export async function executeProviderStep(input: ExecuteProviderStepInput): Prom
       if (isAbortError(controller.signal, error)) throw new ProviderTransportError("timeout", "Provider request exceeded deadline.");
       throw new ProviderTransportError("unavailable", "Provider response body stream failed.");
     }
+  } catch (error) {
+    input.signal?.throwIfAborted();
+    throw error;
   } finally {
     clearTimeout(timer);
+    input.signal?.removeEventListener("abort", stop);
   }
 
   let json: unknown;
@@ -252,6 +265,6 @@ export async function executeProviderStep(input: ExecuteProviderStepInput): Prom
   } catch {
     throw new ProviderTransportError("malformed_response", "Provider response body was not valid JSON.");
   }
-  const offeredNames = new Set(payload.tools.map((tool) => tool.name));
+  const offeredNames = new Set(toolsOf(payload).map((tool) => tool.name));
   return isAnthropic ? parseAnthropicResponse(json, offeredNames) : parseOpenAiResponse(json, offeredNames);
 }

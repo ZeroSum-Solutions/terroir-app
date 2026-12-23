@@ -3101,6 +3101,58 @@ export type Database = {
           },
         ]
       }
+      pilot_pour_comps: {
+        Row: {
+          id: string
+          note: string | null
+          operation_id: string
+          owner_tenant_id: string
+          pour_event_id: string
+          reason_code: string
+          recorded_at: string
+          venue_id: string
+        }
+        Insert: {
+          id: string
+          note?: string | null
+          operation_id: string
+          owner_tenant_id: string
+          pour_event_id: string
+          reason_code: string
+          recorded_at: string
+          venue_id: string
+        }
+        Update: {
+          id?: string
+          note?: string | null
+          operation_id?: string
+          owner_tenant_id?: string
+          pour_event_id?: string
+          reason_code?: string
+          recorded_at?: string
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pilot_pour_comps_operation_id_owner_tenant_id_fkey"
+            columns: ["operation_id", "owner_tenant_id"]
+            referencedRelation: "stock_operations"
+            referencedColumns: ["id", "owner_tenant_id"]
+          },
+          {
+            foreignKeyName: "pilot_pour_comps_pour_event_id_fkey"
+            columns: ["pour_event_id"]
+            referencedRelation: "physical_stock_events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pilot_pour_comps_venue_id_owner_tenant_id_fkey"
+            columns: ["venue_id", "owner_tenant_id"]
+            referencedRelation: "venues"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
       pilot_producers: {
         Row: {
           canonical_key: string
@@ -6471,6 +6523,15 @@ export type Database = {
         }
         Returns: Json
       }
+      pilot_commit_pour_comp: {
+        Args: {
+          p_command: Json
+          p_operation_key: string
+          p_tenant_id: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
       pilot_commit_prepared_receiving_cost: {
         Args: {
           p_business_id: string
@@ -6491,6 +6552,15 @@ export type Database = {
         Returns: Json
       }
       pilot_commit_venue_place: {
+        Args: {
+          p_command: Json
+          p_operation_key: string
+          p_tenant_id: string
+          p_venue_id: string
+        }
+        Returns: Json
+      }
+      pilot_commit_write_off: {
         Args: {
           p_command: Json
           p_operation_key: string
@@ -6538,6 +6608,16 @@ export type Database = {
           reverses_event_id: string
           venue_id: string
         }[]
+      }
+      pilot_read_losses: {
+        Args: {
+          p_from: string
+          p_limit?: number
+          p_tenant_id: string
+          p_to: string
+          p_venue_id: string
+        }
+        Returns: Json
       }
       pilot_read_receiving_cost_draft: {
         Args: { p_business_id: string; p_id?: string; p_venue_id: string }

@@ -28,8 +28,8 @@ export function summaryText(waitingReceiving: number, waitingCounts: number, cou
 }
 
 /** The one line a manager reads first, with a quiet way to ask about it. */
-export function TodaySummary({ text, partial = false, waiting, countsLoaded, onAsk, onRetry }: {
-  text: string; partial?: boolean; waiting: boolean; countsLoaded: boolean; onAsk: () => void; onRetry: () => void;
+export function TodaySummary({ scope, text, partial = false, waiting, countsLoaded, onAsk, onRetry }: {
+  scope: VenueSelection; text: string; partial?: boolean; waiting: boolean; countsLoaded: boolean; onAsk: () => void; onRetry: () => void;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-sm rounded-card border border-rule bg-surface p-md shadow-card sm:px-lg">
@@ -38,10 +38,13 @@ export function TodaySummary({ text, partial = false, waiting, countsLoaded, onA
           <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${waiting || partial ? "bg-lit" : "bg-ready"}`} />
           <p role="status" className="text-body-sm font-medium text-ink sm:text-control">{text}</p>
         </div>
-        <PressButton onClick={onAsk}>
-          <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
-          Ask Terroir
-        </PressButton>
+        <div className="flex flex-wrap items-center gap-sm">
+          <GuardedLink href={`/pilot/purchasing${scopeQuery(scope)}`}>See what is running low</GuardedLink>
+          <PressButton onClick={onAsk}>
+            <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
+            Ask Terroir
+          </PressButton>
+        </div>
       </div>
       {partial ? <p className="text-body-sm text-ink-soft">Only the newest {LIST_LIMIT} of each kind are listed, so older items may still be waiting.</p> : null}
       {countsLoaded ? null : (
@@ -54,7 +57,8 @@ export function TodaySummary({ text, partial = false, waiting, countsLoaded, onA
   );
 }
 
-function GuardedLink({ href, children }: { href: string; children: string }) {
+/** A link that lets a screen with unsaved work ask before it is left. */
+export function GuardedLink({ href, children }: { href: string; children: string }) {
   return (
     <Link className={LINK} href={href} onClick={(event) => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); }}>
       {children}

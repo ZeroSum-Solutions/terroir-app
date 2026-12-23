@@ -32,7 +32,8 @@ const identity = {
 const inventory = { sealedPackageCount: sealedSnapshotSchema.shape.packageCount, openMl: wholeMl };
 const countSchema = z.strictObject({
   ...inventory, sessionId: custodyId, countedAt: instant,
-  eventIds: z.array(custodyId).min(1).max(100),
+  // One wine counted in parts can hold more than one session of 100 lines.
+  eventIds: z.array(custodyId).min(1).max(1_000),
 });
 const row = { id: custodyId, packageId: custodyId, occurredAt: instant };
 const packageCount = receiveCommandSchema.shape.packageCount;
@@ -55,9 +56,10 @@ const movementSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...row, kind: z.literal("correction"), deltaMl: z.int().refine(value => value !== 0) }),
   z.strictObject({ ...row, kind: z.literal("reverse"), reversesMovementId: custodyId }),
 ]);
-const physical = posEventSchema.omit({ undone: true }).extend({ occurredAt: instant });
+const physical = posEventSchema.omit({ undone: true, comped: true }).extend({ occurredAt: instant });
 const eventSchema = z.discriminatedUnion("kind", [
-  physical.extend({ kind: z.enum(["pour", "waste"]) }),
+  // A write-off ends its bottle, and no count can hold an ended bottle.
+  physical.extend({ kind: z.enum(["pour", "waste"]), endedBottle: z.literal(true).optional() }),
   physical.extend({ kind: z.literal("undo"), reversesEventId: custodyId }),
 ]);
 // The mapping already resolved package and ml. Its version does not feed the
@@ -109,7 +111,7 @@ export const priority = [
   "transfer_not_received", "unmapped_sale", "wrong_package_or_vintage",
 ] as const;
 const candidateSchema = z.strictObject({
-  kind: z.enum(priority), evidenceIds: z.array(custodyId).min(1).max(200), attributedMl: z.int(),
+  kind: z.enum(priority), evidenceIds: z.array(custodyId).min(1).max(2_000), attributedMl: z.int(),
 });
 const effectSchema = z.strictObject({
   id: custodyId,

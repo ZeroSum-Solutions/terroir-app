@@ -55,6 +55,8 @@ export default defineConfig({
   },
   testDir: "./e2e",
   testMatch: ["pilot-scope.test.ts", "pilot-receiving.test.ts", "pilot-proposal-receiving.test.ts"],
+  // A leftover test.only would run one test and leave the others out of the report.
+  forbidOnly: true,
   reporter: failOnSkippedTests
     ? [["list"], ["./e2e/no-skips-reporter.ts"]]
     : undefined,
@@ -68,6 +70,14 @@ export default defineConfig({
   retries: 0,
   use: {
     baseURL,
+    // The browser reaches the candidate app and nothing else: every other address,
+    // loopback included, goes to a proxy port where nothing listens and fails. These
+    // are browser flags, so requests a spec makes from Node (page.request, the
+    // fixture) do not pass through them; the contract test covers those.
+    browserName: "chromium",
+    launchOptions: {
+      args: ["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>;127.0.0.1:3140"],
+    },
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
     video: "retain-on-failure",

@@ -42,7 +42,8 @@ function rows(table: string, query: URLSearchParams): unknown[] {
       sha256: createHash("sha256").update(PHOTO_BYTES).digest("hex"), mime_type: "image/png", byte_size: PHOTO_BYTES.length,
       captured_at: "2026-01-02T12:00:00.000Z", semantics: "label",
     }];
-    case "pilot_receipt_history": return query.get("offset") !== "0" && query.has("offset") ? [] : [{
+    // The export asks for the last line it read and those after it, in an `or` filter: that is this one line again.
+    case "pilot_receipt_history": return (query.has("or") && !query.get("or")!.includes(`package_id.gte.${PACKAGE}`)) || (query.get("offset") ?? "0") !== "0" ? [] : [{
       receipt_id: RECEIPT, owner_tenant_id: BUSINESS, venue_id: VENUE, source_ref: "EXAMPLE-1", received_at: "2026-01-02T12:00:00.000Z",
       corrects_receipt_id: null, package_id: PACKAGE, package_count: 6, package_volume_ml: 750,
       identity_snapshot: { producer_name: "Example Producer", wine_name: "Example Red", vintage_kind: "year", vintage_year: 2020 },
@@ -87,6 +88,8 @@ function writeApp(dir: string): void {
     write(`src/app/api/${route}/route.ts`, `export { GET } from "@/app/api/${route}/route";\nexport const dynamic = "force-dynamic";\n`);
   }
   copyFileSync(path.join(ROOT, "src/proxy.ts"), path.join(dir, "src/proxy.ts"));
+  mkdirSync(path.join(dir, "public"));
+  for (const file of ["sw.js", "offline.html"]) copyFileSync(path.join(ROOT, "public", file), path.join(dir, "public", file));
 }
 
 /** Runs until `done` matches the output or the child ends, and fails with that output when time runs out. */

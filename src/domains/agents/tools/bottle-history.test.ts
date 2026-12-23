@@ -36,6 +36,14 @@ describe("bottle_history", () => {
     expect(evidence.slice(1).map((ref) => ref.id)).toEqual(data.events.map((row) => row.eventId).reverse());
   });
 
+  it("counts a write-off as waste unless it was undone", async () => {
+    const lost = [event(1, "open", 750, 750), event(2, "pour", 750, 600), event(3, "write_off", 600, 0)];
+    const closed = await run({ bottleId: id(501) }, [bottleRecord({ events: lost, status: "closed", remainingMl: 0 })]);
+    expect(closed.data).toMatchObject({ totals: { events: 3, pouredMl: 150, wastedMl: 600 } });
+    const undone = await run({ bottleId: id(501) }, [bottleRecord({ events: [...lost, event(4, "undo", 0, 600, 3)], remainingMl: 600 })]);
+    expect(undone.data).toMatchObject({ totals: { events: 4, pouredMl: 150, wastedMl: 0 } });
+  });
+
   it("returns plain JSON only", async () => {
     const result = await run({ bottleId: id(501) });
     expect(isPlainJson(result.data) && isPlainJson(result.evidence)).toBe(true);

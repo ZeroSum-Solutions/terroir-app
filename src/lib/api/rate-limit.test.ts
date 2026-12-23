@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { __resetRateLimitForTests, rateLimit } from "./rate-limit";
+import { __bucketCountForTests, __resetRateLimitForTests, MAX_BUCKETS, peekRateLimit, rateLimit } from "./rate-limit";
 
 describe("rateLimit", () => {
   beforeEach(() => {
@@ -64,5 +64,47 @@ describe("rateLimit", () => {
     if (!early.ok && !late.ok) {
       expect(late.retryAfterSeconds).toBeLessThan(early.retryAfterSeconds);
     }
+  });
+
+  it("says what the next request would get without counting it", () => {
+    expect(peekRateLimit("one", 1, 60_000, 0)).toEqual({ ok: true });
+    expect(__bucketCountForTests()).toBe(0);
+    for (let i = 0; i < 5; i++) expect(peekRateLimit("one", 1, 60_000, 0).ok).toBe(true);
+    expect(rateLimit("one", 1, 60_000, 0).ok).toBe(true);
+    expect(peekRateLimit("one", 1, 60_000, 1_000)).toEqual(rateLimit("one", 1, 60_000, 1_000));
+    expect(peekRateLimit("one", 1, 60_000, 1_000).ok).toBe(false);
+    expect(peekRateLimit("one", 1, 60_000, 60_000).ok).toBe(true);
+  });
+
+  it("looks at the shared bucket for a newcomer when the group is full", () => {
+    rateLimit("a", 1, 60_000, 0, "small", 1);
+    expect(peekRateLimit("b", 1, 60_000, 0, "small", 1).ok).toBe(true);
+    rateLimit("b", 1, 60_000, 0, "small", 1);
+    expect(peekRateLimit("c", 1, 60_000, 0, "small", 1).ok).toBe(false);
+  });
+
+  it("forgets expired buckets and keeps live ones", () => {
+    for (let i = 0; i < 1_000; i++) rateLimit(`short-${i}`, 1, 1_000, 0);
+    expect(rateLimit("long", 1, 600_000, 0).ok).toBe(true);
+    rateLimit("later", 1, 1_000, 60_000);
+    expect(__bucketCountForTests()).toBe(2);
+    expect(rateLimit("long", 1, 600_000, 60_001).ok).toBe(false);
+  });
+
+  it("stops growing when full, without giving a blocked caller a fresh allowance", () => {
+    expect(rateLimit("blocked", 1, 60_000, 0).ok).toBe(true);
+    for (let i = 0; i < MAX_BUCKETS + 5_000; i++) rateLimit(`flood-${i}`, 1, 60_000, 1);
+    expect(__bucketCountForTests()).toBeLessThanOrEqual(MAX_BUCKETS + 1);
+    expect(rateLimit("blocked", 1, 60_000, 2).ok).toBe(false);
+    expect(rateLimit("newcomer", 1, 60_000, 2).ok).toBe(false);
+    expect(rateLimit("newcomer", 1, 60_000, 60_001).ok).toBe(true);
+  });
+
+  it("frees a full map as soon as its entries expire, whenever it was last cleaned", () => {
+    rateLimit("first", 5, 60_000, 0);
+    for (let i = 0; i < MAX_BUCKETS; i++) rateLimit(`flood-${i}`, 5, 60_000, 1_000);
+    rateLimit("flood-0", 5, 60_000, 60_000);
+    for (let i = 0; i < 6; i++) expect(rateLimit(`newcomer-${i}`, 5, 60_000, 61_001).ok).toBe(true);
+    expect(__bucketCountForTests()).toBe(6);
   });
 });

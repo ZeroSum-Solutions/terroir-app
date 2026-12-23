@@ -113,7 +113,7 @@ describe("POST /api/pilot/agent/turn: the turn is begun before any work", () => 
     configure([LOOKUP, { kind: "propose", intent: SIX }]);
     const response = await POST(sent);
     expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({ message: ADMISSION_REFUSALS[outcome] });
+    expect(await response.json()).toEqual({ code: outcome, message: ADMISSION_REFUSALS[outcome] });
     expect(build).not.toHaveBeenCalled();
     expect(models.at(-1)!.seen).toEqual([]);
     expect(transportClientMock).not.toHaveBeenCalled();
@@ -122,6 +122,8 @@ describe("POST /api/pilot/agent/turn: the turn is begun before any work", () => 
   it("admits a pending turn again once its first attempt is presumed lost", async () => {
     await store.begin(SCOPE, { conversationId: ISSUED, startKey: FIRST_TURN.startKey, turn: 1, requestHash: await requestHash(FIRST_TURN), personText: FIRST_TURN.message });
     store.clock.now += STALE_PENDING_MS;
+    // The database says that the first attempt prepared nothing, so the turn may run.
+    createClientMock.mockResolvedValue(fakeScopeClient({ rpc: { data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } } }));
     const response = await POST(post(FIRST_TURN));
     expect(response.status).toBe(200);
     expect(store.held.get(ISSUED)!.turns.get(1)!.status).toBe("answered");

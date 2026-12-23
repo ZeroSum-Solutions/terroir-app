@@ -27,7 +27,7 @@ function fakeClient(rpcAnswer: Answer | Error = { data: null, error: null }, rea
     const builder: Record<string, unknown> = {
       then: (resolve: (value: Answer) => unknown, reject: (reason: unknown) => unknown) => Promise.resolve(answer).then(resolve, reject),
     };
-    for (const name of ["select", "eq", "lt", "order", "limit", "maybeSingle"]) {
+    for (const name of ["select", "eq", "in", "lt", "order", "limit", "maybeSingle"]) {
       builder[name] = (...args: unknown[]) => { query.calls.push([name, ...args]); return builder; };
     }
     return builder;
@@ -131,9 +131,57 @@ describe("createConversationStore", () => {
     expect(await createConversationStore(fakeClient(undefined, [{ data: null, error: null }]).client).read(SCOPE, ID, 50)).toBeNull();
   });
 
+  it("finds how one turn stands by its number, within the caller's venue", async () => {
+    const { client, queries } = fakeClient(undefined, [{ data: { id: ID, last_turn: 80 }, error: null }, { data: { status: "pending", request_hash: HASH }, error: null }]);
+    expect(await createConversationStore(client).find(SCOPE, ID, 3)).toEqual({ status: "pending", requestHash: HASH });
+    expect(queries[0].calls).toContainEqual(["eq", "venue_id", SCOPE.venueId]);
+    expect(queries[1]).toEqual({ relation: "agent_conversation_turns", calls: [
+      ["select", "status,request_hash"], ["eq", "conversation_id", ID], ["eq", "turn", 3], ["maybeSingle"]] });
+    expect(await createConversationStore(fakeClient(undefined, [{ data: null, error: null }]).client).find(SCOPE, ID, 3)).toBeNull();
+    expect(await createConversationStore(fakeClient(undefined, [{ data: { id: ID, last_turn: 1 }, error: null }, { data: null, error: null }]).client)
+      .find(SCOPE, ID, 3)).toBeNull();
+  });
+
   it("raises a fault on a failed read", async () => {
     await expect(createConversationStore(fakeClient(undefined, [{ data: null, error: { message: "permission denied" } }]).client)
       .read(SCOPE, ID, 50)).rejects.toBeInstanceOf(ConversationStoreFault);
+  });
+
+  it("lists the newest chats of this venue with the start of each first question", async () => {
+    const second = "5a000000-0000-8000-8000-000000000002";
+    const row = { start_key: ID, last_turn: 3, created_at: "2026-12-20T10:00:00+00:00", business_id: SCOPE.businessId, venue_id: SCOPE.venueId };
+    const { client, queries } = fakeClient(undefined, [
+      { data: [{ ...row, id: second }, { ...row, id: ID }], error: null },
+      { data: [{ conversation_id: ID, person_text: "Older?" }, { conversation_id: second, person_text: `Newer\n${"x".repeat(200)}` }], error: null },
+    ]);
+    const chats = await createConversationStore(client).list(SCOPE, 20);
+    expect(chats.map((chat) => chat.id)).toEqual([second, ID]);
+    expect(chats[1]).toEqual({ id: ID, startKey: ID, createdAt: row.created_at, lastTurn: 3, firstQuestion: "Older?" });
+    expect(chats[0].firstQuestion).toBe(`Newer ${"x".repeat(73)}…`);
+    expect(queries).toEqual([
+      { relation: "agent_conversations", calls: [["select", "id,start_key,last_turn,created_at,business_id,venue_id"],
+        ["eq", "business_id", SCOPE.businessId], ["eq", "venue_id", SCOPE.venueId],
+        ["order", "created_at", { ascending: false }], ["order", "id", { ascending: true }], ["limit", 20]] },
+      { relation: "agent_conversation_turns", calls: [["select", "conversation_id,person_text"], ["eq", "turn", 1],
+        ["in", "conversation_id", [second, ID]], ["limit", 20]] },
+    ]);
+  });
+
+  it("lists no row of another business or venue, and none that was forgotten between the two reads", async () => {
+    const row = { start_key: ID, last_turn: 1, created_at: "2026-12-20T10:00:00+00:00", business_id: SCOPE.businessId, venue_id: SCOPE.venueId };
+    const { client, queries } = fakeClient(undefined, [
+      { data: [
+        { ...row, id: "5a000000-0000-8000-8000-000000000003", venue_id: "20000000-0000-0000-0000-000000000002" },
+        { ...row, id: "5a000000-0000-8000-8000-000000000004", business_id: "10000000-0000-0000-0000-000000000002" },
+        { ...row, id: ID },
+      ], error: null },
+      { data: [], error: null },
+    ]);
+    expect(await createConversationStore(client).list(SCOPE, 20)).toEqual([]);
+    expect(queries[1].calls).toContainEqual(["in", "conversation_id", [ID]]);
+    const none = fakeClient(undefined, [{ data: [], error: null }]);
+    expect(await createConversationStore(none.client).list(SCOPE, 20)).toEqual([]);
+    expect(none.queries).toHaveLength(1);
   });
 
   it("forgets through the 0171 function", async () => {

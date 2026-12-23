@@ -304,8 +304,17 @@ export function formatState(label, state) {
     + ` (empty = none of these)`;
 }
 
+/** cardinality tells a row with no recorded text (NULL) from one that recorded an empty array (0). */
 export const HISTORY_QUERY = `select coalesce(json_agg(json_build_array(version, name, md5(statements[1]),
-  coalesce(array_length(statements, 1), 0)) order by version), '[]') from supabase_migrations.schema_migrations`;
+  cardinality(statements)) order by version), '[]') from supabase_migrations.schema_migrations`;
+
+/** The one way to run against a history without file text: verify:phase, and the forward and rollback SQL suites. */
+export const LEGACY_HISTORY_FLAG = "--allow-legacy-history";
+
+/** Takes LEGACY_HISTORY_FLAG out of an argument list; the caller parses the rest. */
+export function takeLegacyHistoryFlag(argv) {
+  return { rest: argv.filter((arg) => arg !== LEGACY_HISTORY_FLAG), allowLegacy: argv.includes(LEGACY_HISTORY_FLAG) };
+}
 
 /** `[version, name, md5(text), 1]` per file, in order: the rows HISTORY_QUERY reads back. */
 export function expectedHistory(migrations) {
@@ -314,8 +323,9 @@ export function expectedHistory(migrations) {
 
 /**
  * Compares recorded rows (HISTORY_QUERY's JSON) with the files, row by row, so no
- * field can absorb a boundary. "legacy": versions and names match but no row holds
- * its text, which is how stacks built before statements were recorded look.
+ * field can absorb a boundary. "legacy": versions and names match but every row's
+ * statements are NULL, which is how stacks built before statements were recorded look.
+ * An empty array is a mismatch: nothing this project runs writes one.
  */
 export function compareHistory(recordedJson, migrations) {
   let recorded;
@@ -325,7 +335,7 @@ export function compareHistory(recordedJson, migrations) {
   const same = (a, b) => Array.isArray(a) && a.length === 4 && a.every((value, i) => value === b[i]);
   if (recorded.every((row, i) => same(row, expected[i]))) return "match";
   const legacy = recorded.every((row, i) => Array.isArray(row) && row.length === 4
-    && row[0] === expected[i][0] && row[1] === expected[i][1] && row[2] === null && row[3] === 0);
+    && row[0] === expected[i][0] && row[1] === expected[i][1] && row[2] === null && row[3] === null);
   return legacy ? "legacy" : "mismatch";
 }
 
@@ -339,16 +349,22 @@ export function pinnedQuery(owned, exec = psql) {
  * The recorded history must equal the migration files of this checkout, in order.
  * `read` is required: the caller passes the reader pinned to the container it inspected
  * (pinnedQuery), so the history is never read from whatever container holds the name.
+ * A legacy history says nothing about what the files held when they ran, so it is refused
+ * unless the caller passes `allowLegacy`. Returns "match" or, with that option, "legacy".
  * @param {(query: string) => string} read
  */
-export function assertHistoryMatches(migrations, read, log = console.log) {
+export function assertHistoryMatches(migrations, read, log = console.log, { allowLegacy = false } = {}) {
   if (typeof read !== "function") throw new Error("REFUSING: the history check needs the reader pinned to the inspected container.");
   const result = compareHistory(read(HISTORY_QUERY), migrations);
+  if (result === "legacy" && allowLegacy === true) {
+    log(`WARNING: migration file text was NOT compared (${LEGACY_HISTORY_FLAG}). schema_migrations matches every version and name but recorded no text, so this stack may have been built from other file contents.`);
+    return result;
+  }
   if (result === "legacy") {
-    log("notice: schema_migrations matches every version and name but holds no statements (built before statements were recorded); file text not compared. pnpm db:bootstrap --recreate records it, and removes this project's volumes.");
-    return;
+    throw new Error(`REFUSING: schema_migrations matches every version and name but recorded no file text (the stack was built before that was recorded), so its migrations cannot be compared with this checkout. pnpm verify:phase, db:test:forward and db:test:rollback accept it with ${LEGACY_HISTORY_FLAG}. pnpm db:bootstrap --recreate records the text, and removes this project's volumes, including any data kept there.`);
   }
   if (result !== "match") {
     throw new Error("REFUSING: schema_migrations does not match the migration files of this checkout (versions, names or recorded statements). pnpm db:bootstrap --recreate rebuilds it from empty and removes this project's volumes, including any data kept there.");
   }
+  return result;
 }

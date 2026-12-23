@@ -17,6 +17,9 @@ export const HISTORY_TURN_LIMIT = 10;
 export const HISTORY_TEXT_LIMIT = 1500;
 /** Turns a reload returns, newest last. */
 export const RELOAD_TURN_LIMIT = 50;
+/** Chats a list returns, newest first, and how much of each first question it shows (code points). */
+export const CHAT_LIST_LIMIT = 20;
+export const CHAT_QUESTION_LIMIT = 80;
 /** The longest reply a turn stores, in code points (0171 `reply_text`). */
 export const REPLY_TEXT_LIMIT = 8000;
 
@@ -126,8 +129,23 @@ export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: numbe
 
 export type StoredConversation = Readonly<{ id: string; lastTurn: number; turns: StoredTurn[] }>;
 
+/** One of the caller's chats as the list shows it. `startKey` is the key the caller's own browser made for it. */
+export type StoredChat = Readonly<{ id: string; startKey: string; createdAt: string; lastTurn: number; firstQuestion: string }>;
+
+/** A first question on one line, at most CHAT_QUESTION_LIMIT code points with the mark that says it was cut. */
+export function chatQuestion(personText: string): string {
+  const line = personText.replace(/\s+/g, " ").trim();
+  return Array.from(line).length <= CHAT_QUESTION_LIMIT ? line : `${clip(line, CHAT_QUESTION_LIMIT - 1).trimEnd()}…`;
+}
+
 /** Stored when an answered turn's message is blank, since an answered turn always keeps reply text. */
 const EMPTY_REPLY = "No reply text.";
+
+/** What a stopped turn says; the sheet knows a stopped turn by it after a reload. */
+export const TURN_STOPPED_TEXT = "This was stopped before it was answered. Nothing was prepared or changed.";
+
+/** What a turn says when it ends with no answer and a proposal it may have made couldn't be looked up. */
+export const TURN_UNSURE_TEXT = "This wasn’t finished, but something may have been prepared. Look on Today before you ask again.";
 
 /** What a finished turn stores: an answer, proposal or refusal is answered; a turn failure is failed. */
 export function turnCompletion(result: TurnResult, message: string): Pick<CompleteTurn, "status" | "replyText" | "resultKind" | "proposalId"> {
@@ -191,8 +209,12 @@ export type ConversationStore = {
   complete(scope: ConversationScope, request: CompleteTurn): Promise<void>;
   /** The newest answered turns before `beforeTurn` (at most HISTORY_TURN_LIMIT), for model history. */
   history(scope: ConversationScope, conversationId: string, beforeTurn: number): Promise<StoredTurn[]>;
+  /** How one turn stands, by its number, or null when the caller has no such turn. */
+  find(scope: ConversationScope, conversationId: string, turn: number): Promise<Omit<StoredTurnState, "admittedAt"> | null>;
   /** The newest `limit` turns, oldest first, or null when the caller has no such conversation. */
   read(scope: ConversationScope, conversationId: string, limit: number): Promise<StoredConversation | null>;
+  /** The caller's newest `limit` chats in this venue, newest first. */
+  list(scope: ConversationScope, limit: number): Promise<StoredChat[]>;
   /** Deletes the caller's conversation and its turns; proposals and stock are untouched. */
   forget(scope: ConversationScope, conversationId: string): Promise<boolean>;
 };
