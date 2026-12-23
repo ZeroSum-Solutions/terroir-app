@@ -7,6 +7,7 @@ import {
   type VenueException,
 } from "@/domains/pilot/reconciliation/contract";
 import {
+  buildCountLines,
   buildMovements,
   buildObservations,
   buildPhysicalEvents,
@@ -84,7 +85,7 @@ export function reconcileWindow(
     const view = runScopedReconciliation({
       scope, openingAt, cutoff, packages: ready, movements: buildMovements(raw, readyIds),
       observations, unmapped: [], events, links,
-    }, { labels });
+    }, { labels, countLines: buildCountLines(raw.events) });
     return {
       packages: [...packages, ...view.packages],
       exceptions: [...view.exceptions, ...external.exceptions],

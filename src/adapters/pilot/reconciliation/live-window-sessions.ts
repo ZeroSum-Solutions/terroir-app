@@ -2,6 +2,7 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import { micros, type ReconciliationInput } from "@/domains/pilot/reconciliation/contract";
 import { parseInstant, type PackageCount } from "./live-window-assemble";
 import type { CountReconciliationRow, CountSessionRow } from "./live-window-schemas";
+import type { CountLines } from "./evidence-index";
 import {
   runScopedReconciliation,
   type PackageLabelOverride,
@@ -29,6 +30,8 @@ export type CommittedSession = {
 
 export const MISSING_OPENING_ONE =
   "Opening count is missing for this package, so expected stock and variance are unavailable.";
+export const MISSING_OPENING_UNCHECKED =
+  "Opening count is missing for this package, and too much has changed since to check whether its earlier deliveries were used up by then, so expected stock and variance are unavailable.";
 export const MISSING_OPENING_ALL =
   "Opening count is missing for every package in the closing count, so expected stock and variance are unavailable.";
 export const NO_POS_ACCESS =
@@ -108,10 +111,11 @@ export function buildIncompletePackages(
   packages: ReconciliationInput["packages"],
   labels: Record<string, PackageLabelOverride>,
   reason: string,
+  countLines?: CountLines,
 ): ScopedPackageReconciliation[] {
   if (packages.length === 0) return [];
   return runScopedReconciliation(
     { scope, openingAt, cutoff, packages, movements: [], observations: [], unmapped: [], events: [], links: [] },
-    { labels, historyIncomplete: true, historyReason: reason },
+    { labels, historyIncomplete: true, historyReason: reason, countLines },
   ).packages;
 }

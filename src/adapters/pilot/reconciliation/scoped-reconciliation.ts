@@ -10,6 +10,7 @@ import {
   buildEvidenceIndex,
   resolveCitations,
   shortEvidenceId,
+  type CountLines,
   type EvidenceCitation,
   type EvidenceKind,
 } from "./evidence-index";
@@ -57,6 +58,8 @@ export type ScopedPackageAvailable = {
   citations: EvidenceCitation[];
   count: Balance["count"];
   window?: PackageWindow;
+  /** Something the reader must know that this comparison leaves out. Live reads only. */
+  note?: string;
 };
 
 export type ScopedPackageUnavailable = {
@@ -78,6 +81,7 @@ export type ScopedPackageUnavailable = {
   citations: EvidenceCitation[];
   count: Unavailable["count"] | null;
   window?: PackageWindow;
+  note?: string;
 };
 
 export type ScopedPackageReconciliation = ScopedPackageAvailable | ScopedPackageUnavailable;
@@ -92,6 +96,7 @@ export type ScopedReconciliationOptions = {
   historyIncomplete?: boolean;
   historyReason?: string;
   evidenceHrefPrefix?: string;
+  countLines?: CountLines;
 };
 
 export type ScopedReconciliationView = {
@@ -125,7 +130,7 @@ export function runScopedReconciliation(
   input: ReconciliationInput,
   options: ScopedReconciliationOptions = {},
 ): ScopedReconciliationView {
-  const index = buildEvidenceIndex(input, options.evidenceHrefPrefix);
+  const index = buildEvidenceIndex(input, options.evidenceHrefPrefix, options.countLines);
   const meta = {
     isSyntheticDemo: Boolean(options.isSyntheticDemo),
     ...(options.scenarioLabel ? { scenarioLabel: options.scenarioLabel } : {}),

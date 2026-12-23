@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { canonicalInstant, type ReconciliationInput } from "@/domains/pilot/reconciliation/contract";
+import type { CountLines } from "./evidence-index";
 import {
   ReconciliationReadError,
   type LotHistoryRow,
@@ -103,6 +104,18 @@ export function aggregateSessionCounts(
     byPkg.set(meta.packageId, entry);
   }
   return byPkg;
+}
+
+/** Each count line's own time and quantity, so a count made in parts cites every part as recorded. */
+export function buildCountLines(events: readonly PhysicalEventRow[]): CountLines {
+  const lines = new Map<string, { occurredAt: string; detail: string }>();
+  for (const ev of events) {
+    const sealed = ev.event_kind === "sealed_count" ? sealedSchema.safeParse(ev.after_state) : null;
+    const open = ev.event_kind === "count" ? remainingSchema.safeParse(ev.after_state) : null;
+    const detail = sealed?.success ? `${sealed.data.packageCount} sealed` : open?.success ? `${open.data.remainingMl} ml open` : null;
+    if (detail) lines.set(ev.id, { occurredAt: parseInstant(ev.occurred_at), detail });
+  }
+  return lines;
 }
 
 /** Adds the parts of one count. Callers join only parts that share no item. */

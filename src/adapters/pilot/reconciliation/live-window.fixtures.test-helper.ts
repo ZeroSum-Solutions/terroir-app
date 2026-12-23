@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import type { CustodyScope } from "@/domains/custody/contract";
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import type { ReceivingDb } from "../receiving-catalog";
+import { currentStockTables } from "./live-window.stock.test-helper";
 
 export const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 export const SCOPE: CustodyScope = { tenantId: id(1), venueId: id(2), actorId: id(3) };
@@ -38,7 +39,7 @@ const DEFAULT_GRANTS = [{
 }];
 
 export function stubDb(given: TableMap) {
-  const tables: TableMap = { scope_grants: { data: DEFAULT_GRANTS, error: null }, ...given };
+  const tables: TableMap = { scope_grants: { data: DEFAULT_GRANTS, error: null }, ...currentStockTables(given, SCOPE), ...given };
   const queried: string[] = [];
   const queries: RecordedQuery[] = [];
   // RPC answers are looked up by function name; the only one this reader calls lists count proposals.
@@ -51,12 +52,12 @@ export function stubDb(given: TableMap) {
       queries.push(record);
       let after: [string, string] | null = null;
       let rangeLimit: [number, number] | null = null;
-      let orderBy: string | null = null;
+      const orderBy: string[] = [];
       const chain: Record<string, unknown> = {};
       chain.select = () => chain;
       chain.eq = (col: string, val: unknown) => { record.eqs.push([col, val]); return chain; };
       chain.is = (col: string, val: unknown) => { record.eqs.push([col, val]); return chain; };
-      chain.order = (col: string) => { orderBy = col; return chain; };
+      chain.order = (col: string) => { orderBy.push(col); return chain; };
       chain.range = (from: number, to: number) => { rangeLimit = [from, to]; return chain; };
       chain.in = (col: string, vals: string[]) => { record.ins.push([col, vals]); return chain; };
       chain.gt = (col: string, val: unknown) => { after = [col, String(val)]; return chain; };
@@ -66,7 +67,7 @@ export function stubDb(given: TableMap) {
         const res = tables[table] ?? { data: [], error: null };
         if (res.error || !Array.isArray(res.data)) return Promise.resolve(res).then(resolve);
         let rows = [...(res.data as Record<string, unknown>[])];
-        if (orderBy) rows.sort((a, b) => String(a[orderBy!]).localeCompare(String(b[orderBy!])));
+        rows.sort((a, b) => orderBy.reduce((order, col) => order || String(a[col]).localeCompare(String(b[col])), 0));
         for (const [col, val] of record.eqs) {
           if (!col.includes(".") && col !== "owner_tenant_id" && col !== "venue_id" && col !== "business_id") {
             rows = rows.filter((r) => r[col] === val);

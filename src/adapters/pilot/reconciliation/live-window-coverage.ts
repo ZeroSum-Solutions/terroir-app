@@ -5,7 +5,8 @@ import { parseInstant, type PackageCount } from "./live-window-assemble";
 import type { LotReceipt } from "./live-window-receipts";
 import type { PhysicalEventRow } from "./live-window-schemas";
 
-export type CoverageProblem = "missing_at_closing" | "missing_at_opening" | "empty_not_closed" | "received_not_counted" | "receipt_unclear";
+export type CoverageProblem = "missing_at_closing" | "missing_at_opening" | "empty_not_closed" | "received_not_counted" | "receipt_unclear"
+  | "uncounted_stock" | "stock_unclear";
 
 const UNAVAILABLE = "so expected stock and variance are unavailable.";
 export const COVERAGE_MESSAGES: Record<CoverageProblem, string> = {
@@ -19,6 +20,10 @@ export const COVERAGE_MESSAGES: Record<CoverageProblem, string> = {
     `A delivery of this wine arrived between the two counts but was not fully counted at closing, ${UNAVAILABLE}`,
   receipt_unclear:
     `A delivery of this wine arrived or was taken back between the two counts, but its receiving record does not state one clear quantity, ${UNAVAILABLE}`,
+  uncounted_stock:
+    `The records show stock of this wine that a count left out, for example a delivery whose bottles are not set up for counting yet, ${UNAVAILABLE}`,
+  stock_unclear:
+    `Too much has changed since these counts to check that they covered all recorded stock of this wine, ${UNAVAILABLE}`,
 };
 export const SPLIT_COUNT_MESSAGE =
   `This wine was counted in more than one part, and its stock or sales changed between the parts, ${UNAVAILABLE}`;
