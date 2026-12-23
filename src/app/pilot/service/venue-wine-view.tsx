@@ -7,8 +7,6 @@ import { summarizeAvailability, type AvailabilityRow } from "@/domains/custody/a
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { filterVenueWines, sortVenueWines, summarizeVenueWines, venuePlaces, venueWineTotals, vintageText,
   type VenuePlaceOption, type VenueWine, type VenueWineOrder } from "@/domains/custody/venue-wines";
-import { BatchMove, type BatchMoveControls } from "./batch-move/batch-move-form";
-import { BatchStatus } from "./batch-move/batch-status";
 import { VenueWineDetail } from "./venue-wine-detail";
 import { refsFor } from "./service-words";
 
@@ -37,8 +35,7 @@ function summarize(rows: AvailabilityRow[], placeId: string): Summary | undefine
   } catch { return undefined; }
 }
 
-/** Read-only, unless `batch` is given: then sealed bottles of one wine can be moved together from its detail. */
-export function VenueWineView({ data, batch }: { data: StockWorkspace; batch?: BatchMoveControls }) {
+export function VenueWineView({ data }: { data: StockWorkspace }) {
   const [query, setQuery] = useState("");
   const [placeId, setPlaceId] = useState("");
   const [order, setOrder] = useState<VenueWineOrder>("name");
@@ -49,15 +46,13 @@ export function VenueWineView({ data, batch }: { data: StockWorkspace; batch?: B
   const clear = () => { setQuery(""); setPlaceId(""); setOrder("name"); };
   return <section aria-labelledby="venue-wines-heading" className="@container rounded-card border border-rule bg-surface shadow-card p-md">
     <h3 id="venue-wines-heading" className="font-serif text-subheading">Every wine here</h3>
-    {batch ? <><BatchStatus action="move" command={batch.move} disabled={batch.locked} placeName={(id) => view?.places.find((place) => place.id === id)?.text ?? "the new place"} />
-      <BatchStatus action="setup" command={batch.setup} disabled={batch.locked} /></> : null}
     {!view ? <p role="status" className="mt-sm text-control text-risk-ink">Wines can’t be listed: stock changed while it was loading. Refresh stock.</p>
-      : <VenueWineList data={data} batch={batch} view={view} query={query} order={order} setQuery={setQuery} setPlaceId={setPlaceId} setOrder={setOrder} clear={clear} />}
+      : <VenueWineList data={data} view={view} query={query} order={order} setQuery={setQuery} setPlaceId={setPlaceId} setOrder={setOrder} clear={clear} />}
   </section>;
 }
 
-function VenueWineList({ data, batch, view, query, order, setQuery, setPlaceId, setOrder, clear }: {
-  data: StockWorkspace; batch?: BatchMoveControls; view: View; query: string; order: VenueWineOrder; clear: () => void;
+function VenueWineList({ data, view, query, order, setQuery, setPlaceId, setOrder, clear }: {
+  data: StockWorkspace; view: View; query: string; order: VenueWineOrder; clear: () => void;
   setQuery: (value: string) => void; setPlaceId: (value: string) => void; setOrder: (value: VenueWineOrder) => void;
 }) {
   const totals = venueWineTotals(view.shown);
@@ -117,8 +112,6 @@ function VenueWineList({ data, batch, view, query, order, setQuery, setPlaceId, 
             onClick={() => setSelected((current) => current === wine.packageId ? null : wine.packageId)}>
             {selected === wine.packageId ? "Hide places" : "Show places"}<span className="sr-only"> for {buttonLabel(wine)}</span>
           </PressButton>
-          {batch && selected === wine.packageId && wine.sealedPackages !== 0 ? <BatchMove {...batch} data={data} rows={view.rows} packageId={wine.packageId}
-            placeId={view.activePlace} wineName={buttonLabel(wine)} /> : null}
           {selected === wine.packageId ? <VenueWineDetail data={data} rows={view.rows} packageId={wine.packageId} placeId={view.activePlace}
             panelId={`${prefix}-detail-${wine.packageId}`} placeText={placeText} onClose={() => close(wine.packageId)} /> : null}
         </li>)}
