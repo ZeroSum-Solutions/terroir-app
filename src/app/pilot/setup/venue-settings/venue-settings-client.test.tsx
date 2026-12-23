@@ -250,6 +250,7 @@ describe("a save that changed underneath", () => {
     await saveCurrency(page, "EUR");
     const old = { ...room(), accountId: account };
     onRead = (answer) => answer();
+    await press(page, CHECK);
     await saveCurrency(page, "GBP");
     await slow.open(Response.json(old));
     expect(field(page, "Currency").value).toBe("GBP");
@@ -288,6 +289,39 @@ describe("a save answered after a newer read", () => {
     await answer.open(mine);
     expect(field(page, "Currency").value).toBe("GBP");
     expect(status(page)).toBe("Your earlier save went through, and the settings have changed since. This is what is saved now.");
+  });
+
+  it("says it is saved, and shows no settings until they are read again", async () => {
+    put({ recordedCurrencies: ["EUR"] });
+    const page = await mount();
+    onRead = () => refusal("SETUP_BUSY", "Busy.", 503);
+    await saveCurrency(page, "EUR");
+    expect(status(page)).toBe("Saved.");
+    expect(page.querySelector("select, dd")).toBeNull();
+    expect(page.textContent).not.toMatch(/EUR|Euro/);
+    expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+    onRead = (answer) => answer();
+    await press(page, CHECK);
+    expect(status(page)).toBe("Saved.");
+    expect(field(page, "Currency").value).toBe("EUR");
+  });
+
+  it.each([["and the read after it fails", 503], ["and the read after it agrees", 200]])("never gives back the owner's page to someone who is staff by then, %s", async (_name, code) => {
+    put({ recordedCurrencies: ["USD", "EUR"] });
+    const page = await mount(), answer = later<Response>(), check = later<Response>();
+    onSave = () => answer.promise;
+    await saveCurrency(page, "EUR");
+    const mine = commit(saves[0]);
+    put({ canEdit: false, recordedCurrencies: null });
+    onRead = () => check.promise;
+    await returnToTab("visibility");
+    const staff = { ...room(), accountId: account };
+    onRead = (read) => code === 200 ? read() : refusal("SETUP_BUSY", "Busy.", 503);
+    await answer.open(mine);
+    await check.open(Response.json(staff));
+    expect(visible(page).querySelector("select, button")).toBeNull();
+    expect(shown(page)).toEqual(["Not set", "Euro (EUR)"]);
+    expect(page.textContent).not.toContain("USD");
   });
 
   it("stops saying Saved once a later read shows someone else's change", async () => {

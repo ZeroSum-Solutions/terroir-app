@@ -37,6 +37,7 @@ export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: 
     </section>
   );
 
+  if (form.unread) return card(venueName, <div className="mt-md">{message}</div>);
   if (!settings.canEdit) {
     return card(venueName, <>
       <Stored settings={settings} />

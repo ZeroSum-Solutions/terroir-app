@@ -173,12 +173,7 @@ export function VenueSettingsClient() {
         {unfinished ? <p role="status" className="text-control text-ink-soft">This page has something unfinished. Save or undo it, then switch venues.</p> : null}
         {load.kind === "ready" ? (
           <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}:${load.settings.canEdit}`} venueName={load.venue.venueName} settings={load.settings}
-            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={(message) => gone({ kind: "unavailable", message })} onRefused={refuse} onFinished={letGo}
-            onSaved={(saved) => {
-              take(asked.current += 1, saved);
-              // The save says nothing about recorded amounts, so those are read again; if that fails the page stays as it is.
-              void refresh(saved);
-            }} />
+            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={(message) => gone({ kind: "unavailable", message })} onRefused={refuse} onFinished={letGo} />
         ) : null}
       </div>
     </HeldScreen>

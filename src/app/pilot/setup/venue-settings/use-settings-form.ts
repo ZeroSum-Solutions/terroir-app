@@ -13,7 +13,6 @@ export type FormProps = {
   settings: VenueSettingsView;
   /** Reads them again. Null when they could not be read, or the page has moved on. */
   refresh: () => Promise<VenueSettingsView | null>;
-  onSaved: (settings: VenueSettingsView) => void;
   /** Another account is signed in now, so this one's page has to go. */
   onSomeoneElse: (message: string) => void;
   /** This account may not save here now, so the page is hidden until the server says what it may see. */
@@ -46,11 +45,11 @@ function problemNotice({ refusal, unknown, unread, newer }: Problem): Notice {
   return { tone: "risk", text: words.filter(Boolean).join(" "), stored: false, canCheck: unknown || unread };
 }
 function savedNotice(version: number, settings: VenueSettingsView): Notice {
-  const text = version === settings.settingsVersion ? "Saved." : "Your earlier save went through, and the settings have changed since. This is what is saved now.";
-  return { tone: "ok", text, stored: false, canCheck: false };
+  const text = version >= settings.settingsVersion ? "Saved." : "Your earlier save went through, and the settings have changed since. This is what is saved now.";
+  return { tone: "ok", text, stored: false, canCheck: version > settings.settingsVersion };
 }
 
-export function useSettingsForm({ settings, refresh, onSaved, onSomeoneElse, onRefused, cleared }: FormProps) {
+export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, cleared }: FormProps) {
   const [step, setStep] = useState<"edit" | "check">("edit");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -122,7 +121,8 @@ export function useSettingsForm({ settings, refresh, onSaved, onSomeoneElse, onR
       setProblem(null);
       setStep("edit");
       setSaved(sent.data.settingsVersion);
-      onSaved({ ...settings, ...valuesOf(sent.data), settingsVersion: sent.data.settingsVersion });
+      // An answer to a save doesn't say what this person may see or change by now. Only a read does.
+      void refresh();
     } else if (sent.code === ACCOUNT_CHANGED) onSomeoneElse(sent.message);
     else {
       const unknown = outcomeUnknown(sent);
@@ -135,8 +135,10 @@ export function useSettingsForm({ settings, refresh, onSaved, onSomeoneElse, onR
       if (here()) setStep("edit");
     }
   });
-  const checkStored = () => work(async (here) => { if (problem) await look(problem, here); });
+  const checkStored = () => work(async (here) => { if (problem) await look(problem, here); else await refresh(); });
 
+  /** The last save is newer than anything read so far, so there is nothing true to show yet. */
+  const unread = saved !== null && saved > settings.settingsVersion;
   const notice = problem ? problemNotice(problem) : saved === null ? null : savedNotice(saved, settings);
-  return { step, moveOn, from, values, changes, busy, notice, unfinished, edit, startOver, save, checkStored };
+  return { step, moveOn, from, values, changes, busy, notice, unfinished, unread, edit, startOver, save, checkStored };
 }
