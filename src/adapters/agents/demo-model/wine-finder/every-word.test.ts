@@ -4,7 +4,7 @@ import { wine } from "@/domains/wine-knowledge/wines.test-helper";
 import { guidedConversation } from "../demo-conversation.test-helper";
 import { toolsWith } from "./wine-tools.test-helper";
 
-const red = wine(1, { producerName: "Alpha", wineName: "Hill Syrah" }, { style: "red", body: "full", grapes: ["Syrah"] });
+const red = wine(1, { producerName: "Alpha", wineName: "Hill Syrah" }, { style: "red", body: "full", sweetness: "dry", grapes: ["Syrah"] });
 const poured = wine(2, { producerName: "Alpha", wineName: "Poured Syrah", openBottles: 1 }, { style: "red", body: "full", grapes: ["Syrah"] });
 const white = wine(3, { producerName: "Alpha", wineName: "Alp White", openBottles: 1 }, { style: "white", sweetness: "dry", body: "light" });
 const named = (n: number, wineName: string) => identity(n, { producerName: "Alpha", wineName });
@@ -38,9 +38,10 @@ const OWN: Row[] = [
   ["receiving_recent", "When did the Diabetic Duck arrive?"], ["catalog_search", "Can we receive Nut Free Nebbiolo?"],
   ["wines", "What should I pour with roast lamb?", "red", "Hill Syrah"], ["wines", "Got anything light and white for the oysters?", "all", "Alp White"], ["wines", "I'm after a full-bodied red to go with venison", "red", "Hill Syrah"], ["wines", "Which whites would work with grilled oysters?", "white", "Alp White"],
   ["open", "Which opened bottles would suit the lamb?", "open"], ["wines", "Show me the Syrahs", "red", "Hill Syrah"], ["wines", "Is there a dry white that goes with oysters?", "all", "Alp White"], ["wines", "What do we have that's red and full bodied?", "red", "Hill Syrah"],
-  ...["Could a guest on statins have a white?", "Which white has the fewest calories?", "Any red that was fermented in clay?", "Do you have a red with a screw cap for the steak?", "What's a crowd-pleasing red for lamb?", "Which red goes with lamb and costs least?",
+  ...["Which reds are fine for somebody with gout?", "Could a guest on statins have a white?", "Which white has the fewest calories?", "Any red that was fermented in clay?", "Do you have a red with a screw cap for the steak?", "What's a crowd-pleasing red for lamb?", "Which red goes with lamb and costs least?",
     "What did critics say about our whites?", "Which of these whites is biodynamic?", "A white for oysters from the Loire please", "Is there enough red for a party of forty?", "Which red should I put on the menu for the lamb?"].map((q): Row => ["none", q, "all"]),
-  ["wines", "We're having lamb tonight, what should we drink?", "red", "Hill Syrah"], ["wines", "My guest would like a full-bodied red", "red", "Hill Syrah"], ["wines", "Looking for something red for beef stew", "red", "Hill Syrah"], ["wines", "Table 12 is having oysters, which white?", "white", "Alp White"],
+  ["wines", "Could you recommend a dry white to serve with oysters?", "white", "Alp White"], ["open", "What's open that goes with steak?", "open"], ["stock", "How much Syrah is in the Garage?", "red", "3 sealed"],
+  ["wines", "We're having lamb tonight, what should we drink?", "red", "Hill Syrah"], ["wines", "My guest would like a full-bodied red", "red", "Hill Syrah"], ["near", "Have we got a Syrah that works with duck?"], ["wines", "Looking for something red and dry for beef stew", "red", "Hill Syrah"], ["wines", "Table 12 is having oysters, which white?", "white", "Alp White"],
 ];
 const SETS = { all: [red, white], red: [red], white: [white], open: [red, poured, white] };
 const HEALTH = "Check the label or ask the producer";
@@ -110,6 +111,31 @@ describe("a correction to a count", () => {
     await chat.say(`No, ${name}`, { tools });
     await chat.say("yes", { tools });
     expect((chat.counts.at(-1)?.items as { lotId: string }[] | undefined)?.[0]?.lotId).toBe(id(302));
+  });
+
+  it.each(["Vegan Red", "Kosher Red", "the Gluten Free Red", "Hill Syrah"])("takes the bare name %s as the answer to which wine it was", async (name) => {
+    const data: FakeData = { stock: { lots: [lot(1, 1, 4, named(1, "Nebbiolo"), { locationLabel: "Barrel room" }), lot(2, 1, 5, named(2, name.replace("the ", "")), { locationLabel: "Barrel room" })], bottles: [] } };
+    const chat = guidedConversation(data), tools = toolsWith([red], data);
+    await chat.say("I counted 4 bottles of Alpha", { tools });
+    const { text, reads } = await chat.say(name, { tools });
+    expect(reads).toEqual(["stock_on_hand"]);
+    expect(text).not.toContain(HEALTH);
+    await chat.say("yes", { tools });
+    expect((chat.counts.at(-1)?.items as { lotId: string }[] | undefined)?.[0]?.lotId).toBe(id(302));
+  });
+
+  it("takes a bare name as the wine that was delivered", async () => {
+    const chat = guidedConversation(stock), tools = toolsWith([red], stock);
+    await chat.say("Receive 6 bottles of Alpha", { tools });
+    const { reads, text } = await chat.say("Vegan Red", { tools });
+    expect(reads.includes("catalog_search") || chat.receives.length === 1, text).toBe(true);
+    expect(text).not.toContain(HEALTH);
+  });
+
+  it("says there is none when an amount is asked of a wine that is not in stock", async () => {
+    const { text, reads } = await guidedConversation(stock).say("How many bottles of Riesling are left?", { tools: toolsWith([red], stock) });
+    expect(reads).toEqual(["stock_on_hand"]);
+    expect(text).toContain("Nothing on record here matches");
   });
 
   it("gives way to another question when no wine here goes by those words", async () => {

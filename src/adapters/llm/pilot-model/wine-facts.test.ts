@@ -1,3 +1,4 @@
+import { WINE_FACTS_NOTICE } from "@/domains/agents/conversation/read-labels";
 import { describe, expect, it } from "vitest";
 import type { ModelInput } from "@/domains/agents/model";
 import { historyFromTurns, turnCompletion, turnResultMessage } from "@/domains/agents/conversation";
@@ -75,5 +76,16 @@ describe("recorded wine facts and a live model", () => {
     expect(sent([])).not.toContain("the big one");
     expect(sent([])).toContain("6 sealed bottles in the cellar");
     expect(sent(["wine_facts"])).toContain("Hill Syrah, full body");
+  });
+
+  it("hold back no other lookup made after them", () => {
+    const messages: ModelInput["messages"] = [
+      { role: "user", text: "What goes with lamb?" }, { role: "assistant", text: `Hill Syrah.\n\n${WINE_FACTS_NOTICE}` }, { role: "user", text: "How many are there?" },
+      { role: "assistant", text: JSON.stringify({ tool: "stock_on_hand", input: {} }), callId: "c1" }, { role: "tool", text: JSON.stringify({ data: { groups: [] }, truncated: false }), callId: "c1" },
+    ];
+    const sent = buildRedactedOutboundPayload({ ...input, messages }, { allowedDataClasses: DEFAULT_ALLOWED_DATA_CLASSES, maxOutboundChars: 12_000 }).messages;
+    expect(JSON.stringify(sent)).not.toContain("Hill Syrah");
+    expect(sent.filter((message) => message.callId === "c1").map((message) => message.role)).toEqual(["assistant", "tool"]);
+    expect(JSON.stringify(sent.at(-2))).toContain("stock_on_hand");
   });
 });

@@ -201,10 +201,11 @@ export const usedWineFacts = (reply: string) => reply.includes(WINE_FACTS_NOTICE
 /**
  * Which messages may hold recorded wine facts, by index: every reply that says
  * so and every reply after it, since a later one can repeat a fact in any words.
+ * A tool call is not a reply: what a tool returned is cleared by its own rules.
  */
-export function wineFactReplies(messages: readonly { role: string; text: string }[]): ReadonlySet<number> {
+export function wineFactReplies(messages: readonly { role: string; text: string; callId?: string }[]): ReadonlySet<number> {
   const first = messages.findIndex(({ role, text }) => role === "assistant" && usedWineFacts(text));
-  return new Set(messages.flatMap(({ role }, index) => (first >= 0 && index >= first && role === "assistant" ? [index] : [])));
+  return new Set(messages.flatMap(({ role, callId }, index) => (first >= 0 && index >= first && role === "assistant" && callId === undefined ? [index] : [])));
 }
 /** A reply for model history: its own words, clipped by `clip`, still marked when it came from wine facts. */
 export function historyReply(reply: string, clip: (text: string) => string): string {

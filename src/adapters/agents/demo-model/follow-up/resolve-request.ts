@@ -4,7 +4,7 @@ import { latestUserIndex } from "../current-turn";
 import type { CountIntentDraft } from "../parse-intent";
 import { parseRequest, type GuidedRequest } from "../parse-request";
 import type { ReceivingIntentDraft } from "../receiving/receiving-handler";
-import type { FindWinesIntent } from "../wine-finder/parse-wine-question";
+import { parseWineQuestion, type FindWinesIntent } from "../wine-finder/parse-wine-question";
 import { bareAmount, isYear, spellNumbers, withoutThanks, type SaidAmount } from "./amounts";
 import { asksSomething, blank, identifies, namesWine, phraseWords, readAnswer, type Answer, type ReadAnswer } from "./answer";
 import { listedFits, type FollowUp } from "./choose";
@@ -179,12 +179,15 @@ const HOLDS_AMOUNT = /^\s*(?:(?:about|maybe|around|roughly|it\s+was|i\s+think|th
 /** "No, Some Young Punks Shiraz" reads as a search until the wines here are known. What goes with a dish, or is safe for someone, is never an answer. */
 const mayBeAName = (fresh: GuidedRequest): fresh is FindWinesIntent => fresh.kind === "find_wines" && !asksAboutHealthOrDiet(fresh.query) && !/\b(?:with|for)\b|\?\s*$/i.test(fresh.query);
 
+/** Words that ask for nothing outright: "Vegan Red". On their own they are looked for as a wine or get help. */
+const asksNothing = (raw: string, fresh: GuidedRequest) => fresh.kind === "help" || (fresh.kind === "find_wines" && parseWineQuestion(raw) === null);
+
 /**
  * Whether the records decide what new words mean. A correction ("No, Open Road Syrah") may be any wine's name, whatever
  * request it would otherwise be: when no wine here goes by it, it is that request after all.
  */
 const mayBeWords = (raw: string, fresh: GuidedRequest): fresh is StandsAlone =>
-  fresh.kind === "help" || mayBeAName(fresh) || (/^\s*(?:no|nope)\b/i.test(raw) && fresh.kind !== "count" && fresh.kind !== "receive");
+  asksNothing(raw, fresh) || mayBeAName(fresh) || (/^\s*(?:no|nope)\b/i.test(raw) && fresh.kind !== "count" && fresh.kind !== "receive");
 
 /** The request with the answer joined to it, or null when the message isn't an answer. */
 function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | null {
@@ -213,7 +216,7 @@ function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | n
 /** A message with words no answer has. It still belongs to the open request when it only gives an amount, and no wine of its own. */
 function unreadable(pending: Pending, text: string, fresh: GuidedRequest, wantsAmount: boolean): Joinable | null {
   const nameless = pending.request.kind === "count" && fresh.kind === "count" && !fresh.isThisRef && !fresh.wineTokens.some((word) => /\p{L}/u.test(word));
-  if (wantsAmount && (nameless || ((fresh.kind === "help" || fresh.kind === "stock") && HOLDS_AMOUNT.test(text) && !asksSomething(text)))) return askAgain(pending);
+  if (wantsAmount && (nameless || ((asksNothing(text, fresh) || fresh.kind === "stock") && HOLDS_AMOUNT.test(text) && !asksSomething(text)))) return askAgain(pending);
   return nameless ? joinAnswer(pending, { answer: { ...blank(), problem: "again" } }) : null;
 }
 

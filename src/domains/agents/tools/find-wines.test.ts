@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createReadToolRegistry, FIND_WINES_TOOL, type FindWinesOutput, findWinesTool, type FoundWineRow, ToolRefusal, type ToolPorts, type WineFindings, type WineLeftOutRow } from "./index";
+import { createReadToolRegistry, FIND_WINES_TOOL, type FindWinesOutput, findWinesTool, type FoundWineRow, readOpenOnly, ToolRefusal, type ToolPorts, type WineFindings, type WineLeftOutRow } from "./index";
 import { BUSINESS, context, fakePorts, id, isPlainJson, OBSERVED, OTHER_BUSINESS, VENUE } from "./fixtures.test-helper";
 
 const at = { businessId: BUSINESS, venueId: VENUE };
@@ -109,6 +109,11 @@ describe("find_wines", () => {
     const two = findings([row(1), row(2, 1, { openBottles: 0 })]);
     for (const input of [{ query: "Which open wines go with lamb?" }, { query: "Which open wines go with lamb?", openOnly: false }]) expect(await run(two, input)).toMatchObject({ data: { matched: 1, matchedNotOpen: 1 } });
     for (const query of ["What red should I open for lamb?", "Which unopened reds go with lamb?", "Do we have Open Road Syrah?"]) expect(await run(two, { query })).toMatchObject({ data: { matched: 2, matchedNotOpen: null } });
+  });
+
+  it("looks for the words as said, without the “open” that is about the bottle", () => {
+    expect(readOpenOnly("Do we have Open Road Syrah?")).toEqual({ openOnly: false, text: "Do we have Open Road Syrah?" });
+    for (let again = 0; again < 2; again += 1) expect(readOpenOnly("Which open wines go with lamb?")).toMatchObject({ openOnly: true, text: expect.not.stringContaining("open") });
   });
 
   it("counts a full fit only with a recorded fact, nothing against it and, for a dish, the guide for it", async () => {

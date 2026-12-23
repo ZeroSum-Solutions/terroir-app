@@ -105,7 +105,8 @@ const asWineQuestion = (said: string): FindWinesIntent => ({ kind: "find_wines",
 
 /** What is left when no other request fits, but the words say what a wine is or goes with: "reds without preservatives". */
 export function alsoAWineQuestion(said: string): FindWinesIntent | null {
-  if (ASKS_FOR_FOOD.test(said)) return null;
+  // "Vegan Red" on its own is a name.
+  if (ASKS_FOR_FOOD.test(said) || asksAboutHealthOrDiet(said) && !asksAboutHealthOrDiet(said.replace(NAME_WORDS, " "))) return null;
   return parseQuery(readOpenOnly(said).text, new Set(), () => false).terms.some((term) => term.kind !== "name") ? asWineQuestion(said) : null;
 }
 

@@ -70,7 +70,7 @@ const hasStockTool = (input: ModelInput) => input.tools.some((tool) => tool.name
 function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
   const stock = readCurrentTurnStock(input.messages);
   // Stock knows names and places. "Which reds are low" has neither, so the finder says what it can't check.
-  const wines = stock.status !== "none" && isOffered(input, FIND_WINES_TOOL) && isNotInStock(stock, intent, input.context.screen.entity) ? alsoAWineQuestion(intent.rawQuery) : null;
+  const wines = stock.status !== "none" && !ASKS_HOW_MANY.test(intent.rawQuery) && isOffered(input, FIND_WINES_TOOL) && isNotInStock(stock, intent, input.context.screen.entity) ? alsoAWineQuestion(intent.rawQuery) : null;
   if (wines) return handleFindWinesStep(input, wines);
   if (stock.status !== "none") return { kind: "say", text: formatStockAnswer(stock, intent, input.context.screen.entity) };
   if (!hasStockTool(input)) {
@@ -78,6 +78,9 @@ function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
   }
   return stockCall(input.context, intent.wineTokens.length === 0 && intent.placeTokens.length === 0 && intent.isThisRef);
 }
+
+/** "How many Merlot are left": none on record is the answer. */
+const ASKS_HOW_MANY = /\bhow\s+(?:many|much)\b|\bleft\b|\bremain(?:s|ing)?\b/i;
 
 /** For words that name no wine here: what they ask on their own, or help. */
 const strayStep = (input: ModelInput, instead: StandsAlone | undefined): ModelStep => (instead ? answerAlone(input, instead) : { kind: "say", text: helpText(input) });
