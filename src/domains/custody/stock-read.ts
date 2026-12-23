@@ -39,11 +39,13 @@ export const stockTooLargeSchema = z.strictObject({ code: z.literal("stock_too_l
 export const stockWorkspaceSchema = z.strictObject({
   actorUserId: custodyId, scope: custodyScopeSchema,
   context: z.strictObject({ businessName: z.string().min(1), venueName: z.string().min(1) }),
-  // The reader holds live bottles to the cap; finished ones asked for by id come on top of it.
+  // Live bottles stay within the cap (checked below); finished ones asked for by id come on top of it.
   bottles: z.array(locatedBottleSchema).max(STOCK_ROW_CAP + FINISHED_BOTTLES_MAX), lots: z.array(stockLotSchema).max(STOCK_ROW_CAP),
   observation: stockObservationSchema.optional(),
 }).superRefine((workspace, ctx) => {
   const scope = workspace.scope;
+  const finished = workspace.bottles.filter(({ bottle }) => bottle.status === "closed").length;
+  if (workspace.bottles.length - finished > STOCK_ROW_CAP) ctx.addIssue({ code: "custom", message: "Too many live bottles" });
   if (workspace.bottles.some(({ bottle }) => bottle.tenantId !== scope.tenantId || bottle.venueId !== scope.venueId)
     || workspace.lots.some((lot) => lot.tenantId !== scope.tenantId || lot.venueId !== scope.venueId)
     || new Set(workspace.bottles.map(({ bottle }) => bottle.bottleId)).size !== workspace.bottles.length

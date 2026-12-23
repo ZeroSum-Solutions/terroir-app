@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { exportWorkspace, id, scope } from "@/domains/custody/inventory-export.fixtures.test-helper";
-import { FINISHED_BOTTLES_MAX, STOCK_ROW_CAP, StockTooLargeError, stockTooLargeSchema, type StockWorkspace } from "@/domains/custody/stock-read";
+import { FINISHED_BOTTLES_MAX, STOCK_ROW_CAP, StockTooLargeError, stockTooLargeSchema, stockWorkspaceSchema, type StockWorkspace } from "@/domains/custody/stock-read";
 import { fakeScopeClient, fakeVenueGrant, type FakeResult } from "@/test/fixtures/pilot-scope-client";
 import { GET } from "./route";
 
@@ -179,6 +179,9 @@ describe("GET stock past the cap, and finished bottles by id", () => {
     const response = await GET(url([id(100_000 + STOCK_ROW_CAP)]));
     expect(response.status).toBe(200);
     expect((await response.json()).bottles).toHaveLength(STOCK_ROW_CAP + 1);
+    // The room on top is for finished bottles only: one more live bottle is still refused.
+    full.bottles[STOCK_ROW_CAP] = { ...row, bottle: { ...row.bottle, bottleId: id(100_000 + STOCK_ROW_CAP) } };
+    expect(stockWorkspaceSchema.safeParse(full).success).toBe(false);
   });
 
   it("passes the finished bottles asked for to the reader, each once", async () => {
