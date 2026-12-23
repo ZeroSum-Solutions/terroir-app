@@ -50,6 +50,8 @@ describe("capability-aware pilot home", () => {
   it("names the business beside the venue, so two dining rooms can be told apart", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready([venue]))); const container = await mount();
     expect(container.querySelector("h1")?.textContent).toBe("Dining room"); expect(container.querySelector("h1 + p")?.textContent).toBe("Business");
+    const hover = container.innerHTML.match(/[^\s"]*hover:translate-x-2/g) ?? [];
+    expect(hover.length).toBeGreaterThan(0); expect(hover.every((name) => name.startsWith("motion-safe:"))).toBe(true);
   });
   it("never grants a denied capability through presentation preferences", async () => {
     localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify({ version: 1, mode: "service", serviceRole: "owner", goal: "reconcile" }));
