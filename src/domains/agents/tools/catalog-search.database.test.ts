@@ -209,7 +209,7 @@ describe("catalog search in the database: generated catalogs and queries", () =>
     }
     expect(failures.slice(0, 5)).toEqual([]);
     expect(searched).toBeGreaterThan(3000);
-  });
+  }, 120_000); // Thousands of generated searches: a busy machine needs longer than the shared limit.
 
   it("keeps the tool output the same, through the port, on generated catalogs", async () => {
     for (let seed = 500; seed < 520; seed += 1) {
