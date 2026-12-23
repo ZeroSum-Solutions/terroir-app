@@ -79,7 +79,25 @@ function headerName(cell: string): string {
   return cell.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/#/g, " number ").replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
 }
 /** Only an empty cell says nothing about the count. A dash or a mark is a unit nobody can read. */
-const countsSingles = (unit: string) => unit.trim() === "" || SINGLES.has(headerName(unit)) || isSize(unit);
+const countsSingles = (unit: string) => unit.trim() === "" || /^[\p{L}\p{M}\p{N}\s./(),]+$/u.test(unit) && (SINGLES.has(headerName(unit)) || isSize(unit));
+
+/** A cell that says nothing but a case, a pack or a dozen, whatever its column is called. */
+const PACKED = new Set(["case", "cases", "cs", "carton", "cartons", "ctn", "ctns", "pack", "packs", "pk", "pks", "dozen", "dozens", "doz", "dz", "箱", "ケース"]);
+/** A heading about units that isn't about money or the size of a bottle. */
+const namesUnit = (heading: string) => { const words = headerName(heading).split(" "); return words.some((word) => ["unit", "units", "uom", "measure"].includes(word)) && !words.some((word) => ["price", "cost", "value", "total", "amount", "size", "volume"].includes(word)); };
+/** Words of another script in a heading may say what the number counts, so nothing under it can be taken as bottles. */
+const hasOtherScript = (heading: string) => /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(heading);
+
+/** Why the count of a row may not be bottles, going by a column that receiving doesn't read. */
+function unreadUnit(columns: Columns, header: string[], cells: string[]): string | null {
+  const index = header.findIndex((heading, column) => {
+    const cell = cells[column] ?? "";
+    if (columns.fields[column] !== null || cell.trim() === "") return false;
+    return PACKED.has(headerName(cell)) || namesUnit(heading) && (hasOtherScript(heading) || !countsSingles(cell) && !/^[\d.,\s]+$/.test(cell));
+  });
+  if (index < 0) return null;
+  return `The column "${header[index]}" says "${cells[index]}", so the number may not count single bottles. Write how many bottles came and take that column out, then load the list again.`;
+}
 
 type Columns = { fields: (Field | null)[]; unread: string[] };
 function readColumns(cells: string[]): Columns | string {
@@ -197,7 +215,8 @@ export function readDeliveryList(input: string): DeliveryList {
     const sourceRow = index + 2;
     const values = Object.fromEntries(Object.keys(HEADERS).map((field) => [field, ""])) as Fields;
     columns.fields.forEach((field, column) => { if (field) values[field] = record.cells[column] ?? ""; });
-    const row = rowTrouble(record, delimiter, header.cells.length) ?? readRow(values, sourceRow);
+    const counted = COUNTS.some(([field]) => values[field] !== "");
+    const row = rowTrouble(record, delimiter, header.cells.length) ?? (counted ? unreadUnit(columns, header.cells, record.cells) : null) ?? readRow(values, sourceRow);
     if (typeof row === "string") problems.push({ sourceRow, text: record.raw.trim(), reason: row });
     else rows.push(row);
   });

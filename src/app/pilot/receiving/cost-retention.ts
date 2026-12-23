@@ -22,13 +22,16 @@ export function rebaseCost(draft: CostDraft, receipt: ReceivingDraft): CostDraft
 /**
  * The receipt under a cost that comes back from the server. This browser keeps every change to the wine, the count and
  * the invoice number at once, and the server only hears of them with a checked price. So what this browser kept wins,
- * unless another browser saved the cost since.
+ * unless another browser saved the cost since. A price that is still open comes back unticked: taking a tick away, or
+ * typing over a ticked price, never reaches the server, so its tick may be one the person already took back.
  */
 export function recoveredCost(record: PrivateCostRecord, pointer: CostPointer | null, kept: ReceivingDraft | null): CostDraft {
-  if (record.state !== "draft" || !kept) return record.draft;
+  if (record.state !== "draft") return record.draft;
+  const unticked = { ...record.draft, costConfirmed: false };
+  if (!kept) return unticked;
   const here = pointer ? pointer.id === record.id && pointer.revision === record.revision && Boolean(kept.query || kept.attempt || kept.sourceRef)
     : kept.attempt !== null && kept.attempt.operationKey === record.draft.attempt?.operationKey;
-  return here ? rebaseCost(record.draft, kept) : record.draft;
+  return here ? rebaseCost(unticked, kept) : unticked;
 }
 
 /** True when the cost was checked for exactly this receipt. Asked before the row is frozen: a cost for other details could never be sent with it. */

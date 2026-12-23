@@ -1,7 +1,7 @@
 /** Messages that report something that went well. The screen shows them as notes; everything else is a warning. */
 export const NOTE = {
   receiptBack: "Your unfinished receipt is back.",
-  costBack: "The cost you were entering is back.",
+  costBack: "The cost you were entering is back. Check it, then tick that it is right.",
   sendingBack: "The receipt you were sending is back, exactly as it was.",
   costKept: "The latest cost is kept.",
   costDiscarded: "The unsent cost was discarded.",

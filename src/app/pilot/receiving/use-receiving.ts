@@ -164,6 +164,7 @@ export function useReceiving(initialScope?: Selection) {
   const cost = useReceivingCost(scope, () => draftRef.current, (draft, open) => {
     // This projection deliberately contains only v1 cost-free fields.
     draftRef.current = draft; setQuery(draft.query); setPackageCount(draft.packageCount); setSourceRef(draft.sourceRef); setAttempt(draft.attempt);
+    setNotice(shown => shown === NOTE.receiptBack ? null : shown); // The cost says more: it has to be checked again.
     if (!saveReceivingDraft(draft)) setRecoveryBlocked(true);
     if (open) { toAdopt.current = draft; adoptRecovered(); }
   }, legacyPending !== null, () => setRecorded(previous => {
