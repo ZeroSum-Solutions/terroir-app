@@ -1,8 +1,10 @@
 import type { ModelMessage } from "@/domains/agents/model";
+import { asksAboutHealthOrDiet } from "@/domains/agents/tools";
 import { latestUserIndex } from "../current-turn";
 import type { CountIntentDraft } from "../parse-intent";
 import { parseRequest, type GuidedRequest } from "../parse-request";
 import type { ReceivingIntentDraft } from "../receiving/receiving-handler";
+import { parseWineQuestion, type FindWinesIntent } from "../wine-finder/parse-wine-question";
 import { bareAmount, isYear, spellNumbers, withoutThanks, type SaidAmount } from "./amounts";
 import { asksSomething, blank, identifies, namesWine, phraseWords, readAnswer, type Answer, type ReadAnswer } from "./answer";
 import { listedFits, type FollowUp } from "./choose";
@@ -16,14 +18,17 @@ import { questionIn, type OpenQuestion } from "./questions";
  * the next. No id is taken from history: the caller reads the records again.
  */
 export type ResolvedRequest =
-  | Exclude<GuidedRequest, { kind: "count" } | { kind: "receive" }>
+  | StandsAlone
   | CountJoined | ReceiveJoined
   | { kind: "cancelled"; about: OpenQuestion["about"] };
 
-/** `before`: the request as it was before this answer, for when the answer turns out not to fit. */
-type CountJoined = { kind: "count"; intent: CountIntentDraft; followUp?: FollowUp; before?: CountIntentDraft };
+/** A request that needs nothing said before it. */
+export type StandsAlone = Exclude<GuidedRequest, { kind: "count" } | { kind: "receive" }>;
+
+/** `instead`: what these words ask on their own, for when they turn out to name no wine here. `before`: the request as it was before this answer, for when the answer turns out not to fit. */
+type CountJoined = { kind: "count"; intent: CountIntentDraft; followUp?: FollowUp; before?: CountIntentDraft; instead?: StandsAlone };
 type ReceiveJoined = {
-  kind: "receive"; intent: ReceivingIntentDraft; followUp?: FollowUp; before?: ReceivingIntentDraft;
+  kind: "receive"; intent: ReceivingIntentDraft; followUp?: FollowUp; before?: ReceivingIntentDraft; instead?: StandsAlone;
   /** Holds words only the wine list can vouch for. */
   tentative?: true;
   /** The wine was said over again. `declined`: the line shown before it, when that was said no to. */
@@ -171,6 +176,19 @@ const COUNTED = /\bcount(?:ed|ing)?\b/i;
 /** A number that is the point of the message, and not part of a question about stock. */
 const HOLDS_AMOUNT = /^\s*(?:(?:about|maybe|around|roughly|it\s+was|i\s+think|there\s+were|between)\s+)*-?\d/i;
 
+/** "No, Some Young Punks Shiraz" reads as a search until the wines here are known. What goes with a dish, or is safe for someone, is never an answer. */
+const mayBeAName = (fresh: GuidedRequest): fresh is FindWinesIntent => fresh.kind === "find_wines" && !asksAboutHealthOrDiet(fresh.query) && !/\b(?:with|for)\b|\?\s*$/i.test(fresh.query);
+
+/** Words that ask for nothing outright: "Vegan Red". On their own they are looked for as a wine or get help. */
+const asksNothing = (raw: string, fresh: GuidedRequest) => fresh.kind === "help" || (fresh.kind === "find_wines" && parseWineQuestion(raw) === null);
+
+/**
+ * Whether the records decide what new words mean. A correction ("No, Open Road Syrah") may be any wine's name, whatever
+ * request it would otherwise be: when no wine here goes by it, it is that request after all.
+ */
+const mayBeWords = (raw: string, fresh: GuidedRequest): fresh is StandsAlone =>
+  asksNothing(raw, fresh) || mayBeAName(fresh) || (/^\s*(?:no|nope)\b/i.test(raw) && fresh.kind !== "count" && fresh.kind !== "receive");
+
 /** The request with the answer joined to it, or null when the message isn't an answer. */
 function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | null {
   const { request, question, listed } = pending;
@@ -182,7 +200,7 @@ function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | n
   if (bare) return joinAmount(pending, bare);
 
   const inMl = request.kind === "count" && request.intent.unit === "ml";
-  const openWords = (listed.cut || question.wants === "new_words" || question.wants === "confirm") && fresh.kind === "help" && text.trim().split(/\s+/).length <= MAX_OPEN_WORDS;
+  const openWords = (listed.cut || question.wants === "new_words" || question.wants === "confirm") && mayBeWords(raw, fresh) && text.trim().split(/\s+/).length <= MAX_OPEN_WORDS;
   const read = readAnswer(text, { about: request.kind, options: listed.options, quantity: request.intent.quantity, inMl, openWords });
   if (!read) return unreadable(pending, text, fresh, wantsAmount);
   if (wantsAmount) {
@@ -198,7 +216,7 @@ function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | n
 /** A message with words no answer has. It still belongs to the open request when it only gives an amount, and no wine of its own. */
 function unreadable(pending: Pending, text: string, fresh: GuidedRequest, wantsAmount: boolean): Joinable | null {
   const nameless = pending.request.kind === "count" && fresh.kind === "count" && !fresh.isThisRef && !fresh.wineTokens.some((word) => /\p{L}/u.test(word));
-  if (wantsAmount && (nameless || ((fresh.kind === "help" || fresh.kind === "stock") && HOLDS_AMOUNT.test(text) && !asksSomething(text)))) return askAgain(pending);
+  if (wantsAmount && (nameless || ((asksNothing(text, fresh) || fresh.kind === "stock") && HOLDS_AMOUNT.test(text) && !asksSomething(text)))) return askAgain(pending);
   return nameless ? joinAnswer(pending, { answer: { ...blank(), problem: "again" } }) : null;
 }
 
@@ -206,7 +224,7 @@ function resolveOne(text: string, pending: Pending | null): ResolvedRequest {
   if (pending && CANCEL.test(text)) return { kind: "cancelled", about: pending.question.about };
   const fresh = parseRequest(text);
   const joined = pending ? join(pending, text, fresh) : null;
-  if (joined) return joined;
+  if (joined) return mayBeWords(text, fresh) && fresh.kind !== "help" ? { ...joined, instead: fresh } : joined;
   return fresh.kind === "count" ? { kind: "count", intent: fresh } : fresh.kind === "receive" ? { kind: "receive", intent: fresh } : fresh;
 }
 
