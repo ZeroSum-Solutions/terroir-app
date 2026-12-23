@@ -133,10 +133,8 @@ function labelCounts(rows: readonly { wine: string; location: string }[]): Map<s
  * Read-only end-of-count summary over the whole cutoff. Reflects the real operation
  * status so it never contradicts a pending or confirmed count.
  */
-export function CountEndSummary({ lines, tails, status = "editing", refused = "stock changed first" }: {
+export function CountEndSummary({ lines, tails, status = "editing" }: {
   lines: readonly CountLine[]; tails?: ReadonlyMap<string, string>; status?: CountEndStatus;
-  /** Why a rejected count was refused, when it was not that stock changed. */
-  refused?: string;
 }) {
   const summary = summarizeCountWalk(lines);
   const headingId = useId();
@@ -145,7 +143,7 @@ export function CountEndSummary({ lines, tails, status = "editing", refused = "s
   const statusLine = status === "recorded"
     ? "Count recorded."
     : status === "rejected"
-      ? `The count wasn’t recorded because ${refused}. See the message at the top.`
+      ? "The count wasn’t recorded because stock changed first. See the message at the top."
       : status === "pending"
         ? "Sending, or waiting to hear back. See the message at the top before trying again."
         : status === "blocked"

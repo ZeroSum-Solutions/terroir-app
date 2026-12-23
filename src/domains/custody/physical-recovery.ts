@@ -7,11 +7,8 @@ const journalSchema = z.strictObject({
   version: z.literal(1), request: physicalRequestSchema, canonicalRequest: z.string(),
   requestSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   status: z.enum(["prepared", "uncertain", "stale", "conflict", "confirmed"]), receipt: z.unknown().optional(),
-  /** Why it was refused, kept only when the screen has words of its own for that. */
-  refusalCode: z.string().min(1).max(100).optional(),
 }).refine((journal) => journal.canonicalRequest === canonicalPhysicalRequest(journal.request)
-  && (journal.status !== "confirmed" || matchesPhysicalReceipt(journal.request, journal.receipt))
-  && (journal.refusalCode === undefined || journal.status === "stale" || journal.status === "conflict"));
+  && (journal.status !== "confirmed" || matchesPhysicalReceipt(journal.request, journal.receipt)));
 export type PhysicalJournal = z.infer<typeof journalSchema>;
 export type RecoveryResult = { ok: true; journal: PhysicalJournal | null } | { ok: false; reason: string };
 export function physicalRecoveryKey(actorUserId: unknown, scope: unknown, channel: "service" | "count"): string {
@@ -46,7 +43,7 @@ function writeSnapshot(storage:RecoveryStorage|null,expected:PhysicalSnapshot,va
  if(storage!.getItem(expected.key)!==raw)throw new Error("storage_readback_failed");return intended;
 }
 function terminal(journal:PhysicalJournal){return ["confirmed","stale","conflict"].includes(journal.status);}
-function sameJournal(a:PhysicalJournal|null,b:PhysicalJournal|null){return a===null&&b===null||!!a&&!!b&&a.canonicalRequest===b.canonicalRequest&&a.status===b.status&&a.refusalCode===b.refusalCode&&JSON.stringify(a.receipt)===JSON.stringify(b.receipt);}
+function sameJournal(a:PhysicalJournal|null,b:PhysicalJournal|null){return a===null&&b===null||!!a&&!!b&&a.canonicalRequest===b.canonicalRequest&&a.status===b.status&&JSON.stringify(a.receipt)===JSON.stringify(b.receipt);}
 function checkedRequest(expected:PhysicalSnapshot,value:unknown){assertPhysicalSnapshotToken(expected);const request=physicalRequestSchema.parse(value);if(physicalRecoveryKey(request.actorUserId,request.scope,expected.channel)!==expected.key)throw new Error("context_mismatch");return request;}
 function canBegin(expected:PhysicalSnapshot,request:PhysicalRequest){const current=expected.journal,canonical=canonicalPhysicalRequest(request);if(current){if(current.request.operationKey===request.operationKey){if(current.canonicalRequest!==canonical)throw new Error("operation_collision");return;}if(current.status!=="confirmed")throw new Error("unresolved_operation");}}
 export function freezePhysicalSnapshot(storage:RecoveryStorage|null,expected:PhysicalSnapshot,value:unknown):PhysicalSnapshot {
@@ -61,11 +58,11 @@ export function retainCountSnapshot(storage:RecoveryStorage|null,expected:Physic
  if(current&&terminal(current))throw new Error("count_dispatch_terminal");if(current?.requestSha256&&current.requestSha256!==sha)throw new Error("journal_digest_mismatch");
  return writeSnapshot(storage,expected,{version:1,request,canonicalRequest:canonicalPhysicalRequest(request),requestSha256:sha,status:"uncertain"});
 }
-export function settlePhysicalSnapshot(storage:RecoveryStorage|null,expected:PhysicalSnapshot,request:PhysicalRequest,status:"confirmed"|"uncertain"|"stale"|"conflict",receipt?:unknown,refusalCode?:string):PhysicalSnapshot {
+export function settlePhysicalSnapshot(storage:RecoveryStorage|null,expected:PhysicalSnapshot,request:PhysicalRequest,status:"confirmed"|"uncertain"|"stale"|"conflict",receipt?:unknown):PhysicalSnapshot {
  checkedRequest(expected,request);if(!expected.journal)throw new Error("missing_operation");if(expected.journal.canonicalRequest!==canonicalPhysicalRequest(request))throw new Error("operation_collision");
  if(status==="confirmed"&&!matchesPhysicalReceipt(request,receipt))throw new Error("receipt_mismatch");
  if(terminal(expected.journal)){assertPhysicalSnapshot(storage,expected);return expected;}
- return writeSnapshot(storage,expected,{...expected.journal,status,...(status==="confirmed"?{receipt}:{}),...(refusalCode!==undefined&&(status==="stale"||status==="conflict")?{refusalCode}:{})});
+ return writeSnapshot(storage,expected,{...expected.journal,status,...(status==="confirmed"?{receipt}:{})});
 }
 export function clearPhysicalSnapshot(storage:RecoveryStorage|null,expected:PhysicalSnapshot):PhysicalSnapshot {
  assertPhysicalSnapshotToken(expected);if(!expected.journal||!["stale","conflict"].includes(expected.journal.status))throw new Error("receipt_required");return writeSnapshot(storage,expected,null);

@@ -3,12 +3,9 @@
 import { useEffect, useRef } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
-import { refusalWords } from "./physical-refusals";
 
 function heading(journal: PhysicalJournal): string {
   if (journal.status === "confirmed") return journal.request.action === "begin_count" ? "Count started" : journal.request.action === "materialize" ? "Bottles set up" : "Recorded";
-  const own = refusalWords(journal.refusalCode);
-  if (own) return own.title;
   if (journal.status === "stale") return "Not recorded: stock changed first";
   if (journal.status === "conflict") return "Not recorded: this entry was refused";
   return "Waiting for confirmation";

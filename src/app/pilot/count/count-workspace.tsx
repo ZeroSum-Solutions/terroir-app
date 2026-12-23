@@ -8,7 +8,6 @@ import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { OperationRecovery } from "../service/operation-recovery";
 import { scopeQuery } from "../service/physical-client-api";
-import { refusalWords } from "../service/physical-refusals";
 import { plural } from "../service/service-words";
 import { AccessNote } from "../service/venue-access";
 import { CountRecentStrip } from "./count-fast-entry-controls";
@@ -48,7 +47,7 @@ export function CountWorkspace({ data, refresh, readState, panels }: { data: Sto
     <CountProgressPanel lines={lines} progress={progress} shown={visibleLines.length} query={query} place={place} view={view} onQuery={setQuery} onPlace={setPlace} onView={setView}>
       <CountWalkControls key={form.session.sessionId} lines={lines} visibleKeys={visibleKeys} query={query} place={place} view={view} disabled={locked || recorded} onView={setView} onClearFilters={() => { setQuery(""); setPlace(""); setView("all"); }} />
     </CountProgressPanel><CountRecentStrip key={form.session.sessionId} entries={recentEntries} visibleKeys={visibleKeys} disabled={locked || recorded} />
-    <form className="mt-md space-y-md" onSubmit={event => event.preventDefault()}>{walkGroups.map(group => <CountPlaceGroup key={group.location} location={group.location} progress={walkPlaces.get(group.location)}>{placeSections(group.location, group.lines)}</CountPlaceGroup>)}<CountEndSummary lines={lines} tails={tails} status={status} refused={refusalWords(operation.journal?.refusalCode)?.reason} /></form>
+    <form className="mt-md space-y-md" onSubmit={event => event.preventDefault()}>{walkGroups.map(group => <CountPlaceGroup key={group.location} location={group.location} progress={walkPlaces.get(group.location)}>{placeSections(group.location, group.lines)}</CountPlaceGroup>)}<CountEndSummary lines={lines} tails={tails} status={status} /></form>
       {canAct && !retired && !recorded ? <section aria-label="Finish the count" className="mt-md rounded-card border border-rule bg-surface shadow-card p-md"><h3 className="font-serif text-subheading">Record the count</h3><p className="mt-xs text-control">Recording sets stock to what you counted, for every line in this count. If stock changed after the count started, nothing is recorded and you&rsquo;ll be told.</p>{!progress.complete ? <p className="mt-xs text-control text-ink-soft">Tick every line first: {plural(progress.remaining, "line")} still to check{progress.invalid ? `, ${plural(progress.invalid, "line")} need a number` : ""}.</p> : null}<PressButton type="button" className="mt-md" tone="primary" busy={operation.busy || checking} disabled={locked || recorded || !progress.complete || !formReady} onClick={() => void count.submit()}>Record count</PressButton></section> : null}
     {canAct ? <PressButton className="mt-md" disabled={operation.pending || operation.busy || checking || archiveBlocked} onClick={count.newSession}>{retired ? "Clear this closed count" : recorded ? "Start another count" : "Discard this count and start over"}</PressButton> : null}</section>}
     {panels(scope)}

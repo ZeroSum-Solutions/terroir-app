@@ -36,14 +36,6 @@ it("never calls an unanswered or refused entry recorded, whatever summary it is 
   }
 });
 
-it("says after a reload what a refused undo or count was refused for, and still that stock changed for the others", async () => {
-  await show({ ...entry("stale", "service", "undo"), refusalCode: "PHYSICAL_REVERSAL_INVALID" });
-  expect(host.textContent).toContain("Not recorded: this can’t be undone"); expect(host.textContent).not.toContain("changed first");
-  await show({ ...entry("stale", "service"), refusalCode: "PHYSICAL_COUNT_DELIVERY_REVERSED" });
-  expect(host.textContent).toContain("Not recorded: a delivery in this count was taken back or replaced"); expect(host.textContent).not.toContain("changed first");
-  await show(entry("stale", "service")); expect(host.textContent).toContain("Not recorded: stock changed first");
-});
-
 it("keeps the page at the bottle for a pour, and comes up only when it was not confirmed", async () => {
   const focus = vi.spyOn(HTMLElement.prototype, "focus"), scroll = vi.fn();
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });

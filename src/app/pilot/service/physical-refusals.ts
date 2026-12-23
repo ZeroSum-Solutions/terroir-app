@@ -21,22 +21,9 @@ const REFUSALS: Readonly<Record<string, "stale" | "conflict">> = {
   PHYSICAL_IDENTITY_MISMATCH: "conflict",
 };
 export const refusalKind = (code: string): "stale" | "conflict" | null => Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : null;
-/**
- * Refusals that need their own words, because "stock changed, enter it again" is not true of them. Their code is saved
- * with the refused entry, so the card still says it after a reload.
- */
-export type RefusalWords = Readonly<{ title: string; notice: string; discarded: string; /** Ends "The count wasn't recorded because". */ reason?: string }>;
-const WORDS: Readonly<Record<string, RefusalWords>> = {
-  PHYSICAL_REVERSAL_INVALID: {
-    title: "Not recorded: this can’t be undone",
-    notice: "Not recorded: this can’t be undone. It was undone already, the bottle was counted or changed since, or the amount no longer fits. Discard this to see stock as it is now.",
-    discarded: "Discarded. Stock is reloading. If it is wrong once it shows, count what is really there.",
-  },
-  PHYSICAL_COUNT_DELIVERY_REVERSED: {
-    title: "Not recorded: a delivery in this count was taken back or replaced",
-    notice: "Not recorded: a delivery in this count was taken back or replaced, so nothing can be added to it. Discard this and start the count over from current stock. After that, check stock, including a delivery that replaced this one, and receive only bottles it still doesn’t show.",
-    discarded: "Discarded. Stock is reloading; start the count over once it shows.",
-    reason: "a delivery in it was taken back or replaced",
-  },
+/** What to say when the answer arrives, for the refusals of which "stock changed, try again" is not true. It is not saved. */
+const NOTICES: Readonly<Record<string, string>> = {
+  PHYSICAL_REVERSAL_INVALID: "Not recorded: this can’t be undone. It was undone already, the bottle was counted or changed since, or the amount no longer fits. Discard this to see stock as it is now.",
+  PHYSICAL_COUNT_DELIVERY_REVERSED: "Not recorded: a delivery in this count was taken back or replaced, so nothing can be added to it. Discard this and start the count over from current stock. After that, check stock, including a delivery that replaced this one, and receive only bottles it still doesn’t show.",
 };
-export const refusalWords = (code: string | undefined): RefusalWords | undefined => code !== undefined && Object.hasOwn(WORDS, code) ? WORDS[code] : undefined;
+export const refusalNotice = (code: string | undefined): string | undefined => code !== undefined && Object.hasOwn(NOTICES, code) ? NOTICES[code] : undefined;

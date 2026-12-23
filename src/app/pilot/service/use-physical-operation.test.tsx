@@ -69,15 +69,19 @@ describe("identity-bound operation lifecycle across stock refresh", () => {
     expect(view.container.textContent).toContain("busy:false"); expect(view.container.textContent).toContain("couldn’t confirm this was recorded");
   });
 });
-it("never tells anyone to enter a refused undo again: not when sent, after a reload, or once discarded",async()=>{
+it("says why an undo was refused when the answer arrives, and saves nothing new about it",async()=>{
  send.mockResolvedValue({kind:"stale",refusalCode:"PHYSICAL_REVERSAL_INVALID"});const a=await mount();await click(a.container,"First");
- expect(a.container.textContent).toContain("the bottle was counted or changed since");await act(async()=>a.root.unmount());roots.splice(roots.indexOf(a.root),1);
- const b=await mount();expect(b.container.textContent).toContain("the bottle was counted or changed since");await click(b.container,"Clear");
- expect(b.container.textContent).toContain("Discarded. Stock is reloading. If it is wrong once it shows, count what is really there.");expect(b.container.textContent).not.toMatch(/enter it again|try again/);
+ expect(a.container.textContent).toContain("Not recorded: this can’t be undone.");expect(a.container.textContent).not.toMatch(/stock changed since|try again/);
+ expect(Object.values({...localStorage}).join("")).toContain('"stale"');expect(Object.values({...localStorage}).join("")).not.toMatch(/refusalCode|PHYSICAL_REVERSAL_INVALID/);
 });
-it("still says stock changed for a refusal without words of its own",async()=>{
+it("says stock changed for a refusal without words of its own, and after any discard sends nobody to enter it again unchecked",async()=>{
  send.mockResolvedValue({kind:"stale"});const {container}=await mount();await click(container,"First");expect(container.textContent).toContain("Not recorded: stock changed since you started.");
- await click(container,"Clear");expect(container.textContent).toContain("Discarded. Stock is reloading; enter it again once it shows.");
+ await click(container,"Clear");expect(container.textContent).toContain("Discarded. Stock is reloading; check what it shows before you enter anything again.");
+});
+it("says a delivery in a refused count was taken back when the answer arrives",async()=>{
+ send.mockResolvedValue({kind:"stale",refusalCode:"PHYSICAL_COUNT_DELIVERY_REVERSED"});const container=document.createElement("div"),root=createRoot(container);roots.push(root);
+ await act(async()=>root.render(<CountHarness/>));await click(container,"Count");
+ expect(container.textContent).toContain("Not recorded: a delivery in this count was taken back or replaced, so nothing can be added to it.");expect(container.textContent).not.toContain("stock changed since");
 });
 function CountHarness({data=workspace,onConfirmed=()=>{}}:{data?:StockWorkspace;onConfirmed?:(request?:PhysicalRequest)=>void}){
  const op=usePhysicalOperation(data,"count",onConfirmed),request:PhysicalRequest={version:1,actorUserId:data.actorUserId,scope:data.scope,operationKey:id(91),action:"begin_count",command:{version:1,bottleIds:[bottle.bottleId],lotIds:[]}};

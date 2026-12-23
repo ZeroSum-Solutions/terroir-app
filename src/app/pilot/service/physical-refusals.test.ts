@@ -4,7 +4,7 @@ import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { createServiceCommand } from "@/domains/custody/physical-command";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { sendPhysicalRequest } from "./physical-client-api";
-import { refusalKind, refusalWords } from "./physical-refusals";
+import { refusalKind, refusalNotice } from "./physical-refusals";
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 
@@ -27,21 +27,16 @@ describe("what a refusal means for the entry", () => {
   it.each(PHYSICAL_ERRORS.map((code) => [code, EXPECTED[code]] as const))("%s is %s", async (code, kind) => {
     expect(refusalKind(code)).toBe(kind);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code, message: "x" }, { status: 409 })));
-    const told = refusalWords(code) ? { refusalCode: code } : {};
+    const told = refusalNotice(code) ? { refusalCode: code } : {};
     expect(await sendPhysicalRequest(request)).toEqual({ kind: kind ?? "uncertain", ...told });
   });
-  it("has words of its own only where \"stock changed, enter it again\" is not true", () => {
-    expect(PHYSICAL_ERRORS.filter(code => refusalWords(code))).toEqual(["PHYSICAL_REVERSAL_INVALID", "PHYSICAL_COUNT_DELIVERY_REVERSED"]);
-    expect(refusalWords("toString")).toBeUndefined(); expect(refusalWords(undefined)).toBeUndefined();
-    for (const code of ["PHYSICAL_REVERSAL_INVALID", "PHYSICAL_COUNT_DELIVERY_REVERSED"]) {
-      const words = refusalWords(code)!;
-      expect(Object.values(words).join(" ")).not.toMatch(/enter it again|try again|stock changed/i);
-      // The card shows the heading only when the notice does not already open with it.
-      expect(words.notice.startsWith(words.title)).toBe(true);
-    }
+  it("has words of its own only where \"stock changed, try again\" is not true", () => {
+    expect(PHYSICAL_ERRORS.filter(code => refusalNotice(code))).toEqual(["PHYSICAL_REVERSAL_INVALID", "PHYSICAL_COUNT_DELIVERY_REVERSED"]);
+    expect(refusalNotice("toString")).toBeUndefined(); expect(refusalNotice(undefined)).toBeUndefined();
+    for (const code of ["PHYSICAL_REVERSAL_INVALID", "PHYSICAL_COUNT_DELIVERY_REVERSED"]) expect(refusalNotice(code)).not.toMatch(/enter it again|try again|stock changed/i);
   });
   it("sends bottles of a reversed delivery through a new count first, so receiving can't add them twice", () => {
-    expect(refusalWords("PHYSICAL_COUNT_DELIVERY_REVERSED")!.notice).toMatch(/start the count over .*After that, .*receive only bottles it still doesn’t show\./);
+    expect(refusalNotice("PHYSICAL_COUNT_DELIVERY_REVERSED")).toMatch(/start the count over .*After that, .*receive only bottles it still doesn’t show\./);
   });
   it("never guesses about a code it does not know", () => {
     for (const code of ["PHYSICAL_UNAVAILABLE", "toString", ""]) expect(refusalKind(code)).toBeNull();

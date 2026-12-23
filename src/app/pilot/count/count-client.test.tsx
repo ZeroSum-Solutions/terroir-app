@@ -125,26 +125,6 @@ describe("frozen open and sealed count workflow", () => {
     expect(restored.container.textContent).toContain("Start a count");
     const replayed = await mount(); expect(replayed.container.textContent).not.toContain("Counting now");
   });
-  it("says a delivery was taken back, also after a reload, and sends the person to a new count after the discard", async () => {
-    const base = fetcher([], false);
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => init?.method === "POST" && String(init.body).includes('"physical_count"')
-      ? Response.json({ code: "PHYSICAL_COUNT_DELIVERY_REVERSED", message: "x" }, { status: 409 }) : base(url, init)));
-    const first = await mount(); await click(button(first.container, "Start counting (2 lines)"));
-    await reviewAll(first.container); await click(button(first.container, "Record count"));
-    await vi.waitFor(() => expect(button(first.container, "Discard and reload stock")).toBeTruthy());
-    const says = (container: HTMLElement) => {
-      expect(container.textContent).toContain("Not recorded: a delivery in this count was taken back or replaced, so nothing can be added to it.");
-      expect(container.textContent).toContain("The count wasn’t recorded because a delivery in it was taken back or replaced.");
-      expect(container.textContent).not.toMatch(/stock changed first|changed since you started/);
-      expect(button(container, "Record count").disabled).toBe(true);
-    };
-    says(first.container);
-    await act(async () => first.root.unmount()); roots.splice(roots.indexOf(first.root), 1);
-    const { container } = await mount(); says(container);
-    await click(button(container, "Discard and reload stock"));
-    expect(container.textContent).toContain("Discarded. Stock is reloading; start the count over once it shows.");
-    expect(container.textContent).not.toContain("taken back or replaced, so nothing can be added to it");
-  });
   it("excludes only an oversized exact place and preserves the other place in the slice", async () => {
     const requests: unknown[] = [], base = fetcher([], false);
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
