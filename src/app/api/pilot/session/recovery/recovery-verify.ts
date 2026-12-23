@@ -1,8 +1,9 @@
 import { z } from "zod";
 
+import { classifyAuthError, isSameOrigin } from "@/lib/auth/session-http";
 import { noteFailure } from "@/lib/observability/note-failure";
 
-import { createRecoveryAuth, isAuthOutage, isAuthThrottle, isSameOrigin, NO_STORE, overLimit, readRecoveryBody, refuse, type RecoveryAuth } from "./recovery-http";
+import { createRecoveryAuth, NO_STORE, overLimit, readRecoveryBody, refuse, type RecoveryAuth } from "./recovery-http";
 import { recoveryCookie } from "./recovery-session";
 
 const verifySchema = z.object({ tokenHash: z.string().regex(/^[A-Za-z0-9_-]{16,256}$/) }).strict();
@@ -21,7 +22,9 @@ export async function recoveryVerifyRoute(request: Request, deps: { auth: () => 
     const { data, error } = await deps.auth().verifyOtp({ type: "recovery", token_hash: body.data.tokenHash });
     if (error) {
       noteFailure(error);
-      return refuse(isAuthThrottle(error) ? "TOO_MANY" : isAuthOutage(error) ? "UNAVAILABLE" : "LINK_INVALID");
+      const kind = classifyAuthError(error);
+      // Without a code it isn't Auth's own refusal, so the link may still be good.
+      return refuse(kind === 429 ? "TOO_MANY" : kind === 503 || error.code === undefined ? "UNAVAILABLE" : "LINK_INVALID");
     }
     if (!data.session || !data.user) return refuse("LINK_INVALID");
     return Response.json({ ready: true, email: data.user.email ?? null }, {

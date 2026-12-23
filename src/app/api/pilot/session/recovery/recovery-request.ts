@@ -1,9 +1,10 @@
 import { after } from "next/server";
 import { z } from "zod";
 
+import { isSameOrigin, type AuthFailure } from "@/lib/auth/session-http";
 import { noteFailure } from "@/lib/observability/note-failure";
 
-import { createRecoveryAuth, isSameOrigin, NO_STORE, overLimit, readRecoveryBody, refuse, type AuthFailure, type RecoveryAuth } from "./recovery-http";
+import { createRecoveryAuth, NO_STORE, overLimit, readRecoveryBody, refuse, type RecoveryAuth } from "./recovery-http";
 
 const requestSchema = z.object({ email: z.string().trim().toLowerCase().max(320).pipe(z.email()) }).strict();
 

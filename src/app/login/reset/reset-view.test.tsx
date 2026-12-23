@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as navigation from "@/lib/pilot/navigation-events";
 import { ResetView, resetMetadata } from "./reset-view";
 
 const TOKEN = "synthetic_hash_0123456789";
@@ -88,8 +89,10 @@ describe("the page an emailed link opens", () => {
     expect(document.activeElement).toBe(container.querySelector("h1"));
     expect(container.textContent).toContain("guest@example.test");
     expect(container.querySelector<HTMLInputElement>('[autocomplete="username"]')!.value).toBe("guest@example.test");
+    const changed = vi.spyOn(navigation, "announcePilotSessionChange");
     type(PASSWORD, PASSWORD);
     await submit(Response.json({ changed: true, signedOut: true }));
+    expect(changed).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenLastCalledWith("/api/pilot/session/recovery/password", expect.objectContaining({ body: JSON.stringify({ password: PASSWORD, confirm: PASSWORD }) }));
     expect(navigate).toHaveBeenCalledExactlyOnceWith("/login?reset_done=1");
   });
@@ -125,8 +128,13 @@ describe("the page an emailed link opens", () => {
   it("does not claim either way when the answer to a save is lost", async () => {
     await open();
     await submit(Response.json({ ready: true, email: null }));
+    const recheck = vi.spyOn(navigation, "askOtherTabsToRecheck");
+    const changed = vi.spyOn(navigation, "announcePilotSessionChange");
     type(PASSWORD, PASSWORD);
     await submit(new Response("<html>", { status: 502 }));
+    // It may have gone through and signed this browser out, so other tabs ask for themselves.
+    expect(recheck).toHaveBeenCalledOnce();
+    expect(changed).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')!.textContent).toMatch(/couldn't confirm the change/);
     expect(navigate).not.toHaveBeenCalled();
   });

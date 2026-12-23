@@ -32,15 +32,12 @@ export function recoveryCookieHeader(token: string): string {
   return `${RECOVERY_COOKIE}=${token}`;
 }
 
-/** An Auth client whose every call succeeds unless the test says otherwise. */
+/** The steps before the password: an Auth client whose every call succeeds unless the test says otherwise. */
 export function fakeAuth() {
   const session = { access_token: accessToken("otp"), refresh_token: "synthetic-refresh" };
   const calls = {
     resetPasswordForEmail: vi.fn().mockResolvedValue({ data: {}, error: null }),
     verifyOtp: vi.fn().mockResolvedValue({ data: { session, user: { email: EMAIL } }, error: null }),
-    setSession: vi.fn().mockImplementation(async (given: { access_token: string }) => ({ data: { session: given, user: {} }, error: null })),
-    updateUser: vi.fn().mockResolvedValue({ data: { user: {} }, error: null }),
-    signOut: vi.fn().mockResolvedValue({ error: null }),
   };
   return { calls, session, auth: () => calls as unknown as RecoveryAuth };
 }

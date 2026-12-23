@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { newPasswordProblem, PASSWORD_MIN, RECOVERY_REFUSALS, type RecoveryRefusal } from "@/app/api/pilot/session/recovery/recovery-messages";
-import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
+import { newPasswordProblem, RECOVERY_REFUSALS, type RecoveryRefusal } from "@/app/api/pilot/session/recovery/recovery-messages";
+import { NEW_PASSWORD_MIN } from "@/lib/pilot/account-contract";
+import { announcePilotSessionChange, askOtherTabsToRecheck } from "@/lib/pilot/navigation-events";
 import { FormError, inputClassName, labelClassName, linkClassName, primaryClassName, SubmitButton } from "../auth-ui";
 import { postRecovery, readRecovery } from "../recovery-client";
 
@@ -91,8 +92,12 @@ export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
       if (problem) return problem;
       const answer = await postRecovery("/password", { password, confirm }, "PASSWORD_UNCONFIRMED");
       form.reset();
-      if (!answer.ok) return answer.code;
-      if (answer.body.changed !== true) return "PASSWORD_UNCONFIRMED";
+      if (!answer.ok || answer.body.changed !== true) {
+        const refusal = answer.ok ? "PASSWORD_UNCONFIRMED" : answer.code;
+        // The change may have been made and this browser signed out, so other tabs ask the server.
+        if (refusal === "PASSWORD_UNCONFIRMED") askOtherTabsToRecheck();
+        return refusal;
+      }
       // Other open windows of this browser still show the session that just ended.
       announcePilotSessionChange();
       // Sign-in is served as a document only; the proxy refuses a router fetch for it.
@@ -139,9 +144,9 @@ export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
           <input type="text" name="username" autoComplete="username" value={step.email} readOnly hidden />
           <div className="flex flex-col gap-xs">
             <label htmlFor="reset-password" className={labelClassName}>New password</label>
-            <input id="reset-password" type="password" name="password" autoComplete="new-password" required minLength={PASSWORD_MIN} maxLength={256}
+            <input id="reset-password" type="password" name="password" autoComplete="new-password" required minLength={NEW_PASSWORD_MIN} maxLength={256}
               autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-describedby={describedBy} className={inputClassName} />
-            <p id="reset-hint" className="text-body-sm text-ink-soft">At least {PASSWORD_MIN} characters.</p>
+            <p id="reset-hint" className="text-body-sm text-ink-soft">At least {NEW_PASSWORD_MIN} characters.</p>
           </div>
           <div className="flex flex-col gap-xs">
             <label htmlFor="reset-confirm" className={labelClassName}>New password again</label>

@@ -35,6 +35,7 @@ describe("spending a reset link", () => {
   it.each([
     ["an expired or used link", { status: 403, code: "otp_expired" }, 410, "LINK_INVALID"],
     ["a throttled address", { status: 429, code: "over_request_rate_limit" }, 429, "TOO_MANY"],
+    ["a refusal that is not Auth's own", { status: 403 }, 503, "UNAVAILABLE"],
     ["an Auth outage", { status: 0, name: "AuthRetryableFetchError" }, 503, "UNAVAILABLE"],
     ["an Auth fault", { status: 500, code: "unexpected_failure" }, 503, "UNAVAILABLE"],
   ])("answers %s in plain words and sets no cookie", async (_name, error, status, code) => {
