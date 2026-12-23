@@ -20,7 +20,21 @@ export type RecordedQuery = {
   ins: [string, string[]][];
   gtes: [string, string][];
   ltes: [string, string][];
+  lts: [string, string][];
+  /** True for a question that asks only how many rows match. */
+  head: boolean;
 };
+
+/** `rowCap` is the server's own page limit. `beforeAnswer` runs first for each answer, so a test can add rows mid-read. */
+export type StubOptions = { rowCap?: number; beforeAnswer?: (query: RecordedQuery, tables: TableMap) => void };
+
+/** `or("a.gt.1,and(a.eq.1,b.gt.2)")`: the only shape a two-column cursor needs. */
+function afterPair(filter: string) {
+  const parts = /^(\w+)\.gt\.([^,]+),and\(\1\.eq\.\2,(\w+)\.gt\.([^)]+)\)$/.exec(filter);
+  if (!parts) throw new Error(`unexpected or filter: ${filter}`);
+  const [, first, a, second, b] = parts;
+  return (row: Record<string, unknown>) => String(row[first]) > a || (row[first] === a && String(row[second]) > b);
+}
 
 /** Reads a column, or a `column->>key` path the way PostgREST does. */
 function columnValue(row: Record<string, unknown>, column: string): unknown {
@@ -44,7 +58,7 @@ const DEFAULT_GRANTS = [{
   scope_kind: "venue", venue_id: SCOPE.venueId, can_view_catalog: true, revoked_at: null,
 }];
 
-export function stubDb(given: TableMap) {
+export function stubDb(given: TableMap, options: StubOptions = {}) {
   const tables: TableMap = { scope_grants: { data: DEFAULT_GRANTS, error: null }, ...currentStockTables(given, SCOPE), ...given };
   const queried: string[] = [];
   const queries: RecordedQuery[] = [];
@@ -54,13 +68,26 @@ export function stubDb(given: TableMap) {
     rpc,
     from(table: string) {
       queried.push(table);
-      const record: RecordedQuery = { table, eqs: [], ins: [], gtes: [], ltes: [] };
+      const record: RecordedQuery = { table, eqs: [], ins: [], gtes: [], ltes: [], lts: [], head: false };
       queries.push(record);
       let after: [string, string] | null = null;
       let rangeLimit: [number, number] | null = null;
       const orderBy: string[] = [];
       const chain: Record<string, unknown> = {};
-      chain.select = () => chain;
+      const tests: ((row: Record<string, unknown>) => boolean)[] = [];
+      let counted = false;
+      chain.select = (_columns: string, asked?: { count?: string; head?: boolean }) => {
+        counted = asked?.count === "exact";
+        record.head = asked?.head === true;
+        return chain;
+      };
+      chain.or = (filter: string) => { tests.push(afterPair(filter)); return chain; };
+      chain.filter = (col: string, operator: string, list: string) => {
+        if (operator !== "in") throw new Error(`unexpected filter: ${operator}`);
+        record.ins.push([col, JSON.parse(`[${list.slice(1, -1)}]`) as string[]]);
+        return chain;
+      };
+      chain.lt = (col: string, val: unknown) => { record.lts.push([col, String(val)]); return chain; };
       chain.eq = (col: string, val: unknown) => { record.eqs.push([col, val]); return chain; };
       chain.is = (col: string, val: unknown) => { record.eqs.push([col, val]); return chain; };
       chain.order = (col: string) => { orderBy.push(col); return chain; };
@@ -70,6 +97,7 @@ export function stubDb(given: TableMap) {
       chain.gte = (col: string, val: unknown) => { record.gtes.push([col, String(val)]); return chain; };
       chain.lte = (col: string, val: unknown) => { record.ltes.push([col, String(val)]); return chain; };
       chain.then = (resolve: (v: unknown) => unknown) => {
+        options.beforeAnswer?.(record, tables);
         const res = tables[table] ?? { data: [], error: null };
         if (res.error || !Array.isArray(res.data)) return Promise.resolve(res).then(resolve);
         let rows = [...(res.data as Record<string, unknown>[])];
@@ -82,9 +110,13 @@ export function stubDb(given: TableMap) {
         for (const [col, vals] of record.ins) rows = rows.filter((r) => vals.includes(String(r[col])));
         for (const [col, val] of record.gtes) rows = rows.filter((r) => compareBound(r[col], val) >= 0);
         for (const [col, val] of record.ltes) rows = rows.filter((r) => compareBound(r[col], val) <= 0);
+        for (const [col, val] of record.lts) rows = rows.filter((r) => compareBound(r[col], val) < 0);
+        rows = rows.filter((r) => tests.every((test) => test(r)));
         if (after) rows = rows.filter((r) => String(r[after![0]]) > after![1]);
+        const count = counted ? rows.length : null;
         if (rangeLimit) rows = rows.slice(rangeLimit[0], rangeLimit[1] + 1);
-        return Promise.resolve({ data: rows, error: null }).then(resolve);
+        rows = rows.slice(0, options.rowCap ?? 1000);
+        return Promise.resolve({ data: record.head ? null : rows, error: null, count }).then(resolve);
       };
       return chain;
     },

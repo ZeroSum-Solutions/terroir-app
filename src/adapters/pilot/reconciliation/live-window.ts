@@ -5,13 +5,14 @@ import { canonicalInstant, micros } from "@/domains/pilot/reconciliation/contrac
 import type { ReceivingDb } from "../receiving-catalog";
 import { buildCountLines, buildLabels, buildLotMeta, parseInstant } from "./live-window-assemble";
 import { summarizePackageStatus } from "./live-window-checks";
+import { withReadLog } from "./live-window-complete-read";
 import { COVERAGE_MESSAGES, findCoverageProblem, SPLIT_COUNT_MESSAGE } from "./live-window-coverage";
+import { readRelatedEvidence, type Span } from "./live-window-evidence";
 import { readCountHistory, type CountHistory } from "./live-window-history";
 import { readWindowLosses } from "./live-window-losses";
 import { COUNT_PARTS_MAX_SPAN_MICROS } from "./live-window-parts";
 import {
   fetchCommittedSessions,
-  fetchReferencedOriginals,
   fetchVenueRecords,
   hasAnyVenueReconciliationRows,
 } from "./live-window-read";
@@ -19,6 +20,7 @@ import { buildLotReceipts, type LotReceipt } from "./live-window-receipts";
 import { reconcileWindow, type WindowRun } from "./live-window-run";
 import { ReconciliationReadError, type PhysicalEventRow, type RawLiveWindowData } from "./live-window-schemas";
 import { pinnedWineWindows, selectWineWindows, stockActivity, type WineWindow } from "./live-window-select";
+import { countedTimes } from "./live-window-siblings";
 import {
   buildIncompletePackages,
   HISTORY_TOO_LONG,
@@ -47,6 +49,7 @@ import {
   REPORT_DELIVERY_SINCE_COUNT,
   uncountedDeliveries,
 } from "./live-window-uncounted";
+import { assertNothingChanged, countsUsed } from "./live-window-unchanged";
 import { readUndoneCounts, type UndoneCounts } from "./live-window-undone";
 import type { PackageWindow, ScopedPackageReconciliation } from "./scoped-reconciliation";
 
@@ -95,8 +98,7 @@ function refusalFor(
   lots: readonly LotReceipt[], events: readonly PhysicalEventRow[], stock: StockRecord | null, oldestReadMicros: bigint,
 ): string | null {
   if (!includePos) return NO_POS_ACCESS;
-  const used = [...wine.closing.sessions, ...wine.opening?.sessions ?? [], ...wine.emptyAt ? [wine.emptyAt] : []];
-  if (!undone.complete && used.some((s) => !undone.standing.has(s.sessionId))) return UNDONE_LIST_FULL;
+  if (!undone.complete && countsUsed(wine).some((s) => !undone.standing.has(s.sessionId))) return UNDONE_LIST_FULL;
   if (!wine.settled) return HISTORY_TOO_LONG;
   const opening = wine.opening?.cutoff ?? wine.emptyAt;
   if (!opening) {
@@ -120,6 +122,17 @@ function refusalFor(
     { count: wine.closing.count, atMicros: wine.closing.cutoff.cutoffMicros },
   ], lots, stock);
   return missed && COVERAGE_MESSAGES[missed];
+}
+
+/** The pairs of counts that wines are compared between, each once. */
+function comparedSpans(wines: readonly WineWindow[]): Span[] {
+  const spans = new Map<string, Span>();
+  for (const wine of wines) {
+    const opening = (wine.opening?.cutoff ?? wine.emptyAt)?.cutoffMicros;
+    const closing = wine.closing.cutoff.cutoffMicros;
+    if (opening !== undefined && opening < closing) spans.set(`${opening} ${closing}`, { opening, closing });
+  }
+  return [...spans.values()];
 }
 
 /** Groups events by wine, so each wine's coverage check reads only its own rows. */
@@ -159,6 +172,19 @@ export async function readLiveReconciliationWindow(
   params: LiveReconciliationParams = {},
   now: () => Date = () => new Date(),
 ): Promise<LiveReconciliationView> {
+  try {
+    return await readWindow(client, scope, params, now);
+  } catch (error) {
+    // Someone saved a record during the read. One more look usually finds the records still.
+    if (!(error instanceof ReconciliationReadError) || error.code !== "reconciliation_records_changed") throw error;
+    return readWindow(client, scope, params, now);
+  }
+}
+
+async function readWindow(
+  source: ReceivingDb, scope: CustodyScope, params: LiveReconciliationParams, now: () => Date,
+): Promise<LiveReconciliationView> {
+  const client = withReadLog(source);
   const includePos = params.includePos ?? true;
   const packageFilter = params.packageId?.toLowerCase();
   const closingId = params.closingSessionId?.toLowerCase();
@@ -181,7 +207,7 @@ export async function readLiveReconciliationWindow(
     return {
       status: "available", isSyntheticDemo: false, posIncluded: includePos, windowSource: "empty", unmappedPos,
       scope, openingAt: openingBefore(requestedCutoff ?? nowIso, requestedOpening), cutoff: requestedCutoff ?? nowIso,
-      inputSha256: null, packages: [], unmappedCount: 0, exceptions: [], result: null,
+      inputSha256: null, packages: [], unmappedCount: null, exceptions: [], result: null,
     };
   }
   if (committed.length === 0) {
@@ -207,19 +233,19 @@ export async function readLiveReconciliationWindow(
     ? candidates.find((s) => s.cutoffMicros === micros(requestedOpening) && s.cutoffMicros < closing.cutoffMicros)
     : undefined;
 
-  const venue = await fetchVenueRecords(client, scope, includePos);
+  const venue = await fetchVenueRecords(client, scope);
   const lotMeta = buildLotMeta(venue.lots);
   const lots = buildLotReceipts(venue.lots, venue.movements);
   const reportSpanMicros = closingId || requestedCutoff ? COUNT_PARTS_MAX_SPAN_MICROS : REPORT_SPAN_MICROS;
-  const select = ({ examined, events, exhausted }: CountHistory, stock: StockRecord | null): WineWindow[] => {
-    const activity = stockActivity(events, venue.observations, lots);
+  const select = ({ examined, events, observations, exhausted }: CountHistory, stock: StockRecord | null): WineWindow[] => {
+    const activity = stockActivity(events, observations, lots);
     if (requestedOpening) {
       const at = (session?: CommittedSession) => examined.find((s) => s.sessionId === session?.sessionId);
       return pinnedWineWindows(at(pinnedOpening), at(closing)!, lots, activity, stock);
     }
     return selectWineWindows({ examined, exhausted, lots, reportSpanMicros, activity, stock });
   };
-  const history = await readCountHistory(client, scope, candidates, lotMeta, (soFar) => {
+  const history = await readCountHistory(client, scope, candidates, lotMeta, includePos, (soFar) => {
     if (requestedOpening) return soFar.examined.at(-1)!.cutoffMicros <= micros(requestedOpening);
     const reachedSpan = closing.cutoffMicros - soFar.examined.at(-1)!.cutoffMicros > reportSpanMicros;
     return reachedSpan && select(soFar, null).every((wine) => wine.settled);
@@ -235,7 +261,9 @@ export async function readLiveReconciliationWindow(
     && closing.cutoffMicros - oldestReadMicros <= reportSpanMicros;
   const refuseRead = (reason: string) =>
     refuse(openingBefore(closing.cutoff, requestedOpening, previous?.cutoff), closing.cutoff, reason);
+  const assertUnchanged = async () => { if (includePos) await assertNothingChanged(client, scope, { committed, undone, wines }); };
   if (wines.length === 0) {
+    await assertUnchanged();
     return refuseRead(cutShort ? HISTORY_TOO_LONG : "The closing count session has no counted packages in scope.");
   }
 
@@ -244,8 +272,9 @@ export async function readLiveReconciliationWindow(
   const losses = includePos
     ? await readWindowLosses(client, scope, { openingAt: readFrom, cutoff: closing.cutoff })
     : { writeOffs: [], comps: [] };
-  const raw: RawLiveWindowData = { ...venue, ...losses, events: history.events };
-  raw.events = [...raw.events, ...await fetchReferencedOriginals(client, scope, raw, readFrom, closing.cutoff)];
+  const related = await readRelatedEvidence(client, scope, { ...history, ...losses }, readFrom, includePos ? comparedSpans(wines) : []);
+  await assertUnchanged();
+  const raw: RawLiveWindowData = { ...venue, ...losses, ...related };
   const labels = buildLabels(raw);
   const wineEvents = eventsByPackage(raw, lotMeta);
 
@@ -266,6 +295,8 @@ export async function readLiveReconciliationWindow(
     pair.packages.push(toPackageInput(wine.closing.count, wine.closing.cutoff, wine.opening?.count));
     pairs.set(`${openingAt} ${cutoff}`, pair);
   }
+  const venueWines = { lotMeta, lots, stock, countedAt: countedTimes(history.examined),
+    firstUnread: standing.find((s) => s.cutoffMicros > closing.cutoffMicros)?.cutoffMicros ?? null };
   const everyOpeningMissing = refused.length === wines.length && refused.every((item) => item.reason === MISSING_OPENING_ONE);
   const countLines = buildCountLines(history.events);
   for (const { wine, reason } of refused) {
@@ -275,7 +306,7 @@ export async function readLiveReconciliationWindow(
       [toPackageInput(wine.closing.count, wine.closing.cutoff)], labels, everyOpeningMissing ? MISSING_OPENING_ALL : reason, countLines,
     ));
   }
-  const runs = [...pairs.values()].map((pair) => reconcileWindow(scope, raw, lotMeta, labels, pair));
+  const runs = [...pairs.values()].flatMap((pair) => reconcileWindow(scope, raw, venueWines, labels, pair));
   for (const run of runs) rows.push(...run.packages);
 
   const windows = new Map(wines.map((wine) => [wine.packageId, describeWindow(wine)]));
@@ -329,8 +360,9 @@ export async function readLiveReconciliationWindow(
     openingAt: first ?? fallback, cutoff: last,
     inputSha256: reconciledShown ? hashRuns(runs, allPackages) : null,
     ...(summary.unavailableReason ? { unavailableReason: summary.unavailableReason } : {}),
-    packages, unmappedCount: 0, exceptions,
-    // One calculation has one full result. With several, the rows are the answer.
-    result: reconciledShown && runs.length === 1 ? runs[0].result : null,
+    packages, unmappedCount: null, exceptions,
+    // One calculation has one full result. With several, or for one package only, the rows are the
+    // answer: a full result would also hold the packages that were not asked for.
+    result: !packageFilter && runs.length === 1 ? runs[0].result : null,
   };
 }

@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ReconciliationReadError, type LiveReconciliationView } from "@/adapters/pilot/reconciliation";
+import { REQUEST_STORE } from "@/lib/observability/note-failure";
 import {
   FAKE_ACTOR,
   FAKE_BUSINESS_A,
@@ -183,6 +184,21 @@ describe("GET /api/pilot/reconciliation", () => {
     expect(res.status).toBe(404);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(await res.json()).toEqual({ message: "That closing count was not found for this venue." });
+  });
+
+  it.each([
+    ["reconciliation_limit_exceeded", "There are more sales or stock records here than one comparison can read, so nothing was compared. Trying again will not help."],
+    ["reconciliation_records_changed", "Records were being saved while this was read. Try again in a moment."],
+  ] as const)("says in plain words what %s means, and still notes it", async (code, message) => {
+    setupAuth({ can_reconcile_pos: true });
+    const observed = { noted: null as { error: unknown } | null, upstream: null };
+    vi.stubGlobal(REQUEST_STORE as unknown as string, { getStore: () => observed });
+    mock.read.mockRejectedValueOnce(new ReconciliationReadError(code));
+    const res = await GET(makeReq());
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ message });
+    expect(observed.noted?.error).toMatchObject({ code });
+    vi.unstubAllGlobals();
   });
 
   it("returns neutral 503 on ReconciliationReadError without leaking internal details", async () => {

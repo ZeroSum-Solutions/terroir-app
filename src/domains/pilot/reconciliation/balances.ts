@@ -1,12 +1,11 @@
-import { micros, ReconciliationError, type Balance, type ReconciliationInput } from "./contract";
-import { afterCutoff, atOrBeforeOpening, compare, inWindow, type Evidence } from "./evidence";
+import { ReconciliationError, type Balance, type ReconciliationInput } from "./contract";
+import { activeAt, afterCutoff, atOrBeforeOpening, inWindow, pouredAfter, type Evidence } from "./evidence";
 import { suggest } from "./explain";
+import { pairReturns, type Cited } from "./returns";
 
 type Movement = ReconciliationInput["movements"][number];
 type Observation = ReconciliationInput["observations"][number];
 export type Rows = Map<string, Balance>;
-/** IDs of rows whose presence withholds a candidate. They feed the result. */
-export type Cited = Set<string>;
 
 function effect(row: Balance, id: string, kind: Balance["effects"][number]["kind"],
   commercialDeltaMl: number, physicalDeltaMl: number,
@@ -38,11 +37,6 @@ function applyTransfer(evidence: Evidence, row: Balance, movement: Extract<Movem
   if (booked || arrived) effect(row, movement.id, "transfer_in", booked ? delta : 0, arrived ? delta : 0);
   if (booked && !arrived) suggest(row, "transfer_not_received", -delta, movement.id);
   if (!booked && arrived) suggest(row, "transfer_booked_in_earlier_window", delta, movement.id);
-}
-
-function activeAt(undos: Evidence["undos"], instant: bigint, pourId: string) {
-  const undo = undos.get(pourId);
-  return undo === undefined || micros(undo.occurredAt) > instant;
 }
 
 function activeAtCutoff(evidence: Evidence, pourId: string) {
@@ -109,7 +103,6 @@ export function applyMovements(evidence: Evidence, rows: Rows, cited: Cited) {
   }
 }
 
-
 /** A sale whose linked pour falls in another window names that difference. */
 function saleTiming(evidence: Evidence, row: Balance, sale: Observation, cited: Cited) {
   const { window, events, undos, bySale } = evidence;
@@ -119,57 +112,12 @@ function saleTiming(evidence: Evidence, row: Balance, sale: Observation, cited: 
   const undo = undos.get(pour.id);
   const ids = [sale.id, pour.id, link.id];
   if (afterCutoff(window, pour.occurredAt)) {
-    if (undo) cited.add(undo.id);
-    else suggest(row, "pour_after_cutoff", sale.quantityMl, ...ids);
+    if (pouredAfter(evidence, sale.id, window.cutoff)) suggest(row, "pour_after_cutoff", sale.quantityMl, ...ids);
+    else cited.add(undo!.id);
   } else if (atOrBeforeOpening(window, pour.occurredAt) && !afterCutoff(window, link.linkedAt)) {
     if (!activeAtCutoff(evidence, pour.id)) cited.add(undo!.id);
     else suggest(row, "pour_in_earlier_window", sale.quantityMl, ...ids);
   }
-}
-
-/**
- * A void or refund either recorded wine that left with no sale (negative) or
- * gives back a deducted sale whose wine stayed (positive). The positive side
- * needs such a sale: same package, at least the same ml, at or before the
- * void, not linked at cutoff to an active pour, each sale used once across
- * prior and current windows.
- */
-function pairReturns(evidence: Evidence, cited: Cited): Map<string, string> {
-  const { input, window, bySale, undos } = evidence;
-  const statuses = input.observations
-    .filter(row => row.financialStatus !== "sale" && !afterCutoff(window, row.occurredAt))
-    .sort((a, b) => Number(micros(a.occurredAt) - micros(b.occurredAt)) || compare(a.id, b.id));
-  const sales = input.observations
-    .filter(row => row.financialStatus === "sale" && !afterCutoff(window, row.occurredAt))
-    .sort((a, b) => Number(micros(b.occurredAt) - micros(a.occurredAt)) || compare(a.id, b.id));
-  const pairs = new Map<string, string>();
-  const priorUsed = new Map<string, string>();
-  const used = new Set<string>();
-  const eligibleAt = (sale: Observation, at: bigint) => {
-    const link = bySale.get(sale.id);
-    return !link || micros(link.linkedAt) > at || !activeAt(undos, at, link.physicalEventId);
-  };
-  for (const status of statuses) {
-    const current = inWindow(window, status.occurredAt);
-    const statusAt = micros(status.occurredAt);
-    const at = current ? window.cutoff : statusAt;
-    for (const sale of sales) {
-      if (sale.packageId !== status.packageId || sale.quantityMl < status.quantityMl
-        || micros(sale.occurredAt) > statusAt || !eligibleAt(sale, at)) continue;
-      if (used.has(sale.id)) {
-        if (current) {
-          const priorStatusId = priorUsed.get(sale.id);
-          if (priorStatusId) cited.add(priorStatusId);
-        }
-        continue;
-      }
-      used.add(sale.id);
-      if (current) pairs.set(status.id, sale.id);
-      else priorUsed.set(sale.id, status.id);
-      break;
-    }
-  }
-  return pairs;
 }
 
 /**
@@ -181,8 +129,13 @@ function pairReturns(evidence: Evidence, cited: Cited): Map<string, string> {
  * Undo offsets a pour only physically, leaving even a reversed link's sale
  * intact. Physical waste and its undo affect both as documented losses.
  * A comp bound to a pour debits commercial only, like a linked sale.
+ *
+ * Returns the packages whose own records leave a gap open: a void or refund
+ * with no sale behind it, or a pour matched to a disputed sale. Such a gap has
+ * a likely cause that could not be proved, so it is not evidence of a swap.
  */
-export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
+export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited): Set<string> {
+  const unclear = new Set<string>();
   const { input, window, events, observations, comps } = evidence;
   const matched = new Map<string, ReconciliationInput["links"][number]>();
   for (const link of input.links) {
@@ -203,6 +156,7 @@ export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
     if (financialStatus !== "sale") suggest(row, "void_or_refund", -quantityMl, id);
     const sale = pairs.get(id);
     if (sale) suggest(row, "void_or_refund", quantityMl, id, sale);
+    else if (financialStatus !== "sale") unclear.add(packageId);
     if (possibleDuplicateOf) suggest(row, "duplicate_import", quantityMl, id, possibleDuplicateOf);
   }
   for (const event of input.events) {
@@ -235,7 +189,12 @@ export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
     }
     if (!link) suggest(row, "unmatched_pour", -quantityMl, id);
     else if (sale && atOrBeforeOpening(window, sale.occurredAt)) {
-      suggest(row, "sale_in_earlier_window", -quantityMl, id, sale.id, link.id);
+      const versions = evidence.revised.get(sale.id);
+      if (versions || sale.disputed) {
+        for (const version of versions ?? [sale.id]) cited.add(version);
+        unclear.add(packageId);
+      } else suggest(row, "sale_in_earlier_window", -quantityMl, id, sale.id, link.id);
     }
   }
+  return unclear;
 }

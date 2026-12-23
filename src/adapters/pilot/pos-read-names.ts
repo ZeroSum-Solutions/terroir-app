@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
-import { chunked, inTurns } from "./pos-window-read";
+import { chunked } from "./pos-window-read";
+import { inTurns } from "./reconciliation/live-window-complete-read";
 
 const PAGE_ROWS = 1_000;
 const TOTAL_ROWS = 10_000;

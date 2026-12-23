@@ -2,6 +2,7 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import { micros, type ReconciliationInput } from "@/domains/pilot/reconciliation/contract";
 import type { ReceivingDb } from "../receiving-catalog";
 import { parseInstant } from "./live-window-assemble";
+import type { ReadQuery } from "./live-window-complete-read";
 import { readScopedPages } from "./live-window-read-pages";
 import {
   pourCompRowSchema,
@@ -19,17 +20,15 @@ const MAX_LOSSES = 50_000;
 export async function readWindowLosses(
   client: ReceivingDb, scope: CustodyScope, bounds: { openingAt: string; cutoff: string },
 ): Promise<Losses> {
-  const within = (column: string) => ({
-    gteFilter: { column, value: bounds.openingAt }, lteFilter: { column, value: bounds.cutoff }, maxRows: MAX_LOSSES,
-  });
+  const within = (query: ReadQuery, column: string) => query.gte(column, bounds.openingAt).lte(column, bounds.cutoff);
   const [writeOffs, comps] = await Promise.all([
     readScopedPages(
       client, "stock_movements", "id,owner_tenant_id,venue_id,kind,reason_code,occurred_at",
-      "id", writeOffMovementRowSchema, scope, { eqFilter: { kind: "write_off" }, ...within("occurred_at") },
+      "id", writeOffMovementRowSchema, scope, { narrow: (query) => within(query.eq("kind", "write_off"), "occurred_at"), maxRows: MAX_LOSSES },
     ),
     readScopedPages(
       client, "pilot_pour_comps", "id,owner_tenant_id,venue_id,pour_event_id,recorded_at",
-      "id", pourCompRowSchema, scope, within("recorded_at"),
+      "id", pourCompRowSchema, scope, { narrow: (query) => within(query, "recorded_at"), maxRows: MAX_LOSSES },
     ),
   ]);
   return { writeOffs, comps };
@@ -45,9 +44,11 @@ export function buildLossMovements(
   raw: RawLiveWindowData,
   events: ReconciliationInput["events"],
   openingMicros: bigint,
+  cutoffMicros: bigint,
 ): ReconciliationInput["movements"] {
   const chosen = new Map(events.map((event) => [event.id, event]));
-  const undone = new Set(events.flatMap((event) => (event.kind === "undo" ? [event.reversesEventId] : [])));
+  const undone = new Set(events.flatMap((event) =>
+    (event.kind === "undo" && micros(event.occurredAt) <= cutoffMicros ? [event.reversesEventId] : [])));
   const readIds = new Set(raw.events.map((event) => event.id));
   const reasons = new Map(raw.writeOffs.map((row) => [row.id, row]));
   const out: ReconciliationInput["movements"] = [];
@@ -68,7 +69,7 @@ export function buildLossMovements(
       throw new ReconciliationReadError("reconciliation_read_unavailable", "comp_pour_missing");
     }
     const pour = chosen.get(comp.pour_event_id);
-    // A pour of another package, or one taken back: nothing was given away here.
+    // A pour of another package, or one taken back by then: nothing was given away here.
     if (!pour || undone.has(pour.id)) continue;
     out.push({
       id: comp.id, packageId: pour.packageId, occurredAt: parseInstant(comp.recorded_at),

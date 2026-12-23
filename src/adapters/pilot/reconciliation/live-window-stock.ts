@@ -5,7 +5,8 @@ import { micros } from "@/domains/pilot/reconciliation/contract";
 import type { ReceivingDb } from "../receiving-catalog";
 import { parseInstant, type PackageCount } from "./live-window-assemble";
 import { bottleChange } from "./live-window-bottle-change";
-import { EVENT_COLUMNS, MAX_ROWS_PER_TABLE, PAGE_SIZE, readScopedPages, type ScopedPageOptions } from "./live-window-read-pages";
+import { PAGE_SIZE, type ReadQuery } from "./live-window-complete-read";
+import { EVENT_COLUMNS, MAX_ROWS_PER_TABLE, readScopedPages, refuseRead } from "./live-window-read-pages";
 import type { LotReceipt } from "./live-window-receipts";
 import { eventRowSchema, ReconciliationReadError, type PhysicalEventRow } from "./live-window-schemas";
 
@@ -140,27 +141,30 @@ export function findUncountedStock(
   return unclear ? "stock_unclear" : null;
 }
 
-/** One lot has a row for each place, so each page starts again at the last lot and drops repeats. */
+/** One lot has a row for each place, so both name the last row read. Only an empty page is the end. */
 async function readCellar(client: ReceivingDb, scope: CustodyScope): Promise<CellarRow[]> {
   const rows = new Map<string, CellarRow>();
-  let lastLot: string | undefined;
+  let last: CellarRow | undefined;
   for (;;) {
     let query = client.from("stock_cellar").select("lot_id,owner_tenant_id,venue_id,custody_location_id,package_count")
       .eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId);
-    if (lastLot) query = query.gte("lot_id", lastLot);
+    if (last) {
+      query = query.or(`lot_id.gt.${last.lot_id},and(lot_id.eq.${last.lot_id},custody_location_id.gt.${last.custody_location_id})`);
+    }
     const { data, error } = await query.order("lot_id").order("custody_location_id").range(0, PAGE_SIZE - 1);
     const parsed = z.array(cellarRowSchema).safeParse(data);
-    if (error || !parsed.success) throw new ReconciliationReadError("reconciliation_read_unavailable");
-    const before = rows.size;
+    if (error || !parsed.success) throw refuseRead("unavailable");
+    if (parsed.data.length === 0) return [...rows.values()];
     for (const row of parsed.data) {
       if (row.owner_tenant_id !== scope.tenantId || row.venue_id !== scope.venueId) {
         throw new ReconciliationReadError("reconciliation_scope_mismatch");
       }
-      rows.set(`${row.lot_id}:${row.custody_location_id}`, row);
+      const key = `${row.lot_id}:${row.custody_location_id}`;
+      if (rows.has(key)) throw refuseRead("cursor");
+      rows.set(key, row);
+      last = row;
     }
-    if (rows.size > MAX_ROWS_PER_TABLE) throw new ReconciliationReadError("reconciliation_limit_exceeded");
-    if (rows.size === before) return [...rows.values()];
-    lastLot = parsed.data.at(-1)!.lot_id;
+    if (rows.size > MAX_ROWS_PER_TABLE) throw refuseRead("too_many");
   }
 }
 
@@ -169,22 +173,23 @@ const STEADY_TRIES = 3;
 
 /**
  * Reads today's stock with the changes since the closing count. Null when there are too many to
- * read safely, or when stock kept changing. A bottle moved, counted or sold between the two reads
+ * read safely, which every reader of it can say. Stock that keeps changing refuses the read
+ * instead, because trying again helps then. A bottle moved, counted or sold between the two reads
  * would be taken back from stock that never held it, and could hide a bottle both counts missed.
  * Stock events are only ever added, so the same ones before and after prove nothing came between.
  */
 export async function readStockRecord(
   client: ReceivingDb, scope: CustodyScope, closingCutoff: string, history: readonly PhysicalEventRow[],
 ): Promise<StockRecord | null> {
-  const readLater = (options: Pick<ScopedPageOptions, "eqFilter" | "inFilter">) =>
+  const readLater = (kinds: (query: ReadQuery) => ReadQuery) =>
     readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
-      ...options, gteFilter: { column: "occurred_at", value: closingCutoff }, maxRows: MAX_LATER_CHANGES,
+      narrow: (query) => kinds(query).gte("occurred_at", closingCutoff), maxRows: MAX_LATER_CHANGES, recount: false,
     });
   // Ordinary pours and their undos change nothing here and are many, so only the others are asked for.
   const readChanges = async () => (await Promise.all([
-    readLater({ inFilter: { column: "event_kind", values: CHANGE_KINDS } }),
-    readLater({ eqFilter: { event_kind: "pour", "before_state->>status": "sealed" } }),
-    readLater({ eqFilter: { event_kind: "undo", "before_state->>status": "closed" } }),
+    readLater((query) => query.in("event_kind", CHANGE_KINDS)),
+    readLater((query) => query.eq("event_kind", "pour").eq("before_state->>status", "sealed")),
+    readLater((query) => query.eq("event_kind", "undo").eq("before_state->>status", "closed")),
   ])).flat();
   try {
     let before = await readChanges();
@@ -193,14 +198,14 @@ export async function readStockRecord(
         readCellar(client, scope),
         readScopedPages(
           client, "pilot_stock_bottles", "bottle_id,owner_tenant_id,venue_id,lot_id", "bottle_id",
-          openBottleSchema, scope, { eqFilter: { status: "open" } },
+          openBottleSchema, scope, { narrow: (query) => query.eq("status", "open"), recount: false },
         ),
       ]);
       const after = await readChanges(), known = new Set(before.map((row) => row.id));
       if (after.every((row) => known.has(row.id))) return buildStockRecord(cellar, openBottles, [...history, ...after]);
       before = after;
     }
-    return null;
+    throw refuseRead("changed");
   } catch (error) {
     if (error instanceof ReconciliationReadError && error.code === "reconciliation_limit_exceeded") return null;
     throw error;

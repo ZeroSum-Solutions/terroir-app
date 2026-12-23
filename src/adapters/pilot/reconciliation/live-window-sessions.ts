@@ -45,12 +45,14 @@ export const REPORT_CUT_SHORT =
 export const MAX_COUNT_LINES = 1_000;
 export const TOO_MANY_LINES =
   "This wine has more than 1,000 count lines in one count, too many to compare safely, so expected stock and variance are unavailable.";
+export const TOO_MANY_RECORDS =
+  "There are more sales or stock changes between these two counts than one comparison can read, so expected stock and variance are unavailable.";
 export const SAME_CUTOFF =
   "Two counts of this wine carry the same time, so expected stock and variance are unavailable.";
 export const UNDONE_CLOSING =
   "This closing count was undone, so expected stock and variance are unavailable for it.";
 export const UNDONE_LIST_FULL =
-  "This venue has more recorded counts than the undo list can show, so it cannot be confirmed that these counts still stand. Expected stock and variance are unavailable.";
+  "Only the newest 100 counts suggested by the assistant can be checked for an undo, and this venue has that many, so it cannot be confirmed that these counts still stand. Expected stock and variance are unavailable.";
 
 export function unmappedCompleteness(includePos: boolean): UnmappedPosCompleteness {
   return includePos
@@ -72,7 +74,7 @@ export function unavailableView(
     status: "unavailable", isSyntheticDemo: false, posIncluded, windowSource,
     unmappedPos: unmappedCompleteness(posIncluded),
     scope, openingAt, cutoff, inputSha256: null, unavailableReason: reason,
-    packages: [], unmappedCount: 0, exceptions: [], result: null,
+    packages: [], unmappedCount: null, exceptions: [], result: null,
   };
 }
 

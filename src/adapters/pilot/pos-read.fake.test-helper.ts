@@ -6,14 +6,14 @@ export type Asked = { table: string; filters: string[] };
 const cell = (row: Row, path: string) => path.split(".").reduce<unknown>((value, key) => (value as Row | null | undefined)?.[key], row);
 
 /** Applies the filters a read asks for, as the database would. It can return short pages, or ignore the owner and venue filters of a table. */
-export function fakeDatabase(tables: Record<string, Row[]>, { pageRows = 1000, unfiltered = [] as string[], failure }: { pageRows?: number; unfiltered?: string[]; failure?: { table: string; afterPage: number } } = {}) {
+export function fakeDatabase(tables: Record<string, Row[]>, { pageRows = 1000, unfiltered = [] as string[], failure, beforeAnswer }: { pageRows?: number; unfiltered?: string[]; failure?: { table: string; afterPage: number }; beforeAnswer?: (table: string, call: number) => void } = {}) {
   const asked: Asked[] = [], selects: string[] = [], calls: Record<string, number> = {};
   const from = (table: string) => {
     const tests: ((row: Row) => boolean)[] = [], filters: string[] = [];
-    let key: string | undefined, most = Infinity;
+    let key: string | undefined, most = Infinity, counted = false, head = false;
     const add = (name: string, test: (row: Row) => boolean) => { filters.push(name); tests.push(test); return query; };
     const query = {
-      select: (columns: string) => { selects.push(columns); return query; },
+      select: (columns: string, asked?: { count?: string; head?: boolean }) => { selects.push(columns); counted = asked?.count === "exact"; head = asked?.head === true; return query; },
       eq: (column: string, value: unknown) => add(`${column} eq ${String(value)}`, row => cell(row, column) === value),
       neq: (column: string, value: unknown) => add(`${column} neq ${String(value)}`, row => cell(row, column) !== value),
       is: (column: string, value: unknown) => add(`${column} is`, row => cell(row, column) === value),
@@ -32,11 +32,12 @@ export function fakeDatabase(tables: Record<string, Row[]>, { pageRows = 1000, u
       then: (resolve: (value: unknown) => unknown) => {
         calls[table] = (calls[table] ?? 0) + 1;
         asked.push({ table, filters });
+        beforeAnswer?.(table, calls[table]);
         if (failure?.table === table && calls[table] > failure.afterPage) return Promise.resolve({ data: null, error: { code: "42501" } }).then(resolve);
         const owned = unfiltered.includes(table) ? tests.filter((_, n) => !/ eq /.test(filters[n])) : tests;
         const rows = (tables[table] ?? []).filter(row => owned.every(test => test(row)));
         if (key) rows.sort((a, b) => String(a[key!]) < String(b[key!]) ? -1 : 1);
-        return Promise.resolve({ data: (key || most < Infinity ? rows.slice(0, pageRows) : rows).slice(0, most), error: null }).then(resolve);
+        return Promise.resolve({ data: head ? null : (key || most < Infinity ? rows.slice(0, pageRows) : rows).slice(0, most), error: null, count: counted ? rows.length : null }).then(resolve);
       },
     };
     return query;

@@ -6,6 +6,7 @@ import { fakeDatabase, grantRow, linkRow, lotRow, pourRow, saleRow, undoRow } fr
 const physical = vi.hoisted(() => vi.fn());
 vi.mock("./physical-stock", () => ({ readPhysicalStock: physical }));
 import { readPosWorkspace } from "./pos-read";
+import { PosWindowChanged } from "./pos-window-read";
 
 const now = new Date("2026-12-22T12:00:00Z");
 const recent = "2026-12-20T20:00:00Z", old = "2026-06-01T20:00:00Z";
@@ -103,6 +104,79 @@ describe("sales and pours read in a window of dates", () => {
     const read = await readPosWorkspace(database(tables, { pageRows: 7 }).client, actorUserId, scope, null, now);
     expect([read.observations.length, read.events.length, read.links.length]).toEqual([25, 25, 25]);
     for (const table of Object.keys(tables)) await expect(readPosWorkspace(database(tables, { pageRows: 7, failure: { table, afterPage: 1 } }).client, actorUserId, scope, null, now)).rejects.toThrow("pos_read_unavailable");
+  });
+
+  it("reads a sale and a pour saved behind the cursor as well as those ahead of it", async () => {
+    const tables = { pilot_pos_observations: many(9, 100, n => saleRow(n, recent)), physical_stock_events: many(9, 200, n => pourRow(n, recent)) };
+    const late = (table: string, call: number) => {
+      if (table === "pilot_pos_observations" && call === 2) tables.pilot_pos_observations.push(saleRow(50, recent), saleRow(900, recent));
+      if (table === "physical_stock_events" && call === 2) tables.physical_stock_events.push(pourRow(51, recent), pourRow(901, recent));
+    };
+    const read = await readPosWorkspace(database(tables, { pageRows: 4, beforeAnswer: late }).client, actorUserId, scope, null, now);
+    expect([read.observations.length, read.events.length]).toEqual([11, 11]);
+    expect([ids(read.observations)[0], ids(read.events)[0]]).toEqual([id(50), id(51)]);
+  });
+
+  it("reads again when a pour and its sale are saved after the days were read, and gives up when it never stops", async () => {
+    const tables = { pilot_pos_observations: [saleRow(100, recent)], physical_stock_events: [pourRow(200, recent)], pilot_pos_links: [] };
+    let done = false;
+    const once = (table: string) => {
+      if (table !== "pilot_pos_links" || done) return;
+      done = true;
+      tables.pilot_pos_observations.push(saleRow(101, recent)); tables.physical_stock_events.push(pourRow(201, recent));
+    };
+    const read = await readPosWorkspace(database(tables, { beforeAnswer: once }).client, actorUserId, scope, null, now);
+    expect([ids(read.observations), ids(read.events)]).toEqual([[id(100), id(101)], [id(200), id(201)]]);
+    let next = 300;
+    const always = (table: string) => { if (table === "pilot_pos_links") tables.physical_stock_events.push(pourRow(next++, recent)); };
+    await expect(readPosWorkspace(database(tables, { beforeAnswer: always }).client, actorUserId, scope, null, now)).rejects.toThrow(PosWindowChanged);
+  });
+
+  it("still opens the newest dates when pours and sales never stop being saved, on one page or many", async () => {
+    for (const pageRows of [1000, 20]) {
+      const tables: Tables = { pilot_pos_observations: many(45, 100, n => saleRow(n, recent)), physical_stock_events: many(45, 200, n => pourRow(n, recent)), pilot_pos_links: [] };
+      let next = 0;
+      // Service goes on: before every answer one more glass is poured and rung up, at the time it happens.
+      const service = () => {
+        next += 1;
+        const at = new Date(now.getTime() + next).toISOString();
+        tables.physical_stock_events.push(pourRow(1_000 + next, at)); tables.pilot_pos_observations.push(saleRow(5_000 + next, at));
+      };
+      const read = await readPosWorkspace(database(tables, { pageRows, beforeAnswer: service }).client, actorUserId, scope, null, now);
+      const all = ids(read.observations), poured = ids(read.events);
+      expect(all.filter(one => one < id(1_000))).toEqual(many(45, 100, n => ({ id: id(n) })).map(row => row.id));
+      expect(poured.filter(one => one < id(1_000))).toEqual(many(45, 200, n => ({ id: id(n) })).map(row => row.id));
+      // Nothing dated after the read began: it could show half of what was saved together.
+      expect([all.length, poured.length]).toEqual([45, 45]);
+    }
+  });
+
+  it("still opens the newest dates when this computer's clock is ahead, by reading up to a little earlier", async () => {
+    for (const pageRows of [1000, 20]) {
+      const tables: Tables = { pilot_pos_observations: [saleRow(100, recent)], physical_stock_events: many(45, 5_000, n => pourRow(n, recent)), pilot_pos_links: [] };
+      let next = 0;
+      // Behind the cursor, as half of all new ids are.
+      const service = () => { next += 1; tables.physical_stock_events.push(pourRow(5_000 - next, new Date(now.getTime() - 3_000 + next).toISOString())); };
+      const read = await readPosWorkspace(database(tables, { pageRows, beforeAnswer: service }).client, actorUserId, scope, null, now);
+      expect(ids(read.events)).toEqual(many(45, 5_000, n => ({ id: id(n) })).map(row => row.id));
+      expect(read.period).toMatchObject({ to: "2026-12-22T11:59:50.000Z", latest: true });
+    }
+  });
+
+  it("reads again when a pour is given away after its records were looked up", async () => {
+    const tables: Tables = { pilot_pos_observations: [saleRow(100, recent)], physical_stock_events: [pourRow(200, recent)], pilot_pos_links: [], pilot_pour_comps: [] };
+    const comp = (table: string, call: number) => {
+      if (table === "pilot_pos_links" && call === 2) tables.pilot_pour_comps.push({ id: id(700), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, pour_event_id: id(200) });
+    };
+    const given = await readPosWorkspace(database(tables, { beforeAnswer: comp }).client, actorUserId, scope, null, now);
+    expect(given.events[0].comped).toBe(true);
+  });
+
+  it("refuses the read when sales are saved faster than they can be read", async () => {
+    const sales = many(9, 1_000, n => saleRow(n, recent));
+    let next = 999;
+    const busy = (table: string) => { if (table === "pilot_pos_observations") sales.push(saleRow(next--, recent)); };
+    await expect(readPosWorkspace(database({ pilot_pos_observations: sales }, { pageRows: 4, beforeAnswer: busy }).client, actorUserId, scope, null, now)).rejects.toThrow(PosWindowChanged);
   });
 
   it("reads fewer days, and says so, when 45 days hold too many records", async () => {

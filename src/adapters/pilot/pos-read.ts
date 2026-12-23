@@ -4,7 +4,8 @@ import { custodyId,type CustodyScope } from "@/domains/custody/contract";
 import { posWorkspaceSchema,posObservationSchema,posEventSchema,posLinkSchema } from "@/domains/pilot/pos/contract";
 import { readPosImportCatalog } from "./pos-import";
 import { readReceivedNames } from "./pos-read-names";
-import { chunked,inTurns,readPosWindow } from "./pos-window-read";
+import { chunked,readPosWindow } from "./pos-window-read";
+import { inTurns } from "./reconciliation/live-window-complete-read";
 
 const historicalLotProjection = "id,owner_tenant_id,package_id,origin_disposition_id,"
  + "disposition:receipt_line_dispositions!stock_lots_origin_disposition_id_owner_tenant_id_fkey!inner(id,owner_tenant_id,receipt_line_id,"

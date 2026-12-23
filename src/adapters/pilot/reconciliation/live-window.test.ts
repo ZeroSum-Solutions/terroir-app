@@ -18,12 +18,13 @@ describe("readLiveReconciliationWindow", () => {
     const { client, rpc } = stubDb(threeBottleShortageTables());
     const view = await readLiveReconciliationWindow(client, SCOPE, {}, NOW);
 
-    // The only RPC is the read that lists undone counts, in the caller's own scope. No write RPC is called.
-    expect(rpc.mock.calls).toEqual([[UNDONE_LIST_RPC, { p_tenant_id: SCOPE.tenantId, p_venue_id: SCOPE.venueId, p_kinds: ["count.commit"] }]]);
+    // The only RPC is the read that lists undone counts, asked first and last, in the caller's own scope. No write RPC is called.
+    expect(rpc.mock.calls).toEqual(Array(2).fill([UNDONE_LIST_RPC, { p_tenant_id: SCOPE.tenantId, p_venue_id: SCOPE.venueId, p_kinds: ["count.commit"] }]));
     expect(view.status).toBe("available");
     expect(view.isSyntheticDemo).toBe(false);
     expect(view.posIncluded).toBe(true);
     expect(view.unmappedPos).toMatchObject({ status: "unavailable", reason: expect.stringMatching(/unmapped/i) });
+    expect(view.unmappedCount).toBeNull();
     expect(view.openingAt).toBe(OPEN_AT);
     expect(view.cutoff).toBe(CLOSE_AT);
     expect(view.packages).toHaveLength(1);
@@ -92,6 +93,7 @@ describe("readLiveReconciliationWindow", () => {
     expect(view.status).toBe("unavailable");
     expect(view.posIncluded).toBe(false);
     expect(view.unmappedPos).toMatchObject({ status: "unavailable", reason: expect.stringMatching(/not assigned/i) });
+    expect(view.unmappedCount).toBeNull();
     expect(view.unavailableReason).toMatch(/POS reconciliation access/i);
     expect(view.packages[0]).toMatchObject({ status: "unavailable", counted: 4500 });
   });

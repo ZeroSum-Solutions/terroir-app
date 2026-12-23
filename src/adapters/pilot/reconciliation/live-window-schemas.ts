@@ -9,6 +9,8 @@ export type ReconciliationReadErrorCode =
   | "reconciliation_scope_mismatch"
   | "reconciliation_cursor_invalid"
   | "reconciliation_limit_exceeded"
+  /** Rows kept arriving while they were read, so no complete set was seen. Trying again can help. */
+  | "reconciliation_records_changed"
   | "reconciliation_session_unknown";
 
 export class ReconciliationReadError extends Error {
@@ -108,4 +110,6 @@ export type RawLiveWindowData = {
   observations: PosObservationRow[];
   links: PosLinkRow[];
   catalog: CatalogLabelRow[];
+  /** Every sale of a wine with a void or refund was read from here on. An older one may have records that were not. */
+  returnsFrom: string;
 };

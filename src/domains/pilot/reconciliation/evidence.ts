@@ -24,6 +24,18 @@ export function afterCutoff(window: Window, value: string) {
   return micros(value) > window.cutoff;
 }
 
+/** The match of a sale whose pour came after an instant and still stands: its wine left later, so nothing else explains it. */
+export function pouredAfter({ events, undos, bySale }: Pick<Evidence, "events" | "undos" | "bySale">, saleId: string, instant: bigint) {
+  const link = bySale.get(saleId);
+  return link && micros(events.get(link.physicalEventId)!.occurredAt) > instant && !undos.has(link.physicalEventId) ? link : null;
+}
+
+/** Whether a pour still stood at an instant: it was never undone, or only later. */
+export function activeAt(undos: ReadonlyMap<string, { occurredAt: string }>, instant: bigint, pourId: string) {
+  const undo = undos.get(pourId);
+  return undo === undefined || micros(undo.occurredAt) > instant;
+}
+
 // Strict parsing fixes field order. Coalesce identical rows from overlapping
 // pages, but refuse to choose between different payloads for the same ID.
 function unique<T>(rows: T[], key: (row: T) => string): T[] {
@@ -70,16 +82,24 @@ export type AmbiguousGroup = { reason: "ambiguous_revision"; evidenceIds: string
  * Revisions are opaque. Neither occurrence nor import order selects a winner.
  * A source line with several revisions, any of them inside the window, makes
  * the packages its revisions map to unavailable. A line that maps to no
- * package is reported at venue level and blocks nothing.
+ * package is reported at venue level and blocks nothing. `revised` names every
+ * version of a line that has several, at any date: which one is true is unknown.
  */
 function checkRevisions(input: ReconciliationInput, window: Window) {
   const groups = new Map<string, Line[]>();
   for (const row of [...input.observations, ...input.unmapped]) {
     const source = JSON.stringify([posSourceFamily(row.sourceSystem), row.sourceEventId]);
-    groups.set(source, [...groups.get(source) ?? [], row]);
+    const lines = groups.get(source);
+    if (lines) lines.push(row);
+    else groups.set(source, [row]);
   }
   const ambiguous: AmbiguousGroup[] = [];
+  const revised = new Map<string, string[]>();
   for (const rows of groups.values()) {
+    if (rows.length > 1) {
+      const versions = rows.map(item => item.id);
+      for (const id of versions) revised.set(id, versions);
+    }
     if (!rows.some(row => inWindow(window, row.occurredAt))) continue;
     const revisions = new Set(rows.map(row => row.sourceRevision));
     if (revisions.size !== rows.length) throw new ReconciliationError("duplicate_revision");
@@ -87,7 +107,7 @@ function checkRevisions(input: ReconciliationInput, window: Window) {
     const packageIds = new Set(rows.flatMap(row => "packageId" in row ? [row.packageId] : []));
     ambiguous.push({ reason: "ambiguous_revision", evidenceIds: rows.map(row => row.id).sort(), packageIds: [...packageIds].sort() });
   }
-  return ambiguous.sort((a, b) => compare(a.evidenceIds[0], b.evidenceIds[0]));
+  return { revised, ambiguous: ambiguous.sort((a, b) => compare(a.evidenceIds[0], b.evidenceIds[0])) };
 }
 
 function checkDuplicates(input: ReconciliationInput) {
@@ -203,7 +223,7 @@ export function prepareEvidence(raw: unknown) {
   return {
     input, window, observations, ...physical, ...checkMovements(input),
     ...checkLinks(input, physical, observations),
-    ambiguous: checkRevisions(input, window),
+    ...checkRevisions(input, window),
   };
 }
 export type Evidence = ReturnType<typeof prepareEvidence>;

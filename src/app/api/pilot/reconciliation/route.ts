@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { posContext } from "@/adapters/pilot/pos-context";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
-import { ReconciliationReadError, readLiveReconciliationWindow } from "@/adapters/pilot/reconciliation";
+import { ReconciliationReadError, type ReconciliationReadErrorCode, readLiveReconciliationWindow } from "@/adapters/pilot/reconciliation";
 import { custodyId, sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
@@ -99,6 +99,13 @@ function parseQueryParams(request: Request):
   return { ok: true, packageId, openingAt, cutoff, closingSessionId };
 }
 
+/** Failures a person can act on. Any other one stays neutral, so no internal detail is shown. */
+const READ_FAILURES: Partial<Record<ReconciliationReadErrorCode, string>> = {
+  reconciliation_limit_exceeded:
+    "There are more sales or stock records here than one comparison can read, so nothing was compared. Trying again will not help.",
+  reconciliation_records_changed: "Records were being saved while this was read. Try again in a moment.",
+};
+
 /**
  * Strictly read-only closing-shift reconciliation endpoint.
  * Re-checks scope authority after reading so mid-flight revocation never releases data.
@@ -147,6 +154,7 @@ export async function GET(request: Request) {
       return pilotJson("That closing count was not found for this venue.", 404);
     }
     noteFailure(error);
-    return pilotJson("Reconciliation is temporarily unavailable.", 503);
+    const known = error instanceof ReconciliationReadError ? READ_FAILURES[error.code] : undefined;
+    return pilotJson(known ?? "Reconciliation is temporarily unavailable.", 503);
   }
 }

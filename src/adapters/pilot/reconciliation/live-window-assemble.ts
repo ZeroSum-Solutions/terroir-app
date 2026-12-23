@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { canonicalInstant, type ReconciliationInput } from "@/domains/pilot/reconciliation/contract";
+import { posSourceFamily } from "@/domains/pilot/pos/mapping-source-family";
+import { canonicalInstant, micros, type ReconciliationInput } from "@/domains/pilot/reconciliation/contract";
 import type { CountLines } from "./evidence-index";
 import {
   ReconciliationReadError,
@@ -32,6 +33,12 @@ const sealedSchema = z.object({ packageCount: z.number().int().min(0).max(1_000_
 export function parseInstant(value: string): string {
   if (!Number.isFinite(Date.parse(value))) throw new ReconciliationReadError("reconciliation_read_unavailable");
   return canonicalInstant(value);
+}
+
+/** The instant of a number of microseconds, spelled as `parseInstant` spells it. */
+export function instantOf(value: bigint): string {
+  const thousand = BigInt(1000);
+  return `${new Date(Number(value / thousand)).toISOString().slice(0, -1)}${String(value % thousand).padStart(3, "0")}Z`;
 }
 
 export function buildLotMeta(lots: readonly LotHistoryRow[]) {
@@ -131,17 +138,30 @@ export function mergePackageCounts(parts: readonly PackageCount[]): PackageCount
   }), first);
 }
 
+/** Every version of one till record shares this. A version can carry another date or another wine. */
+export const tillKey = (row: Pick<PosObservationRow, "source_system" | "source_event_id">) =>
+  JSON.stringify([posSourceFamily(row.source_system), row.source_event_id]);
+
 export function buildObservations(
   rows: readonly PosObservationRow[],
   packageIds: ReadonlySet<string>,
+  returnsFrom: string,
 ): ReconciliationInput["observations"] {
-  return rows
-    .filter((o) => packageIds.has(o.package_id))
+  const mine = rows.filter((o) => packageIds.has(o.package_id));
+  // Another version of the same till record can name a wine that is not compared here, so the
+  // calculation never sees it. Which version is true is unknown, so this one explains nothing.
+  const elsewhere = new Set(rows.filter((o) => !packageIds.has(o.package_id)).map(tillKey));
+  const from = micros(returnsFrom);
+  // Returns from before this instant were not read, so a sale from then may be given back already.
+  const tooOld = (o: PosObservationRow) => micros(parseInstant(o.occurred_at)) < from;
+  return mine
     .map((o) => ({
       id: o.id, packageId: o.package_id, sourceSystem: o.source_system, sourceEventId: o.source_event_id,
       sourceRevision: o.source_revision, quantityMl: o.quantity_ml, financialStatus: o.financial_status,
       occurredAt: parseInstant(o.occurred_at), recordedAt: parseInstant(o.recorded_at),
       sourceRef: o.source_ref, provenance: o.provenance, possibleDuplicateOf: null,
+      ...(o.financial_status === "sale" && elsewhere.has(tillKey(o)) ? { disputed: true as const } : {}),
+      ...(o.financial_status === "sale" && tooOld(o) ? { returnable: false as const } : {}),
     }));
 }
 
