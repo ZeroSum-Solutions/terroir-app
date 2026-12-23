@@ -3,7 +3,7 @@ import {z} from "zod";
 import {custodyId,custodyScopeSchema,sameScope,type CustodyScope} from "./contract";
 import {physicalBottleSchema} from "./physical-command";
 import {venuePlaceRequestSchema,venuePlaceReceiptSchema,canonicalVenuePlaceRequest,matchesVenuePlaceReceipt,type VenuePlaceRequest,type VenuePlaceReceipt} from "./venue-place-contract";
-export interface VenuePlaceStorage{getItem(key:string):string|null;setItem(key:string,value:string):void;}
+export interface VenuePlaceStorage{getItem(key:string):string|null;setItem(key:string,value:string):void;removeItem?(key:string):void;}
 export function venuePlaceStorage():VenuePlaceStorage|null{try{return typeof window==="undefined"?null:window.localStorage;}catch{return null;}}
 const draftSchema=z.strictObject({mode:z.enum(["create","move"]),parentId:custodyId.nullable(),placeKind:z.enum(["room","bin"]),name:z.string().max(400),bottle:physicalBottleSchema.nullable(),packageId:custodyId.nullable(),sourcePlaceId:custodyId.nullable(),destinationPlaceId:custodyId.nullable(),reason:z.string().max(400)});
 export type VenuePlaceDraft=z.infer<typeof draftSchema>;
@@ -31,16 +31,23 @@ export function clearVenuePlace(expected:VenuePlaceRecovery,storage=venuePlaceSt
 export function keptVenuePlace(user:string,scope:CustodyScope,storage=venuePlaceStorage()):{raw:string|null;held:boolean}|null{
  try{if(!storage)return null;const raw=storage.getItem(venuePlaceRecoveryKey(user,scope));try{const r=decodeVenuePlaceRecovery(raw,user,scope);return{raw,held:r.journal?.status==="uncertain"||venuePlaceDraftDirty(r.draft)};}catch{return{raw,held:true};}}catch{return null;}
 }
+export type SetAsideResult="done"|"changed"|"failed";
 /**
- * For a person who can no longer send the change: sets aside what they were shown (`shown` is the stored text they saw),
- * even a change with no answer, which `clearVenuePlace` keeps. Anything stored since, or a change that was answered, is left alone.
+ * Clears exactly the stored text the page read (`shown`), also a change with no answer, which `clearVenuePlace` keeps.
+ * Text stored since then is another tab's work and is left alone. Text that can't be read, or that the page found
+ * `damaged`, is copied beside it first.
  */
-export function setAsideVenuePlace(user:string,scope:CustodyScope,shown:string|null,storage=venuePlaceStorage()){
+export function setAsideVenuePlace(user:string,scope:CustodyScope,shown:string|null,damaged=false,storage=venuePlaceStorage()):SetAsideResult{
+ const key=venuePlaceRecoveryKey(user,scope);let copy:string|null=null;
  try{
-  if(!storage||storage.getItem(venuePlaceRecoveryKey(user,scope))!==shown)return null;
-  let kept:VenuePlaceRecovery;try{kept=decodeVenuePlaceRecovery(shown,user,scope);}catch{kept=decodeVenuePlaceRecovery(null,user,scope);}
-  return kept.journal&&kept.journal.status!=="uncertain"?null:write({...kept,journal:null,draft:emptyVenuePlaceDraft()},storage);
- }catch{return null;}
+  if(!storage)return"failed";if(storage.getItem(key)!==shown)return"changed";
+  try{decodeVenuePlaceRecovery(shown,user,scope);}catch{damaged=true;}
+  if(damaged){copy=`${key}:unreadable:${crypto.randomUUID()}`;storage.setItem(copy,shown??"");if(storage.getItem(copy)!==shown)throw new Error("placement_copy_refused");}
+  if(storage.getItem(key)!==shown)return"changed";
+  if(write(decodeVenuePlaceRecovery(null,user,scope),storage))return"done";
+ }catch{/* What was kept is still there. */}
+ try{if(copy&&storage?.getItem(key)===shown)storage.removeItem?.(copy);}catch{/* The original is still there. */}
+ return"failed";
 }
 export function venuePlaceDraftDirty(d:VenuePlaceDraft){return JSON.stringify(d)!==JSON.stringify(emptyVenuePlaceDraft());}
 

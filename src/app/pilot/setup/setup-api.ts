@@ -179,12 +179,12 @@ export function useAnswerGuard(): () => () => boolean {
  * typing is kept in this tab passes `hold`: it is asked on each in-app link, and says why when it answers true.
  * Signing out clears what the tab keeps, so that is always held; the sign-out button says why itself.
  */
-export function useLeaveGuard(dirty: boolean, hold?: () => boolean): void {
+export function useLeaveGuard(dirty: boolean, hold?: (event: Event) => boolean): void {
   useEffect(() => {
     if (!dirty) return;
     const guard = (event: Event) => {
       const signingOut = event instanceof CustomEvent && event.detail?.destination === "sign-out";
-      if (signingOut || !hold || hold()) event.preventDefault();
+      if (signingOut || !hold || hold(event)) event.preventDefault();
     };
     const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("terroir:workspace-navigation", guard);
@@ -198,31 +198,35 @@ export function useLeaveGuard(dirty: boolean, hold?: () => boolean): void {
 
 /**
  * `useLeaveGuard` for typing that only this page holds. A tab or link that is turned away says why, in a line the
- * form draws where it likes (or nothing, while nothing is held), so the page never just refuses.
+ * form draws where it likes (or nothing, while nothing is held), so the page never just refuses. `words` are for the
+ * form as it is now, and stay so while the line is shown.
  */
-export function useLeaveGuardWithWords(dirty: boolean, words: () => string): ReactNode {
+export function useLeaveGuardWithWords(dirty: boolean, words: string): ReactNode {
   const { reason, show } = useHeldReason();
-  const [text, setText] = useState<string | null>(null);
-  // The words go once nothing is held, so they never come back stale.
-  if (!dirty && text !== null) setText(null);
-  useLeaveGuard(dirty, () => { setText(words()); show(); return true; });
-  return text === null || !dirty ? null : createElement("p", { ref: reason, role: "alert", className: "text-control text-risk-ink" }, text);
+  const [refused, setRefused] = useState(false);
+  if (!dirty && refused) setRefused(false);
+  // Another form on the page may have turned the same tab away and said why. One reason at a time, so neither scrolls the other off.
+  const hold = useCallback((event: Event) => { if (!event.defaultPrevented) { setRefused(true); show(); } return true; }, [show]);
+  useLeaveGuard(dirty, hold);
+  return refused && dirty ? createElement("p", { ref: reason, role: "alert", className: "text-control text-risk-ink" }, words) : null;
 }
 
 /**
  * For the words that say why leaving was held: put `reason` on them and call `show` with each refusal. They come into
- * view once they are drawn, out of a folded section too.
+ * view once they are drawn, out of a folded section too. An account check can hide the page, and scrolling to hidden
+ * words does nothing, so that waits until they can be seen.
  */
 export function useHeldReason() {
-  const reason = useRef<HTMLParagraphElement>(null);
-  const [refusals, setRefusals] = useState(0);
+  const reason = useRef<HTMLParagraphElement>(null), due = useRef(false);
+  const [, setRefusals] = useState(0);
   useEffect(() => {
-    if (refusals === 0 || !reason.current) return;
+    if (!due.current || !reason.current || reason.current.closest("[hidden]")) return;
+    due.current = false;
     const folded = reason.current.closest("details");
     if (folded) folded.open = true;
     reason.current.scrollIntoView?.({ block: "nearest" });
-  }, [refusals]);
-  return { reason, show: useCallback(() => setRefusals((value) => value + 1), []) };
+  });
+  return { reason, show: useCallback(() => { due.current = true; setRefusals((value) => value + 1); }, []) };
 }
 
 /**

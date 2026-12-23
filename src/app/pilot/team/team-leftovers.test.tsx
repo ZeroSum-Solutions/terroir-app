@@ -84,6 +84,23 @@ describe("an email that has not been sent", () => {
   });
 });
 
+describe("an email whose sending got no answer", () => {
+  it("is not called unsent", async () => {
+    routes = { ...team(), "POST /api/pilot/team": () => { throw new TypeError("offline"); } };
+    const container = await open();
+    const input = container.querySelector("input[type=email]") as HTMLInputElement, venue = [...container.querySelectorAll("select")].find((item) => [...item.options].some((option) => option.value === id(2)));
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "new@example.test"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    if (venue) await act(async () => { venue.value = id(2); venue.dispatchEvent(new Event("change", { bubbles: true })); });
+    await act(async () => { button(container, "Give access")!.click(); });
+    await settle();
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { destination: "/pilot/count" } })); });
+    const said = [...container.querySelectorAll("[role=alert]")].map((item) => item.textContent).join(" | ");
+    expect(said).toContain("still on this form");
+    expect(said).not.toContain("hasn’t been sent");
+  });
+});
+
 describe("a change that is refused", () => {
   it("brings the refusal into view, since the button that was pressed is further down the page", async () => {
     routes = { ...team(), "POST /api/pilot/team": () => Response.json({ code: "REFUSED", message: "Not saved." }, { status: 409 }) };
@@ -111,9 +128,10 @@ describe("a refusal that arrives while the page is hidden for an account check",
     await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
     await act(async () => { answer(Response.json({ code: "REFUSED", message: "Not saved." }, { status: 409 })); });
     await settle();
+    expect(seen).toEqual([]);
     await act(async () => { release(); });
     await settle(); await settle();
     expect(container.textContent).toContain("Not saved.");
-    expect(seen).toContain(true);
+    expect(seen).toEqual([true]);
   });
 });

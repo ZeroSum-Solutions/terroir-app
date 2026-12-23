@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { revokeResultSchema, setAccessResultSchema, type AccessRole, type TeamList } from "@/domains/setup/onboarding-contract";
-import { CARD, INPUT, sendSetup, useAnswerGuard, useLeaveGuardWithWords } from "../setup/setup-api";
+import { CARD, INPUT, sendSetup, useAnswerGuard, useHeldReason, useLeaveGuardWithWords } from "../setup/setup-api";
 import { AccessFields } from "./access-fields";
 import { MemberRow, type MemberAction } from "./member-row";
 
@@ -29,19 +29,12 @@ export function TeamPanel({ businessName, team, version, cleared, onBusy, onChan
   useLayoutEffect(() => { latestVersion.current = version; }, [version]);
   const answerGuard = useAnswerGuard();
   const busy = sending || waitingFor === version;
-  const held = useLeaveGuardWithWords(busy || email.trim() !== "", () => busy
+  const held = useLeaveGuardWithWords(busy || email.trim() !== "", busy
     ? "A change to who has access is still being made. Wait for the result, then leave."
-    : "This email address hasn’t been sent. Press Give access, or clear the address, then leave.");
+    : "An email address is still on this form. Press Give access, or clear the address, then leave.");
   // A refusal comes from a button that may be far down a long list, so it is brought into view.
-  // The page can be hidden for an account check when it lands, and scrolling a hidden line does nothing, so it waits to be seen.
-  const noticeLine = useRef<HTMLParagraphElement>(null), toShow = useRef(false);
-  useEffect(() => { toShow.current = notice?.tone === "risk"; }, [notice]);
-  useEffect(() => {
-    const line = noticeLine.current;
-    if (!toShow.current || !line || line.closest("[hidden]")) return;
-    toShow.current = false;
-    line.scrollIntoView?.({ block: "nearest" });
-  });
+  const { reason: noticeLine, show } = useHeldReason();
+  const refuse = (text: string) => { setNotice({ tone: "risk", text }); show(); };
   useLayoutEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
   // A chosen venue that has closed has to be chosen again, never swapped for another one.
   const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : "";
@@ -62,8 +55,8 @@ export function TeamPanel({ businessName, team, version, cleared, onBusy, onChan
     const result = await send();
     if (!current()) return false;
     setSending(false);
-    setNotice({ tone: result.ok ? "ok" : "risk", text: result.text });
-    if (result.ok) { setWaitingFor(latestVersion.current); onChanged(); }
+    if (!result.ok) refuse(result.text);
+    else { setNotice({ tone: "ok", text: result.text }); setWaitingFor(latestVersion.current); onChanged(); }
     return result.ok;
   }
 
@@ -89,8 +82,8 @@ export function TeamPanel({ businessName, team, version, cleared, onBusy, onChan
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (email.trim() === "") { setNotice({ tone: "risk", text: "Enter the email address they sign in with." }); return; }
-    if (role !== "owner" && chosenVenue === "") { setNotice({ tone: "risk", text: "Choose the venue they work at." }); return; }
+    if (email.trim() === "") { refuse("Enter the email address they sign in with."); return; }
+    if (role !== "owner" && chosenVenue === "") { refuse("Choose the venue they work at."); return; }
     if (await setAccess(email.trim(), role, chosenVenue)) setEmail("");
   }
 

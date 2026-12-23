@@ -102,4 +102,65 @@ describe("the words say what is true of the step and of what is running", () => 
     expect(await tryTab()).toBe(true);
     expect(said(page)).toContain("being read");
   });
+  it("follow the step after the tab was refused, without another try", async () => {
+    const page = await open();
+    await choose(page);
+    expect(await tryTab()).toBe(true);
+    expect(words(page)).toContain("Undo my changes");
+    await click(page, "Check changes");
+    expect(words(page)).toContain("Keep editing to undo them");
+    expect(words(page)).not.toContain("Undo my changes");
+    await click(page, "Keep editing");
+    expect(words(page)).toContain("Undo my changes");
+  });
+  it("stop saying a save is running once it has failed, and don't say it wasn't saved when that isn't known", async () => {
+    let fail!: () => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((_done, reject) => { fail = () => reject(new TypeError("offline")); })));
+    const page = await open();
+    await choose(page); await click(page, "Check changes"); await click(page, "Save these settings");
+    expect(await tryTab()).toBe(true);
+    expect(said(page)).toContain("still being saved");
+    await act(async () => { fail(); });
+    // The page now reads what is stored, by itself.
+    expect(said(page)).not.toContain("still being saved");
+    expect(said(page)).toContain("being read");
+    await act(async () => { pending.shift()!(settings); });
+    expect(said(page)).not.toContain("being read");
+    expect(said(page)).toContain("You still have changes on this page.");
+    expect(said(page)).not.toContain("aren’t saved");
+  });
+});
+
+describe("a tab refused by more than one form", () => {
+  const add = (count: number) => <AddVenueForm account="a" businessId={id(1)} venueCount={count} cleared={0} onAdded={() => undefined} />;
+  it("is explained once, by the first form, so the page scrolls once", async () => {
+    const page = await show(<><VenueEditor businessId={id(1)} venue={venue} cleared={0} onSaved={() => undefined} />{add(2)}</>);
+    const [first, second] = [...page.querySelectorAll("textarea")];
+    await act(async () => { type(first, "Back room"); type(second, "Bar"); });
+    expect(await tryTab()).toBe(true);
+    expect(page.querySelectorAll("[role=alert]")).toHaveLength(1);
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+  it("changes from typed to being added while the line is shown", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+    const page = await show(add(2));
+    await act(async () => type(page.querySelector("input"), "Terrace"));
+    expect(await tryTab()).toBe(true);
+    expect(words(page)).toContain("Press Add this venue");
+    await act(async () => { page.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(words(page)).toContain("still being added");
+    expect(words(page)).not.toContain("Press Add this venue");
+  });
+  it("waits to scroll until the page is no longer hidden", async () => {
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.push(root);
+    const draw = (hidden: boolean) => act(async () => root.render(<div hidden={hidden}>{add(2)}</div>));
+    await draw(false);
+    await act(async () => type(container.querySelector("input"), "Terrace"));
+    await draw(true);
+    expect(await tryTab()).toBe(true);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    await draw(false);
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+  });
 });

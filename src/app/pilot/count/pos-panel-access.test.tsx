@@ -15,6 +15,7 @@ beforeEach(()=>{localStorage.clear();(globalThis as typeof globalThis&{IS_REACT_
 const spied:{mockRestore():void}[]=[];
 function onStorage(method:"getItem"|"setItem"|"removeItem"){const spy=vi.spyOn(localStorage,method);spied.push(spy);return spy;}
 afterEach(async()=>{for(const spy of spied.splice(0))spy.mockRestore();await act(async()=>root.unmount());document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();});
+const values=()=>[...container.querySelectorAll("input")].map(node=>node.value);
 const labels=()=>[...container.querySelectorAll("button")].map(b=>b.textContent?.trim());
 async function click(label:string){const b=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===label);if(!b)throw new Error(`Missing ${label}`);await act(async()=>b.click());}
 async function fill(label:string,value:string){const e=container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(e,value);e.dispatchEvent(new Event("input",{bubbles:true}));});}
@@ -158,6 +159,25 @@ describe("saved sales edits this device can't read",()=>{
   await click("Discard the unsent sales edit");await click("Yes, discard the edit");
   expect(leaves()).toBe(true);expect(unloads()).toBe(true);expect(labels()).not.toContain("Yes, discard the edit");expect(container.textContent).not.toContain("Synthetic-79");
   for(const spy of spies)expect(spy.mock.calls.filter(([name])=>name.startsWith("terroir:pos:v1"))).toEqual([]);full.mockRestore();expect(localStorage.getItem(key)).toBe(raw);
+  status=200;await click("Retry feature access");expect(container.textContent).not.toContain("was discarded");expect(values()).not.toContain("Synthetic-79");
+  status=503;await back();expect(labels()).toContain("Retry feature access");expect(container.textContent).not.toContain("was discarded");
+ });
+ it.each([["another tab's record",false],["a record that can't be read",true]] as const)("shows %s, not what was on screen before, when access is back after a discard",async(_what,corrupt)=>{
+  await mount();await click("Enter a sale by hand");await fill("Till record number","Synthetic-1");
+  const stored=JSON.parse(localStorage.getItem(key)!),other=corrupt?"corrupt":JSON.stringify({...stored,draft:{...stored.draft,sourceEventId:"Synthetic-2"}});localStorage.setItem(key,other);
+  await fill("Till record number","Synthetic-3");expect(values()).toContain("Synthetic-3");
+  status=503;await back();await click("Discard the unsent sales edit");await click("Yes, discard the edit");expect(values()).not.toContain("Synthetic-3");
+  status=200;await click("Retry feature access");expect(localStorage.getItem(key)).toBe(other);expect(values()).not.toContain("Synthetic-3");expect(values()).not.toContain("Synthetic-1");
+  if(corrupt){expect(leaves()).toBe(false);expect(container.textContent).toContain(WARNING);}else{if(!values().includes("Synthetic-2"))await click("Enter a sale by hand");expect(values()).toContain("Synthetic-2");}
+ });
+ it("keeps the focus on the question while the stock check ends before the sales check",async()=>{
+  let stockAnswer=200,posAnswer=200;const stock={actorUserId,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[],lots:[]};
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/stock")?Response.json(stock,{status:stockAnswer}):Response.json(allowed,{status:posAnswer})));
+  await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{()=><PosPanel actorUserId={actorUserId} scope={scope}/>}</StockWorkspaceLoader>));
+  await click("Sales records");await click("Enter a sale by hand");const full=onStorage("setItem").mockImplementation(()=>{throw new Error("full");});await fill("Till record number","Synthetic-81");
+  stockAnswer=503;posAnswer=503;await back();await click("Discard the unsent sales edit");const cancel=document.activeElement;expect(cancel?.textContent).toBe("Cancel");
+  const retry=labels().find(label=>/^Check /.test(label??""));expect(retry).toBeDefined();stockAnswer=200;await click(retry!);
+  expect(cancel?.isConnected).toBe(true);expect(document.activeElement).toBe(cancel);full.mockRestore();
  });
  it("lets the person discard an unsent edit from outside the stock check that hides the whole screen, and moves the focus to the result",async()=>{
   let stockAnswer=200;const stock={actorUserId,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[],lots:[]};

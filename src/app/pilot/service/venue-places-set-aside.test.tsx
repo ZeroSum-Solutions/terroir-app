@@ -2,9 +2,10 @@ import {act,createElement,type ReactNode} from "react";
 import {createRoot,type Root} from "react-dom/client";
 import {beforeEach,afterEach,describe,it,expect,vi} from "vitest";
 import {VenuePlacesPanel} from "./venue-places-panel";
-import {user,scope,id,workspace,bottle} from "@/domains/custody/venue-place.fixtures.test-helper";
+import {StockWorkspaceLoader} from "./stock-workspace";
+import {user,scope,id,workspace,bottle,receipt} from "@/domains/custody/venue-place.fixtures.test-helper";
 import {locatedBottleSchema} from "@/domains/custody/stock-read";
-import {readVenuePlaceRecovery} from "@/domains/custody/venue-place-recovery";
+import {readVenuePlaceRecovery,venuePlaceRecoveryKey} from "@/domains/custody/venue-place-recovery";
 import {captureWorkflowAdmission,type AdmissionFrame} from "@/domains/custody/workflow-admission";
 import {createServiceCommand} from "@/domains/custody/physical-command";
 import type {PhysicalRequest} from "@/domains/custody/physical-request";
@@ -23,10 +24,16 @@ function pourIsAdmitted(){const open={...bottle,status:"open" as const,remaining
 const asManager=workspace,asReceiver={...workspace,permissions:{managePlaces:false,placeSealed:true}},asNobody={...workspace,permissions:{managePlaces:false,placeSealed:false}};
 let seen:unknown=asManager;const dirty=vi.fn();
 const recheck=()=>act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+const key=venuePlaceRecoveryKey(user,scope),copies=()=>Object.keys(localStorage).filter(k=>k.startsWith(`${key}:unreadable:`));
+const stubReads=()=>vi.stubGlobal("fetch",vi.fn(async()=>Response.json(seen)));
+async function show(){await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed} onDirty={dirty}/>));await click("Places and moving bottles");await until(()=>!container.textContent?.includes("Loading places"));}
 /** A new bin is sent and the answer never comes, so the change is kept as unanswered. */
 async function sendWithoutAnswer(){
  seen=asManager;vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>init?.method==="POST"?Response.json({code:"venue_places_denied"},{status:403}):Response.json(seen)));
  await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed} onDirty={dirty}/>));
+ await sendNewBin();
+}
+async function sendNewBin(){
  await click("Places and moving bottles");await until(()=>!!container.querySelector('[aria-label="Place name"]'));
  await fill("Parent place",id(11));await fill("Place kind","bin");await fill("Parent place",id(11));await fill("Place name","New bin");await act(async()=>container.querySelector<HTMLInputElement>('[aria-label="I checked this place change"]')!.click());
  await click("Add place");await until(()=>readVenuePlaceRecovery(user,scope).journal?.status==="uncertain");
@@ -44,7 +51,7 @@ describe("an unanswered place change that can't be sent",()=>{
   await sendWithoutAnswer();await recheck();await until(()=>!!find("Check and send the place change again"));
   expect(find("Set this place change aside")).toBeUndefined();
  });
- it("keeps the page held until it is set aside, and then lets go",async()=>{
+ it("keeps pours held until it is set aside, and then lets go",async()=>{
   await sendWithoutAnswer();seen=asNobody;await recheck();await until(()=>container.textContent?.includes("You no longer have access")===true);
   expect(lastDirty()).toBe(true);expect(find("Set this place change aside")).toBeDefined();
   await click("Set this place change aside");await click("Yes, set it aside");expect(lastDirty()).toBe(false);
@@ -55,7 +62,9 @@ describe("an unanswered place change that can't be sent",()=>{
   const other={...readVenuePlaceRecovery(user,scope),journal:null,draft:{...readVenuePlaceRecovery(user,scope).draft,name:"Other tab work"}};
   localStorage.setItem(Object.keys(localStorage).find(k=>k.startsWith("terroir:venue-places"))!,JSON.stringify(other));
   await click("Yes, set it aside");
-  expect(readVenuePlaceRecovery(user,scope).draft.name).toBe("Other tab work");expect(committed).not.toHaveBeenCalled();expect(container.textContent).toContain("couldn’t set it aside");
+  expect(readVenuePlaceRecovery(user,scope).draft.name).toBe("Other tab work");expect(committed).not.toHaveBeenCalled();expect(container.textContent).toContain("Nothing was set aside");
+  // The next press stands for what is kept now, which this page has read again.
+  await click("Set this place change aside");await click("Yes, set it aside");expect(readVenuePlaceRecovery(user,scope).draft.name).toBe("");expect(lastDirty()).toBe(false);
  });
  it("can be set aside when what is kept is an unsent draft, with no change on its way",async()=>{
   seen=asManager;vi.stubGlobal("fetch",vi.fn(async()=>Response.json(seen)));
@@ -79,5 +88,69 @@ describe("an unanswered place change that can't be sent",()=>{
   await click("Set this place change aside");await click("Keep it");expect(document.activeElement).toBe(find("Set this place change aside"));
   await click("Set this place change aside");await click("Yes, set it aside");
   expect(document.activeElement?.textContent).toContain("set aside");expect(container.contains(document.activeElement)).toBe(true);
+ });
+ it.each([["in the open panel",asReceiver],["once access is gone",asNobody]] as const)("leaves another tab's newer work alone when it was saved before the way out appeared, %s",async(_where,after)=>{
+  await sendWithoutAnswer();const kept=readVenuePlaceRecovery(user,scope),other=JSON.stringify({...kept,journal:null,draft:{...kept.draft,name:"Other tab work"}});
+  seen=after;let release=()=>{};const gate=new Promise<void>(done=>{release=done;});vi.stubGlobal("fetch",vi.fn(async()=>{await gate;return Response.json(seen);}));
+  await recheck();localStorage.setItem(key,other);await act(async()=>release());await until(()=>!!find("Set this place change aside"));
+  await click("Set this place change aside");await click("Yes, set it aside");
+  expect(localStorage.getItem(key)).toBe(other);expect(committed).not.toHaveBeenCalled();expect(container.textContent).toContain("Nothing was set aside");
+  if(after===asReceiver){await until(()=>container.querySelector<HTMLInputElement>('[aria-label="Place name"]')?.value==="Other tab work");expect(container.textContent).toContain("Nothing was set aside");}
+ });
+ it.each(["confirmed","rejected"] as const)("can be set aside once access is gone when it was %s and its details are still kept",async status=>{
+  await sendWithoutAnswer();const kept=readVenuePlaceRecovery(user,scope),c=kept.journal!.request;
+  await act(async()=>root.unmount());root=createRoot(container);
+  localStorage.setItem(key,JSON.stringify({...kept,journal:{...kept.journal,status,...(status==="confirmed"?{receipt:receipt(c)}:{})}}));
+  await show();seen=asNobody;await recheck();await until(()=>!!find("Set this place change aside"));expect(pourIsAdmitted()).toBe(false);
+  await click("Set this place change aside");await click("Yes, set it aside");
+  expect(pourIsAdmitted()).toBe(true);expect(lastDirty()).toBe(false);
+ });
+ it.each([["is not a record",false],["was altered",true]] as const)("offers the way out after a reload when what is kept %s, and keeps a copy",async(_what,altered)=>{
+  await sendWithoutAnswer();await act(async()=>root.unmount());root=createRoot(container);
+  const raw=altered?localStorage.getItem(key)!.replaceAll("New bin","Old bin"):"corrupt";localStorage.setItem(key,raw);
+  seen=asReceiver;await show();await until(()=>!!find("Set this place change aside"));expect(localStorage.getItem(key)).toBe(raw);
+  await click("Set this place change aside");await click("Yes, set it aside");
+  await until(()=>container.querySelector<HTMLInputElement>('[aria-label="Place name"]')?.value==="");
+  expect(pourIsAdmitted()).toBe(true);expect(copies().map(k=>localStorage.getItem(k))).toEqual([raw]);expect(lastDirty()).toBe(false);expect(container.textContent).toContain("was set aside");
+ });
+ it("changes nothing when the copy can't be kept, says so, and forgets that after Keep it is pressed on a new try",async()=>{
+  localStorage.setItem(key,"corrupt");seen=asReceiver;stubReads();await show();await until(()=>!!find("Set this place change aside"));
+  const full=vi.spyOn(localStorage,"setItem").mockImplementation(()=>{throw new Error("full");});
+  try{for(let press=0;press<2;press++){await click("Set this place change aside");await click("Yes, set it aside");expect(container.textContent).toContain("couldn’t set it aside");expect(document.activeElement?.textContent).toContain("couldn’t set it aside");}}finally{full.mockRestore();}
+  expect(localStorage.getItem(key)).toBe("corrupt");expect(copies()).toEqual([]);
+  await click("Set this place change aside");expect(container.textContent).not.toContain("couldn’t set it aside");await click("Keep it");expect(container.textContent).not.toContain("couldn’t set it aside");
+ });
+ it("can be set aside after a reload by someone who has since lost the permission for its kind",async()=>{
+  await sendWithoutAnswer();await act(async()=>root.unmount());root=createRoot(container);seen=asReceiver;await show();await until(()=>!!find("Set this place change aside"));
+  await click("Set this place change aside");await click("Yes, set it aside");expect(pourIsAdmitted()).toBe(true);await until(()=>lastDirty()===false);
+ });
+ it("offers no resend to someone who can't send it",async()=>{
+  await sendWithoutAnswer();seen=asReceiver;await recheck();await until(()=>!!find("Set this place change aside"));
+  expect(find("Check and send the place change again")).toBeUndefined();
+ });
+ it.each([["in the open panel",asReceiver],["once access is gone",asNobody]] as const)("can't be set aside while it is still being sent, %s",async(_where,after)=>{
+  await sendWithoutAnswer();let answer!:(value:Response)=>void;
+  vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>init?.method==="POST"?new Promise<Response>(done=>{answer=done;}):Response.json(seen)));
+  await click("Check and send the place change again");await until(()=>!!answer);
+  seen=after;await recheck();await until(()=>!!find("Set this place change aside"));
+  expect(find("Set this place change aside")!.disabled).toBe(true);expect(container.textContent).toContain("still being sent");
+  await act(async()=>answer(Response.json({code:"venue_places_denied"},{status:403})));await until(()=>!find("Set this place change aside")!.disabled);
+ });
+ it("leaves the panel usable when the places can't be read again afterwards",async()=>{
+  await sendWithoutAnswer();seen=asReceiver;await recheck();await until(()=>!!find("Set this place change aside"));
+  await click("Set this place change aside");vi.stubGlobal("fetch",vi.fn(async()=>Response.json({},{status:503})));await click("Yes, set it aside");
+  await until(()=>container.textContent?.includes("Places couldn’t load")===true);const again=find("Refresh places")??find("Load places again");expect(again?.disabled).toBe(false);
+  stubReads();await click(again!.textContent!.trim());await until(()=>!container.textContent?.includes("Places couldn’t load"));expect(lastDirty()).toBe(false);
+ });
+ it("says what came of it and moves the focus there, once the stock check that follows shows the screen again",async()=>{
+  const stock={actorUserId:user,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[],lots:[]};let gate:Promise<void>|null=null,release=()=>{};
+  seen=asManager;vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{if(url.startsWith("/api/pilot/stock")){await gate;return Response.json(stock);}return init?.method==="POST"?Response.json({code:"venue_places_denied"},{status:403}):Response.json(seen);}));
+  await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{(_data,refresh)=><VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={refresh} onDirty={dirty}/>}</StockWorkspaceLoader>));
+  await until(()=>!!find("Places and moving bottles"));await sendNewBin();seen=asReceiver;await recheck();await until(()=>!!find("Set this place change aside")&&!find("Set this place change aside")!.closest("[hidden]"));
+  await click("Set this place change aside");gate=new Promise(done=>{release=done;});
+  const hiddenFocus:boolean[]=[];document.addEventListener("focusin",event=>hiddenFocus.push(!!(event.target as Element).closest("[hidden]")));
+  await click("Yes, set it aside");await act(async()=>release());
+  await until(()=>document.activeElement?.textContent==="The place change was set aside. Pours can go on.");
+  expect(document.activeElement!.closest("[hidden]")).toBeNull();expect(hiddenFocus).not.toContain(true);
  });
 });

@@ -71,15 +71,14 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   const unfinished = settings.canEdit && (busy || changes.length > 0);
   /** The last save is newer than anything read so far, so there is nothing true to show yet. */
   const unread = saved !== null && saved > settings.settingsVersion;
-  // The words name only what is on the page: the check step has no Undo button, and the unread page has neither Save nor Undo.
-  const held = useLeaveGuardWithWords(unfinished, () => doing === "saving" ? "Your settings are still being saved. Wait for the result, then leave."
-    : doing === "reading" ? "What is saved now is still being read. Wait for it, then leave."
-    : unread ? "What is saved can’t be shown yet. Press Check what is saved now, then leave."
-    : step === "check" ? "Your changes to these settings aren’t saved. Press Save these settings, or Keep editing, then leave."
-    : "Your changes to these settings aren’t saved. Save them, or press Undo my changes, then leave.");
-
   /** A save without an answer can still be made. */
   const mayArrive = problem !== null && problem.unknown && settings.settingsVersion === problem.version;
+  // The words name only what is on the page (the check step has no Undo button), and never say what a save without an answer did.
+  const kept = mayArrive ? "You still have changes on this page." : "Your changes to these settings aren’t saved.";
+  const held = useLeaveGuardWithWords(unfinished, doing === "saving" ? "Your settings are still being saved. Wait for the result, then leave."
+    : doing === "reading" ? "What is saved now is still being read. Wait for it, then leave."
+    : step === "check" ? `${kept} Press Save these settings and wait for the result, or press Keep editing to undo them, then leave.`
+    : `${kept} Save them, or press Undo my changes, then leave.`);
 
   /** Ends what was said about the last save, except that it can still arrive. */
   function moveOn(next: "edit" | "check") {
@@ -114,6 +113,7 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   }
   /** Reads what is stored after a save that was not confirmed, and says what is known. */
   async function look(after: Problem, here: () => boolean) {
+    setDoing("reading");
     const now = await refresh();
     if (here()) setProblem({ ...after, unread: now === null });
   }

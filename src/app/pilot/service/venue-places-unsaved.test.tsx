@@ -1,10 +1,11 @@
 import {act,createElement,type ReactNode} from "react";
 import {createRoot,type Root} from "react-dom/client";
 import {beforeEach,afterEach,describe,it,expect,vi} from "vitest";
+import {StockWorkspaceLoader} from "./stock-workspace";
 import {VenuePlacesPanel} from "./venue-places-panel";
 import {user,scope,id,workspace,bottle} from "@/domains/custody/venue-place.fixtures.test-helper";
 import {locatedBottleSchema} from "@/domains/custody/stock-read";
-import {readVenuePlaceRecovery} from "@/domains/custody/venue-place-recovery";
+import {readVenuePlaceRecovery,venuePlaceRecoveryKey} from "@/domains/custody/venue-place-recovery";
 vi.mock("motion/react",()=>{const element=(tag:string)=>function MockMotion(props:Record<string,unknown>){const{children,initial:_i,layout:_l,layoutId:_id,layoutDependency:_d,animate:_a,transition:_t,whileTap:_w,...dom}=props;return createElement(tag,dom,children as ReactNode);};return{motion:{button:element("button"),section:element("section"),span:element("span")}};});
 const selected=locatedBottleSchema.parse({bottle,custodyLocationId:id(12),locationLabel:"Bin",identity:{wineId:bottle.wineId,packageId:id(23),producerName:"Producer",wineName:"Wine",vintageKind:"non_vintage",vintageYear:null,volumeMl:750}});
 let root:Root,container:HTMLDivElement;const committed=vi.fn();
@@ -20,6 +21,9 @@ const navigationBlocked=()=>{const event=new Event("terroir:workspace-navigation
 /** Makes every browser-storage write fail until `heal` is called. */
 function fillStorage(){const backing=window.localStorage;let full=true;vi.spyOn(window,"localStorage","get").mockReturnValue({get length(){return backing.length;},clear:backing.clear.bind(backing),key:backing.key.bind(backing),getItem:backing.getItem.bind(backing),setItem:(k:string,v:string)=>{if(full)throw new Error("quota");backing.setItem(k,v);},removeItem:backing.removeItem.bind(backing)});return()=>{full=false;};}
 async function open(){vi.stubGlobal("fetch",vi.fn(async()=>Response.json(workspace)));await act(async()=>root.render(<VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed}/>));await click("Places and moving bottles");await until(()=>!!container.querySelector('[aria-label="Place name"]'));}
+const recheck=()=>act(async()=>window.dispatchEvent(new CustomEvent("terroir:session-changed",{detail:{reason:"visibility"}})));
+const reachable=(text:string)=>{const b=find(text);return!!b&&!b.closest("[hidden],[inert]");};
+const DISCARD="Discard the unsaved place edit";
 describe("a room name typed when storage is full",()=>{
  it("can be saved again once storage has room, without losing the text",async()=>{
   await open();const heal=fillStorage();await fill("Place name","Back cellar");expect(container.textContent).toContain("This device couldn’t save the edit");
@@ -35,5 +39,34 @@ describe("a room name typed when storage is full",()=>{
   const unload=new Event("beforeunload",{cancelable:true});window.dispatchEvent(unload);expect(unload.defaultPrevented).toBe(true);
   await click("Discard this edit");await until(()=>field("Place name").value==="");
   expect(container.textContent).not.toContain("This device couldn’t save the edit");expect(navigationBlocked()).toBe(false);expect(field("Place name").disabled).toBe(false);expect(find("Discard this edit")).toBeUndefined();expect(committed).not.toHaveBeenCalled();
+ });
+ it("puts the focus on the form once it is saved or discarded",async()=>{
+  await open();const heal=fillStorage();
+  for(const press of["Discard this edit","Try saving this edit again"]){await fill("Place name","Back cellar");if(press.startsWith("Try"))heal();find(press)!.focus();await click(press);expect(document.activeElement).not.toBe(document.body);expect(document.activeElement?.contains(field("Place name"))).toBe(true);}
+ });
+ it("can be discarded while the check of this part fails, with the focus on the result",async()=>{
+  await open();fillStorage();await fill("Place name","Back cellar");vi.stubGlobal("fetch",vi.fn(async()=>Response.json({},{status:503})));await recheck();await until(()=>!!find("Retry feature access"));
+  expect(navigationBlocked()).toBe(true);expect(reachable(DISCARD)).toBe(true);
+  await click(DISCARD);await click("Yes, discard the edit");expect(navigationBlocked()).toBe(false);expect(document.activeElement?.textContent).toBe("The unsaved place edit was discarded.");
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json(workspace)));await click("Retry feature access");await until(()=>!field("Place name").closest("[hidden]"));
+  expect(field("Place name").value).toBe("");expect(container.textContent).not.toContain("was discarded");
+ });
+ it("can be discarded while the stock check hides the whole screen",async()=>{
+  let status=200;const stock={actorUserId:user,scope,context:{businessName:"Business",venueName:"Venue"},bottles:[],lots:[]};
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/pilot/stock")?Response.json(stock,{status}):Response.json(workspace)));
+  await act(async()=>root.render(<StockWorkspaceLoader preserveOnRefresh>{()=><VenuePlacesPanel actorUserId={user} scope={scope} selected={selected} locked={false} onCommitted={committed}/>}</StockWorkspaceLoader>));
+  await until(()=>!!find("Places and moving bottles"));await click("Places and moving bottles");await until(()=>!!container.querySelector('[aria-label="Place name"]'));
+  fillStorage();await fill("Place name","Back cellar");status=503;await recheck();await until(()=>reachable(DISCARD));
+  await click(DISCARD);await click("Yes, discard the edit");expect(navigationBlocked()).toBe(false);expect(document.activeElement?.textContent).toContain("was discarded");
+ });
+ it("shows what another tab saved meanwhile after it is discarded",async()=>{
+  await open();const heal=fillStorage();await fill("Place name","Back cellar");heal();const now=readVenuePlaceRecovery(user,scope),other=JSON.stringify({...now,draft:{...now.draft,name:"Other tab work"}});
+  localStorage.setItem(venuePlaceRecoveryKey(user,scope),other);await click("Discard this edit");
+  expect(field("Place name").value).toBe("Other tab work");expect(localStorage.getItem(venuePlaceRecoveryKey(user,scope))).toBe(other);
+ });
+ it("doesn't hold the person for a saved draft while a failed check hides it",async()=>{
+  await open();await fill("Place name","Back cellar");expect(navigationBlocked()).toBe(true);
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({},{status:503})));await recheck();await until(()=>!!find("Retry feature access"));
+  expect(navigationBlocked()).toBe(false);expect(find(DISCARD)).toBeUndefined();expect(readVenuePlaceRecovery(user,scope).draft.name).toBe("Back cellar");
  });
 });

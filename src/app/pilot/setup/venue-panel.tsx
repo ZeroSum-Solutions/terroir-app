@@ -21,9 +21,9 @@ export function VenueEditor({ businessId, venue, cleared, onSaved }: { businessI
   const answerGuard = useAnswerGuard();
   const name = edited ?? venue.venueName;
   const renamed = name.trim() !== venue.venueName;
-  const held = useLeaveGuardWithWords(busy || renamed || rooms.trim() !== "", () => busy
+  const held = useLeaveGuardWithWords(busy || renamed || rooms.trim() !== "", busy
     ? "Your changes are still being saved. Wait for the result, then leave."
-    : "These venue changes aren’t saved. Press Save venue changes, or put the name and rooms back as they were, then leave.");
+    : "There are venue changes on this form. Press Save venue changes, or put the name and rooms back as they were, then leave.");
   useOnClear(cleared, () => { setEdited(null); setRooms(""); setTried(false); setMessage(null); });
   const roomsBad = placesProblem(rooms);
   const nameBad = !setupNameSchema.safeParse(name).success;
@@ -77,9 +77,9 @@ export function AddVenueForm({ account, businessId, venueCount, cleared, onAdded
   const answerGuard = useAnswerGuard();
   // Another tab can add the last venue while this one is typed in. The fields are then gone, so typing in them holds nothing.
   const full = venueCount >= SETUP_VENUE_LIMIT;
-  const held = useLeaveGuardWithWords(busy || (!full && (name.trim() !== "" || rooms.trim() !== "")), () => busy
+  const held = useLeaveGuardWithWords(busy || (!full && (name.trim() !== "" || rooms.trim() !== "")), busy
     ? "This venue is still being added. Wait for the result, then leave."
-    : "This new venue isn’t added yet. Press Add this venue, or clear its name and rooms, then leave.");
+    : "A new venue is still on this form. Press Add this venue, or clear its name and rooms, then leave.");
   useOnClear(cleared, () => { setName(""); setRooms(""); setMessage(null); });
   const roomsBad = placesProblem(rooms);
   if (full) return <><p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>{held}</>;
