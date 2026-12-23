@@ -93,6 +93,13 @@ function refuse(method: "setItem" | "removeItem", part: string) {
   spies.push(vi.spyOn(localStorage, method).mockImplementation((...args: string[]) => { if (args[0].includes(part)) throw new Error("quota"); real(...args); }));
   return restoreStorage;
 }
+/** The page dies after its next write: every later write is lost with it. Answers how many were kept. */
+function dieAfterOneWrite() {
+  let writes = 0; const set = localStorage.setItem.bind(localStorage), remove = localStorage.removeItem.bind(localStorage);
+  const once = (name: string, write: () => void) => { if (writes) return; const old = localStorage.getItem(name); write(); if (localStorage.getItem(name) !== old) writes++; };
+  spies = [vi.spyOn(localStorage, "setItem").mockImplementation((name, data) => once(name, () => set(name, data))), vi.spyOn(localStorage, "removeItem").mockImplementation(name => once(name, () => remove(name)))];
+  return () => writes;
+}
 const ways = [["a reload", reload], ["trying again", tryAgain]] as const;
 
 beforeEach(() => {
@@ -116,13 +123,9 @@ describe("a cost discard whose answer was lost", () => {
   });
   it.each(ways)("comes back to the review when the page dies between the two saves of %s", async (_name, recover) => {
     await loseDiscardAnswer();
-    // The first of the two saves is the last thing this page does: every later write is lost with it.
-    let writes = 0; const set = localStorage.setItem.bind(localStorage), remove = localStorage.removeItem.bind(localStorage);
-    const dies = (write: () => void, before: () => string | null) => { if (writes) return; const old = before(); write(); if (before() !== old) writes++; };
-    spies = [vi.spyOn(localStorage, "setItem").mockImplementation((name, data) => dies(() => set(name, data), () => localStorage.getItem(name))),
-      vi.spyOn(localStorage, "removeItem").mockImplementation(name => dies(() => remove(name), () => localStorage.getItem(name)))];
+    const writes = dieAfterOneWrite();
     await recover(); await unmount(); restoreStorage();
-    expect(writes).toBe(1); expect(keptRow().status).toBe("review"); expect(pointer()).not.toBeNull();
+    expect(writes()).toBe(1); expect(keptRow().status).toBe("review"); expect(pointer()).not.toBeNull();
     await mount(); await expectFreshReview();
   });
   it.each(ways.flatMap(([name, recover]) => [["row", name, recover, "setItem", ":delivery:"], ["pointer", name, recover, "removeItem", "private-record"]] as const))("sends nothing while the browser can’t keep the %s change of %s", async (what, _name, recover, method, part) => {
@@ -163,5 +166,24 @@ describe("a cost discard whose answer was lost", () => {
     await loseDiscardAnswer(); allowed = false; await recover();
     await act(async () => value.confirm(event)); expect(stock).toEqual([]); expect(keptRow().status).toBe("prepared"); expect(pointer()).not.toBeNull();
     allowed = true; await reload(); await expectFreshReview();
+  });
+});
+
+describe("a cost discard whose answer arrives", () => {
+  const discard = async () => { let ok = true; await act(async () => { ok = await value.cost.abandon(); }); await settle(); expect(record?.state).toBe("abandoned"); return ok; };
+  it("asks for the numbers again after a reload when the browser couldn’t keep the opened row", async () => {
+    await prepareSix("lost"); const allow = refuse("setItem", ":delivery:"); const ok = await discard(), left = pointer(), told = value.notice, blocked = value.recoveryBlocked;
+    await act(async () => value.confirm(event)); expect(stock).toEqual([]);
+    allow(); await reload(); await expectFreshReview();
+    expect(ok).toBe(false); expect(left).not.toBeNull(); expect(blocked).toBe(true);
+    expect(told).toBe("The unsent cost was discarded, but this browser couldn’t open its row for changes again.");
+  });
+  it("asks for the numbers again when the page dies between the two saves", async () => {
+    await prepareSix("lost"); const writes = dieAfterOneWrite(); await discard(); await unmount(); restoreStorage(); expect(writes()).toBe(1);
+    await mount(); await expectFreshReview();
+  });
+  it("goes on without a reload once the browser keeps the opened row", async () => {
+    await prepareSix("lost"); const allow = refuse("setItem", ":delivery:"); expect(await discard()).toBe(false); allow();
+    await act(async () => { value.delivery.retryRetention(); }); await settle(); expect(await tryAgain()).toBe(true); expect(value.notice).toBe("The unsent cost was discarded."); await expectFreshReview();
   });
 });
