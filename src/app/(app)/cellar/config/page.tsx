@@ -1,5 +1,6 @@
 "use client";
 
+import { readApiError } from "@/lib/api/client-error";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus } from "lucide-react";
@@ -37,7 +38,9 @@ export default function CellarConfigPage() {
   const [, startTransition] = useTransition();
 
   const [sections, setSections] = useState<Section[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  // "failed" is not an empty list: saving from one would replace the sections that are stored.
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">("loading");
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -71,12 +74,9 @@ export default function CellarConfigPage() {
         if (config?.labels?.sections && Array.isArray(config.labels.sections)) {
           setSections(normalizeSections(config.labels.sections));
         }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load.");
-        }
-      } finally {
-        if (!cancelled) setLoaded(true);
+        setLoadState("ready");
+      } catch {
+        if (!cancelled) setLoadState("failed");
       }
     }
 
@@ -84,7 +84,7 @@ export default function CellarConfigPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   const save = useCallback(
     async (updated: Section[]) => {
@@ -100,10 +100,7 @@ export default function CellarConfigPage() {
           }),
         });
         if (!res.ok) {
-          const payload = await res.json().catch(() => null);
-          throw new Error(
-            (payload as { error?: string })?.error ?? "Failed to save.",
-          );
+          throw new Error(readApiError(await res.json().catch(() => null), "Failed to save.").message);
         }
         setSections(updated);
         startTransition(() => router.refresh());
@@ -185,7 +182,7 @@ export default function CellarConfigPage() {
     [sections, save],
   );
 
-  if (!loaded) {
+  if (loadState === "loading") {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <div className="h-8 w-8 animate-spin rounded-full border-2 border-accent border-t-transparent" />
@@ -213,6 +210,22 @@ export default function CellarConfigPage() {
         </div>
       </div>
 
+      {loadState === "failed" ? (
+        <div role="alert" className="rounded-md border border-risk-ink/30 bg-risk-wash p-md text-[13px] text-risk-ink">
+          <p>Your sections couldn’t be loaded. Nothing has changed.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoadState("loading");
+              setAttempt((n) => n + 1);
+            }}
+            className="mt-sm h-11 rounded-pill border border-edge bg-surface px-md font-medium hover:bg-wash focus-ring"
+          >
+            Try again
+          </button>
+        </div>
+      ) : (
+      <>
       {error && (
         <div
           role="alert"
@@ -282,6 +295,8 @@ export default function CellarConfigPage() {
           Add
         </button>
       </div>
+      </>
+      )}
 
       {deleteTarget && (
         // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- backdrop-click-to-dismiss is a mouse-only convenience; the dialog below has full keyboard access via useFocusTrap (Escape + a Cancel button).

@@ -14,11 +14,13 @@ type Outcome = { ok: true; text: string } | { ok: false; text: string };
  * One owner's team for one restaurant. After a change the buttons stay busy until the list has been read again
  * (`version` moves on); an answer that arrives after the account changed or the panel left is ignored.
  */
-export function TeamPanel({ businessName, team, version, onChanged }: { businessName: string; team: TeamList; version: number; onChanged: () => void }) {
+export function TeamPanel({ businessName, team, version, cleared, onChanged }: { businessName: string; team: TeamList; version: number; /** Grows when the person asks to drop what they typed. A change on its way still holds the page. */ cleared: number; onChanged: () => void }) {
   const [sending, setSending] = useState(false);
   const [waitingFor, setWaitingFor] = useState<number | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "risk"; text: string } | null>(null);
   const [email, setEmail] = useState("");
+  const [clearedAt, setClearedAt] = useState(cleared);
+  if (clearedAt !== cleared) { setClearedAt(cleared); setEmail(""); }
   const [role, setRole] = useState<AccessRole>("server");
   const [venueId, setVenueId] = useState(team.venues[0]?.venueId ?? "");
   const listHeading = useRef<HTMLHeadingElement>(null);

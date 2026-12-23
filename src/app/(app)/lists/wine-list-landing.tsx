@@ -25,6 +25,7 @@ import { TimeAgo } from "@/components/time-ago";
 import type { WineListWithCount } from "@/lib/wine-list/types";
 import { CreateListModal } from "./create-list-modal";
 import { useWineListActions } from "./use-wine-list-actions";
+import { publicListPath } from "@/lib/wine-list/public-path";
 
 /**
  * SD-12 — every write behind this page is `requireRole(["owner","manager"])`
@@ -96,7 +97,7 @@ export function WineListLanding({
 
   const renderCard = (list: WineListWithCount) => {
     const justCopied = actions.copiedListId === list.id;
-    const showCopyAction = list.is_published && list.slug;
+    const publicPath = list.is_published ? publicListPath(list.slug) : null;
     return (
       <div
         key={list.id}
@@ -162,7 +163,7 @@ export function WineListLanding({
           className="flex items-center justify-between gap-xs border-t border-rule px-md py-sm"
         >
           <div className="flex min-w-0 items-center gap-xs">
-            {showCopyAction && (
+            {publicPath && (
               <>
                 <button
                   type="button"
@@ -186,7 +187,7 @@ export function WineListLanding({
                   {justCopied ? "Copied" : "Copy link"}
                 </button>
                 <a
-                  href={`/list/${list.slug}`}
+                  href={publicPath}
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`Open public ${list.name} list in a new tab`}
