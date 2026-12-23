@@ -347,6 +347,6 @@ describe("a change to the receipt while the first cost save is out", () => {
     vi.mocked(fetch).mockImplementation(server);
     await act(async () => value.delivery.edit({ planned: "6", arrived: "6", excluded: "0" })); await act(async () => value.delivery.confirm());
     await act(async () => value.cost.setAmount("20.00")); await act(async () => value.cost.setConfirmed(true));
-    await sendSix("arrives"); expect(record?.state).toBe("recorded"); expect(stock[0]).toMatchObject({ packageCount: 6 });
+    await act(async () => value.confirm(event)); expect(record?.state).toBe("recorded"); expect(stock[0]).toMatchObject({ packageCount: 6 });
   });
 });

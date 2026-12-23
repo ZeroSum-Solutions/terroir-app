@@ -165,7 +165,9 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
   }
   function syncBase(base: ReceivingDraft) {
     const saved = current.current;
-    if (!saved.allowed || saved.verification !== "verified" || !saved.draft || saved.record?.state !== "draft" || saved.identity !== identity || saved.phase !== "idle") return;
+    // The very first save may still be out: its answer brings the record, so a change made meanwhile is queued behind it.
+    const firstSaveOut = !saved.record && saved.outstanding > 0;
+    if (!saved.allowed || saved.verification !== "verified" || !saved.draft || (saved.record?.state !== "draft" && !firstSaveOut) || saved.identity !== identity || saved.phase !== "idle") return;
     const draft = { ...saved.draft, ...base, version: 2 as const, costConfirmed: false }; update({ draft }); void enqueue(draft).catch(() => {});
   }
   async function enable() {
