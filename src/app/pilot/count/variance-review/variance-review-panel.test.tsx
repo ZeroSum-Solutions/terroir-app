@@ -83,10 +83,33 @@ describe("VarianceReviewPanel", () => {
     expect(text(container)).toContain("on this device’s clock");
   });
 
+  it("calls a second record of a kind already given an amount another one", async () => {
+    const container = await mount(<VarianceReviewPanel view={view([
+      compared("A", 750, 600, { unexplained: 0, candidates: [{ kind: "unmatched_pour", attributedMl: -150 }, { kind: "unmatched_pour", attributedMl: 0 }] }),
+    ])} />);
+    expect(text(row(container, "A"))).toContain("May be a pour with no matching sale150 ml");
+    expect(text(row(container, "A"))).toContain("none of the gap is put down to it: another pour with no matching sale.");
+  });
+
+  it("says whose clock the times are on even when nothing could be compared, and only then", async () => {
+    const clock = "Times are on this device’s clock.";
+    const own = await mount(<VarianceReviewPanel view={view([uncompared("A")])} />);
+    expect(text(own)).toContain("Counted Dec"); expect(text(own)).toContain(clock); await cleanup();
+    const zoned = await mount(<VarianceReviewPanel view={view([uncompared("A")])} timeZone="UTC" />); expect(text(zoned)).not.toContain("clock"); await cleanup();
+    const empty = await mount(<VarianceReviewPanel view={view([])} />); expect(text(empty)).not.toContain("clock");
+  });
+
+  it("puts matching wines under a heading of their own", async () => {
+    const container = await mount(<VarianceReviewPanel view={view([compared("A", 5, 5)])} />);
+    expect([...container.querySelectorAll("h3, h4, h5")].map(node => `${node.tagName} ${text(node)}`)).toEqual(["H3 How your last counts compare", "H4 Matching (1)", "H5 A"]);
+  });
+
   it("covers everything matching, no earlier count, no counts at all and no access to sales", async () => {
     const shown = async (value: VarianceReviewView) => { const container = await mount(<VarianceReviewPanel view={value} />); const said = { summary: summary(container), all: text(container), rows: container.querySelectorAll("[data-package-id]").length }; await cleanup(); return said; };
     expect((await shown(view([compared("A", 5, 5), compared("B", 0, 0)]))).summary).toBe("Everything matches: 2 wines.");
-    expect((await shown(view([compared("A", 5, 5), uncompared("B")]))).summary).toBe("Everything that could be compared matches: 1 wine.");
+    expect((await shown(view([compared("A", 5, 5), uncompared("B")]))).summary).toBe("Everything that could be compared matches: 1 wine. 1 couldn’t be compared.");
+    expect((await shown(view([uncompared("A", { reason: "ambiguous_revision", window: { ...window_, openingAt: null, openingBasis: "none" } })]))).summary).toBe("1 wine couldn’t be compared.");
+    expect((await shown(view([uncompared("A"), uncompared("B")]))).summary).toBe("None of the 2 wines could be compared.");
     const first = await shown(view([uncompared("A", { window: { ...window_, openingAt: null, openingBasis: "none" }, message: "Opening count is missing for every package in the closing count, so expected stock and variance are unavailable." })],
       { unavailableReason: "Opening count is missing for every package in the closing count, so expected stock and variance are unavailable." }));
     expect(first.summary).toBe("There’s nothing to compare yet."); expect(first.all).toContain("There’s no earlier count to compare it with."); expect(first.all).not.toContain("Some records couldn’t");

@@ -23,7 +23,8 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-const show = (stock: unknown, actorUserId = user, scope = SCOPE) => act(async () => root.render(<VarianceReviewLive actorUserId={actorUserId} scope={scope} stock={stock} />));
+const show = (refreshes = 0, actorUserId = user, scope = SCOPE) => act(async () => root.render(<VarianceReviewLive actorUserId={actorUserId} scope={scope} refreshes={refreshes} />));
+const returnToTab = () => act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
 const text = () => container.textContent!.replace(/\s/g, " ");
 const again = () => act(async () => [...container.querySelectorAll("button")].find(item => item.textContent === "Compare counts again")!.click());
 const answerFor = (view: object, actorUserId = user) => ({ ...view, actorUserId, context: { businessName: "B", venueName: "V" } });
@@ -31,7 +32,7 @@ const real = (tables = threeBottleShortageTables(), includePos = true) => readLi
 
 describe("VarianceReviewLive", () => {
   it("asks for this business and venue only, and shows what the real reader answers", async () => {
-    await show({});
+    await show();
     expect(text()).toContain("Comparing your counts…");
     expect(asked).toHaveLength(1);
     expect(asked[0].url).toBe(`/api/pilot/reconciliation?businessId=${SCOPE.tenantId}&venueId=${SCOPE.venueId}`);
@@ -49,7 +50,7 @@ describe("VarianceReviewLive", () => {
   it("shows the no-previous-count and no-sales-access answers of the real reader", async () => {
     const tables = threeBottleShortageTables();
     for (const name of ["pilot_count_sessions", "pilot_count_reconciliations"]) tables[name] = { ...tables[name], data: [(tables[name].data as unknown[])[1]] };
-    await show({});
+    await show();
     await asked[0].answer(answerFor(await real(tables)));
     expect(text()).toContain("There’s nothing to compare yet."); expect(text()).toContain("There’s no earlier count to compare it with.");
     await again();
@@ -62,7 +63,7 @@ describe("VarianceReviewLive", () => {
     [403, "Your account can’t compare counts here."],
     [503, "The counts couldn’t be compared just now."],
   ])("says a %s in plain words and tries again when asked", async (status, words) => {
-    await show({});
+    await show();
     await asked[0].answer({ message: "Reconciliation is temporarily unavailable." }, status);
     expect(text()).toContain(words); expect(text()).not.toContain("Reconciliation");
     await again();
@@ -73,21 +74,21 @@ describe("VarianceReviewLive", () => {
 
   it("treats a lost connection and an answer it can’t read as not compared", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(Response.json({ actorUserId: user, scope: SCOPE })));
-    await show({}); expect(text()).toContain("couldn’t be compared just now");
+    await show(); expect(text()).toContain("couldn’t be compared just now");
     await again(); expect(text()).toContain("couldn’t be compared just now");
   });
 
-  it("asks again when stock was read again, keeping the last comparison marked until the new one is here", async () => {
-    const stock = {}; await show(stock); await asked[0].answer(answerFor(await real()));
-    await show(stock); expect(asked).toHaveLength(1);
-    await show({}); expect(asked).toHaveLength(2);
+  it("asks again when stock is asked for again, keeping the last comparison marked until the new one is here", async () => {
+    await show(); await asked[0].answer(answerFor(await real()));
+    await show(); expect(asked).toHaveLength(1);
+    await show(1); expect(asked).toHaveLength(2);
     expect(text()).toContain("This is the last comparison."); expect(text()).toContain("1 wine short.");
     await asked[1].answer(answerFor({ ...await real(), packages: [] }));
     expect(text()).not.toContain("This is the last comparison."); expect(text()).toContain("There’s nothing to compare yet.");
   });
 
   it("drops a late answer to an older question", async () => {
-    await show({}); await show({});
+    await show(0); await show(1);
     expect(asked[0].init?.signal?.aborted).toBe(true);
     await asked[1].answer(answerFor({ ...await real(), packages: [] }));
     await asked[0].answer(answerFor(await real()));
@@ -95,17 +96,36 @@ describe("VarianceReviewLive", () => {
   });
 
   it.each([["venue", user, otherVenue], ["user", otherUser, SCOPE]] as const)("never shows a previous %s’s comparison, late or already on screen", async (_name, nextUser, nextScope) => {
-    const stock = {}, first = await real();
-    await show(stock); await show(stock, nextUser, nextScope);
+    const first = await real();
+    await show(); await show(0, nextUser, nextScope);
     await asked[0].answer(answerFor(first));
     expect(text()).not.toContain("1 wine short."); expect(text()).toContain("Comparing your counts…");
     await asked[1].answer(answerFor({ ...first, scope: nextScope }, nextUser));
     expect(text()).toContain("1 wine short.");
-    await show(stock); expect(text()).not.toContain("1 wine short.");
+    await show(); expect(text()).not.toContain("1 wine short.");
+  });
+
+  it("hides the last comparison on returning to the tab until access to sales is known again", async () => {
+    await show(); await asked[0].answer(answerFor(await real()));
+    expect(text()).toContain("1 wine short.");
+    await returnToTab();
+    expect(asked).toHaveLength(2); expect(text()).toContain("Comparing your counts…");
+    expect(text()).not.toContain("1 wine short."); expect(text()).not.toContain("May be");
+    await asked[1].answer(answerFor(await real(threeBottleShortageTables(), false)));
+    expect(text()).toContain(NO_SALES_ACCESS); expect(text()).not.toContain("1 wine short.");
+  });
+
+  it("keeps an earlier comparison hidden when the check on returning fails or is refused", async () => {
+    await show(); await asked[0].answer(answerFor(await real()));
+    await returnToTab(); await asked[1].answer({}, 503);
+    expect(text()).toContain("couldn’t be compared just now"); expect(text()).not.toContain("1 wine short.");
+    await again(); await asked[2].answer(answerFor(await real())); expect(text()).toContain("1 wine short.");
+    await returnToTab(); await asked[3].answer({}, 403);
+    expect(text()).toContain("Your account can’t compare counts here."); expect(text()).not.toContain("1 wine short.");
   });
 
   it("shows nothing from an answer that names someone else or another venue", async () => {
-    await show({}); await asked[0].answer(answerFor(await real(), otherUser));
+    await show(); await asked[0].answer(answerFor(await real(), otherUser));
     expect(text()).toContain("for another account or venue"); expect(text()).not.toContain("1 wine short.");
     await again(); await asked[1].answer(answerFor({ ...await real(), scope: otherVenue }));
     expect(text()).toContain("for another account or venue"); expect(text()).not.toContain("1 wine short.");

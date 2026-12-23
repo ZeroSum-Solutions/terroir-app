@@ -13,15 +13,22 @@ const FAILED: Record<Exclude<VarianceReviewLoad["kind"], "loaded">, string> = {
 };
 
 /**
- * The newest count comparison, read again each time `stock` is a new read: recording a count refreshes stock.
- * Only an answer to the newest question for this person and venue is ever shown.
+ * The newest count comparison, read again each time `refreshes` goes up: the screen asks for fresh stock once a count
+ * is recorded, and this doesn't wait for that stock to arrive. Only this person's comparison for this venue is ever
+ * shown, and none from before the session was last checked, because access to sales may have been taken away.
  */
-export function VarianceReviewLive({ actorUserId, scope, stock }: { actorUserId: string; scope: CustodyScope; stock: unknown }) {
+export function VarianceReviewLive({ actorUserId, scope, refreshes }: { actorUserId: string; scope: CustodyScope; refreshes: number }) {
   const { actorId, tenantId, venueId } = scope;
   const [attempt, setAttempt] = useState(0);
-  const owner = `${actorUserId}:${actorId}:${tenantId}:${venueId}`;
-  const question = useMemo(() => ({ owner, stock, attempt }), [owner, stock, attempt]);
+  const [checks, setChecks] = useState(0);
+  const allowed = `${actorUserId}:${actorId}:${tenantId}:${venueId}:${checks}`;
+  const question = useMemo(() => ({ allowed, refreshes, attempt }), [allowed, refreshes, attempt]);
   const [answer, setAnswer] = useState<{ question: typeof question; result: VarianceReviewLoad } | null>(null);
+  useEffect(() => {
+    const recheck = () => setChecks(value => value + 1);
+    window.addEventListener("terroir:session-changed", recheck);
+    return () => window.removeEventListener("terroir:session-changed", recheck);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     void loadVarianceReview(actorUserId, { actorId, tenantId, venueId }, controller.signal).then(result => {
@@ -32,7 +39,7 @@ export function VarianceReviewLive({ actorUserId, scope, stock }: { actorUserId:
 
   const waiting = answer?.question !== question;
   // While a newer comparison loads, the same person's last one stays, marked as being updated.
-  const result = answer?.question.owner === owner ? answer.result : null;
+  const result = answer?.question.allowed === allowed ? answer.result : null;
   // Never disabled while waiting, so a keyboard keeps its place: pressing again only asks afresh.
   const again = () => setAttempt(value => value + 1);
   if (result?.kind === "loaded") {

@@ -26,6 +26,9 @@ describe("why a wine can’t be compared", () => {
     expect(uncomparedReason({ ...wine, message: COVERAGE_MESSAGES.missing_at_closing })).toBe("The first and last counts covered different bottles: stock that should still be here was not in the last count.");
     expect(uncomparedReason({ ...wine, message: COVERAGE_MESSAGES.received_not_counted })).toBe("A delivery of this wine arrived between the two counts but was not fully counted the last time.");
     expect(uncomparedReason({ ...wine, message: sessions.UNDONE_CLOSING })).toBe("This count was undone.");
+    expect(uncomparedReason({ ...wine, message: sessions.MISSING_OPENING_UNCHECKED, window: { ...wine.window!, openingAt: null, openingBasis: "none" } }))
+      .toBe("There’s no earlier count of this wine, and too much has changed to check whether its earlier deliveries were used up.");
+    expect(uncomparedReason({ ...wine, message: sessions.MISSING_OPENING_ONE, window: { ...wine.window!, openingAt: null, openingBasis: "none" } })).toBe("There’s no earlier count to compare it with.");
   });
   it("falls back on what is known about the wine when a reason can’t be said plainly", () => {
     const message = "The ledger projection rejected session 4f2a.";
@@ -40,7 +43,10 @@ describe("why a wine can’t be compared", () => {
       "This period holds more counts or stock changes than can be read safely, so wines counted earlier in it may be missing from this report. At least one wine had a delivery after its last count. That delivery is not part of its comparison.",
     );
     expect(reviewNote({ ...view, unavailableReason: "The projection cutoff failed." })).toBe("Some records couldn’t be compared.");
-    expect(reviewNote({ ...view, packages: [], unavailableReason: "No committed closing count session was found." })).toBeNull();
+    for (const waiting of ["No committed closing count session was found for this venue, so closing-shift reconciliation is unavailable.",
+      "No committed closing count session matched the requested cutoff, so expected stock and variance are unavailable.",
+      "The closing count session has no counted packages in scope."]) expect(reviewNote({ ...view, packages: [], unavailableReason: waiting }), waiting).toBeNull();
+    expect(reviewNote({ ...view, packages: [], unavailableReason: "The projection cutoff failed." })).toBe("The counts couldn’t be compared this time.");
     expect(wineNote({ ...wine, note: uncounted.DELIVERY_SINCE_COUNT })).toBe("A delivery of this wine arrived after this count and has not been counted yet. It is not part of this comparison.");
     expect(wineNote({ ...wine, note: "event_kind changed" })).toBe("Something recorded after this count isn’t part of this comparison.");
     expect(wineNote(wine)).toBeNull();
@@ -59,6 +65,7 @@ describe("names, records and times", () => {
     ["movement", "Movement: constructor", "5 ml", "Stock entry · 5 ml"],
     ["observation", "POS void · till-9", "150 ml · rev rev-1 (Check 4)", "Voided sale · 150 ml"],
     ["event", "Physical pour · bottle 0000abcd", "150 ml", "Pour · 150 ml"],
+    ["event", "Event undo · bottle 0000abcd", "150 ml", "Entry undone · 150 ml"],
     ["link", "Sale-to-pour link", "links sale 0000abcd to pour 0000abce (counted once)", "Sale matched to its pour"],
     ["count", "Closing count event · 0000abcd", "1 sealed + 225 ml open", "Count · 1 sealed and 225 ml open"],
     ["count", "Closing count event · 0000abcd", "225 ml open", "Count · 225 ml open"],

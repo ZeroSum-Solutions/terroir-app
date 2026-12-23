@@ -4,7 +4,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import {
   causeWords, gapWords, mlWords, NO_SALES_ACCESS, SALES_UNCHECKED, TWO_COUNTS_NEEDED, venueTime, wineCount,
 } from "@/domains/pilot/reconciliation/plain-words";
-import { groupWines, type ComparedWine, type VarianceGroups, type VarianceReviewView, type VarianceWine } from "./variance-review-view";
+import { groupWines, type ComparedWine, type UncomparedWine, type VarianceGroups, type VarianceReviewView, type VarianceWine } from "./variance-review-view";
 import { recordWords, reviewNote, uncomparedReason, windowWords, wineLabel, wineNote } from "./variance-review-words";
 
 export const VARIANCE_CARD = "rounded-card border border-rule bg-surface p-md shadow-card";
@@ -19,7 +19,10 @@ function Figure({ name, children }: { name: string; children: ReactNode }) {
 
 function Causes({ wine }: { wine: ComparedWine }) {
   const part = wine.candidates.filter(item => item.attributedMl !== 0);
-  const rest = [...new Set(wine.candidates.filter(item => item.attributedMl === 0).map(item => causeWords(item.kind)))];
+  const given = new Set(part.map(item => causeWords(item.kind)));
+  // A second record of a kind that already has an amount is "another" one, so the two lines never contradict.
+  const rest = [...new Set(wine.candidates.filter(item => item.attributedMl === 0).map(item => causeWords(item.kind)))]
+    .map(words => given.has(words) ? words.replace(/^a /, "another ") : words);
   return <div className="mt-sm text-control">
     {part.length === 0 ? <p>Nothing on record explains it.</p> : null}
     <ul aria-label={`What may explain the gap for ${wineLabel(wine.label)}`} className="divide-y divide-rule">
@@ -64,11 +67,18 @@ function WineList({ wines, timeZone }: { wines: readonly VarianceWine[]; timeZon
     {left > 0 ? <PressButton className="mt-sm" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? "Show fewer" : `Show ${left} more`}</PressButton> : null}</>;
 }
 
+const awaitsSecondCount = (wine: UncomparedWine) => wine.window?.openingBasis === "none" && wine.reason !== "ambiguous_revision";
+
 /** "2 wines short, 1 over, 3 couldn’t be compared, 12 match." */
 function headline({ short, over, uncompared, matching }: VarianceGroups): string {
   const compared = short.length + over.length + matching.length;
-  if (compared === 0) return "There’s nothing to compare yet.";
-  if (short.length + over.length === 0) return `${uncompared.length > 0 ? "Everything that could be compared matches" : "Everything matches"}: ${wineCount(compared)}.`;
+  // "Yet" is only true while the wines wait for a second count.
+  if (compared === 0 && uncompared.every(awaitsSecondCount)) return "There’s nothing to compare yet.";
+  if (compared === 0) return uncompared.length === 1 ? "1 wine couldn’t be compared." : `None of the ${wineCount(uncompared.length)} could be compared.`;
+  if (short.length + over.length === 0) {
+    return uncompared.length === 0 ? `Everything matches: ${wineCount(compared)}.`
+      : `Everything that could be compared matches: ${wineCount(compared)}. ${uncompared.length} couldn’t be compared.`;
+  }
   const parts = [
     ...(short.length ? [`${wineCount(short.length)} short`] : []),
     ...(over.length ? [`${short.length ? over.length : wineCount(over.length)} over`] : []),
@@ -93,6 +103,9 @@ export function VarianceReviewPanel({ view, timeZone, status, action }: Variance
   const compared = groups.short.length + groups.over.length + groups.matching.length;
   const noSales = view.posIncluded === false && compared === 0;
   const from = venueTime(view.openingAt, timeZone), to = venueTime(view.cutoff, timeZone);
+  const showsWindow = !noSales && compared > 0 && from !== null && to !== null;
+  // Every time on the panel is on the reader's clock unless the venue's zone is known.
+  const showsOtherTimes = !noSales && view.packages.some(wine => windowWords(wine.window) || wine.citations.some(record => record.occurredAt && venueTime(record.occurredAt)));
   const note = noSales ? null : reviewNote(view);
   const sections = [["Short", groups.short], ["Over", groups.over], ["Couldn’t be compared", groups.uncompared]] as const;
   return <section aria-label={VARIANCE_HEADING} aria-busy={status ? true : undefined} className={VARIANCE_CARD}>
@@ -101,13 +114,14 @@ export function VarianceReviewPanel({ view, timeZone, status, action }: Variance
     {view.isSyntheticDemo ? <p role="note" className="mt-xs text-control text-ink-soft">This is an invented example, not your stock.</p> : null}
     {status ? <p role="status" className="mt-xs text-control text-ink-soft">{status}</p> : null}
     <p data-variance-summary className="mt-sm text-control font-medium">{noSales ? NO_SALES_ACCESS : headline(groups)}</p>
-    {!noSales && compared > 0 && from && to ? <p data-variance-window className="mt-2xs text-body-sm text-ink-soft">From {from} to {to}{timeZone ? "" : ", on this device’s clock"}. Each wine is compared between its own two counts.</p> : null}
+    {showsWindow ? <p data-variance-window className="mt-2xs text-body-sm text-ink-soft">From {from} to {to}{timeZone ? "" : ", on this device’s clock"}. Each wine is compared between its own two counts.</p>
+      : showsOtherTimes && !timeZone ? <p data-variance-clock className="mt-2xs text-body-sm text-ink-soft">Times are on this device’s clock.</p> : null}
     {!noSales && view.packages.length === 0 && !note ? <p className="mt-2xs text-control">{TWO_COUNTS_NEEDED}</p> : null}
     {note ? <p role="note" className="mt-xs text-control">{note}</p> : null}
     {!noSales && view.packages.length > 0 && view.unmappedPos?.status === "unavailable" ? <p className="mt-xs text-control text-ink-soft">{SALES_UNCHECKED}</p> : null}
     {noSales ? null : sections.map(([name, wines]) => wines.length > 0 ? <section key={name} aria-label={name} className="mt-lg border-t border-rule pt-md">
       <h4 className="text-control font-medium">{name} ({wines.length})</h4><WineList wines={wines} timeZone={timeZone} /></section> : null)}
-    {groups.matching.length > 0 ? <details className="mt-lg border-t border-rule pt-xs"><summary className={SUMMARY}>Matching ({groups.matching.length})</summary><WineList wines={groups.matching} timeZone={timeZone} /></details> : null}
+    {groups.matching.length > 0 ? <details className="mt-lg border-t border-rule pt-xs"><summary className={SUMMARY}><h4 className="inline font-medium">Matching ({groups.matching.length})</h4></summary><WineList wines={groups.matching} timeZone={timeZone} /></details> : null}
     {action ? <div className="mt-lg">{action}</div> : null}
   </section>;
 }
