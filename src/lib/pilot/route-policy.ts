@@ -10,10 +10,18 @@ const CANDIDATE_PAGES = new Set([
   "/pilot/today", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing", "/pilot/account",
 ]);
 
+/** Pages served as whole documents only: GET, never HEAD, a router fetch or an action. */
+export const DOCUMENT_ONLY_PAGES: ReadonlySet<string> = new Set(["/", "/login", "/login/forgot", "/login/reset"]);
+
 const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/health", new Set(["GET", "HEAD"])],
   ["/api/pilot/catalog", new Set(["GET", "HEAD"])],
   ["/api/pilot/session", new Set(["POST", "DELETE"])],
+  // Forgotten password, for signed-out people: ask for a link or read whether a reset is open,
+  // spend the link, set the new password.
+  ["/api/pilot/session/recovery", new Set(["GET", "POST", "DELETE"])],
+  ["/api/pilot/session/recovery/verify", new Set(["POST"])],
+  ["/api/pilot/session/recovery/password", new Set(["POST"])],
   // The signed-in person's own account: who they are, and their own password.
   ["/api/pilot/account", new Set(["GET"])],
   ["/api/pilot/account/password", new Set(["POST"])],
@@ -123,9 +131,9 @@ export function classifyPilotRoute(
   pathname: string,
   method: string,
 ): PilotRouteKind {
-  // Login and the root entrance are document reads only; HEAD and actions stay
-  // closed. The root only redirects to /login or /pilot.
-  if ((pathname === "/login" || pathname === "/") && method === "GET") return "candidate-page";
+  // Sign-in, password reset and the root entrance are document reads only; HEAD and
+  // actions stay closed. The root only redirects to /login or /pilot.
+  if (DOCUMENT_ONLY_PAGES.has(pathname) && method === "GET") return "candidate-page";
   if (isReadMethod(method) && CANDIDATE_PAGES.has(pathname)) {
     return "candidate-page";
   }

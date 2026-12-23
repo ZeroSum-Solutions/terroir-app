@@ -6,6 +6,7 @@
  * server actions, and background jobs. Inert while SENTRY_DSN is unset.
  */
 import * as Sentry from "@sentry/nextjs";
+import { REPORT_SCRUBBERS } from "./src/lib/observability/scrub-report";
 
 Sentry.init({
   dsn: process.env.SENTRY_DSN,
@@ -23,4 +24,5 @@ Sentry.init({
   // Local variables can hold costs, emails and tokens, so they never leave.
   includeLocalVariables: false,
   enableLogs: true,
+  ...REPORT_SCRUBBERS,
 });

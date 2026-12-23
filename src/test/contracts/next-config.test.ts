@@ -58,7 +58,7 @@ describe("security headers on every response", () => {
     ]);
   });
 
-  it.each(["/auth/confirm", "/auth/callback", "/auth/signout", "/api/dev-login"])(
+  it.each(["/auth/confirm", "/auth/callback", "/auth/signout", "/api/dev-login", "/login/reset"])(
     "keeps the stricter no-referrer of the sign-in route %s", async (pathname) => {
       const { headers } = await unstable_getResponseFromNextConfig({ nextConfig, url: `http://127.0.0.1:3100${pathname}` });
       expect(headers.get("referrer-policy")).toBe("no-referrer");

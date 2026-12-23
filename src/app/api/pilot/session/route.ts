@@ -6,6 +6,7 @@ import { clearSessionCookies, endSessions, pinSession } from "@/lib/auth/pinned-
 import { classifyAuthError, isSameOrigin, isSessionEnded } from "@/lib/auth/session-http";
 import { createVerifiedSessionClient } from "@/lib/supabase/server";
 import { noteFailure } from "@/lib/observability/note-failure";
+import { closeAbandonedRecovery } from "./recovery/recovery-end";
 
 const credentialsSchema = z.object({
   email: z.string().trim().email().max(320),
@@ -20,8 +21,8 @@ const signOutSchema = z.union([
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-function json(message: string, status: number): Response {
-  return Response.json({ message }, { status, headers: NO_STORE });
+function json(message: string, status: number, headers: Record<string, string> = {}): Response {
+  return Response.json({ message }, { status, headers: { ...NO_STORE, ...headers } });
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -63,7 +64,7 @@ export async function POST(request: Request): Promise<Response> {
     rememberSignIn(request.headers, input.email);
     return Response.json(
       { authenticated: true },
-      { status: 200, headers: NO_STORE },
+      { status: 200, headers: { ...NO_STORE, ...closeAbandonedRecovery(request) } },
     );
   } catch (error) {
     noteFailure(error);
@@ -86,24 +87,29 @@ export async function DELETE(request: Request): Promise<Response> {
     const session = await pinSession();
     if (!("user" in session)) {
       if (!session.ended) return signOutUnavailable(session.error);
-      return scope === "everywhere" ? json("Sign in again to continue.", 401) : await signedOutHere();
+      return scope === "everywhere" ? signInAgain(request) : await signedOutHere(request);
     }
     if (account !== undefined && account !== session.user.id) return json("Someone else is signed in on this device now, so nothing was signed out.", 409);
 
     const error = await endSessions(session.accessToken, scope === "everywhere" ? "global" : "local");
     if (error && !isSessionEnded(error)) return signOutUnavailable(error);
     // This sign-in ended before the others could be: only this device is known to be out.
-    if (error && scope === "everywhere") return json("Sign in again to continue.", 401);
-    return await signedOutHere();
+    if (error && scope === "everywhere") return signInAgain(request);
+    return await signedOutHere(request);
   } catch (error) {
     return signOutUnavailable(error);
   }
 }
 
+/** Nobody is signed in here, so the page says "signed out", and no open reset may stay behind that. */
+function signInAgain(request: Request): Response {
+  return json("Sign in again to continue.", 401, closeAbandonedRecovery(request));
+}
+
 /** Only once Auth ended the session, or said it was already over. */
-async function signedOutHere(): Promise<Response> {
+async function signedOutHere(request: Request): Promise<Response> {
   await clearSessionCookies();
-  return new Response(null, { status: 204, headers: NO_STORE });
+  return new Response(null, { status: 204, headers: { ...NO_STORE, ...closeAbandonedRecovery(request) } });
 }
 
 function signOutUnavailable(error: unknown): Response {

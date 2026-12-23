@@ -16,7 +16,7 @@ const data = { scope, rows: actionRows, notCovered, outsideTheMap, clearingCases
 // cannot update it. Lines with a count in them (the header, "Today 2 routes", the read in effect sentence) change with the row set.
 const FIXED_LINES: readonly string[] = [
   "# Pilot action map",
-  "Assistant can propose: 2 of 30 write actions.",
+  "Assistant can propose: 2 of 34 write actions.",
   "Each row of the table below is marked \"assistant can propose: yes\" or \"no\". This file is generated from",
   "`src/test/contracts/agent-action-map.data.ts` by `src/test/contracts/agent-action-map.render.ts`,",
   "and the contract test in `src/test/contracts/agent-action-map.test.ts` fails when it differs from the render",

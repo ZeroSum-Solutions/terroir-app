@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { getAppOrigin } from "@/lib/auth/redirects";
 import { NOT_FOUND_DOCUMENT, NOT_FOUND_DOCUMENT_CSP } from "@/lib/pilot/not-found-document";
-import { classifyPilotRoute } from "@/lib/pilot/route-policy";
+import { classifyPilotRoute, DOCUMENT_ONLY_PAGES } from "@/lib/pilot/route-policy";
 import { createNonce, pageContentPolicy, strictTransportSecurity } from "@/lib/security/content-policy";
 import { NON_PAGE_CSP } from "@/lib/security/response-headers";
 
@@ -10,8 +10,6 @@ const ROUTER_TRANSPORT_HEADERS = [
   "next-action", "rsc", "next-router-state-tree", "next-router-prefetch",
   "next-router-segment-prefetch", "next-url", "next-hmr-refresh",
 ];
-// Document-only entrances: a router fetch or action against them stays denied.
-const DOCUMENT_ONLY_PAGES = new Set(["/login", "/"]);
 
 function hasRouterTransport(request: NextRequest): boolean {
   return ROUTER_TRANSPORT_HEADERS.some((name) => request.headers.has(name));
@@ -68,6 +66,7 @@ export function proxy(request: NextRequest): NextResponse {
 function respond(request: NextRequest): NextResponse {
   const route = classifyPilotRoute(request.nextUrl.pathname, request.method);
 
+  // Document-only entrances: a router fetch or action against them stays denied.
   const deniedDocumentTransport = DOCUMENT_ONLY_PAGES.has(request.nextUrl.pathname) && hasRouterTransport(request);
 
   if (route === "denied" || deniedDocumentTransport) return notFound(request);

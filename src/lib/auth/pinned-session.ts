@@ -52,9 +52,10 @@ export async function endSessions(accessToken: string, scope: "local" | "others"
 /**
  * Sets the password of the token's owner. Sent directly, because the client's `updateUser` reads the session again,
  * may swap it, and writes its cookie. The current password goes along because Auth can be set to require it here, and
- * ignores it otherwise. Throws when no answer came.
+ * ignores it otherwise. It is null only for a session that began with an emailed link, which Auth exempts. Throws when
+ * no answer came.
  */
-export async function setPassword(accessToken: string, currentPassword: string, password: string): Promise<AuthFailure | null> {
+export async function setPassword(accessToken: string, currentPassword: string | null, password: string): Promise<AuthFailure | null> {
   const { url, publishableKey } = requireSupabasePublicConfig();
   const response = await fetch(new URL("auth/v1/user", url.endsWith("/") ? url : `${url}/`), {
     method: "PUT", cache: "no-store", redirect: "error",
@@ -62,7 +63,7 @@ export async function setPassword(accessToken: string, currentPassword: string, 
       apikey: publishableKey, Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json", "X-Supabase-Api-Version": "2024-01-01",
     },
-    body: JSON.stringify({ password, current_password: currentPassword }),
+    body: JSON.stringify({ password, ...(currentPassword === null ? {} : { current_password: currentPassword }) }),
   });
   if (response.ok) return null;
   // The client's own class, so the failure record can name it. What Auth said stays out of it.
