@@ -42,6 +42,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The installed binary, not npx: npx is npm, which may contact the registry, and this
+# script must run without a network.
+TSX="node_modules/.bin/tsx"
 CSV_PATH="${1:-}"
 
 if [ -z "$CSV_PATH" ]; then
@@ -56,11 +59,11 @@ if [ -z "$CSV_PATH" ]; then
   echo ""
 
   overall_status=0
-  npx tsx scripts/validate-bulk-import.ts "fixtures/generated/partner-cellar-20k.csv" || overall_status=$?
+  "$TSX" scripts/validate-bulk-import.ts "fixtures/generated/partner-cellar-20k.csv" || overall_status=$?
   echo ""
-  npx tsx scripts/validate-bulk-import.ts "fixtures/generated/partner-cellar-20k-extras.csv" || overall_status=$?
+  "$TSX" scripts/validate-bulk-import.ts "fixtures/generated/partner-cellar-20k-extras.csv" || overall_status=$?
   echo ""
-  npx tsx scripts/validate-bulk-import.ts "fixtures/generated/dirty/partner-cellar-20k.csv" || overall_status=$?
+  "$TSX" scripts/validate-bulk-import.ts "fixtures/generated/dirty/partner-cellar-20k.csv" || overall_status=$?
   echo ""
 
   if [ "$overall_status" -eq 0 ]; then
@@ -70,5 +73,5 @@ if [ -z "$CSV_PATH" ]; then
   fi
   exit "$overall_status"
 else
-  npx tsx scripts/validate-bulk-import.ts "$CSV_PATH"
+  "$TSX" scripts/validate-bulk-import.ts "$CSV_PATH"
 fi
