@@ -5,7 +5,7 @@ import {
   isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, TOOL_ROW_CEILING, ToolRefusal, toolUuid,
   type AgentTool, type EvidenceRef,
 } from "./contract";
-import { asksAboutHealthOrDiet, leavesHealthOpen } from "./health-question";
+import { asksAboutHealthOrDiet } from "./health-question";
 import { evidenceRef, wineLabel } from "./labels";
 import { assertScoped, type FoundWineRow, type ToolPorts, type WineFactSource, type WineLeftOutRow } from "./ports";
 
@@ -25,17 +25,19 @@ const LEFT_OUT_REASONS = [
 const inputSchema = z.strictObject({
   query: z.string().trim().min(1).max(FIND_WINES_MAX_QUERY),
   limit: z.number().int().min(1).max(TOOL_ROW_CEILING).optional(),
-  /** Only wines with a bottle already open. Left out, the question itself says: "which open wines". */
+  /** Only wines with a bottle already open. The question itself can say so too: "which open wines". */
   openOnly: z.boolean().optional(),
 });
 
 /** "Should I open" asks what to do. "Open wines" asks for bottles that already are. */
 const TO_OPEN = /\b(i|we|you|to|should|can|could)\s+open\b/gi;
-const OPEN_BOTTLES = /\b(?:already\s+)?open(?:ed)?\b(?!\s+(?:up|to)\b)/i;
+const OPEN_BOTTLES = /\b(?:already\s+)?open(?:ed)?\b(?!\s+(?:up|to)\b)/gi;
+/** "Do we have Open Road Syrah?": written as a name. */
+const OPEN_IN_A_NAME = /\S\s+Open\s+\p{Lu}/u;
 const NOT_OPEN = /\b(?:sealed|unopened|closed|not\s+open(?:ed)?)\b/i;
 /** Whether a question is only about bottles that are open, and its words without the ones that say so. */
 export function readOpenOnly(said: string): { openOnly: boolean; text: string } {
-  const text = said.replace(TO_OPEN, "$1"), openOnly = OPEN_BOTTLES.test(text) && !NOT_OPEN.test(text);
+  const text = said.replace(TO_OPEN, "$1"), openOnly = text.search(OPEN_BOTTLES) >= 0 && !NOT_OPEN.test(text) && !OPEN_IN_A_NAME.test(text);
   return { openOnly, text: openOnly ? text.replace(OPEN_BOTTLES, " ") : text };
 }
 
@@ -45,8 +47,11 @@ const count = z.number().int().min(0);
 
 const outputSchema = z.strictObject({
   asOf: isoTime,
-  /** Set when the request was about health or diet, which nothing here records. No wine is listed then. */
-  notAnswered: z.enum(["health_or_diet"]).nullable(),
+  /**
+   * Set when no wine answers the whole request, and then none is listed: it was about health or diet, which nothing
+   * here records, or it holds words nothing here can check, which `notUsed` and `unclear` name.
+   */
+  notAnswered: z.enum(["health_or_diet", "not_understood"]).nullable(),
   winesInStock: count,
   /** Wines in stock with at least one recorded fact. */
   winesWithFacts: count,
@@ -61,6 +66,8 @@ const outputSchema = z.strictObject({
   notConfirmed: count,
   /** Of all that matched, listed or not: the pairing guide speaks against it for a dish asked about, and says nothing for it. */
   againstGuide: count,
+  /** Of all that matched, listed or not: a recorded fact confirms it, nothing speaks against it, and for a dish the pairing guide speaks for it. */
+  fullyFits: count,
   /** Set when only open bottles were asked for: how many more wines match but have none open. */
   matchedNotOpen: count.nullable(),
   wines: z.array(z.strictObject({
@@ -80,7 +87,15 @@ const SOURCE_WORDS: Readonly<Record<WineFactSource["sourceKind"], string>> = {
   owner_label: "label", owner_tasting: "team tasting", producer_document: "producer document",
 };
 
+/** Every count and list of an answer that names no wine. */
+const NO_WINES = {
+  understood: [], notUsed: [], unclear: [], didYouMean: [], guide: null, missing: [],
+  matched: 0, labelOnly: 0, notConfirmed: 0, againstGuide: 0, fullyFits: 0, matchedNotOpen: null, wines: [], leftOut: [],
+};
+
 const fromGuide = ({ basis }: { basis: string }) => basis === "pairing_guide";
+
+const fits = (row: FoundWineRow, forADish: boolean) => row.foundBy === "recorded_facts" && row.conflicts.length + row.cautions.length === 0 && (!forADish || row.reasons.some(fromGuide));
 
 /** Only the kind and date of a source leave the port: its free-text reference stays with the record. */
 const sourcesOf = (sources: readonly WineFactSource[]) => sources.map(({ assertionId, sourceKind, observedAt }) => ({ assertionId, sourceKind, observedAt }));
@@ -133,8 +148,8 @@ export function findWinesTool(ports: ToolPorts): AgentTool<FindWinesInput, FindW
     name: FIND_WINES_TOOL,
     // A live provider is sent the first 400 characters, so the rules on what may be said come first and it stays under that.
     description: "Wines in stock for a dish, style, grape or name. Say only what a statement gives, with its source; unknown means not recorded; "
-      + "label_only means no fact confirms it. If notAnswered, suggest no wine: staff check the label or producer. missing: wines are only the closest. "
-      + "If truncated, never call counts or lists complete. Stock is advisory. query: the person's own words, with what they rule out.",
+      + "label_only means no fact confirms it. If notAnswered, suggest no wine: say notUsed can't be checked here; staff check the label or producer. missing: only the closest. "
+      + "If truncated, never call counts or lists complete. Stock is advisory. query: the person's exact words.",
     inputSchema,
     outputSchema,
     requires: [TOOL_CAPABILITIES.viewCatalog],
@@ -142,18 +157,17 @@ export function findWinesTool(ports: ToolPorts): AgentTool<FindWinesInput, FindW
     async run(context, input) {
       if (!ports.wineKnowledge) throw new ToolRefusal("unavailable", "Finding wines is not configured.");
       const scope = scopeOf(context);
-      const asked = readOpenOnly(input.query), openOnly = input.openOnly ?? asked.openOnly;
-      const found = await ports.wineKnowledge.findWines(scope, (openOnly && asked.text.trim()) || input.query);
+      const asked = readOpenOnly(input.query), openOnly = input.openOnly === true || asked.openOnly;
+      const found = await ports.wineKnowledge.findWines(scope, asked.text.trim() || input.query);
       assertScoped(scope, [found, ...found.wines, ...found.leftOut]);
 
       const evidence = [evidenceRef("stock_read", scope.venueId, `Stock here: ${found.winesInStock} ${found.winesInStock === 1 ? "wine" : "wines"}`, found.observedAt)];
       const about = { asOf: found.observedAt, winesInStock: found.winesInStock, winesWithFacts: found.winesWithFacts };
-      if (asksAboutHealthOrDiet(input.query) || leavesHealthOpen(input.query, found)) {
+      if (asksAboutHealthOrDiet(input.query)) return { data: { ...about, ...NO_WINES, notAnswered: "health_or_diet" }, evidence, truncated: false, read: "rows" };
+      if (found.unchecked.length > 0) {
+        const { understood, unchecked, unclear, didYouMean } = found;
         return {
-          data: {
-            ...about, notAnswered: "health_or_diet", understood: [], notUsed: [], unclear: [], didYouMean: [], guide: null, missing: [],
-            matched: 0, labelOnly: 0, notConfirmed: 0, againstGuide: 0, matchedNotOpen: null, wines: [], leftOut: [],
-          },
+          data: { ...about, ...NO_WINES, notAnswered: "not_understood", understood: [...understood], notUsed: [...unchecked], unclear: [...unclear], didYouMean: [...didYouMean] },
           evidence, truncated: false, read: "rows",
         };
       }
@@ -177,6 +191,7 @@ export function findWinesTool(ports: ToolPorts): AgentTool<FindWinesInput, FindW
           labelOnly: matches.filter((row) => row.foundBy === "label_only").length,
           notConfirmed: matches.filter((row) => row.foundBy === "label_only" || row.conflicts.length > 0).length,
           againstGuide: matches.filter((row) => row.cautions.some(fromGuide) && !row.reasons.some(fromGuide)).length,
+          fullyFits: found.missing.length > 0 ? 0 : matches.filter((row) => fits(row, found.guide !== null)).length,
           matchedNotOpen: openOnly ? found.wines.length - matches.length : null,
           wines, leftOut: left.leftOut,
         },

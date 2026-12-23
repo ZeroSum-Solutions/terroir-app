@@ -14,10 +14,10 @@ const source = z.object({ assertionId: z.string(), sourceKind: z.enum(["owner_la
 const statement = z.object({ basis: z.enum(["recorded", "pairing_guide", "label"]), text: z.string(), sources: z.array(source) });
 const field = z.enum(["style", "sweetness", "body", "grapes"]);
 const dataSchema: z.ZodType<FindWinesOutput> = z.object({
-  asOf: z.string(), notAnswered: z.enum(["health_or_diet"]).nullable(), winesInStock: z.number(), winesWithFacts: z.number(),
+  asOf: z.string(), notAnswered: z.enum(["health_or_diet", "not_understood"]).nullable(), winesInStock: z.number(), winesWithFacts: z.number(),
   understood: z.array(z.string()), notUsed: z.array(z.string()), unclear: z.array(z.string()), didYouMean: z.array(z.string()),
   guide: z.object({ label: z.string(), version: z.number() }).nullable(), missing: z.array(z.string()), matched: z.number(),
-  labelOnly: z.number(), notConfirmed: z.number(), againstGuide: z.number(), matchedNotOpen: z.number().nullable(),
+  labelOnly: z.number(), notConfirmed: z.number(), againstGuide: z.number(), fullyFits: z.number(), matchedNotOpen: z.number().nullable(),
   wines: z.array(z.object({
     packageId: z.string(), wine: z.string(), sealedPackages: z.number(), openBottles: z.number(), foundBy: z.enum(["recorded_facts", "label_only"]),
     matchedOnLabel: z.array(z.string()), reasons: z.array(statement), cautions: z.array(statement),
@@ -41,8 +41,8 @@ const LEFT_OUT: Readonly<Record<FindWinesOutput["leftOut"][number]["reason"], st
 const quoted = (words: readonly string[]) => listWords(words.map((word) => `“${word}”`), "and");
 const wines = (n: number) => `${n} ${n === 1 ? "wine" : "wines"}`;
 /** "Matches" only when every wine counted is what was asked for. */
-const more = (n: number, { missing, notConfirmed, againstGuide }: FindWinesOutput) =>
-  missing.length + notConfirmed + againstGuide > 0 ? `${n} more ${n === 1 ? "wine comes" : "wines come"} up.` : `${n} more ${n === 1 ? "wine matches" : "wines match"}.`;
+const more = (n: number, { matched, fullyFits }: FindWinesOutput) =>
+  fullyFits < matched ? `${n} more ${n === 1 ? "wine comes" : "wines come"} up.` : `${n} more ${n === 1 ? "wine matches" : "wines match"}.`;
 
 /** "Nov 1, 2026" at the venue. */
 function dateAt(iso: string, timeZone: string): string {
@@ -88,16 +88,17 @@ function leftOutNote({ leftOut }: FindWinesOutput): string[] {
   return ["Not listed, and why:", ...why];
 }
 
-/** Said before any wine: a list that skipped a word of the question must not look like the answer to all of it. */
+/** How the food is cooked. Any other word that can't be used leaves the question without a wine. */
 const notUsed = (data: FindWinesOutput) => (data.notUsed.length > 0 ? `Not used: ${quoted(data.notUsed)}. No label in stock or recorded fact answers it. ` : "");
 
 function readNotes(data: FindWinesOutput): string[] {
   return [
     ...(data.didYouMean.length > 0 ? [`Did you mean ${quoted(data.didYouMean)}? Ask it that way to look for it.`] : []),
-    ...(data.unclear.length > 0 ? [`It isn’t clear whether you want ${quoted(data.unclear)} or not, so it was left out. Say it another way, such as “not sweet”.`] : []),
+    ...(data.unclear.length > 0 ? [`It isn’t clear whether you want ${quoted(data.unclear)} or not, so nothing was looked up. Say it another way, such as “not sweet”.`] : []),
   ];
 }
 
+const CAN_SEARCH = "I can look for a dish, a style, a color, a sweetness, a body, a grape, a vintage, a size, a name on the label or a bottle that is open.";
 const NOTHING_CAN_ANSWER = "Record a wine’s grapes, style, sweetness and body in Discover, and it can be found this way.";
 
 function noWine(data: FindWinesOutput): string {
@@ -115,6 +116,20 @@ function noWine(data: FindWinesOutput): string {
     return fitReply(`${notUsed(data)}No bottle that is open now fits what you asked for (${data.understood.join(", ")}). ${without}${wines(closed)} with no bottle open ${how}: ask again without “open” to see ${closed === 1 ? "it" : "them"}.`, notes, MAX_LOOKUP_REPLY_CHARS);
   }
   return fitReply(`${notUsed(data)}No wine in stock is recorded as fitting: ${data.understood.join(", ")}.`, [...notes, ...(data.leftOut.some((left) => left.reason === "facts_not_recorded") ? [NOTHING_CAN_ANSWER] : [])], MAX_LOOKUP_REPLY_CHARS);
+}
+
+/** Words that ask about money, an amount or buying. Any other one could be about a person or what is in the wine. */
+const TRADE = /^(?:.*\d.*|.*\b(?:bottles|cases|glasses)|where|when|lose|lost|missing|running|sell|seller|popular|expensive|cost|under|over|below|above|less|more|than|around|near|between|range|price|priced|costs?|dollars?|bucks|usd|buy|order|reorder|purchase|need|get|bring|low|many|much|left|cases?|cheap|cheaper|cheapest|budget|value|cellar|glass)$/i;
+
+/** Names what can't be checked, and no wine: one word that was skipped may be the one that mattered. */
+function notUnderstood(data: FindWinesOutput): string {
+  const unread = data.notUsed.filter((said) => !data.unclear.includes(said));
+  return fitReply([
+    ...(unread.length > 0 ? [`I can’t check ${quoted(unread)}: no label in stock and no recorded fact answers it, so I can’t say which wine would fit.`] : ["I can’t say which wine would fit."]),
+    ...(unread.some((said) => !TRADE.test(said)) ? ["Check the label or ask the producer if it is about someone’s health or diet, or what is in a wine."] : []),
+  ].join(" "), [
+    ...readNotes(data), ...(data.understood.length > 0 ? [`The rest I can look up: ${data.understood.join(", ")}. Ask for only that to see the wines.`] : []), CAN_SEARCH,
+  ], MAX_LOOKUP_REPLY_CHARS);
 }
 
 /** The dishes asked about, and everything else that was asked for. */
@@ -135,15 +150,18 @@ function header(data: FindWinesOutput): string {
   if (againstGuide === matched && doubt.length === 0 && besidesDish(data).length > 0) {
     return `${wines(matched)} ${open} ${one ? "has" : "have"} what you asked for (${besidesDish(data).join(", ")}), but the pairing guide is against ${one ? "it" : "them"} ${dish}:`;
   }
+  const unproven = matched - data.fullyFits;
+  if (doubt.length + against.length === 0 && unproven > 0) doubt.push(one ? "Its records don’t fully support it" : `The records don’t fully support ${unproven < matched ? `${unproven} of them` : "any of them"}`);
   if (doubt.length + against.length > 0) return leadIn(`${wines(matched)} ${open} ${one ? "comes" : "come"} up for what you asked for${asked}${one ? "" : ", best first"}`, ...doubt);
-  return `${wines(matched)} ${open} ${one ? "fits" : "fit"} what you asked for${asked}${one ? "" : ", best first"}:`;
+  return `${wines(matched)} ${open} ${dish ? one ? "fits" : "fit" : one ? "has" : "have"} what you asked for${asked}${one ? "" : ", best first"}:`;
 }
 
 export const NO_HEALTH_ANSWER = "Terroir doesn’t record allergens, ingredients or what is safe for a health condition, a pregnancy or a diet, so I can’t suggest a wine for that. "
   + "Check the label or ask the producer before you serve one.";
 
 export function formatFoundWines(data: FindWinesOutput, timeZone: string): string {
-  if (data.notAnswered !== null) return NO_HEALTH_ANSWER;
+  if (data.notAnswered === "health_or_diet") return NO_HEALTH_ANSWER;
+  if (data.notAnswered === "not_understood" && data.winesInStock > 0) return notUnderstood(data);
   if (data.wines.length === 0) return noWine(data);
   const unread = data.matched - data.wines.length;
   const guide = data.guide && data.wines.some((wine) => [...wine.reasons, ...wine.cautions].some((said) => said.basis === "pairing_guide"))
@@ -154,14 +172,14 @@ export function formatFoundWines(data: FindWinesOutput, timeZone: string): strin
 }
 
 /** Finds wines for a dish, style or grape. It only reads: nothing is prepared or changed. */
-export function handleFindWinesStep(input: ModelInput, { query, openOnly }: FindWinesIntent): ModelStep {
+export function handleFindWinesStep(input: ModelInput, { query }: FindWinesIntent): ModelStep {
   // No lookup can answer this one, so it is refused even where the tool isn't offered. The tool refuses it too.
   if (asksAboutHealthOrDiet(query)) return say(NO_HEALTH_ANSWER);
   if (query.length > FIND_WINES_MAX_QUERY) return say("That is too long to look up in one go. Ask with just the dish, style or grape.");
   // Stock can be read but wine facts can't: nothing is missing from this person's access.
   if (!isOffered(input, FIND_WINES_TOOL) && isOffered(input, "stock_on_hand")) return say("Finding a wine for a dish, style or grape isn’t set up here. Ask what is in stock instead.");
   return runLookup(input, {
-    tool: FIND_WINES_TOOL, callId: FIND_WINES_CALL_ID, data: dataSchema, toolInput: { query, limit: 20, ...(openOnly ? { openOnly } : {}) }, what: "wine facts",
+    tool: FIND_WINES_TOOL, callId: FIND_WINES_CALL_ID, data: dataSchema, toolInput: { query, limit: 20 }, what: "wine facts",
     answer: (data) => formatFoundWines(data, input.context.place.timezone),
   });
 }

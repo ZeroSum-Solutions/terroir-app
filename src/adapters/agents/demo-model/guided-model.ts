@@ -2,18 +2,19 @@ import type { AgentContext } from "@/domains/agents/context";
 import type { ModelInput, ModelPort, ModelStep } from "@/domains/agents/model";
 import { EXPLAIN_VARIANCE_TOOL, FIND_WINES_TOOL } from "@/domains/agents/tools";
 import { missingCountCapabilities, missingCountText, resolveCountStep, type CountRequest } from "./count/count-step";
-import { resolveRequest } from "./follow-up/resolve-request";
-import { formatStockAnswer } from "./format-stock";
+import { resolveRequest, type StandsAlone } from "./follow-up/resolve-request";
+import { formatStockAnswer, isNotInStock } from "./format-stock";
 import { handleHistoryStep } from "./lookups/bottle-history";
 import { handleCatalogStep } from "./lookups/catalog";
 import { handleDeliveriesStep } from "./lookups/deliveries";
 import { handleDescribeStep } from "./lookups/describe";
+import { isOffered } from "./lookups/run-lookup";
 import type { StockIntent } from "./parse-intent";
 import { handleReceivingStep } from "./receiving";
 import { CATALOG_TOOL_NAME, missingReceiveCapabilities } from "./receiving/receiving-handler";
 import { readCurrentTurnStock } from "./stock-reader";
 import { handleVarianceStep } from "./variance";
-import { handleFindWinesStep, type FindWinesIntent } from "./wine-finder";
+import { alsoAWineQuestion, handleFindWinesStep } from "./wine-finder";
 
 export const GUIDED_DEMO_MODEL_ID = "guided-demo" as const;
 
@@ -68,6 +69,9 @@ const hasStockTool = (input: ModelInput) => input.tools.some((tool) => tool.name
 
 function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
   const stock = readCurrentTurnStock(input.messages);
+  // Stock knows names and places. "Which reds are low" has neither, so the finder says what it can't check.
+  const wines = stock.status !== "none" && isOffered(input, FIND_WINES_TOOL) && isNotInStock(stock, intent, input.context.screen.entity) ? alsoAWineQuestion(intent.rawQuery) : null;
+  if (wines) return handleFindWinesStep(input, wines);
   if (stock.status !== "none") return { kind: "say", text: formatStockAnswer(stock, intent, input.context.screen.entity) };
   if (!hasStockTool(input)) {
     return { kind: "say", text: "Looking up wines is not assigned to you here, so stock can’t be shown. Ask the restaurant’s owner if you need it." };
@@ -75,8 +79,8 @@ function handleStockStep(input: ModelInput, intent: StockIntent): ModelStep {
   return stockCall(input.context, intent.wineTokens.length === 0 && intent.placeTokens.length === 0 && intent.isThisRef);
 }
 
-/** For words that name no wine here: the search they also read as, or help. */
-const strayStep = (input: ModelInput, instead: FindWinesIntent | undefined): ModelStep => (instead ? handleFindWinesStep(input, instead) : { kind: "say", text: helpText(input) });
+/** For words that name no wine here: what they ask on their own, or help. */
+const strayStep = (input: ModelInput, instead: StandsAlone | undefined): ModelStep => (instead ? answerAlone(input, instead) : { kind: "say", text: helpText(input) });
 
 function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
   const stock = readCurrentTurnStock(input.messages);
@@ -90,6 +94,21 @@ function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
   return stockCall(input.context, !named && request.intent.wineTokens.length === 0 && request.intent.placeTokens.length === 0);
 }
 
+/** A request that needs nothing said before it. */
+function answerAlone(input: ModelInput, request: StandsAlone): ModelStep {
+  switch (request.kind) {
+    case "help": return { kind: "say", text: helpText(input) };
+    case "variance": return handleVarianceStep(input);
+    case "receive_unnamed": return { kind: "say", text: "Say which wine arrived, such as “Receive 6 bottles of Nebbiolo”. No delivery was prepared." };
+    case "deliveries": return handleDeliveriesStep(input, request);
+    case "history": return handleHistoryStep(input, request);
+    case "describe": return handleDescribeStep(input);
+    case "catalog": return handleCatalogStep(input, request);
+    case "find_wines": return handleFindWinesStep(input, request);
+    case "stock": return handleStockStep(input, request);
+  }
+}
+
 /**
  * Keyless, deterministic guided model for the live demo. It reads the records
  * in this turn before every answer and every proposal, and never invents
@@ -98,25 +117,18 @@ function handleCountStep(input: ModelInput, request: CountRequest): ModelStep {
  */
 export function createGuidedDemoModel(): ModelPort {
   return {
+    repeatsHistory: false,
     async next(input: ModelInput): Promise<ModelStep> {
       const request = resolveRequest(input.messages);
-      switch (request?.kind) {
-        case undefined:
-        case "help": return { kind: "say", text: helpText(input) };
+      if (!request) return { kind: "say", text: helpText(input) };
+      switch (request.kind) {
         case "cancelled": return { kind: "say", text: request.about === "count" ? "OK, no count was prepared." : "OK, no delivery was prepared." };
-        case "variance": return handleVarianceStep(input);
         case "receive": return handleReceivingStep(input, request.intent, {
           followUp: request.followUp, repeated: request.repeated,
           ...(request.tentative || request.followUp?.answer?.tentative ? { stray: strayStep(input, request.instead) } : {}),
         });
-        case "receive_unnamed": return { kind: "say", text: "Say which wine arrived, such as “Receive 6 bottles of Nebbiolo”. No delivery was prepared." };
-        case "deliveries": return handleDeliveriesStep(input, request);
-        case "history": return handleHistoryStep(input, request);
-        case "describe": return handleDescribeStep(input);
-        case "catalog": return handleCatalogStep(input, request);
-        case "find_wines": return handleFindWinesStep(input, request);
-        case "stock": return handleStockStep(input, request);
         case "count": return handleCountStep(input, request);
+        default: return answerAlone(input, request);
       }
     },
   };

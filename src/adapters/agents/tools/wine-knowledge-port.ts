@@ -51,10 +51,10 @@ export function rankWines(candidates: readonly AdviceCandidate[], query: string,
       unknown: match.unknown, grapesUnclear: match.grapesUnclear,
     };
   };
-  const search = findWines(stock, asked);
+  const search = findWines(stock, asked, { question: true });
   return {
     ...at, observedAt, winesInStock: stock.length, winesWithFacts: stock.filter((wine) => wine.evidence.length > 0).length,
-    understood: search.understood, notUsed: [...prices, ...search.notUsed], unclear: search.unclear, didYouMean: search.didYouMean,
+    understood: search.understood, notUsed: [...prices, ...search.notUsed], unclear: search.unclear, didYouMean: search.didYouMean, unchecked: [...prices, ...search.unchecked],
     guide: search.usesGuide ? { label: PAIRING_GUIDE.label, version: PAIRING_GUIDE.version } : null,
     missing: search.nearest?.missing ?? [],
     wines: (search.nearest?.matches ?? search.matches).map(row),

@@ -3,8 +3,8 @@ import { asksAboutHealthOrDiet, readOpenOnly } from "@/domains/agents/tools";
 import { parseQuery, type Term } from "@/domains/wine-knowledge/parse-query";
 import { firmKind } from "@/domains/wine-knowledge/name-match";
 
-/** A question about which wine suits a dish or has a style or grape. `query` is what is asked, without the question around it. */
-export type FindWinesIntent = { kind: "find_wines"; query: string; /** Only wines with a bottle open are wanted. */ openOnly?: true };
+/** A question about which wine suits a dish or has a style or grape. `query` is the whole question: the tool accounts for every word of it. */
+export type FindWinesIntent = { kind: "find_wines"; query: string };
 
 const LEAD = "^\\s*(?:(?:and|so|ok|okay|but|also|hey|please|actually|no|sorry)[\\s,]+)*";
 const WELL = "(?:(?:really|very|well|nicely|best|great|good|better)\\s+)*";
@@ -100,13 +100,22 @@ const isPartOfAName = (text: string, term: Term) => term.kind === "dish" && term
   return found !== null && /^\p{Lu}/u.test(found[0]) && /^\s+\p{Lu}/u.test(text.slice(found.index + found[0].length));
 });
 
+/** The person's own words. Only a "no" to the last reply goes: it refuses nothing in the question after it. */
+const asWineQuestion = (said: string): FindWinesIntent => ({ kind: "find_wines", query: said.replace(/^\s*(?:no|nope)\b(?:\s*[,.]\s*|\s+(?=(?:what|which|show|tell|give|find|do|is|are|can|could|how)\b))/i, "").trim() });
+
+/** What is left when no other request fits, but the words say what a wine is or goes with: "reds without preservatives". */
+export function alsoAWineQuestion(said: string): FindWinesIntent | null {
+  if (ASKS_FOR_FOOD.test(said)) return null;
+  return parseQuery(readOpenOnly(said).text, new Set(), () => false).terms.some((term) => term.kind !== "name") ? asWineQuestion(said) : null;
+}
+
 /**
  * Reads a dish, style or grape question with the words Discover's search
  * knows, so there is one vocabulary. It takes the shape of a question too: a
  * bare "the Syrah" answers something this model asked and is left alone.
  */
 export function parseWineQuestion(said: string): FindWinesIntent | null {
-  if (asksAboutHealthOrDiet(said)) return asksHealth(said) ? { kind: "find_wines", query: said.trim() } : null;
+  if (asksAboutHealthOrDiet(said)) return asksHealth(said) ? asWineQuestion(said) : null;
   const { openOnly, text: rest } = readOpenOnly(said), text = openOnly ? said : rest;
   if (ASKS_FOR_FOOD.test(text) || ASKS_OTHER.test(text) || ASKS_BOTTLES.test(text)) return null;
   const pairs = PAIRS.test(text), asks = ASKS.test(text) || ASKS_FOR_BEST.test(text);
@@ -115,11 +124,13 @@ export function parseWineQuestion(said: string): FindWinesIntent | null {
     .replace(/\s+/g, " ").trim();
   if (query === "") return null;
   const { terms, ignored, unclear } = parseQuery(query, new Set(), () => false);
-  const found: FindWinesIntent = { kind: "find_wines", query, ...(openOnly ? { openOnly: true } : {}) };
+  const found = asWineQuestion(said);
   const place = text.replace(NOW, " ");
+  // An open bottle for a dish is still about the dish. "The bar" is about a place, whatever is open there.
+  const dishPlace = rest.replace(NOW, " "), dishForStock = ASKS_STOCK.test(dishPlace) || NAMES_A_PLACE.test(dishPlace);
   const forStock = ASKS_STOCK.test(place) || NAMES_A_PLACE.test(place);
   const dish = terms.some((term) => term.kind === "dish" && (pairs || !isPartOfAName(text, term)));
-  if (dish && (pairs || WINE_FOR.test(text) || FOR_DISH.test(text) && !forStock) && (asks || WINE_FOR.test(text) || ASKS_WITH_DISH.test(text))) return found;
+  if (dish && (pairs || WINE_FOR.test(text) || FOR_DISH.test(text) && !dishForStock) && (asks || WINE_FOR.test(text) || ASKS_WITH_DISH.test(text))) return found;
   if (!asks || ON_PAGE.test(text) && !terms.some((term) => term.kind === "fact")) return null;
   // What goes with a grape or a wine is a dish, and nothing recorded says which.
   if (pairs) return terms.length + ignored.length + unclear.length > 0 && !terms.every((term) => term.kind === "grape") ? found : null;

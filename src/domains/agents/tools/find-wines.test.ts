@@ -10,7 +10,7 @@ const row = (n: number, facts = 1, more: Partial<FoundWineRow> = {}): FoundWineR
   ...more,
 });
 const findings = (wines: FoundWineRow[], more: Partial<WineFindings> = {}): WineFindings => ({
-  ...at, observedAt: OBSERVED, winesInStock: wines.length, winesWithFacts: wines.length, understood: ["red"], notUsed: [], unclear: [], didYouMean: [], guide: null, missing: [], wines, leftOut: [], ...more,
+  ...at, observedAt: OBSERVED, winesInStock: wines.length, winesWithFacts: wines.length, understood: ["red"], notUsed: [], unclear: [], didYouMean: [], unchecked: [], guide: null, missing: [], wines, leftOut: [], ...more,
 });
 type Outcome = { ok: true; data: FindWinesOutput; evidence: { kind: string; id: string }[]; truncated: boolean; read?: string } | { ok: false; code: string };
 async function outcome(ports: ToolPorts, input: unknown, maxRows = 50): Promise<Outcome> {
@@ -94,23 +94,29 @@ describe("find_wines", () => {
   });
 
   it.each([
-    ["shrimp, nothing with nuts in", ["not nuts"]], ["shrimp for a table that said no shellfish", ["not shellfish"]], ["red for a guest on zorbamine", ["zorbamine"]], ["she has a flibbert, which red", ["flibbert"]],
-  ])("lists no wine when a word about a food or a person went unused: %s", async (query, notUsed) => {
-    expect(await run(findings([row(1)], { notUsed }), { query })).toMatchObject({ ok: true, data: { notAnswered: "health_or_diet", wines: [], matched: 0 } });
+    ["red for a guest on zorbamine", ["zorbamine"]], ["dry white without oak", ["not oak"]], ["cheap red", ["cheap"]], ["red under $30", ["under $30"]],
+  ])("names no wine when a word can't be checked: %s", async (query, unchecked) => {
+    const result = await run(findings([row(1)], { unchecked, leftOut: [left(1, "sources_disagree")] }), { query });
+    expect(result).toMatchObject({ ok: true, truncated: false, data: { notAnswered: "not_understood", understood: ["red"], notUsed: unchecked, wines: [], leftOut: [], matched: 0, fullyFits: 0 } });
+    expect(JSON.stringify(result)).not.toContain("Maker");
   });
 
-  it.each([
-    ["dry white without oak", ["not oak"]], ["cheap red for a guest", ["cheap"]], ["the guest ordered lamb tacos", ["ordered", "tacos"]], ["steak medium rare for a guest", ["medium rare"]],
-    ["red for 20 guests under $30", ["under $30", "20"]], ["red with zorbamine", ["zorbamine"]],
-  ])("still answers when what went unused is harmless: %s", async (query, notUsed) => {
-    expect(await run(findings([row(1)], { notUsed }), { query })).toMatchObject({ ok: true, data: { notAnswered: null, matched: 1 } });
+  it("still answers when only how the food is cooked went unused", async () => {
+    expect(await run(findings([row(1)], { notUsed: ["medium rare"] }), { query: "steak medium rare" })).toMatchObject({ ok: true, data: { notAnswered: null, matched: 1 } });
   });
 
-  it("reads “open” in the question itself, and an explicit choice wins", async () => {
+  it("reads “open” in the question itself, whatever the caller says", async () => {
     const two = findings([row(1), row(2, 1, { openBottles: 0 })]);
-    expect(await run(two, { query: "Which open wines go with lamb?" })).toMatchObject({ data: { matched: 1, matchedNotOpen: 1 } });
-    expect(await run(two, { query: "Which open wines go with lamb?", openOnly: false })).toMatchObject({ data: { matched: 2, matchedNotOpen: null } });
-    for (const query of ["What red should I open for lamb?", "Which unopened reds go with lamb?"]) expect(await run(two, { query })).toMatchObject({ data: { matched: 2, matchedNotOpen: null } });
+    for (const input of [{ query: "Which open wines go with lamb?" }, { query: "Which open wines go with lamb?", openOnly: false }]) expect(await run(two, input)).toMatchObject({ data: { matched: 1, matchedNotOpen: 1 } });
+    for (const query of ["What red should I open for lamb?", "Which unopened reds go with lamb?", "Do we have Open Road Syrah?"]) expect(await run(two, { query })).toMatchObject({ data: { matched: 2, matchedNotOpen: null } });
+  });
+
+  it("counts a full fit only with a recorded fact, nothing against it and, for a dish, the guide for it", async () => {
+    const guide = (text: string) => ({ basis: "pairing_guide" as const, text, sources: [] });
+    const wines = [row(1), row(2, 1, { reasons: [guide("Red suits lamb.")] }), row(3, 1, { reasons: [guide("Red suits lamb.")], cautions: [guide("The guide prefers full.")] }), row(4, 0, { foundBy: "label_only", reasons: [] })];
+    expect(await run(findings(wines))).toMatchObject({ data: { matched: 4, fullyFits: 2 } });
+    expect(await run(findings(wines, { guide: { label: "Guide", version: 1 } }))).toMatchObject({ data: { matched: 4, fullyFits: 1 } });
+    expect(await run(findings(wines, { missing: ["2018"] }))).toMatchObject({ data: { fullyFits: 0 } });
   });
 
   it("counts the wines the guide argues against and never for", async () => {

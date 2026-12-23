@@ -36,7 +36,7 @@ export type ReadState = "no_read" | "refused" | "failed" | "empty" | "rows";
  * (a timeout included) or returned a result that is not valid. `runTurn` sets
  * it only when it is above zero.
  */
-export type ReadLabels = { readState?: ReadState; reads?: readonly TurnRead[]; lookupFaults?: number };
+export type ReadLabels = { readState?: ReadState; reads?: readonly TurnRead[]; lookupFaults?: number; /** The model was given an earlier answer that used wine facts, so this one may repeat them. */ heardWineFacts?: true };
 
 /** The one shape a read reports uncounted bottles in: `uncountedBottles` at the top of its data. */
 const uncountedData = z.object({
@@ -109,7 +109,7 @@ function countNotice(counts: readonly (number | null)[]): string | null {
  * sentence is said. An answer without labels gets no text.
  */
 export function readNotice(answer: ReadLabels): string | null {
-  const said = [recordsNotice(answer), answer.reads?.some((entry) => entry.tool === WINE_FACTS_TOOL) ? WINE_FACTS_NOTICE : null].filter((part) => part !== null);
+  const said = [recordsNotice(answer), answer.heardWineFacts || answer.reads?.some((entry) => entry.tool === WINE_FACTS_TOOL) ? WINE_FACTS_NOTICE : null].filter((part) => part !== null);
   return said.length === 0 ? null : said.join(" ");
 }
 
@@ -198,19 +198,13 @@ export function stripReadLabels(reply: string): string {
 
 /** Whether a stored reply, or model history made from one, came from recorded wine facts. A reply that only quotes the sentence counts too: that keeps more back, never less. */
 export const usedWineFacts = (reply: string) => reply.includes(WINE_FACTS_NOTICE);
-/** How a recorded fact reads once it is said again: a body, a sweetness, what it was recorded from or what the guide says. */
-const SAYS_A_FACT = /\b(?:bod(?:y|ied)|(?:off[\s-])?dry|sweet(?:er|ness)?|fortified|sparkling|grapes?|tastings?|producer\s+document|pairing\s+guide|recorded|suits?)\b/i;
 /**
- * Which messages hold recorded wine facts, by index. A later answer that made
- * no read of its own can repeat a fact from a marked one and carry no mark, so
- * after a marked reply the words are looked at too.
+ * Which messages may hold recorded wine facts, by index: every reply that says
+ * so and every reply after it, since a later one can repeat a fact in any words.
  */
-export function wineFactReplies(messages: readonly { role: string; text: string; callId?: string }[]): ReadonlySet<number> {
-  const found = new Set<number>();
-  messages.forEach(({ role, text, callId }, index) => {
-    if (role === "assistant" && (usedWineFacts(text) || (callId === undefined && found.size > 0 && SAYS_A_FACT.test(text)))) found.add(index);
-  });
-  return found;
+export function wineFactReplies(messages: readonly { role: string; text: string }[]): ReadonlySet<number> {
+  const first = messages.findIndex(({ role, text }) => role === "assistant" && usedWineFacts(text));
+  return new Set(messages.flatMap(({ role }, index) => (first >= 0 && index >= first && role === "assistant" ? [index] : [])));
 }
 /** A reply for model history: its own words, clipped by `clip`, still marked when it came from wine facts. */
 export function historyReply(reply: string, clip: (text: string) => string): string {

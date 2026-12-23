@@ -19,18 +19,27 @@ describe("which questions are about finding a wine", () => {
 
   it.each([
     "How many bottles of wine do we have?", "How much Syrah is left?", "What’s in stock here?", "Which bottles are open?", "Which reds are in the cellar?",
-    "Do we have Red Hill?", "What does the Syrah cost?", "Which reds arrived this week?", "What food goes with Syrah?", "What goes with this wine?",
-    "Where is the dry Riesling?", "Where is the red for the lamb?", "Which reds should we order?", "I counted 4 bottles of Syrah", "Receive 6 bottles of Syrah",
+    "Do we have Red Hill?", "Which reds arrived this week?", "What food goes with Syrah?", "What goes with this wine?",
+    "I counted 4 bottles of Syrah", "Receive 6 bottles of Syrah",
     "What Syrah do we have in the Wine Room?", "Which bottles of Syrah are in the Mezzanine?", "Show stock for Oyster Bay", "Which bottles of Nebbiolo are in the cooler?",
     "What red wines do we have in storage?", "Which lots of Chardonnay do we have?", "Which reds are at the Terrace?", "Do we have any for Oyster Bay?", "Do we have Red Hill in stock?",
-    "Which red is most expensive?", "Which red is cheapest?", "Which reds are running low?", "Which reds do we need to reorder?", "What does red wine go for?", "Need 6 bottles of Syrah",
-    "Which wines should we order for lamb?", "How many bottles of wine go with lamb?", "How many bottles go with lamb?", "Which red is most popular?", "Which red is our best seller?",
-    "Which reds are missing?", "Did we lose any Syrah?", "Need six bottles of red for steak", "What’s our stock health?", "How healthy is our stock?",
+    "What does red wine go for?", "Need 6 bottles of Syrah",
+    "Which wines should we order for lamb?", "How many bottles of wine go with lamb?", "How many bottles go with lamb?", 
+    "Need six bottles of red for steak", "What’s our stock health?", "How healthy is our stock?",
     "What Syrah do we have in Oak Room?", "What Syrah do we have in 2B?", "Which merlot do we have in Bottle Shop?",
-    "Do we need more Syrah?", "Which red wines are low in stock?", "Which reds are over $50?", "Which reds under $30 do we have?", "What reds should we buy?", "Which red do we have the most of?",
-    "Which red do we have the least of?", "What should we buy to go with lamb?", "Which reds are under 30 dollars?",
+    "Which red wines are low in stock?", "Which reds under $30 do we have?", "Which red do we have the most of?",
+    "Which red do we have the least of?", 
   ])("leaves %s to the others", (text) => {
     expect(parseRequest(text).kind).not.toBe("find_wines");
+  });
+
+  // No other answer covers these, so the finder gets the whole question and says which part it can't check.
+  it.each([
+    "What does the Syrah cost?", "Where is the dry Riesling?", "Where is the red for the lamb?", "Which reds should we order?", "Which red is most expensive?", "Which red is cheapest?", "Which reds are running low?", "Which reds do we need to reorder?",
+    "Which red is most popular?", "Which red is our best seller?", "Which reds are missing?", "Did we lose any Syrah?", "Do we need more Syrah?", "Which reds are over $50?", "What reds should we buy?", "What should we buy to go with lamb?", "Which reds are under 30 dollars?",
+  ])("hands the whole of %s to the finder when nothing else answers it", (text) => {
+    expect(parseRequest(text)).toEqual({ kind: "find_wines", query: text });
+    expect(parseWineQuestion(text)).toBeNull();
   });
 
   it.each(["Why are we short 3 bottles?", "Why are we short on the red that goes with lamb?", "We're short 2 bottles of the Syrah"])("still reads %s as missing bottles", (text) => {
@@ -41,15 +50,10 @@ describe("which questions are about finding a wine", () => {
     expect(parseWineQuestion(text)).toBeNull();
   });
 
-  it("keeps what is ruled out, and drops the words around the question", () => {
-    expect(parseWineQuestion("Which wines go with lamb but not Syrah?")).toEqual({ kind: "find_wines", query: "wines with lamb but not Syrah?" });
-    expect(parseWineQuestion("Tell me what wine complements lamb")).toEqual({ kind: "find_wines", query: "wine with lamb" });
-  });
-
-  it("asks for open bottles only when open is about the bottles", () => {
-    expect(parseWineQuestion("Which open wines go with lamb?")).toEqual({ kind: "find_wines", query: "wines with lamb?", openOnly: true });
-    expect(parseWineQuestion("What red should I open for lamb?")).not.toHaveProperty("openOnly");
-    expect(parseWineQuestion("Which unopened reds go with lamb?")).not.toHaveProperty("openOnly");
+  it("hands over the whole question, less a “no” to the last reply", () => {
+    for (const said of ["Which wines go with lamb but not Syrah?", "Tell me what wine complements lamb", "Which open wines go with lamb?"]) expect(parseWineQuestion(said)).toEqual({ kind: "find_wines", query: said });
+    expect(parseWineQuestion("No, which wines go with lamb?")).toEqual({ kind: "find_wines", query: "which wines go with lamb?" });
+    expect(parseWineQuestion("no red wine that goes with lamb is sweet, which is dry?")?.query).toMatch(/^no red/);
   });
 
   it.each([

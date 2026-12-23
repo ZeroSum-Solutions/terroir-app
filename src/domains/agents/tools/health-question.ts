@@ -5,8 +5,10 @@
  * guided parser and the find_wines tool ask this, because a live model hands
  * the tool the same words a person typed.
  *
- * No list of words is complete, so `leavesHealthOpen` looks again once the
- * search says which words it could not use.
+ * No list of words is complete, and nothing rests on this one being so. It
+ * catches a health word that is also on a label or in a dish, and picks the
+ * reply. A word it misses is still one the search could not check, and then
+ * find_wines lists no wine either.
  */
 
 /** Foods people avoid for their health or beliefs. */
@@ -73,24 +75,4 @@ function dietIsAboutTheWine(text: string): boolean {
 
 export function asksAboutHealthOrDiet(text: string): boolean {
   return HEALTH.test(text) || ASKS_IF_SAFE.test(text) || YOUNG_PERSON.test(text) || dietIsAboutTheWine(text);
-}
-
-const PERSON = /\b(?:guests?|customers?|diners?|patrons?|someone|somebody|anyone|person|people|she|he|her|him|wife|husband|partner|mother|father|mum|mom|dad|sister|brother|son|daughter|friends?|woman|lady|man|child)\b/i;
-const RULED_OUT_FOOD = new RegExp(`^not\\s+${AVOIDED}$`, "i");
-/** Words that go unused beside a person and still say nothing about their health: the occasion, the money, how the food is cooked and how a wine tastes. */
-const HARMLESS = new Set(("not no order ordered ordering orders eat eats eating ate have having had serve served serving choose chose chosen picked pick start starting bring bringing brought ask asks asked asking said says loves love loved special occasion birthday anniversary "
-  + "wedding celebration celebrating dinner lunch tonight today evening night date romantic business regular vip new cheap cheaper cheapest inexpensive affordable budget expensive pricey premium value under over about around dollars euros pounds "
-  + "nice good great fancy interesting unusual different fun classic safe-bet popular favourite favorite easy drinking big bold rich heavy lighter heavier soft smooth crisp fresh bright elegant oak oaky oaked unoaked tannin tannins tannic acid acidity acidic "
-  + "fruit fruity jammy juicy buttery creamy smoky spicy earthy mineral minerality floral funky natural organic biodynamic old aged young local rare medium well done grilled roasted roast fried baked braised smoked cooked sauce sides side open opened "
-  + "something anything more less much many too bottle glass by from").split(" "));
-const isHarmless = (word: string) => HARMLESS.has(word) || FOOD.test(word) || !/\p{L}/u.test(word);
-
-/**
- * Asked once the search has run. A food it was told to leave out and could not
- * check, or a word beside a person that nothing here knows, may be an allergy
- * or an illness this file has no word for.
- */
-export function leavesHealthOpen(query: string, { notUsed, unclear }: { notUsed: readonly string[]; unclear: readonly string[] }): boolean {
-  if ([...notUsed, ...unclear.map((said) => `not ${said}`)].some((said) => RULED_OUT_FOOD.test(said))) return true;
-  return PERSON.test(query) && notUsed.some((said) => !said.toLowerCase().split(/[\s-]+/).every(isHarmless));
 }

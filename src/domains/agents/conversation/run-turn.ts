@@ -8,7 +8,7 @@ import { canonicalId } from "./ids";
 import { countItemsIn, type OfferedCountItem } from "./propose-count-step";
 import { proposeFromTurn, type OfferedPair } from "./propose-step";
 import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
-import { readStateOf, turnRead, type ReadLabels, type TurnRead } from "./read-labels";
+import { readStateOf, turnRead, wineFactReplies, type ReadLabels, type TurnRead } from "./read-labels";
 import { stoppableWriter, unlessStopped } from "./stop";
 import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
 
@@ -148,6 +148,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const known = new Set(specs.map((spec) => spec.name));
   const cap = capOf(context.limits.maxToolCalls);
   const messages: ModelMessage[] = [...input.history.map(({ role, text }) => ({ role, text })), { role: "user", text: input.message }];
+  const heardWineFacts = input.model.repeatsHistory !== false && wineFactReplies(input.history).size > 0;
   const evidence = evidenceCollector();
   const refusals: ToolCallRefusal[] = [];
   const offered: OfferedPair[] = [];
@@ -189,7 +190,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       const kept = evidence.result();
       const answer: Extract<TurnResult, { kind: "answer" }> & ReadLabels = { kind: "answer", text: step.text, grounded: kept.evidence.length > 0,
         ...kept, refusals: refusals.map((entry) => ({ ...entry })), reads: reads.map((entry) => ({ ...entry })),
-        readState: readStateOf(reads, refusals.length, lookupFaults), ...(lookupFaults > 0 ? { lookupFaults } : {}) };
+        readState: readStateOf(reads, refusals.length, lookupFaults), ...(lookupFaults > 0 ? { lookupFaults } : {}), ...(heardWineFacts ? { heardWineFacts } : {}) };
       return answer;
     }
     if (step.kind === "propose") {

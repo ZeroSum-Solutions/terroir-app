@@ -246,10 +246,11 @@ export type WineLeftOutRow = Scoped & NamedPackage & {
   /** The recorded facts the reason rests on. Empty when it rests on the label, or on nothing being recorded. */
   sources: WineFactSource[];
 };
-/** Wines in stock ranked for one request, best first. `missing`: a vintage or size none has, so `wines` are the closest. */
+/** Wines in stock ranked for one request, best first. `missing`: a vintage or size none has, so `wines` are the closest.
+ * `unchecked`: words that do more than ask and that nothing here could check. With one, `wines` don't answer the whole question. */
 export type WineFindings = Scoped & {
   observedAt: string; winesInStock: number; winesWithFacts: number;
-  understood: string[]; notUsed: string[]; unclear: string[]; didYouMean: string[];
+  understood: string[]; notUsed: string[]; unclear: string[]; didYouMean: string[]; unchecked: string[];
   guide: { label: string; version: number } | null; missing: string[];
   wines: FoundWineRow[]; leftOut: WineLeftOutRow[];
 };

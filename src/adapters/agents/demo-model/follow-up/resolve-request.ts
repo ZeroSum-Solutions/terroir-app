@@ -18,14 +18,17 @@ import { questionIn, type OpenQuestion } from "./questions";
  * the next. No id is taken from history: the caller reads the records again.
  */
 export type ResolvedRequest =
-  | Exclude<GuidedRequest, { kind: "count" } | { kind: "receive" }>
+  | StandsAlone
   | CountJoined | ReceiveJoined
   | { kind: "cancelled"; about: OpenQuestion["about"] };
 
-/** `instead`: the search these words are when they turn out to name no wine here. `before`: the request as it was before this answer, for when the answer turns out not to fit. */
-type CountJoined = { kind: "count"; intent: CountIntentDraft; followUp?: FollowUp; before?: CountIntentDraft; instead?: FindWinesIntent };
+/** A request that needs nothing said before it. */
+export type StandsAlone = Exclude<GuidedRequest, { kind: "count" } | { kind: "receive" }>;
+
+/** `instead`: what these words ask on their own, for when they turn out to name no wine here. `before`: the request as it was before this answer, for when the answer turns out not to fit. */
+type CountJoined = { kind: "count"; intent: CountIntentDraft; followUp?: FollowUp; before?: CountIntentDraft; instead?: StandsAlone };
 type ReceiveJoined = {
-  kind: "receive"; intent: ReceivingIntentDraft; followUp?: FollowUp; before?: ReceivingIntentDraft; instead?: FindWinesIntent;
+  kind: "receive"; intent: ReceivingIntentDraft; followUp?: FollowUp; before?: ReceivingIntentDraft; instead?: StandsAlone;
   /** Holds words only the wine list can vouch for. */
   tentative?: true;
   /** The wine was said over again. `declined`: the line shown before it, when that was said no to. */
@@ -176,6 +179,13 @@ const HOLDS_AMOUNT = /^\s*(?:(?:about|maybe|around|roughly|it\s+was|i\s+think|th
 /** "No, Some Young Punks Shiraz" reads as a search until the wines here are known. What goes with a dish, or is safe for someone, is never an answer. */
 const mayBeAName = (fresh: GuidedRequest): fresh is FindWinesIntent => fresh.kind === "find_wines" && !asksAboutHealthOrDiet(fresh.query) && !/\b(?:with|for)\b|\?\s*$/i.test(fresh.query);
 
+/**
+ * Whether the records decide what new words mean. A correction ("No, Open Road Syrah") may be any wine's name, whatever
+ * request it would otherwise be: when no wine here goes by it, it is that request after all.
+ */
+const mayBeWords = (raw: string, fresh: GuidedRequest): fresh is StandsAlone =>
+  fresh.kind === "help" || mayBeAName(fresh) || (/^\s*(?:no|nope)\b/i.test(raw) && fresh.kind !== "count" && fresh.kind !== "receive");
+
 /** The request with the answer joined to it, or null when the message isn't an answer. */
 function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | null {
   const { request, question, listed } = pending;
@@ -187,7 +197,7 @@ function join(pending: Pending, raw: string, fresh: GuidedRequest): Joinable | n
   if (bare) return joinAmount(pending, bare);
 
   const inMl = request.kind === "count" && request.intent.unit === "ml";
-  const openWords = (listed.cut || question.wants === "new_words" || question.wants === "confirm") && (fresh.kind === "help" || mayBeAName(fresh)) && text.trim().split(/\s+/).length <= MAX_OPEN_WORDS;
+  const openWords = (listed.cut || question.wants === "new_words" || question.wants === "confirm") && mayBeWords(raw, fresh) && text.trim().split(/\s+/).length <= MAX_OPEN_WORDS;
   const read = readAnswer(text, { about: request.kind, options: listed.options, quantity: request.intent.quantity, inMl, openWords });
   if (!read) return unreadable(pending, text, fresh, wantsAmount);
   if (wantsAmount) {
@@ -211,7 +221,7 @@ function resolveOne(text: string, pending: Pending | null): ResolvedRequest {
   if (pending && CANCEL.test(text)) return { kind: "cancelled", about: pending.question.about };
   const fresh = parseRequest(text);
   const joined = pending ? join(pending, text, fresh) : null;
-  if (joined) return mayBeAName(fresh) ? { ...joined, instead: fresh } : joined;
+  if (joined) return mayBeWords(text, fresh) && fresh.kind !== "help" ? { ...joined, instead: fresh } : joined;
   return fresh.kind === "count" ? { kind: "count", intent: fresh } : fresh.kind === "receive" ? { kind: "receive", intent: fresh } : fresh;
 }
 

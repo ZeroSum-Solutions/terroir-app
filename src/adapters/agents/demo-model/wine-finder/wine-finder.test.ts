@@ -50,7 +50,7 @@ describe("finding wines in the guided model", () => {
     expect((await ask("What goes with lamb?", [])).text).toContain("No wine is in stock at the places covered here");
     expect((await ask("Which sweet wines do we have?")).text).toContain("No wine in stock is recorded as fitting: sweet.");
     const unknown = (await ask("What goes with tacos?")).text;
-    expect(unknown).toContain("Not used: “tacos”.");
+    expect(unknown).toContain("I can’t check “tacos”");
     expect(unknown).not.toContain("Hill Red");
   });
 
@@ -98,8 +98,9 @@ describe("finding wines in the guided model", () => {
 
   it("never takes a price or a headcount for a vintage", async () => {
     const { text } = await ask("What wines go with lamb for under $20?");
-    expect(text).toMatch(/^Not used: “under \$20”\./);
+    expect(text).toMatch(/^I can’t check “under \$20”/);
     expect(text).not.toContain("The label says");
+    expect(text).not.toContain("Hill Red");
     expect((await ask("What goes with lamb for 20 guests?")).text).not.toContain("The label says");
   });
 
@@ -124,8 +125,10 @@ describe("finding wines in the guided model", () => {
     for (const message of ["Show stock for Healthy Vines", "How many bottles of Healthy Vines Merlot are left?"]) expect(await say(message)).toMatch(/Healthy Vines[^]*3 sealed/);
   });
 
-  it("says first which words of the question it couldn’t use", async () => {
-    expect((await ask("What cheap red goes with lamb?")).text).toMatch(/^Not used: “cheap”\./);
+  it("names no wine when a word of the question can’t be checked, and says what can be looked up", async () => {
+    const { text } = await ask("What cheap red goes with lamb?");
+    expect(text).toMatch(/^I can’t check “cheap”: [^]*The rest I can look up: red, for lamb\.[^]*I can look for a dish, a style/);
+    expect(text).not.toContain("Hill Red");
   });
 
   it("doesn’t call a wine confirmed when its sources disagree, or when an unlisted one was found by its label", async () => {

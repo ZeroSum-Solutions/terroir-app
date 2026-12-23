@@ -60,19 +60,19 @@ describe("recorded wine facts and a live model", () => {
     expect(sent(["wine_facts"])).toContain("suits lamb");
   });
 
-  it("stay here when a later answer repeats them, and other answers still go", async () => {
+  it("stay here when a later answer repeats them in any words, and earlier answers still go", async () => {
     const hill = wine(1, { wineName: "Hill Syrah" }, { style: "red", body: "full" });
     const { result } = await guidedConversation({}).say("What goes with lamb?", { tools: toolsWith([hill]) });
+    const saidAt = (turn: number, text: string) => ({ turn, personText: `Question ${turn}`, ...turnCompletion({ kind: "answer", text, evidence: [], toolCalls: [] } as never, text) });
     const turns = [
-      { turn: 1, personText: "What goes with lamb?", ...turnCompletion(result, turnResultMessage(result)) },
-      ...["Hill Syrah, full body, from a team tasting.", "Hill Syrah has 6 sealed bottles in the cellar."].map((text, i) => {
-        const said = { kind: "answer" as const, text, evidence: [], toolCalls: [] };
-        return { turn: i + 2, personText: `Question ${i + 2}`, ...turnCompletion(said as never, text) };
-      }),
+      saidAt(1, "There are 6 sealed bottles in the cellar."),
+      { turn: 2, personText: "What goes with lamb?", ...turnCompletion(result, turnResultMessage(result)) },
+      saidAt(3, "Hill Syrah, full body, from a team tasting."), saidAt(4, "Hill Syrah is the big one."),
     ];
-    const next: ModelInput = { ...input, messages: [...historyFromTurns(turns, 4), { role: "user", text: "Thanks. And now?" }] };
+    const next: ModelInput = { ...input, messages: [...historyFromTurns(turns, 5), { role: "user", text: "Thanks. And now?" }] };
     const sent = (extra: "wine_facts"[]) => JSON.stringify(buildRedactedOutboundPayload(next, { allowedDataClasses: [...DEFAULT_ALLOWED_DATA_CLASSES, ...extra], maxOutboundChars: 12_000 }).messages);
     expect(sent([])).not.toContain("full body");
+    expect(sent([])).not.toContain("the big one");
     expect(sent([])).toContain("6 sealed bottles in the cellar");
     expect(sent(["wine_facts"])).toContain("Hill Syrah, full body");
   });
