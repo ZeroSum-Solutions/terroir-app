@@ -20,22 +20,26 @@ export type FormProps = {
 /** What the person has chosen, and the stored settings they chose it from. A save names that version. */
 type Draft = { from: VenueSettingsView; values: VenueSettingsValues };
 /**
- * A save that was refused, or that got no clear answer (`unknown`), made from `version`. While that version is the
- * stored one an unknown save can still arrive. Once a newer one is stored it was made or never will be, and any other
- * save from the same version is refused, so two of them can never both be made.
+ * What became of the saves made from `version`. `refusal` is the server's words for the last one, if it said no. With
+ * `unknown`, one of them got no clear answer: it can still arrive while that version is the stored one. Once a newer
+ * one is stored it was made or never will be, and any other save from the same version is refused, so two can never both be made.
  */
-type Problem = { text: string; unknown: boolean; version: number; unread: boolean; /** How the choices compare with a newer version. */ newer?: "same" | "different" | "none" };
+type Problem = { refusal: string | null; unknown: boolean; version: number; unread: boolean; /** How the choices compare with a newer version. */ newer?: "same" | "different" | "none" };
 export type Notice = { tone: "ok" | "risk"; text: string; /** Also shows what is saved now. */ stored: boolean; canCheck: boolean };
 
 const UNKNOWN = "We don’t know if this was saved";
-function problemNotice({ text, unknown, unread, newer }: Problem): Notice {
+function problemNotice({ refusal, unknown, unread, newer }: Problem): Notice {
   if (newer) {
+    // The refusal may be of a second save, and the first one may be what is stored. So it is said only when there was no other.
     const saved = unknown && newer === "same";
-    return { tone: saved ? "ok" : "risk", text: saved ? "Your choices are saved." : unknown ? "These settings changed after you sent that save." : text, stored: true, canCheck: false };
+    const text = saved ? "Your choices are saved." : unknown || refusal === null ? "These settings changed after you sent that save."
+      : newer === "same" ? `${refusal} Your choices match what is saved now.` : refusal;
+    return { tone: saved ? "ok" : "risk", text, stored: true, canCheck: false };
   }
-  const words = unread ? unknown ? `${UNKNOWN}, and we can’t show what is saved now.` : `${text} We can’t show what is saved now.`
-    : unknown ? `${UNKNOWN}. It isn’t there yet, but it may still go through. If you save again, only one of the two can be made.` : text;
-  return { tone: "risk", text: words, stored: false, canCheck: unknown || unread };
+  const doubt = !unknown ? null : refusal !== null ? "We also don’t know if your earlier save was made. It may still go through."
+    : unread ? `${UNKNOWN}, and we can’t show what is saved now.` : `${UNKNOWN}. It isn’t there yet, but it may still go through. If you save again, only one of the two can be made.`;
+  const words = [refusal, doubt, unread && refusal !== null ? "We can’t show what is saved now." : null];
+  return { tone: "risk", text: words.filter(Boolean).join(" "), stored: false, canCheck: unknown || unread };
 }
 function savedNotice(version: number, settings: VenueSettingsView): Notice {
   const text = version === settings.settingsVersion ? "Saved." : "Your earlier save went through, and the settings have changed since. This is what is saved now.";
@@ -111,7 +115,9 @@ export function useSettingsForm({ settings, refresh, onSaved, onSomeoneElse }: F
       onSaved({ ...settings, ...valuesOf(sent.data), settingsVersion: sent.data.settingsVersion });
     } else if (sent.code === ACCOUNT_CHANGED) onSomeoneElse(sent.message);
     else {
-      await look({ text: sent.message, unknown: outcomeUnknown(sent), version: settingsVersion, unread: false }, here);
+      const unknown = outcomeUnknown(sent);
+      const earlier = problem?.unknown === true && problem.version === settingsVersion && !problem.newer;
+      await look({ refusal: unknown ? null : sent.message, unknown: unknown || earlier, version: settingsVersion, unread: false }, here);
       if (here()) setStep("edit");
     }
   });

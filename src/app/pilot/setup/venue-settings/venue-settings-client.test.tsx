@@ -265,6 +265,14 @@ describe("a save that changed underneath", () => {
   });
 });
 
+it("says that the choices match when someone else saved the same ones first", async () => {
+  const page = await mount();
+  put({ settingsVersion: 1, currency: "GBP" });
+  await saveCurrency(page, "GBP");
+  expect(alert(page)).toBe("These settings changed after you opened them. Nothing you entered was saved. Your choices match what is saved now.");
+  expect(requestWorkspaceNavigation("/pilot")).toBe(true);
+});
+
 describe("a save answered after a newer read", () => {
   it("keeps showing the newer settings", async () => {
     const page = await mount(), answer = later<Response>();
@@ -517,7 +525,7 @@ describe("a save with no answer", () => {
     // The first save arrives late, just before the second.
     onSave = (body) => { commit(saves[0]); return commit(body); };
     await press(page, "Save these settings");
-    expect(alert(page)).toContain("Nothing you entered was saved.");
+    expect(alert(page)).toBe("These settings changed after you sent that save.");
     expect(shown(page)).toEqual(["Rome, Europe", "Not set"]);
     expect(field(page, "Time zone").value).toBe("Europe/Lisbon");
     onSave = commit;
@@ -525,6 +533,30 @@ describe("a save with no answer", () => {
     await press(page, "Save these settings");
     expect(room()).toMatchObject({ settingsVersion: 3, timeZone: "Europe/Lisbon" });
     expect(status(page)).toBe("Saved.");
+  });
+
+  it.each([["the same choice", "EUR", "Your choices are saved.", ""], ["another choice", "GBP", undefined, "These settings changed after you sent that save."]])("never says nothing was saved when the first save arrives just before a second with %s", async (_name, second, good, bad) => {
+    const page = await mount();
+    onSave = lost[1][1];
+    await saveCurrency(page, "EUR");
+    onSave = (body) => { commit(saves[0]); return commit(body); };
+    await saveCurrency(page, second);
+    expect(page.textContent).not.toContain("Nothing you entered was saved.");
+    expect(shown(page)).toEqual(["Not set", "Euro (EUR)"]);
+    expect(status(page)).toBe(good);
+    expect(alert(page) ?? "").toBe(bad);
+  });
+
+  it("still says the first save may arrive when a second one is refused for another reason", async () => {
+    const page = await mount();
+    onSave = lost[1][1];
+    await saveCurrency(page, "EUR");
+    onSave = () => refusal("VENUE_CURRENCY_IN_USE", "The currency can't change.");
+    await saveCurrency(page, "GBP");
+    expect(alert(page)).toBe("The currency can't change. We also don’t know if your earlier save was made. It may still go through.");
+    commit(saves[0]);
+    await press(page, CHECK);
+    expect(alert(page)).toBe("These settings changed after you sent that save.");
   });
 
   it("says what became of it as soon as any read shows a newer version", async () => {
