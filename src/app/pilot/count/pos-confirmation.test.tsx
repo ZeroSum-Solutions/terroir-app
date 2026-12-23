@@ -148,6 +148,16 @@ describe("keeping typed sales details", () => {
     await confirmSale(); await click("Save sales record"); expect(sent[0].command).toMatchObject({ sourceEventId: "41", quantityMl: 250 });
   });
 
+  it("can let go of a change this device keeps refusing, and shows what is saved", async () => {
+    otherTab(sale("41", "150")); serve(); await open(); await click("Enter a sale by hand");
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    await fill("ml sold", "250"); const read = vi.spyOn(localStorage, "getItem").mockImplementation(() => { throw new Error("unreadable"); });
+    await click("Use what is saved"); expect(field("ml sold").value).toBe("250"); expect(has("couldn’t save your last change")).toBe(true);
+    read.mockRestore(); await click("Use what is saved");
+    expect(field("ml sold").value).toBe("150"); expect(has("couldn’t save your last change")).toBe(false);
+    expect(window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true }))).toBe(true); expect(sent).toEqual([]); full.mockRestore();
+  });
+
   it("keeps a newer sale when the last saved result is put away, and empties one that was saved", async () => {
     const saved = { request: observe, label: "Till 17", status: "confirmed", receipt };
     otherTab({}, saved); serve(); await open(); await click("Enter a sale by hand");

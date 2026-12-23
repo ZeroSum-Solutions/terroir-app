@@ -23,13 +23,16 @@ function words(field: keyof SaleDraft, draft: SaleDraft, names: ReadonlyMap<stri
 }
 
 /** Nothing can be sent while this shows, so what a person confirms is always what this device holds. */
-export function PosSavedEdits({ unsaved, names, onRetry, onKeepMine, onUseOther }: {
-  unsaved: UnsavedSale; names: ReadonlyMap<string, string>; onRetry: () => void; onKeepMine: () => void; onUseOther: () => void;
+export function PosSavedEdits({ unsaved, names, onRetry, onUseSaved, onKeepMine, onUseOther }: {
+  unsaved: UnsavedSale; names: ReadonlyMap<string, string>; onRetry: () => void; onUseSaved: () => void; onKeepMine: () => void; onUseOther: () => void;
 }) {
   const { draft, other } = unsaved;
   if (!other) return <div role="alert" className="space-y-xs text-control">
-    <p>This device couldn’t save your last change. It is still on screen, but nothing can be sent until it is saved.</p>
-    <PressButton onClick={onRetry}>Try saving sales edits again</PressButton>
+    <p>This device couldn’t save your last change. It is still on screen, but nothing can be sent until you save it or go back to what is saved.</p>
+    <div className="flex flex-wrap gap-sm">
+      <PressButton onClick={onRetry}>Try saving sales edits again</PressButton>
+      <PressButton tone="secondary" onClick={onUseSaved}>Use what is saved</PressButton>
+    </div>
   </div>;
   const differences = FIELDS.filter(([field]) => draft[field] !== other.draft[field]);
   return <div role="alert" className="space-y-xs rounded-card border border-rule p-sm text-control">
