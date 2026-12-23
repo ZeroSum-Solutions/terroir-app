@@ -65,7 +65,7 @@ describe("readDeliveryList", () => {
   });
   it.each(["unit", "UOM", "Unit of measure"])("refuses a row counted in cases by its %s column", (header) => {
     const list = readDeliveryList(`wine,qty,${header}\nRiver Red,2,Case\nHill White,12,bottles\nValley Rose,1,CS12\nStone Red,3,`);
-    expect(list.rows.map((row) => row.product)).toEqual(["Hill White", "Stone Red"]);
+    expect(list.rows.map((row) => row.product)).toEqual(["Hill White bottle", "Stone Red"]);
     expect(list.problems.map((item) => item.reason)).toEqual(["Case", "CS12"].map((unit) => `The unit is "${unit}", so the number may not count single bottles. Write how many bottles came and make the unit bottle, then load the list again.`));
     expect(list.unread).toEqual([]);
   });
@@ -94,15 +94,61 @@ describe("readDeliveryList", () => {
   it("still leaves out a column that another one says in full", () => {
     expect(readDeliveryList("producer,wine,description,qty\nEstate,Red 1.5 L,Estate Red 1.5 L 2019,6").rows[0].product).toBe("Estate Red 1.5 L 2019");
   });
-  it("adds a bottle from the unit column when the name says a can or a keg", () => {
-    expect(readDeliveryList("wine,qty,unit\nRiver Red can,6,bottle\nHill White keg,1,btl\nStone Red,6,bottle").rows.map((row) => row.product)).toEqual(["River Red can bottle", "Hill White keg bottle", "Stone Red"]);
+  it("adds a bottle from the unit column, also when the name says a can or a keg", () => {
+    expect(readDeliveryList("wine,qty,unit\nRiver Red can,6,bottle\nHill White keg,1,btl\nStone Red,6,bottle").rows.map((row) => row.product)).toEqual(["River Red can bottle", "Hill White keg bottle", "Stone Red bottle"]);
     expect(readDeliveryList("wine,description,qty,unit\nRiver Red,330 ml can,6,bottle").rows[0].product).toBe("River Red 330 ml can bottle");
+  });
+  it("writes out a bottle the unit column gives, once", () => {
+    expect(readDeliveryList("wine,qty,unit\nEstate Red 2019 750 ml bottle,6,btl\nEstate Red 2019 3L bag-in-box,6,bottle").rows.map((row) => row.product)).toEqual(["Estate Red 2019 750 ml bottle", "Estate Red 2019 3L bag-in-box bottle"]);
   });
   it.each([
     [",,", "nothing to load"], [",,\n,", "nothing to load"], ["bad", "The first row must name the columns"], ["", "nothing to load"], ["producer,vintage\nExample,2019", "No column names the wine"], ["wine,qty", "no wines under them"],
     ["wine,qty,quantity\nRed,1,2", 'The columns "qty" and "quantity" mean the same thing here'], ["wine,vintage\nRed,soon", "No row of this list could be read"],
     [`wine,qty\n${"Red,1\n".repeat(10923)}`, "larger than 64 KB"],
   ])("refuses %# in plain words", (text, words) => { expect(readDeliveryList(text).refusal).toContain(words); expect(() => load(text)).toThrow(words); });
+});
+
+describe("filling in a wine from a list", () => {
+  type Line = [producer: string, wine: string, vintage: number | null, volumeMl?: number, packageKind?: string];
+  /** What the delivery screen does with the first row of a list. */
+  async function fills(text: string, ...lines: Line[]) {
+    const [{ product, named, verbatim }] = readDeliveryList(text).rows;
+    const listApproved = async () => lines.map(([producerName, wineName, vintageYear, volumeMl = 750, packageKind = "bottle"], index) => ({ approvalId: `a${index}`, businessId: "b", venueId: "v", packageId: `p${index}`, packageKind, volumeMl, releaseId: `r${index}`,
+      vintageKind: vintageYear === null ? "unknown" as const : "year" as const, vintageYear, wineId: `w${index}`, wineName, producerId: `m${index}`, producerName, countryCode: null }));
+    const [match] = await matchDeliveryRows({ scope: { businessId: "b", venueId: "v" }, rows: [{ id: "1", text: product, verbatim, ...named }] }, { catalog: { listApproved } });
+    return match.preselected;
+  }
+  it.each<[string, Line]>([
+    ["producer,wine,vintage,size,unit,qty\nEstate,Red,2019,750 ml,bottle,6", ["Estate", "Red", 2019]], ["producer,wine,vintage,size,unit,qty\nEstate,Red,2019,750ML,btl,6", ["Estate", "Red", 2019]],
+    ["producer,wine,vintage,size,unit,qty\nEstate,Red,2019,1.5L,bottles,6", ["Estate", "Red", 2019, 1500]], ["producer,wine,vintage,size,unit,qty\nEstate,Red,2019,1500 ml,bottle,6", ["Estate", "Red", 2019, 1500]],
+    ["description,qty,unit\nEstate Red 2019 750 ml bottle,6,each", ["Estate", "Red", 2019]],
+  ])("takes a row that says everything as the catalog prints it (%#)", async (text, line) => { expect(await fills(text, line)).toBe(true); });
+  it.each<[why: string, text: string, ...Line[]]>([
+    ["a note that names another wine", "Description,Qty,Arrived,Accepted,Excluded,Disposition,Note,Invoice\nEstate Reserve 2019 750 ml bottle,6,6,6,0,delivery_difference,Delivered Estate The Reserve 2019 750 ml bottle instead,INV-7", ["Estate", "Reserve", 2019], ["Estate", "The Reserve", 2019]],
+    ["a note alone", "description,qty,note\nEstate Red 2019 750 ml bottle,6,2018 came", ["Estate", "Red", 2019]],
+    ["a rounded size", "producer,wine,vintage,size,unit,qty\nEstate,Red,2019,749.6 ml,can,6", ["Estate", "Red", 2019, 750, "can"]],
+    ["a rounded size in the unit column", "description,unit,qty\nEstate Red 2019,749.6ml,6", ["Estate", "Red", 2019]],
+    ["a size with no unit", "producer,wine,vintage,size,unit,qty\nEstate,Red,2019,750,bottle,6", ["Estate", "Red", 2019]],
+    ["millilitres read as litres", "producer,wine,vintage,size ml,unit,qty\nEstate,Red,2019,1.5,can,6", ["Estate", "Red", 2019, 1500, "can"]],
+    ["no package", "producer,wine,vintage,size,unit,qty\nEstate,Red,2019,750 ml,each,6", ["Estate", "Red", 2019]],
+    ["a vintage it can't name", "description,vintage,qty\nEstate Red 2019 750 ml bottle,unknown,6", ["Estate", "Red", 2019]],
+    ["a wine and a description that name two things", "Wine,Description,Vintage,Size,Unit,Qty\nBlanc,Estate,2019,750 ml,can,6", ["Estate", "Blanc", 2019, 750, "can"], ["Blanc", "Estate", 2019, 750, "can"]],
+    ["the same without the other wine in the catalog", "Wine,Description,Vintage,Size,Unit,Qty\nBlanc,Estate,2019,750 ml,can,6", ["Blanc", "Estate", 2019, 750, "can"]],
+    ["a vintage column that the name would use up", "Description,Vintage,Size,Unit,Qty\n2019 Estate Red,2020,750ml,can,6", ["Estate", "Red 2020", 2019, 750, "can"]],
+    ["a wine with another accent", "Wine,Description,Qty\nRosé,Estate Rose 2019 750 ml bottle,6", ["Estate", "Rose", 2019]],
+    ["a wine with a word twice", "Wine,Description,Qty\nRed Red,Estate Red 2019 750 ml bottle,6", ["Estate", "Red", 2019]],
+    ["a wine in another script", "Wine,Description,Qty\n北 Red,Estate 南 Red 2019 750 ml bottle,6", ["Estate", "南 Red", 2019]],
+    ["a bottle against a box", "Description,Unit,Qty\nEstate Red 2019 3 L bag-in-box,bottle,6", ["Estate", "Red", 2019, 3000, "bag_in_box"]],
+    ["a bottle in the name against a can", "Description,Unit,Qty\nBottle Shop Red 2019 750 ml can,bottle,6", ["Bottle Shop", "Red", 2019, 750, "can"]],
+    ["an impossible size in the unit column", "Description,Unit,Qty\nEstate Red 2019 750 ml bottle,750 L,", ["Estate", "Red", 2019]],
+    ["another size and package in the unit column", "Description,Unit,Qty\nEstate Red 2019 750 ml bottle,375 ml can,", ["Estate", "Red", 2019]],
+    ["a unit that may be a bottle or a box", "Description,Unit,Qty\nEstate Red 2019 3 L,B,6", ["Estate", "Red", 2019, 3000]],
+    ["the same unit against a box", "Description,Unit,Qty\nEstate Red 2019 3 L bag-in-box,B,6", ["Estate", "Red", 2019, 3000, "bag_in_box"]],
+    ["a unit in another script", "Description,Unit,Qty\nEstate Red 2019 750 ml bottle,罐,6", ["Estate", "Red", 2019]],
+    ["a column that is not read", "Description,Package,Qty\nEstate Red 2019 750 ml bottle,can,6", ["Estate", "Red", 2019]],
+    ["a producer too long to compare", `producer,wine,vintage,size,unit,qty\n${"Red ".repeat(101)},Estate Red,2019,750 ml,can,6`, ["Estate", "Red", 2019, 750, "can"]],
+    ["a separator that differs", "producer,wine,vintage,size,unit,qty\nEstate,Lot 1|5,2019,750 ml,can,6", ["Estate", "Lot 1,5", 2019, 750, "can"]],
+  ])("asks about %s", async (_why, text, ...lines) => { expect(await fills(text, ...lines)).toBe(false); });
 });
 
 describe("importDeliveryList", () => {
@@ -133,13 +179,14 @@ describe("pack notation", () => {
 describe("a new restaurant's opening stock", () => {
   it("reads a stock sheet with no invoice number, and every wine set up from the same names is matched", async () => {
     const wines = Array.from({ length: 100 }, (_, index) => ({ producer: `Example Estate ${String.fromCharCode(65 + index % 26)}${index}`, wine: index % 2 ? "River Red" : "Hill White", vintage: index % 5 ? 2015 + index % 9 : null, volumeMl: index % 7 ? 750 : 1500 }));
-    const draft = load(sheet(["Producer", "Wine", "Vintage", "Size", "On hand"], ...wines.map((line, index) => [line.producer, line.wine, line.vintage === null ? "" : String(line.vintage), line.volumeMl === 750 ? "" : "1.5 L", String(index % 12)])));
+    const draft = load(sheet(["Producer", "Wine", "Vintage", "Size", "Unit", "On hand"], ...wines.map((line, index) => [line.producer, line.wine, line.vintage === null ? "" : String(line.vintage), line.volumeMl === 750 ? "" : "1.5 L", "bottle", String(index % 12)])));
     expect(draft.rows).toHaveLength(100);
     expect(draft.rows.every((row) => row.sourceRef === "" && row.planned !== "" && row.accepted === "")).toBe(true);
     const listApproved = async () => wines.map((line, index) => ({ approvalId: `a${index}`, businessId: "b", venueId: "v", packageId: `p${index}`, packageKind: "bottle", volumeMl: line.volumeMl, releaseId: `r${index}`,
       vintageKind: line.vintage === null ? "unknown" as const : "year" as const, vintageYear: line.vintage, wineId: `w${index}`, wineName: line.wine, producerId: `m${index}`, producerName: line.producer, countryCode: null }));
-    const matches = await matchDeliveryRows({ scope: { businessId: "b", venueId: "v" }, rows: draft.rows.map((row) => ({ id: row.id, text: row.sourceProduct })) }, { catalog: { listApproved } });
-    expect(matches.filter((row) => !row.preselected)).toEqual([]);
+    const matches = await matchDeliveryRows({ scope: { businessId: "b", venueId: "v" }, rows: draft.rows.map((row) => ({ id: row.id, text: row.sourceProduct, verbatim: true })) }, { catalog: { listApproved } });
+    // Only a row that says a vintage, a size and a package is taken without asking; the sheet leaves the usual size out, and some wines have no vintage.
+    expect(matches.map((row) => row.preselected)).toEqual(wines.map((line) => line.vintage !== null && line.volumeMl !== 750));
     expect(matches.map((row) => row.suggestions[0].candidate.packageId)).toEqual(wines.map((_, index) => `p${index}`));
   });
   it("says how to split a stock sheet of more than 100 wines and loads none of it by itself", () => {

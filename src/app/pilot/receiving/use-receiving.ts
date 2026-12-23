@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { readReceivingDraft, saveReceivingDraft, receivingScopeSchema, type ReceivingDraft } from "@/domains/pilot/receiving/review-draft";
 import { isLedgerText } from "@/domains/pilot/receiving/text-rules";
-import { isTruncatedLookup, loadReceivingContext, lookupProduct, submitReceipt } from "./receiving-api";
+import { isTruncatedLookup, loadReceivingContext, searchByHand, submitReceipt } from "./receiving-api";
 import type { ContextState, LookupCandidateView, LookupResultView, PilotScopeView, ReceiptSubmission, ReceiptView } from "./receiving-api";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useDeliveryReview } from "./use-delivery-review";
@@ -21,6 +21,7 @@ type Selection = { businessId: string; venueId: string };
 type Attempt = { candidate: LookupCandidateView; operationKey: string };
 
 const CHOOSE_ROW = "Choose this wine’s row in the delivery list first, or clear the list.";
+
 
 /** Every async response belongs to one context generation; storage owns the exact uncertain attempt. */
 export function useReceiving(initialScope?: Selection) {
@@ -232,7 +233,7 @@ export function useReceiving(initialScope?: Selection) {
     const generation = generationRef.current;
     workingRef.current = generation;
     setInteracted(true); setBusy(true); setNotice(null); setRecorded(null); setAttempt(null); setLookup(null);
-    const outcome = await lookupProduct(scope, query);
+    const outcome = await searchByHand(scope, query);
     if (generation !== generationRef.current) return;
     workingRef.current = null;
     if (outcome.kind === "context") {

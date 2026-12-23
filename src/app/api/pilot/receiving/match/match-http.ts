@@ -15,7 +15,7 @@ import { createClient } from "@/lib/supabase/server";
 export const MATCH_BODY_LIMIT = 262144;
 
 const said = (length: number) => z.string().max(length).refine((text) => text.trim() !== "");
-const rowSchema = z.strictObject({ id: PILOT_UUID, text: said(200), producer: said(MAX_NAMED_LENGTH).optional(), wine: said(MAX_NAMED_LENGTH).optional() })
+const rowSchema = z.strictObject({ id: PILOT_UUID, text: said(200), verbatim: z.boolean().optional(), producer: said(MAX_NAMED_LENGTH).optional(), wine: said(MAX_NAMED_LENGTH).optional() })
   .refine((row) => (row.producer === undefined) === (row.wine === undefined));
 const bodySchema = z.strictObject({
   rows: z.array(rowSchema).min(1).max(MAX_DELIVERY_ROWS),
