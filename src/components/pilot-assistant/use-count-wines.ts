@@ -33,7 +33,7 @@ export function useCountWines({ proposalId, items, open, scope: { businessId, ve
     if (!missing) return;
     const controller = new AbortController();
     void loadProposalDetail({ scope: { businessId, venueId }, proposalId, signal: controller.signal }).then((outcome) => {
-      if (controller.signal.aborted || outcome.kind !== "ok") return;
+      if (outcome.kind !== "ok") return;
       const { proposal } = outcome.data;
       if (!("items" in proposal) || placeOf(proposal.businessId, proposal.venueId, proposal.id) !== place) return;
       setRead({ place, wines: winesIn(proposal.items) });
