@@ -1,12 +1,12 @@
-import { parseVolume } from "@/domains/setup/wine-csv";
+import { describeVolume, parseVolume } from "@/domains/setup/wine-csv";
 import { CASE_WORDS, VOLUME, withoutPack, type NamedColumns } from "./delivery-import";
 import { canonicalIdentityOf, normalizeIdentityText, type LookupCandidate, type LookupPorts } from "./lookup";
 import type { PilotScope } from "./types";
 
 /**
  * Suggests approved catalog wines for the rows of a delivery list. A suggestion is a starting point for a person:
- * only a wine that the row names word for word (producer, wine, in that order), whose vintage, size and package all
- * agree, and which nothing else could also be, is marked `preselected`. Every other wine is the person's to choose. Everything the row does not say, or says differently, is named in `differs`.
+ * only when the whole row is one catalog wine as `printedForms` writes it, and no other wine could be meant, is the
+ * first one marked `preselected`. Every other wine is the person's to choose. What the row says differently is named in `differs`.
  */
 export const MAX_SUGGESTIONS = 3;
 export const SUGGESTION_FIELDS = ["producer", "wine", "vintage", "size", "kind"] as const;
@@ -18,8 +18,11 @@ export type RowSuggestion = {
 };
 export type RowMatch = { id: string; suggestions: RowSuggestion[]; /** The first suggestion agrees with the row in full. */ preselected: boolean };
 
-/** `producer` and `wine` are given together, when the list has them in columns of their own. */
-export type MatchQuestion = { id: string; text: string } & Partial<NamedColumns>;
+/**
+ * `producer` and `wine` are given together, when the list has them in columns of their own. Without `verbatim`, which
+ * says that `text` is everything the list says about the wine and nothing was reworded, the row is always a question.
+ */
+export type MatchQuestion = { id: string; text: string; verbatim?: boolean } & Partial<NamedColumns>;
 
 type Entry = { candidate: LookupCandidate; producer: string[]; wine: string[]; all: string[]; names: Set<string>; confirmable: boolean };
 /** Everything the row says about each: two answers at once are kept, because then neither is certain. */
@@ -172,53 +175,31 @@ function entriesOf(rows: LookupCandidate[]): Entry[] {
   });
 }
 
-/** What a row may say besides the name, each exactly once. Nothing is read loosely: a unit that does not fit the size is a mismatch. */
-const PACK_PREFIX = /(?<![\w.,])\d{1,2}\s*[x×]\s*(?=\d)/i;
-const SIZE = /(?<![\w.,])(\d+(?:\.\d+)?)\s*(ml|cl|l)(?![\w])/gi;
-const YEAR = /(?<![\w.,])(\d{4})(?![\w.,])/g;
-const NON_VINTAGE = /(?<!\w)(?:nv|n\/v|non[\s-]?vintage)(?!\w)/gi;
-const PACKAGE_WORDS: [RegExp, string][] = [[/(?<!\w)(?:bottle|btl|bt)(?!\w)/gi, "bottle"], [/(?<!\w)can(?!\w)/gi, "can"], [/(?<!\w)keg(?!\w)/gi, "keg"], [/(?<!\w)(?:bag[\s-]+in[\s-]+box|bib)(?!\w)/gi, "bag_in_box"]];
-const MILLILITRES = { ml: 1, cl: 10, l: 1000 } as const;
-const WORD_BREAK = /[\s,;|]+/;
-const wordsOnly = (text: string) => text.toLowerCase().split(WORD_BREAK).filter((word) => word !== "");
-
-/** Takes out the one match of a pattern, or says there was not exactly one. */
-function takeOne(text: string, pattern: RegExp): { rest: string; found: RegExpMatchArray } | null {
-  const found = [...text.matchAll(pattern)];
-  if (found.length !== 1) return null;
-  return { found: found[0], rest: `${text.slice(0, found[0].index)} ${text.slice(found[0].index + found[0][0].length)}` };
+const PACKAGE_WORDS: Record<string, string> = { bottle: "bottle", can: "can", keg: "keg", bag_in_box: "bag-in-box" };
+/** Case and runs of spaces are all that may differ. Accents, scripts and punctuation tell wines apart. */
+const plain = (text: string) => text.trim().toLowerCase().split(/\s+/).join(" ");
+type Printed = { candidate: LookupCandidate; producer: string; wine: string; name: string; /** Empty when the vintage or the package is not known. */ forms: string[] };
+function printedForms(candidate: LookupCandidate): Printed {
+  const { vintageKind, vintageYear, volumeMl } = candidate;
+  const producer = plain(candidate.producerName), wine = plain(candidate.wineName), name = `${producer} ${wine}`;
+  const vintage = vintageKind === "year" ? vintageYear : vintageKind === "non_vintage" ? "nv" : null, kind = PACKAGE_WORDS[candidate.packageKind];
+  const forms = producer && wine && vintage !== null && kind ? [`${volumeMl} ml`, describeVolume(volumeMl)].map((size) => plain(`${name} ${vintage} ${size} ${kind}`)) : [];
+  return { candidate, producer, wine, name, forms };
 }
-/**
- * The row says this wine's producer, wine, vintage, size and package, and nothing else: the catalog's own words in
- * its own order (only case and punctuation between words may differ), one year or NV, one size with its unit, one package.
- */
-function saysExactly(row: MatchQuestion, { candidate }: Entry): boolean {
-  const name = wordsOnly(`${candidate.producerName} ${candidate.wineName}`);
-  if (row.producer?.trim() && row.wine?.trim()) {
-    if (!sameWords(wordsOnly(row.producer), wordsOnly(candidate.producerName)) || !sameWords(wordsOnly(row.wine), wordsOnly(candidate.wineName))) return false;
-  }
-  const words = wordsOnly(row.text);
-  const starts: number[] = [];
-  for (let at = 0; at + name.length <= words.length; at += 1) if (sameWords(words.slice(at, at + name.length), name)) starts.push(at);
-  if (name.length === 0 || starts.length !== 1) return false;
-  let rest = ` ${[...words.slice(0, starts[0]), ...words.slice(starts[0] + name.length)].join(" ")} `;
-  rest = rest.replace(PACK_PREFIX, " ");
-  const size = takeOne(rest, SIZE);
-  if (!size) return false;
-  const unit = size.found[2].toLowerCase() as keyof typeof MILLILITRES;
-  if (Math.abs(Number(size.found[1]) * MILLILITRES[unit] - candidate.volumeMl) > 1e-6) return false;
-  rest = size.rest;
-  const kinds = PACKAGE_WORDS.flatMap(([pattern, packageKind]) => [...rest.matchAll(pattern)].map(() => ({ pattern, packageKind })));
-  // The catalog keeps one package per producer, wine, vintage and size, so a row that says nothing means the usual bottle; any other package has to be said.
-  if (kinds.length > 1 || (kinds.length === 1 ? kinds[0].packageKind : "bottle") !== candidate.packageKind) return false;
-  if (kinds.length === 1) rest = takeOne(rest, kinds[0].pattern)!.rest;
-  const years = [...rest.matchAll(YEAR)], nonVintage = [...rest.matchAll(NON_VINTAGE)];
-  if (candidate.vintageKind === "year" && years.length === 1 && nonVintage.length === 0 && Number(years[0][1]) === candidate.vintageYear) rest = takeOne(rest, YEAR)!.rest;
-  else if (candidate.vintageKind === "non_vintage" && nonVintage.length === 1 && years.length === 0) rest = takeOne(rest, NON_VINTAGE)!.rest;
-  else return false;
-  return rest.trim() === "";
+/** The one wine this row prints in full, or null when it prints none or another catalog wine could be meant. */
+function printedWine(row: MatchQuestion, catalog: Printed[]): LookupCandidate | null {
+  if (!row.verbatim) return null;
+  const text = plain(row.text), exact = catalog.filter((item) => item.forms.includes(text));
+  if (exact.length !== 1) return null;
+  const [{ candidate, producer, wine, name }] = exact, columns = row.producer !== undefined || row.wine !== undefined;
+  if (columns && (plain(row.producer ?? "") !== producer || plain(row.wine ?? "") !== wine)) return null;
+  const says = (words: string) => ` ${text} `.includes(` ${words} `);
+  // Without columns nobody can tell where a name starts or ends, so any other wine whose names are both in the row, or
+  // whose own name is this producer and wine together, may be the one that is meant.
+  const rival = catalog.some((other) => other.name !== name && (`${text} `.startsWith(`${other.name} `) && other.name.length > name.length
+    || !columns && (says(other.producer) && says(other.wine) || other.wine === name)));
+  return rival ? null : candidate;
 }
-const sameWords = (a: string[], b: string[]) => a.length === b.length && a.every((word, index) => word === b[index]);
 function order(a: Scored, b: Scored): number {
   return b.score - a.score || a.differs.length - b.differs.length || (a.candidate.canonicalIdentity < b.candidate.canonicalIdentity ? -1 : 1);
 }
@@ -227,7 +208,7 @@ function compareWords({ words, years, cases }: Reading): Compare {
   return comparing([...words, ...years.map(String), ...(cases > 0 ? CASE_WORDS : [])], words);
 }
 
-function rankSuggestions(row: MatchQuestion, entries: Entry[]): RowMatch {
+function rankSuggestions(row: MatchQuestion, entries: Entry[], catalog: Printed[]): RowMatch {
   const reading = readRowText(row.text);
   if (reading.words.length === 0) return { id: row.id, preselected: false, suggestions: [] };
   const named = row.producer?.trim() && row.wine?.trim();
@@ -241,17 +222,18 @@ function rankSuggestions(row: MatchQuestion, entries: Entry[]): RowMatch {
     else if (top.length < MAX_SUGGESTIONS) top.push(item);
     if (top.length > MAX_SUGGESTIONS) top.pop();
   }
-  // Only a row that states the whole identity of one wine is taken without asking; everything else is the person's choice.
-  const exact = entries.filter((entry) => entry.confirmable && saysExactly(row, entry));
-  const preselected = exact.length === 1 && top[0]?.candidate === exact[0].candidate && top[0].differs.length === 0;
+  const [first] = top;
+  const preselected = first !== undefined && first.confirmable && first.differs.length === 0 && printedWine(row, catalog) === first.candidate;
   return { id: row.id, preselected, suggestions: top.map(({ candidate, differs, confirmable }) => ({ candidate, differs, confirmable })) };
 }
 
 /** Reads the catalog once for the whole list, and never looks outside the scope the caller supplied. */
 export async function matchDeliveryRows(query: { scope: PilotScope; rows: MatchQuestion[] }, ports: LookupPorts): Promise<RowMatch[]> {
   const rows = await ports.catalog.listApproved(query.scope);
-  const entries = entriesOf(rows
+  const approved = rows
     .filter((row) => row.businessId === query.scope.businessId && row.venueId === query.scope.venueId)
-    .map((row) => ({ ...row, canonicalIdentity: canonicalIdentityOf(row) })));
-  return query.rows.map((row) => rankSuggestions(row, entries));
+    .map((row) => ({ ...row, canonicalIdentity: canonicalIdentityOf(row) }));
+  // Every row counts as a possible reading, including the copies that `entriesOf` leaves out of the suggestions.
+  const entries = entriesOf(approved), catalog = approved.map(printedForms);
+  return query.rows.map((row) => rankSuggestions(row, entries, catalog));
 }

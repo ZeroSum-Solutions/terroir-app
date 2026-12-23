@@ -32,7 +32,7 @@ describe("loading suggestions", () => {
     listApproved.mockResolvedValue([{ ...deliveryCandidate, vintageKind: "year", vintageYear: 2019, businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1, releaseId: id(20), wineId: id(21), producerId: id(22) }]);
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => matchDelivery(new Request(`http://localhost${url}`, init))));
     const here = { ...scope, actorUserId: FAKE_USER, businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 };
-    const matches = await loadMatches(here, [{ id: id(10), text: "Same producer Same label 2019 750 ml" }]);
+    const matches = await loadMatches(here, [{ id: id(10), text: "Same producer Same label 2019 750 ml bottle", verbatim: true }]);
     expect(matches?.get(id(10))).toMatchObject({ preselected: true, suggestions: [{ differs: [], candidate: { packageId: deliveryCandidate.packageId } }] });
   });
   it("ignores rows nobody asked about", async () => { expect((await ask(answer({ id: id(11) })).result)?.size).toBe(0); });

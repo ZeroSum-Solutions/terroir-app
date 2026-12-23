@@ -14,7 +14,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: mock.create }));
 vi.mock("@/adapters/pilot/receiving-catalog", () => ({ createApprovedCatalogAdapter: () => ({ listApproved: mock.listApproved }) }));
 
 const HERE = { ...deliveryScope, businessName: "Business", venueName: "Venue", role: "staff", actorUserId: FAKE_USER, businessId: FAKE_BUSINESS_A, venueId: FAKE_VENUE_A1 };
-const ROWS = [{ id: id(10), text: "Same producer Same label 2019 750 ml" }];
+const ROWS = [{ id: id(10), text: "Same producer Same label 2019 750 ml bottle", verbatim: true }];
 const statuses: number[] = [];
 beforeEach(() => {
   statuses.length = 0;

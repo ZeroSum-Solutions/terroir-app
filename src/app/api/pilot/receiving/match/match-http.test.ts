@@ -10,7 +10,7 @@ vi.mock("@/adapters/pilot/receiving-catalog", () => ({ createApprovedCatalogAdap
 import { MATCH_BODY_LIMIT, matchDelivery } from "./match-http";
 
 const uuid = (group: string, n: number) => `${group}0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const row = (n: number, text = "Example Estate River Red 2019 750ml") => ({ id: uuid("6", n), text });
+const row = (n: number, text = "Example Estate River Red 2019 750 ml bottle") => ({ id: uuid("6", n), text, verbatim: true });
 function post(body: unknown, params = ""): Request {
   return new Request(`http://localhost/api/pilot/receiving/match${params}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
 }

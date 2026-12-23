@@ -56,7 +56,7 @@ async function tick(label: string) { const box = [...container.querySelectorAll(
 async function mount() { container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await settle(); }
 async function load(list: string) { await mount(); await click("Paste a delivery list"); await type("textarea", list); await click("Load the list"); }
 const row = (n: number) => container.querySelector(`[data-delivery-row="${n}"]`)!;
-const invoice = "Invoice no\tQty\tVintage\tWine\tProducer\tSize\nINV-7\t6\t2019\tRiver Red\tExample Estate\t750 ml\nINV-7\t12\t2019\tHill White\tExample Estate\t750 ml\nINV-7\t3\t2019\tValley Rose\tExample Estate\t750 ml";
+const invoice = "Invoice no\tQty\tVintage\tWine\tProducer\tSize\tUnit\nINV-7\t6\t2019\tRiver Red\tExample Estate\t750 ml\tbottle\nINV-7\t12\t2019\tHill White\tExample Estate\t750 ml\tbottle\nINV-7\t3\t2019\tValley Rose\tExample Estate\t750 ml\tbottle";
 
 describe("receiving a whole delivery", () => {
   it("fills in the matching wines, and saves three rows with three keys only after the last look", async () => {
@@ -74,7 +74,7 @@ describe("receiving a whole delivery", () => {
     expect(find("Save to stock")).toBeUndefined();
   });
   it("lets the person change a wine that was filled in, even when it was the only suggestion", async () => {
-    catalog = [wine(1, "River Red")]; await load("Wine,Vintage,Size,Qty,Invoice\nExample Estate River Red,2019,750 ml,6,INV-7");
+    catalog = [wine(1, "River Red")]; await load("Wine,Vintage,Size,Unit,Qty,Invoice\nExample Estate River Red,2019,750 ml,bottle,6,INV-7");
     expect(row(2).textContent).toContain("Goes in as Example Estate River Red"); expect(find("Match row 2 to a wine")!.disabled).toBe(false);
     await click("Match row 2 to a wine"); expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toContain("River Red"); expect(posts).toEqual([]);
   });
@@ -101,7 +101,7 @@ describe("receiving a whole delivery", () => {
     await tick("Row 4:"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(stock.size).toBe(3);
   });
   it("sends nothing for a row with none accepted, and marks it", async () => {
-    await load("Wine,Qty,Invoice\nExample Estate River Red 2019 750ml,6,INV-7"); await click("Something differs in row 2");
+    await load("Wine,Qty,Invoice\nExample Estate River Red 2019 750 ml bottle,6,INV-7"); await click("Something differs in row 2");
     await type('[name="arrived"]', "6"); await type('[name="accepted"]', "0"); await type('[name="excluded"]', "6"); await type('[name="disposition"]', "excluded"); await type('[name="note"]', "Corked");
     await tick("Row 2:"); await click("Check 1 wine before saving"); expect(text()).toContain("Nothing will go into stock. 1 wine with none accepted will be marked and add nothing.");
     await click("Mark 1 wine as none accepted");
@@ -162,7 +162,7 @@ describe("receiving a whole delivery", () => {
     matchStatus = 200; await click("Try suggestions again"); expect(row(2).textContent).toContain("Goes in as");
   });
   it("keeps every control at a 44px or larger touch target", async () => {
-    await load("Wine,Vintage,Size,Qty,Invoice\nExample Estate River Red,2021,750 ml,6,INV-7\nExample Estate Hill White,2019,750 ml,2,INV-7"); await click("Something differs in row 2"); await click("Something differs in row 3"); await tick("Row 3:"); await click("All arrived as ordered"); await click("Check 1 wine before saving");
+    await load("Wine,Vintage,Size,Unit,Qty,Invoice\nExample Estate River Red,2021,750 ml,bottle,6,INV-7\nExample Estate Hill White,2019,750 ml,bottle,2,INV-7"); await click("Something differs in row 2"); await click("Something differs in row 3"); await tick("Row 3:"); await click("All arrived as ordered"); await click("Check 1 wine before saving");
     const controls = container.querySelectorAll<HTMLElement>("button, input, select, textarea"); expect(controls.length).toBeGreaterThan(20);
     for (const control of controls) { const target = control.getAttribute("type") === "checkbox" ? control.closest("label")! : control; expect(target.className, control.outerHTML).toMatch(/(?:^| )min-h-(?:11|12|32)(?: |$)/); if (control.matches("select, textarea, input:not([type=checkbox]):not([type=file])")) expect(control.className).toContain("text-base"); }
   });
@@ -240,7 +240,7 @@ describe("a delivery the server or the list says no to", () => {
 describe("a new restaurant entering its opening stock", () => {
   const SIDES = ["North", "South", "Upper", "Lower", "Old", "Stone", "River", "Forest", "Morning", "Evening"], PLACES = ["Hill", "Meadow", "Orchard", "Terrace", "Ridge", "Garden", "Quarry", "Chapel", "Bridge", "Mill"];
   const parcel = (index: number) => `${SIDES[index % 10]} ${PLACES[Math.floor(index / 10) % 10]}`;
-  const cellar = (count: number) => ["Producer,Wine,Vintage,Size,On hand", ...Array.from({ length: count }, (_, index) => `Example Estate,${parcel(index)},2019,750 ml,${index % 9 + 1}`)].join("\n");
+  const cellar = (count: number) => ["Producer,Wine,Vintage,Size,Unit,On hand", ...Array.from({ length: count }, (_, index) => `Example Estate,${parcel(index)},2019,750 ml,bottle,${index % 9 + 1}`)].join("\n");
   const parcels = (count: number) => Array.from({ length: count }, (_, index) => wine(index, parcel(index)));
 
   it("enters a full sheet of 100 wines in one pass, each once, under a name the person typed", async () => {
@@ -265,7 +265,7 @@ describe("a new restaurant entering its opening stock", () => {
     await type('[name="list-invoice"]', "Opening stock"); await click("Use for every row"); await click("Check 50 wines before saving"); expect(container.querySelectorAll("[data-repeat-invoice]")).toHaveLength(50); expect(text()).not.toContain("Past receipts can’t be read");
   });
   it("leaves a wine that is not in the catalog unsaved, without holding up the rest", async () => {
-    catalog = parcels(1); await load(`${cellar(1)}\nOther House,Unknown Wine,2015,750 ml,4`); await tick("Select every row"); await click("All arrived as ordered"); await type('[name="list-invoice"]', "Opening stock"); await click("Use for every row");
+    catalog = parcels(1); await load(`${cellar(1)}\nOther House,Unknown Wine,2015,750 ml,bottle,4`); await tick("Select every row"); await click("All arrived as ordered"); await type('[name="list-invoice"]', "Opening stock"); await click("Use for every row");
     expect(row(3).textContent).toContain("No suggestion for this row. Match it by hand."); expect(text()).toContain("Row 3 of your selection is not ready.");
     await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(posts).toHaveLength(1); expect(text()).toContain("1 not saved yet");
   });

@@ -87,7 +87,7 @@ const inSearch = (label: string) => `${SEARCH}${label}`;
 async function tick(label: string) { const box = [...container.querySelectorAll("label")].find((element) => element.textContent?.trim().startsWith(label))!.querySelector<HTMLInputElement>("input")!; await act(async () => box.click()); }
 async function mount() { container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await settle(); }
 async function remount() { await act(async () => root.unmount()); container.remove(); await mount(); }
-const list = "Producer,Wine,Vintage,Size,Qty,Invoice\nExample Estate,River Red,2019,750 ml,6,INV-7\nOther House,Unknown Wine,2015,750 ml,4,INV-7";
+const list = "Producer,Wine,Vintage,Size,Unit,Qty,Invoice\nExample Estate,River Red,2019,750 ml,bottle,6,INV-7\nOther House,Unknown Wine,2015,750 ml,bottle,4,INV-7";
 async function load(value = list) { await mount(); await click("Paste a delivery list"); await put(container.querySelector("textarea"), value); await click("Load the list"); }
 const row = (n: number) => container.querySelector(`[data-delivery-row="${n}"]`)!;
 const ADD = "Add this wine for row 3";
@@ -160,7 +160,7 @@ describe("an owner and a wine that is not on the list", () => {
     expect(field("Producer")!.value).toBe(""); expect(row(3).textContent).toContain("Type the wine that came");
   });
   it("asks who the owner is once for the whole list, and not at all when nothing is missing", async () => {
-    await load(`${list}\nThird House,Another Wine,2016,750 ml,2,INV-7`); expect(statusReads).toBe(1); expect(find("Add this wine for row 4")).toBeDefined(); expect(find("Add this wine for row 2")).toBeUndefined();
+    await load(`${list}\nThird House,Another Wine,2016,750 ml,bottle,2,INV-7`); expect(statusReads).toBe(1); expect(find("Add this wine for row 4")).toBeDefined(); expect(find("Add this wine for row 2")).toBeUndefined();
     await remount(); statusReads = 0; await search("Example Estate River Red 2019 750 ml"); expect(statusReads).toBe(0);
   });
   it("adds it from a single search and keeps the count and the invoice number", async () => {
@@ -304,8 +304,8 @@ describe("someone who is not an owner", () => {
   beforeEach(() => { owner = false; });
   it("never sees the form, gets the words for an owner, and can save the other rows", async () => {
     const writeText = vi.fn(async (_note: string) => {}); vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText } } }));
-    await load(); expect(row(3).textContent).toContain("Other House Unknown Wine 2015 750 ml isn’t on the wine list at Venue. An owner must add it"); expect(find(ADD)).toBeUndefined(); expect(field("Producer")).toBeUndefined();
-    await click("Copy details for an owner, row 3"); expect(writeText.mock.calls[0][0]).toContain("Wine: Other House Unknown Wine 2015 750 ml"); expect(writeText.mock.calls[0][0]).toContain("Ordered: 4"); expect(row(3).textContent).toContain("Copied. Nothing was sent");
+    await load(); expect(row(3).textContent).toContain("Other House Unknown Wine 2015 750 ml bottle isn’t on the wine list at Venue. An owner must add it"); expect(find(ADD)).toBeUndefined(); expect(field("Producer")).toBeUndefined();
+    await click("Copy details for an owner, row 3"); expect(writeText.mock.calls[0][0]).toContain("Wine: Other House Unknown Wine 2015 750 ml bottle"); expect(writeText.mock.calls[0][0]).toContain("Ordered: 4"); expect(row(3).textContent).toContain("Copied. Nothing was sent");
     await tick("Select every row"); await click("All arrived as ordered"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock");
     expect(receipts).toHaveLength(1); expect(row(3).textContent).toContain("Ordered 4 · arrived 4 · accepted 4"); expect(text()).toContain("1 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet"); expect(adds).toEqual([]); expect(others).toEqual([]);
   });

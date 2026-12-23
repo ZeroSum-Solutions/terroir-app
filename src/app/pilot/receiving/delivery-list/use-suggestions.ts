@@ -14,12 +14,15 @@ export type Suggestions = { state: "loading" | "ready" | "unavailable"; of: (row
 /** The supplier's own words. What a person typed into the entry form is a search, not what the list says. */
 const listed = (row: DeliveryRow) => (row.sourceProduct.trim() ? row.sourceProduct : row.product).trim();
 
-/** What to ask for each open row, with the producer and wine columns when the list has them. */
+/**
+ * What to ask for each open row, with the producer and wine columns when the list has them. A row whose saved words are
+ * not what the list reads as now has no `verbatim`, so it is only suggested.
+ */
 function questions({ draft }: Delivery): MatchQuestion[] {
   const named = new Map((draft?.kind === "csv" ? readDeliveryList(draft.sourceText).rows : []).map((row) => [row.sourceRow, row]));
   return (draft?.rows ?? []).filter((row) => row.status === "review" && listed(row) !== "").map((row) => {
-    const source = named.get(row.sourceRow);
-    return { id: row.id, text: listed(row), ...(source?.named?.wine && source.product === row.sourceProduct ? source.named : {}) };
+    const found = named.get(row.sourceRow), source = found?.product === row.sourceProduct ? found : null;
+    return { id: row.id, text: listed(row), ...(source ? { verbatim: source.verbatim } : {}), ...(source?.named?.wine ? source.named : {}) };
   });
 }
 

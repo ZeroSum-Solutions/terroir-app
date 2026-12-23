@@ -18,7 +18,8 @@ type Field = "producer" | "wine" | "description" | "vintage" | "size" | "planned
 type Fields = Record<Field, string>;
 /** The producer and the wine as their own columns gave them, so one is never mistaken for the other. */
 export type NamedColumns = { producer: string; wine: string };
-export type DeliveryListRow = { sourceRow: number; product: string; sourceRef: string; /** Null when the list has no producer column. */ named: NamedColumns | null } & Pick<DeliveryRow, "planned" | "arrived" | "accepted" | "excluded" | "disposition" | "note">;
+export type DeliveryListRow = { sourceRow: number; product: string; sourceRef: string; /** Null when the list has no producer column. */ named: NamedColumns | null;
+  /** `product` is every word the row says about the wine, as written: nothing was rounded, reworded, left out or not read. */ verbatim: boolean } & Pick<DeliveryRow, "planned" | "arrived" | "accepted" | "excluded" | "disposition" | "note">;
 export type DeliveryListProblem = { sourceRow: number; text: string; reason: string };
 export type DeliveryList = {
   rows: DeliveryListRow[]; problems: DeliveryListProblem[];
@@ -135,14 +136,16 @@ function productText(parts: string[]): string {
 /** Some lists put the bottle size in the unit column. A bare number there is not a size: it may be bottles per case. */
 const isSize = (cell: string) => /[a-z]/i.test(cell) && typeof parseVolume(cell) === "number";
 
-/** What the unit column adds about the wine itself: its size, that it comes in a can or a keg, or a bottle where the name says one of those. */
-function unitWords(cell: string, name: string): string {
-  if (/^(bottles?|btls?|bts?|bot)$/.test(headerName(cell))) return /\b(?:can|keg)s?\b/i.test(name) ? "bottle" : "";
-  const volume = isSize(cell) ? parseVolume(cell) : null;
-  return typeof volume === "number" ? describeVolume(volume) : /^(can|keg)s?$/.exec(headerName(cell))?.[1] ?? "";
+/** What the unit column adds about the wine itself: its size, or that it comes in a bottle, a can or a keg. */
+function unitWords(cell: string): string {
+  const unit = headerName(cell), volume = isSize(cell) ? parseVolume(cell) : null;
+  if (/^(b|bot|bottles?|btls?|bts?)$/.test(unit)) return "bottle";
+  return typeof volume === "number" ? describeVolume(volume) : /^(can|keg)s?$/.exec(unit)?.[1] ?? "";
 }
+/** True when the cell is empty or says just what was written for it, apart from case and the space before a unit. */
+const asWritten = (cell: string, words: string) => cell.toLowerCase().replace(/\s*(ml|l)$/, " $1") === words.toLowerCase();
 
-function readRow(values: Fields, sourceRow: number): DeliveryListRow | string {
+function readRow(values: Fields, sourceRow: number, unread: boolean): DeliveryListRow | string {
   const name = [values.producer, values.wine, values.description].filter(Boolean).join(" ");
   if (TOTALS.has(normalizeIdentityText(name))) return "This looks like a total, not a wine.";
   if (values.wine === "" && values.description === "") return "The wine is missing.";
@@ -162,11 +165,17 @@ function readRow(values: Fields, sourceRow: number): DeliveryListRow | string {
   if (values.note.length > 400) return "The note is longer than 400 characters.";
   const vintageText = vintage.vintageKind === "year" ? String(vintage.vintageYear) : vintage.vintageKind === "non_vintage" ? "NV" : "";
   // The vintage and size columns are always written out: "1 L" must not vanish because the description says "1.5 L".
-  const product = [productText([values.producer, values.wine, values.description]), vintageText, volume === null ? "" : sizeWords(values.size, volume), unitWords(values.unit, name)].filter(Boolean).join(" ");
+  const names = productText([values.producer, values.wine, values.description]), size = volume === null ? "" : sizeWords(values.size, volume);
+  const before = [names, vintageText, size].filter(Boolean).join(" "), unit = unitWords(values.unit);
+  // "750 ml bottle" with the unit bottle says it once.
+  const product = unit === "" || before.toLowerCase().endsWith(` ${unit}`) ? before : `${before} ${unit}`;
+  // A wine and a description beside each other may name two things, so together they are never taken as one name.
+  const verbatim = !unread && names === name && (values.wine === "" || values.description === "") && asWritten(values.vintage, vintageText)
+    && (asWritten(values.size, size) || values.size !== "" && asWritten(values.size, `${volume} ml`)) && SINGLES.has(values.unit.toLowerCase());
   if (!isLedgerText(product, 200) || product.length > 200) return "The wine’s name is longer than 200 characters or has characters that can’t be saved.";
   const wineColumns = [values.wine, values.description].filter(Boolean).join(" ");
   const named = values.producer === "" || Math.max(values.producer.length, wineColumns.length) > MAX_NAMED_LENGTH ? null : { producer: values.producer, wine: wineColumns };
-  return { sourceRow, product, named, sourceRef: values.invoice, planned: values.planned, arrived: values.arrived, accepted: values.accepted,
+  return { sourceRow, product, named, verbatim, sourceRef: values.invoice, planned: values.planned, arrived: values.arrived, accepted: values.accepted,
     excluded: values.excluded, disposition: disposition.data, note: values.note };
 }
 
@@ -194,7 +203,8 @@ export function readDeliveryList(input: string): DeliveryList {
     const sourceRow = index + 2;
     const values = Object.fromEntries(Object.keys(HEADERS).map((field) => [field, ""])) as Fields;
     columns.fields.forEach((field, column) => { if (field) values[field] = record.cells[column] ?? ""; });
-    const row = rowTrouble(record, delimiter, header.cells.length) ?? readRow(values, sourceRow);
+    const unread = record.cells.some((cell, column) => cell !== "" && !columns.fields[column]);
+    const row = rowTrouble(record, delimiter, header.cells.length) ?? readRow(values, sourceRow, unread);
     if (typeof row === "string") problems.push({ sourceRow, text: record.raw.trim(), reason: row });
     else rows.push(row);
   });
@@ -210,5 +220,5 @@ export function importDeliveryList(scope: ReceivingScope, text: string, uuid: ()
   const list = readDeliveryList(text);
   if (list.refusal !== null) throw new Error(list.refusal);
   return deliveryDraftSchema.parse({ version: 2, scope, kind: "csv", sourceText: text, activeRowId: null,
-    rows: list.rows.map(({ sourceRow, product, sourceRef, named: _named, ...counts }) => deliveryRowSchema.parse({ ...newDeliveryRow(uuid(), sourceRow, product, sourceRef), ...counts })) });
+    rows: list.rows.map(({ sourceRow, product, sourceRef, named: _named, verbatim: _verbatim, ...counts }) => deliveryRowSchema.parse({ ...newDeliveryRow(uuid(), sourceRow, product, sourceRef), ...counts })) });
 }
