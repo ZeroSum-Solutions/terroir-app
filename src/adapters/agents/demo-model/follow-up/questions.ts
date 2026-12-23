@@ -5,6 +5,7 @@
  */
 export const COUNT_WHICH = "More than one matches. Which one did you count?";
 export const COUNT_AMOUNT = "Give a whole number for";
+export const COUNT_SINGLES = `${COUNT_AMOUNT} single sealed bottles, from 0 to 1,000. Cases and other packs hold different numbers, and an open bottle isn’t sealed. No count was prepared.`;
 const NOTHING_FITS = "Nothing there fits that answer.";
 const NUMBER_UNCLEAR = "That number could be an amount or part of a name or place, so it wasn’t used. To change the amount, say “it was 6 bottles” with your own number.";
 export const RECEIVE_AMOUNT = "Say how many arrived as a whole number";
@@ -33,6 +34,7 @@ export const CONFIRM_WHY = {
   differs: "This one differs from the vintage, size or container you said first.",
   partial: "Nothing on your wine list has exactly the name you said.",
   name_year: "That year is in its name, but isn’t its recorded vintage.",
+  no_page: "No wine is open on this page.",
   refused: "You said no to this one, but your answer fits it.",
   amount: "The amount is changed.",
 } as const;

@@ -23,6 +23,10 @@ export type CountIntentDraft = {
   wineTokens: string[];
   placeTokens: string[];
   isThisRef: boolean;
+  /** Said in cases, cans or the like, or as open bottles: the number is not one of single sealed bottles. */
+  notSingles: boolean;
+  /** Words of the name that are also a pack or "open", as in "Case Basse". No other word finds or rules out a wine for them. */
+  nameWords: string[];
 };
 
 export type GuidedIntent = StockIntent | FindWinesIntent | CountIntentDraft | { kind: "help" };
@@ -43,6 +47,10 @@ export const COUNT_VERB = "(?:exact\\s+count|counted|count(?:\\s+as)?)(?:\\s+(?:
 const COUNT_PATTERN = new RegExp(`\\b${COUNT_VERB}\\s+(-?\\d+(?:\\.\\d+)?)(?:\\s*(ml|milliliters?|millilitres?)\\b|\\b)(.*)`, "i");
 /** "4 bottles of this", "of that bottle": what is on the page, never a wine named before. */
 const PAGE_REF = /\bof\s+(?:this|that|these|it)(?:\s+(?:bottle|wine|one)s?)?\s*$/i;
+/** What a count can't be given in. A number of these is never multiplied or taken for a number of bottles. */
+const NOT_SINGLE = /\b(?:cases?|box(?:es)?|crates?|cartons?|packs?|kegs?|cans?|open(?:ed)?)\b/gi;
+/** "The open Nebbiolo" and "the open bottle" describe what is left in ml. "Open Road" is a name. */
+const DESCRIBES_OPEN = /\b(?:the|an?|this|that|my|our)\s+open\b|\bopen\s+(?:bottle|one)s?\b/gi;
 const HELP_PREFIX = /^\s*(?:help|hi|hello|hey|thanks|thank\s+you|\?)\b/i;
 const UNSUPPORTED_ACTION = /^\s*(?:order|transfer|delete|remove|pour|open|close|undo|confirm|reject)\b/i;
 const STOCK_SIGNAL = /\b(?:stock|inventory|on\s+hand|how\s+many|how\s+much|what(?:'s|s|\s+is)\s+here|what\s+do\s+we\s+have|do\s+we\s+have|any\b.+\bleft|in\s+bin|in\s+rack|in\s+cellar|in\s+bar|at\s+bin|at\s+rack|at\s+cellar|at\s+bar|bin|rack|cellar|bar|wine|wines|bottle|bottles|sealed|open|packages?|lots?|count)\b/i;
@@ -84,6 +92,22 @@ function splitPlace(clause: string): { winePart: string; placePart: string } {
   };
 }
 
+/**
+ * The words before "of" say what was counted; the words after it name the wine.
+ * Without an "of" they can't be told apart, so a pack word is taken for the unit.
+ */
+function readCounted(winePart: string, unit: CountIntentDraft["unit"]): Pick<CountIntentDraft, "wineTokens" | "notSingles" | "nameWords"> {
+  const of = winePart.search(/\bof\b/i);
+  const [head, name] = of < 0 ? [winePart, ""] : [winePart.slice(0, of), winePart.slice(of)];
+  const counted = unit === "sealed" ? head.replace(NOT_SINGLE, " ") : head;
+  const named = unit === "ml" ? name.replace(DESCRIBES_OPEN, " ") : name;
+  return {
+    wineTokens: PAGE_REF.test(winePart) ? [] : tokenize(`${counted} ${name}`),
+    notSingles: counted !== head,
+    nameWords: (named.match(NOT_SINGLE) ?? []).map((word) => word.toLowerCase()).filter((word) => STOP_WORDS.has(word)),
+  };
+}
+
 export function parseGuidedIntent(raw: string): GuidedIntent {
   const trimmed = raw.trim();
   if (!trimmed) return { kind: "help" };
@@ -101,7 +125,7 @@ export function parseGuidedIntent(raw: string): GuidedIntent {
         rawQuantity,
         unit,
         rawQuery: trimmed,
-        wineTokens: PAGE_REF.test(winePart) ? [] : tokenize(winePart),
+        ...readCounted(winePart, unit),
         placeTokens: tokenizePlace(placePart),
         isThisRef: THIS_REF.test(trimmed) || PAGE_REF.test(winePart),
       };
