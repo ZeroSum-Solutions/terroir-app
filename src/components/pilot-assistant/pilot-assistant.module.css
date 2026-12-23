@@ -197,9 +197,7 @@
 .reloadedProposalNote { margin-top: 8px; }
 .countItemList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
 .countItem { padding: 9px 11px; border-radius: 12px; border: 1px solid var(--t-rule); background: color-mix(in srgb, var(--t-surface) 84%, transparent); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.countItemHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
 .countItemWine { font-size: 13.5px; font-weight: 600; color: var(--t-ink); overflow-wrap: anywhere; }
-.countItemPlace { font-size: 11.5px; color: var(--t-ink-soft); overflow-wrap: anywhere; }
 .countItemQty { margin: 0; font: 500 12px/1.4 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--t-ink); overflow-wrap: anywhere; }
 .countReviewBox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 14px; border: 1px dashed var(--t-edge); background: color-mix(in srgb, var(--t-surface) 80%, transparent); }
 .reasonField { display: flex; flex-direction: column; gap: 5px; }

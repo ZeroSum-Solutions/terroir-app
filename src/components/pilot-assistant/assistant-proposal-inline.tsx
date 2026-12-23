@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { carryCountItems, countItemKey, countItemLabel, everyWineKnown } from "@/app/pilot/count/variance-review/count-items";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import {
-  COUNT_PROPOSAL_KIND, countBasisItemSchema, countDifference, countItemCode, countedThings, mlWords, proposalFailureMessage,
+  COUNT_PROPOSAL_KIND, countBasisItemSchema, countDifference, countedThings, mlWords, proposalFailureMessage,
   type AnyProposalSummary, type AnyProposalView, type CountProposalView,
 } from "@/domains/agents";
 import {
@@ -108,16 +109,22 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
   const fail = (message: string) => setProblem({ at: moment(), standing, message });
   const isCount = current.kind === COUNT_PROPOSAL_KIND;
   const countItems = hasCountItems(current) ? current.items : null;
-  const detailsReady = !isCount || countItems !== null;
+  const winesKnown = countItems === null || everyWineKnown(countItems);
+  /** A count is confirmed or undone only once it says which wines it is about, as on Today. */
+  const detailsReady = !isCount || (countItems !== null && winesKnown);
   const pending = current.status === "pending";
   const canUndo = current.canUndo && current.status === "executed" && current.undoState === "not_undone";
   const receivingMeta = current.kind === COUNT_PROPOSAL_KIND ? null : formatReceivingMeta(current);
 
-  async function handleLoadDetails() {
+  function handleLoadDetails() {
+    setLoadingDetail(true);
+    return readDetails();
+  }
+
+  async function readDetails() {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    setLoadingDetail(true);
     const readAt = moment();
     try {
       const outcome = await loadProposalDetail({ scope, proposalId: current.id, signal: controller.signal });
@@ -131,8 +138,13 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
     }
   }
 
+  // An answer lists the wines by name alone, so a card that can be decided looks up the rest once by itself.
+  const namesMissing = !winesKnown && (pending || canUndo);
+  const lookUpWines = useEffectEvent(async () => { if (namesMissing) await readDetails(); });
+  useEffect(() => void lookUpWines(), [current.id, namesMissing]);
+
   async function handleAction(action: ProposalDecisionAction) {
-    if (action === "confirm" && !detailsReady) return;
+    if (action !== "reject" && !detailsReady) return;
     if (action === "undo") undoKeyRef.current ??= createAssistantUuid();
     controllerRef.current?.abort();
     const controller = new AbortController();
@@ -154,7 +166,8 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
       setBusyAction(null);
       if (outcome.kind === "ok") {
         setReason("");
-        onUpdated(outcome.data.proposal);
+        const { proposal } = outcome.data;
+        onUpdated(isCount && proposal.kind === COUNT_PROPOSAL_KIND ? carryCountItems(current, proposal) : proposal);
         return;
       }
       fail(outcome.message);
@@ -183,31 +196,30 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
       {isCount ? (
         countItems ? (
           <ul className={styles.countItemList} aria-label="Counted items">
-            {countItems.map((item) => {
-              const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
-              const wine = item.wineName?.trim() || "Unknown wine";
-              const place = item.locationLabel?.trim() || "Place not named";
-              const code = countItemCode(item, countItems);
-              const tag = `${item.kind === "bottle" ? "open bottle" : "sealed bottles"}${code ? ` ${code}` : ""}`;
-              return (
-                <li key={key} className={styles.countItem}>
-                  <div className={styles.countItemHead}>
-                    <span className={styles.countItemWine}>{wine}</span>
-                    <span className={styles.countItemPlace}>{place} · {tag}</span>
-                  </div>
-                  <p className={styles.countItemQty}>{formatCountQuantities(item)}</p>
-                </li>
-              );
-            })}
+            {countItems.map((item) => (
+              <li key={countItemKey(item)} className={styles.countItem}>
+                <span className={styles.countItemWine}>{countItemLabel(item, countItems)}</span>
+                <p className={styles.countItemQty}>{formatCountQuantities(item)}</p>
+              </li>
+            ))}
           </ul>
         ) : (
           <div className={styles.countReviewBox}>
-            <p className={styles.proposalMeta}>Check the wines, places and amounts before you confirm.</p>
+            <p className={styles.proposalMeta}>Check the wines, places and amounts before you {canUndo ? "undo" : "confirm"}.</p>
             <PressButton tone="secondary" className={styles.glassActionBtn} busy={loadingDetail} disabled={busyAction !== null || loadingDetail} onClick={() => void handleLoadDetails()}>
               Check the amounts
             </PressButton>
           </div>
         )
+      ) : null}
+
+      {namesMissing ? (
+        <div className={styles.countReviewBox} role="status">
+          <p className={styles.proposalMeta}>The producer, vintage and size of these wines aren’t shown, so this can’t be {pending ? "confirmed" : "undone"} yet.</p>
+          <PressButton tone="secondary" className={styles.glassActionBtn} busy={loadingDetail} disabled={busyAction !== null || loadingDetail} onClick={() => void handleLoadDetails()}>
+            Check the wines again
+          </PressButton>
+        </div>
       ) : null}
 
       {current.failureCode ? (
@@ -242,7 +254,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
             </>
           ) : null}
           {canUndo ? (
-            <PressButton tone="danger" className={styles.compactActionBtn} busy={busyAction === "undo"} disabled={busyAction !== null} onClick={() => void handleAction("undo")}>
+            <PressButton tone="danger" className={styles.compactActionBtn} busy={busyAction === "undo"} disabled={busyAction !== null || !detailsReady} onClick={() => void handleAction("undo")}>
               Undo
             </PressButton>
           ) : null}
