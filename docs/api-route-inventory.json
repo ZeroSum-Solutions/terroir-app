@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatorVersion": 1,
   "sourceRoot": "src/app/api",
-  "routeFileCount": 138,
-  "discoveredOperationCount": 167,
+  "routeFileCount": 143,
+  "discoveredOperationCount": 172,
   "discoveredOperations": [
     {
       "operationId": "api:GET:/api/assistant",
@@ -523,6 +523,17 @@
       }
     },
     {
+      "operationId": "api:GET:/api/pilot/agent/conversations",
+      "method": "GET",
+      "path": "/api/pilot/agent/conversations",
+      "source": {
+        "file": "src/app/api/pilot/agent/conversations/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
       "operationId": "api:GET:/api/pilot/agent/conversations/{param}",
       "method": "GET",
       "path": "/api/pilot/agent/conversations/[id]",
@@ -618,6 +629,17 @@
         "file": "src/app/api/pilot/agent/turn/route.ts",
         "exportKind": "function-declaration",
         "localName": "POST",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/brief",
+      "method": "GET",
+      "path": "/api/pilot/brief",
+      "source": {
+        "file": "src/app/api/pilot/brief/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
         "moduleSpecifier": null
       }
     },
@@ -864,6 +886,17 @@
       }
     },
     {
+      "operationId": "api:GET:/api/pilot/purchasing",
+      "method": "GET",
+      "path": "/api/pilot/purchasing",
+      "source": {
+        "file": "src/app/api/pilot/purchasing/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
       "operationId": "api:POST:/api/pilot/receiving",
       "method": "POST",
       "path": "/api/pilot/receiving",
@@ -948,6 +981,17 @@
         "file": "src/app/api/pilot/receiving/lookup/route.ts",
         "exportKind": "function-declaration",
         "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:POST:/api/pilot/receiving/match",
+      "method": "POST",
+      "path": "/api/pilot/receiving/match",
+      "source": {
+        "file": "src/app/api/pilot/receiving/match/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "POST",
         "moduleSpecifier": null
       }
     },
@@ -1056,6 +1100,17 @@
       "path": "/api/pilot/stock/export",
       "source": {
         "file": "src/app/api/pilot/stock/export/route.ts",
+        "exportKind": "function-declaration",
+        "localName": "GET",
+        "moduleSpecifier": null
+      }
+    },
+    {
+      "operationId": "api:GET:/api/pilot/stock/open-age",
+      "method": "GET",
+      "path": "/api/pilot/stock/open-age",
+      "source": {
+        "file": "src/app/api/pilot/stock/open-age/route.ts",
         "exportKind": "function-declaration",
         "localName": "GET",
         "moduleSpecifier": null
