@@ -107,9 +107,6 @@ select ok(has_function_privilege('authenticated','public.pilot_stock_summary(uui
  and not has_function_privilege('anon','public.pilot_stock_summary(uuid,uuid,text,integer)','EXECUTE')
  and not has_function_privilege('service_role','public.pilot_stock_summary(uuid,uuid,text,integer)','EXECUTE'),
  'and still answers authenticated callers only');
-select is(pg_get_indexdef(to_regclass('public.physical_bottles_live_idx')),
- 'CREATE INDEX physical_bottles_live_idx ON public.physical_bottles USING btree (owner_tenant_id, venue_id, id) WHERE ((NOT retired) AND (status = ANY (ARRAY[''sealed''::text, ''open''::text])))',
- 'the live bottles of a venue have an index of their own');
 
 -- The policies the function repeats, word for word. If one of these fails, a policy changed: change the function with it.
 select is((select string_agg(tablename||'.'||policyname||' '||permissive||' '||regexp_replace(qual,'\s+',' ','g'),E'\n' order by tablename,policyname)

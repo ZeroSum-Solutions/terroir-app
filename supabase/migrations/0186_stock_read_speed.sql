@@ -1,12 +1,8 @@
 -- 0186: read a venue's live bottles in one answer with one access check, and an arrival lookup in the agent stock
 -- summary that a venue without statistics cannot slow down.
--- Additive for data. Requires 0154 (bottle view), 0152 (scope helpers) and 0174 (summary). No table, view or policy is
--- changed. One index and one function are added, and pilot_stock_summary is replaced with the same signature, rows and
--- grants.
---
--- LOCK: building physical_bottles_live_idx blocks writes to physical_bottles (opening, pouring, moving, setting up
--- bottles) until this migration commits. Reads go on. The runner applies a file in one transaction, so the index cannot
--- be built CONCURRENTLY; apply this when no service is running.
+-- Additive for data. Requires 0154 (bottle view), 0152 (scope helpers) and 0174 (summary). No table, view,
+-- policy or index is changed. One function is added, and pilot_stock_summary is replaced with the same signature, rows
+-- and grants.
 --
 -- 1. pilot_stock_live_bottles. The stock screen, Count and the export paged through pilot_stock_bottles. That view runs
 -- as the caller, so every bottle pays for the policies of five tables, about four scope checks each. A venue with 10,000
@@ -46,10 +42,6 @@ do $$begin
  or to_regprocedure('public.pilot_stock_summary(uuid,uuid,text,integer)') is null then
  raise exception using errcode='55000',message='STOCK_READ_SPEED_REQUIRES_0174';end if;
 end $$;
-
--- Finished bottles stay in the table for good; this index holds only the live ones.
-create index physical_bottles_live_idx on public.physical_bottles(owner_tenant_id,venue_id,id)
- where not retired and status in ('sealed','open');
 
 create function public.pilot_stock_live_bottles(p_business_id uuid,p_venue_id uuid,p_cap integer)
 returns jsonb language plpgsql stable security definer set search_path='' set plan_cache_mode='force_custom_plan' as $$

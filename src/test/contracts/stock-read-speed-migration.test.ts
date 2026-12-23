@@ -72,7 +72,7 @@ describe("migration 0186", () => {
   });
   it("removes everything it adds", () => {
     const names = (text: string, verb: string) => [...text.matchAll(new RegExp(`^${verb} (?:function|index) (?:public\\.)?(\\w+)`, "gm"))].map((m) => m[1]).sort();
-    expect(names(up, "create")).toEqual(["physical_bottles_live_idx", "pilot_stock_live_bottles"]);
+    expect(names(up, "create")).toEqual(["pilot_stock_live_bottles"]);
     expect(names(down, "drop")).toEqual(names(up, "create"));
   });
 });

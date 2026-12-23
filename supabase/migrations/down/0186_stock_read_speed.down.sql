@@ -1,8 +1,6 @@
--- Down 0186: remove the live bottle read and its index, and put 0174's stock summary back, word for word. None holds
--- data. The stock reader finds the function missing and pages the bottle view again, as it did before. Dropping the
--- index waits for, and briefly blocks, every use of physical_bottles.
+-- Down 0186: remove the live bottle read, and put 0174's stock summary back, word for word. None holds
+-- data. The stock reader finds the function missing and pages the bottle view again, as it did before.
 drop function public.pilot_stock_live_bottles(uuid,uuid,integer);
-drop index public.physical_bottles_live_idx;
 
 create or replace function public.pilot_stock_summary(p_business_id uuid,p_venue_id uuid,p_after text,p_limit integer)
 returns jsonb language plpgsql stable security invoker set search_path='' set plan_cache_mode='force_custom_plan' as $$
