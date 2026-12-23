@@ -86,6 +86,9 @@ create function pg_temp.late_count(n integer,p_target integer) returns void lang
  perform pg_temp.commit_count(n,p_target); exception when others then if sqlerrm<>'PHYSICAL_COUNT_DELIVERY_REVERSED' then raise; end if; end $$;
 -- The check itself, for the orders another rule refuses first.
 create function pg_temp.counted(p_key text) returns boolean language sql stable security definer as $$select stock_internal.receipt_counted('f1534000-0000-4000-8000-000000000001',pg_temp.receipt(p_key))$$;
+-- What the stock screen reads about an empty delivery, with the reader's own rights: it once had bottles, and was not taken back out.
+create function pg_temp.counts_again(p_key text) returns boolean language sql stable as $$select exists(select 1 from public.physical_bottles where lot_id=pg_temp.lot(p_key))
+ and exists(select 1 from public.receipts where id=pg_temp.receipt(p_key)) and not exists(select 1 from public.stock_movements where receipt_id=pg_temp.receipt(p_key) and kind='reverse')$$;
 create function pg_temp.operations(n integer) returns bigint language sql stable security definer as $$select count(*) from public.stock_operations where operation_key=pg_temp.k(n)$$;
 create function pg_temp.refused(p_command text,p_name text) returns text language sql as $$select throws_ok(p_command,'22023','STOCK_REVERSAL_UNAVAILABLE',p_name)$$;
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
@@ -145,6 +148,7 @@ select is(pg_temp.counted('none'),false,'nobody counted it yet');
 select pg_temp.recount(113,'none',0);
 select is(pg_temp.counted('none'),true,'a count of zero is a count');
 select pg_temp.refused($$select pg_temp.send(115,pg_temp.reverse('none'))$$,'a delivery counted to zero is not taken back out');
+select is(pg_temp.stock('none')||' '||pg_temp.counts_again('none'),'0 0 true','the screen can tell that it was set up and can be counted again');
 select lives_ok($$select pg_temp.recount(116,'none',3)$$,'a delivery counted to zero can be counted again');
 select is(pg_temp.stock('none'),'3 3','three bottles found again are in stock');
 -- An open bottle's level was counted.
@@ -159,7 +163,7 @@ select pg_temp.refused($$select pg_temp.send(126,pg_temp.reverse('open'))$$,'a d
 -- Without a count nothing changes, and an answered key keeps its answer after a count.
 select pg_temp.deliver(31,'plain',8);
 insert into correct_results values('plain-back',pg_temp.send(33,pg_temp.reverse('plain')));
-select is(pg_temp.stock('plain'),'0 0','a delivery nobody counted is taken back out');
+select is(pg_temp.stock('plain')||' '||pg_temp.counts_again('plain'),'0 0 false','a delivery nobody counted is taken back out, and is not offered for a count');
 select pg_temp.recount(34,'plain',0);
 select is(pg_temp.send(33,pg_temp.reverse('plain')),pg_temp.r('plain-back'),'the same key returns its first answer after a later count');
 select pg_temp.deliver(41,'typo',8);

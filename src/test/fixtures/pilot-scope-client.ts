@@ -29,7 +29,7 @@ export const FAKE_ACTOR = "50000000-0000-0000-0000-00000000000a";
 export function fakeQuery(result: FakeResult) {
   const chain: Record<string, unknown> = {};
   let after: [string, string] | null = null;
-  for (const method of ["select", "eq", "is", "order", "range"]) {
+  for (const method of ["select", "eq", "is", "in", "limit", "order", "range"]) {
     chain[method] = vi.fn(() => chain);
   }
   // Keyset readers terminate on an empty page, so a cursor must actually exclude the rows already read.

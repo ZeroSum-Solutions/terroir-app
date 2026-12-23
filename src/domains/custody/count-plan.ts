@@ -67,8 +67,8 @@ function planParts(units: CountPlan["targets"][]): CountPlan["targets"][] {
 }
 export function createCountPlan(input: StockWorkspace, uuid: () => string, observedAt: string): CountPlan {
   const data = parseStockWorkspace(input); const prepared = new Set([...data.bottles.map(row => row.bottle.lotId),
-    // Stock lists live bottles only: a lot whose bottles are all finished is still set up.
-    ...data.lots.filter(row => row.materializedCount > 0).map(row => row.lotId)]);
+    // Stock lists live bottles only: a lot whose bottles are all finished, or were counted away, is still set up.
+    ...data.lots.filter(row => row.materializedCount > 0 || row.countedToZero).map(row => row.lotId)]);
   const targets: CountPlan["targets"] = data.bottles.map(row => ({ key: `bottle:${row.bottle.bottleId}`, kind: "bottle", bottleId: row.bottle.bottleId,
     lotId: row.bottle.lotId, custodyLocationId: row.custodyLocationId, label: `${row.locationLabel} · ${row.identity.wineName}`,
     quantity: row.bottle.remainingMl, disposition: row.bottle.status === "open" ? "planned" : "excluded",

@@ -3,6 +3,7 @@ import { startTransition, useEffect, useRef, useState, type ReactNode } from "re
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { COUNTED_DELIVERY_WORDS } from "@/domains/agents/counted-delivery-words";
 import { correctionSubmissionSchema, type ReceiptHistoryRow } from "@/domains/pilot/receiving/history";
 import { readCorrectionState, saveCorrectionState, beginCorrectionOperation,advanceCorrectionOutcome,clearCorrectionOperation,type CorrectionState } from "@/domains/pilot/receiving/correction-recovery";
 import { receivingScopeSchema, type ReceivingScope } from "@/domains/pilot/receiving/review-draft";
@@ -68,7 +69,7 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
     const next=advanceCorrectionOutcome(scope,journal.submission,{status:outcome.kind==="confirmed"?"confirmed":outcome.kind==="rejected"?"rejected":"uncertain",...(outcome.kind==="confirmed"?{result:outcome.result}:{})});busyRef.current=false;
     if (epoch !== generation.current) return; setBusy(false); if(next)setState(next);else restoreStored();setBlocked(!next);
     setNotice(!next ? "This device couldn’t save the answer. Keep this page open and check again." : next.journal?.status === "confirmed" ? "The correction is recorded. The original receipt stays in the history."
-      : next.journal?.status === "rejected" ? "The correction was refused and stock didn’t change. Some of it may already be used, or counted since it arrived. If the number in stock is wrong, count it again."
+      : next.journal?.status === "rejected" ? `The correction was refused and stock didn’t change. Some bottles may have been used or counted since they arrived. ${COUNTED_DELIVERY_WORDS}`
         : access ? "You no longer have the right to correct receipts here, so we couldn’t check this one. It’s kept on this device."
           : "We didn’t get an answer. It may already be recorded, so don’t enter it again: use “Check and send again”.");
     if (next?.journal?.status === "confirmed" || next?.journal?.status === "rejected" || access) refresh(journal.submission.receiptId);
@@ -87,7 +88,7 @@ export function CorrectionPanel({ scope, canCorrect, canReplace, candidate, sear
       {journal.status === "rejected" ? <PressButton className="mt-sm" disabled={busy || blocked} onClick={() => { const receiptId = journal.submission.receiptId; if (clear()) refresh(receiptId); }}>Clear and reload receipts</PressButton> : null}</div> : null}
     {form ? <ActionIsland key={`${form.row.receiptId}:${chosen === form.row.receiptId}`} defaultOpen={chosen === form.row.receiptId} label="Correct a receipt" title="Correct a receipt" dirty={Boolean(pending)} blockedMessage="Clear the refused correction before closing this.">
       <p className="break-words text-control">{form.row.producerName} {form.row.wineName} · {bottles(form.row.packageCount, form.row.packageVolumeMl)} · {formatVenueTime(form.row.receivedAt) ?? "time not recorded"} · ref {shortRef(form.row.receiptId)}</p>
-      <p className="mt-xs text-control text-grey">The original receipt stays in the history. Bottles already opened or used can’t be corrected here. Once a delivery has been counted, at most its reference can change here: if the number is wrong, count it again; if the wine is wrong, count it as zero and receive the right one.</p>
+      <p className="mt-xs text-control text-grey">The original receipt stays in the history. Bottles already opened or used can’t be corrected here. {COUNTED_DELIVERY_WORDS}</p>
       <label className="mt-md block text-control">What needs to happen<SelectField className={INPUT} value={form.mode} disabled={locked} onChange={(event) => edit({ mode: event.target.value as "reverse" | "replace" })}><option value="reverse">Take it back out of stock</option>{canReplace ? <option value="replace">Take it back out and add the right wine instead</option> : null}</SelectField></label>
       {form.mode === "replace" ? <ReplacementFields key={form.row.receiptId} draft={form} locked={locked || !canReplace} candidate={candidate} search={search} original={original} edit={edit} /> : null}
       <label className="mt-sm block text-control">Why it’s being corrected<input className={INPUT} maxLength={1000} disabled={locked} value={form.reason} onChange={(event) => edit({ reason: event.target.value })} /></label><label className="mt-sm block text-control">Invoice or reference<input className={INPUT} maxLength={400} disabled={locked} value={form.sourceRef} onChange={(event) => edit({ sourceRef: event.target.value })} /></label><PressButton className="mt-md" tone="primary" busy={busy} disabled={locked || checking || !canCorrect || (form.mode === "replace" && !canReplace)} onClick={() => void send()}>Save correction</PressButton>

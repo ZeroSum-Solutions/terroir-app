@@ -182,7 +182,8 @@ describe("ProposalCard", () => {
 
   it("names a confirmed count as a reason a receipt can't be undone", async () => {
     await render(proposalView({ status: "executed", undoEligible: false, canUndo: false, result: executedResult() }));
-    expect(container.textContent).toContain("If a confirmed count includes them, undo that count first.");
+    expect(container.textContent).toContain("Once a delivery has been counted, it can’t be taken back or changed, not even its reference. Count what is really there. If it was the wrong wine, then receive the right one, but only bottles not yet counted as that wine.");
+    expect(container.textContent).not.toContain("undo that count first");
   });
 
   it("keeps Show cost after a failed read, and says no access only when the server does", async () => {

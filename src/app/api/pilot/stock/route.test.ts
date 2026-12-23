@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { exportWorkspace, id, scope } from "@/domains/custody/inventory-export.fixtures.test-helper";
 import { FINISHED_BOTTLES_MAX, STOCK_ROW_CAP, StockTooLargeError, stockTooLargeSchema, stockWorkspaceSchema, type StockWorkspace } from "@/domains/custody/stock-read";
-import { fakeScopeClient, fakeVenueGrant, type FakeResult } from "@/test/fixtures/pilot-scope-client";
+import { fakeQuery, fakeScopeClient, fakeVenueGrant, type FakeResult } from "@/test/fixtures/pilot-scope-client";
 import { GET } from "./route";
 
 const mock = vi.hoisted(() => ({ create: vi.fn(), read: vi.fn() }));
@@ -111,6 +111,20 @@ describe("GET stock final authority after the complete deferred read", () => {
     state.client.auth.getUser.mockResolvedValue({ data: { user: null }, error: null });
     state.waiting.resolve(state.stock);
     await expectNeutral(await state.response, 401, "Sign in required.");
+  });
+
+  it("tells the screen which empty delivery was counted to zero and can be counted again", async () => {
+    const state = heldRead();
+    await state.started;
+    const [first, ...others] = state.stock.lots;
+    const stock = { ...state.stock, bottles: state.stock.bottles.filter(row => row.bottle.lotId !== first.lotId), lots: [{ ...first, packageCount: 0, materializedCount: 0 }, ...others] };
+    const from = state.client.from.getMockImplementation()!;
+    state.client.from.mockImplementation((table: string) => table === "stock_lots" ? fakeQuery({ data: [{ id: first.lotId, bottles: [{ id: id(1) }],
+      disposition: { line: { receipt: { venue_id: scope.venueId, reversals: [] } } } }], error: null }) : from(table));
+    state.waiting.resolve(stock);
+    const response = await state.response;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ...stock, lots: [{ ...stock.lots[0], countedToZero: true }, ...others] });
   });
 
   it("returns a neutral 503 when the stock read fails", async () => {

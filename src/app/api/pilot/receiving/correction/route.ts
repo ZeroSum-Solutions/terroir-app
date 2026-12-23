@@ -4,6 +4,7 @@ import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-contex
 import { createAuthorityAdapter, type ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { createStockLedgerAdapter } from "@/adapters/pilot/receiving-ledger";
 import { correct, parseCorrectionCommand, isReceivingError } from "@/domains/pilot/receiving";
+import { COUNTED_DELIVERY_WORDS } from "@/domains/agents/counted-delivery-words";
 import { replacementCommandSchema, replaceReceipt } from "@/domains/pilot/receiving/replace";
 import { correctionSubmissionSchema, matchingCorrection, type CorrectionSubmission } from "@/domains/pilot/receiving/history";
 import { noteFailure } from "@/lib/observability/note-failure";
@@ -49,7 +50,7 @@ export async function POST(request: Request): Promise<Response> {
       if (error.code === "STOCK_PERMISSION_DENIED") return pilotJson("Correction access is not assigned.", 403);
       if (error.code === "STOCK_COMMAND_INVALID") return pilotJson("Check the correction details.", 400);
       if (["STOCK_OPERATION_CONFLICT", "STOCK_ALREADY_REVERSED", "STOCK_REVERSAL_UNAVAILABLE", "STOCK_RECEIPT_UNAVAILABLE", "STOCK_APPROVAL_UNAVAILABLE"].includes(error.code)) {
-        return Response.json({ code: error.code, message: "This correction was rejected. Stock may have been used or counted since, or the original receipt is unavailable in this scope. If the number in stock is wrong, count it again." }, { status: 409, headers: NO_STORE });
+        return Response.json({ code: error.code, message: `This correction was rejected. Stock may have been used or counted since, or the original receipt is unavailable in this scope. ${COUNTED_DELIVERY_WORDS}` }, { status: 409, headers: NO_STORE });
       }
     }
     return pilotJson("The correction could not be confirmed. Retry its retained identity.", 503);

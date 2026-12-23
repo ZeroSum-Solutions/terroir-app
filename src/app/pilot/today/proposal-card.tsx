@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { proposalFailureMessage, type ProposalView } from "@/domains/agents";
+import { COUNTED_DELIVERY_WORDS } from "@/domains/agents/counted-delivery-words";
 import { formatReceiptCost, receiptCostSchema } from "@/domains/pilot/receiving/cost";
 import { decisionState } from "./decision-state";
 import { loadCost, loadProposal, postDecision, type ActionOutcome, type VenueSelection } from "./today-api";
@@ -175,7 +176,7 @@ export function ProposalCard({ proposal, scope, onChange, onRead, canDecide = tr
       ) : null}
       {undoStockBlocked ? (
         <p role="status" className="rounded-lg border border-rule bg-surface-raised p-sm text-body-sm text-ink-soft">
-          Undo is unavailable because these bottles have been counted, moved, opened, or already reversed. If a confirmed count includes them, undo that count first.
+          Undo is unavailable because these bottles have been counted, moved, opened, or already reversed. {COUNTED_DELIVERY_WORDS}
         </p>
       ) : null}
       {undoPermissionBlocked ? (
