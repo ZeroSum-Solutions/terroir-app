@@ -6,7 +6,7 @@ import { POST as record } from "./route";
 import { POST as costDraft } from "./cost-draft/route";
 import { POST as correction } from "./correction/route";
 
-/** STOCK_CURRENCY_MISMATCH (0185) on every route that records, prepares or corrects a delivery. */
+/** STOCK_CURRENCY_MISMATCH (0185) on every route that records or prepares a delivery with a cost. A correction takes no cost. */
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const cost = { costMinor: "12345", currency: "USD", basis: "per_package" };
 const receipt = { operationKey: id(1), approvalId: id(2), packageId: id(3), packageCount: 6, packageVolumeMl: 750, sourceRef: "INV-42", expectedActorUserId: FAKE_USER };
@@ -47,8 +47,9 @@ describe.each(["record", "prepare"] as const)("a refused currency on %s", (step)
     expect(response.status).toBe(403); expect(await response.text()).not.toContain("EUR"); expect(fake.rpcCalls).toEqual([]);
   });
 });
-it("a correction answers it as a refusal, not as an unknown outcome", async () => {
-  client({ data: settings("EUR"), error: null });
-  const response = await correction(request("/correction", { mode: "reverse", operationKey: id(1), expectedActorUserId: FAKE_USER, receiptId: id(4), reason: "Wrong quantity", sourceRef: "COR-1" }));
-  expect(response.status).toBe(409); expect(await response.json()).toEqual({ code: "STOCK_CURRENCY_MISMATCH", message: EUR });
+it.each([["a cost", { cost }], ["an empty cost", { cost: null }], ["a private cost", { costRecord: { id: id(9), revision: 4 } }]])("a correction with %s is refused before anything is written", async (_name, extra) => {
+  const fake = client({ data: settings("EUR"), error: null }, { can_receive: true, can_correct: true, enter_cost: true, view_cost: true });
+  const replacement = { approvalId: id(2), packageId: id(3), packageCount: 6, packageVolumeMl: 750, ...extra };
+  const response = await correction(request("/correction", { mode: "replace", operationKey: id(1), expectedActorUserId: FAKE_USER, receiptId: id(4), reason: "Wrong quantity", sourceRef: "COR-1", replacement }));
+  expect(response.status).toBe(400); expect(await response.json()).toMatchObject({ message: "Check the correction details." }); expect(fake.rpcCalls).toEqual([]);
 });

@@ -13,7 +13,9 @@ const base = { operationKey: receivingId, expectedActorUserId: receivingId, rece
   reason: z.string().refine((value) => isLedgerText(value, 1000)), sourceRef: z.string().refine((value) => isLedgerText(value, 400)) };
 export const correctionSubmissionSchema = z.discriminatedUnion("mode", [
   z.strictObject({ mode: z.literal("reverse"), ...base }),
-  z.strictObject({ mode: z.literal("replace"), ...base, replacement: receiptSubmissionSchema.omit({ operationKey: true, expectedActorUserId: true, sourceRef: true }) }),
+  z.strictObject({ mode: z.literal("replace"), ...base, 
+    // A corrected receipt is recorded without a cost, so a sent one is refused rather than dropped.
+    replacement: receiptSubmissionSchema.omit({ operationKey: true, expectedActorUserId: true, sourceRef: true, cost: true, costRecord: true }) }),
 ]);
 export type CorrectionSubmission = z.infer<typeof correctionSubmissionSchema>;
 export const operationResultViewSchema = z.strictObject({ version: z.literal(1), operationId: receivingId, operationKey: receivingId,
