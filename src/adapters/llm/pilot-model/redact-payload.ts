@@ -1,4 +1,5 @@
 import { canonicalId, type AgentContext } from "@/domains/agents/context";
+import { wineFactReplies } from "@/domains/agents/conversation/read-labels";
 import { MODEL_FAULT_CODES, type ModelFaultCode, type TurnFailure } from "@/domains/agents/conversation/ports";
 import type { ModelInput, ModelMessage } from "@/domains/agents/model";
 import type { ToolRefusalCode } from "@/domains/agents/tools";
@@ -30,7 +31,7 @@ const MAX_FIELD_STRING = 400;
 const MAX_HISTORY_TEXT = 2000;
 
 const ALLOWED_TOOL_INPUT_KEYS = new Set([
-  "query", "volumeml", "vintage", "packagekind", "days", "openingat", "cutoff", "limit",
+  "query", "volumeml", "vintage", "packagekind", "days", "openingat", "cutoff", "limit", "openonly",
   ...ENTITY_ID_KEYS,
 ]);
 
@@ -134,6 +135,8 @@ function faultText(parsed: Record<string, unknown> | null): string | null {
   return JSON.stringify(FAULT_CODES.has(parsed.code) ? { error: parsed.error, code: parsed.code } : { error: parsed.error });
 }
 
+const WITHHELD_WINE_ANSWER = "This answer was about recorded wine facts, which are not shared here.";
+
 function redactMessage(
   message: ModelMessage,
   index: number,
@@ -142,6 +145,7 @@ function redactMessage(
   allowedClasses: ReadonlySet<AllowedDataClass>,
   messageToolMap: ReadonlyMap<number, string>,
   current: boolean,
+  wineAnswer: boolean,
 ): OutboundItem | null {
   const { callId } = message;
   if (message.role === "tool") {
@@ -167,7 +171,8 @@ function redactMessage(
     }
   }
   if (!allowedClasses.has("conversation_text")) return null;
-  const text = scrubString(message.text, registry, privateIds, current ? Infinity : MAX_HISTORY_TEXT);
+  // Data a venue keeps here stays here after it was said in an earlier answer too.
+  const text = wineAnswer ? WITHHELD_WINE_ANSWER : scrubString(message.text, registry, privateIds, current ? Infinity : MAX_HISTORY_TEXT);
   return { kind: "text", message: { role: message.role, text, ...(callId ? { callId } : {}) } };
 }
 
@@ -210,7 +215,8 @@ export function buildRedactedOutboundPayload(
   const place = placeLines(input.context, allowedClasses, registry);
   const placeChars = place.reduce((sum, line) => sum + line.length + 1, 0);
   const question = input.messages.findLastIndex((message) => message.role === "user");
-  const redacted = input.messages.map((message, i) => redactMessage(message, i, registry, privateIds, allowedClasses, messageToolMap, i === question));
+  const wineAnswers = allowedClasses.has("wine_facts") ? new Set<number>() : wineFactReplies(input.messages);
+  const redacted = input.messages.map((message, i) => redactMessage(message, i, registry, privateIds, allowedClasses, messageToolMap, i === question, wineAnswers.has(i)));
   const items = redacted.filter((item): item is OutboundItem => item !== null);
   const withheld = input.messages.flatMap((message, i) => (i > question && message.role === "tool" && message.callId && !redacted[i] ? [message.callId] : []));
   const fitted = fitMessages(items, Math.max(0, maxChars - placeChars));
