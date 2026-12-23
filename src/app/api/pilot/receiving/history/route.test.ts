@@ -26,7 +26,7 @@ describe("receipt history route", () => {
     expect(page.rows).toHaveLength(150); expect(page.nextCursor).not.toBeNull();
     expect(page.permissions).toEqual({ canReceive: false, canCorrect: false, canReplace: false });
     expect(mocks.decide).toHaveBeenCalledWith({ actorId: id(91), ...VENUE, required: ["can_receive", "can_correct"] });
-    const older = receiptHistoryPageSchema.parse(await (await ask(`?cursor=${page.nextCursor}`)).json());
+    const older = receiptHistoryPageSchema.parse(await (await ask(`?cursor=${encodeURIComponent(page.nextCursor!)}`)).json());
     expect(older.rows[0].receiptId).toBe(receiptId(1950));
   });
 
@@ -47,7 +47,7 @@ describe("receipt history route", () => {
   it("refuses another venue's page address and an unreadable request before reading anything", async () => {
     const { calls } = serve([historyLine(1, 1)]);
     const foreign = encodeHistoryCursor({ ...VENUE, venueId: id(77) }, { receivedAt: "2026-10-11T00:00:00+00:00", receiptId: receiptId(1) });
-    for (const query of [`?cursor=${foreign}`, "?cursor=nonsense", "?receiptId=1", "?from=yesterday", "?q=a&q=b"]) {
+    for (const query of [`?cursor=${encodeURIComponent(foreign)}`, "?cursor=nonsense", "?receiptId=1", "?from=yesterday", "?q=a&q=b"]) {
       const response = await ask(query); expect(response.status).toBe(400); expect((await response.json()).message).toMatch(/\.$/);
     }
     expect(calls).toEqual([]);

@@ -47,23 +47,19 @@ export function historyFilterProblem(filter: HistoryFilter): string | null {
   return null;
 }
 
-const cursorSchema = z.tuple([z.literal(1), receivingId, receivingId, timestamp, receivingId]);
+const cursorSchema = z.tuple([z.literal("1"), receivingId, receivingId, receivingId, timestamp]);
 
-/** Opaque to the browser. It names its venue so that a page address cannot be carried to another one. */
+/** The browser hands it back as it came. It names its venue so that a page address cannot be carried to another one. */
 export function encodeHistoryCursor(scope: PilotScope, position: HistoryPosition): string {
-  return btoa(JSON.stringify([1, scope.businessId.toLowerCase(), scope.venueId.toLowerCase(), position.receivedAt, position.receiptId]))
-    .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  return ["1", scope.businessId.toLowerCase(), scope.venueId.toLowerCase(), position.receiptId, position.receivedAt].join("~");
 }
 
 /** Null for anything that is not a cursor this venue was given. */
 export function decodeHistoryCursor(scope: PilotScope, text: string): HistoryPosition | null {
-  if (!/^[A-Za-z0-9_-]{1,400}$/.test(text)) return null;
-  try {
-    const parsed = cursorSchema.safeParse(JSON.parse(atob(text.replaceAll("-", "+").replaceAll("_", "/"))));
-    if (!parsed.success) return null;
-    const [, businessId, venueId, receivedAt, receiptId] = parsed.data;
-    return businessId === scope.businessId.toLowerCase() && venueId === scope.venueId.toLowerCase() ? { receivedAt, receiptId } : null;
-  } catch { return null; }
+  const parsed = cursorSchema.safeParse(text.split("~"));
+  if (!parsed.success) return null;
+  const [, businessId, venueId, receiptId, receivedAt] = parsed.data;
+  return businessId === scope.businessId.toLowerCase() && venueId === scope.venueId.toLowerCase() ? { receivedAt, receiptId } : null;
 }
 
 export type HistoryRequest = { filter: HistoryFilter; after: HistoryPosition | null };

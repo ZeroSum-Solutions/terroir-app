@@ -16,7 +16,7 @@ describe("page requests", () => {
     const cursor = encodeHistoryCursor(scope, at);
     expect(decodeHistoryCursor(scope, cursor)).toEqual(at);
     expect(decodeHistoryCursor({ ...scope, venueId: uuid(3) }, cursor)).toBeNull(); expect(decodeHistoryCursor({ ...scope, businessId: uuid(3) }, cursor)).toBeNull();
-    for (const broken of ["", "x", cursor.slice(1), btoa('[1,"a"]'), btoa(JSON.stringify([1, scope.businessId, scope.venueId, 'x",receipt_id.gt.0', uuid(9)]))]) expect(decodeHistoryCursor(scope, broken)).toBeNull();
+    for (const broken of ["", "x", cursor.slice(1), `${cursor}~1`, encodeHistoryCursor(scope, { ...at, receivedAt: 'x",receipt_id.gt.0' }), encodeHistoryCursor(scope, { ...at, receiptId: "1),(" })]) expect(decodeHistoryCursor(scope, broken)).toBeNull();
   });
   it("reads back what the screen asks for", () => {
     const filter = { search: "Émile 2019", from: "2026-10-01T00:00:00.000Z", before: "2026-10-02T00:00:00.000Z", receiptId: uuid(9) };
