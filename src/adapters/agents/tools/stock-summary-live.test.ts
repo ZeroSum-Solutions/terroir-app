@@ -7,10 +7,10 @@
 //     the full bottle read;
 //   - the same venue at exactly 1,001 and exactly 10,000 live bottles: the full
 //     read returns each one, in order, from the function of migration 0186;
-//   - the same venue grown to 50,000 synthetic bottles: the full read refuses
-//     (more than 10,000 bottles) as too large, which needs migration 0186;
-//     the summary answers, and the 95th percentile of
-//     the agent stock read stays under one second.
+//   - the same venue grown to at least 50,000 tracked bottles, 49,990 of them
+//     live: the full read refuses (more than 10,000 bottles) as too large, which
+//     needs migration 0186; the summary answers, and the 95th percentile of the
+//     agent stock read stays under one second.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>`, which holds the
 // stack lock, verifies the local stack and hands over RUN_PILOT_FRESH_LIVE_TESTS=1,
@@ -27,6 +27,7 @@
 import { describe, expect, test } from "vitest";
 
 import { readStockSummary } from "@/adapters/pilot/stock-query/stock-summary";
+import { SUMMARY_MISSING } from "@/adapters/pilot/stock-query/stock-venue.test-helper";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { StockTooLargeError } from "@/domains/custody/stock-read";
@@ -42,7 +43,7 @@ const NOW = new Date("2026-06-15T12:00:00.000Z");
 const now = () => NOW;
 /**
  * The most bottles in a lot. The projection check of 0154 rescans a lot's bottles for every bottle written, so making a
- * lot costs time in proportion to the square of its size: 250 per lot seeds 50,000 bottles in minutes, not an hour.
+ * lot costs time in proportion to the square of its size: 250 per lot seeds the large venue in minutes, not an hour.
  */
 const PER_LOT = 250;
 /**
@@ -68,7 +69,7 @@ function fullReadClient(client: ReceivingDb): ReceivingDb {
   return {
     from: (real.from as (view: string) => unknown).bind(client),
     rpc: (name: string, args: Record<string, unknown>) => name === "pilot_stock_summary"
-      ? Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public.pilot_stock_summary(p_after)" } })
+      ? Promise.resolve({ data: null, error: SUMMARY_MISSING })
       : real.rpc.call(client, name, args),
   } as unknown as ReceivingDb;
 }
@@ -163,7 +164,7 @@ function percentile(values: number[], share: number): number {
 }
 
 describe.skipIf(!runLive).sequential("agent stock summary in the database (live)", () => {
-  test("the same answers as the full read on a small venue; 50,000 bottles answered with p95 under a second", async () => {
+  test("the same answers as the full read on a small venue; at least 50,000 tracked bottles answered with p95 under a second", async () => {
     await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
       const business = seeded.ids.businesses.a;
       const { a1 } = seeded.ids.venues;
@@ -239,7 +240,7 @@ end $more$;`);
         expect(noted.asked.filter((name) => name !== "stock_balances")).toEqual(["pilot_stock_live_bottles", "pilot_stock_live_bottles"]);
       };
 
-      // The large venue: 50,000 bottles in all, 40 opened and 10 of them closed again.
+      // The large venue: at least 50,000 tracked bottles, 49,990 of them live once 40 are opened and 10 of those closed again.
       const seedStarted = Date.now();
       grow(TO_1001);
       await readsExactly(1_001);
@@ -259,7 +260,9 @@ end $more$;`);
       // The full read refuses at this size because the venue is too large, not because it ran out of time. (The stock route
       // turns that error into a 413: route.test.ts.) Without migration 0186 it times out first, and this fails.
       const fullStarted = Date.now();
-      await expect(readPhysicalStock(db, custodyScope(scope), now)).rejects.toBeInstanceOf(StockTooLargeError);
+      const over = notingClient(db);
+      await expect(readPhysicalStock(over.client, custodyScope(scope), now)).rejects.toBeInstanceOf(StockTooLargeError);
+      expect(over.asked).toEqual(["pilot_stock_live_bottles"]);
       console.log(`stock summary live: full read refused after ${Date.now() - fullStarted} ms`);
       expect("refused" in await outcome(() => createStockReadPort(fullDb, now).readStock(scope))).toBe(true);
       const large = await summaryOf(db, scope);
