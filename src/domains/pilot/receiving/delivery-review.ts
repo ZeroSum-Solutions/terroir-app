@@ -96,6 +96,8 @@ export function releaseDeliveryRow(row: DeliveryRow): DeliveryRow {
   if (row.status !== "prepared") throw new Error("delivery_release_unavailable");
   return deliveryRowSchema.parse({ ...row, status: "review", submission: null, confirmedRevision: null, revision: row.revision + 1 });
 }
+/** The same for a row whose wine can't be saved any more: it goes back to review without that wine and its key, in one step. */
+export function rechooseDeliveryRow(row: DeliveryRow): DeliveryRow { return editDeliveryRow(releaseDeliveryRow(row), { candidate: null, operationKey: null }); }
 export function zeroDeliveryRow(row: DeliveryRow): DeliveryRow {
   if (row.status !== "review" || row.accepted !== "0" || row.confirmedRevision !== row.revision || deliveryIssues(row).length) throw new Error("delivery_review_incomplete");
   return { ...row, status: "zero" };
