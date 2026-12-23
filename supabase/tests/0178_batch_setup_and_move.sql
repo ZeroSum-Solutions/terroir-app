@@ -65,10 +65,10 @@ create function pg_temp.balance_at(p_place uuid) returns bigint language sql sec
  and l.package_id='f1537300-0000-4000-8000-000000000001'$$;
 create function pg_temp.sealed_total() returns bigint language sql security definer as $$select coalesce(sum(b.quantity),0)::bigint from public.stock_balances b
  join public.stock_accounts a on a.id=b.account_id where b.owner_tenant_id='f1534000-0000-4000-8000-000000000001' and a.kind='available_sealed'$$;
-create function pg_temp.kept(p_kind text) returns text language sql security definer as $$select concat_ws(' ',
- (select count(*) from public.stock_operations where kind=p_kind),
- (select count(*) from public.stock_movements m join public.stock_operations s on s.id=m.operation_id where s.kind=p_kind),
- (select count(*) from public.physical_stock_events e join public.stock_operations s on s.id=e.operation_id where s.kind=p_kind))$$;
+create function pg_temp.kept(p_kind text) returns text language sql security definer as $$with mine as (select id from public.stock_operations
+ where kind=p_kind and owner_tenant_id='f1534000-0000-4000-8000-000000000001') select concat_ws(' ',(select count(*) from mine),
+ (select count(*) from public.stock_movements m join mine on mine.id=m.operation_id),
+ (select count(*) from public.physical_stock_events e join mine on mine.id=e.operation_id))$$;
 create function pg_temp.set_up_bottles() returns bigint language sql security definer as $$select count(*) from public.physical_bottles where owner_tenant_id='f1534000-0000-4000-8000-000000000001'$$;
 -- The bottles a batch of p_count must take from a place: oldest delivery first, then the bottles of a lot in order.
 create function pg_temp.next_bottles(p_place uuid,p_count integer) returns jsonb language sql security definer as $$select jsonb_agg(id order by position) from
