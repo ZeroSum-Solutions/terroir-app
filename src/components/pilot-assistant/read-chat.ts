@@ -4,11 +4,12 @@ import {
   type AssistantApiErrorOutcome, type AssistantApiOutcome, type AssistantScope, type ReloadConversationData,
 } from "./assistant-api";
 import { CARD_DEADLINE_MS, READ_DEADLINE_MS, TOOK_TOO_LONG, withinDeadline } from "./deadline";
+import { moment } from "./decision-order";
 
 /** A chat by its id, or by the key this browser started it with when its id never arrived. */
 export type ChatTarget = { id: string; startKey?: string } | { id?: undefined; startKey: string };
-/** A chat as the server holds it, with the full proposals of the turns that were being waited for. */
-export type ShownChat = { chat: ReloadConversationData; proposals: AnyProposalView[] };
+/** A chat as the server held it when it was asked at `asOf`, with the full proposals of the turns that were being waited for. */
+export type ShownChat = { chat: ReloadConversationData; proposals: AnyProposalView[]; asOf: number };
 
 /** One full proposal, or null when it can't be loaded in time: its turn still says where to confirm it. */
 export async function proposalCard(proposalId: string, scope: AssistantScope, signal: AbortSignal): Promise<AnyProposalView | null> {
@@ -29,10 +30,10 @@ export async function proposalsOf(
 export async function readChat(params: {
   scope: AssistantScope; target: ChatTarget; waitingIn: (id: string) => readonly number[]; signal: AbortSignal;
 }): Promise<({ kind: "ok" } & ShownChat) | AssistantApiErrorOutcome> {
-  const { scope, target, waitingIn, signal } = params;
+  const { scope, target, waitingIn, signal } = params, asOf = moment();
   const read = await withinDeadline(signal, READ_DEADLINE_MS, TOOK_TOO_LONG, (within) => findChat(scope, target, within));
   if (read.kind !== "ok") return read;
-  return { kind: "ok", chat: read.data, proposals: await proposalsOf(read.data, waitingIn(read.data.conversation.id), scope, signal) };
+  return { kind: "ok", asOf, chat: read.data, proposals: await proposalsOf(read.data, waitingIn(read.data.conversation.id), scope, signal) };
 }
 
 async function findChat(scope: AssistantScope, target: ChatTarget, signal: AbortSignal): Promise<AssistantApiOutcome<ReloadConversationData>> {

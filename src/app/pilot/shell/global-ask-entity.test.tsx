@@ -157,14 +157,14 @@ describe("asking about what is on screen", () => {
     await open(CHAT);
     expect(container.textContent).toContain("Reply 1.");
     expect(chip()).toBe("Service");
-    // Asked again in a chat of its own, answered there, and the answer lost on the way.
+    // Nobody knows whether it arrived, so asked again it goes under its own key. It is answered, and the answer lost on the way.
     await click("New chat");
     chats.turn.mockImplementationOnce((body) => {
       chats.held.set(LOST, { chat: { ...pastChat(LOST, message), startKey: String(body.startKey) }, turns: [storedTurn(1, { personText: message })] });
       return jsonResponse({ message: "Unavailable." }, 503);
     });
     await click("Which bottles are open?");
-    expect(chats.sent("POST", "/api/pilot/agent/turn")[1].body?.startKey).not.toBe(startKey);
+    expect(chats.sent("POST", "/api/pilot/agent/turn")[1].body?.startKey).toBe(startKey);
     expect(chip()).toBe("Service");
     await open(LOST);
     expect(chip()).toBe("Service · Reserve, 2021, Bin A5");
