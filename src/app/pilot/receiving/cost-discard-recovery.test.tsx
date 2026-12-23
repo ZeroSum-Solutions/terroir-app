@@ -122,6 +122,8 @@ function delayCostChecks() {
   vi.mocked(fetch).mockImplementation(async (raw, init) => { const answer = await server(raw, init); if (String(raw).includes("/cost-draft") && !init?.body) { asked++; await wait; } return answer; });
   return { asked: () => asked, arrive: async () => { await act(async () => arrive()); await settle(); } };
 }
+const UNFINISHED = "The unsent cost was discarded, but this browser couldn’t open its row for changes again. Finish discarding before you go on.";
+const CHANGED = "This receipt changed in another window. Reload this page before you go on.";
 const ways = [["a reload", reload], ["trying again", tryAgain]] as const;
 
 beforeEach(() => {
@@ -158,8 +160,13 @@ describe("a cost discard whose answer was lost", () => {
   });
   it.each([["row", "setItem", ":delivery:"], ["pointer", "removeItem", "private-record"]] as const)("goes on without a reload once the browser keeps the %s change", async (_what, method, part) => {
     await loseDiscardAnswer(); const allow = refuse(method, part); expect(await tryAgain()).toBe(false); allow();
-    if (value.delivery.blocked) await act(async () => { value.delivery.retryRetention(); });
-    await settle(); expect(await tryAgain()).toBe(true); await expectFreshReview();
+    expect(await tryAgain()).toBe(true); await expectFreshReview();
+  });
+  it.each([["a reload", async () => {}], ["coming back to the page", async () => requestPilotVisibilityCheck()]] as const)("can be finished on the page when the row wasn’t kept after %s, and isn’t called an access problem", async (_name, then) => {
+    await loseDiscardAnswer(); const allow = refuse("setItem", ":delivery:"); await unmount();
+    const late = delayCostChecks(); await mount(); await act(then); await settle(); await late.arrive();
+    expect(value.accessSuspended).toBe(false); expect(value.cost.verification).toBe("verified"); expect(value.notice).toBe(UNFINISHED); expect(keptRow().status).toBe("prepared"); expect(pointer()).not.toBeNull();
+    allow(); expect(await tryAgain()).toBe(true); await expectFreshReview();
   });
   it("leaves the row alone when another tab already opened it, and sends nothing from the old tab", async () => {
     await loseDiscardAnswer(); const oldTab = root!; let old = value;
@@ -198,7 +205,7 @@ describe("a cost discard whose answer arrives", () => {
     await act(async () => value.confirm(event)); expect(stock).toEqual([]);
     allow(); await reload(); await expectFreshReview();
     expect(ok).toBe(false); expect(left).not.toBeNull(); expect(blocked).toBe(true);
-    expect(told).toBe("The unsent cost was discarded, but this browser couldn’t open its row for changes again. Finish discarding before you go on.");
+    expect(told).toBe(UNFINISHED);
   });
   it("asks for the numbers again when the page dies between the two saves", async () => {
     await prepareSix("lost"); const writes = dieAfterOneWrite(); await discard(); await unmount(); restoreStorage(); expect(writes()).toBe(1);
@@ -210,8 +217,10 @@ describe("a cost discard whose answer arrives", () => {
     allow(); await reload(); await expectFreshReview();
   });
   it("goes on without a reload once the browser keeps the opened row", async () => {
-    await prepareSix("lost"); const allow = refuse("setItem", ":delivery:"); expect(await discard()).toBe(false); allow();
-    await act(async () => { value.delivery.retryRetention(); }); await settle(); expect(await tryAgain()).toBe(true); expect(value.notice).toBe("The unsent cost was discarded."); await expectFreshReview();
+    await prepareSix("lost"); const allow = refuse("setItem", ":delivery:"); expect(await discard()).toBe(false); 
+    expect(value.cost).toMatchObject({ record: { state: "abandoned" }, boundPending: false, hasBoundPending: false }); expect(value.pending).toBeNull(); expect(value.costOpen).toBe(false);
+    await act(async () => requestPilotVisibilityCheck()); await settle(); expect(value.accessSuspended).toBe(false); expect(value.notice).toBe(UNFINISHED);
+    allow(); expect(await tryAgain()).toBe(true); expect(value.notice).toBe("The unsent cost was discarded."); await expectFreshReview();
   });
 });
 
@@ -253,5 +262,39 @@ describe("a cost discard with a second window open", () => {
     await act(async () => { expect(await other.value.cost.retryRetention()).toBe(false); }); await settle();
     expect(keptRow().status).toBe("prepared"); expect(pointer()).not.toBeNull(); expect(other.value.recoveryBlocked).toBe(true);
     await closeAll(); await mount(); await expectFreshReview();
+  });
+  /** The first window discards the cost and sends the receipt again with a new one, without an answer. */
+  const sendAnotherCost = async () => {
+    await act(async () => value.delivery.confirm()); await act(async () => value.cost.enable()); await act(async () => value.cost.setAmount("25.00")); await act(async () => value.cost.setConfirmed(true));
+    await sendSix("lost"); return { kept: pointer(), row: stored(":delivery:") };
+  };
+  it("doesn’t put an older state of the same cost back when the other window’s first check is answered late", async () => {
+    await enterSix(); const late = delayCostChecks(), other = await openSecond(); await sendSix("lost"); const kept = pointer();
+    await late.arrive(); expect(pointer()).toBe(kept); expect(other.value.notice).toBe(CHANGED); expect(other.value.recoveryBlocked).toBe(true);
+  });
+  it("opens the row when the copy without a cost belongs to another receipt", async () => {
+    await loseDiscardAnswer(); expect(preparePendingReceipt(scope, candidate, { ...keptRow().submission, operationKey: id(77) })).not.toBeNull();
+    expect(await tryAgain()).toBe(true); expect(keptRow()).toMatchObject({ status: "review", submission: null, confirmedRevision: null }); expect(pointer()).toBeNull();
+  });
+  it("discards nothing from a window whose cost was already replaced in another one", async () => {
+    await prepareSix("lost"); const other = await openSecond(); await act(async () => { expect(await value.cost.abandon()).toBe(true); });
+    const now = await sendAnotherCost(); await act(async () => { expect(await other.value.cost.abandon()).toBe(false); });
+    expect(other.value.notice).toBe(CHANGED); expect(other.value.recoveryBlocked).toBe(true); expect(pointer()).toBe(now.kept); expect(stored(":delivery:")).toBe(now.row); expect(record?.state).toBe("prepared");
+  });
+  it("ignores a late answer to a discard once another window went on with a new cost", async () => {
+    await prepareSix("lost"); const other = await openSecond(); let arrive = () => {}; const wait = new Promise<void>(resolve => { arrive = resolve; });
+    vi.mocked(fetch).mockImplementationOnce(server).mockImplementationOnce(async (raw, init) => { const answer = await server(raw, init); await wait; return answer; });
+    let done: Promise<boolean>; await act(async () => { done = other.value.cost.abandon(); }); await settle(); expect(record?.state).toBe("abandoned");
+    expect(await tryAgain()).toBe(true); const now = await sendAnotherCost();
+    await act(async () => { arrive(); expect(await done).toBe(false); }); expect(other.value.notice).toBe(CHANGED); expect(other.value.cost.draft).toBeNull();
+    expect(pointer()).toBe(now.kept); expect(stored(":delivery:")).toBe(now.row);
+  });
+  it("doesn’t keep its own unsaved cost over the one another window added", async () => {
+    await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event)); const other = await openSecond();
+    vi.mocked(fetch).mockImplementation(async (raw, init) => String(raw).includes("/cost-draft") && init?.body ? response({}, 503) : server(raw, init));
+    await act(async () => other.value.cost.enable()); expect(other.value.cost.blocked).toBe(true); expect(records.size).toBe(0);
+    vi.mocked(fetch).mockImplementation(server); await act(async () => value.cost.enable()); const kept = pointer(); expect(kept).not.toBeNull();
+    await act(async () => { expect(await other.value.cost.retryRetention()).toBe(false); });
+    expect(pointer()).toBe(kept); expect(records.size).toBe(1); expect(other.value.notice).toBe(CHANGED);
   });
 });

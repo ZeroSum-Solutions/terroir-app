@@ -35,6 +35,12 @@ describe("C8 cost review licensed controls", () => {
     const open = await render(view({ draft, record: record("prepared"), abandon }), true); const button = open.host.querySelector("button")!;
     expect(button.textContent).toBe("Discard if not in stock"); expect(open.host.textContent).toContain("isn’t confirmed as in stock yet"); expect(open.host.textContent).not.toContain("haven’t been saved to stock"); expect(button.disabled).toBe(false); await act(async () => button.click()); expect(abandon).toHaveBeenCalledTimes(1); await act(async () => open.root.unmount());
   });
+  it("offers to finish a discard, and doesn’t say the cost isn’t kept", () => {
+    const draft = { ...upgradeCostDraft({ version: 1, scope, query: "", packageCount: "1", sourceRef: "", attempt: null }), costAmount: "12.00" };
+    const record = { id, revision: 3, state: "abandoned", scope, draft, submission: null } as unknown as ReturnType<typeof useReceivingCost>["record"];
+    const shown = renderToStaticMarkup(<ReceivingCostReview cost={view({ draft, record, blocked: true, retentionUncertain: true })} disabled />);
+    expect(shown).toContain("Finish discarding"); expect(shown).not.toContain("kept yet"); expect(shown).not.toContain("Try keeping the cost again"); expect(shown).not.toContain("12.00");
+  });
   it("carries basis and null/zero distinction through the authorized acknowledgement label", () => {
     const submission = { operationKey: id, approvalId: id, packageId: id, packageCount: 1, packageVolumeMl: 750, sourceRef: "ref", expectedActorUserId: id };
     expect(renderToStaticMarkup(<ReceivingCostAcknowledgement canonical={JSON.stringify({ ...submission, cost: { costMinor: "0", currency: "JPY", basis: "per_package" } })} />)).toContain("JPY 0 per package");

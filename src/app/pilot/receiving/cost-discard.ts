@@ -6,6 +6,8 @@ import { readPendingReceipt } from "./pending-receipt";
 
 export const DISCARD_UNFINISHED = "The unsent cost was discarded, but this browser couldn’t open its row for changes again. Finish discarding before you go on.";
 export const CHANGED_ELSEWHERE = "This receipt changed in another window. Reload this page before you go on.";
+/** Nothing can go on before these are dealt with, so an older message never hides them. */
+export const comesFirst = (notice: string | null) => notice === DISCARD_UNFINISHED || notice === CHANGED_ELSEWHERE;
 export class CostChangedElsewhere extends Error { constructor() { super("cost_changed_elsewhere"); this.name = "CostChangedElsewhere"; } }
 
 /** An answer about a cost counts only while the pointer is still the one it was asked about. Another window may have moved on since. */
