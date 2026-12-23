@@ -73,13 +73,14 @@ export function unconfirmedLots(data: StockWorkspace, pending: BatchRequest | nu
   const unsure = lotsOf(pending);
   return unsure.size ? notSetUp(data).filter(lot => unsure.has(lot.lotId)) : [];
 }
-/** Only set-up bottles move, oldest delivery first. Says when one that isn't set up is older, or may be. */
-export function olderNotSetUp(data: StockWorkspace, packageId: string, placeId: string): "none" | "older" | "unknown" {
+/** Only set-up bottles move, oldest delivery first. Says when one that isn't set up is older, or may be. Those in an unanswered request are left out. */
+export function olderNotSetUp(data: StockWorkspace, packageId: string, placeId: string, pending: BatchRequest | null = null): "none" | "older" | "unknown" {
+  const unsure = lotsOf(pending);
   const received = new Map(data.lots.map(lot => [lot.lotId, lot.receivedAt]));
   const ready = new Set(data.bottles.filter(row => row.identity.packageId === packageId && row.custodyLocationId === placeId && row.bottle.status === "sealed").map(row => row.bottle.lotId));
   let answer: "none" | "unknown" = "none";
   for (const lot of notSetUp(data)) {
-    if (lot.identity.packageId !== packageId || lot.custodyLocationId !== placeId) continue;
+    if (unsure.has(lot.lotId) || lot.identity.packageId !== packageId || lot.custodyLocationId !== placeId) continue;
     for (const lotId of ready) {
       const other = received.get(lotId);
       if (!lot.receivedAt || !other) answer = "unknown";
@@ -88,8 +89,7 @@ export function olderNotSetUp(data: StockWorkspace, packageId: string, placeId: 
   }
   return answer;
 }
-/** One request per 50 deliveries or 1000 bottles. Each request is all or nothing on its own. */
-export function createSetupRequests(actorUserId: string, scope: CustodyScope, lots: readonly StockLot[], uuid: () => string): BatchRequest[] {
+function setupBatches(lots: readonly StockLot[]): string[][] {
   const batches: string[][] = [];
   let bottles = 0;
   for (const lot of [...lots].sort((a, b) => a.lotId < b.lotId ? -1 : a.lotId > b.lotId ? 1 : 0)) {
@@ -98,7 +98,13 @@ export function createSetupRequests(actorUserId: string, scope: CustodyScope, lo
     if (last && last.length < SETUP_LOTS_MAX && bottles + lot.packageCount <= SETUP_BOTTLES_MAX) { last.push(lot.lotId); bottles += lot.packageCount; }
     else { batches.push([lot.lotId]); bottles = lot.packageCount; }
   }
-  return batches.map(lotIds => batchRequestSchema.parse({ version: 1, actorUserId, scope, operationKey: uuid(), action: "setup", command: { version: 1, lotIds } }));
+  return batches;
+}
+/** How many requests setting these up takes, so a person knows before pressing. */
+export const setupSteps = (lots: readonly StockLot[]) => setupBatches(lots).length;
+/** One request per 50 deliveries or 1000 bottles. Each request is all or nothing on its own. */
+export function createSetupRequests(actorUserId: string, scope: CustodyScope, lots: readonly StockLot[], uuid: () => string): BatchRequest[] {
+  return setupBatches(lots).map(lotIds => batchRequestSchema.parse({ version: 1, actorUserId, scope, operationKey: uuid(), action: "setup", command: { version: 1, lotIds } }));
 }
 
 export type BatchMoveInput = { quantity: number; destinationPlaceId: string; reason: string };

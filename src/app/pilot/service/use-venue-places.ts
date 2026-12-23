@@ -3,9 +3,11 @@ import {useWorkspaceAccess,useWorkspaceAllowed} from "./workspace-access";
 import {isPilotVisibilityCheck} from "@/lib/pilot/navigation-events";
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import type {CustodyScope} from "@/domains/custody/contract";
+import {takeStockTurn} from "@/domains/custody/stock-turn";
 import {createVenueMoveRequest,createVenuePlaceRequest,type VenuePlacesWorkspace} from "@/domains/custody/venue-place-contract";
 import {verifiedVenuePlaceSnapshot,captureVenuePlaceSnapshot,assertPendingVenuePlace,beginVenuePlaceSnapshot,settleVenuePlaceSnapshot,saveVenuePlaceDraft,clearVenuePlace,venuePlaceDraftDirty,type VenuePlaceSnapshot,type VenuePlaceDraft,type VenuePlaceRecovery} from "@/domains/custody/venue-place-recovery";
 import {captureWorkflowAdmission,assertWorkflowAdmissionCurrent,verifyWorkflowAdmissionDigests,type LocalServiceWork} from "@/domains/custody/workflow-admission";
+import {BATCH_WAITING,TAB_BUSY,placeMoveWaits} from "./batch-move/other-work";
 import {loadVenuePlaces,submitVenuePlace} from "./venue-places-api";
 export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLocked:boolean,onCommitted:()=>void,getServiceWork?:()=>LocalServiceWork,authority?:VenuePlacesWorkspace){
  const accessCurrent=useWorkspaceAccess(),allowed=useWorkspaceAllowed();
@@ -38,10 +40,15 @@ export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLoc
   const s=state.current,original=snapshot.current;
   if(!accessCurrent()||!current||!s||!original||sending.current||loadingRef.current||blocked||externalLocked)return;
   const generation=epoch.current;sending.current=true;setBusy(true);
+  // One tab at a time looks at what this device keeps, saves its change and starts sending it.
+  const turn=await takeStockTurn(actorUserId,scope);let dispatched=false;
   try{
+   if(!accessCurrent()||generation!==epoch.current)return;
+   if(turn.state==="busy"){setNotice(TAB_BUSY);return;}
    let retained=original,request=s.journal?.status==="uncertain"?s.journal.request:null;
    if(!request){
     if(s.journal||!confirmed)return;
+    if(placeMoveWaits(actorUserId,scope,s.draft)){setNotice(BATCH_WAITING);return;}
     request=prepare(s.draft,current.workspace);
     if(!request){setConfirmed(false);setNotice("This can’t be sent as it is, and nothing was sent. Refresh places, then choose again.");return;}
    }
@@ -59,16 +66,17 @@ export function useVenuePlaces(actorUserId:string,input:CustodyScope,externalLoc
    const outcome=await submitVenuePlace(exactRequest,body=>{
     if(!accessCurrent()||generation!==epoch.current||externalLock.current||retained.raw===null)return false;
     assertWorkflowAdmissionCurrent(admission,window.localStorage,makeFrame(),retained.raw);
-    assertPendingVenuePlace(retained,exactRequest,body);return true;
+    assertPendingVenuePlace(retained,exactRequest,body);dispatched=true;turn.release();return true;
    });
    // Cross-workflow checks are transport admission only. Valid dispatched ACKs
    // still settle their own exact token if the same identity remains active.
    if(!accessCurrent()||generation!==epoch.current)return;if(outcome.status==="blocked")throw new Error("dispatch_blocked");
-   const next=settleVenuePlaceSnapshot(retained,exactRequest,outcome);if(!next)throw new Error("retained");restore(next.value,next);
+   const settling=await takeStockTurn(actorUserId,scope);
+   try{if(!accessCurrent()||generation!==epoch.current)return;const next=settleVenuePlaceSnapshot(retained,exactRequest,outcome);if(!next)throw new Error("retained");restore(next.value,next);}finally{settling.release();}
    if(outcome.status==="confirmed")onCommitted();
-  }catch{if(accessCurrent()&&generation===epoch.current){setBlocked(true);setNotice("Something changed while this was being sent, so it may not have gone through. Your text is still here. Reload the page to check.");}}
+  }catch{if(accessCurrent()&&generation===epoch.current){setBlocked(true);setNotice(dispatched?"Something changed while this was being sent, so it may not have gone through. Your text is still here. Reload the page to check.":"Something changed on this device first, so nothing was sent just now. Your text is still here. Reload the page before trying again.");}}
   // Refreshing stock renews access, so this send's own lock can't wait on the old access.
-  finally{if(generation===epoch.current){sending.current=false;setBusy(false);}}
+  finally{turn.release();if(generation===epoch.current){sending.current=false;setBusy(false);}}
  }
 
  function clear(){if(!accessCurrent()||!recovery||sending.current||loadingRef.current||blocked)return;const next=clearVenuePlace(recovery);if(next){restore(next);setConfirmed(false);refresh();}else{setBlocked(true);setNotice("The saved place change was changed in another tab. It is still kept; reload the page.");}}

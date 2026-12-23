@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { batchAnswer, moveRequest, setupRequest, stock, waitingLot } from "@/domains/custody/batch-move.test-helper";
 import { keepPendingBatch, readPendingBatch } from "@/domains/custody/batch-move.recovery";
+import { installTestLocks } from "@/domains/custody/stock-turn.test-helper";
 import { countPlanKey, readCountPlan } from "@/domains/custody/count-plan-recovery";
 import { canonicalPhysicalRequest } from "@/domains/custody/physical-request";
 import { physicalRecoveryKey } from "@/domains/custody/physical-recovery";
@@ -18,9 +19,9 @@ vi.mock("motion/react", () => { const element = (tag: string) => function MockMo
 return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
 
 type Reply = (body: string) => Response | Promise<Response>;
-let root: Root, container: HTMLDivElement, places = workspace, reply: Reply, fresh = stock(), posts: string[], placementOpen = false;
+let root: Root, container: HTMLDivElement, locks: ReturnType<typeof installTestLocks>, places = workspace, reply: Reply, fresh = stock(), posts: string[], placementOpen = false;
 beforeEach(() => {
-  localStorage.clear(); committed.mockClear(); batchWork.mockClear(); placementOpen = false; places = workspace; reply = (body) => batchAnswer(body); fresh = stock(); posts = [];
+  localStorage.clear(); locks = installTestLocks(); committed.mockClear(); batchWork.mockClear(); placementOpen = false; places = workspace; reply = (body) => batchAnswer(body); fresh = stock(); posts = [];
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -29,7 +30,7 @@ beforeEach(() => {
   }));
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); expect(locks.held()).toEqual([]); locks.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** One more than a single request takes. */
 const many = Array.from({ length: 51 }, (_, index) => waitingLot(id(1000 + index), 4));
@@ -126,14 +127,14 @@ describe("moving many bottles from Stock by wine", () => {
     expect(posts.map((body) => JSON.parse(body).command)).toEqual([{ version: 1, lotIds: [id(25), id(26)] }]);
     expect(container.textContent).toContain("8 bottles set up from 2 deliveries.");
   });
-  it("shows an unanswered set-up as waiting for confirmation, not as bottles to set up", async () => {
+  it("shows an unanswered set-up as waiting for an answer, not as bottles to set up", async () => {
     keepPendingBatch(setupRequest);
     await act(async () => root.render(<More initial={stock([waitingLot(id(25), 4), waitingLot(id(26), 4), waitingLot(id(27), 4)])} />)); await settle();
     expect(container.textContent).toContain("Set up received bottles (1)");
-    expect(container.textContent).toContain("We couldn’t confirm that 2 deliveries were set up, so they’re waiting for confirmation.");
+    expect(container.textContent).toContain("We couldn’t confirm that 2 deliveries were set up, so they’re waiting for an answer.");
     expect([...container.querySelectorAll("button")].filter((node) => node.textContent === "Set up 4 bottles")).toHaveLength(1);
     const cell = [...container.querySelectorAll("dt")].find((node) => node.textContent === "Not set up yet")!.nextElementSibling!;
-    expect(cell.textContent).toBe("4 · 8 waiting for confirmation");
+    expect(cell.textContent).toBe("4 · 8 waiting for an answer");
   });
   it("stops between two set-up requests when access is being checked again", async () => {
     access.grant(true);
@@ -141,7 +142,7 @@ describe("moving many bottles from Stock by wine", () => {
     await act(async () => root.render(<Lease allowed><More initial={stock(many)} /></Lease>)); await settle();
     await open("Set up received bottles"); await click("Set up all 51 deliveries");
     expect(posts).toHaveLength(1); expect(readPendingBatch("setup", user, scope)).toBeNull();
-    expect(container.textContent).toContain("50 of 51 deliveries are set up. 1 isn’t."); expect(container.textContent).toContain("your access was being checked again");
+    expect(container.textContent).toContain("50 of 51 deliveries are confirmed as set up. 1 wasn’t sent."); expect(container.textContent).toContain("your access was being checked again");
   });
   it.each([["refused", () => Response.json({ code: "batch_review_required" }, { status: 409 })], ["confirmed", null]] as const)("keeps the saved request and “Check again” in step when a %s answer arrives after the session changed", async (_name, refusal) => {
     let answer!: () => void; reply = (body) => new Promise<Response>((resolve) => { answer = () => resolve(refusal ? refusal() : batchAnswer(body)); });
@@ -167,22 +168,23 @@ describe("moving many bottles from Stock by wine", () => {
     expect(button("Move 2 bottles")!.disabled).toBe(true); expect(container.textContent).toContain("A place change is still open under “Places”.");
     await act(async () => root.unmount()); root = createRoot(container); placementOpen = false; keepPendingBatch(moveRequest);
     await act(async () => root.render(<More initial={stock()} />)); await settle();
-    expect(batchWork).toHaveBeenLastCalledWith("waiting"); await click("Check again"); expect(batchWork).toHaveBeenLastCalledWith("clear");
+    expect(batchWork).toHaveBeenLastCalledWith({ sending: false, move: moveRequest, setup: null }); await click("Check again"); expect(batchWork).toHaveBeenLastCalledWith({ sending: false, move: null, setup: null });
   });
-  it.each(["service", "placement", "setup"] as const)("sends no move while another tab’s %s request has no answer", async (kind) => {
+  it.each([["service", "a bottle entry on this device"], ["placement", "a place change on this device"], ["setup", "another set-up or move of several bottles of this wine"], ["count", "a count on this device"]] as const)("sends no move while another tab’s %s request has no answer, and says where to check it", async (kind, words) => {
     await openMove(); await fill("How many", "2"); await fill("To", id(13));
     if (kind === "setup") keepPendingBatch(setupRequest);
     else if (kind === "placement") localStorage.setItem(venuePlaceRecoveryKey(user, scope), JSON.stringify({ version: 1, actorUserId: user, scope, draft: emptyVenuePlaceDraft(), journal: { request: createRequest, requestSha256: "0".repeat(64), status: "uncertain" } }));
-    else { const request = { version: 1, actorUserId: user, scope, operationKey: id(810), action: "materialize", command: { version: 1, lotId: id(811) } } as const;
-      localStorage.setItem(physicalRecoveryKey(user, scope, "service"), JSON.stringify({ version: 1, request, canonicalRequest: canonicalPhysicalRequest(request), status: "uncertain" })); }
+    else { const base = { version: 1, actorUserId: user, scope, operationKey: id(810) } as const;
+      const request = kind === "count" ? { ...base, action: "begin_count", command: { version: 1, bottleIds: [], lotIds: [id(811)] } } as const : { ...base, action: "materialize", command: { version: 1, lotId: id(811) } } as const;
+      localStorage.setItem(physicalRecoveryKey(user, scope, kind), JSON.stringify({ version: 1, request, canonicalRequest: canonicalPhysicalRequest(request), status: "uncertain" })); }
     await click("Move 2 bottles");
-    expect(posts).toEqual([]); expect(readPendingBatch("move", user, scope)).toBeNull(); expect(container.textContent).toContain("Nothing new was sent, because another entry");
+    expect(posts).toEqual([]); expect(readPendingBatch("move", user, scope)).toBeNull(); expect(container.textContent).toContain(`Nothing new was sent, because ${words}`);
   });
-  it("locks the set-up buttons of single deliveries while a batch has no answer", async () => {
+  it("keeps an unrelated delivery on offer while a set-up of others has no answer", async () => {
     keepPendingBatch(setupRequest);
     await act(async () => root.render(<More initial={stock([waitingLot(id(25), 4), waitingLot(id(26), 4), waitingLot(id(27), 4)])} />)); await settle();
     const list = container.querySelector('ul[aria-label="Received bottles to set up"]')!;
-    expect(list.querySelector("button")!.disabled).toBe(true);
+    expect(list.querySelectorAll("button")).toHaveLength(1); expect(list.querySelector("button")!.disabled).toBe(false);
   });
   it("opens a set-up left unanswered by an earlier visit and checks it with the same request", async () => {
     keepPendingBatch(setupRequest); reply = (body) => batchAnswer(body, { replayed: true, before: [id(25)] });
@@ -197,7 +199,7 @@ describe("moving many bottles from Stock by wine", () => {
     let sent = 0; reply = (body) => ++sent === 2 ? Response.json({ code: "batch_rejected" }, { status: 409 }) : batchAnswer(body);
     await act(async () => root.render(<More initial={stock(many)} />)); await settle();
     await open("Set up received bottles"); await click("Set up all 51 deliveries");
-    expect(posts).toHaveLength(2); expect(container.textContent).toContain("50 of 51 deliveries are set up. 1 isn’t."); expect(container.textContent).toContain("The rest weren’t set up.");
+    expect(posts).toHaveLength(2); expect(container.textContent).toContain("50 of 51 deliveries are confirmed as set up. 1 wasn’t accepted."); expect(container.textContent).toContain("The rest weren’t set up.");
   });
 });
 
@@ -230,7 +232,7 @@ describe("setting up deliveries before a count", () => {
     fresh = stock(many.map((item, index) => index < 50 ? lot(item.lotId) : item));
     await planner(stock(many)); await click("Set up 51 deliveries");
     expect(posts).toHaveLength(2); expect(posts.map((body) => JSON.parse(body).command.lotIds.length)).toEqual([50, 1]);
-    expect(container.textContent).toContain("200 bottles set up from 50 deliveries."); expect(container.textContent).toContain("50 of 51 deliveries are set up. 1 is waiting for confirmation.");
+    expect(container.textContent).toContain("200 bottles set up from 50 deliveries."); expect(container.textContent).toContain("50 of 51 deliveries are confirmed as set up. 1 is waiting for an answer.");
     expect(container.textContent).not.toContain("The count below includes them."); expect(container.textContent).toContain("The count below may not include everything: 1 delivery isn’t confirmed as set up.");
     expect(container.textContent).not.toContain("so they can’t be counted");
     expect(planned()).toContain(many[49].lotId); expect(planned()).not.toContain(many[50].lotId);
@@ -241,13 +243,13 @@ describe("setting up deliveries before a count", () => {
     let sent = 0; reply = (body) => ++sent === 2 ? Response.json({ code: "batch_rejected" }, { status: 409 }) : batchAnswer(body);
     fresh = stock(many.map((item, index) => index < 50 ? lot(item.lotId) : item));
     await planner(stock(many)); await click("Set up 51 deliveries");
-    expect(container.textContent).toContain("50 of 51 deliveries are set up. 1 isn’t."); expect(container.textContent).toContain("The rest weren’t set up.");
+    expect(container.textContent).toContain("50 of 51 deliveries are confirmed as set up. 1 wasn’t accepted."); expect(container.textContent).toContain("The rest weren’t set up.");
     expect(container.textContent).not.toContain("The count below includes them."); expect(button("Set up 1 delivery and plan the count")).toBeDefined();
   });
   it("doesn’t call bottles both not set up and maybe set up when the reply is lost", async () => {
     reply = () => { throw new Error("offline"); };
     await planner(); await click("Set up 2 deliveries");
-    expect(container.textContent).toContain("waiting for confirmation"); expect(container.textContent).not.toContain("aren’t set up yet, so they can’t be counted");
+    expect(container.textContent).toContain("waiting for an answer"); expect(container.textContent).not.toContain("aren’t set up yet, so they can’t be counted");
   });
   it("doesn’t say the count includes a delivery that the new plan can’t count", async () => {
     fresh = stock([lot(id(25))]);
