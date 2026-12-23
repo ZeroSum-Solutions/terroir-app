@@ -188,6 +188,20 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
 - Supabase Auth limits sign-ins by address and sees only this server's. Raise that limit, or
   add its IP address forwarding (a code change that needs a secret key), before real use.
 
+### Accounts and migration 0182 on a hosted project
+
+- Migration 0182 turns an actor off when its account is deleted. It is correct only when Supabase Auth
+  writes at `READ COMMITTED`, the PostgreSQL default. At `REPEATABLE READ` or `SERIALIZABLE`, a deletion that
+  waited for an actor being created would not see that actor, and would leave it on.
+- Check it before the first deployment and after a change to database or role settings. The first value must
+  be `read committed` and the second must be empty:
+
+  ```sql
+  select current_setting('default_transaction_isolation') as isolation, (select string_agg(coalesce(d.datname, 'all databases') || '/' || coalesce(r.rolname, 'all roles') || ': ' || c, ', ') from pg_db_role_setting s left join pg_database d on d.oid = s.setdatabase left join pg_roles r on r.oid = s.setrole cross join unnest(s.setconfig) c where c ilike 'default_transaction_isolation=%') as overrides;
+  ```
+
+  This reads the settings. It does not show a level that Auth sets inside its own transaction.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
