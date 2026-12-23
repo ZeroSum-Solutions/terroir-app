@@ -97,14 +97,15 @@ function pair() {
   return input;
 }
 
-it("requires unique equal and opposite evidence for a possible count swap", () => {
+it("suggests a possible count swap only for unique equal and opposite gaps, and explains no ml with it", () => {
   const input = pair();
   const result = rows(reconcile(input));
-  expect(result.map(row => row.candidates)).toEqual([-750, 750].map(attributedMl => [{
-    kind: "wrong_package_or_vintage", attributedMl, evidenceIds: [id(7), id(41), id(42)],
+  expect(result.map(row => row.candidates)).toEqual([1, 2].map(() => [{
+    kind: "wrong_package_or_vintage", attributedMl: 0, evidenceIds: [id(7), id(41), id(42)],
   }]));
+  expect(result.map(row => [row.varianceMl, row.unexplainedMl])).toEqual([[-750, -750], [750, 750]]);
   input.packages[1].wineId = id(50);
-  expect(rows(reconcile(input)).map(row => row.unexplainedMl)).toEqual([-750, 750]);
+  expect(rows(reconcile(input)).map(row => [row.unexplainedMl, row.candidates])).toEqual([[-750, []], [750, []]]);
   const ambiguous = pair();
   const third = structuredClone(ambiguous.packages[1]);
   third.packageId = id(51);
