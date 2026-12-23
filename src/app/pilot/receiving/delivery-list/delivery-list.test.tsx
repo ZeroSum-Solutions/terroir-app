@@ -203,6 +203,20 @@ describe("a delivery the server or the list says no to", () => {
     await tick("Row 2:"); await click("Check 1 wine before saving"); expect(container.querySelector("[data-repeat-invoice]")!.textContent).toContain("Already received under INV-7");
     await click("Save 1 wine to stock"); expect(posts).toHaveLength(3); expect(posts[2].operationKey).not.toBe(posts[0].operationKey);
   });
+  it.each(["conflict", "invalid"] as const)("keeps a row whose first try is refused as %s, and opens it only after past receipts were read since", async (kind) => {
+    answers = [kind]; past = [{ packageId: id(401), sourceRef: "INV-7" }]; await load(invoice); await checkAll(); await click("Save 3 wines to stock");
+    // The look before saving read past receipts too. That was before the refusal, so it does not count.
+    expect(posts).toHaveLength(1); expect(text()).toContain("1 waiting for an answer · 2 not saved yet"); expect(find("Open row 2 for changes")).toBeUndefined();
+    past = null; await click("Look at past receipts for row 2"); expect(find("Open row 2 for changes")).toBeUndefined();
+    past = [{ packageId: id(401), sourceRef: "INV-7" }]; await click("Look at past receipts for row 2");
+    expect(container.querySelector("[data-stuck-row]")!.textContent).toContain("If this delivery is listed here, don’t open the row: saving it again would count it twice.");
+    await click("Open row 2 for changes"); expect(posts).toHaveLength(1); expect(text()).toContain("0 waiting for an answer · 3 not saved yet");
+  });
+  it("asks for past receipts again when an opened row is refused once more", async () => {
+    answers = ["invalid", "invalid"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await click("Look at past receipts for row 2"); await click("Open row 2 for changes");
+    await tick("Row 2:"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(posts).toHaveLength(2);
+    expect(find("Open row 2 for changes")).toBeUndefined(); expect(find("Look at past receipts for row 2")).toBeDefined();
+  });
   it("reads past receipts again when the person presses save, and asks once more when something new turned up", async () => {
     await load(invoice); await checkAll(); expect(container.querySelector("[data-repeat-invoice]")).toBeNull();
     past = [{ packageId: id(401), sourceRef: "INV-7" }]; await click("Save 3 wines to stock");

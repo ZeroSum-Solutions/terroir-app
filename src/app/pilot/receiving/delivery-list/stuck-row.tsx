@@ -24,7 +24,7 @@ export function StuckRow({ row, locked, load, onOpen }: { row: DeliveryRow; lock
     {Array.isArray(past) ? <>
       <p ref={shown} tabIndex={-1} className="break-words text-control focus-ring">{past.length ? `Past receipts of ${row.candidate ? wineWords(row.candidate) : row.product}:` : `No past receipt shown for this venue has ${row.candidate ? wineWords(row.candidate) : row.product}.`}</p>
       {past.length ? <ul className="mt-xs space-y-2xs">{past.map((item) => { const when = venueTimeInSentence(item.receivedAt); return <li key={item.receiptId} className="break-words text-body-sm text-ink-soft">{countWords(row, item.packageCount)} under {item.sourceRef}{when ? ` (${when})` : ""}</li>; })}</ul> : null}
-      <p className="mt-sm text-body-sm text-ink-soft">Opening the row sends nothing. If this delivery is already in stock, open the row and don’t save it again.</p>
+      <p className="mt-sm text-body-sm text-ink-soft">If this delivery is listed here, don’t open the row: saving it again would count it twice. Opening it sends nothing by itself.</p>
       <PressButton className="mt-sm" disabled={locked} onClick={onOpen}>Open row {row.sourceRow} for changes</PressButton>
     </> : <>
       <p className="text-control">Row {row.sourceRow} can’t be saved as it is. Look at the past receipts of this wine first, then you can open the row.</p>
