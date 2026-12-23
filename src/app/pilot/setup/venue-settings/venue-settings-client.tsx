@@ -43,22 +43,31 @@ export function VenueSettingsClient() {
   const query = params.toString();
   const page = `${session.changes}|${query}`;
   const asked = useRef(0);
-  /** The one copy of what is stored. Set back to null as soon as the page is for someone else, or another venue. */
-  const shown = useRef<{ order: number; settings: VenueSettingsView } | null>(null);
+  /**
+   * The one copy of what is stored. Set back to null as soon as the page is for someone else, or another venue. `heard`
+   * is the last question asked by the time an answer bore out what it says about who may edit.
+   */
+  const shown = useRef<{ order: number; heard: number; settings: VenueSettingsView } | null>(null);
   const current = useRef({ page, check: session.checks });
   const reading = useRef<AbortController | null>(null);
 
   /**
    * Takes an answer for what the page shows, and gives back what it shows now. A higher version is newer, whatever was
    * asked first; at the same version the later question is. An answer about anyone or anything else is dropped.
+   *
+   * Two reads that were on their way at once can disagree about who may edit, and their order doesn't say which is true
+   * now. Then the page shows only what staff may see, until one more read, asked after both, says otherwise.
    */
   function take(order: number, settings: VenueSettingsView): VenueSettingsView | null {
     const last = shown.current;
     if (!last || !sameWhose(last.settings, settings)) return null;
     const ahead = settings.settingsVersion - last.settings.settingsVersion;
-    if (ahead > 0 || (ahead === 0 && order > last.order)) shown.current = { order, settings };
-    const now = shown.current!.settings;
+    const newer = ahead > 0 || (ahead === 0 && order > last.order);
+    const unsure = ahead === 0 && order <= last.heard && settings.canEdit !== last.settings.canEdit;
+    const now = unsure ? { ...settings, canEdit: false, recordedCurrencies: null } : newer ? settings : last.settings;
+    shown.current = { order: newer ? order : last.order, heard: settings.canEdit === now.canEdit ? asked.current : last.heard, settings: now };
     setLoad((previous) => previous.kind === "ready" ? { ...previous, settings: now } : previous);
+    if (unsure) void refresh(now);
     return now;
   }
 
@@ -95,12 +104,12 @@ export function VenueSettingsClient() {
         if (settings.ok) {
           // What another account left in this tab goes before anything of this one is shown.
           clearSetupStorage(accountId);
-          shown.current ??= { order, settings: settings.data };
+          shown.current ??= { order, heard: order, settings: settings.data };
           setLoad({ kind: "ready", venues, venue, settings: take(order, settings.data)!, confirmed: confirmedAt(session.checks), session: session.changes, query });
           return;
         }
         if (refused || settings.status === 401 || mayPass(settings)) { fail(settings); return; }
-        if (settings.code === ACCOUNT_CHANGED) close({ kind: "loading" });
+        if (settings.code === ACCOUNT_CHANGED || settings.status === 403) close({ kind: "loading" });
         refused = { ...settings, accountId };
       }
     })();
@@ -116,7 +125,9 @@ export function VenueSettingsClient() {
     else if (!mayPass(sent)) gone({ kind: "unavailable", message: sent.message });
     return null;
   }
+  /** Closes the page. No check that is still running can open it again; only one asked from now on. */
   function gone(to: Load) {
+    reading.current?.abort();
     shown.current = null;
     setLoad(to);
   }
@@ -124,11 +135,6 @@ export function VenueSettingsClient() {
   function refuse(message: string) {
     reading.current?.abort();
     setLoad((previous) => previous.kind === "ready" ? { ...previous, confirmed: failedAt(current.current.check, message) } : previous);
-  }
-  /** A save found another account signed in. This one's page closes, and no read asked before now can open it again. */
-  function someoneElse(message: string) {
-    reading.current?.abort();
-    gone({ kind: "unavailable", message });
   }
   function checkAgain() {
     setLoad((previous) => previous.kind === "ready" || previous.kind === "choose" ? { ...previous, confirmed: { ...previous.confirmed, failed: null } } : { kind: "loading" });
@@ -180,7 +186,7 @@ export function VenueSettingsClient() {
         {unfinished ? <p role="status" className="text-control text-ink-soft">This page has something unfinished. Save or undo it, then switch venues.</p> : null}
         {load.kind === "ready" ? (
           <VenueSettingsPanel key={`${load.settings.accountId}:${load.venue.venueId}`} venueName={load.venue.venueName} settings={load.settings}
-            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={someoneElse} onRefused={refuse} onFinished={letGo} />
+            hidden={held !== null} cleared={cleared} refresh={() => refresh(load.settings)} onSomeoneElse={(message) => gone({ kind: "unavailable", message })} onRefused={refuse} onFinished={letGo} />
         ) : null}
       </div>
     </HeldScreen>
