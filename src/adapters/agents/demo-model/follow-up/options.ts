@@ -67,12 +67,19 @@ export function wordsOf({ name, vintage, volumeMl, kind }: Option): Pick<WineDet
   };
 }
 
-export type Listed = { options: Option[]; /** More could have matched than the reply shows. */ cut: boolean };
+export type Listed = {
+  options: Option[];
+  /** More could have matched than the reply shows. */
+  cut: boolean;
+  /** How many matched, when the list was too long to read whole. */
+  matched?: number;
+};
 
 /** What the last reply named. It is only ever compared with this turn's read, never used in place of it. */
 export function optionsIn(reply: string): Listed {
   const closest = /^The closest wine on your list is (.+?), (?:but its vintage|which only partly)/.exec(reply);
   const labels = closest ? [closest[1]] : reply.split("\n").filter((line) => line.startsWith("- ")).map((line) => line.slice(2));
-  const cut = /^\d+ wines match that\./.test(reply) || /^\d+ more (?:isn|aren)’t shown\.$/m.test(reply) || Array.from(reply).length >= HISTORY_TEXT_LIMIT;
-  return { options: labels.map(parseOption), cut };
+  const matched = /^(\d+) wines match that\./.exec(reply)?.[1];
+  const cut = matched !== undefined || /^\d+ more (?:isn|aren)’t shown\.$/m.test(reply) || Array.from(reply).length >= HISTORY_TEXT_LIMIT;
+  return { options: labels.map(parseOption), cut, ...(matched === undefined ? {} : { matched: Number(matched) }) };
 }

@@ -3,10 +3,10 @@ import type { ModelStep } from "@/domains/agents/model";
 import { COUNT_PROPOSAL_KIND } from "@/domains/agents/proposal";
 import { COUNT_TOOL_CAPABILITIES } from "@/domains/agents/tools/count-proposal";
 import type { StockGroup } from "@/domains/agents/tools/stock-on-hand";
-import { phraseWords } from "../follow-up/answer";
-import { choose, type Choice, type FollowUp } from "../follow-up/choose";
+import { namesWine, phraseWords } from "../follow-up/answer";
+import { choose, type Choice, type FollowUp, type Lead } from "../follow-up/choose";
 import { parseOption } from "../follow-up/options";
-import { CONFIRM_WHY, COUNT_AMOUNT, COUNT_WHICH, NOTHING_FITS, NUMBER_UNCLEAR } from "../follow-up/questions";
+import { CONFIRM_WHY, COUNT_AMOUNT, COUNT_WHICH, UNUSED } from "../follow-up/questions";
 import type { ResolvedRequest } from "../follow-up/resolve-request";
 import { fitsWords } from "../follow-up/words";
 import { extractCountCandidates, fieldMatchesTokens, filterStockGroups, groupMatchesEntity, type CountCandidate, type StockTurnResult } from "../stock-reader";
@@ -60,10 +60,9 @@ function listOf(candidates: readonly CountCandidate[]): string[] {
   return [...candidates.slice(0, MAX_OPTIONS).map((item) => `- ${describeCandidate(item)}`), ...(left > 0 ? [`${left} more ${left === 1 ? "isn’t" : "aren’t"} shown.`] : [])];
 }
 
-const LEADS = { which: COUNT_WHICH, again: `${NOTHING_FITS} Which one did you count?`, unclear: `${NUMBER_UNCLEAR} Which one did you count?` } as const;
-
-function which(lead: keyof typeof LEADS, candidates: readonly CountCandidate[]): ModelStep {
-  return { kind: "say", text: [`${LEADS[lead]} Answer with the vintage, the place or the code in brackets:`, ...listOf(candidates)].join("\n") };
+function which(lead: Lead, candidates: readonly CountCandidate[]): ModelStep {
+  const opening = lead === "which" ? COUNT_WHICH : `${UNUSED[lead]} Which one did you count?`;
+  return { kind: "say", text: [`${opening} Answer with the vintage, the place or the code in brackets:`, ...listOf(candidates)].join("\n") };
 }
 
 /** What the request could be about. The page is used only for a first message: it can change before an answer. */
@@ -74,15 +73,31 @@ function candidatesFor(context: AgentContext, { intent, followUp }: CountRequest
   const placed = found.filter((item) => isPlaced(item, intent.placeTokens));
   // "At Dawn" can be the end of a wine's name, but "the bar" is never part of "Barone".
   const asked = placed.length > 0 ? placed : found.filter((item) => fieldMatchesTokens(item.group.place, intent.placeTokens) || fitsWords(item.group.wine, intent.placeTokens.join(" ")));
-  return followUp ? asked : narrowByEntity(asked, context);
+  if (!followUp) return narrowByEntity(asked, context);
+  const labels = new Set(followUp.listed.map((option) => option.label));
+  // An answer may have moved on to another wine, or the request named none: then it is about what the last reply named.
+  if (!named || (intent.wineTokens.length > 0 && asked.some((item) => labels.has(describeCandidate(item))))) return asked;
+  const names = new Set(followUp.listed.map((option) => option.name.join(" ")));
+  const same = extractCountCandidates(groups, intent.unit).filter((item) => names.has(optionOf(item).name.join(" ")));
+  return intent.wineTokens.length > 0 && same.length === 0 ? asked : same;
 }
 
 /** Whether its place, in whole words, is the one that was said. */
 const isPlaced = (item: CountCandidate, placeTokens: readonly string[]) => fitsWords(item.group.place, placeTokens.join(" "));
 
+/** Whether an answer has given a place of its own, in place of the one said first. */
+const saysPlace = ({ answer, earlier }: FollowUp) => [...earlier, ...(answer ? [answer] : [])].some((said) => said.places.length > 0 || said.spots.length > 0);
+
 /** A wine taken from words the last reply did not show, which stock doesn't hold either, was never an answer. */
 function isStray(followUp: FollowUp, candidates: readonly CountCandidate[]): boolean {
   return followUp.answer?.tentative === true && !candidates.some((item) => fitsWords(describeCandidate(item), phraseWords(followUp.answer!)));
+}
+
+/** "No, Chablis" after a Nebbiolo was shown: the wines in stock that the new words name. */
+function renamed({ intent, followUp }: CountRequest, groups: readonly StockGroup[]): CountCandidate[] {
+  const said = followUp?.answer;
+  if (!said || !namesWine(said) || (!said.no && !said.yes)) return [];
+  return extractCountCandidates(groups, intent.unit).filter((item) => fitsWords(item.group.wine, phraseWords(said)));
 }
 
 /**
@@ -99,9 +114,14 @@ export function resolveCountStep(context: AgentContext, request: CountRequest, s
     return { kind: "say", text: "Stock couldn’t be read just now, so no count was prepared. Try again in a moment." };
   }
 
-  const asked = candidatesFor(context, request, stock.output.groups);
-  const choice: Choice<CountCandidate> = followUp ? choose(asked, optionOf, followUp)
-    : asked.length === 1 ? (isPlaced(asked[0], intent.placeTokens) ? { kind: "one", row: asked[0], sure: false } : { kind: "confirm", row: asked[0], why: "elsewhere" }) : { kind: "which", rows: asked, lead: "which" };
+  const pool = candidatesFor(context, request, stock.output.groups);
+  const others = followUp && isStray(followUp, pool) ? renamed(request, stock.output.groups) : [];
+  const asked = others.length > 0 ? others : pool;
+  const chosen: Choice<CountCandidate> = followUp ? choose(asked, optionOf, followUp)
+    : asked.length === 1 ? { kind: "one", row: asked[0], sure: false } : { kind: "which", rows: asked, lead: "which" };
+  // A place that was said is never swapped for another without a yes, however the wine was settled.
+  const swapped = chosen.kind === "one" && !chosen.sure && !isPlaced(chosen.row, intent.placeTokens) && !(followUp && saysPlace(followUp));
+  const choice: Choice<CountCandidate> = swapped ? { kind: "confirm", row: chosen.row, why: "elsewhere" } : chosen;
   const open = choice.kind === "which" ? choice.rows : choice.kind === "none" ? [] : [choice.row];
 
   const maxAllowed = intent.unit === "sealed" ? MAX_SEALED_COUNT : MAX_ML_COUNT;

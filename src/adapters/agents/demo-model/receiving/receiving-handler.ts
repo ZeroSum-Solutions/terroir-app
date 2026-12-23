@@ -4,10 +4,10 @@ import { RECEIVE_CAPABILITIES } from "@/domains/agents/conversation/propose-step
 import type { ModelInput, ModelStep } from "@/domains/agents/model";
 import { PACKAGE_KINDS, type CatalogSearchInput, type CatalogSearchOutput } from "@/domains/agents/tools/catalog-search";
 import { readCurrentTurn } from "../current-turn";
-import { phraseWords } from "../follow-up/answer";
+import { identifies, phraseWords } from "../follow-up/answer";
 import { choose, pinned, type Choice, type FollowUp } from "../follow-up/choose";
 import { parseOption, wineWithKind, wordsOf } from "../follow-up/options";
-import { CASES, CONFIRM_WHY, NOTHING_FITS, NUMBER_UNCLEAR, RECEIVE_AMOUNT, type ConfirmWhy } from "../follow-up/questions";
+import { CASES, CONFIRM_WHY, RECEIVE_AMOUNT, UNUSED, type ConfirmWhy } from "../follow-up/questions";
 import { fitsWords } from "../follow-up/words";
 
 export const CATALOG_TOOL_NAME = "catalog_search" as const;
@@ -37,6 +37,8 @@ export type ReceivingIntentDraft = {
   vintage?: number | "NV";
   volumeMl?: number;
   packageKind?: ReceivingPackageKind;
+  /** The container an answer named. It is held against the wine that is picked; the search stays as it was. */
+  container?: ReceivingPackageKind;
   sourceRef?: string;
   rawQuery: string;
 };
@@ -59,8 +61,10 @@ export const catalogDataSchema = z.object({
   approvedPackages: z.number().int().min(0),
 });
 
-const RECEIVE_PATTERN = /^\s*(?:(?:please|can\s+you|could\s+you|let'?s|i|we)\s+)?(?:receive[ds]?|receiving|log\s+(?:a\s+)?(?:receipt|delivery)\s+of)\s+(-?\d+(?:\.\d+)?)\s*(?:(bottles?|btls?|cases?|cs|packages?|pkgs?|cans?|kegs?|bag[\s_-]*in[\s_-]*box(?:es)?)\b)?\s*(?:of\s+)?(.+?)\s*$/i;
+const RECEIVE_PATTERN = /^\s*(?:(?:please|can\s+you|could\s+you|let'?s|(?:i|we)(?:['’]ve|\s+have)?)\s+)?(?:(?:just|only)\s+)?(?:receive[ds]?|receiving|log\s+(?:a\s+)?(?:receipt|delivery)\s+of)\s+(-?\d+(?:\.\d+)?)(?![\d.])\s*(?:(bottles?|btls?|cases?|cs|packages?|pkgs?|cans?|kegs?|bag[\s_-]*in[\s_-]*box(?:es)?)\b)?\s*(?:of\s+)?(.+?)\s*$/i;
 const SOURCE_REF_PATTERN = /\b(?:ref|reference|invoice|inv|delivery|purchase\s+order|po)\b(?:\s*[:#]\s*|\s+)([a-z0-9][a-z0-9._/-]{0,63})\b/i;
+/** "Special Delivery 2020" and "Special Delivery Red" are wines: after "delivery" only a code with a digit that is no year is a reference. */
+const NAMED_DELIVERY = /\bdelivery\s+(?:(?:1[89]|2[01])\d{2}\b|(?![a-z0-9._/-]*\d))/i;
 const ML_PATTERN = /\b(\d{2,5})\s*ml\b/i;
 const CL_PATTERN = /\b(\d{2,4})\s*cl\b/i;
 const MAGNUM_PATTERN = /\bmagnums?\b/i;
@@ -83,11 +87,12 @@ function stripMatch(text: string, match: RegExpExecArray): string {
 
 export type WineDetails = Pick<ReceivingIntentDraft, "wineQuery" | "vintage" | "volumeMl" | "sourceRef">;
 
-/** Takes the vintage, size and delivery reference out of the words; what is left names the wine. */
-export function parseWineDetails(text: string): WineDetails {
+/** Takes the vintage, size and, when a delivery is recorded, its reference out of the words; what is left names the wine. */
+export function parseWineDetails(text: string, hasRef = true): WineDetails {
   let rest = text.replace(/[?!.,;]+$/g, "").trim();
 
-  const refMatch = SOURCE_REF_PATTERN.exec(rest);
+  const found = hasRef ? SOURCE_REF_PATTERN.exec(rest) : null;
+  const refMatch = found && !NAMED_DELIVERY.test(found[0]) ? found : null;
   const sourceRef = refMatch ? refMatch[1].trim() : undefined;
   if (refMatch) rest = stripMatch(rest, refMatch);
 
@@ -129,7 +134,7 @@ export function parseReceivingIntent(raw: string): ReceivingIntentDraft | null {
   };
 }
 
-function missingReceiveCapabilities(capabilities: readonly string[]): string[] {
+export function missingReceiveCapabilities(capabilities: readonly string[]): string[] {
   const held = new Set(capabilities);
   return RECEIVE_REQUIRED_CAPABILITIES.filter((capability) => !held.has(capability));
 }
@@ -169,9 +174,13 @@ type Wine = CatalogSearchOutput["wines"][number];
 function fieldDisagrees(intent: ReceivingIntentDraft, wine: Wine): boolean {
   if (intent.vintage !== undefined && wine.vintage !== "unknown" && wine.vintage !== intent.vintage) return true;
   if (intent.volumeMl !== undefined && wine.volumeMl !== intent.volumeMl) return true;
-  if (intent.packageKind !== undefined && wine.packageKind !== intent.packageKind) return true;
-  return false;
+  const kind = intent.container ?? intent.packageKind;
+  return kind !== undefined && wine.packageKind !== kind;
 }
+
+/** Whether the name that was said is not in the wine's own. A close match may be a spelling slip, but one line looked up again always comes back close. */
+const isPartial = ({ wineQuery }: ReceivingIntentDraft, wine: Wine, match: CatalogSearchOutput["match"], followUp?: FollowUp) =>
+  !fitsWords(wine.wine, wineQuery) && (match !== "close" || (followUp !== undefined && pinned(followUp) !== undefined));
 
 const labelOf = (wine: Wine) => wineWithKind(wine.wine, wine.packageKind);
 const listOf = (wines: readonly Wine[]) => wines.slice(0, MAX_OPTIONS).map((wine) => `\n- ${labelOf(wine)}`).join("");
@@ -180,34 +189,45 @@ const HINT = "Which one arrived? Answer with more of its name, its vintage or it
 const confirm = (why: ConfirmWhy, wine: Wine): ModelStep =>
   ({ kind: "say", text: `${CONFIRM_WHY[why]} Is it the one that arrived? Say yes, or say which one it was:${listOf([wine])}` });
 
+type Answered = {
+  followUp?: FollowUp;
+  /** The wine was said over again. `declined`: the line shown before it, when that was said no to. */
+  repeated?: { declined?: string };
+};
+
 /** One wine this turn's list settles on, or the question to ask instead. */
-function settle(intent: ReceivingIntentDraft, { wines, match }: CatalogSearchOutput, followUp?: FollowUp): { target: Wine } | { ask: ModelStep } {
+function settle(intent: ReceivingIntentDraft, { wines, match }: CatalogSearchOutput, { followUp, repeated }: Answered): { target: Wine } | { ask: ModelStep } {
   const choice: Choice<Wine> = followUp ? choose(wines, (wine) => parseOption(labelOf(wine)), followUp)
     : wines.length === 1 ? { kind: "one", row: wines[0], sure: false } : { kind: "which", rows: [...wines], lead: "which" };
   if (choice.kind === "none") return { ask: { kind: "say", text: `Nothing else on your wine list matches “${intent.wineQuery}”, so no delivery was prepared. Check the name or vintage, or add the wine to your list first.` } };
   if (choice.kind === "which") {
     const left = choice.rows.length - MAX_OPTIONS;
     const more = left > 0 ? `\n${left} more ${left === 1 ? "isn’t" : "aren’t"} shown.` : "";
-    const lead = { which: `More than one wine matches “${intent.wineQuery}”.`, again: NOTHING_FITS, unclear: NUMBER_UNCLEAR }[choice.lead];
+    const lead = choice.lead !== "which" ? UNUSED[choice.lead]
+      : choice.rows.every((wine) => isPartial(intent, wine, match, followUp)) ? `Nothing on your wine list matches “${intent.wineQuery}” exactly. These are the closest.`
+        : `More than one wine matches “${intent.wineQuery}”.`;
     return { ask: { kind: "say", text: `${lead} ${HINT}${listOf(choice.rows)}${more}` } };
   }
   const target = choice.row;
   if (choice.kind === "confirm") return { ask: confirm(choice.why, target) };
   if (choice.sure) return { target };
+  if (repeated?.declined === labelOf(target)) return { ask: confirm("refused", target) };
+  const answered = followUp !== undefined || repeated !== undefined;
   if (fieldDisagrees(intent, target)) {
-    return { ask: followUp ? confirm("differs", target) : { kind: "say", text: `The closest wine on your list is ${labelOf(target)}, but its vintage, size or container differs from what you said. Say it again with the exact wine to go ahead.` } };
+    return { ask: answered ? confirm("differs", target) : { kind: "say", text: `The closest wine on your list is ${labelOf(target)}, but its vintage, size or container differs from what you said. Say it again with the exact wine to go ahead.` } };
   }
-  if (!followUp && match !== "close") {
-    return { ask: { kind: "say", text: `The closest wine on your list is ${labelOf(target)}, which only partly matches “${intent.wineQuery}”. Say it again with the exact wine to go ahead.` } };
+  if (answered ? isPartial(intent, target, match, followUp) : match !== "close") {
+    return { ask: answered ? confirm("partial", target)
+      : { kind: "say", text: `The closest wine on your list is ${labelOf(target)}, which only partly matches “${intent.wineQuery}”. Say it again with the exact wine to go ahead.` } };
   }
   if (intent.vintage !== undefined && target.vintage === "unknown") return { ask: confirm("unrecorded", target) };
   return { target };
 }
 
-export type ReceivingFollowUp = { followUp?: FollowUp; /** Said when words the last reply did not show turn out to name no wine. */ stray?: ModelStep };
+export type ReceivingFollowUp = Answered & { /** Said when words the last reply did not show turn out to name no wine. */ stray?: ModelStep };
 
 /** Two-step deterministic receiving handler: catalog_search first, then receive.commit proposal. */
-export function handleReceivingStep(input: ModelInput, intent: ReceivingIntentDraft, { followUp: given, stray }: ReceivingFollowUp = {}): ModelStep {
+export function handleReceivingStep(input: ModelInput, intent: ReceivingIntentDraft, { followUp: given, repeated, stray }: ReceivingFollowUp = {}): ModelStep {
   // An amount asked for before any wine was named leaves the request as it first was.
   const followUp = given && given.listed.length === 0 && given.answer === null && given.earlier.length === 0 ? undefined : given;
   const catalog = readCurrentTurn(input.messages, CATALOG_TOOL_NAME, catalogDataSchema);
@@ -234,7 +254,7 @@ export function handleReceivingStep(input: ModelInput, intent: ReceivingIntentDr
   const words = followUp?.answer ? phraseWords(followUp.answer) : intent.wineQuery;
   if (stray && match !== "close" && !wines.some((wine) => fitsWords(wine.wine, words))) return stray;
   const cut = catalog.truncated || matched > wines.length;
-  const settled = wines.length > 0 && !cut ? settle(intent, catalog.output, followUp) : null;
+  const settled = wines.length > 0 && !cut ? settle(intent, catalog.output, { followUp, repeated }) : null;
 
   if (!Number.isInteger(intent.quantity) || intent.quantity < 1 || intent.quantity > MAX_PACKAGE_COUNT) {
     const named = settled && "target" in settled ? ` The wine is:${listOf([settled.target])}` : "";
@@ -242,6 +262,10 @@ export function handleReceivingStep(input: ModelInput, intent: ReceivingIntentDr
   }
   if (wines.length === 0) {
     return { kind: "say", text: `Nothing on your wine list matches “${intent.wineQuery}”, so no delivery was prepared. Check the name or vintage, or add the wine to your list first.` };
+  }
+  if (!settled && followUp?.matched !== undefined && followUp.answer && identifies(followUp.answer) && matched >= followUp.matched) {
+    // The answer left the list as long as it was, so asking the same again would never end.
+    return { kind: "say", text: `${matched} wines still match, too many to tell apart here. No delivery was prepared. Record this one on the Receive page.` };
   }
   if (!settled) return { kind: "say", text: `${matched} wines match that. ${HINT}${listOf(wines)}` };
   if ("ask" in settled) return settled.ask;

@@ -1,11 +1,11 @@
 import { normalizeText } from "../parse-intent";
 
-/** Whether every word is a whole word of the label. A word outside a-z and 0-9 is compared as typed. */
+const wordsIn = (text: string) => normalizeText(text).split(" ").filter(Boolean);
+/** Words of a request that say nothing about which wine. */
+const EMPTY_WORDS = new Set(["the", "a", "an", "of", "some", "wine", "wines"]);
+
+/** Whether every word is a whole word of the label. */
 export function fitsWords(label: string, words: string): boolean {
-  const held = new Set(normalizeText(label).split(" "));
-  const plain = label.toLowerCase();
-  return words.split(/\s+/).filter(Boolean).every((word) => {
-    const folded = normalizeText(word).split(" ").filter(Boolean);
-    return folded.length === 0 ? !/\p{L}/u.test(word) || plain.includes(word.toLowerCase()) : folded.every((part) => held.has(part));
-  });
+  const held = new Set(wordsIn(label));
+  return wordsIn(words).every((word) => held.has(word) || EMPTY_WORDS.has(word));
 }

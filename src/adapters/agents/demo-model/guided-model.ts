@@ -10,35 +10,51 @@ import { handleDeliveriesStep } from "./lookups/deliveries";
 import { handleDescribeStep } from "./lookups/describe";
 import type { StockIntent } from "./parse-intent";
 import { handleReceivingStep } from "./receiving";
+import { CATALOG_TOOL_NAME, missingReceiveCapabilities } from "./receiving/receiving-handler";
 import { readCurrentTurnStock } from "./stock-reader";
 import { handleVarianceStep } from "./variance";
 
 export const GUIDED_DEMO_MODEL_ID = "guided-demo" as const;
 
-const QUESTIONS = [
-  "- What’s in stock here?",
-  "- How many bottles of Nebbiolo are left?",
-  "- Which bottles are open?",
-  "- What came in this week?",
-  "- Can we receive Nebbiolo?",
-];
-const ACTIONS = "You can also say “I counted 4 bottles of Nebbiolo” or “Receive 6 bottles of Nebbiolo”. You check it first, and nothing changes until you confirm.";
-
-const helpWith = (more: readonly string[]) => ["Here’s what you can ask:", ...QUESTIONS, ...more, "", ACTIONS].join("\n");
-export const GUIDED_DEMO_HELP_TEXT = helpWith([]);
-
-/** A question is added only when this person has the tool for it, or the page sent something it can be asked about. */
-function helpText({ context, tools }: ModelInput): string {
-  const kind = context.screen?.entity?.kind;
-  return helpWith([
-    ...(tools.some((tool) => tool.name === EXPLAIN_VARIANCE_TOOL) ? ["- Why are we short?"] : []),
-    ...(kind === undefined || kind === "count" ? [] : ["- What is this?"]),
-    ...(kind === "bottle" ? ["- What happened to this bottle?"] : []),
-  ]);
-}
-
 const STOCK_TOOL_NAME = "stock_on_hand";
 const STOCK_CALL_ID = "guided-stock-1";
+
+/** Each question with the read tool that answers it. */
+const QUESTIONS = [
+  ["What’s in stock here?", STOCK_TOOL_NAME],
+  ["How many bottles of Nebbiolo are left?", STOCK_TOOL_NAME],
+  ["Which bottles are open?", STOCK_TOOL_NAME],
+  ["What came in this week?", "receiving_recent"],
+  ["Can we receive Nebbiolo?", CATALOG_TOOL_NAME],
+] as const;
+const COUNT_EXAMPLE = "“I counted 4 bottles of Nebbiolo”", RECEIVE_EXAMPLE = "“Receive 6 bottles of Nebbiolo”";
+
+/** Help for someone with nothing to look up, count or receive here. */
+export const GUIDED_DEMO_NO_TOOLS_TEXT = "Looking up wines, counting and receiving are not assigned to you here. Ask the restaurant’s owner if you need them.";
+
+function helpWith(questions: readonly string[], actions: readonly string[]): string {
+  const asks = questions.length > 0 ? ["Here’s what you can ask:", ...questions.map((question) => `- ${question}`)] : [];
+  const says = actions.length > 0 ? [`You can ${asks.length > 0 ? "also " : ""}say ${actions.join(" or ")}. You check it first, and nothing changes until you confirm.`] : [];
+  if (asks.length + says.length === 0) return GUIDED_DEMO_NO_TOOLS_TEXT;
+  return [...asks, ...(asks.length > 0 && says.length > 0 ? [""] : []), ...says].join("\n");
+}
+/** Help for someone with every everyday tool and nothing open on the page. */
+export const GUIDED_DEMO_HELP_TEXT = helpWith(QUESTIONS.map(([question]) => question), [COUNT_EXAMPLE, RECEIVE_EXAMPLE]);
+
+/** Only what works for this person on this page: a line is listed when its tool is offered. */
+function helpText({ context, tools }: ModelInput): string {
+  const has = (tool: string) => tools.some((spec) => spec.name === tool);
+  const kind = context.screen?.entity?.kind, held = context.actor?.capabilities ?? [];
+  return helpWith([
+    ...QUESTIONS.flatMap(([question, tool]) => (has(tool) ? [question] : [])),
+    ...(has(EXPLAIN_VARIANCE_TOOL) ? ["Why are we short?"] : []),
+    ...(kind === undefined || kind === "count" || !has("screen_describe_entity") ? [] : ["What is this?"]),
+    ...(kind === "bottle" && has("bottle_history") ? ["What happened to this bottle?"] : []),
+  ], [
+    ...(has(STOCK_TOOL_NAME) && missingCountCapabilities(held).length === 0 ? [COUNT_EXAMPLE] : []),
+    ...(has(CATALOG_TOOL_NAME) && missingReceiveCapabilities(held).length === 0 ? [RECEIVE_EXAMPLE] : []),
+  ]);
+}
 
 function stockCall(context: AgentContext, scopedToEntity: boolean): ModelStep {
   const entity = scopedToEntity ? context.screen.entity : undefined;
@@ -85,9 +101,10 @@ export function createGuidedDemoModel(): ModelPort {
         case "cancelled": return { kind: "say", text: request.about === "count" ? "OK, no count was prepared." : "OK, no delivery was prepared." };
         case "variance": return handleVarianceStep(input);
         case "receive": return handleReceivingStep(input, request.intent, {
-          followUp: request.followUp,
+          followUp: request.followUp, repeated: request.repeated,
           ...(request.tentative || request.followUp?.answer?.tentative ? { stray: { kind: "say", text: helpText(input) } } : {}),
         });
+        case "receive_unnamed": return { kind: "say", text: "Say which wine arrived, such as “Receive 6 bottles of Nebbiolo”. No delivery was prepared." };
         case "deliveries": return handleDeliveriesStep(input, request);
         case "history": return handleHistoryStep(input, request);
         case "describe": return handleDescribeStep(input);

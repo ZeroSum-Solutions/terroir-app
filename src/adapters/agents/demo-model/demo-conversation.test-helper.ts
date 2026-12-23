@@ -50,3 +50,17 @@ export function guidedConversation(data: FakeData) {
   }
   return { say, counts, receives, data };
 }
+
+/** Says each message in turn, and gives every reply with what was prepared for checking. */
+export async function converse(messages: string[], data: FakeData, options: Say = {}) {
+  const chat = guidedConversation(data);
+  const texts: string[] = [], reads: string[][] = [];
+  for (const message of messages) {
+    const said = await chat.say(message, options);
+    texts.push(said.text); reads.push(said.reads);
+  }
+  return {
+    chat, texts, reads, last: texts.at(-1)!, counts: chat.counts.map((count) => count.items),
+    receives: chat.receives.map(({ payload }) => { const sent = payload as { packageId: string; packageCount: string; sourceRef: string }; return [sent.packageId, sent.packageCount, sent.sourceRef] as const; }),
+  };
+}
