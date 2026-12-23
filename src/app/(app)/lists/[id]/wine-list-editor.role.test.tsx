@@ -115,6 +115,15 @@ describe("WineListEditor role affordance", () => {
     expect(container.textContent).not.toContain("Hidden");
   });
 
+  it("copies the whole public address when the name needs encoding", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const container = await mount(false, "bar/late?no 2");
+    const copy = [...container.querySelectorAll("button")].find((button) => button.textContent === "Copy URL");
+    await act(async () => copy!.click());
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/list/bar%2Flate%3Fno%202`);
+  });
+
   it("keeps the read-only half of the editor intact for staff", async () => {
     const container = await mount(false);
     expect(container.textContent).toContain("Dinner");
@@ -173,7 +182,7 @@ function section(): WineListEditorSection {
   };
 }
 
-async function mount(canManage: boolean): Promise<HTMLElement> {
+async function mount(canManage: boolean, publicSlug: string | null = null): Promise<HTMLElement> {
   return render(
     <WineListEditor
       list={{
@@ -181,12 +190,12 @@ async function mount(canManage: boolean): Promise<HTMLElement> {
         created_at: "2026-08-20T00:00:00.000Z",
         description: null,
         id: "list-1",
-        is_published: false,
+        is_published: publicSlug !== null,
         last_published_at: null,
         name: "Dinner",
         restaurant_id: "restaurant-1",
         show_bin_codes: false,
-        slug: null,
+        slug: publicSlug,
         template: "classic",
         theme: null,
         updated_at: "2026-08-20T00:00:00.000Z",

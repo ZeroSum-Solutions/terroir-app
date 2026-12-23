@@ -2,6 +2,7 @@ import {z} from "zod";
 import {custodyId,custodyScopeSchema,type CustodyScope} from "@/domains/custody/contract";
 import {venuePlaceSchema,venuePlacesWorkspaceSchema,venuePlaceRequestSchema,venuePlaceReceiptSchema,matchesVenuePlaceReceipt,type VenuePlaceRequest} from "@/domains/custody/venue-place-contract";
 import type {ReceivingDb} from "./receiving-catalog";
+import { ReceiptMismatchError } from "./receipt-mismatch";
 const grantSchema=z.object({actor_id:custodyId,tenant_id:custodyId,tenant_kind:z.literal("business"),scope_kind:z.enum(["business_all","venue"]),venue_id:custodyId.nullable(),can_view_catalog:z.boolean(),can_manage_places:z.boolean(),can_place_sealed:z.boolean(),revoked_at:z.null()});
 export async function readVenuePlacePermissions(client:ReceivingDb,scope:CustodyScope){
  const{data,error}=await client.from("scope_grants").select("actor_id,tenant_id,tenant_kind,scope_kind,venue_id,can_view_catalog,can_manage_places,can_place_sealed,revoked_at").eq("actor_id",scope.actorId).eq("tenant_id",scope.tenantId).is("revoked_at",null);
@@ -19,5 +20,5 @@ export async function readVenuePlaces(client:ReceivingDb,actorUserId:string,rawS
  return venuePlacesWorkspaceSchema.parse({actorUserId,scope,permissions,places:places.sort((a,b)=>a.name.localeCompare(b.name)||a.kind.localeCompare(b.kind)||a.placeId.localeCompare(b.placeId))});
 }
 export async function commitVenuePlace(client:ReceivingDb,value:VenuePlaceRequest){const request=venuePlaceRequestSchema.parse(value),{data,error}=await client.rpc("pilot_commit_venue_place",{p_tenant_id:request.scope.tenantId,p_venue_id:request.scope.venueId,p_operation_key:request.operationKey,p_command:request.command});
- if(error)throw new Error(error.code==="42501"?"venue_places_denied":["22023","23505","PT409","23514"].includes(error.code??"")?"venue_places_rejected":"venue_places_uncertain");if(!matchesVenuePlaceReceipt(request,data))throw new Error("venue_places_uncertain");return venuePlaceReceiptSchema.parse(data);
+ if(error)throw new Error(error.code==="42501"?"venue_places_denied":["22023","23505","PT409","23514"].includes(error.code??"")?"venue_places_rejected":"venue_places_uncertain");if(!matchesVenuePlaceReceipt(request,data))throw new ReceiptMismatchError("venue_places_uncertain");return venuePlaceReceiptSchema.parse(data);
 }

@@ -37,12 +37,14 @@ export type HistoryFilter = {
 };
 export const ALL_RECEIPTS: HistoryFilter = { search: "", from: null, before: null, receiptId: null, packageIds: [] };
 
+export const HISTORY_SEARCH_TOO_LONG = "That search is too long. Shorten it.";
+
 /** What is wrong with a filter, in words for the person who typed it, or null. */
 export function historyFilterProblem(filter: HistoryFilter): string | null {
   if (filter.search.length > HISTORY_SEARCH_MAX || historySearchWords(filter.search).length > HISTORY_SEARCH_WORDS) {
     return `Search with up to ${HISTORY_SEARCH_WORDS} words and ${HISTORY_SEARCH_MAX} characters.`;
   }
-  if (!historySearchPatterns(filter.search)) return "That search is too long. Shorten it.";
+  if (!historySearchPatterns(filter.search)) return HISTORY_SEARCH_TOO_LONG;
   if (filter.from && filter.before && Date.parse(filter.from) >= Date.parse(filter.before)) return "The first day must not be after the last day.";
   return null;
 }

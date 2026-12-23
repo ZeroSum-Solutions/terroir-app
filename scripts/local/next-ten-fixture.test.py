@@ -134,16 +134,18 @@ class PrivateState(unittest.TestCase):
                 self.assertEqual(json.loads(f.STATE.read_bytes())['phase'],'changed')
 
     def test_private_read_refuses_link_mode_oversize_and_wrong_owner_binding(self):
-        with tempfile.TemporaryDirectory() as tmp,patch.object(f,'STATE',Path(tmp)/'state.json'):
+        # macOS gives a temporary directory under /var, a link the reader refuses before it opens the file.
+        with tempfile.TemporaryDirectory() as linked,patch.object(f,'STATE',Path(linked).resolve()/'state.json'):
+            tmp=f.STATE.parent
             f.STATE.write_bytes(f.encoded(ready()));os.chmod(f.STATE,0o644)
-            with self.assertRaises(ValueError):f.private_bounded(f.STATE)
+            with self.assertRaisesRegex(ValueError,'nonprivate'):f.private_bounded(f.STATE)
             os.chmod(f.STATE,0o600);driver=f.Fixture();driver.binding='different'
             with patch.object(driver,'guard'):
                 with self.assertRaisesRegex(ValueError,'target'):driver.read_state()
             f.STATE.write_bytes(b'x'*(f.MAX_BYTES+1))
             with self.assertRaisesRegex(ValueError,'oversized'):f.private_bounded(f.STATE)
-            f.STATE.unlink();target=Path(tmp)/'target';target.write_text('{}');os.chmod(target,0o600);f.STATE.symlink_to(target)
-            with self.assertRaises(ValueError):f.private_bounded(f.STATE)
+            f.STATE.unlink();target=tmp/'target';target.write_text('{}');os.chmod(target,0o600);f.STATE.symlink_to(target)
+            with self.assertRaisesRegex(ValueError,'linked or nonregular'):f.private_bounded(f.STATE)
 
     def test_initializer_refuses_existing_state_before_credentials_or_http(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(f,'STATE',Path(tmp)/'state.json'):

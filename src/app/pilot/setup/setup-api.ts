@@ -3,15 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { readFetch } from "@/lib/pilot/read-fetch";
+import { limitRead, readFetch, ReadTimeoutError } from "@/lib/pilot/read-fetch";
 
 export const INPUT = "mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 export const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
 export const PRIMARY_LINK = "inline-flex min-h-11 items-center gap-sm rounded-pill [background:var(--t-merlot-gradient)] [box-shadow:var(--t-shadow-merlot)] px-lg text-control font-semibold text-white transition-colors hover:[background:var(--t-merlot-gradient-hover)] focus-ring";
 
-export type Sent<T> =
-  | { ok: true; data: T }
-  | { ok: false; status: number; code: string; message: string };
+export type Refused = { ok: false; status: number; code: string; message: string };
+export type Sent<T> = { ok: true; data: T } | Refused;
 
 // A send with no answer may have been saved, so its words never say that it was not. A read saves nothing.
 const NO_ANSWER = {
@@ -23,14 +22,23 @@ export const UNREADABLE = {
   read: "Terroir sent an answer this page can't read.",
 };
 
-/** Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. */
+type Answer = { response: Response; payload: unknown };
+async function answerOf(sent: Promise<Response>): Promise<Answer> {
+  const response = await sent;
+  return { response, payload: await response.json().catch(() => null) };
+}
+
+/**
+ * Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. Without a body it is a
+ * read, which ends at the shared time limit and waits while someone signs out. A send does neither: it may already
+ * be saved.
+ */
 export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<Sent<T>> {
   const kind = options.body === undefined ? "read" : "send";
   try {
-    const response = await (options.body === undefined
-      ? readFetch(url, { cache: "no-store", signal: options.signal })
-      : fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }));
-    const payload: unknown = await response.json().catch(() => null);
+    const { response, payload } = options.body === undefined
+      ? await limitRead((signal) => answerOf(readFetch(url, { cache: "no-store", signal })), options.signal)
+      : await answerOf(fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }));
     if (response.ok) {
       const parsed = schema.safeParse(payload);
       return parsed.success ? { ok: true, data: parsed.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: UNREADABLE[kind] };
@@ -40,6 +48,7 @@ export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: {
     return { ok: false, status: response.status, code: typeof body.code === "string" ? body.code : `HTTP_${response.status}`, message };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { ok: false, status: 0, code: "ABORTED", message: "" };
+    if (error instanceof ReadTimeoutError) return { ok: false, status: 0, code: "TIMEOUT", message: error.message };
     return { ok: false, status: 0, code: "OFFLINE", message: NO_ANSWER[kind] };
   }
 }
