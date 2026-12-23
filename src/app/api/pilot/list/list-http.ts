@@ -91,12 +91,15 @@ const PAGE_ATTEMPTS = 3;
 /**
  * One page and its prices. A wine that leaves the list between the two reads has no price in the second one, and would
  * say "No price yet": every listed row must still be on the list after the prices were read, or both are read again.
+ * Removed wines come without prices, since one that is put back between the reads would have one: `pricesGet` gives them
+ * to an owner who asks.
  */
 async function readPricedPage(context: Context, page: Parameters<typeof readWineList>[2]): Promise<Pick<ListPage, "list" | "prices">> {
   const venue = venueOf(context);
   for (let attempt = 1; attempt <= PAGE_ATTEMPTS; attempt += 1) {
-    const list = await readWineList(context.client, venue, page), prices = await readWinePrices(context.client, venue, list.wines.map((wine) => wine.packageId));
-    if (page.view !== "listed") return { list, prices };
+    const list = await readWineList(context.client, venue, page), listed = page.view === "listed";
+    const prices = await readWinePrices(context.client, venue, listed ? list.wines.map((wine) => wine.packageId) : []);
+    if (!listed) return { list, prices };
     const still = new Set((await readOnList(context.client, venue, "approval_id", list.wines.map((wine) => wine.approvalId))).map((wine) => wine.approvalId));
     if (list.wines.every((wine) => still.has(wine.approvalId))) return { list, prices };
   }
@@ -116,7 +119,10 @@ export function listGet(request: Request): Promise<Response> {
   }, async (context, value) => !(value.list.canEdit || value.prices.canEdit) || stillOwner(context.client, venueOf(context)));
 }
 
-/** `offList=yes` asks for the last prices of wines off the list too. The database refuses it to anyone but an owner. */
+/**
+ * `offList=yes` asks for wines off the list too: the price that would apply if the wine went back on now, which is not
+ * always one that was charged. The database refuses it to anyone but an owner.
+ */
 export function pricesGet(request: Request): Promise<Response> {
   return readRoute<PricesAnswer>(request, async (context) => {
     const params = query(request, ["packageIds", "offList"]), offList = params.get("offList");
@@ -153,9 +159,9 @@ async function ownerNow(client: ReceivingDb, venue: VenueRef): Promise<boolean> 
  * One change by the account the page was opened with. Another account signed in since then is refused before the
  * database is asked. A refusal is an answer: it goes back only after the session was checked again, like a saved change.
  * What was saved, and why something was not, is for an owner: someone who stopped being one meanwhile only learns which
- * of the two happened.
+ * of the two happened. An answer that changed nothing counts as nothing saved.
  */
-async function writeRoute<B extends VenueRef & { accountId: string }, T extends object>(request: Request, schema: z.ZodType<B>, work: (client: ReceivingDb, body: B) => Promise<T>): Promise<Response> {
+async function writeRoute<B extends VenueRef & { accountId: string }, T extends object>(request: Request, schema: z.ZodType<B>, work: (client: ReceivingDb, body: B) => Promise<T>, changed: (answer: T) => boolean = () => true): Promise<Response> {
   if (!noQuery(request)) return setupErrorResponse(new SetupInputError());
   return setupRoute<{ value: T & { accountId: string } } | { refused: ListRefusalCode }>(async ({ client, userId }) => {
     const refuse = (error: unknown, code: ListRefusalCode) => { noteFailure(error); return { refused: code }; };
@@ -168,8 +174,9 @@ async function writeRoute<B extends VenueRef & { accountId: string }, T extends 
     }
     try {
       if (body.accountId !== userId) throw new ListRefusal("LIST_OTHER_ACCOUNT");
-      const value = { ...await work(client, body), accountId: userId };
-      return await ownerNow(client, body) ? { value } : { refused: "LIST_SAVED_ACCESS_ENDED" };
+      const answer = await work(client, body);
+      if (await ownerNow(client, body)) return { value: { ...answer, accountId: userId } };
+      return { refused: changed(answer) ? "LIST_SAVED_ACCESS_ENDED" : "LIST_NOT_SAVED_ACCESS_ENDED" };
     } catch (error) {
       if (!(error instanceof ListRefusal)) throw error;
       return refuse(error, ABOUT_THE_CALLER.has(error.code) || await ownerNow(client, body) ? error.code : "LIST_NOT_SAVED_ACCESS_ENDED");
@@ -182,5 +189,5 @@ export async function listPost(request: Request): Promise<Response> {
 }
 
 export async function pricesPost(request: Request): Promise<Response> {
-  return writeRoute(request, setPricesRequestSchema, setWinePrices);
+  return writeRoute(request, setPricesRequestSchema, setWinePrices, (answer) => answer.lines.some((line) => line.outcome === "saved"));
 }

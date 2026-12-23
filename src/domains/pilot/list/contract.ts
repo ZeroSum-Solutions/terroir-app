@@ -101,7 +101,7 @@ export const LIST_REFUSALS = {
   LIST_PAGE_OUTDATED: { status: 409, message: "This page is out of date. Nothing was saved. Reload it and try again." },
   LIST_MARGIN_LIMIT: { status: 409, message: "This venue has more deliveries than margins can be worked out from here." },
   LIST_MARGIN_MOVING: { status: 409, message: "Prices or deliveries changed while the margins were worked out. Try again." },
-  LIST_START_INVALID: { status: 400, message: "Choose a start later than now and within a year. If the clocks change that night, choose another hour." },
+  LIST_START_INVALID: { status: 400, message: "Choose a start later than now and within a year. If the clocks change that night, choose another time." },
 } as const satisfies Record<string, { status: number; message: string }>;
 export type ListRefusalCode = keyof typeof LIST_REFUSALS;
 export function isListRefusal(code: string): code is ListRefusalCode {

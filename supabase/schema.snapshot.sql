@@ -23243,7 +23243,8 @@ begin
  return result_value||jsonb_build_object('replayed',false);
 end $$;
 
--- 0181's prices, of the wines on the list now. p_off_list adds the others and is for owners only.
+-- 0181's prices, of the wines on the list now. p_off_list adds the others and is for owners only: their current price is the one
+-- that would apply if the wine went back on now, not always one that was charged.
 create function public.pilot_read_wine_prices(p_business_id uuid,p_venue_id uuid,p_package_ids uuid[],p_off_list boolean)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare owner_reads boolean;at_time timestamptz:=statement_timestamp();terms record;found_prices jsonb;

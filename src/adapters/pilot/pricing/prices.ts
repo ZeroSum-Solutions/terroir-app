@@ -5,8 +5,9 @@ import { setPricesResultSchema, winePricesSchema, type SetPricesRequest, type Wi
 
 /**
  * Prices of up to 200 wines at one venue: of those on its list now, for owners too, since a removed or corrected wine has
- * a history but no price now. `offList` adds the last prices of the others, and the database refuses it to anyone but an
- * owner. No cost is asked for or given.
+ * a history but no price now. `offList` adds the others, with the price that would apply if the wine went back on now: a
+ * planned one can have started since it was removed. The database refuses it to anyone but an owner. No cost is asked for
+ * or given.
  */
 export async function readWinePrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options: ListRpcOptions & { offList?: boolean } = {}): Promise<WinePrices> {
   const { offList = false, ...rpc } = options;

@@ -75,7 +75,7 @@ select is(public.pilot_read_wine_prices(pg_temp.id('business'),pg_temp.id('venue
  to_char(statement_timestamp() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'prices are read at the moment the request began');
 insert into s_results select 'remove',public.pilot_list_remove(pg_temp.key(11),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('alpha'));
 select is(pg_temp.read(false),'[]'::jsonb,'a removed wine has no price now, for an owner either');
-select is(pg_temp.read(true)#>>'{0,current,amountMinor}','4800','an owner who asks gets its last price');
+select is(pg_temp.read(true)#>>'{0,current,amountMinor}','4800','an owner who asks gets the price it would have if it went back');
 select pg_temp.as_user(2);
 select is(pg_temp.read(false),'[]'::jsonb,'a server gets nothing about it');
 select throws_ok($$select pg_temp.read(true)$$,'42501','SETUP_NOT_OWNER','and is refused its history');
