@@ -6,6 +6,9 @@ import { announcePilotSessionChange, askOtherTabsToRecheck, isPilotVisibilityChe
  */
 let confirmed: string | null = null;
 let sessions = 0;
+/** Account checks, numbered in the order they were started. */
+let checks = 0;
+const onKnown = new Set<(check: number) => void>();
 
 if (typeof window !== "undefined") {
   window.addEventListener("terroir:session-changed", (event) => {
@@ -19,17 +22,27 @@ export const confirmedAccountId = (): string | null => confirmed;
 /** Grows on every real session change, so an answer can tell whether it is still about the person who asked. */
 export const sessionCount = (): number => sessions;
 
+export const startCheck = (): number => ++checks;
+export const checksStarted = (): number => checks;
+/** Calls `listener` when a page that knew no one learns who is here, with the number of the check that told. */
+export function onAccountKnown(listener: (check: number) => void): () => void {
+  onKnown.add(listener);
+  return () => { onKnown.delete(listener); };
+}
+
 /**
  * Records who the server says is here. Someone else than before is a session change, however it was noticed: this page
  * and every other tab are told so, their screens start over and ask again, and the answer is false. Only a page that
  * had confirmed someone tells, and telling makes it forget them, so tabs never keep telling each other.
  */
-export function confirmAccount(accountId: string): boolean {
+export function confirmAccount(accountId: string, check = startCheck()): boolean {
   if (confirmed !== null && confirmed !== accountId) {
     announcePilotSessionChange();
     return false;
   }
+  const known = confirmed !== null;
   confirmed = accountId;
+  if (!known) for (const listener of onKnown) listener(check);
   return true;
 }
 

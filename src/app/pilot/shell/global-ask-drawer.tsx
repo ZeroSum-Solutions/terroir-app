@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { ChevronRight, Sparkles, X } from "lucide-react";
 
 import { PilotAssistantSheet } from "@/components/pilot-assistant";
@@ -8,6 +8,7 @@ import { workspaceKey, type WorkspaceContext } from "@/domains/personas/workspac
 import { useAssistantEntity, type PublishedEntity } from "@/lib/pilot/assistant-entity";
 import { onOpenAssistant } from "@/lib/pilot/assistant-events";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
+import { checksStarted, onAccountKnown } from "@/lib/pilot/page-account";
 import styles from "./global-ask.module.css";
 
 type BusinessWorkspaceContext = Extract<WorkspaceContext, { kind: "business" }>;
@@ -80,7 +81,8 @@ export function GlobalAskDrawer({
   const currentKey = current ? workspaceKey(current) : "none";
   const pickerContextKey = `${drawerEpoch}:${pathname}:${currentKey}`;
 
-  const [drawerState, setDrawerState] = useState<{ epoch: string; workspaceKey: string; open: boolean } | null>(null);
+  /** `since`: how many account checks had started when this conversation was first opened. */
+  const [drawerState, setDrawerState] = useState<{ epoch: string; workspaceKey: string; open: boolean; since: number } | null>(null);
   const [pickedVenue, setPickedVenue] = useState<{ contextKey: string; venueKey: string } | null>(null);
 
   const sameScope = !disabled
@@ -108,26 +110,33 @@ export function GlobalAskDrawer({
     if (disabled) return;
     const active = typeof document === "undefined" ? null : document.activeElement;
     openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
-    setDrawerState({ epoch: drawerEpoch, workspaceKey: currentKey, open: true });
+    const now = checksStarted();
+    setDrawerState((before) => ({ epoch: drawerEpoch, workspaceKey: currentKey, open: true,
+      since: before?.epoch === drawerEpoch && before.workspaceKey === currentKey ? before.since : now }));
   }, [disabled, drawerEpoch, currentKey]);
 
   const closeDrawer = useCallback((returnFocus: boolean) => {
     shouldReturnFocusRef.current = returnFocus;
-    setDrawerState({ epoch: drawerEpoch, workspaceKey: currentKey, open: false });
-  }, [drawerEpoch, currentKey]);
+    setDrawerState((before) => before && { ...before, open: false });
+  }, []);
 
   const handleSheetOpenChange = useCallback((next: boolean) => {
     if (!next) closeDrawer(true);
   }, [closeDrawer]);
 
+  const startOver = useEffectEvent((samePerson: boolean) => {
+    if (!samePerson) setDropped(null);
+    shouldReturnFocusRef.current = false;
+    setResetNonce((value) => value + 1);
+    setDrawerState(null);
+    setPickedVenue(null);
+  });
+  // Used before anyone was known here. A check that was already running then tells whose it is; a later one may name
+  // someone who came since, so nothing is left for them.
+  const accountKnown = useEffectEvent((check: number) => { if (drawerState && check > drawerState.since) startOver(false); });
+  useEffect(() => onAccountKnown((check) => accountKnown(check)), []);
   useEffect(() => {
-    const onSessionChanged = (event: Event) => {
-      if (!isPilotVisibilityCheck(event)) setDropped(null);
-      shouldReturnFocusRef.current = false;
-      setResetNonce((value) => value + 1);
-      setDrawerState(null);
-      setPickedVenue(null);
-    };
+    const onSessionChanged = (event: Event) => startOver(isPilotVisibilityCheck(event));
     window.addEventListener("terroir:session-changed", onSessionChanged);
     return () => window.removeEventListener("terroir:session-changed", onSessionChanged);
   }, []);
