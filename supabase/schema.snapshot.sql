@@ -21825,16 +21825,17 @@ notify pgrst,'reload schema';
 
 -- === 0177_write_off_guards.sql ===
 -- 0177: guards on the 0176 write-offs. Signatures, access rights and stored history stay as they are.
--- 1. A write-off or whole-bottle sale of a sealed bottle cannot be undone after a later sealed count of its lot and place.
+-- 1. A write-off or whole-bottle sale of a sealed bottle cannot be undone after a later sealed count of its lot and place,
+--    or after a later sealed count anywhere in the venue that found more of its lot than the records held.
 -- 2. The integrity check refuses stray conversion rows and binds the event time, movement time and receipt, as 0167 does.
--- 3. A note needs a character that is not a space, tab or line break.
+-- 3. A note needs a character that is not a space, tab or line break. The rule holds for new comp rows; stored ones are immutable.
 create or replace function stock_internal.reason_note_valid(p_command jsonb,p_reasons text[]) returns boolean language sql immutable set search_path='' as $$
  select coalesce(jsonb_typeof(p_command->'reason')='string' and p_command->>'reason'=any(p_reasons)
  and ((jsonb_typeof(p_command->'note')='null' and p_command->>'reason'<>'other')
  or (jsonb_typeof(p_command->'note')='string' and p_command->>'note' ~ '[^[:space:]]' and char_length(p_command->>'note')<=500)),false) $$;
 alter table public.pilot_pour_comps drop constraint pilot_pour_comps_note_check;
 alter table public.pilot_pour_comps add constraint pilot_pour_comps_note_check
- check(note is null or (note ~ '[^[:space:]]' and char_length(note)<=500));
+ check(note is null or (note ~ '[^[:space:]]' and char_length(note)<=500)) not valid;
 
 create or replace function public.pilot_commit_write_off(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $$
@@ -21880,12 +21881,14 @@ begin
  or original.before_state->'status' is distinct from p_command->'restoreStatus'
  or exists(select 1 from public.physical_stock_events where reverses_event_id=original.id)
  -- A later sealed count of this lot and place already settled how many bottles stand there. If it found this one, it put a
- -- replacement in stock, and an undo would add the same bottle twice. A count is recorded when it is committed, under the
- -- same tenant lock as this command, so recorded_at orders the two.
+ -- replacement in stock, and an undo would add the same bottle twice. The bottle may also have stood in another place: a later
+ -- count there that found more than the records held may have found this one. A count is recorded when it is committed, under
+ -- the same tenant lock as this command, so recorded_at orders the two. A tie refuses.
  or (original.before_state->>'status'='sealed' and exists(select 1 from public.physical_stock_events counted
  where counted.owner_tenant_id=p_tenant_id and counted.venue_id=p_venue_id and counted.event_kind='sealed_count'
- and counted.lot_id=original.lot_id and counted.custody_location_id=original.custody_location_id
- and counted.recorded_at>original.recorded_at)) then
+ and counted.lot_id=original.lot_id and counted.recorded_at>=original.recorded_at
+ and (counted.custody_location_id=original.custody_location_id
+ or (counted.after_state->>'packageCount')::bigint>(counted.before_state->>'packageCount')::bigint))) then
  raise exception using errcode='22023',message='PHYSICAL_REVERSAL_INVALID';end if;
  effect_kind:='undo';b.status:=p_command->>'restoreStatus';b.remaining_ml:=(p_command->>'restoreMl')::integer;
  else

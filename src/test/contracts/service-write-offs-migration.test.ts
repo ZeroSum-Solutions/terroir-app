@@ -88,7 +88,8 @@ describe("migration 0177 against 0176", () => {
   const body = (text: string, name: string, end: string) => section(text, `function ${name}(`, end);
   const replaced: [string, string, string[]][] = [
     ["stock_internal.reason_note_valid", "$$;", ["p_command->>'note' ~ '[^[:space:]]'"]],
-    ["public.pilot_commit_write_off", "end $$;", ["counted.event_kind='sealed_count'", "counted.recorded_at>original.recorded_at"]],
+    ["public.pilot_commit_write_off", "end $$;", ["counted.event_kind='sealed_count'", "counted.recorded_at>=original.recorded_at",
+      "(counted.after_state->>'packageCount')::bigint>(counted.before_state->>'packageCount')::bigint"]],
     ["stock_internal.check_bottle_disposal", "end $$;", ["public.stock_conversions", "m.receipt_id is distinct from lineage", "e.occurred_at is distinct from o.committed_at"]],
   ];
   it.each(replaced)("%s adds only its guard, and the down file puts 0176 back", (name, end, guards) => {
@@ -101,6 +102,6 @@ describe("migration 0177 against 0176", () => {
   });
   it("restores the 0176 comp note check", () => {
     expect(back).toContain(section(up, "check(note is null or", ",\n"));
-    expect(next).toContain("check(note is null or (note ~ '[^[:space:]]' and char_length(note)<=500))");
+    expect(next).toContain("check(note is null or (note ~ '[^[:space:]]' and char_length(note)<=500)) not valid;");
   });
 });

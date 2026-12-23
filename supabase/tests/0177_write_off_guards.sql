@@ -43,6 +43,23 @@ create function pg_temp.recount(n integer,p_target integer) returns jsonb langua
  'custodyLocationId',l->'custodyLocationId','expectedPostingVersion',l->'postingVersion','expectedPackages',l->'packageCount','targetPackages',p_target,'note',null))));
 end $$;
 
+-- An exact sealed count of the received lot at one place only. n is the begin key, n+1 the commit key.
+create function pg_temp.recount_at(n integer,p_place uuid,p_target integer) returns jsonb language plpgsql as $$declare s jsonb;l jsonb;begin
+ s:=public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
+ jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',jsonb_build_array(jsonb_build_object('lotId',pg_temp.r('lot'),'custodyLocationId',p_place))));
+ l:=s->'lots'->0;
+ return public.pilot_commit_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n+1),jsonb_build_object('version',2,'kind','physical_count',
+ 'actorId','f1532000-0000-4000-8000-000000000001','tenantId','f1534000-0000-4000-8000-000000000001','venueId','f1535000-0000-4000-8000-000000000001',
+ 'operationKey',pg_temp.k(n+1),'sessionId',s->'sessionId','entries','[]'::jsonb,'sealedEntries',jsonb_build_array(jsonb_build_object('lotId',l->'lotId',
+ 'custodyLocationId',l->'custodyLocationId','expectedPostingVersion',l->'postingVersion','expectedPackages',l->'packageCount','targetPackages',p_target,'note',null))));
+end $$;
+create function pg_temp.place(n integer,c jsonb) returns jsonb language sql as $$select public.pilot_commit_venue_place('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),c)$$;
+create function pg_temp.move(n integer,b integer,p_to uuid) returns jsonb language sql as $$select pg_temp.place(n,jsonb_build_object('version',1,'kind','move',
+ 'bottleId',s.bottle_id,'lotId',s.lot_id,'packageId','f1537300-0000-4000-8000-000000000001','wineId',s.wine_id,'capturedCapacityMl',s.captured_capacity_ml,
+ 'expectedVersion',s.state_version,'expectedRemainingMl',s.remaining_ml,'expectedStatus','sealed','expectedRetired',false,'sourcePlaceId',s.custody_location_id,
+ 'destinationPlaceId',p_to,'reason','Synthetic split','confirmsSameBottlePresent',true)) from public.pilot_stock_bottles s where s.bottle_id=pg_temp.bottle(b)$$;
+update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
+
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 insert into loss_results values('receive',public.pilot_commit_receipt('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(1),
@@ -114,5 +131,22 @@ insert into loss_results values('spare',pg_temp.dispose(61,pg_temp.r('spare-comm
 select is(pg_temp.r('spare')->'postState'->>'status','closed','the same command commits when nothing is changed');
 drop trigger a_loss_corrupt on public.stock_movements;
 drop trigger a_loss_corrupt on public.physical_stock_events;
+-- One lot in two places: bottles 4 and 5 go to a new bin, bottle 6 stays and is written off.
+set local role authenticated;
+insert into loss_results values('home',(select to_jsonb(custody_location_id) from public.pilot_stock_bottles where bottle_id=pg_temp.bottle(6)));
+insert into loss_results values('bin',pg_temp.place(70,jsonb_build_object('version',1,'kind','create','placeId',pg_temp.k(900),'parentId',pg_temp.r('home'),'placeKind','bin','name','Synthetic second bin')));
+insert into loss_results values('move-a',pg_temp.move(71,4,pg_temp.k(900)));
+insert into loss_results values('move-b',pg_temp.move(72,5,pg_temp.k(900)));
+insert into loss_results values('split',pg_temp.dispose(73,pg_temp.command(73,6,'write_off','{"reason":"broken","note":null}')));
+insert into loss_results values('bin-same',pg_temp.recount_at(74,pg_temp.k(900),2));
+insert into loss_results values('split-undo',pg_temp.dispose(76,pg_temp.command(76,6,'undo',pg_temp.undo_extra(73,375,'sealed'))));
+select is(pg_temp.r('split-undo')->'postState'->>'status','sealed','a later count elsewhere that found no more bottles still allows the undo');
+insert into loss_results values('split-again',pg_temp.dispose(77,pg_temp.command(77,6,'write_off','{"reason":"broken","note":null}')));
+insert into loss_results values('sealed-before',to_jsonb(pg_temp.balance('available_sealed')));
+insert into loss_results values('bin-up',pg_temp.recount_at(78,pg_temp.k(900),3));
+select is(pg_temp.balance('available_sealed'),(pg_temp.r('sealed-before')#>>'{}')::bigint+1,'the count at the second place finds the bottle');
+select throws_ok($$select pg_temp.dispose(80,pg_temp.command(80,6,'undo',pg_temp.undo_extra(77,375,'sealed')))$$,'22023','PHYSICAL_REVERSAL_INVALID','a write-off is not undone after a count at another place found more of the lot');
+select is(pg_temp.balance('available_sealed'),(pg_temp.r('sealed-before')#>>'{}')::bigint+1,'the refused undo adds no second replacement');
+reset role;
 select lives_ok('set constraints all immediate','the complete commands pass deferred integrity');
 select * from finish();
