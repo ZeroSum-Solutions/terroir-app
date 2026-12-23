@@ -57,6 +57,7 @@ export type CloseResult = { ok: true } | { ok: false; closed: boolean; message: 
 const AGAIN = "Press “Clear this closed count” to try again.", AGAIN_REFUSED = "Press “Discard and reload stock” to try again.";
 const CHANGED = "This count was sent or changed in another tab, so nothing more was cleared. Reload the page to see what became of it.";
 const NOT_KEPT = "This device couldn’t keep a copy of your numbers, so nothing was discarded.";
+const NO_ROOM = "This count is closed, but this device has no room to keep a copy of its numbers yet. What was sent is still saved. Reload the page, then press “Discard and reload stock”.";
 const READ_AGAIN = "The numbers of this refused count can be read again, so nothing was discarded. Reload the page to see them, then press “Discard and reload stock”.";
 const NOT_READ = "The numbers saved on this device couldn’t be read, so nothing was discarded. Reload the page and try again.";
 const NOT_CLOSED = "The count couldn’t be closed. Your numbers are still saved.";
@@ -66,10 +67,10 @@ function closingRoom<T>(storage: RecoveryStorage | null, user: string, scope: Cu
   try { return write(); }
   catch (error) { if (!storage || !isDeviceFull(error)) throw error; clearClosedCountRecords(storage, user, scope); return savingRoom(storage, user, scope, write); }
 }
-/** Keeps the numbers of a refused count to look back at. */
-function keepRefused(storage: RecoveryStorage, user: string, scope: CustodyScope, raw: string): boolean {
+/** Keeps the numbers of a refused count to look back at. "full" when only room is missing. */
+function keepRefused(storage: RecoveryStorage, user: string, scope: CustodyScope, raw: string): boolean | "full" {
   const key = refusedKey(user, scope);
-  try { closingRoom(storage, user, scope, () => storage.setItem(key, raw)); return storage.getItem(key) === raw; } catch { return false; }
+  try { closingRoom(storage, user, scope, () => storage.setItem(key, raw)); return storage.getItem(key) === raw; } catch (error) { return isDeviceFull(error) && "full"; }
 }
 function retire(storage: RecoveryStorage | null, user: string, scope: CustodyScope, sessionId: string): boolean {
   try { return closingRoom(storage, user, scope, () => retireCountSession(storage, user, scope, sessionId)); } catch { return false; }
@@ -78,14 +79,16 @@ function retire(storage: RecoveryStorage | null, user: string, scope: CustodySco
  * Closes the count on this device in steps that can each be repeated, so a failure half way, or a closed tab, is
  * finished by asking again: first it can never be recorded any more, then the plan moves on (recorded) or gets the same
  * part ready again (not recorded), and only then do the numbers go. `current` is asked before each step that another
- * tab could contradict by sending this very count.
+ * tab could contradict by sending this very count. When there is no room for a second copy of refused numbers, they are
+ * moved instead: until the copy is there, the refused request itself still holds what was sent.
  */
 export function closeCount(storage: RecoveryStorage | null, form: CountForm, outcome: "recorded" | "discarded" | "refused", current: () => boolean): CloseResult {
   const user = form.actorUserId, scope = form.session.scope;
   const changed = (closed: boolean): CloseResult => ({ ok: false, closed, message: CHANGED });
   const again = outcome === "refused" ? AGAIN_REFUSED : AGAIN;
   if (!current()) return changed(false);
-  if (outcome === "refused" && !(storage && keepRefused(storage, user, scope, JSON.stringify(form)))) return { ok: false, closed: false, message: NOT_KEPT };
+  const copy = JSON.stringify(form), kept = outcome !== "refused" || storage !== null && keepRefused(storage, user, scope, copy);
+  if (!kept) return { ok: false, closed: false, message: NOT_KEPT };
   if (!retire(storage, user, scope, form.session.sessionId)) return { ok: false, closed: false, message: NOT_CLOSED };
   if (!current()) return changed(true);
   try {
@@ -95,6 +98,9 @@ export function closeCount(storage: RecoveryStorage | null, form: CountForm, out
   if (!clearCountForm(storage, user, scope)) return { ok: false, closed: true, message: `This count is closed, but its numbers couldn’t be cleared from this device yet. ${again}` };
   try {
     storage!.removeItem(countReviewKey(form)); storage!.removeItem(countOutsideKey(form));
+  } catch { /* Only space is lost. */ }
+  if (kept === "full" && keepRefused(storage!, user, scope, copy) !== true) return { ok: false, closed: true, message: NO_ROOM };
+  try {
     const refused = outcome === "recorded" ? readRefusedCount(storage, user, scope) : null;
     if (refused && covers(form, refused)) storage!.removeItem(refusedKey(user, scope));
   } catch { /* Only space is lost. */ }
@@ -124,7 +130,7 @@ export function closeSentCount(storage: RecoveryStorage | null, request: CountRe
   if (saved !== "none") return { ok: false, closed: false, message: saved === "this" ? READ_AGAIN : NOT_READ };
   if (!current()) return { ok: false, closed: false, message: CHANGED };
   // A close that stopped half way may have kept more than the request holds.
-  if (readRefusedCount(storage, user, scope)?.sessionId !== sessionId && !keepRefused(storage, user, scope, JSON.stringify({ sent: request }))) return { ok: false, closed: false, message: NOT_KEPT };
+  if (readRefusedCount(storage, user, scope)?.sessionId !== sessionId && keepRefused(storage, user, scope, JSON.stringify({ sent: request })) !== true) return { ok: false, closed: false, message: NOT_KEPT };
   if (!retire(storage, user, scope, sessionId)) return { ok: false, closed: false, message: "The count couldn’t be closed. What was sent is still saved. " + AGAIN_REFUSED };
   try { restartSentCountSlice(storage, user, scope, request.operationKey, sessionId, uuid); }
   catch { return { ok: false, closed: true, message: `This count is closed and its numbers are kept for reading, but the count plan couldn’t be updated yet. ${AGAIN_REFUSED}` }; }

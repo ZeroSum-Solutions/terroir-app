@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countRequestFromForm } from "@/domains/custody/count-attempt";
-import { countFormKey, freshCountForm, readCountForm, retireCountSession, saveCountForm } from "@/domains/custody/count-form";
+import { countFormKey, freshCountForm, isCountSessionRetired, readCountForm, retireCountSession, saveCountForm } from "@/domains/custody/count-form";
 import { countPlanKey } from "@/domains/custody/count-plan-recovery";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { closeCount, closeSentCount } from "./count-close";
@@ -37,6 +37,30 @@ describe("closing a count when the device refuses a save", () => {
   it.each([["mark it closed", retired, "discarded"], ["keep the refused numbers", `${countFormKey(user, scope)}:refused`, "refused"]] as const)("removes nothing when it can’t %s for another reason than room", (_what, save, outcome) => {
     expect(closing(() => new Error("refused"), save, outcome)).toMatchObject({ ok: false, closed: false });
     expect(localStorage.getItem(leftOver)).toBe("old ticks"); expect(localStorage.getItem(archive)).toBe("finished"); expect(readCountForm(localStorage, user, scope)).toEqual(form);
+  });
+});
+
+describe("discarding a refused count on a full device", () => {
+  const key = countFormKey(user, scope), copy = `${key}:refused`;
+  /** Room for `spare` characters beyond what is saved now, or for no copy at all. */
+  function full(spare: number, copies = true) {
+    const { localStorage: backing } = window, used = (but: string) => Object.keys(backing).reduce((sum, name) => sum + (name === but ? 0 : name.length + backing.getItem(name)!.length), 0);
+    const room = used("") + spare;
+    return { getItem: backing.getItem.bind(backing), get length() { return backing.length; }, key: backing.key.bind(backing), removeItem: backing.removeItem.bind(backing),
+      setItem: (name: string, value: string) => { if (name === copy && !copies || used(name) + name.length + value.length > room) throw quota(); backing.setItem(name, value); } } as unknown as Storage;
+  }
+  it("moves the numbers when there is no room for a second copy, and closes", () => {
+    const text = JSON.stringify(form); expect(closeCount(full(100), form, "refused", () => true)).toEqual({ ok: true });
+    expect(localStorage.getItem(copy)).toBe(text); expect(localStorage.getItem(key)).toBeNull(); expect(isCountSessionRetired(localStorage, user, scope, id(50))).toBe(true);
+  });
+  it("says so when even that fails, and can be finished from what was sent", () => {
+    const result = closeCount(full(100, false), form, "refused", () => true); expect(result).toMatchObject({ ok: false, closed: true });
+    const request = countRequestFromForm(form, id(47)); if (request.action !== "count") throw new Error("fixture");
+    expect(closeSentCount(localStorage, request, () => true)).toEqual({ ok: true }); expect(localStorage.getItem(copy)).toContain(id(47));
+  });
+  it("keeps the numbers when the count can’t be marked closed either", () => {
+    localStorage.removeItem(leftOver); localStorage.removeItem(archive);
+    expect(closeCount(full(0), form, "refused", () => true)).toMatchObject({ ok: false, closed: false }); expect(readCountForm(localStorage, user, scope)).toEqual(form); expect(localStorage.getItem(copy)).toBeNull();
   });
 });
 
