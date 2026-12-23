@@ -375,6 +375,52 @@ describe("a failed account check on set up", () => {
   });
 });
 
+describe("words at the top of set up that have had their day", () => {
+  const top = () => container.textContent!;
+  it("go as soon as what was unfinished is cleared", async () => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    await fill("Restaurant", id(2));
+    expect(top()).toContain("This page has something unfinished.");
+    await fill("Add rooms", "");
+    expect(top()).not.toContain("This page has something unfinished.");
+  });
+  it("stop calling anything unfinished once it isn't, and still let someone choose", async () => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    await act(async () => goBackTo(at(2, 21)));
+    await fill("Add rooms", "");
+    expect(top()).not.toContain("something here was unfinished");
+    expect(top()).toContain("The address names another place than this page.");
+    await act(async () => button("Open the other one").click());
+    expect(heading()).toBe("Second Table");
+  });
+  it.each([["no longer owned", { owned: [second] }, "Second Table"], ["shown to an account that is turned off", { actor: "disabled" }, undefined]])("go when the venue is %s, and the page follows the address", async (_what, change, shown) => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    await act(async () => goBackTo(at(2, 21)));
+    expect(button("Stay here")).toBeDefined();
+    status = { ...status, ...change };
+    await comeBack();
+    await settle();
+    expect(button("Stay here")).toBeUndefined();
+    expect(top()).not.toContain("unfinished");
+    expect(heading()).toBe(shown);
+  });
+  it("offer no buttons that do nothing while another page is opening, and go if it doesn't", async () => {
+    await open(at(1, 11));
+    await fill("Add rooms", "Back store");
+    goBackTo(at(1, 11).replace("/setup", "/today"), false);
+    await act(async () => button("Save venue changes").click());
+    expect(posts).toHaveLength(0);
+    expect(document.activeElement?.textContent).toBe("Another page is opening, so nothing was sent.");
+    expect(button("Stay here")).toBeUndefined();
+    goBackTo(at(1, 11), false);
+    await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(top()).not.toContain("Another page is opening");
+  });
+});
+
 describe("the offer to clear what was typed on set up", () => {
   const failCheck = async () => {
     vi.mocked(fetch).mockImplementation(async () => Response.json({ message: "Setup is busy." }, { status: 503 }));

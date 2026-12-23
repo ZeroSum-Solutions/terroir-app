@@ -26,11 +26,11 @@ export function TeamClient() {
   const session = useSessionRevision();
   const [reload, setReload] = useState(0);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const link = useOwnedLink(`${session.changes}:${load.kind === "ready" ? load.account : ""}`);
-  const { businessId, venueId } = link;
   const [again, setAgain] = useState(0);
   const [cleared, setCleared] = useState(0);
   const [unfinished, setUnfinished] = useState(NOTHING_UNFINISHED);
+  const link = useOwnedLink(`${session.changes}:${load.kind === "ready" ? load.account : ""}`, (ids) => load.kind === "ready" && !!ownedTeam(load.owned, ids), unfinished.held);
+  const { businessId, venueId } = link;
   const readFor = useRef<string | null>(null);
 
   // Another venue of the same restaurant has the same team, so what was typed there survives a check that fails.
@@ -105,7 +105,7 @@ export function TeamClient() {
   const wanted = ownedTeam(load.owned, link)?.businessId ?? "";
   return (
     <UnfinishedContext value={setUnfinished}><HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={unfinished.typed > 0 ? () => setCleared((value) => value + 1) : undefined}>
-      <LinkNotice link={link} />
+      <LinkNotice link={link} held={unfinished.held} />
       <div className="grid gap-xl">
         {load.owned.length > 1 || wanted === "" ? (
           <label className="block text-control">Restaurant
