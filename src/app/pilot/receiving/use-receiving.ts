@@ -8,7 +8,7 @@ import type { ContextState, LookupCandidateView, LookupResultView, PilotScopeVie
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useDeliveryReview } from "./use-delivery-review";
 import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
-import { isFinishedReceipt } from "@/domains/pilot/receiving/delivery-storage";
+import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/delivery-storage";
 import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
 import type { ReceiptSubmission } from "./receiving-api";
@@ -56,10 +56,12 @@ export function useReceiving(initialScope?: Selection) {
   const applyContext = useCallback((next: ContextState) => {
     resetDisplay(); retainedScope.current = next.kind === "ready" ? next.scope : null; setAccess("verified");
     if (next.kind === "ready") {
-      const saved = readPendingReceipt(next.scope);
+      let saved = readPendingReceipt(next.scope);
       try {
         const partition = receivingScopeSchema.parse({ actorUserId: next.scope.actorUserId, businessId: next.scope.businessId, venueId: next.scope.venueId });
         const blank: ReceivingDraft = { version: 1, scope: partition, query: "", packageCount: "1", sourceRef: "", attempt: null };
+        // A copy the browser failed to clear, of a receipt the list already shows in stock, would hold up every other receipt.
+        if (saved.kind === "pending" && isRecordedReceipt(partition, saved.operation.submission.operationKey) && completePendingReceipt(next.scope, saved.operation)) saved = { kind: "none" };
         let draft = readReceivingDraft(partition) ?? blank;
         // The list already shows this receipt as finished, so an entry the browser failed to clear must not come back as unfinished.
         if (draft.attempt && saved.kind !== "pending" && isFinishedReceipt(partition, draft.attempt.operationKey)) { draft = blank; saveReceivingDraft(blank); }
@@ -169,6 +171,7 @@ export function useReceiving(initialScope?: Selection) {
       query: row?.product ?? "", packageCount: row ? row.accepted : "1", sourceRef: row?.sourceRef ?? "",
       attempt: row?.candidate && row.operationKey ? { candidate: row.candidate, operationKey: row.operationKey } : null };
     draftRef.current = draft; setQuery(draft.query); setPackageCount(draft.packageCount); setSourceRef(draft.sourceRef); setAttempt(draft.attempt);
+    if (row && !draft.attempt) { setLookup(null); cost.syncBase(draft); if (row.disposition === "substitution") setNotice(NOTE.substituted); }
     const kept = saveReceivingDraft(draft); if (!kept) setRecoveryBlocked(true); return kept;
   }, () => draftRef.current);
   useEffect(() => { retentionGuardRef.current = () => cost.canLeave() && delivery.canLeave(); }, [cost, delivery]);
@@ -319,7 +322,7 @@ export function useReceiving(initialScope?: Selection) {
 
   const costOpen = Boolean(cost.draft) || privateRecord !== null || cost.hasBoundPending;
   /** Saves checked rows of the delivery list, each as its own receipt, through the same steps as `confirm` without a cost. */
-  async function saveList(ids: readonly string[]) {
+  async function saveList(ids: readonly string[], goOn?: () => Promise<boolean>) {
     if (!scope?.actorUserId || recoveryBlocked || costBlocked || costOpen || selectingRef.current || workingRef.current !== null) return;
     const wanted = new Set(ids), rows = delivery.draft?.rows.filter(row => wanted.has(row.id)) ?? [], generation = generationRef.current, run = ++listRun.current, actor = scope.actorUserId;
     workingRef.current = generation;
@@ -329,9 +332,9 @@ export function useReceiving(initialScope?: Selection) {
     let result: SaveResult | null = null;
     try {
       result = await saveRows(rows, actor, {
-        live, open: row => delivery.select(row.id), none: row => delivery.changeRows([row.id], zeroDeliveryRow), prepare: delivery.prepare,
+        live, goOn, open: row => delivery.select(row.id), none: row => delivery.changeRows([row.id], zeroDeliveryRow), prepare: delivery.prepare,
         keep: (candidate, submission) => { const kept = preparePendingReceipt(scope, candidate, submission); if (kept) setPending(kept); return kept; },
-        send: submission => submitReceipt(scope, submission), release: row => releaseRow(scope, delivery, row, () => setPending(null)), acknowledge: delivery.acknowledge,
+        send: submission => submitReceipt(scope, submission), release: (row, rechoose) => releaseRow(scope, delivery, row, () => setPending(null), rechoose), acknowledge: delivery.acknowledge,
         complete: kept => { if (!completePendingReceipt(scope, kept)) return false; setPending(null); setAttempt(null); return clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before saving more."); },
         access: state => { ++generationRef.current; workingRef.current = null; applyContext(state); },
       });

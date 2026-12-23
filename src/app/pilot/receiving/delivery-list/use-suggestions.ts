@@ -11,9 +11,6 @@ import { loadMatches, type RowMatchView } from "./match-api";
 type Delivery = ReturnType<typeof useDeliveryReview>;
 export type Suggestions = { state: "loading" | "ready" | "unavailable"; of: (row: DeliveryRow) => RowMatchView | null; retry: () => void };
 
-/** The key each row got with a wine that was filled in for it. Kept while the page is open, because the list can close and open again. */
-const FILLED = new Map<string, string>();
-
 /** The supplier's own words. What a person typed into the entry form is a search, not what the list says. */
 const listed = (row: DeliveryRow) => (row.sourceProduct.trim() ? row.sourceProduct : row.product).trim();
 
@@ -28,11 +25,10 @@ function questions({ draft }: Delivery): MatchQuestion[] {
 
 /**
  * Asks for suggestions once each time the list opens. A full, single agreement is filled in for a row that has no
- * wine yet; everything else waits for the person. A substituted row is never filled in, and loses a wine that was:
- * the list names the wine that was ordered, not the one that came. Nothing here is saved to stock.
- * `hold` is true while rows must not change.
+ * wine yet; everything else waits for the person. A substituted row is never filled in: the list names the wine that
+ * was ordered, not the one that came. Nothing here is saved to stock.
  */
-export function useSuggestions(scope: PilotScopeView, delivery: Delivery, hold: boolean): Suggestions {
+export function useSuggestions(scope: PilotScopeView, delivery: Delivery): Suggestions {
   const [answer, setAnswer] = useState<{ matches: Map<string, RowMatchView> | null } | null>(null);
   const [round, setRound] = useState(0);
   const deliveryRef = useRef(delivery), scopeRef = useRef(scope);
@@ -44,26 +40,12 @@ export function useSuggestions(scope: PilotScopeView, delivery: Delivery, hold: 
       if (!live) return;
       const { draft, changeRows } = deliveryRef.current, sure = (row: DeliveryRow) => { const match = matches?.get(row.id); return match?.preselected ? match.suggestions[0].candidate : null; };
       const open = (draft?.rows ?? []).filter((row) => row.status === "review");
-      // A wine filled in before the page was reloaded is known by being the same one. On a substituted row it is the person's own choice.
-      for (const row of open) if (row.disposition !== "substitution" && row.operationKey && row.candidate && row.candidate.approvalId === sure(row)?.approvalId) FILLED.set(row.id, row.operationKey);
       const fill = open.filter((row) => row.candidate === null && row.id !== draft?.activeRowId && row.disposition !== "substitution" && row.product === row.sourceProduct && sure(row));
-      if (fill.length) {
-        const keys = new Map(fill.map((row) => [row.id, crypto.randomUUID() as string]));
-        if (changeRows(fill.map((row) => row.id), (row) => editDeliveryRow(row, { candidate: sure(row), operationKey: keys.get(row.id)! }))) for (const [id, key] of keys) FILLED.set(id, key);
-      }
+      if (fill.length) changeRows(fill.map((row) => row.id), (row) => editDeliveryRow(row, { candidate: sure(row), operationKey: crypto.randomUUID() }));
       setAnswer({ matches });
     });
     return () => { live = false; };
   }, [round]);
-  const draft = delivery.draft;
-  useEffect(() => {
-    if (hold || !answer) return;
-    const wrong = (draft?.rows ?? []).filter((row) => row.status === "review" && row.disposition === "substitution" && row.operationKey !== null && FILLED.get(row.id) === row.operationKey);
-    if (!wrong.length) return;
-    let live = true;
-    void Promise.resolve().then(() => { if (live) deliveryRef.current.changeRows(wrong.map((row) => row.id), (row) => editDeliveryRow(row, { candidate: null, operationKey: null })); });
-    return () => { live = false; };
-  }, [draft, answer, hold]);
   const of = useCallback((row: DeliveryRow) => answer?.matches?.get(row.id) ?? null, [answer]);
   return { state: answer === null ? "loading" : answer.matches === null ? "unavailable" : "ready", of, retry: () => { setAnswer(null); setRound((value) => value + 1); } };
 }

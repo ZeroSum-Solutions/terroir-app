@@ -84,6 +84,19 @@ describe("saving a delivery row by row", () => {
     expect(await run([waiting(3), row(4)], invalid.ports)).toMatchObject({ saved: 0, refused: [], stopped: { sourceRow: 3, stuck: true, message: expect.stringContaining("may already be in stock") } });
     expect(invalid.steps).not.toContain("release 3"); expect(invalid.sent).toEqual([]);
   });
+  it("asks once after the waiting row is settled, and sends the others only on a yes", async () => {
+    for (const yes of [true, false]) {
+      const goOn = vi.fn(async () => yes), { ports, sent } = setup({ goOn });
+      expect(await run([row(4), waiting(3), row(5)], ports)).toEqual({ saved: yes ? 3 : 1, none: 0, refused: [], stopped: null });
+      expect(sent.map((item) => item.operationKey)).toEqual(yes ? [id(203), id(204), id(205)] : [id(203)]); expect(goOn).toHaveBeenCalledTimes(1);
+    }
+    const goOn = vi.fn(async () => false), fresh = setup({ goOn }); await run([row(2)], fresh.ports); expect(goOn).not.toHaveBeenCalled(); expect(fresh.sent).toHaveLength(1);
+  });
+  it("takes the wine away only from a row whose approval is gone", async () => {
+    for (const [refused, rechoose] of [["not_approved", true], ["invalid", false]] as const) {
+      const { ports } = refusing(3, refused), release = vi.fn(() => true); await run([row(3)], { ...ports, release }); expect(release).toHaveBeenCalledWith(expect.objectContaining({ sourceRow: 3 }), rechoose);
+    }
+  });
   it("never opens a row from before the delivery list again", async () => {
     const { ports, steps } = refusing(3, "not_approved");
     expect(await run([{ ...waiting(3), status: "legacy_pending" }], ports)).toMatchObject({ refused: [], stopped: { sourceRow: 3, stuck: false } }); expect(steps).not.toContain("release 3");

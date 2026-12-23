@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { deliveryIssues, dispositionSchema, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
-import { packNotation } from "@/domains/pilot/receiving/delivery-import";
+import { caseWord, packNotation } from "@/domains/pilot/receiving/delivery-import";
 import { INPUT } from "../receiving-styles";
 import type { LookupCandidateView } from "../receiving-api";
 import type { RowMatchView } from "./match-api";
@@ -46,14 +46,14 @@ function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch }
 export function ListRow(props: Props) {
   const { row, ticked, locked, onTick, onChange } = props;
   const [open, setOpen] = useState(false), panel = useId();
-  const done = finished(row), issues = done ? [] : deliveryIssues(row), pack = done ? null : packNotation(row.sourceProduct), name = row.sourceProduct || row.product;
+  const done = finished(row), issues = done ? [] : deliveryIssues(row), pack = done ? null : packNotation(row.sourceProduct) ?? caseWord(row.sourceProduct), name = row.sourceProduct || row.product;
   return <article className="rounded-card border border-rule p-md" data-delivery-row={row.sourceRow}>
     {done ? <h4 className="break-words text-control">Row {row.sourceRow}: {name}</h4>
       : <label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" className="focus-ring h-5 w-5 shrink-0" checked={ticked} disabled={locked} onChange={(event) => onTick(event.target.checked)} />
         <span className="min-w-0 break-words font-medium">Row {row.sourceRow}: {name}</span></label>}
     <p className="mt-xs break-words text-control">Ordered {row.planned || "unknown"} · arrived {row.arrived || "unknown"} · accepted {row.accepted || "unknown"} · turned away {row.excluded || "unknown"} · {row.sourceRef || "no invoice number"}</p>
     {row.disposition !== "none" || row.note ? <p className="mt-xs break-words text-body-sm text-ink-soft">What differs: {row.note || "no reason given yet"}</p> : null}
-    {pack ? <p className="mt-xs text-body-sm text-ink-soft">The list says {pack}. Count single bottles, not cases.</p> : null}
+    {pack ? <p className="mt-xs text-body-sm text-ink-soft">The list says “{pack}”. Count single bottles, not cases.</p> : null}
     {done ? <p className="mt-xs text-control">{done}</p> : <>
       <Suggestions {...props} />
       <PressButton className="mt-sm" aria-expanded={open} aria-controls={panel} disabled={locked} onClick={() => setOpen(!open)}>{open ? "Close the numbers" : hasDifference(row) ? `Change what differs in row ${row.sourceRow}` : `Something differs in row ${row.sourceRow}`}</PressButton>

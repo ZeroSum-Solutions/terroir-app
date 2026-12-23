@@ -13,14 +13,15 @@ function warningWords(row: DeliveryRow, warning: RepeatWarning): string {
 }
 
 /** The last look before stock changes: every wine, its number and its invoice, and what looks like a repeat. */
-export function SaveCheck({ rows, venueName, warnings, history, again, locked, onSave, onBack }: { rows: DeliveryRow[]; venueName: string; warnings: RepeatWarning[]; history: "ready" | "unavailable"; /** Something new turned up when the person pressed save. */ again: boolean; locked: boolean; onSave: () => void; onBack: () => void }) {
+export function SaveCheck({ rows, venueName, warnings, history, reason, locked, onSave, onBack }: { rows: DeliveryRow[]; venueName: string; warnings: RepeatWarning[]; history: "ready" | "unavailable"; /** Why the person sees this without asking for it: something new turned up when they pressed save, or after a waiting row was sent again. */ reason: "changed" | "resumed" | null; locked: boolean; onSave: () => void; onBack: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
   const adding = rows.filter((row) => row.accepted !== "0"), none = rows.length - adding.length;
   return <section aria-labelledby="delivery-check-heading" className="mt-md rounded-card border border-rule-strong bg-surface p-md" data-delivery-check>
     <h4 id="delivery-check-heading" ref={heading} tabIndex={-1} className="font-serif text-subheading text-ink focus-ring">Is this right?</h4>
     <p className="mt-xs break-words text-control">{adding.length ? `${winesWord(adding.length)} will go into stock at ${venueName}.` : "Nothing will go into stock."}{none ? ` ${winesWord(none)} with none accepted will be marked and add nothing.` : ""}</p>
-    {again ? <p className="mt-sm text-body-sm text-risk-ink" role="alert">Nothing was sent: past receipts changed while this was open. Look again before you save.</p> : null}
+    {reason ? <p className="mt-sm text-body-sm text-risk-ink" role="alert">{reason === "changed" ? "Nothing was sent: past receipts changed while this was open. Look again before you save."
+      : `${adding.length + none === 1 ? "This wine was" : "These wines were"} not sent yet. Past receipts were read again first. Look once more before you save.`}</p> : null}
     {history === "unavailable" ? <p className="mt-sm text-body-sm text-risk-ink" role="alert">Past receipts can’t be read right now, so a delivery that was already saved can’t be spotted. Check that this one is new.</p> : null}
     {warnings.length ? <p className="mt-sm text-control text-risk-ink" role="alert">{winesWord(warnings.length)} may already be in stock. Save only if {warnings.length === 1 ? "it" : "they"} came again.</p> : null}
     <ul className="mt-sm divide-y divide-rule">{rows.map((row) => { const warning = warnings.find((item) => item.rowId === row.id); return <li key={row.id} className="py-sm text-control">

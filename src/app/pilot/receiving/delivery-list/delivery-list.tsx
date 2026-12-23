@@ -17,11 +17,14 @@ import { isChecked, isWaiting, type SaveResult } from "./save-run";
 import { StuckRow } from "./stuck-row";
 import { useSuggestions } from "./use-suggestions";
 
-export type ListSave = { scope: PilotScopeView; progress: { running: boolean; result: SaveResult | null } | null; save: (ids: readonly string[]) => Promise<void>;
+export type ListSave = { scope: PilotScopeView; progress: { running: boolean; result: SaveResult | null } | null; /** `goOn` is asked after a waiting row is settled and before the others are sent. */ save: (ids: readonly string[], goOn?: () => Promise<boolean>) => Promise<void>;
   /** Opens a row that can’t be saved as it is, without sending anything. */ reopen: (id: string) => boolean; /** Forgets how the last save went. */ reset: () => void;
   /** A cost is open or was sent with a receipt. Only the single-receipt form can finish that one. */ costOpen: boolean };
-type Check = { ids: string[]; stamp: string; warnings: RepeatWarning[]; history: "ready" | "unavailable"; again: number };
+type Check = { ids: string[]; stamp: string; warnings: RepeatWarning[]; history: "ready" | "unavailable"; again: number; resumed?: boolean };
+/** What the person agreed to save together: each row exactly as it was checked, and the warnings they saw. */
+type Batch = { rows: ReadonlyMap<string, string>; seen: ReadonlySet<string> };
 
+const asChecked = (row: DeliveryRow) => `${row.revision}:${row.operationKey}`;
 const stampOf = (rows: DeliveryRow[]) => rows.map((row) => `${row.id}:${row.revision}:${row.status}`).join();
 
 /** Every warning in words that change when it does, so a new one is noticed. */
@@ -48,18 +51,20 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   const [ticks, setTicks] = useState<ReadonlySet<string>>(new Set());
   const [invoice, setInvoice] = useState(""), [note, setNote] = useState("");
   const [check, setCheck] = useState<Check | null>(null), [looking, setLooking] = useState(false);
-  const [batch, setBatch] = useState<string[]>([]);
+  const [batch, setBatch] = useState<Batch>({ rows: new Map(), seen: new Set() });
   const token = useRef(0), outcome = useRef<HTMLParagraphElement>(null);
   useEffect(() => () => { ++token.current; }, []);
 
   const running = progress?.running === true, result = progress?.result ?? null;
   useEffect(() => { if (result) outcome.current?.focus(); }, [result]);
   const open = rows.filter((row) => row.status === "review"), waiting = rows.find(isWaiting) ?? null;
-  const suggestions = useSuggestions(scope, delivery, locked || costOpen || waiting !== null);
+  const suggestions = useSuggestions(scope, delivery);
   const still = locked || delivery.blocked || costOpen || waiting !== null || looking;
   const ticked = open.filter((row) => ticks.has(row.id)), ready = ticked.filter(isReady), unready = ticked.filter((row) => !isReady(row));
-  // Only what the person already agreed to save together. After a reload nobody knows which rows those were, so they are checked again.
-  const rest = waiting && batch.includes(waiting.id) ? open.filter((row) => batch.includes(row.id) && isChecked(row) && isReady(row)) : [];
+  // Only what the person already agreed to save together, exactly as they saw it, and only while the list's own last save is what stopped.
+  // A save in the entry form ends that agreement, and after a reload nobody knows which rows it covered: they are checked again.
+  const agreed = (row: DeliveryRow) => batch.rows.get(row.id) === asChecked(row);
+  const rest = waiting && result?.stopped?.sourceRow === waiting.sourceRow && batch.rows.has(waiting.id) ? open.filter((row) => agreed(row) && isChecked(row) && isReady(row)) : [];
   // Any row that changes, here or in the entry form, can turn another one into a repeat.
   const checking = check && check.stamp === stampOf(rows) ? check : null;
   const stuck = result?.stopped?.stuck && waiting?.status === "prepared" && waiting.sourceRow === result.stopped.sourceRow ? waiting : null;
@@ -100,7 +105,19 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     return { ids, stamp, warnings: repeatWarnings(rows.filter((row) => ids.includes(row.id)), rows, history), history: history ? "ready" : "unavailable", again };
   }
   async function look() { const found = await inspect(ready.map((row) => row.id), 0); if (found) setCheck(found); }
-  function send(ids: string[]) { setCheck(null); setNote(""); setBatch(ids); void latest.current.save(ids); }
+  /** The waiting row goes again at once, because the ledger knows its key. The others may have come in some other way since they were checked. */
+  function resend(row: DeliveryRow) {
+    const ids = rest.map((item) => item.id), { seen } = batch;
+    setCheck(null); setNote("");
+    if (!ids.length) { setBatch({ rows: new Map([[row.id, asChecked(row)]]), seen: new Set() }); void save([row.id]); return; }
+    void save([row.id, ...ids], async () => {
+      const mine = ++token.current, history = await loadPast();
+      if (mine !== token.current) return false;
+      const now = delivery.keptRows(), warnings = repeatWarnings(now.filter((item) => ids.includes(item.id)), now, history);
+      if (history && warned(warnings).every((warning) => seen.has(warning))) return true;
+      setCheck({ ids, stamp: stampOf(now), warnings, history: history ? "ready" : "unavailable", again: 0, resumed: true }); return false;
+    });
+  }
   async function saveChecked() {
     if (!checking) return;
     const { ids, warnings, history, again } = checking, found = await inspect(ids, again + 1), seen = new Set(warned(warnings));
@@ -108,20 +125,22 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     if (warned(found.warnings).some((warning) => !seen.has(warning)) || found.history === "unavailable" && history === "ready") { setCheck(found); return; }
     if (latest.current.blocked) { setCheck(null); setNote("Something else is being saved, so nothing was sent. Check the wines again."); return; }
     if (!latest.current.delivery.changeRows(ids, confirmDeliveryRow)) { setNote("This browser couldn’t keep your check, so nothing was sent."); return; }
-    setTicks(new Set()); send(ids);
+    setTicks(new Set()); setCheck(null); setNote("");
+    setBatch({ rows: new Map(rows.filter((row) => ids.includes(row.id)).map((row) => [row.id, asChecked(row)])), seen: new Set(warned(found.warnings)) });
+    void latest.current.save(ids);
   }
-  function reopen(row: DeliveryRow) { if (list.reopen(row.id)) { setBatch([]); setNote(`Row ${row.sourceRow} is open for changes. Nothing was sent.`); } }
+  function reopen(row: DeliveryRow) { if (list.reopen(row.id)) { setNote(`Row ${row.sourceRow} is open for changes. Nothing was sent.`); } }
 
-  const settled = rows.filter((row) => batch.includes(row.id) && row.status !== "review" && !isWaiting(row)).length;
+  const settled = rows.filter((row) => batch.rows.has(row.id) && row.status !== "review" && !isWaiting(row)).length;
   const summary = result ? [result.saved ? `${winesWord(result.saved)} saved to stock.` : "", result.none ? `${winesWord(result.none)} marked as none accepted.` : ""].filter(Boolean).join(" ") : "";
   return <div className="mt-md space-y-md">
-    {running ? <p role="status" className="text-control">Saving one wine at a time: {settled} of {batch.length} done. Keep this page open.</p> : null}
+    {running ? <p role="status" className="text-control">Saving one wine at a time: {settled} of {batch.rows.size} done. Keep this page open.</p> : null}
     {result ? <p ref={outcome} tabIndex={-1} role={result.stopped || result.refused.length ? "alert" : "status"} data-delivery-outcome className={`break-words text-control focus-ring ${result.stopped || result.refused.length ? "text-risk-ink" : "text-ink"}`}>
       {summary}{result.refused.map((refusal) => ` Row ${refusal.sourceRow} was not saved: ${refusal.message}`).join("")}{result.refused.length ? ` Nothing was added to stock for ${result.refused.length === 1 ? "it" : "them"}, and you can change ${result.refused.length === 1 ? "it" : "them"} below.` : ""}{result.stopped ? ` Stopped at row ${result.stopped.sourceRow}: ${result.stopped.message} Nothing after it was sent.` : ""}
     </p> : null}
     {costOpen && !running ? <p role="status" className="text-control text-ink-soft">{waiting ? `Row ${waiting.sourceRow} was sent with a cost. Send it again` : "A receipt with a cost is open. Save it or discard its cost"} in the receipt form above, then come back to this list.</p> : null}
     {stuck && !running && !costOpen ? <StuckRow key={stuck.id} row={stuck} locked={locked || delivery.blocked} load={loadPast} onOpen={() => reopen(stuck)} /> : null}
-    {waiting && !stuck && !running && !costOpen ? <PressButton tone="primary" size="lg" disabled={locked || delivery.blocked} onClick={() => send([waiting.id, ...rest.map((row) => row.id)])}>
+    {waiting && !stuck && !running && !costOpen ? <PressButton tone="primary" size="lg" disabled={locked || delivery.blocked} onClick={() => resend(waiting)}>
       Send row {waiting.sourceRow} again{rest.length ? `, then save the other ${rest.length}` : ""}</PressButton> : null}
     {open.length && !running ? <>
       {suggestions.state === "unavailable" ? <div role="alert" className="text-body-sm text-risk-ink">Suggestions can’t load right now. You can still match each row by hand. <PressButton className="mt-xs" disabled={still} onClick={suggestions.retry}>Try suggestions again</PressButton></div> : null}
@@ -140,7 +159,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
       onTick={(on) => tick([row.id], on)} onChange={(patch) => change([row.id], () => patch)} onSearch={() => { setCheck(null); delivery.select(row.id); }}
       onChoose={(candidate) => change([row.id], () => ({ candidate, operationKey: crypto.randomUUID() }))} />)}</div>
     {open.length && !running && !waiting ? checking
-      ? <SaveCheck key={checking.again} again={checking.again > 0} rows={rows.filter((row) => checking.ids.includes(row.id))} venueName={scope.venueName} warnings={checking.warnings} history={checking.history} locked={still} onSave={() => void saveChecked()} onBack={() => setCheck(null)} />
+      ? <SaveCheck key={checking.again} reason={checking.again > 0 ? "changed" : checking.resumed ? "resumed" : null} rows={rows.filter((row) => checking.ids.includes(row.id))} venueName={scope.venueName} warnings={checking.warnings} history={checking.history} locked={still} onSave={() => void saveChecked()} onBack={() => setCheck(null)} />
       : <div className="space-y-sm">
         {unready.length ? <p className="text-body-sm text-ink-soft">{rowsWord(unready.map((row) => row.sourceRow))} of your selection {unready.length === 1 ? "is" : "are"} not ready. The steps left are shown on {unready.length === 1 ? "that row" : "those rows"}.</p> : null}
         <PressButton tone="primary" size="lg" busy={looking} disabled={still || ready.length === 0} onClick={() => void look()}>{looking ? "Checking past receipts…" : ready.length ? `Check ${winesWord(ready.length)} before saving` : "Select the wines to save"}</PressButton>

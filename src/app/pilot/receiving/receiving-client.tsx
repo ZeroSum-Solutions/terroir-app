@@ -4,6 +4,7 @@ import styles from "../service/pilot-flow.module.css";
 import { useEffect, useRef } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { CsvReview } from "./csv-review";
+import { isWaiting } from "./delivery-list/save-run";
 import { ReceiptHistory } from "./receipt-history";
 import { isNote } from "./receiving-notes";
 import { useReceiving } from "./use-receiving";
@@ -61,7 +62,9 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
   const scope = context.scope;
   const rowLocked = Boolean(delivery.row && delivery.row.status !== "review");
   const denied = access.kind === "known" && !access.canReceive;
-  const listLocked = busy || recoveryBlocked || denied || Boolean(cost.draft);
+  // A kept receipt with no waiting row in the list goes first: the browser keeps one copy, so another row could not be sent.
+  const strayCopy = pending !== null && !costOpen && !delivery.draft?.rows.some(isWaiting);
+  const listLocked = busy || recoveryBlocked || denied || strayCopy || Boolean(cost.draft);
   const searchLocked = busy || pending !== null || recoveryBlocked || rowLocked || denied;
   const guarded = cost.retentionUncertain || cost.outstanding > 0 || cost.phase !== "idle" || Boolean(delivery.blocked && delivery.draft);
   // A save without an answer, or work this browser could not keep, stays reachable whatever the access says.

@@ -87,7 +87,14 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       return retain({ ...draft, rows: draft.rows.map(item => item.id === next.id ? next : item) });
     } catch { return false; }
   }
-  function edit(patch: DeliveryPatch) { try { const row = active(); return row ? changeRow(editDeliveryRow(row, patch)) : false; } catch { return false; } }
+  function edit(patch: DeliveryPatch) {
+    try {
+      const row = active(); if (!row) return false;
+      const next = editDeliveryRow(row, patch); if (!changeRow(next)) return false;
+      // A substitution took the wine away, so the entry form must stop showing it too.
+      return row.candidate === null || next.candidate !== null || patch.candidate !== undefined || restoreRef.current(next) !== false;
+    } catch { return false; }
+  }
   function select(id: string) {
     try { const draft = current(); if (draft.rows.some(row => row.status === "prepared" || row.status === "legacy_pending")) return false;
       const row = draft.rows.find(item => item.id === id); if (!row || row.status !== "review") return false;
@@ -125,6 +132,8 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   return { ...live, resumeAccess, purgeAccess, canLeave: () => !(ref.current.draft && (suspended.current || ref.current.blocked)), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
     /** A pasted list is open but no row is chosen, so a wine has nowhere to go. */
     needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, changeRows, prepare, release, acknowledge,
+    /** The rows as they were last kept, also while a save is running and the screen has not caught up. */
+    keptRows: () => ref.current.draft?.rows ?? [],
     confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },
     zero: () => { try { const draft = current(), row = active(); return row ? retain({ ...draft, activeRowId: null, rows: draft.rows.map(item => item.id === row.id ? zeroDeliveryRow(row) : item) }) : false; } catch { return false; } },
     importText: (text: string) => { try { const draft = current(); if (draft.rows.length) return false; return retain(importDeliveryList(draft.scope, text, () => crypto.randomUUID())); } catch { if (!suspended.current) update({ ...ref.current, notice: "Check the column names and row values, then load the list again." }); return false; } },
