@@ -161,6 +161,17 @@ describe("only the person on screen", () => {
     }
   });
 
+  it("has every tab ask again after an answer that came too late, since it may have removed the sign-in they share", async () => {
+    const told: string[] = [];
+    vi.stubGlobal("BroadcastChannel", class { postMessage(message: { type: string }) { told.push(message.type); } close() {} });
+    let reply!: (response: Response) => void;
+    answer(() => new Promise<Response>((resolve) => { reply = resolve; }));
+    const result = signOutOfPilot();
+    signedInAsSomeoneElse();
+    reply(new Response(null, { status: 204 })); await result;
+    expect(told).toEqual(["account-recheck"]);
+  });
+
   it("gives the next person's own press its own request at once, however long the earlier one hangs", async () => {
     const replies: ((response: Response) => void)[] = [];
     answer(() => new Promise<Response>((resolve) => { replies.push(resolve); }));

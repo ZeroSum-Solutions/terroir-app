@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
 import { confirmedAccountId } from "@/lib/pilot/page-account";
+import { pauseReads } from "@/lib/pilot/read-fetch";
 import { AccountScreen } from "./account-screen";
 
 type Answer = () => Response | Promise<Response>;
@@ -60,6 +61,14 @@ describe("the account page", () => {
     answers.account = person("a1", "first@example.test");
     await act(async () => button(unknown, "Try again").click());
     expect(unknown.querySelector("form")).not.toBeNull();
+  });
+
+  it("doesn't read the account while a sign-out holds reads back", async () => {
+    const resume = pauseReads();
+    const container = await mount();
+    expect(fetch).not.toHaveBeenCalled(); expect(container.textContent).toContain("Checking who is signed in");
+    await act(async () => resume());
+    expect(container.textContent).toContain("first@example.test");
   });
 
   it("offers no password form to an account without an email", async () => {
@@ -231,6 +240,17 @@ describe("answers that arrive after the person changed", () => {
     await act(async () => announcePilotSessionChange());
     await change.reply(409, { code: "ACCOUNT_CHANGED", message: "Someone else is signed in on this device now, so nothing was changed." });
     expect(alertText(container)).toBeNull();
+  });
+
+  it("has every tab ask who is here after a password answer that came too late", async () => {
+    const told: string[] = [];
+    vi.stubGlobal("BroadcastChannel", class { postMessage(message: { type: string }) { told.push(message.type); } close() {} });
+    const change = held(); answers.password = change.answer;
+    const container = await mount(); type(container); await submit(container);
+    answers.account = second;
+    await act(async () => { window.dispatchEvent(new Event("terroir:session-changed")); });
+    await change.reply(200, { changed: true, otherDevicesSignedOut: true });
+    expect(told).toEqual(["account-recheck"]);
   });
 
   it("drops the \"someone else\" notice when a third person signs in", async () => {

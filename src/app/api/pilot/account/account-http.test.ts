@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
+import { MAX_BUCKETS, __resetRateLimitForTests, rateLimit } from "@/lib/api/rate-limit";
 import { safeErrorName } from "@/lib/observability/failure-report";
 import {
   PUBLIC_KEY, alice, calls, clock, cookieBreakers, jar, refusal, replies, resetFakeAuth, rewriteCookie, secondsFromNow, sent, signInAs, signedInCookie, victim, written,
@@ -10,7 +10,7 @@ const noteFailure = vi.hoisted(() => vi.fn());
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
 vi.mock("@/lib/observability/note-failure", () => ({ noteFailure }));
 import { POST as signInRoute } from "@/app/api/pilot/session/route";
-import { __forgetSignInsForTests } from "@/lib/auth/attempt-rate-limit";
+import { AUTH_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, __forgetSignInsForTests } from "@/lib/auth/attempt-rate-limit";
 import { PASSWORD_GUESS_LIMIT, accountResponse, changePasswordResponse } from "./account-http";
 
 const origin = "http://127.0.0.1:3100";
@@ -300,6 +300,12 @@ describe("limits on guessing", () => {
     for (let n = 0; n < 5; n++) expect((await change(guess)).status).toBe(400);
     expect((await change(guess)).status).toBe(429);
     expect(await tryToSignIn(victim.email, victim.password)).toBe(200);
+  });
+
+  it("still lets a signed-in person change theirs when strangers have filled the sign-in limiter", async () => {
+    await signInAs(alice);
+    for (let n = 0; n < MAX_BUCKETS + AUTH_ATTEMPT_LIMIT; n++) rateLimit(`stranger-${n}`, AUTH_ATTEMPT_LIMIT, AUTH_ATTEMPT_WINDOW_MS, clock.now, "auth-attempt");
+    expect((await change()).status).toBe(200);
   });
 
   it("limits guesses at one account across addresses, and leaves other accounts alone", async () => {
