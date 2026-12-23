@@ -153,6 +153,7 @@ export function fixture(which = 'successor') {
     if (id === '@/lib/pilot/not-found-document') return notFoundDocument;
     if (id === '@/lib/auth/redirects') return redirects;
     if (id === '@/lib/security/content-policy') return load(path.join(TREE, 'src/lib/security/content-policy.ts'));
+    if (id === '@/lib/security/response-headers') return load(path.join(TREE, 'src/lib/security/response-headers.ts'));
     throw new Error('unexpected application dependency ' + id);
   });
   return { audit, async request(headers = {}, method = 'GET', pathname = '/login') {
