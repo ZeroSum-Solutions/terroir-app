@@ -57,6 +57,12 @@ describe("discovery client strict receipts and handoff",()=>{
   answer(DISCOVER_TOO_LARGE_MESSAGE);await expect(requestAdvice(request)).rejects.toThrow(DISCOVER_TOO_LARGE_MESSAGE);await expect(recheckWine(scope,candidate.packageId)).rejects.toThrow(DISCOVER_TOO_LARGE_MESSAGE);
   answer("Operation is too large.");await expect(requestAdvice(request)).rejects.toThrow("Advice is unavailable.");await expect(recheckWine(scope,candidate.packageId)).rejects.toThrow("Availability cannot be confirmed.");
  });
+ it("keeps a refusal of a stock check that came just before the time limit, even when its words never arrive",async()=>{
+  vi.useFakeTimers();try{for(const status of [401,403]){
+   vi.stubGlobal("fetch",vi.fn(()=>new Promise<Response>(done=>{setTimeout(()=>done(new Response(new ReadableStream(),{status})),14_500);})));
+   let ended:unknown;void recheckWine(scope,candidate.packageId).catch(e=>{ended=e;});await vi.advanceTimersByTimeAsync(17_000);expect(ended).toBeInstanceOf(AccessEndedError);
+  }}finally{vi.useRealTimers();}
+ });
  it("stops a stock check that gets no answer, or only part of one, and never cuts off a save of wine facts",async()=>{
   vi.useFakeTimers();try{
    for(const answer of [()=>new Promise<Response>(()=>{}),async()=>new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode("{"));}}),{headers:{"Content-Type":"application/json"}})]){

@@ -10,8 +10,9 @@ const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, onLayoutAnimationComplete: _o, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
 import { DiscoveryClient } from "./discovery-client";
+import { OtherHeldWork } from "./held-work";
 
-const NOTE = "Which label, tasting or document", CHECK = "Check saved work again", DISCARD = "Discard it", DISCARD_OWN = "Discard this tab’s copy", KEEP_OWN = "Save this tab’s copy";
+const NOTE = "Which label, tasting or document", CHECK = "Check saved work again", DISCARD = "Discard it", DISCARD_OWN = "Discard this tab’s copy", KEEP_OWN = "Save this tab’s copy", YES = "Yes, discard it";
 const key = adviceStorageKey(scope), otherVenue: AdviceScope = { ...scope, venueId: id(77) }, otherPerson: AdviceScope = { ...scope, actorUserId: id(90), actorId: id(91) };
 let root: Root, container: HTMLDivElement, answer: () => Response | Promise<Response>, posts: number;
 /** Each venue has its own stock, with one package that both hold under different words and counts. */
@@ -50,7 +51,7 @@ async function hold(saved: string = JSON.stringify(draft("Label B"))) {
   localStorage.setItem(key, saved); await fill("Label A"); expect(mayLeave()).toBe(false);
 }
 async function discardAndLeave() {
-  const before = localStorage.getItem(key); await press(DISCARD);
+  const before = localStorage.getItem(key); await press(DISCARD); expect(mayLeave()).toBe(false); await press(YES);
   expect(mayLeave()).toBe(true); expect(localStorage.getItem(key)).toBe(before); nothingShown();
 }
 
@@ -167,7 +168,76 @@ describe("held work after access was refused", () => {
   });
 });
 
+describe("work in memory and answers that come late", () => {
+  /** The owner's unanswered send is in this tab, beside another version of it, on a list that is too large. */
+  async function ownerOnTooLarge() {
+    localStorage.setItem(key, JSON.stringify(draft("Label A", unanswered))); await show();
+    localStorage.setItem(key, JSON.stringify(draft("Label B"))); await changedElsewhere();
+    answer = refuse(413, scope); await comeBack(); await press(CHECK); expect(container.textContent).toContain("Two versions");
+  }
+  it.each([["different", "stock", JSON.stringify(draft("Label C")), stockOf(otherPerson)], ["cleared", "stock", null, stockOf(otherPerson)], ["cleared", "a list that is too large", null, refuse(413, otherPerson)]])("never reaches someone else when what its owner saved is %s and they get %s", async (_saved, _what, saved, theirs) => {
+    await ownerOnTooLarge(); if (saved) localStorage.setItem(key, saved); else localStorage.removeItem(key);
+    answer = theirs; await press(CHECK);
+    nothingShown(); expect(localStorage.getItem(key)).toBe(saved); expect(find(CHECK)).toBeUndefined(); expect(mayLeave()).toBe(false); expect(container.textContent).not.toContain("saved in this browser");
+  });
+
+  it.each([["unsent work, back to what it was", null, JSON.stringify(draft("Start"))], ["an unanswered send, cleared", unanswered, null]])("isn't saved by itself after a choice that no longer holds, with %s", async (_name, journal, now) => {
+    if (journal) await ownerOnTooLarge(); else { await holdUnsaved(); localStorage.setItem(key, JSON.stringify(draft("Label B"))); await press(CHECK); }
+    if (now) localStorage.setItem(key, now); else localStorage.removeItem(key);
+    await press("Use the saved version"); expect(localStorage.getItem(key)).toBe(now); expect(container.textContent).toContain("Nothing was replaced."); expect(mayLeave()).toBe(false);
+    if (now) { await press(CHECK); expect(localStorage.getItem(key)).toBe(now); expect(container.textContent).toContain("Saved: Start"); await press("Use this tab’s version"); }
+    else await press(KEEP_OWN);
+    expect(readAdviceDraft(scope).assertion.sourceRef).toBe("Label A"); expect(mayLeave()).toBe(true);
+  });
+
+  /** A request that is answered when the returned function is called. */
+  const later = () => { let reply: (r: Response) => void = () => {}; answer = () => new Promise(done => { reply = done; }); return (r: Response) => act(async () => reply(r)); };
+  it.each([["a check", CHECK, 401, draft("Label B")], ["a check", CHECK, 403, draft("Label B")], ["a refresh", "Refresh stock", 401, draft("Label B", unanswered)]])("keeps stock from %s when an older send is refused afterwards", async (_name, button, status, saved) => {
+    localStorage.setItem(key, JSON.stringify(draft("Start", unanswered))); await show(); const facts = later(); await press("Send the same facts again");
+    localStorage.setItem(key, JSON.stringify(saved)); await changedElsewhere(); answer = stockOf(scope); await press(button); expect(container.textContent).toContain(candidate.wineName);
+    await facts(refuse(status)()); expect(container.textContent).toContain(candidate.wineName); expect(container.textContent).not.toContain("Sign in to see"); expect(readAdviceDraft(scope)).toEqual(saved);
+  });
+
+  it("stops an older check for a newer one, and ignores its refusal", async () => {
+    await hold(); const older = later(); await press(CHECK); const signal = vi.mocked(fetch).mock.lastCall![1]!.signal!;
+    await changedElsewhere(); expect(signal.aborted).toBe(false); const newer = later(); await press(CHECK); expect(signal.aborted).toBe(true);
+    await older(refuse(401)()); await newer(stockOf(scope)()); expect(container.textContent).toContain(candidate.wineName); expect(container.textContent).toContain("This tab: Label A");
+  });
+
+  it("stops a check when the screen goes away", async () => {
+    await hold(); later(); await press(CHECK); const signal = vi.mocked(fetch).mock.lastCall![1]!.signal!; await act(async () => root.render(null)); expect(signal.aborted).toBe(true);
+  });
+});
+
+describe("what it says about held work", () => {
+  it.each([["a 401", refuse(401)], ["no connection", offline]])("speaks of no unsaved edits when there are none, after %s", async (_name, reply) => {
+    localStorage.setItem(key, "{not a draft"); await show(); answer = reply; await press(CHECK); expect(container.textContent).not.toContain("unsaved edits"); expect(mayLeave()).toBe(true);
+  });
+
+  it("blames another tab only when the saved copy changed after this tab read it", async () => {
+    await holdUnsaved(); const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("full"); }); await press(CHECK); full.mockRestore();
+    expect(container.textContent).toContain("Saved: Start"); expect(container.textContent).not.toContain("Another tab saved"); expect(container.textContent).toContain("different from this tab’s");
+    localStorage.setItem(key, JSON.stringify(draft("Label B"))); await press(CHECK); expect(container.textContent).toContain("Another tab saved something different.");
+  });
+
+  it("sends nobody to the menu while held work keeps it shut", async () => {
+    await hold(); answer = refuse(409); await comeBack(); expect(container.textContent).not.toContain("Choose where to look in the menu"); expect(container.textContent).toContain("Discard that work here, or go back");
+    await discardAndLeave(); expect(container.textContent).toContain("Choose where to look in the menu, then try again.");
+  });
+
+  it("says that other work is from elsewhere once a list that is too large names a place", async () => {
+    await hold(); answer = refuse(413, otherVenue); await comeBack(); expect(container.textContent).toContain("from another account or place"); expect(container.textContent).not.toContain("are confirmed");
+  });
+});
+
 describe("held work beside another place or person", () => {
+  it("is discarded only after a second yes, which counts only for the work it was asked about", async () => {
+    await hold(); answer = stockOf(otherVenue); await comeBack(); await press(DISCARD); expect(mayLeave()).toBe(false); await press("Keep it"); expect(find(YES)).toBeUndefined(); expect(mayLeave()).toBe(false); await discardAndLeave();
+    const first = draft("Label A"), second = draft("Label B"), dropped = vi.fn(); const list = (held: AdviceDraft[]) => act(async () => root.render(<OtherHeldWork held={held} confirmed busy={false} onReturn={null} onDiscard={dropped}/>));
+    await list([first]); await press(DISCARD); expect(find(YES)).toBeDefined(); await list([second]); expect(find(YES)).toBeUndefined(); await list([first]); expect(find(YES)).toBeUndefined();
+    await list([first, second]); await press("Discard all 2"); await list([first]); expect(find(YES)).toBeUndefined(); expect(dropped).not.toHaveBeenCalled(); await press(DISCARD); await press(YES); expect(dropped).toHaveBeenCalledOnce();
+  });
+
   it.each([["stock is shown", () => stockOf(otherPerson)], ["their list is too large", () => refuse(413, otherPerson)]])("is never written by someone else while %s, and waits for its owner", async (_when, theirs) => {
     await holdUnsaved(); answer = theirs(); await comeBack(); expect(find(CHECK)).toBeUndefined(); expect(find("Go back to where it was typed")).toBeUndefined();
     nothingShown(); expect(readAdviceDraft(scope)).toEqual(draft("Start")); expect(mayLeave()).toBe(false);
@@ -212,13 +282,13 @@ describe("held work beside another place or person", () => {
     answer = refuse(401); await comeBack(); expect(find(DISCARD)).toBeUndefined(); expect(find("Discard all 2")).toBeDefined(); expect(container.textContent).toContain("removes all 2 pieces");
     answer = refuse(413, scope); await press("Try again"); await press(CHECK); await press("Use this tab’s version");
     expect(container.textContent).toContain("Other unsaved work is still in this tab."); expect(container.textContent).not.toContain("You can leave this page."); expect(mayLeave()).toBe(false);
-    answer = refuse(401); await comeBack(); await press(DISCARD); expect(mayLeave()).toBe(true);
+    answer = refuse(401); await comeBack(); await press(DISCARD); await press(YES); expect(mayLeave()).toBe(true);
   });
 
   it("isn't brought back by a late wine facts answer after it was discarded", async () => {
     localStorage.setItem(key, JSON.stringify(draft("Start", unanswered))); await show();
     let late: (r: Response) => void = () => {}; answer = () => new Promise(done => { late = done; }); await press("Send the same facts again");
-    localStorage.removeItem(key); await changedElsewhere(); answer = stockOf(otherPerson); await comeBack(); await press(DISCARD); expect(mayLeave()).toBe(true);
+    localStorage.removeItem(key); await changedElsewhere(); answer = stockOf(otherPerson); await comeBack(); await press(DISCARD); await press(YES); expect(mayLeave()).toBe(true);
     await act(async () => late(Response.json({ scope, canonicalRequest: JSON.stringify(assertion), receipt })));
     expect(mayLeave()).toBe(true); expect(find(DISCARD)).toBeUndefined(); expect(localStorage.getItem(key)).toBeNull();
   });
@@ -278,6 +348,7 @@ describe("a saved copy that can't be read", () => {
   it("isn't discarded when it changed after the question", async () => {
     await hold("{not a draft"); await press(CHECK); await press("Discard the unreadable copy"); localStorage.setItem(key, "{something else"); await press("Yes, discard the unreadable copy");
     expect(localStorage.getItem(key)).toBe("{something else"); expect(container.textContent).toContain("Nothing was replaced."); expect(mayLeave()).toBe(false);
+    expect(find("Yes, discard the unreadable copy")).toBeUndefined(); expect(find("Discard the unreadable copy")).toBeDefined();
   });
   it("can be discarded when this tab has typed nothing", async () => {
     localStorage.setItem(key, "{not a draft"); await show(); await press(CHECK); await press("Discard the unreadable copy"); await press("Yes, discard the unreadable copy");
