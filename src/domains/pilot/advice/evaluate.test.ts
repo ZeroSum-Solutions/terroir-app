@@ -46,10 +46,19 @@ describe("stock-aware typed decisions",()=>{
   const result=await evaluateStockAdvice({choose:picks("wine_0")},ask([mixed],"occasion"),[mixed]);
   expect(result).toMatchObject({status:"recommendation",notes:[{packageId:mixed.packageId,reason:"sweetness_differs"}]});
  });
- it("leaves out one wine with too many recorded facts to send instead of refusing the others",async()=>{
-  const long=wine(25,"Long record",Array.from({length:12},()=>({})));const ready=wine(22,"Ready bottle",[{}]);
-  const result=await evaluateStockAdvice({choose:picks("wine_0")},ask([long,ready]),[long,ready]);
-  expect(result).toMatchObject({status:"recommendation",packageId:ready.packageId,excluded:[{packageId:long.packageId,reason:"too_much_evidence"}]});
+ it("ranks a wine however many times it was recorded, and sends each agreed fact once",async()=>{
+  const long=wine(25,"Long record",Array.from({length:100},()=>({grapes:["Syrah"]})));const choose=picks("wine_0");
+  expect(await evaluateStockAdvice({choose},ask([long]),[long])).toMatchObject({status:"recommendation",packageId:long.packageId,excluded:[]});
+  expect(JSON.parse(decisionInput(ask([long]),[long]).evidence[0].value)).toEqual({facts:{style:"red",sweetness:"dry",body:"full",grapes:["Syrah"]},sources:[{sourceKind:"owner_tasting",observedAt:"2026-10-10T12:00:00Z"}]});
+  const names=Array.from({length:20},(_,i)=>`${"Long grape name ".repeat(5)}${i}`);const wordy=wine(26,"Wordy record",[{grapes:names}]);
+  expect(await evaluateStockAdvice({choose},ask([wordy]),[wordy])).toMatchObject({status:"recommendation"});
+ });
+ it("never sends a fact the sources disagree about",()=>{
+  const blend=wine(27,"Blend",[{grapes:["Syrah"],sweetness:"dry"},{grapes:["Merlot"],sweetness:"sweet"}]);
+  const sent=decisionInput(ask([blend],"occasion"),[blend]).evidence[0].value;
+  for(const word of ["Syrah","Merlot","grapes","sweet","dry"])expect(sent).not.toContain(word);
+  const same=wine(28,"Same grape",[{grapes:["Shiraz"]},{grapes:["Syrah 100%"]}]);
+  expect(decisionInput(ask([same]),[same]).evidence[0].value).toContain("grapes");
  });
  it("still stops when stock changed for a wine that would have been left out",async()=>{
   const conflicting=wine(20,"Disputed bottle",[{body:"full"},{body:"light"}]);const ready=wine(22,"Ready bottle",[{}]);const choose=vi.fn();

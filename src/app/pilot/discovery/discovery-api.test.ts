@@ -10,11 +10,11 @@ describe("discovery client strict receipts and handoff",()=>{
   await expect(requestAdvice(request)).rejects.toThrow("Advice response does not match this request.");
  });
 
- it("refuses an excluded wine or a supporting fact that was never part of the request",async()=>{
+ it("refuses an answer that names other wines or facts, or leaves out a wine that was sent",async()=>{
   const answer={scope,requestId:request.requestId,canonicalRequest:JSON.stringify(request),checkedAt:new Date().toISOString(),status:"manual_review",reason:"missing_evidence",packageId:null,confidence:null,candidatePackageIds:[],excluded:[{packageId:candidate.packageId,reason:"missing_evidence"}],notes:[],supportingAssertionIds:[],seller:"unavailable"};
   const chosen={...answer,status:"recommendation",reason:"provisional_thresholds",packageId:candidate.packageId,confidence:.9,candidatePackageIds:[candidate.packageId],excluded:[],supportingAssertionIds:[candidate.evidence[0].assertionId]};
-  for(const good of [answer,chosen]){vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json(good)));expect(await requestAdvice(request)).toEqual(good);}
-  for(const bad of [{...answer,excluded:[{packageId:id(99),reason:"missing_evidence"}]},{...chosen,supportingAssertionIds:[id(98)]},{...chosen,supportingAssertionIds:[]}]){vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json(bad)));await expect(requestAdvice(request)).rejects.toThrow("Advice response does not match this request.");}
+  for(const good of [answer,chosen,{...answer,reason:"context_changed",excluded:[]}]){vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json(good)));expect(await requestAdvice(request)).toEqual(good);}
+  for(const bad of [{...answer,excluded:[{packageId:id(99),reason:"missing_evidence"}]},{...chosen,supportingAssertionIds:[id(98)]},{...chosen,supportingAssertionIds:[]},{...answer,excluded:[]}]){vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json(bad)));await expect(requestAdvice(request)).rejects.toThrow("Advice response does not match this request.");}
  });
  it("accepts reordered exact assertion scope and presents a fixed malformed-stock error",async()=>{
   const reordered={venueId:scope.venueId,tenantId:scope.tenantId,actorId:scope.actorId,actorUserId:scope.actorUserId};

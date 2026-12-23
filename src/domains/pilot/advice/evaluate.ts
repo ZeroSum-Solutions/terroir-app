@@ -1,13 +1,13 @@
 import type { TypeSafeJevClient } from "@/adapters/llm/typesafe-jev";
+import { agreedGrapes } from "@/domains/wine-knowledge/recorded-facts";
 import { evaluateWineDecision, type WineDecisionInput } from "@/domains/wine-decisions/decision";
 import {
   adviceRequestSchema, adviceResultSchema, adviceLabelBinding,
-  type AdviceCandidate, type AdviceExclusionReason, type AdviceNoteReason, type AdviceRequest, type AdviceResult,
+  type AdviceCandidate, type AdviceNoteReason, type AdviceRequest, type AdviceResult,
 } from "./contract";
 
 type Task = AdviceRequest["task"];
-type FactField = keyof AdviceCandidate["evidence"][number]["facts"];
-type NeededField = Exclude<FactField, "grapes">;
+type NeededField = Exclude<keyof AdviceCandidate["evidence"][number]["facts"], "grapes">;
 
 /** The facts each task weighs. Everything else is context and can never block a wine. */
 const NEEDED: Record<Task, readonly NeededField[]> = {
@@ -18,15 +18,8 @@ const NEEDED: Record<Task, readonly NeededField[]> = {
 const MAX_TRAITS_LENGTH = 1000;
 
 /** Each different value the wine's sources give for one fact. */
-function recordedValues(candidate: AdviceCandidate, field: FactField): Set<string> {
-  const values = new Set<string>();
-  for (const { facts } of candidate.evidence) {
-    const value = facts[field];
-    if (value === null || Array.isArray(value) && value.length === 0) continue;
-    values.add(Array.isArray(value) ? value.map(grape => grape.toLowerCase()).sort().join(",") : value);
-  }
-  return values;
-}
+const recordedValues = (candidate: AdviceCandidate, field: NeededField) =>
+  new Set(candidate.evidence.flatMap(({ facts }) => facts[field] ?? []));
 
 /** All facts remain assertions; contradictory retained sources never silently overwrite one another. */
 export function evidenceStatus(candidate: AdviceCandidate, task: Task): "ready" | "missing_evidence" | "conflicting_evidence" {
@@ -38,7 +31,7 @@ export function evidenceStatus(candidate: AdviceCandidate, task: Task): "ready" 
 /** Differences worth telling the reader about that do not stop the wine being ranked. */
 export function evidenceNotes(candidate: AdviceCandidate, task: Task): AdviceNoteReason[] {
   const notes: AdviceNoteReason[] = [];
-  if (recordedValues(candidate, "grapes").size > 1) notes.push("grapes_differ");
+  if (agreedGrapes(candidate) === null) notes.push("grapes_differ");
   if (!NEEDED[task].includes("sweetness") && recordedValues(candidate, "sweetness").size > 1) notes.push("sweetness_differs");
   return notes;
 }
@@ -48,13 +41,21 @@ export function supportingAssertionIds(candidate: AdviceCandidate, task: Task): 
   return candidate.evidence.filter(({ facts }) => NEEDED[task].some(field => facts[field] !== null)).map(e => e.assertionId);
 }
 
-const traits = (candidate: AdviceCandidate) =>
-  JSON.stringify(candidate.evidence.map(e => ({ sourceKind: e.sourceKind, observedAt: e.observedAt, facts: e.facts })));
-
-function exclusionReason(candidate: AdviceCandidate, task: Task): AdviceExclusionReason | null {
-  const status = evidenceStatus(candidate, task);
-  if (status !== "ready") return status;
-  return traits(candidate).length > MAX_TRAITS_LENGTH ? "too_much_evidence" : null;
+/**
+ * Each fact once, and only when the sources agree on it, with the kinds of source and the latest date of each.
+ * However many times a wine was recorded this stays short. A very long grape list is left out, since no task needs it.
+ */
+function traits(candidate: AdviceCandidate): string {
+  const agreed = (field: NeededField) => { const values = [...recordedValues(candidate, field)]; return values.length === 1 ? { [field]: values[0] } : {}; };
+  const latest = new Map<string, string>();
+  for (const { sourceKind, observedAt } of candidate.evidence) {
+    const known = latest.get(sourceKind);
+    if (!known || Date.parse(observedAt) > Date.parse(known)) latest.set(sourceKind, observedAt);
+  }
+  const merged = { facts: { ...agreed("style"), ...agreed("sweetness"), ...agreed("body") }, sources: [...latest].map(([sourceKind, observedAt]) => ({ sourceKind, observedAt })) };
+  const grapes = agreedGrapes(candidate);
+  const withGrapes = grapes?.length ? JSON.stringify({ ...merged, facts: { ...merged.facts, grapes } }) : "";
+  return withGrapes && withGrapes.length <= MAX_TRAITS_LENGTH ? withGrapes : JSON.stringify(merged);
 }
 
 /** No SQL, scopes, counts, locations, photos, costs, bearer or source-ref text reach the model. */
@@ -92,9 +93,9 @@ export async function evaluateStockAdvice(client: TypeSafeJevClient, value: Advi
 
   const ready: AdviceCandidate[] = [];
   for (const wine of chosen) {
-    const reason = exclusionReason(wine, request.task);
-    if (reason) base.excluded.push({ packageId: wine.packageId, reason });
-    else ready.push(wine);
+    const reason = evidenceStatus(wine, request.task);
+    if (reason === "ready") ready.push(wine);
+    else base.excluded.push({ packageId: wine.packageId, reason });
   }
   base.candidatePackageIds = ready.map(c => c.packageId);
   base.notes = ready.flatMap(c => evidenceNotes(c, request.task).map(reason => ({ packageId: c.packageId, reason })));

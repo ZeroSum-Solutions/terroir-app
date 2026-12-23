@@ -20,7 +20,7 @@ export type AdviceWorkspace = z.infer<typeof adviceWorkspaceSchema>;
 export const adviceRequestSchema = z.strictObject({ scope: adviceScopeSchema, requestId: adviceId, task: z.enum(["pairing", "occasion"]), query: z.string().trim().min(1).max(500), consent: z.literal(true), consentVersion: z.literal("wine-advice-private-v1"), context:z.array(z.strictObject({packageId:adviceId,assertionIds:z.array(adviceId).max(100),labelBinding:z.string().max(12300).optional()})).max(8) }).refine(r => new Set(r.context.map(c=>c.packageId)).size === r.context.length && r.context.every(c=>new Set(c.assertionIds).size===c.assertionIds.length));
 export type AdviceRequest = z.infer<typeof adviceRequestSchema>;
 /** Why a chosen wine was not ranked. The others are still ranked without it. */
-export const adviceExclusionReasonSchema = z.enum(["missing_evidence", "conflicting_evidence", "too_much_evidence"]);
+export const adviceExclusionReasonSchema = z.enum(["missing_evidence", "conflicting_evidence"]);
 export type AdviceExclusionReason = z.infer<typeof adviceExclusionReasonSchema>;
 /** Something the sources disagree about that did not stop a wine being ranked. */
 export const adviceNoteReasonSchema = z.enum(["grapes_differ", "sweetness_differs"]);

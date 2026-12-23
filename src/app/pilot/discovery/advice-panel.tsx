@@ -3,7 +3,7 @@ import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import type { AdviceCandidate, AdviceResult as Result } from "@/domains/pilot/advice/contract";
 import type { AdviceDraft } from "@/domains/pilot/advice/recovery";
-import { findWines } from "@/domains/wine-knowledge/find-wines";
+import { explainWine } from "@/domains/wine-knowledge/find-wines";
 import { venueTimeInSentence } from "../today/venue-time";
 import { SHORTLIST_LIMIT } from "./shortlist";
 import { INPUT, exclusionWords, factsLine, needsFacts, noteWords, reasonWords, sourceKindLabel, wineLabel } from "./discovery-words";
@@ -75,13 +75,12 @@ export function AdviceResult({ result, recommended, chosen, query }: ResultProps
 
 /** The records behind the service's choice. The service gives no reasons of its own, so none are claimed for it. */
 function Support({ wine, assertionIds, query }: { wine: AdviceCandidate; assertionIds: readonly string[]; query: string }) {
-  const search = findWines([wine], query);
-  const match = search.matches[0];
+  const { match, usesGuide } = explainWine(wine, query);
   const facts = wine.evidence.filter(e => assertionIds.includes(e.assertionId));
   return <div className="mt-sm text-control">
     <h3 className="font-medium">What your records say about it</h3>
     {facts.map(e => <p key={e.assertionId} className="mt-xs break-words">{factsLine(e.facts)}<SourceLines sources={[e]} /></p>)}
-    {match ? <WhyMatch match={match} /> : null}
-    {match && search.usesGuide ? <GuideNote /> : null}
+    <WhyMatch match={match} />
+    {usesGuide ? <GuideNote /> : null}
   </div>;
 }

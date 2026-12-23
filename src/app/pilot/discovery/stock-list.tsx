@@ -6,6 +6,7 @@ import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { evidenceStatus } from "@/domains/pilot/advice/evaluate";
 import { venueTimeInSentence } from "../today/venue-time";
 import type { WineMatch, WineSearch } from "@/domains/wine-knowledge/find-wines";
+import { listWords } from "@/domains/wine-knowledge/plain-words";
 import { SHORTLIST_LIMIT, type EvidenceFilter } from "./shortlist";
 import { ReadAs, SearchLimits } from "./search-summary";
 import { WhyMatch } from "./why-match";
@@ -14,7 +15,7 @@ import { FILTER_OPTIONS, INPUT, evidenceWords, factsLine, plural, sourceKindLabe
 export type Availability = { packageId: string; destination: string; checkedAt: string };
 
 type Props = {
-  stock: AdviceCandidate[]; visible: AdviceCandidate[]; search: WineSearch | null; task: "pairing" | "occasion";
+  stock: AdviceCandidate[]; visible: AdviceCandidate[]; nearest: AdviceCandidate[]; search: WineSearch | null; task: "pairing" | "occasion";
   adviceOn: boolean; canFilter: boolean; selectionIds: string[]; selectionNotice: string;
   query: string; filter: EvidenceFilter; busy: boolean; blocked: boolean;
   destination: "service" | "collection"; availability: Availability | null; canChooseForFacts: boolean;
@@ -26,10 +27,13 @@ type Props = {
 /** The wines in stock: search by name or dish, filter and the per-wine actions. Works whether or not advice is connected. */
 export function StockList(p: Props) {
   const chosen = p.selectionIds.length;
-  const matches = new Map(p.search?.matches.map(m => [m.packageId, m]));
+  const missing = p.search?.nearest?.missing ?? [];
+  const matches = new Map([...p.search?.matches ?? [], ...p.search?.nearest?.matches ?? []].map(m => [m.packageId, m]));
+  const shown = missing.length
+    ? `No match for ${listWords(missing, "or")}.${p.nearest.length ? ` ${plural(p.nearest.length, "wine comes", "wines come")} near.` : ""}` : `${plural(p.visible.length, "wine", "wines")} shown.`;
   const status = p.adviceOn
-    ? `${plural(p.visible.length, "wine", "wines")} shown · ${chosen} of ${SHORTLIST_LIMIT} chosen for advice. ${p.selectionNotice || (chosen === SHORTLIST_LIMIT ? "Remove a chosen wine to add another." : "Filtering keeps your choices.")}`
-    : `${plural(p.visible.length, "wine", "wines")} shown.`;
+    ? `${shown} ${chosen} of ${SHORTLIST_LIMIT} chosen for advice. ${p.selectionNotice || (chosen === SHORTLIST_LIMIT ? "Remove a chosen wine to add another." : "Filtering keeps your choices.")}`
+    : shown;
   return <section aria-labelledby="discovery-stock-heading">
     <div className="flex flex-wrap items-center justify-between gap-sm">
       <h2 id="discovery-stock-heading" className="font-serif text-subheading">In stock · {plural(p.stock.length, "wine", "wines")}</h2>
@@ -50,7 +54,12 @@ export function StockList(p: Props) {
     {p.search ? <ReadAs search={p.search} /> : null}
     <div className="mt-md space-y-md">{p.visible.map(c => <WineCard key={c.packageId} c={c} match={matches.get(c.packageId)} {...p} />)}</div>
     {!p.stock.length ? <p className="mt-sm">No wines are in stock here right now.</p>
-      : !p.visible.length ? <p className="mt-sm">No wines match this search{p.canFilter ? " and filter" : ""}.{p.adviceOn ? " Your chosen wines are unchanged." : ""}</p> : null}
+      : !p.visible.length && !p.nearest.length ? <p className="mt-sm">No wines match this search{p.canFilter ? " and filter" : ""}.{p.adviceOn ? " Your chosen wines are unchanged." : ""}</p> : null}
+    {p.nearest.length ? <section aria-labelledby="discovery-nearest-heading" className="mt-md">
+      <h3 id="discovery-nearest-heading" className="font-serif text-subheading">Nearest wines, not {listWords(missing, "or")}</h3>
+      <p className="mt-xs text-control text-ink-soft">These fit the rest of the search. Check the vintage and size of each one.</p>
+      <div className="mt-sm space-y-md">{p.nearest.map(c => <WineCard key={c.packageId} c={c} match={matches.get(c.packageId)} {...p} />)}</div>
+    </section> : null}
     {p.search ? <SearchLimits search={p.search} stock={p.stock} /> : null}
     {p.stock.length ? <p className="mt-md text-control text-ink-soft">Wine facts are what your team recorded from a label, tasting or producer document, with the date they noted it.{p.search ? "" : " Wines are listed A to Z until you search."}</p> : null}
   </section>;

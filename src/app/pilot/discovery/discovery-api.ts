@@ -18,8 +18,10 @@ export async function requestAdvice(value:AdviceRequest){
   if(!response.ok)throw new Error("Advice is unavailable. Your stock remains unchanged.");
   const message="Advice response does not match this request.";const result=await responseValue(response,adviceResultSchema,message);
   const sent=new Map(request.context.map(c=>[c.packageId,new Set(c.assertionIds)]));const answered=[...result.candidatePackageIds,...result.excluded.map(e=>e.packageId)];
+  // Every wine sent is ranked or left out by name. Only when stock changed is none of them judged.
+  const accountedFor=answered.every(id=>sent.has(id))&&(answered.length===sent.size||result.reason==="context_changed");
   const recommended=result.packageId===null?undefined:sent.get(result.packageId);
-  if(!sameAdviceScope(result.scope,request.scope)||result.requestId!==request.requestId||result.canonicalRequest!==body||!answered.every(id=>sent.has(id))||(result.packageId!==null&&!recommended)||!result.supportingAssertionIds.every(id=>recommended?.has(id)))throw new Error(message);return result;
+  if(!sameAdviceScope(result.scope,request.scope)||result.requestId!==request.requestId||result.canonicalRequest!==body||!accountedFor||(result.packageId!==null&&!recommended)||!result.supportingAssertionIds.every(id=>recommended?.has(id)))throw new Error(message);return result;
 }
 export async function recheckWine(scope:AdviceScope,packageId:string){
   const parsed=recheckRequestSchema.safeParse({scope,packageId});if(!parsed.success)throw new Error("Choose a wine in this stock list.");

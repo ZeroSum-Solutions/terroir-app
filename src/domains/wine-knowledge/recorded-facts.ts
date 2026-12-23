@@ -1,5 +1,5 @@
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
-import { normalize } from "@/lib/wine-intelligence/assistant-lexicon";
+import { readGrape, type GrapeReading } from "./grapes";
 import type { FactField } from "./pairing-guide";
 
 type Evidence = AdviceCandidate["evidence"][number];
@@ -33,12 +33,20 @@ export function recordedFact(wine: AdviceCandidate, field: FactField): RecordedF
   };
 }
 
-export type GrapeList = { grapes: string[]; source: FactSource };
-/** Each source's own grape list, in the spelling it was recorded with. */
+export type GrapeList = { grapes: GrapeReading[]; source: FactSource };
+/** Each source's own grape list, read one entry at a time. */
 export function recordedGrapes(wine: AdviceCandidate): GrapeList[] {
-  return ownEvidence(wine).filter(e => e.facts.grapes.length > 0).map(e => ({ grapes: e.facts.grapes, source: source(e) }));
+  return ownEvidence(wine).filter(e => e.facts.grapes.length > 0).map(e => ({ grapes: e.facts.grapes.map(readGrape), source: source(e) }));
+}
+
+/** The grapes every source that names any agrees on, as the newest one spells them. Null when they differ. */
+export function agreedGrapes(wine: AdviceCandidate): string[] | null {
+  const lists = recordedGrapes(wine);
+  const key = (list: GrapeList) => [...new Set(list.grapes.flatMap(grape => grape.clear ? grape.keys : [grape.words.join(" ")]))].sort().join("|");
+  if (new Set(lists.map(key)).size > 1) return null;
+  return lists[0]?.grapes.map(grape => grape.text) ?? [];
 }
 
 export function grapeKeys(wines: readonly AdviceCandidate[]): Set<string> {
-  return new Set(wines.flatMap(recordedGrapes).flatMap(list => list.grapes.map(normalize)).filter(Boolean));
+  return new Set(wines.flatMap(recordedGrapes).flatMap(list => list.grapes.map(grape => grape.text)));
 }

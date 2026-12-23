@@ -2,7 +2,7 @@ import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import type { Similarity } from "./find-wines";
 import { FACT_FIELDS } from "./pairing-guide";
 import { valueWord } from "./plain-words";
-import { recordedFact, recordedGrapes } from "./recorded-facts";
+import { agreedGrapes, recordedFact } from "./recorded-facts";
 
 /** Turns text into vectors. Nothing uses one by default; search is complete without it. */
 export interface EmbeddingPort {
@@ -13,7 +13,7 @@ export interface EmbeddingPort {
 /** Only the label and the facts every source agrees on. No counts, places, costs or source names. */
 export function embeddingText(wine: AdviceCandidate): string {
   const facts = FACT_FIELDS.map(field => recordedFact(wine, field)).filter(f => f.status === "known").map(f => valueWord(f.values[0].value));
-  return [wine.producerName, wine.wineName, ...facts, ...new Set(recordedGrapes(wine).flatMap(list => list.grapes))].join(" ");
+  return [wine.producerName, wine.wineName, ...facts, ...agreedGrapes(wine) ?? []].join(" ");
 }
 
 function cosine(a: readonly number[], b: readonly number[]): number {

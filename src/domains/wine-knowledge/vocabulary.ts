@@ -1,10 +1,13 @@
-import { BODY_PHRASES, FILLER_WORDS, PAIRING_PHRASES, TYPE_PHRASES, normalize } from "@/lib/wine-intelligence/assistant-lexicon";
+import { NEGATION_PHRASES, BODY_PHRASES, FILLER_WORDS, PAIRING_PHRASES, TYPE_PHRASES, normalize } from "@/lib/wine-intelligence/assistant-lexicon";
+import { COMMON_GRAPES, grapeVocabulary } from "./grapes";
 import type { FactField, FactValues } from "./pairing-guide";
 
 export type Meaning =
   | { kind: "fact"; field: FactField; values: readonly string[] }
-  | { kind: "grape"; grapes: readonly string[] }
-  | { kind: "dish"; groups: readonly string[] };
+  /** `part`: one word out of a longer grape name, which may just as well be a word on a label. */
+  | { kind: "grape"; grapes: readonly string[]; part?: boolean }
+  | { kind: "dish"; groups: readonly string[] }
+  | { kind: "cooking" };
 export type Phrase = { words: readonly string[]; meaning: Meaning };
 
 /** The shared lexicon's wine types, as the values a recorded pilot fact can hold. */
@@ -31,12 +34,29 @@ const MORE_DISHES: ReadonlyArray<{ groups: readonly string[]; phrases: readonly 
   { groups: ["Barbecue"], phrases: ["ribs"] },
   { groups: ["Spicy Food"], phrases: ["thai", "szechuan", "sichuan"] },
 ];
-/** Names for the same grape sit on one line, so asking for one finds the other. */
-const COMMON_GRAPES: ReadonlyArray<readonly string[]> = [
-  ["cabernet sauvignon"], ["cabernet franc"], ["merlot"], ["pinot noir"], ["syrah", "shiraz"], ["grenache", "garnacha"],
-  ["mourvedre", "monastrell"], ["malbec"], ["zinfandel", "primitivo"], ["tempranillo"], ["sangiovese"], ["nebbiolo"], ["barbera"],
-  ["gamay"], ["carmenere"], ["chardonnay"], ["sauvignon blanc"], ["pinot gris", "pinot grigio"], ["pinot blanc", "pinot bianco"],
-  ["riesling"], ["chenin blanc"], ["semillon"], ["viognier"], ["gewurztraminer"], ["albarino", "alvarinho"], ["gruner veltliner"],
+/** Food whose name starts with a word that also describes a wine. Read first, so "sweet potato" asks for no sweet wine. */
+const FOOD_WITH_A_WINE_WORD: ReadonlyArray<{ groups: readonly string[]; phrases: readonly string[] }> = [
+  { groups: ["Lean Fish"], phrases: ["red snapper", "red mullet"] },
+  { groups: ["Beef"], phrases: ["dry aged steak", "dry aged beef", "medium steak", "medium burger", "medium ribeye", "medium sirloin"] },
+  { groups: ["Lamb"], phrases: ["medium lamb"] },
+  { groups: ["Poultry"], phrases: ["white meat"] },
+  { groups: ["Veal"], phrases: ["rose veal", "sweetbread", "sweetbreads"] },
+  { groups: ["Pasta"], phrases: ["white pizza"] },
+  { groups: ["Vegetarian"], phrases: [
+    "sweet potato", "sweet potatoes", "sweet corn", "sweetcorn", "sweet pepper", "sweet peppers", "red pepper", "red peppers", "red onion",
+    "red cabbage", "red bean", "red lentil", "white bean", "white asparagus", "light salad",
+  ] },
+  { groups: ["Mushrooms"], phrases: ["white truffle"] },
+  { groups: ["Spicy Food"], phrases: ["sweet and sour", "sweet n sour", "sweet chilli", "sweet chili", "red curry", "red thai curry"] },
+  { groups: ["Sweet Dessert"], phrases: ["white chocolate", "sweet dessert"] },
+  { groups: ["Appetizer"], phrases: ["light lunch", "light meal", "light starter", "light bite", "light bites", "light appetizer"] },
+  { groups: ["Snack"], phrases: ["light snack"] },
+];
+/** Cooking and sauce words. They describe the food, and the pairing guide has nothing to say about them. */
+const COOKING = [
+  "medium rare", "medium well", "medium cooked", "cooked medium", "well done", "dry aged", "dry rub", "dry rubbed", "red wine sauce", "white wine sauce",
+  "red wine jus", "red wine reduction", "white sauce", "red sauce", "port sauce", "champagne sauce", "rich sauce", "rich gravy", "heavy cream",
+  "big meal", "big dinner", "heavy meal", "rich meal",
 ];
 
 const phrases = (list: readonly string[], meaning: Meaning): Phrase[] => list.map(p => ({ words: normalize(p).split(" "), meaning }));
@@ -48,28 +68,36 @@ const FIXED: readonly Phrase[] = [
   ...phrases(["full"], { kind: "fact", field: "body", values: ["full"] }),
   ...SWEETNESS.flatMap(s => phrases(s.phrases, { kind: "fact", field: "sweetness", values: s.values })),
   ...PAIRING_PHRASES.flatMap(p => phrases(p.phrases, { kind: "dish", groups: p.values })),
+  ...FOOD_WITH_A_WINE_WORD.flatMap(d => phrases(d.phrases, { kind: "dish", groups: d.groups })),
+  ...phrases(COOKING, { kind: "cooking" }),
   ...MORE_DISHES.flatMap(d => phrases(d.phrases, { kind: "dish", groups: d.groups })),
   ...COMMON_GRAPES.flatMap(names => phrases(names, { kind: "grape", grapes: names })),
 ];
 
-/** Longer phrases first, so "white fish" is a dish and "sauvignon blanc" is a grape, not a white wine. */
+/** Words with a fixed meaning. A recorded grape can not change it. */
+const TAKEN = new Set([...FIXED.filter(p => p.words.length === 1).map(p => p.words[0]), ...NEGATION_PHRASES.flatMap(p => p.split(" "))]);
+
+/**
+ * Longer phrases first, so "white fish" is a dish and "sauvignon blanc" is a grape, not a white wine.
+ * Grapes recorded in stock add their names, but never a word that already means something else.
+ */
 export function vocabulary(recordedGrapes: ReadonlySet<string>): Phrase[] {
-  const recorded = [...recordedGrapes].filter(grape => !COMMON_GRAPES.some(names => names.includes(grape)));
-  const parts = new Map<string, string[]>();
-  for (const grape of recordedGrapes) for (const word of grape.split(" ")) if (word.length > 2) parts.set(word, [...parts.get(word) ?? [], grape]);
+  const recorded = grapeVocabulary(recordedGrapes, word => TAKEN.has(word) || isFiller(word));
   return [
     ...FIXED,
-    ...recorded.map((grape): Phrase => ({ words: grape.split(" "), meaning: { kind: "grape", grapes: [grape] } })),
-    // "Cabernet" alone means every recorded grape with that word in it.
-    ...[...parts].map(([word, grapes]): Phrase => ({ words: [word], meaning: { kind: "grape", grapes } })),
+    ...recorded.names.map((name): Phrase => ({ words: name.split(" "), meaning: { kind: "grape", grapes: [name] } })),
+    // "Cabernet" alone means every grape with that word in its name.
+    ...["cabernet", "pinot", ...recorded.parts].map((word): Phrase => ({ words: [word], meaning: { kind: "grape", grapes: [word], part: true } })),
   ].sort((a, b) => b.words.length - a.words.length);
 }
+
+/** Every meaning a mistyped word may have been aimed at. */
+export const knownWords = (): string[] => [...TAKEN].filter(word => word.length >= 5);
 
 /** Small words around a request that say nothing about the wine. */
 const MORE_FILLER = new Set([
   "very", "quite", "really", "bit", "little", "bodied", "body", "style", "grape", "grapes", "food", "foods", "suits", "suit",
   "works", "work", "table", "guest", "guests", "who", "wants", "likes", "this", "these", "one", "maybe", "perhaps", "but",
+  "she", "he", "they", "her", "his", "their", "thanks", "thank", "drinks", "enjoys", "enjoy", "prefers", "prefer",
 ]);
 export const isFiller = (word: string) => FILLER_WORDS.has(word) || MORE_FILLER.has(word);
-/** The lexicon's negation check stops at a content word, so words only this file calls filler are swapped for one it knows. */
-export const forNegation = (words: readonly string[]) => words.map(word => MORE_FILLER.has(word) ? "the" : word);

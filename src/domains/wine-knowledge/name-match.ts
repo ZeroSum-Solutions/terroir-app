@@ -2,11 +2,14 @@ import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { normalize } from "@/lib/wine-intelligence/assistant-lexicon";
 
 /** The words on the label that a search may match. The package id is never one of them. */
-export type NameIndex = { words: ReadonlySet<string>; volumeMl: number; nonVintage: boolean };
-export type NameTarget = { word: string } | { volumeMl: number } | { nonVintage: true };
+export type NameIndex = { words: ReadonlySet<string>; /** The label as typed, for letters `normalize` drops. */ label: string; volumeMl: number; nonVintage: boolean };
+export type NameTarget = { word: string } | { literal: string } | { volumeMl: number } | { nonVintage: true };
 
 export const NO_MATCH = 0, ONE_LETTER_SLIP = 1, WORD_START = 2, EXACT = 3;
 const SLIP_MIN_LETTERS = 5;
+
+/** The text as typed, for comparing letters outside the Latin alphabet. */
+export const asTyped = (text: string) => text.normalize("NFC").trim().toLowerCase();
 
 export function nameIndex(wine: AdviceCandidate): NameIndex {
   const label = `${wine.producerName} ${wine.wineName}`;
@@ -14,7 +17,12 @@ export function nameIndex(wine: AdviceCandidate): NameIndex {
   const words = `${normalize(label)} ${normalize(label.replace(/['’]/g, " "))}`.split(" ").filter(Boolean);
   if (wine.vintageYear !== null) words.push(String(wine.vintageYear));
   words.push(String(wine.volumeMl));
-  return { words: new Set(words), volumeMl: wine.volumeMl, nonVintage: wine.vintageKind === "non_vintage" };
+  return { words: new Set(words), label: asTyped(label), volumeMl: wine.volumeMl, nonVintage: wine.vintageKind === "non_vintage" };
+}
+
+export function hasPhrase(words: readonly string[], phrase: string): boolean {
+  const parts = phrase.split(" ");
+  return words.some((_word, at) => parts.every((part, i) => words[at + i] === part));
 }
 
 /** One letter added, missing, changed or swapped with its neighbour. */
@@ -44,5 +52,13 @@ function wordMatch(word: string, words: ReadonlySet<string>): number {
 export function matchName(index: NameIndex, target: NameTarget): number {
   if ("volumeMl" in target) return index.volumeMl === target.volumeMl ? EXACT : NO_MATCH;
   if ("nonVintage" in target) return index.nonVintage || index.words.has("nv") ? EXACT : NO_MATCH;
+  if ("literal" in target) return index.label.includes(target.literal) ? EXACT : NO_MATCH;
   return wordMatch(target.word, index.words);
+}
+
+/** A year or a bottle size: a wine either is that or it isn't, so nothing else in the request makes up for it. */
+export function firmKind(target: NameTarget): "vintage" | "size" | null {
+  if ("volumeMl" in target) return "size";
+  if ("nonVintage" in target) return "vintage";
+  return "word" in target && /^(18|19|20)\d\d$/.test(target.word) ? "vintage" : null;
 }

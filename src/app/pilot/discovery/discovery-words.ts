@@ -34,7 +34,6 @@ export function evidenceWords(status: "ready" | "missing_evidence" | "conflictin
 const REASONS: Record<string, string> = {
   missing_evidence: "The chosen wines need more recorded facts.",
   conflicting_evidence: "Sources disagree about the chosen wines.",
-  too_much_evidence: "The chosen wines have too many recorded facts to send.",
   no_wine_ready: "None of the chosen wines has enough agreed facts.",
   no_wines_chosen: "No wine was chosen.",
   provisional_thresholds: "This is an early estimate.",
@@ -49,9 +48,9 @@ const REASONS: Record<string, string> = {
   caller_aborted: "The request was stopped before an answer came.",
 };
 /** Reasons that more or agreed facts would fix. */
-export const needsFacts = (reason: string) => ["missing_evidence", "conflicting_evidence", "too_much_evidence", "no_wine_ready"].includes(reason);
+export const needsFacts = (reason: string) => ["missing_evidence", "conflicting_evidence", "no_wine_ready"].includes(reason);
 const EXCLUSIONS: Record<AdviceExclusionReason, string> = {
-  missing_evidence: "it needs more recorded facts", conflicting_evidence: "its sources disagree", too_much_evidence: "it has too many recorded facts to send",
+  missing_evidence: "it needs more recorded facts", conflicting_evidence: "its sources disagree",
 };
 export const exclusionWords = (reason: AdviceExclusionReason) => EXCLUSIONS[reason];
 const NOTES: Record<AdviceNoteReason, string> = { grapes_differ: "its sources list different grapes", sweetness_differs: "its sources disagree about sweetness" };
