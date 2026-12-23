@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { posContext } from "@/adapters/pilot/pos-context";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
-import { readLiveReconciliationWindow } from "@/adapters/pilot/reconciliation";
+import { ReconciliationReadError, readLiveReconciliationWindow } from "@/adapters/pilot/reconciliation";
 import { custodyId, sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
@@ -56,19 +56,29 @@ function singleParam(params: URLSearchParams, name: string): { ok: true; value?:
 }
 
 function parseQueryParams(request: Request):
-  | { ok: true; packageId?: string; openingAt?: string; cutoff?: string }
+  | { ok: true; packageId?: string; openingAt?: string; cutoff?: string; closingSessionId?: string }
   | { ok: false } {
   const params = new URL(request.url).searchParams;
   const pkg = singleParam(params, "packageId");
   const open = singleParam(params, "openingAt");
   const cut = singleParam(params, "cutoff");
-  if (!pkg.ok || !open.ok || !cut.ok) return { ok: false };
+  const closing = singleParam(params, "closingSessionId");
+  if (!pkg.ok || !open.ok || !cut.ok || !closing.ok) return { ok: false };
+  // A named closing count already fixes its own window.
+  if (closing.value !== undefined && (open.value !== undefined || cut.value !== undefined)) return { ok: false };
 
   let packageId: string | undefined;
   if (pkg.value !== undefined) {
     const parsed = PILOT_UUID.safeParse(pkg.value);
     if (!parsed.success) return { ok: false };
     packageId = parsed.data.toLowerCase();
+  }
+
+  let closingSessionId: string | undefined;
+  if (closing.value !== undefined) {
+    const parsed = PILOT_UUID.safeParse(closing.value);
+    if (!parsed.success) return { ok: false };
+    closingSessionId = parsed.data.toLowerCase();
   }
 
   let openingAt: string | undefined;
@@ -86,7 +96,7 @@ function parseQueryParams(request: Request):
   }
 
   if (openingAt && cutoff && micros(openingAt) >= micros(cutoff)) return { ok: false };
-  return { ok: true, packageId, openingAt, cutoff };
+  return { ok: true, packageId, openingAt, cutoff, closingSessionId };
 }
 
 /**
@@ -105,6 +115,7 @@ export async function GET(request: Request) {
       packageId: query.packageId,
       openingAt: query.openingAt,
       cutoff: query.cutoff,
+      closingSessionId: query.closingSessionId,
       includePos: ctx.permission,
     });
 
@@ -131,6 +142,10 @@ export async function GET(request: Request) {
       },
     }, { headers: NO_STORE });
   } catch (error) {
+    // The same answer whether the count never existed or belongs to another venue.
+    if (error instanceof ReconciliationReadError && error.code === "reconciliation_session_unknown") {
+      return pilotJson("That closing count was not found for this venue.", 404);
+    }
     noteFailure(error);
     return pilotJson("Reconciliation is temporarily unavailable.", 503);
   }

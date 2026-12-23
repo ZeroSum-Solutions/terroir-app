@@ -4,6 +4,7 @@ export {
   type EvidenceCitation,
   type EvidenceKind,
   type PackageLabelOverride,
+  type PackageWindow,
   type ReconciliationCandidateView,
   type ScopedPackageAvailable,
   type ScopedPackageReconciliation,
