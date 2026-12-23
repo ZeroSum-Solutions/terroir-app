@@ -29,6 +29,18 @@ describe("plain words for a count comparison", () => {
     expect(reportNotes("Reconciliation is unavailable because history is incomplete.", [])).toEqual([]);
     expect(reportNotes(undefined, [])).toEqual([]);
   });
+  it.each([
+    ["No committed closing count session was found for this venue, so closing-shift reconciliation is unavailable.", "No count has been recorded here."],
+    ["No committed closing count session matched the requested cutoff, so expected stock and variance are unavailable.", "No count was recorded at that time."],
+    ["The closing count session has no counted packages in scope.", "The last count had no wines in it."],
+    ["Opening count is missing for this package, so expected stock and variance are unavailable.", "There’s no earlier count to compare it with."],
+    ["Opening count is missing for every package in the closing count, so expected stock and variance are unavailable.", "There’s no earlier count to compare it with."],
+    ["Opening count is missing for this package, and too much has changed since to check whether its earlier deliveries were used up by then, so expected stock and variance are unavailable.", "There’s no earlier count of this wine, and too much has changed to check whether its earlier deliveries were used up."],
+  ])("says “%s” in staff words", (reason, words) => {
+    expect(plainReason(reason)).toBe(words);
+    expect(reportNotes(reason, [])).toEqual([words]);
+    expect(reportNotes(reason, [{ message: reason }])).toEqual([]);
+  });
   it("imports nothing, so the browser can load it without Node’s crypto", () => {
     expect(readFileSync("src/domains/pilot/reconciliation/plain-words.ts", "utf8")).not.toMatch(/^\s*import\b|\bfrom\s+["']/m);
   });
