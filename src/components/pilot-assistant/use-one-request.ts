@@ -9,7 +9,7 @@ export type RunningRequest = Readonly<{ epoch: number; signal: AbortSignal; at: 
  * change and leaving the page each start a new epoch: what was running is
  * aborted, and whatever it still brings is out of date.
  */
-export function useOneRequest(scopeKey: string, handlers: { onStart: () => void; onEpoch: () => void; onSessionChange: (event: Event) => void }) {
+export function useOneRequest(scopeKey: string, handlers: { onStart: () => void; onEpoch: () => void; onSessionChange: () => void }) {
   const epochRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const endEpoch = useEffectEvent(() => {
@@ -24,13 +24,12 @@ export function useOneRequest(scopeKey: string, handlers: { onStart: () => void;
   }, [scopeKey]);
 
   // Same-venue account switch or sign-out: abort in-flight requests and purge prior actor transcript.
-  const sessionChanged = useEffectEvent((event: Event) => {
-    // First, since it may still ask what was running.
-    handlers.onSessionChange(event);
+  const sessionChanged = useEffectEvent(() => {
     endEpoch();
+    handlers.onSessionChange();
   });
   useEffect(() => {
-    const onSessionChanged = (event: Event) => sessionChanged(event);
+    const onSessionChanged = () => sessionChanged();
     window.addEventListener("terroir:session-changed", onSessionChanged);
     return () => window.removeEventListener("terroir:session-changed", onSessionChanged);
   }, []);

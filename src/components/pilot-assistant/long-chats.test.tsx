@@ -1,3 +1,4 @@
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { jsonResponse, pastChat, storedTurn } from "./chat-fetch.test-helper";
@@ -86,12 +87,15 @@ describe("words not sent yet", () => {
     expect(sheet.input().value).toBe("Receive six.");
   });
 
-  it("are gone with the person or the chat they belonged to", async () => {
+  it.each([["the person", new Event("terroir:session-changed")],
+    ["a return to the tab", new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })]])("are gone with %s", async (_, event) => {
     await sheet.openPast(OTHER);
     await sheet.type("Mine");
     await sheet.openPast(CHAT);
-    window.dispatchEvent(new Event("terroir:session-changed"));
+    await act(async () => { window.dispatchEvent(event); });
     await sheet.settle();
+    expect(sheet.turns()).toHaveLength(0);
+    expect(sheet.input().value).toBe("");
     await sheet.openPast(OTHER);
     expect(sheet.input().value).toBe("");
   });

@@ -17,8 +17,6 @@ export type OpenQuestion = Readonly<{
    * under the key it was asked with: under a new one, it could be prepared twice.
    */
   missing?: boolean;
-  /** Missing because a check of who is here cut it off, so nobody has looked for it yet. */
-  cutOff?: boolean;
   /** The person left the chat it was asked in, and was told that nobody knows how it ended. */
   left?: boolean;
   /** The server refused it as `changed`: what it holds under this number came from somewhere else. */
@@ -83,7 +81,7 @@ export function remember(open: readonly OpenQuestion[], attempt: TurnAttempt, se
  */
 export function notFound(open: readonly OpenQuestion[], attempt: TurnAttempt, sentAt: number): OpenQuestion[] {
   if (attempt.conversationId) return remember(withoutTurn(open, attempt), attempt, sentAt, false);
-  return remember(open, attempt, sentAt, true).map((item) => (item.unsure && sameTurn(item.attempt, attempt) ? { ...item, missing: true, cutOff: undefined } : item));
+  return remember(open, attempt, sentAt, true).map((item) => (item.unsure && sameTurn(item.attempt, attempt) ? { ...item, missing: true } : item));
 }
 
 /**
@@ -131,24 +129,12 @@ export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversati
  */
 export function leaveBehind(open: readonly OpenQuestion[]): { open: OpenQuestion[]; gone: Gone[]; unknown: boolean } {
   const settled = (item: OpenQuestion) => item.held || !item.unsure;
-  const lost = open.filter((item) => !settled(item) && (!item.missing || item.cutOff) && !item.left);
+  const lost = open.filter((item) => !settled(item) && !item.missing && !item.left);
   return {
     open: open.map((item) => (settled(item) ? item : { ...item, left: true, missing: item.attempt.conversationId ? undefined : true })),
     gone: lost.filter((item) => !item.attempt.conversationId).map((item) => goneFrom(item.attempt)),
     unknown: lost.length > 0,
   };
-}
-
-/**
- * A check of who is here closes the sheet, which isn't leaving a chat: the person did nothing. A first question without a
- * known end keeps its words in the box and goes again only under its own key, whatever is on screen by then. A follow-up
- * waits in its chat, since the sheet comes back empty.
- */
-export function interrupted(open: readonly OpenQuestion[]): { open: OpenQuestion[]; /** A follow-up waits in its chat. */ unknown: boolean; /** A first question can be asked again as it was. */ cutOff: boolean } {
-  const behind = leaveBehind(open.filter((item) => item.attempt.conversationId));
-  const first = open.filter((item) => !item.attempt.conversationId)
-    .map((item): OpenQuestion => (item.unsure && !item.missing ? { ...item, missing: true, cutOff: true } : item));
-  return { open: [...first, ...behind.open], unknown: behind.unknown, cutOff: first.some((item) => item.cutOff && !item.left) };
 }
 
 /**

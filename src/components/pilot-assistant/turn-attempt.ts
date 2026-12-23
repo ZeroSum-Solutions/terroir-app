@@ -25,13 +25,6 @@ export const NOT_CHECKED: ThreadNotice = {
 export const LEFT_UNCHECKED: ThreadNotice = {
   message: "We couldn’t check how your last question in the other chat ended. Look in Past chats before you ask it again.", action: null,
 };
-export const CUT_OFF: ThreadNotice = {
-  message: "We couldn’t check how your last question ended. If you ask it again here, it’s sent as the same question, so nothing is prepared twice.", action: null,
-};
-/** Says nothing about whose words they are: until the check is over, someone else may be reading. */
-export const CHECKING_ACCOUNT: ThreadNotice = {
-  message: "We’re still checking who is signed in. Anything you left here comes back after that.", action: null,
-};
 export const OTHER_CAME_FIRST: ThreadNotice = {
   message: "Another question was asked in this chat first, so yours wasn’t asked. It’s back in the message box.", action: null,
 };

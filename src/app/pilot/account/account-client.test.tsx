@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
-import { checkedAccountId, confirmedAccountId } from "@/lib/pilot/page-account";
+import { confirmedAccountId } from "@/lib/pilot/page-account";
 import { pauseReads } from "@/lib/pilot/read-fetch";
 import { AccountScreen } from "./account-screen";
 
@@ -196,22 +196,6 @@ describe("answers that arrive after the person changed", () => {
     });
     expect(sessionStorage.getItem(draft)).toBe("typed"); sessionStorage.clear();
     expect(container.querySelector('[data-testid="account-email"]')?.textContent).toBe("second@example.test");
-  });
-
-  it("settles a return to the tab only with an account read that began after it", async () => {
-    let early!: (response: Response) => void, late!: (response: Response) => void;
-    const account = () => Response.json({ accountId: "a1", email: "first@example.test" });
-    answers.account = () => new Promise<Response>((resolve) => { early = resolve; });
-    await mount();
-    answers.account = () => new Promise<Response>((resolve) => { late = resolve; });
-    await act(async () => {
-      window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); early(account());
-      await new Promise((settled) => setTimeout(settled));
-      expect(checkedAccountId()).toBeNull();
-    });
-    expect(checkedAccountId()).toBeNull();
-    await act(async () => late(account()));
-    expect(checkedAccountId()).toBe("a1");
   });
 
   it("empties the typed passwords at once when someone else is here or the sign-in has ended", async () => {

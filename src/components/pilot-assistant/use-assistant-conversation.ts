@@ -15,13 +15,12 @@ import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeT
 import { findStoppedTurn } from "./stopped-turn";
 import { entriesFromReload, entryFromTurnResponse, withEntry, withNewer } from "./thread-entries";
 import {
-  ANSWERED_BEFORE, CHECKING_ACCOUNT, LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OTHER_CAME_FIRST, stillFinishing, type RemovedEntity, type TurnAttempt,
+  ANSWERED_BEFORE, LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OTHER_CAME_FIRST, stillFinishing, type RemovedEntity, type TurnAttempt,
 } from "./turn-attempt";
 import { useCurrentDecisions } from "./use-current-decisions";
 import { useDrafts, type Gone } from "./use-drafts";
 import { useEarlierTurns } from "./use-earlier-turns";
 import { useEndLostTurn } from "./use-end-lost-turn";
-import { useKeptQuestions } from "./use-kept-questions";
 import { useLookBack } from "./use-look-back";
 import { useOneRequest } from "./use-one-request";
 import { useOverdueQuestion } from "./use-overdue-question";
@@ -62,14 +61,6 @@ export function useAssistantConversation(params: {
   } = useThreadMessages();
   // Questions without a known end. The server may hold one whose text is back in the message box.
   const [open, setOpen] = useState<OpenQuestion[]>([]);
-  const { waiting, keep, sending } = useKeptQuestions(scopeKey, {
-    idle: phase === "idle" && !held, conversationId,
-    onBack(kept) {
-      setOpen((now) => [...kept.open, ...now]);
-      drafts.join(conversationId, kept.drafts);
-      setNotice((now) => now ?? kept.notice);
-    },
-  });
 
   const waitingRef = useRef<WaitingTurns>(new Map());
   const waitingIn = (id: string) => waitingTurns(waitingRef.current, id);
@@ -108,7 +99,7 @@ export function useAssistantConversation(params: {
     // What it would find is out of date once anything else is asked or read.
     onStart: earlierEnds.abort,
     onEpoch: () => { earlierEnds.abort(); waitingRef.current.clear(); },
-    onSessionChange: (event) => { keep(event, { open, drafts: drafts.all, conversationId }); resetAll(); },
+    onSessionChange: resetAll,
   });
   const locked = () => request.running() || phase !== "idle" || held;
 
@@ -151,7 +142,6 @@ export function useAssistantConversation(params: {
 
   async function submitTurn(attempt: TurnAttempt) {
     const running = request.start(), { signal, at: sentAt } = running;
-    const ended = sending(attempt, sentAt);
     setPhase("asking");
     clearMessages();
     if (!findOpen(open, attempt)?.held) {
@@ -204,7 +194,6 @@ export function useAssistantConversation(params: {
       // Only Stop aborts a question in the same epoch: a venue or session change starts a new one.
       await settleStopped(attempt, sentAt);
     } finally {
-      ended();
       request.settle(running);
     }
   }
@@ -373,7 +362,7 @@ export function useAssistantConversation(params: {
     onProposalChanged?.();
   }
 
-  const said = notice ?? (phase === "idle" ? stillFinishing(entries, overdue?.attempt.turn ?? null, lost?.turn ?? null) : null) ?? (waiting ? CHECKING_ACCOUNT : null);
+  const said = notice ?? (phase === "idle" ? stillFinishing(entries, overdue?.attempt.turn ?? null, lost?.turn ?? null) : null);
   return {
     conversationId, entries, earlier, pending, draft, alert, notice: said,
     setDraft: (text: string) => { setEdited(true); drafts.setDraft(text); },

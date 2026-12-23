@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { accountCheck, confirmAccount, sessionCount } from "@/lib/pilot/page-account";
+import { confirmAccount, sessionCount } from "@/lib/pilot/page-account";
 import { readFetch } from "@/lib/pilot/read-fetch";
 import { signedInAccountSchema, type SignedInAccount } from "@/lib/pilot/account-contract";
 import { clearSetupStorage } from "../setup/setup-api";
@@ -37,12 +37,12 @@ export function useSignedInAccount(): { state: AccountState; session: number; re
 
   useEffect(() => {
     const controller = new AbortController();
-    const started = sessionCount(), check = accountCheck();
+    const started = sessionCount();
     void readAccount(controller.signal).then((next) => {
       // A session change counts at once, and aborts this read only when the page draws again.
       if (controller.signal.aborted || started !== sessionCount()) return;
       // Someone else than before starts every screen over, through the listener above.
-      if (next.kind === "ready" && !confirmAccount(next.account.accountId, check)) return;
+      if (next.kind === "ready" && !confirmAccount(next.account.accountId)) return;
       // Setup typing another account left in this tab goes; this account's own stays.
       if (next.kind === "ready") clearSetupStorage(next.account.accountId);
       setState(next);
