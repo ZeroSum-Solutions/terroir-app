@@ -301,6 +301,8 @@ describe("coming back to the tab when there are too many records", () => {
 
   it("stays closed when the answer doesn't say this person was allowed", async () => {
     let answer = () => Response.json(workspace); serve(() => answer()); await open();
-    for (const body of [{}, { actorUserId: id(99), scope }]) { answer = () => Response.json(body, { status: 413 }); await back(); expect(button("Retry feature access")).toBeTruthy(); expect(reachable("Show sales and pours")).toBe(false); }
+    answer = () => Response.json({}, { status: 413 }); await back(); expect(button("Retry feature access")).toBeTruthy(); expect(reachable("Show sales and pours")).toBe(false);
+    answer = () => Response.json({ actorUserId: id(99), scope }, { status: 413 }); await back(); expect(has("You no longer have access to sales records here")).toBe(true); expect(has(observation.sourceEventId)).toBe(false);
+    answer = () => Response.json(workspace); await back(); await click("Sales records"); expect(has(observation.sourceEventId)).toBe(true);
   });
 });
