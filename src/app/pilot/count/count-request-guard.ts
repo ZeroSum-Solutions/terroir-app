@@ -4,6 +4,7 @@ import { countFormKey, readCountRecoverySnapshot, type CountForm } from "@/domai
 import { matchingCountSlice, readCountPlan } from "@/domains/custody/count-plan-recovery";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import { operationStorage } from "../service/use-physical-operation";
+import { countOutsideKey } from "./count-outside";
 import { countLines, countProgress, countReviewKey, readCountReviews } from "./count-progress";
 
 export function recoveryMessage(error: unknown): string {
@@ -23,10 +24,11 @@ export function createCountRequestGuard({ request, expectedPlanRaw, actorUserId,
   if (!current()) return () => false;
   const storage = operationStorage();
   const expectedEditEpoch = editEpoch();
-  let expectedRetiredRaw: string | null; let expectedReviews: string | null;
+  let expectedRetiredRaw: string | null; let expectedReviews: string | null; let expectedOutside: string | null;
   try {
     expectedRetiredRaw = storage?.getItem(`${countFormKey(actorUserId, scope)}:retired`) ?? null;
     expectedReviews = form ? storage?.getItem(countReviewKey(form)) ?? null : null;
+    expectedOutside = form ? storage?.getItem(countOutsideKey(form)) ?? null : null;
   } catch { return () => false; }
   return (outgoing:PhysicalRequest=request) => {
     const request=outgoing;
@@ -44,7 +46,7 @@ export function createCountRequestGuard({ request, expectedPlanRaw, actorUserId,
       }
       if (request.action !== "count" || !form || !countRequestMatchesForm(form,request) || saved.retired || !currentFormRetained()
         || saved.form?.session.sessionId !== request.command.sessionId
-        || storage.getItem(countReviewKey(form)) !== expectedReviews
+        || storage.getItem(countReviewKey(form)) !== expectedReviews || storage.getItem(countOutsideKey(form)) !== expectedOutside
         || !countProgress(countLines(form, readCountReviews(storage, form))).complete) return false;
       if (form.session.version === 2) {
         const plan = readCountPlan(storage, actorUserId, scope);

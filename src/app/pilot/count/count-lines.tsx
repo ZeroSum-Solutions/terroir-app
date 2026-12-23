@@ -1,5 +1,5 @@
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { differenceWords, plural } from "../service/service-words";
+import { differenceWords, plural, timeInSentence } from "../service/service-words";
 import type { CountGroupLine } from "./count-groups";
 import { CountObservationFields } from "./count-observation-fields";
 
@@ -21,14 +21,18 @@ function savedWords(line: CountGroupLine): string {
   return `Saved earlier, one number per delivery${line.deliveryOrderKnown ? ", oldest first" : ""}: ${each}.`;
 }
 /** Bottles that look the same on the shelf but belong to another part, or can't be counted here yet. */
-function outsideWords({ packages, deliveries }: CountGroupLine["outside"], editable: boolean): string {
-  return `Terroir also has ${plural(packages, "sealed bottle")} of this wine here from ${plural(deliveries, "other delivery", "other deliveries")} not in this count.`
-    + (editable ? ` If you count the whole shelf, take ${packages} off before you enter the number.` : "");
+function outsideWords({ packages, deliveries }: CountGroupLine["outside"], editable: boolean, stockAt: string | undefined): string {
+  return `${stockAt ? `As of ${timeInSentence(stockAt)}, ` : ""}Terroir also has ${plural(packages, "sealed bottle")} of this wine here from ${plural(deliveries, "other delivery", "other deliveries")} not in this count.`
+    + (editable ? ` If you count the whole shelf, take ${packages} off before you enter the number. If it holds fewer than ${packages}, enter 0: the other deliveries are then short too, and this count can’t record that.` : "");
+}
+/** The number was entered against another amount outside this count, so it may be wrong now. */
+function outsideChangedWords({ outsideWas, outside }: CountGroupLine): string {
+  return `Stock changed since you entered this number: the other deliveries here held ${plural(outsideWas ?? 0, "sealed bottle")} then and hold ${outside.packages} now. Check the number, then tick this line again.`;
 }
 
 /** Wine, what tells it apart, then place. The short ref, shown only when needed, keeps two lines that still read alike apart. */
-export function CountLineCard({ line, tail, sameName, inputDisabled, reviewDisabled, onValue, onReview }: {
-  line: CountGroupLine; tail: string; sameName: boolean; inputDisabled: boolean; reviewDisabled: boolean;
+export function CountLineCard({ line, tail, sameName, stockAt, inputDisabled, reviewDisabled, onValue, onReview }: {
+  line: CountGroupLine; tail: string; sameName: boolean; stockAt?: string; inputDisabled: boolean; reviewDisabled: boolean;
   onValue: (value: string) => void; onReview: (checked: boolean) => void;
 }) {
   return <section className="rounded-card border border-rule bg-surface p-md shadow-card">
@@ -38,7 +42,8 @@ export function CountLineCard({ line, tail, sameName, inputDisabled, reviewDisab
     <CountObservationFields line={line} wine={line.wine} place={line.location} tail={tail} value={line.value}
       inputDisabled={inputDisabled} reviewDisabled={reviewDisabled} onValue={onValue} onReview={onReview}>
       <p className="mt-xs text-control">{expectation(line)}</p>
-      {line.outside.packages > 0 ? <p data-count-outside className="mt-xs text-control font-medium">{outsideWords(line.outside, !inputDisabled)}</p> : null}
+      {line.outside.packages > 0 ? <p data-count-outside className="mt-xs text-control font-medium">{outsideWords(line.outside, !inputDisabled, stockAt)}</p> : null}
+      {line.outsideWas !== null ? <p data-count-outside-changed className="mt-xs text-control font-medium text-risk-ink">{outsideChangedWords(line)}</p> : null}
       {line.savedApart ? <div data-count-saved-apart className="mt-xs text-control">
         <p className="font-medium">{savedWords(line)} {line.uneven ? "Recording uses these numbers, so stock changes for each delivery that differs." : "Enter one number for all of them."}</p>
         {line.uneven ? <PressButton type="button" className="mt-xs px-sm" disabled={inputDisabled} aria-label={`Use ${line.value} as one number for ${line.wine} at ${line.location}, ref ${tail}`}

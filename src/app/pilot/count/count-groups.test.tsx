@@ -138,11 +138,15 @@ describe("counting by place and wine", () => {
     saveCountForm(localStorage, freshCountForm(user, { ...session, lots: [...session.lots, { ...pair, packageCount: 0, postingVersion: 2 }],
       display: { bottles: [], lots: [...session.display!.lots, { ...pair, locationLabel: "Rack", wineName: "Wine" }] } }));
     const container = await mount(), there = `lot:${second}:${OTHER_RACK}`, fold = input(container, ZERO).closest("details")!;
-    expect(fold.open).toBe(false);
+    expect(fold.open).toBe(false); expect(input(container, there).closest("details")).not.toBe(fold);
+    // Two places with one name are two places, each with its own heading, card and filter.
+    const headings = [...container.querySelectorAll("form h4")].map(item => item.textContent).filter(text => text !== "Count summary");
+    expect(headings).toEqual(["Rack (place ref 00001f)", "Rack (place ref 000020)"]);
+    expect(tick(container, there).getAttribute("aria-label")).toContain("at Rack (place ref 000020)"); expect([...container.querySelectorAll("option")].map(item => item.textContent)).toEqual(expect.arrayContaining(headings));
     const outsideTicks = [...container.querySelectorAll<HTMLInputElement>('form input[type="checkbox"]')].filter(box => !box.closest("details"));
     expect(outsideTicks.map(box => box.dataset.countReviewKey)).toEqual([OTHER, GROUP]);
     for (const box of outsideTicks) await click(box);
-    expect(container.textContent).toContain("2 still to check"); expect(button(container, "Record count").disabled).toBe(true);
+    expect(container.textContent).toContain("2 lines still to check"); expect(button(container, "Record count").disabled).toBe(true);
     await click(tick(container, ZERO));
     expect(tick(container, there).checked).toBe(false); expect(button(container, "Record count").disabled).toBe(true);
     await click(tick(container, there)); expect(button(container, "Record count").disabled).toBe(false);
@@ -184,7 +188,7 @@ describe("counting by place and wine", () => {
     // Lots without bottle rows are not set up, so no plan includes them. The last two are another place and an empty lot.
     current = { ...stock, lots: [...stock.lots, extra(id(206), 5, V2021), extra(id(207), 1, V2021), extra(id(208), 2, NONE), extra(id(209), 7, V2019, id(33)), extra(id(210), 0, V2019)] };
     const container = await open(), note = (line: string) => input(container, line).closest("section")!.querySelector("[data-count-outside]")?.textContent;
-    expect(note(GROUP)).toBe("Terroir also has 6 sealed bottles of this wine here from 2 other deliveries not in this count. If you count the whole shelf, take 6 off before you enter the number.");
+    expect(note(GROUP)).toBe("Terroir also has 6 sealed bottles of this wine here from 2 other deliveries not in this count. If you count the whole shelf, take 6 off before you enter the number. If it holds fewer than 6, enter 0: the other deliveries are then short too, and this count can’t record that.");
     expect(note(OTHER)).toBeUndefined();
     // Bottles of this wine can stand on the shelf, so it is not filed under "Nothing expected here".
     expect(note(ZERO)).toContain("2 sealed bottles"); expect(input(container, ZERO).closest("details")).toBeNull();
@@ -222,9 +226,90 @@ describe("counting by place and wine", () => {
     for (const line of lines) expect(line.getAttribute("aria-label")).toContain("Sealed bottles counted for Wine at Rack, ref …");
     expect(new Set(lines.map(line => line.getAttribute("aria-label"))).size).toBe(4);
   });
+  it("finds a line by the name on any of its deliveries", async () => {
+    current = { ...stock, lots: stock.lots.map(lot => lot.lotId === id(202) ? { ...lot, identity: { ...V2021, producerName: "Newname" } } : lot) };
+    const container = await open(); await type(container.querySelector<HTMLInputElement>('input[type="search"]')!, "newname");
+    expect([...container.querySelectorAll<HTMLInputElement>("input[data-count-key]")].map(item => item.dataset.countKey)).toEqual([GROUP]);
+  });
+  it("opens the fold again for a later search after a found bottle and a closed fold", async () => {
+    const container = await open(), fold = input(container, ZERO).closest("details")!;
+    await type(input(container, ZERO), "1"); expect(fold.open).toBe(true);
+    await act(async () => { fold.open = false; fold.dispatchEvent(new Event("toggle")); }); expect(fold.open).toBe(false);
+    await type(container.querySelector<HTMLInputElement>('input[type="search"]')!, "2015");
+    expect(input(container, ZERO).closest("details")!.open).toBe(true);
+  });
+  it("tells two places with one name apart in the plan", async () => {
+    const elsewhere = { ...stock.lots[2], lotId: id(202), custodyLocationId: id(32) };
+    current = { ...stock, lots: [...stock.lots, elsewhere] };
+    const container = await mount(), list = [...container.querySelectorAll("article")].map(item => item.textContent);
+    expect(list.filter(text => text!.includes("At Rack (place ref 000020)"))).toHaveLength(1); expect(list.filter(text => text!.includes("At Rack (place ref 00001f)"))).toHaveLength(3);
+  });
   it("lists the plan by wine and place, with one line for both deliveries", async () => {
     const container = await mount(); const list = [...container.querySelectorAll("article")].map(item => item.textContent);
     expect(list).toHaveLength(3); expect(button(container, "Start counting (3 lines)")).toBeTruthy();
     expect(list[2]).toContain("Rack · WineProducer · 2021 · 750 ml9 sealed bottles expected · In this part"); expect(list[2]).toContain("2 deliveries, counted together.");
+  });
+});
+
+describe("bottles outside the count that change while it is open", () => {
+  const withOutside = (packageCount: number): StockWorkspace => ({ ...stock, lots: [...stock.lots, { ...stock.lots[0], lotId: id(206), packageCount }] });
+  const note = (container: ParentNode, name: "outside" | "outside-changed") => input(container, GROUP).closest("section")!.querySelector(`[data-count-${name}]`)?.textContent;
+  const tickAll = async (container: ParentNode) => { for (const line of [GROUP, OTHER, ZERO]) if (!tick(container, line).checked) await click(tick(container, line)); };
+  const reads = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method !== "POST").length;
+  const reload = async () => { await act(async () => roots.splice(0)[0].unmount()); return mount(); };
+
+  it("sends nothing, clears only that line's tick and names both amounts; a new tick records", async () => {
+    current = withOutside(6); const container = await open();
+    await type(input(container, GROUP), "8"); await tickAll(container);
+    current = withOutside(5); await click(button(container, "Record count"));
+    expect(sent).toEqual([]); expect([GROUP, OTHER, ZERO].map(line => tick(container, line).checked)).toEqual([false, true, true]);
+    expect(container.textContent).toContain("Nothing was recorded. Bottles outside this count changed for Producer Wine · 2021 · 750 ml at Rack, so its tick is cleared.");
+    expect(note(container, "outside")).toContain("take 5 off"); expect(note(container, "outside-changed")).toBe("Stock changed since you entered this number: the other deliveries here held 6 sealed bottles then and hold 5 now. Check the number, then tick this line again.");
+    expect(button(container, "Record count").disabled).toBe(true); expect(targets().slice(0, 2)).toEqual(["3", "5"]);
+    await type(input(container, GROUP), "9"); expect(note(container, "outside-changed")).toBeUndefined();
+    await tickAll(container); await click(button(container, "Record count")); expect(sent).toHaveLength(1);
+  });
+  it("also catches a delivery put away here after the line was ticked", async () => {
+    const container = await open(); await tickAll(container);
+    current = withOutside(2); await click(button(container, "Record count"));
+    expect(sent).toEqual([]); expect(tick(container, GROUP).checked).toBe(false); expect(note(container, "outside-changed")).toContain("held 0 sealed bottles then and hold 2 now");
+  });
+  it("remembers the amount a tick rests on over a reload of the page", async () => {
+    current = withOutside(6); await tickAll(await open());
+    current = withOutside(5); const container = await reload();
+    expect(tick(container, GROUP).checked).toBe(false); expect(tick(container, OTHER).checked).toBe(true); expect(note(container, "outside-changed")).toContain("held 6 sealed bottles");
+    await click(tick(container, GROUP)); expect(note(container, "outside-changed")).toBeUndefined();
+    expect(tick(await reload(), GROUP).checked).toBe(true);
+  });
+  it("records at once when nothing outside changed, after one more read of stock", async () => {
+    current = withOutside(6); const container = await open(); await tickAll(container);
+    const before = reads(); await click(button(container, "Record count"));
+    expect(reads()).toBe(before + 1); expect(sent).toHaveLength(1);
+  });
+  it("sends nothing when stock can't be read just before recording, and keeps the ticks", async () => {
+    const container = await open(); await tickAll(container); const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response("{}", { status: 503 }));
+    await click(button(container, "Record count"));
+    expect(sent).toEqual([]); expect(container.textContent).toContain("Stock couldn’t be checked just before recording, so nothing was sent."); expect(tick(container, GROUP).checked).toBe(true);
+    vi.mocked(fetch).mockImplementation(answer); await click(button(container, "Record count")); expect(sent).toHaveLength(1);
+  });
+  it("locks the count while stock is checked, and one press sends one request", async () => {
+    const container = await open(); await tickAll(container); let release = () => {};
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(Response.json(current)); }));
+    const record = button(container, "Record count"); await act(async () => { record.click(); record.click(); });
+    expect(input(container, GROUP).disabled).toBe(true); expect(tick(container, GROUP).disabled).toBe(true); expect(sent).toEqual([]);
+    await act(async () => release()); await vi.waitFor(() => expect(sent).toHaveLength(1));
+  });
+  it("sends nothing when the saved count changes in another tab during the check", async () => {
+    const container = await open(); await tickAll(container); let release = () => {};
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(Response.json(current)); }));
+    await click(button(container, "Record count"));
+    localStorage.setItem(countFormKey(user, scope), JSON.stringify({ ...saved(), sealedTargets: { ...saved().sealedTargets, [target(id(203))]: "1" } }));
+    await act(async () => release());
+    expect(sent).toEqual([]); expect(container.textContent).toContain("Something changed while stock was being checked, so nothing was sent.");
+  });
+  it("says when stock was read next to the amount to take off", async () => {
+    current = { ...withOutside(6), observation: { startedAt: "2026-12-11T10:00:00Z", completedAt: "2026-12-11T10:00:01Z", consistency: "multiquery" } };
+    expect(note(await open(), "outside")).toMatch(/^As of .*:00.*, Terroir also has 6 sealed bottles/);
   });
 });

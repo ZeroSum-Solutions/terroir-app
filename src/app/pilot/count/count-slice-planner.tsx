@@ -1,13 +1,13 @@
 "use client";
 import { useWorkspaceAccess } from "../service/workspace-access";
-import { startTransition, useEffect, useMemo, useState } from "react";
+import { startTransition, useEffect, useMemo, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { createCountPlan, type CountPlan } from "@/domains/custody/count-plan";
 import { readCountPlan, saveCountPlan, replaceResolvedCountPlan } from "@/domains/custody/count-plan-recovery";
 import { countSelectorKeys, type ExactCountSelector } from "@/domains/custody/count-selector";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { operationStorage } from "../service/use-physical-operation";
-import { identityDetails, stockFacts, type StockFacts } from "./count-groups";
+import { identityDetails, placeName, stockFacts, type StockFacts } from "./count-groups";
 import { plural, timeInSentence, shortRef } from "../service/service-words";
 
 const REASONS: Record<string, string> = {
@@ -37,6 +37,11 @@ function planLines(plan: CountPlan, facts: StockFacts): PlanLine[] {
 }
 function lineState(line: PlanLine, current: number | undefined): string {
   return line.part === null ? "Can’t be counted here" : line.part === current ? "In this part" : "In another part";
+}
+/** The saved label holds the place's name only, so a name two places share gets the ref its heading in the count has. */
+function namesake(target: Target, facts: StockFacts): ReactNode {
+  const shared = facts.namesakes.get(target.custodyLocationId);
+  return shared && target.label.startsWith(`${shared.label} · `) ? <p>At {placeName(shared.label, target.custodyLocationId, facts)}</p> : null;
 }
 const expected = (line: PlanLine) => line.targets[0].kind === "bottle" ? `${line.quantity} ml expected` : `${plural(line.quantity, "sealed bottle")} expected`;
 
@@ -83,7 +88,7 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
     {!slice && <PressButton disabled={disabled} onClick={replan}>Plan a new count from current stock</PressButton>}
     <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">What’s in this count ({plural(lines.length, "line")})</summary>
       <div className="space-y-sm">{lines.map(line => { const target = line.targets[0]; return <article key={target.key} className="min-w-0 rounded-card border border-rule p-sm text-control">
-        <p>{target.label}</p>{line.details ? <p>{line.details}</p> : null}<p>{expected(line)} · {lineState(line, slice?.index)}</p>
+        <p>{target.label}</p>{namesake(target, facts)}{line.details ? <p>{line.details}</p> : null}<p>{expected(line)} · {lineState(line, slice?.index)}</p>
         <p className="text-ink-soft">{REASONS[target.reason] ?? target.reason}</p>
         {line.targets.length > 1 ? <p className="text-ink-soft">{plural(line.targets.length, "delivery", "deliveries")}, counted together.</p>
           : <p className="font-mono text-ink-soft">Ref {shortRef(target.bottleId ?? target.lotId)}</p>}
