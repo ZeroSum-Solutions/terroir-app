@@ -22,6 +22,9 @@ export const posEventSchema=z.strictObject({id:custodyId,packageId:custodyId,bot
  /** Given away and recorded as a comp. No sale is expected for it, and the database refuses to match one. */
  comped:z.literal(true).optional()});
 export const posLinkSchema=z.strictObject({id:custodyId,observationId:custodyId,physicalEventId:custodyId,linkedAt:z.string().datetime({offset:true})});
-export const posWorkspaceSchema=z.strictObject({actorUserId:custodyId,scope:custodyScopeSchema,permission:z.boolean(),packages:z.array(posPackageSchema).max(1000),observations:z.array(posObservationSchema).max(10000),events:z.array(posEventSchema).max(10000),links:z.array(posLinkSchema).max(10000)}).refine(w=>w.permission||[w.packages,w.observations,w.events,w.links].every(a=>a.length===0));
+/** The dates a read covers, so a window is never taken for the venue's whole history. */
+export const posPeriodSchema=z.strictObject({from:z.string().datetime({offset:true}),to:z.string().datetime({offset:true}),latest:z.boolean(),shortened:z.boolean(),/** Set when these dates stop where the newer ones start, because repeating the usual hours was too much for one read. */noOverlap:z.literal(true).optional()});
+export type PosPeriod=z.infer<typeof posPeriodSchema>;
+export const posWorkspaceSchema=z.strictObject({actorUserId:custodyId,scope:custodyScopeSchema,permission:z.boolean(),packages:z.array(posPackageSchema).max(1000),observations:z.array(posObservationSchema).max(10000),events:z.array(posEventSchema).max(10000),links:z.array(posLinkSchema).max(10000),period:posPeriodSchema.optional(),testFiles:z.boolean().optional()}).refine(w=>w.permission||[w.packages,w.observations,w.events,w.links].every(a=>a.length===0));
 export type PosWorkspace=z.infer<typeof posWorkspaceSchema>;
 export function linkableEvents(workspace:PosWorkspace,observationId:string){const o=workspace.observations.find(o=>o.id===observationId);if(!o||o.financialStatus!=="sale"||workspace.links.some(l=>l.observationId===o.id))return[];return workspace.events.filter(e=>!e.undone&&!e.comped&&e.packageId===o.packageId&&e.quantityMl===o.quantityMl&&!workspace.links.some(l=>l.physicalEventId===e.id));}

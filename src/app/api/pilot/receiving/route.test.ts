@@ -312,7 +312,9 @@ describe("POST /api/pilot/receiving", () => {
       rpc: { data: null, error: { code: "22023", message: "STOCK_APPROVAL_UNAVAILABLE" } },
     });
     createClientMock.mockResolvedValue(fake);
-    expect((await POST(request(body()))).status).toBe(503);
+    const response = await POST(request(body()));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ code: "stock_approval_unavailable", message: "Pilot data is temporarily unavailable." });
     expect(fake.rpcCalls).toHaveLength(1);
   });
 

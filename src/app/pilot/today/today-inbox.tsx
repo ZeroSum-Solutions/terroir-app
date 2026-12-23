@@ -1,5 +1,5 @@
 "use client";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountProposalSummary, CountProposalView, ProposalView } from "@/domains/agents";
@@ -128,6 +128,8 @@ type TodayInboxProps = {
   onReplaceReceiving: (next: ProposalView) => void;
   onReplaceCount: (next: CountProposalView) => void;
   onReload: () => void;
+  /** Shown between what is waiting and what is already decided, whatever the filters say. */
+  advice?: ReactNode;
 };
 
 /** Below this many items the whole list fits on a phone screen, so filters would only be clutter. */
@@ -143,6 +145,7 @@ export function TodayInbox({
   onReplaceReceiving,
   onReplaceCount,
   onReload,
+  advice,
 }: TodayInboxProps) {
   const searchId = useId();
   const [kindFilter, setKindFilter] = useState<InboxKindFilter>("all");
@@ -217,18 +220,20 @@ export function TodayInbox({
         </section>
       ) : null}
 
-      {recent.length > 0 ? (
-        <section aria-labelledby="today-recent-heading" className="flex min-w-0 flex-col gap-md">
-          <h2 id="today-recent-heading" className="font-serif text-subheading text-ink">Already decided</h2>
-          {recent.map(card)}
-        </section>
-      ) : null}
-
       {entries.length === 0 && totalCount > 0 && filtersActive ? (
         <div role="status" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-rule bg-surface p-lg shadow-card">
           <p className="text-control text-ink-soft">Nothing matches these filters.</p>
           <PressButton size="sm" onClick={clearFilters}>Clear filters</PressButton>
         </div>
+      ) : null}
+
+      {advice}
+
+      {recent.length > 0 ? (
+        <section aria-labelledby="today-recent-heading" className="flex min-w-0 flex-col gap-md">
+          <h2 id="today-recent-heading" className="font-serif text-subheading text-ink">Already decided</h2>
+          {recent.map(card)}
+        </section>
       ) : null}
     </div>
   );

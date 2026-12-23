@@ -22,6 +22,11 @@ describe("C9 complete delivery comparison", () => {
     const recorded = recordDeliveryRow(prepared, deliverySubmission(row), receipt); expect(recordDeliveryRow(recorded, deliverySubmission(row), receipt)).toEqual(recorded);
     expect(() => recordDeliveryRow(recorded, deliverySubmission(row), { ...receipt, receiptId: deliveryId(11) })).toThrow("delivery_ack_conflict");
   });
+  it("takes the wine away when a row becomes a substitution, and keeps the one chosen after that", () => {
+    const row = deliveryRow(), changed = editDeliveryRow(row, { disposition: "substitution" }); expect(changed).toMatchObject({ candidate: null, operationKey: null, accepted: row.accepted });
+    const chosen = editDeliveryRow(changed, { candidate: row.candidate, operationKey: deliveryId(9) });
+    expect(editDeliveryRow(chosen, { disposition: "substitution", note: "Another wine came" })).toMatchObject({ candidate: row.candidate, operationKey: deliveryId(9) });
+  });
   it("keeps zero accepted rows visible without a submission or receipt", () => {
     const row = confirmDeliveryRow(deliveryRow({ accepted: "0", excluded: "5" })); expect(zeroDeliveryRow(row)).toMatchObject({ status: "zero", accepted: "0", submission: null, receipt: null });
     expect(() => prepareDeliveryRow(row, { ...deliverySubmission(row), packageCount: 1 })).toThrow();
