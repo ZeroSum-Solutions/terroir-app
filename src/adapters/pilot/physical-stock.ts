@@ -24,7 +24,7 @@ const bottleRowSchema = z.object({
 const lotRowSchema = z.object({
   lot_id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, package_count: z.number(),
   package_volume_ml: z.number(), materialized_count: z.number(), custody_location_id: custodyId,
-  location_label: placeNameLength, identity_snapshot: z.unknown(),
+  location_label: placeNameLength, identity_snapshot: z.unknown(), received_at: z.string().optional(),
 });
 export function projectPhysicalStockRow(value: unknown, scope: CustodyScope): LocatedBottle {
   const row = bottleRowSchema.parse(value);
@@ -45,7 +45,9 @@ export function projectPhysicalLot(value: unknown, scope: CustodyScope): StockLo
   return stockLotSchema.parse({ lotId: row.lot_id, tenantId: row.owner_tenant_id, venueId: row.venue_id,
     custodyLocationId: row.custody_location_id, locationLabel: row.location_label,
     packageCount: row.package_count, packageVolumeMl: row.package_volume_ml,
-    materializedCount: row.materialized_count, identity: identity(row.identity_snapshot) });
+    materializedCount: row.materialized_count, identity: identity(row.identity_snapshot),
+    // Only the order of deliveries rests on this date: one that can't be read is left out, not a reason to lose the stock.
+    ...(stockLotSchema.shape.receivedAt.safeParse(row.received_at).success && row.received_at ? { receivedAt: row.received_at } : {}) });
 }
 const balanceProjection = "owner_tenant_id,lot_id,account_id,unit_kind,quantity,posting_version,"
   + "account:stock_accounts!inner(id,owner_tenant_id,custody_location_id,kind,unit_kind,active,"
@@ -53,7 +55,7 @@ const balanceProjection = "owner_tenant_id,lot_id,account_id,unit_kind,quantity,
   + "lot:stock_lots!inner(id,owner_tenant_id,package_id,package_volume_ml,"
   + "disposition:receipt_line_dispositions!inner(id,owner_tenant_id,receipt_line_id,"
   + "line:receipt_lines!inner(id,owner_tenant_id,venue_id,received_package_id,package_volume_ml,identity_snapshot,receipt_id,"
-  + "receipt:receipts!receipt_lines_receipt_id_owner_tenant_id_venue_id_fkey!inner(id,owner_tenant_id,venue_id))))";
+  + "receipt:receipts!receipt_lines_receipt_id_owner_tenant_id_venue_id_fkey!inner(id,owner_tenant_id,venue_id,received_at))))";
 const balanceRowSchema = z.object({
   owner_tenant_id: custodyId, lot_id: custodyId, account_id: custodyId, unit_kind: z.literal("package"), quantity: z.number().int().min(0),
   // Monotonic per-balance posting counter: distinguishes a changed-and-reverted balance (ABA).
@@ -65,7 +67,7 @@ const balanceRowSchema = z.object({
     disposition: z.object({ id: custodyId, owner_tenant_id: custodyId, receipt_line_id: custodyId,
       line: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, received_package_id: custodyId,
         package_volume_ml: z.number(), identity_snapshot: z.unknown(), receipt_id: custodyId,
-        receipt: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId }) }) }) }),
+        receipt: z.object({ id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, received_at: z.string().optional() }) }) }) }),
 });
 function projectSealedBalance(value: unknown, scope: CustodyScope, materialized: ReadonlyMap<string, number>): StockLot {
   const row = balanceRowSchema.parse(value);
@@ -82,7 +84,7 @@ function projectSealedBalance(value: unknown, scope: CustodyScope, materialized:
     || identity(line.identity_snapshot).packageId !== lot.package_id) throw new Error("stock_scope_mismatch");
   return projectPhysicalLot({ lot_id: lot.id, owner_tenant_id: scope.tenantId, venue_id: scope.venueId,
     package_count: row.quantity, package_volume_ml: lot.package_volume_ml, materialized_count: materialized.get(lot.id) ?? 0,
-    custody_location_id: location.id, location_label: location.name, identity_snapshot: line.identity_snapshot }, scope);
+    custody_location_id: location.id, location_label: location.name, identity_snapshot: line.identity_snapshot, received_at: line.receipt.received_at }, scope);
 }
 /** Existing persisted zero balances are evidence; a missing balance is never synthesized. */
 async function readSealedBalances(client: ReceivingDb, scope: CustodyScope, materialized: ReadonlyMap<string, number>): Promise<{ lots: StockLot[]; versions: string[] }> {
