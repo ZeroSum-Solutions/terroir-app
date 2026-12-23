@@ -1,6 +1,7 @@
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
 import type { SentMark } from "@/domains/custody/service-sent";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
+import { shortRef } from "../service-words";
 import { markWords, WRITE_OFF_WORD } from "./write-off-words";
 
 /** Names one bottle in a sentence: "Rosé, bottle 00a1b2". A bottle that isn't loaded is still told apart. */
@@ -13,7 +14,7 @@ const quoted = (note: string | null | undefined) => note?.trim() ? `: ${note.tri
 export function requestWords(request: PhysicalRequest, data: StockWorkspace, refText: (id: string) => string, mark?: SentMark): string {
   const name = bottleNamer(data.bottles, refText);
   if (request.action === "materialize") return `Set up the bottles of ${data.lots.find(lot => lot.lotId === request.command.lotId)?.identity.wineName ?? "a wine not listed right now"}`;
-  if (request.action === "comp") return `Mark the ${request.command.amountMl} ml pour from ${name(request.command.bottleId)} as on the house (${markWords(request.command)})`;
+  if (request.action === "comp") return `Mark the ${request.command.amountMl} ml pour from ${name(request.command.bottleId)} as on the house (${markWords(request.command)}), entry ${shortRef(request.command.pourEventId)} in its history`;
   if (request.action !== "service" && request.action !== "write_off") return "";
   const { command } = request, bottle = name(command.bottleId);
   switch (command.kind) {
@@ -23,6 +24,6 @@ export function requestWords(request: PhysicalRequest, data: StockWorkspace, ref
     case "close": return `Close the empty ${bottle}`;
     case "write_off": return `Take all ${command.expectedRemainingMl} ml of ${bottle} out of stock, ${WRITE_OFF_WORD[command.reason].toLowerCase()}${quoted(command.note)}`;
     case "sell_bottle": return `Whole bottle sold: ${bottle}, ${command.expectedRemainingMl} ml`;
-    case "undo": return `Undo an earlier entry: put ${command.restoreMl} ml back in ${bottle}${"restoreStatus" in command ? ` and list it as ${command.restoreStatus} again` : ""}`;
+    case "undo": return `Undo the entry sent as ${shortRef(command.reversalOfOperationKey)}: put ${command.restoreMl} ml back in ${bottle}${"restoreStatus" in command ? ` and list it as ${command.restoreStatus} again` : ""}`;
   }
 }

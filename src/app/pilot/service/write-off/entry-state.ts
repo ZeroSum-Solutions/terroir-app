@@ -34,9 +34,10 @@ function inJournal(entry: BottleForm, { journal, records }: Sent): boolean {
 export function entryRecorded(entry: BottleForm, sent: Sent): boolean {
   return recordOf(entry, sent)?.receipt !== undefined || sent.journal?.status === "confirmed" && inJournal(entry, sent);
 }
-/** Sent, with no answer. It may be recorded, so nothing may call it unsent. */
+/** Sent, with no answer. It may be recorded, so nothing may call it unsent. One the server refused is known not to be. */
 export function entryAwaiting(entry: BottleForm, sent: Sent): boolean {
-  const record = recordOf(entry, sent);
+  const record = recordOf(entry, sent), status = sent.journal?.status;
+  if (record && record.request.operationKey === sent.journal?.request.operationKey && (status === "stale" || status === "conflict")) return false;
   return record ? record.receipt === undefined : (sent.journal?.status === "prepared" || sent.journal?.status === "uncertain") && inJournal(entry, sent);
 }
 export function entryMarkStage(entry: BottleForm, sent: Sent): MarkStage | null {

@@ -2,16 +2,15 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { bottleHistorySchema, createHistoryUndoRequest, endedWholeBottle, historyUndoEligibility, type BottleHistory as History, type BottleHistoryEvent } from "@/domains/custody/bottle-history";
+import { createHistoryUndoRequest, endedWholeBottle, historyUndoEligibility, type BottleHistory as History, type BottleHistoryEvent } from "@/domains/custody/bottle-history";
 import { sameBottle } from "@/domains/custody/physical-command";
 import type { LocatedBottle } from "@/domains/custody/stock-read";
-import { sameScope, type CustodyScope } from "@/domains/custody/contract";
+import type { CustodyScope } from "@/domains/custody/contract";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
-import { readFetch } from "@/lib/pilot/read-fetch";
-import { scopeQuery } from "./physical-client-api";
+import { readBottleHistory, type HistoryRead } from "./history-client-api";
 import { bottleStatusWord, exactTime, readableTime, refsFor, shortRef, timeInSentence } from "./service-words";
 
-type Read = { identity: { key: string }; kind: "loaded"; history: History } | { identity: { key: string }; kind: "unavailable" | "denied" };
+type Read = { identity: { key: string } } & HistoryRead;
 type Props = { actorUserId: string; scope: CustodyScope; bottleId: string } & (
   { readOnly: true; shown?: never; locked?: never; lockedReason?: never; revision?: never; refusedUndos?: never; onUndo?: never }
   | { readOnly?: false; /** The bottle and place on the card this history belongs to. */ shown: Pick<LocatedBottle, "bottle" | "custodyLocationId">; locked: boolean; lockedReason?: string;
@@ -57,20 +56,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, shown: card, locke
   }, [requestIdentity, shown]);
   useEffect(() => {
     const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await readFetch(`/api/pilot/physical/history${scopeQuery({ businessId: tenantId, venueId })}&bottleId=${encodeURIComponent(bottleId)}`, { cache: "no-store", signal: controller.signal });
-        if (controller.signal.aborted) return;
-        if (response.status === 401 || response.status === 403) { setResolved({ identity: requestIdentity, kind: "denied" }); return; }
-        const parsed = bottleHistorySchema.safeParse(await response.json());
-        if (controller.signal.aborted) return;
-        if (!response.ok || !parsed.success || parsed.data.actorUserId !== actorUserId
-          || !sameScope(parsed.data.scope, { actorId, tenantId, venueId }) || parsed.data.bottle.bottleId !== bottleId) {
-          setResolved({ identity: requestIdentity, kind: "unavailable" }); return;
-        }
-        setResolved({ identity: requestIdentity, kind: "loaded", history: parsed.data });
-      } catch { if (!controller.signal.aborted) setResolved({ identity: requestIdentity, kind: "unavailable" }); }
-    })();
+    void readBottleHistory(actorUserId, { actorId, tenantId, venueId }, bottleId, controller.signal).then(read => { if (!controller.signal.aborted) setResolved({ identity: requestIdentity, ...read }); });
     return () => controller.abort();
   }, [actorUserId, actorId, tenantId, venueId, bottleId, requestIdentity]);
   const state = resolved?.identity === requestIdentity ? resolved : null;
@@ -118,7 +104,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, shown: card, locke
             {event.reversesEventId ? <p className="text-control text-ink-soft">{undone ? `This undid the ${undoWord(undone, undone.before.remainingMl - undone.after.remainingMl)} from ${timeInSentence(undone.occurredAt)}, entry ${entryRef(undone.eventId)}.` : "This undid an earlier entry."}</p> : null}
             {reversal ? <p className="text-control text-ink-soft">Undone later. This entry stays in the history.</p> : null}
             <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">Reference for support</summary>
-              <p className="break-all font-mono">Entry {entryRef(event.eventId)} · recorded <time dateTime={event.recordedAt}>{timeInSentence(event.recordedAt)}</time></p>
+              <p className="break-all font-mono">Entry {entryRef(event.eventId)} · sent as {shortRef(event.operationKey)} · recorded <time dateTime={event.recordedAt}>{timeInSentence(event.recordedAt)}</time></p>
             </details>
             {!readOnly && eligible.eligible && refusedUndos[event.operationKey] ? <p className="text-control text-ink-soft">{refusedUndos[event.operationKey]}</p>
               : !readOnly && eligible.eligible ? <PressButton id={`undo-${event.eventId}`} disabled={locked || behind} aria-label={`Undo ${undoWord(event, eligible.restoreMl)} from ${timeInSentence(event.occurredAt)}, entry ${entryRef(event.eventId)}`} onClick={() => { opener.current = event.eventId; focusReview.current = true; setReview({ binding, eventId: event.eventId, confirmed: false }); }}>Undo {undoWord(event, eligible.restoreMl)}</PressButton>
@@ -132,7 +118,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, shown: card, locke
       }}>Show earlier entries ({history.events.length - shown} more)</PressButton> : null}
       {!readOnly && chosen && eligibility?.eligible && activeReview && !behind && !refusedUndos[chosen.operationKey] ? <section aria-label="Check the undo" className="rounded-card border border-rule p-md">
         <h4 ref={heading} tabIndex={-1} className="rounded-sm font-serif text-subheading focus-ring">Undo the {undoWord(chosen, eligibility.restoreMl)}</h4>
-        <p className="break-words text-control">Entry <span className="font-mono">{entryRef(chosen.eventId)}</span>, <time dateTime={chosen.occurredAt}>{exactTime(chosen.occurredAt)}</time>: {chosen.before.remainingMl} → {chosen.after.remainingMl} ml.</p>
+        <p className="break-words text-control">Entry <span className="font-mono">{entryRef(chosen.eventId)}</span>, sent as <span className="font-mono">{shortRef(chosen.operationKey)}</span>, <time dateTime={chosen.occurredAt}>{exactTime(chosen.occurredAt)}</time>: {chosen.before.remainingMl} → {chosen.after.remainingMl} ml.</p>
         {chosen.kind === "pour" && !soldWhole(chosen) ? <p className="text-control text-ink-soft">This history doesn’t show whether a pour was on the house. If it was, undoing it takes it out of the losses too.</p> : null}
         <p className="text-control">Puts {eligibility.restoreMl} ml back in this bottle{eligibility.restoreStatus ? ` and lists it as ${eligibility.restoreStatus} again` : ""}. The original entry stays in the history and the undo is recorded as a new one.</p>
         <label className="mt-sm flex min-h-11 items-center gap-sm text-control"><input type="checkbox" disabled={locked} checked={activeReview.confirmed}

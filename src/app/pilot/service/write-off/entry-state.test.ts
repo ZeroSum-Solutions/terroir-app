@@ -2,8 +2,8 @@ import { beforeEach, expect, it } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { freezePhysicalRequest } from "@/domains/custody/physical-recovery";
 import type { PhysicalJournal } from "@/domains/custody/physical-recovery";
-import { createServiceCommand } from "@/domains/custody/physical-command";
-import type { SentRecord } from "@/domains/custody/service-sent";
+import { canonicalServicePayload, createServiceCommand, previewServiceCommand } from "@/domains/custody/physical-command";
+import { markRequest, type SentRecord } from "@/domains/custody/service-sent";
 import { bottleFormSchema, changeBottleForm, formContradiction, serviceFormMeaningful, type BottleForm } from "@/domains/custody/service-form";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { createDisposalCommand, createPourCompCommand } from "@/domains/custody/write-off";
@@ -42,9 +42,12 @@ it("matches a pour given away only with everything that was confirmed with it", 
   expect(entryIsRecord(given, sentPour({ mark: undefined }))).toBe(false);
 });
 it("follows the pour and its mark from the record, not from the entry", () => {
-  const receipt = {} as never, comped = (status: string) => journal(status, { action: "comp", operationKey: mark.operationKey });
+  const { command } = pourRequest(), receipt = { version: 1, kind: "physical_service", ...scope, operationKey: id(20), canonicalPayload: canonicalServicePayload(command), eventId: id(70), postState: previewServiceCommand(command, bottle, scope), replayed: false };
+  const comped = (status: string) => journal(status, markRequest(sentPour({ receipt }))!);
   const state = (record: SentRecord, last: PhysicalJournal | null = null) => { const sent = { journal: last, records: [record] }; return [entryAwaiting(given, sent), entryRecorded(given, sent), entryMarkStage(given, sent), entryMarked(given, sent)]; };
   expect(state(sentPour())).toEqual([true, false, "pour-unanswered", false]);
+  for (const status of ["stale", "conflict"]) expect(state(sentPour(), journal(status, pourRequest()))[0]).toBe(false);
+  expect(state(sentPour(), journal("uncertain", pourRequest()))[0]).toBe(true);
   expect(state(sentPour({ receipt }))).toEqual([false, true, "unsent", false]);
   expect(state(sentPour({ receipt }), comped("uncertain"))).toEqual([false, true, "waiting", false]);
   expect(state(sentPour({ receipt }), comped("conflict"))).toEqual([false, true, "refused", false]);
