@@ -7,6 +7,9 @@ export type VenueSelection = { businessId: string; venueId: string };
 const contextSchema = z.object({ businessId: z.string(), venueId: z.string(), businessName: z.string(), venueName: z.string() });
 export type VenueChoice = z.infer<typeof contextSchema>;
 
+/** A read that never answers must not leave the screen saying "working" for ever. Longer than other screens' reads: up to 90 days of records are added up. */
+export const READ_LIMIT_MS = 45_000;
+
 type Withheld = Extract<PurchasingResponse, { status: "unavailable" }>;
 export type PurchasingFigures = Extract<PurchasingResponse, { status: "available" }>;
 
@@ -37,7 +40,7 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export async function loadPurchasing(selection: VenueSelection | undefined, days: WindowDays, signal?: AbortSignal): Promise<PurchasingLoad> {
   const query = new URLSearchParams({ ...(selection ? { businessId: selection.businessId, venueId: selection.venueId } : {}), windowDays: String(days) });
   try {
-    const response = await readFetch(`/api/pilot/purchasing?${query}`, { cache: "no-store", signal });
+    const response = await readFetch(`/api/pilot/purchasing?${query}`, { cache: "no-store", signal }, READ_LIMIT_MS);
     if (response.status === 401) return { kind: "signed-out" };
     if (response.status === 400) return { kind: "bad-link" };
     const body: unknown = await response.json().catch(() => null);

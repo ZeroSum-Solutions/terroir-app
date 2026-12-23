@@ -14,7 +14,7 @@ type Outcome = { ok: true; text: string } | { ok: false; text: string };
  * One owner's team for one restaurant. After a change the buttons stay busy until the list has been read again
  * (`version` moves on); an answer that arrives after the account changed or the panel left is ignored.
  */
-export function TeamPanel({ businessName, team, version, cleared, onChanged }: { businessName: string; team: TeamList; version: number; /** Grows when the person asks to drop what they typed. A change on its way still holds the page. */ cleared: number; onChanged: () => void }) {
+export function TeamPanel({ businessName, team, version, cleared, onBusy, onChanged }: { businessName: string; team: TeamList; version: number; /** Grows when the person asks to drop what they typed. A change on its way still holds the page. */ cleared: number; /** Told true from sending a change until the list has been read again, and false when the panel leaves. */ onBusy: (busy: boolean) => void; onChanged: () => void }) {
   const [sending, setSending] = useState(false);
   const [waitingFor, setWaitingFor] = useState<number | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "risk"; text: string } | null>(null);
@@ -30,6 +30,7 @@ export function TeamPanel({ businessName, team, version, cleared, onChanged }: {
   const answerGuard = useAnswerGuard();
   const busy = sending || waitingFor === version;
   useLeaveGuard(busy || email.trim() !== "");
+  useLayoutEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
   // A chosen venue that has closed has to be chosen again, never swapped for another one.
   const chosenVenue = team.venues.some((venue) => venue.venueId === venueId) ? venueId : "";
 

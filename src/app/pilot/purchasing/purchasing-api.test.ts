@@ -81,6 +81,20 @@ describe("loadPurchasing with an answer it can't use", () => {
     expect(await loadPurchasing(SCOPE, 28)).toEqual({ kind: "unavailable" });
   });
 
+  it("waits as long as the screen does for a slow answer, and no longer", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW });
+    const slow = (ms: number) => vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((done) => setTimeout(() => done(Response.json(figures([row(1)]))), ms))));
+    slow(44_000);
+    const loaded = loadPurchasing(SCOPE, 28);
+    await vi.advanceTimersByTimeAsync(44_000);
+    expect(await loaded).toMatchObject({ kind: "loaded" });
+    slow(46_000);
+    const late = loadPurchasing(SCOPE, 28);
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(await late).toEqual({ kind: "unavailable" });
+  });
+
   it("links to the screen for one venue", () => {
     expect(purchasingHref(SCOPE)).toBe(`/pilot/purchasing?businessId=${BUSINESS}&venueId=${VENUE}`);
   });
