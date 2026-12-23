@@ -12,7 +12,9 @@ type Store = ReturnType<typeof MutableRequestCookiesAdapter.wrap>;
 const jar = vi.hoisted(() => ({ store: null as unknown }));
 vi.mock("next/headers", () => ({ cookies: async () => jar.store }));
 
-import { POST } from "@/app/api/pilot/session/route";
+import { __forgetSignInsForTests } from "@/lib/auth/attempt-rate-limit";
+import { DELETE, POST } from "@/app/api/pilot/session/route";
+import { updateSession } from "./proxy";
 import { createClient } from "./server";
 
 const NAME = "sb-auth-auth-token";
@@ -44,6 +46,7 @@ function signIn(origin: string): Promise<Response> {
     body: JSON.stringify({ email: "actor@example.test", password: "synthetic-password" }),
   }));
 }
+const inChunks = (value: string) => (value.match(/.{1,3180}/g) ?? []).map((chunk, index) => `${NAME}.${index}=${chunk}`);
 function expectPolicy(cookies: string[], secure: boolean): void {
   expect(cookies.length).toBeGreaterThan(0);
   for (const cookie of cookies) {
@@ -57,6 +60,7 @@ function expectPolicy(cookies: string[], secure: boolean): void {
 describe("session cookies", () => {
   beforeEach(() => {
     __resetRateLimitForTests();
+    __forgetSignInsForTests();
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://auth.example.test");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_synthetic");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_AUTH_COOKIE_NAME", "");
@@ -100,10 +104,9 @@ describe("session cookies", () => {
   });
 
   it("read earlier chunks, then replace them with protected cookies on renewal", async () => {
-    const value = encoded(session("old", -60, 6000));
-    const chunks = value.match(/.{1,3180}/g) ?? [];
+    const chunks = inChunks(encoded(session("old", -60, 6000)));
     expect(chunks.length).toBeGreaterThan(2);
-    useCookies(chunks.map((chunk, index) => `${NAME}.${index}=${chunk}`).join("; "));
+    useCookies(chunks.join("; "));
     answerAuth(session("renewed", 3600));
     const { data } = await (await createClient()).auth.getSession();
     expect(data.session?.access_token).toBe("renewed");
@@ -114,6 +117,36 @@ describe("session cookies", () => {
       expect(written.find((cookie) => cookie.startsWith(`${NAME}.${index}=;`))).toMatch(/Max-Age=0/i);
     }
     expectPolicy(written, true);
+  });
+
+  it.each([
+    ["one cookie", HTTPS, 0], ["chunks", HTTPS, 6000], ["one cookie", LOOPBACK, 0], ["chunks", LOOPBACK, 6000],
+  ])("are removed on sign-out with the same attributes: %s at %s", async (_label, origin, padding) => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
+    const value = encoded(session("current", 3600, padding));
+    const held = padding ? inChunks(value) : [`${NAME}=${value}`];
+    useCookies(held.join("; "));
+    upstream.mockImplementation(async () => new Response(null, { status: 204 }));
+    const response = await DELETE(new NextRequest(`${origin}/api/pilot/session`, { method: "DELETE", headers: { Origin: origin } }));
+    expect(response.status).toBe(204);
+    expect(String(upstream.mock.calls[0]?.[0])).toContain("/logout?scope=local");
+    for (const cookie of held) {
+      const name = cookie.split("=")[0];
+      expect(setCookies().find((written) => written.startsWith(`${name}=;`))).toMatch(/Max-Age=0/i);
+    }
+    expectPolicy(setCookies(), origin === HTTPS);
+  });
+
+  it.each([[HTTPS, true], [LOOPBACK, false]])("are renewed with the same attributes by updateSession at %s", async (origin, secure) => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
+    answerAuth(session("renewed", 3600));
+    const held = inChunks(encoded(session("old", -60, 6000)));
+    const response = await updateSession(new NextRequest(`${origin}/pilot`, { headers: { cookie: held.join("; ") } }));
+    const written = response.headers.getSetCookie();
+    expect(response.status).toBe(200);
+    expect(written.some((cookie) => cookie.startsWith(`${NAME}=base64-`))).toBe(true);
+    for (const index of held.keys()) expect(written.find((cookie) => cookie.startsWith(`${NAME}.${index}=;`))).toMatch(/Max-Age=0/i);
+    expectPolicy(written, secure);
   });
 
   it("stay HTTPS-only in production when the app origin is unusable", async () => {

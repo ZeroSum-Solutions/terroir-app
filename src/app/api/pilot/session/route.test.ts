@@ -2,6 +2,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetRateLimitForTests } from "@/lib/api/rate-limit";
+import { __forgetSignInsForTests } from "@/lib/auth/attempt-rate-limit";
 
 const { createClientMock, persistSessionCookies } = vi.hoisted(() => ({ createClientMock: vi.fn(), persistSessionCookies: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: createClientMock, createVerifiedSessionClient: async () => ({ client: await createClientMock(), persistSessionCookies }) }));
@@ -40,6 +41,7 @@ function authClient(overrides: Record<string, unknown> = {}) {
 describe("POST /api/pilot/session", () => {
   beforeEach(() => {
     __resetRateLimitForTests();
+    __forgetSignInsForTests();
     createClientMock.mockReset();
     persistSessionCookies.mockReset();
     process.env.NEXT_PUBLIC_APP_URL = origin;
@@ -47,6 +49,7 @@ describe("POST /api/pilot/session", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     if (originalAppUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
     else process.env.NEXT_PUBLIC_APP_URL = originalAppUrl;
   });
@@ -91,7 +94,6 @@ describe("POST /api/pilot/session", () => {
     expect(refusals[0]).toEqual(refusals[1]);
     expect(refusals[0]).toEqual([429, expect.anything(), expect.stringContaining("Too many sign-in attempts")]);
     expect(signInWithPassword).toHaveBeenCalledTimes(20);
-    vi.unstubAllEnvs();
   });
 
   it("remembers where a person signed in, so an attack on their email does not stop them there", async () => {
@@ -110,7 +112,6 @@ describe("POST /api/pilot/session", () => {
     expect(await attempt("198.51.100.0", "guess")).toBe(429);
     expect(await attempt("203.0.113.10", "right")).toBe(429);
     expect(await attempt("203.0.113.9", "right")).toBe(200);
-    vi.unstubAllEnvs();
   });
 
   it("validates the body without reflecting credentials", async () => {
