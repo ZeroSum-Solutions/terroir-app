@@ -92,6 +92,16 @@ describe("PublishModal unpublish confirmation", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("keeps the public link on the list path, whatever the slug holds", async () => {
+    const linkFor = async (slug: string) => {
+      const { container } = await mount(<PublishModal listId="list-42" listName="Dinner List" currentSlug={slug} isPublished onClose={vi.fn()} />);
+      return [...container.querySelectorAll("a")].find((node) => node.textContent?.trim() === "Open in new tab")!.getAttribute("href");
+    };
+    expect(await linkFor("dinner-list")).toBe(`${window.location.origin}/list/dinner-list`);
+    expect(await linkFor('../x?y="><b>#z')).toBe(`${window.location.origin}/list/..%2Fx%3Fy%3D%22%3E%3Cb%3E%23z`);
+    for (const dots of [".", ".."]) expect(await linkFor(dots)).toBe("#");
+  });
+
   it("retains the failed unpublish target, reports the error, and retries", async () => {
     const fetchMock = vi
       .fn()
