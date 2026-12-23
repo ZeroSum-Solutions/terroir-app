@@ -32,6 +32,11 @@ export function saveCollectionJournal(storage:CollectionStorage,value:Collection
  if(terminal(current))return current;
  return writeCollectionJournal(storage,j);
 }
+/** The stored answer to exactly this request, when another tab (or an earlier visit) already has it. */
+export function settledCollectionOperation(storage:CollectionStorage,request:CollectionRequest){
+ const current=readCollectionJournal(storage,request);
+ return current&&terminal(current)&&current.canonicalRequest===canonicalCollectionRequest(request)?current:null;
+}
 export function beginCollectionOperation(storage:CollectionStorage,request:CollectionRequest,expectedJournal:CollectionJournal|null){
  const parsed=collectionRequestSchema.parse(request);const canonical=canonicalCollectionRequest(parsed);const current=readCollectionJournal(storage,parsed);
  if(!sameJournal(current,expectedJournal))throw new Error("collection_journal_changed");

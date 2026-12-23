@@ -31,6 +31,37 @@ describe("collection transport concurrency",()=>{
 });
 
 
+describe("a saved change that another tab settles first",()=>{
+ const receipt={version:1,kind:"collection",action:"location",operationKey:id(4),tenantId:id(3),venueId:null,actorId:id(2),eventId:id(8),locationId:id(9),replayed:false};
+ let operation:ReturnType<typeof useCollectionOperation>;
+ async function waiting(refresh=()=>{}){
+  recovery.beginCollectionOperation(localStorage,request,null);recovery.advanceCollectionOutcome(localStorage,request,{status:"uncertain"});
+  function Capture(){const current=useCollectionOperation(data,refresh);useLayoutEffect(()=>{operation=current;});return null;}
+  const root=createRoot(document.createElement("div"));roots.push(root);await act(async()=>root.render(<Capture/>));
+  const transport=vi.fn();vi.stubGlobal("fetch",transport);return transport;
+ }
+ it("says it is recorded, reloads the collection and stays usable, without sending again",async()=>{
+  const refresh=vi.fn(),transport=await waiting(refresh);recovery.advanceCollectionOutcome(localStorage,request,{status:"confirmed",receipt});
+  await act(async()=>operation.send(request));
+  expect(transport).not.toHaveBeenCalled();expect(operation.notice).toBe("Recorded in your collection.");expect(operation.blocked).toBe(false);expect(operation.busy).toBe(false);
+  expect(operation.pending).toBe(false);expect(refresh).toHaveBeenCalledTimes(1);
+ });
+ it("says it was refused, and lets the refused change be cleared",async()=>{
+  const transport=await waiting();recovery.advanceCollectionOutcome(localStorage,request,{status:"rejected"});
+  await act(async()=>operation.send(request));
+  expect(transport).not.toHaveBeenCalled();expect(operation.notice).toContain("This change was refused.");expect(operation.blocked).toBe(false);
+  await act(async()=>operation.discardRejected());expect(readCollectionJournal(localStorage,data)).toBeNull();
+ });
+ it("still blocks when another tab replaced the change with a different one, or the device cannot save",async()=>{
+  const transport=await waiting();recovery.advanceCollectionOutcome(localStorage,request,{status:"rejected"});recovery.clearCollectionRejected(localStorage,readCollectionJournal(localStorage,data)!);
+  recovery.beginCollectionOperation(localStorage,{...request,operationKey:id(20)},null);
+  await act(async()=>operation.send(request));
+  expect(transport).not.toHaveBeenCalled();expect(operation.blocked).toBe(true);expect(operation.notice).toContain("nothing was sent");
+  localStorage.clear();const second=await waiting();vi.spyOn(recovery,"beginCollectionOperation").mockImplementation(()=>{throw new Error("full");});
+  await act(async()=>operation.send(request));expect(second).not.toHaveBeenCalled();expect(operation.blocked).toBe(true);
+ });
+});
+
 describe("collection operation authorization leases",()=>{
  let operation:ReturnType<typeof useCollectionOperation>;
  function Capture({workspace=data}:{workspace?:CollectionWorkspace}){const current=useCollectionOperation(workspace,()=>{});useLayoutEffect(()=>{operation=current;});return null;}
