@@ -22858,3 +22858,224 @@ comment on function public.pilot_stock_summary(uuid,uuid,text,integer) is
  'fingerprint of the whole result. 22023 invalid input; 23514 when balances and bottles disagree.';
 
 notify pgrst,'reload schema';
+
+-- === 0187_undo_before_count.sql ===
+-- 0187: a pour or waste is not undone once a later standing count of the same bottle set its level.
+-- The count already says what is there, so putting the older amount back would add wine nobody counted.
+-- Replaces the 0155 service command (behind the 0162 transport wrapper) with one more check and nothing else: the same
+-- locks in the same order, the same refusal as any other undo that is not allowed, and a replayed key is still answered
+-- first. Signature, access rights and stored history stay as they are. 0177 holds the same rule for whole bottles.
+-- Install with callers quiesced.
+create or replace function stock_internal.pilot_commit_physical_service_0155_transport(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare g public.scope_grants%rowtype; b public.physical_bottles%rowtype; old_b public.physical_bottles%rowtype;
+ payload jsonb; result_value jsonb; event_id uuid:=gen_random_uuid(); op uuid:=gen_random_uuid();
+ movement uuid:=gen_random_uuid(); at_time timestamptz:=clock_timestamp(); kind text; amount bigint;
+ sealed_account uuid; destination uuid; opened uuid; boundary uuid; original public.physical_stock_events%rowtype;
+ receipt uuid; old_event uuid; canonical text; allowed text[];
+begin
+ g:=stock_internal.lock_physical_scope(p_tenant_id,p_venue_id,'service');at_time:=clock_timestamp();kind:=p_command->>'kind';
+ allowed:=array['version','operationKey','actorId','tenantId','venueId','bottleId','lotId','wineId','capturedCapacityMl',
+ 'expectedVersion','expectedRemainingMl','expectedStatus','kind']||case kind when 'open' then array['preservationMethod']
+ when 'pour' then array['amountMl'] when 'waste' then array['amountMl','reason']
+ when 'undo' then array['reversalOfOperationKey','restoreMl','confirmsSameBottlePresent'] else array[]::text[] end;
+ if p_operation_key is null or jsonb_typeof(p_command) is distinct from 'object' or p_command->'version' is distinct from '1'::jsonb
+ or kind not in ('open','pour','waste','close','undo') or kind is null
+ or (select count(*) from jsonb_object_keys(p_command))<>cardinality(allowed)
+ or exists(select 1 from jsonb_object_keys(p_command) k where k<>all(allowed))
+ or exists(select 1 from unnest(array['operationKey','actorId','tenantId','bottleId','lotId','wineId']) k where jsonb_typeof(p_command->k) is distinct from 'string')
+ or (p_venue_id is not null and jsonb_typeof(p_command->'venueId') is distinct from 'string')
+ or (p_venue_id is null and p_command->'venueId' is distinct from 'null'::jsonb)
+ or exists(select 1 from unnest(array['operationKey','actorId','tenantId','bottleId','lotId','wineId']
+ ||case when p_venue_id is not null then array['venueId'] else array[]::text[] end
+ ||case when kind='undo' then array['reversalOfOperationKey'] else array[]::text[] end) k
+ where (p_command->>k)!~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+ or (p_command->>'operationKey')::uuid<>p_operation_key or (p_command->>'actorId')::uuid<>g.actor_id
+ or (p_command->>'tenantId')::uuid<>p_tenant_id or (p_command->>'venueId')::uuid is distinct from p_venue_id
+ or (kind='open' and (jsonb_typeof(p_command->'preservationMethod') is distinct from 'string' or p_command->>'preservationMethod' not in ('coravin','argon','vacuum','none')))
+ or (kind='undo' and (p_command->'confirmsSameBottlePresent' is distinct from 'true'::jsonb or jsonb_typeof(p_command->'reversalOfOperationKey') is distinct from 'string'))
+ or (kind='waste' and (jsonb_typeof(p_command->'reason') is distinct from 'string' or char_length(btrim(p_command->>'reason')) not between 1 and 500))
+ or exists(select 1 from unnest(array['capturedCapacityMl','expectedVersion','expectedRemainingMl']
+ ||case when kind in ('pour','waste') then array['amountMl'] when kind='undo' then array['restoreMl'] else array[]::text[] end) k
+ where jsonb_typeof(p_command->k) is distinct from 'number' or (p_command->>k)!~'^(0|[1-9][0-9]*)$') then
+ raise exception using errcode='22023',message='PHYSICAL_COMMAND_INVALID'; end if;
+ payload:=stock_internal.command_payload(p_tenant_id,p_venue_id,g.actor_id,p_command);
+ result_value:=stock_internal.replay_physical(p_tenant_id,p_venue_id,p_operation_key,payload);
+ if result_value is not null then return result_value; end if;
+ perform 1 from public.stock_lots where id=(p_command->>'lotId')::uuid and owner_tenant_id=p_tenant_id for update;
+ select * into b from public.physical_bottles where id=(p_command->>'bottleId')::uuid
+ and owner_tenant_id=p_tenant_id and venue_id is not distinct from p_venue_id and not retired for update;
+ if not found or b.lot_id<>(p_command->>'lotId')::uuid or b.wine_id<>(p_command->>'wineId')::uuid
+ or b.captured_capacity_ml<>(p_command->>'capturedCapacityMl')::integer then
+ raise exception using errcode='22023',message='PHYSICAL_IDENTITY_MISMATCH'; end if;
+ if b.state_version<>(p_command->>'expectedVersion')::bigint or b.remaining_ml<>(p_command->>'expectedRemainingMl')::integer
+ or b.status is distinct from p_command->>'expectedStatus' then
+ raise exception using errcode='40001',message='PHYSICAL_STALE_STATE'; end if;
+ old_b:=b;
+ if kind='open' then
+ if b.status<>'sealed' then raise exception using errcode='22023',message='PHYSICAL_BOTTLE_NOT_SEALED'; end if;
+ b.status:='open';
+ else
+ if b.status<>'open' then raise exception using errcode='22023',message='PHYSICAL_BOTTLE_NOT_OPEN'; end if;
+ if kind in ('pour','waste') then
+ amount:=(p_command->>'amountMl')::bigint;
+ if amount<1 or amount>b.remaining_ml then raise exception using errcode='22023',message='PHYSICAL_INSUFFICIENT_VOLUME'; end if;
+ b.remaining_ml:=b.remaining_ml-amount;
+ elsif kind='close' then
+ if b.remaining_ml<>0 then raise exception using errcode='22023',message='PHYSICAL_EXPLICIT_WASTE_REQUIRED'; end if;
+ b.status:='closed';
+ else
+ select e.* into original from public.physical_stock_events e join public.stock_operations so on so.id=e.operation_id
+ where so.owner_tenant_id=p_tenant_id and so.venue_id is not distinct from p_venue_id
+ and so.operation_key=(p_command->>'reversalOfOperationKey')::uuid and e.bottle_id=b.id and e.event_kind in ('pour','waste') for update of e;
+ amount:=(p_command->>'restoreMl')::bigint;
+ if not found or amount<1 or amount<>(original.before_state->>'remainingMl')::bigint-(original.after_state->>'remainingMl')::bigint
+ or b.remaining_ml+amount>b.captured_capacity_ml or exists(select 1 from public.physical_stock_events where reverses_event_id=original.id)
+ or (p_command->>'reversalOfOperationKey')::uuid=p_operation_key then
+ raise exception using errcode='22023',message='PHYSICAL_REVERSAL_INVALID'; end if;
+ -- 0187: a later count of this bottle set its level, unless that count was itself undone. An undone count and the
+ -- count that put its level back both stop covering. Order is the bottle's version chain, never a clock time.
+ if exists(select 1 from public.physical_stock_events counted join public.stock_operations co on co.id=counted.operation_id
+ where counted.bottle_id=b.id and counted.event_kind='count'
+ and (counted.after_state->>'stateVersion')::bigint>(original.after_state->>'stateVersion')::bigint
+ and not exists(select 1 from public.agent_proposals ap where ap.owner_tenant_id=p_tenant_id and p_venue_id is not null and ap.venue_id=p_venue_id
+ and ap.kind='count.commit' and ap.undo_state='undone' and co.operation_key in (ap.operation_key,ap.undo_operation_key))) then
+ raise exception using errcode='22023',message='PHYSICAL_REVERSAL_INVALID'; end if;
+ old_event:=original.id; b.remaining_ml:=b.remaining_ml+amount;
+ end if; end if;
+ b.state_version:=b.state_version+1; canonical:=stock_internal.service_canonical(p_command);
+ result_value:=jsonb_build_object('version',1,'kind','physical_service','actorId',g.actor_id,'tenantId',p_tenant_id,
+ 'venueId',p_venue_id,'operationKey',p_operation_key,'canonicalPayload',canonical,'eventId',event_id,
+ 'postState',stock_internal.bottle_state(b),'replayed',false);
+ perform stock_internal.save_physical_operation(op,p_tenant_id,p_venue_id,p_operation_key,g,'physical_service',payload,result_value,at_time);
+ select r.id into receipt from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+ join public.receipt_lines rl on rl.id=d.receipt_line_id join public.receipts r on r.id=rl.receipt_id where l.id=b.lot_id;
+ insert into public.stock_movements values(movement,p_tenant_id,p_venue_id,op,receipt,kind,g.actor_id,g.id,g.scope_kind,
+ at_time,'Physical service',case when kind='undo' then original.movement_id end,case when kind='waste' then p_command->>'reason' end);
+ if kind='open' then
+ sealed_account:=stock_internal.account(p_tenant_id,b.custody_location_id,'available_sealed','package');
+ destination:=stock_internal.account(p_tenant_id,b.custody_location_id,'opened_packages','package');
+ opened:=stock_internal.account(p_tenant_id,b.custody_location_id,'opened_volume','volume_ml');
+ boundary:=stock_internal.account(p_tenant_id,null,'external_receipt','volume_ml');
+ insert into public.stock_postings(movement_id,owner_tenant_id,lot_id,account_id,unit_kind,quantity_delta,posting_ordinal) values
+ (movement,p_tenant_id,b.lot_id,sealed_account,'package',-1,1),(movement,p_tenant_id,b.lot_id,destination,'package',1,2),
+ (movement,p_tenant_id,b.lot_id,boundary,'volume_ml',-b.captured_capacity_ml,3),(movement,p_tenant_id,b.lot_id,opened,'volume_ml',b.captured_capacity_ml,4);
+ insert into public.stock_conversions values(movement,b.id,1,b.captured_capacity_ml,b.captured_capacity_ml);
+ elsif kind in ('pour','waste') then
+ opened:=stock_internal.account(p_tenant_id,b.custody_location_id,'opened_volume','volume_ml');
+ destination:=stock_internal.account(p_tenant_id,b.custody_location_id,case kind when 'pour' then 'consumption' else 'waste' end,'volume_ml');
+ insert into public.stock_postings(movement_id,owner_tenant_id,lot_id,account_id,unit_kind,quantity_delta,posting_ordinal) values
+ (movement,p_tenant_id,b.lot_id,opened,'volume_ml',-amount,1),(movement,p_tenant_id,b.lot_id,destination,'volume_ml',amount,2);
+ elsif kind='undo' then
+ insert into public.stock_postings(movement_id,owner_tenant_id,lot_id,account_id,unit_kind,quantity_delta,posting_ordinal)
+ select movement,p_tenant_id,lot_id,account_id,unit_kind,-quantity_delta,posting_ordinal from public.stock_postings where movement_id=original.movement_id;
+ end if;
+ perform stock_internal.project_movement(movement,at_time);
+ update public.physical_bottles set remaining_ml=b.remaining_ml,status=b.status,state_version=b.state_version where id=b.id;
+ insert into public.physical_stock_events values(event_id,op,p_tenant_id,p_venue_id,b.id,b.lot_id,b.custody_location_id,movement,
+ kind,0,g.actor_id,stock_internal.bottle_state(old_b),stock_internal.bottle_state(b),at_time,at_time,old_event);
+ perform stock_internal.check_operation(op); return result_value;
+exception when invalid_text_representation or numeric_value_out_of_range then
+ raise exception using errcode='22023',message='PHYSICAL_COMMAND_INVALID';
+end $$;
+
+-- === 0189_count_reversed_delivery.sql ===
+-- 0189: a count cannot put stock back on a delivery that was taken back.
+-- A reversed delivery keeps its retired bottle records, so a count begun after the reversal could name it and raise it
+-- from 0 to any number. So could one begun before it at a second place the bottles had left, which the reversal does not
+-- touch. A database already in use may hold such stock, sealed or open.
+-- Two limits, only where such stock is already there; it can be kept or lowered, never raised. With 6 standing and 3 on the
+-- reversed delivery, 11 found is refused: count the 9 on record and receive the other 2. An open bottle on a reversed
+-- delivery recorded at 300 ml cannot be counted up to 350 ml.
+-- The count is checked after it has written, on what it wrote: any bottle or ml it added to a lot whose own receipt was
+-- reversed refuses the whole count and nothing of it stays. Everything the count writes is rows of this transaction.
+-- So a number that stays or goes down is recorded, a delivery that stands can be counted up, a replacement is a lot of its
+-- own, and an answered key, a stale count, a wrong venue and a bad command get the answer they had before.
+-- Undoing an assistant count that lowered a reversed delivery would raise it again: that undo is no longer offered, and
+-- the view says so in "undoBlock", a key it has only then. Rights are unchanged; the two new checks are for the owner only.
+
+-- The lot's own receipt, found through the line it came in on, was reversed.
+create function stock_internal.lot_delivery_reversed(p_lot_id uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.stock_lots l join public.receipt_line_dispositions d on d.id=l.origin_disposition_id
+  join public.receipt_lines rl on rl.id=d.receipt_line_id
+  join public.stock_movements received on received.receipt_id=rl.receipt_id and received.kind='receive'
+  join public.stock_movements undone on undone.reverses_movement_id=received.id and undone.kind='reverse' where l.id=p_lot_id) $$;
+revoke execute on function stock_internal.lot_delivery_reversed(uuid) from public,anon,authenticated,service_role;
+-- Undoing this assistant count would put more on a reversed delivery than is there now.
+create function agent_internal.count_undo_reversed(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from jsonb_array_elements(p.basis->'bottles') b join jsonb_array_elements(p.binding->'bottles') x on x->>'bottleId'=b->>'bottleId'
+   where (b->>'remainingMl')::bigint>(x->>'countedRemainingMl')::bigint and stock_internal.lot_delivery_reversed((b->>'lotId')::uuid))
+  or exists(select 1 from jsonb_array_elements(p.basis->'lots') l join jsonb_array_elements(p.binding->'sealed') x
+   on x->>'lotId'=l->>'lotId' and x->>'custodyLocationId'=l->>'custodyLocationId'
+   where (l->>'packageCount')::bigint>(x->>'countedPackages')::bigint and stock_internal.lot_delivery_reversed((l->>'lotId')::uuid)) $$;
+revoke execute on function agent_internal.count_undo_reversed(public.agent_proposals) from public,anon,authenticated,service_role;
+
+-- 0168's count command, with the check after its writer.
+create or replace function public.pilot_commit_count(p_tenant_id uuid,p_venue_id uuid,p_operation_key uuid,p_command jsonb)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+declare x public.pilot_count_exact_selectors%rowtype;g public.scope_grants%rowtype;res jsonb;
+begin
+ g:=stock_internal.lock_exact_count_scope(p_tenant_id,p_venue_id);
+ if p_command->'version'='2'::jsonb then perform stock_internal.assert_exact_count_command(p_command,p_tenant_id,p_venue_id,g.actor_id,p_operation_key);end if;
+ select * into x from public.pilot_count_exact_selectors where session_id=(p_command->>'sessionId')::uuid;
+ if found and (x.owner_tenant_id is distinct from p_tenant_id or x.auth_user_id is distinct from auth.uid()) then
+ raise exception using errcode='42501',message='PHYSICAL_PERMISSION_DENIED';end if;
+ res:=stock_internal.pilot_commit_count_before_exact_slices(p_tenant_id,p_venue_id,p_operation_key,p_command);
+ -- 0189: nothing this count wrote may add to a delivery that was taken back. The raise undoes all of it.
+ if res->'replayed' is distinct from 'true'::jsonb and exists(select 1 from public.pilot_count_reconciliations c
+ join public.stock_movements m on m.operation_id=c.operation_id join public.stock_postings p on p.movement_id=m.id and p.quantity_delta>0
+ join public.stock_accounts a on a.id=p.account_id and a.kind<>'external_receipt'
+ where c.session_id=(res->>'sessionId')::uuid and stock_internal.lot_delivery_reversed(p.lot_id)) then
+ raise exception using errcode='22023',message='PHYSICAL_COUNT_DELIVERY_REVERSED';end if;
+ return res;
+exception when invalid_text_representation then raise exception using errcode='22023',message='PHYSICAL_COMMAND_INVALID';end $$;
+-- 0172's undo rule, with one more condition.
+create or replace function agent_internal.count_undo_eligible(p public.agent_proposals) returns boolean
+language sql stable security definer set search_path='' as $$
+ select p.kind='count.commit' and p.status='executed' and p.undo_state='not_undone' and p.result is not null
+  and not agent_internal.count_undo_reversed(p)
+  and agent_internal.count_touches(p.owner_tenant_id,p.basis->'selector') is not distinct from (p.result->>'touches')::bigint
+  and not exists(select 1 from jsonb_array_elements(p.result->'commit'->'entries') e
+   left join public.physical_bottles b on b.id=(e->'postState'->>'bottleId')::uuid and b.owner_tenant_id=p.owner_tenant_id
+   where b.id is null or b.retired or stock_internal.bottle_state(b) is distinct from e->'postState')
+  and not exists(select 1 from jsonb_array_elements(coalesce(p.result->'commit'->'sealedEntries','[]'::jsonb)) e
+   left join (public.stock_balances sb join public.stock_accounts a on a.id=sb.account_id and a.kind='available_sealed' and a.unit_kind='package')
+    on sb.lot_id=(e->>'lotId')::uuid and a.custody_location_id=(e->>'custodyLocationId')::uuid and sb.owner_tenant_id=p.owner_tenant_id
+   where sb.lot_id is null or sb.quantity<>(e->>'packageCount')::bigint or sb.posting_version<>(e->>'postingVersion')::bigint) $$;
+-- 0172's count view, with the reason when that condition is why.
+create or replace function agent_internal.count_view(p public.agent_proposals,detailed boolean) returns jsonb
+language sql stable security definer set search_path='' as $$
+ select jsonb_build_object('version',1,'id',p.id,'kind',p.kind,'scopeKind',p.scope_kind,'businessId',p.owner_tenant_id,'venueId',p.venue_id,
+  'proposer',p.proposer,'agentRole',p.agent_role,'operationKey',p.operation_key,'digest',p.digest,'status',p.status,
+  'undoState',p.undo_state,'undoEligible',agent_internal.count_undo_eligible(p),'canUndo',agent_internal.count_can_undo(p),
+  'failureCode',p.failure_code,
+  'result',case when p.result is null then null else jsonb_build_object('sessionId',p.result->'sessionId','cutoff',p.result->'cutoff',
+   'beginOperationKey',p.result->'beginOperationKey','commitOperationKey',p.result->'commitOperationKey') end,
+  'undoResult',case when p.undo_result is null then null else jsonb_build_object('sessionId',p.undo_result->'sessionId','cutoff',p.undo_result->'cutoff',
+   'beginOperationKey',p.undo_result->'beginOperationKey','commitOperationKey',p.undo_result->'commitOperationKey') end,
+  'createdAt',p.created_at,'decidedAt',p.decided_at,'createdByMe',p.created_by_actor_id=scope_internal.current_actor_id(),
+  'summary',jsonb_build_object(
+   'itemCount',jsonb_array_length(p.binding->'bottles')+jsonb_array_length(p.binding->'sealed'),
+   'bottleCount',jsonb_array_length(p.binding->'bottles'),
+   'sealedCount',jsonb_array_length(p.binding->'sealed'),
+   'venueName',p.basis->>'venueName',
+   'undoRestoresWithNewBottles',exists(select 1 from jsonb_array_elements(p.binding->'sealed') s join jsonb_array_elements(p.basis->'lots') l
+    on l->>'lotId'=s->>'lotId' and l->>'custodyLocationId'=s->>'custodyLocationId' where (s->>'countedPackages')::bigint<(l->>'packageCount')::bigint)),
+  'events',coalesce((select jsonb_agg(jsonb_build_object('kind',e.event_kind,'at',e.occurred_at) order by e.occurred_at,e.id)
+   from public.agent_proposal_events e where e.proposal_id=p.id and e.owner_tenant_id=p.owner_tenant_id),'[]'::jsonb))
+ ||case when p.status='executed' and p.undo_state='not_undone' and agent_internal.count_undo_reversed(p)
+  then '{"undoBlock":"delivery_reversed"}'::jsonb else '{}'::jsonb end
+ ||case when not detailed then '{}'::jsonb else jsonb_build_object('items',
+  (select coalesce(jsonb_agg(jsonb_build_object('kind','bottle','bottleId',b->'bottleId','lotId',b->'lotId','wineName',d->'wineName','locationLabel',d->'locationLabel',
+    'capturedCapacityMl',b->'capturedCapacityMl','expectedRemainingMl',b->'remainingMl','countedRemainingMl',x->'countedRemainingMl','stateVersion',b->'stateVersion')
+    order by b->>'bottleId'),'[]'::jsonb)
+   from jsonb_array_elements(p.basis->'bottles') b join jsonb_array_elements(p.binding->'bottles') x on x->>'bottleId'=b->>'bottleId'
+   left join jsonb_array_elements(p.basis->'display'->'bottles') d on d->>'bottleId'=b->>'bottleId')
+  ||(select coalesce(jsonb_agg(jsonb_build_object('kind','sealed','lotId',l->'lotId','custodyLocationId',l->'custodyLocationId','wineName',d->'wineName',
+    'locationLabel',d->'locationLabel','expectedPackages',l->'packageCount','countedPackages',x->'countedPackages','postingVersion',l->'postingVersion')
+    order by l->>'lotId',l->>'custodyLocationId'),'[]'::jsonb)
+   from jsonb_array_elements(p.basis->'lots') l join jsonb_array_elements(p.binding->'sealed') x
+    on x->>'lotId'=l->>'lotId' and x->>'custodyLocationId'=l->>'custodyLocationId'
+   left join jsonb_array_elements(p.basis->'display'->'lots') d on d->>'lotId'=l->>'lotId' and d->>'custodyLocationId'=l->>'custodyLocationId')) end $$;

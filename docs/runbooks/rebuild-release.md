@@ -229,12 +229,38 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
   when it was applied or later, stay off. Only a backup made before 0182 ran has the earlier values, and restoring
   all of it also drops every later change.
 
+### Migrations 0187 and 0189 on a database in use
+
+Both replace a stock command: 0187 the one behind pours, waste and their undo (`pilot_commit_physical_service`), 0189
+the one behind counts (`pilot_commit_count`). A call that is already running, for example one waiting for the venue
+lock, keeps the old rule and can still write by it after the migration has committed. `pnpm db:migrate` does not wait
+for such a call.
+
+1. Release the app of the same version first. An older app drops an assistant count from its list when 0189 adds
+   `undoBlock` to it, and reads the new count refusal as "not confirmed", so it keeps offering to send it again.
+2. Stop everything that writes: the app, the assistant, jobs and direct API calls. Keep it stopped until step 5.
+3. Check that no old call is left. Run this as `postgres`. The first query must be `true`, or the second hides other
+   users' sessions. The second and third must return no rows:
+
+   ```sql
+   select pg_has_role(current_user, 'pg_read_all_stats', 'USAGE');
+   select pid, usename, state, xact_start from pg_stat_activity where datname = current_database() and backend_type = 'client backend' and pid <> pg_backend_pid() and xact_start is not null;
+   select gid, prepared from pg_prepared_xacts where database = current_database();
+   ```
+
+   If a row stays, find out what it is and let it finish. A session that is `idle in transaction` counts too.
+4. Apply 0187, then 0189. Run the three queries again after each one.
+5. Start writes again only when both migrations are recorded and the queries are still empty.
+
+The down files put the older commands back. Take the same steps for them, in the order 0189, then 0187.
+
 ## Release approval checklist
 
 - [ ] Clean reviewed commit; `rebuild-preflight.mjs` passes and records exact SHA + inventory hash.
 - [ ] Redacted `gitleaks` history and extracted archive scans exit `0`; receipts recorded privately.
 - [ ] Target manifest binds isolated candidate IDs under the `$25/month` cap; no protected IDs referenced.
-- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184` and `0186`) applied cleanly on the isolated candidate database.
+- [ ] Frozen migrations (including `0170`–`0179`, `0182`, `0184`, `0186`, `0187` and `0189`) applied cleanly on the isolated candidate database.
+- [ ] On a database already in use, writes were stopped and no older transaction was left before `0187` and `0189`, and again before writes started.
 - [ ] `GET /api/health` returns `200` and `GET /api/health?readiness=1` passes `pilot-readiness.mjs` with `status: "ok"`, matching `releaseSha`, `database: "configured"`, `db: "connected"`, and expected `assistantMode`.
 - [ ] Pilot App Router boundaries (`error.tsx`, `loading.tsx`, `not-found.tsx`), synthetic SQL/Auth/HTTP/browser checks, and restore rehearsal recorded.
 - [ ] Explicit product-owner approval recorded before promotion or enabling any live LLM provider.
