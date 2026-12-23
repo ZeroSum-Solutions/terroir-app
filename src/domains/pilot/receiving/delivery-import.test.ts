@@ -75,11 +75,27 @@ describe("readDeliveryList", () => {
   });
   it("refuses a row whose number was split at its thousands comma", () => {
     const list = readDeliveryList("wine,qty,invoice\nEstate Red 2019,1,000,");
-    expect(list.rows).toEqual([]); expect(list.problems[0].reason).toContain("a number such as 1,000 may have been split in two");
+    expect(list.rows).toEqual([]); expect(list.problems[0].reason).toContain("a number such as 1,000 or 1,5 may have been split in two");
     expect(readDeliveryList("wine,qty,invoice\nEstate Red 2019,1,000,\nHill White 2019,6,INV-1").rows.map((row) => row.sourceRow)).toEqual([3]);
     expect(readDeliveryList("wine,qty,invoice\nEstate Red 2019,1,,\nHill White 2019,6,INV-1").problems.map((item) => item.sourceRow)).toEqual([2]);
-    // An export that ends every row in the same extra comma still loads.
-    expect(readDeliveryList("wine,qty,invoice\nEstate Red 2019,6,INV-1,\nHill White 2019,12,INV-1,").rows.map((row) => row.planned)).toEqual(["6", "12"]);
+    // An export that ends every row in the same extra comma loads when its first row ends in one too; otherwise nobody can tell.
+    expect(readDeliveryList("wine,qty,invoice\nEstate Red 2019,6,INV-1,\nHill White 2019,12,INV-1,").problems.map((item) => item.sourceRow)).toEqual([2, 3]);
+    expect(readDeliveryList("wine,qty,invoice,\nEstate Red 2019,6,INV-1,\nHill White 2019,12,INV-1,").rows.map((row) => row.planned)).toEqual(["6", "12"]);
+  });
+  it("refuses a row whose size was split at its decimal comma", () => {
+    const list = readDeliveryList("wine,size,qty,invoice\nEstate Red 2019,1,5,6,");
+    expect(list.rows).toEqual([]); expect(list.problems[0].reason).toContain("1,5 may have been split in two");
+    expect(readDeliveryList("wine,size,qty,invoice\nEstate Red 2019,\"1,5 L\",6,").rows).toMatchObject([{ product: "Estate Red 2019 1.5 L", planned: "6" }]);
+  });
+  it.each([["Red 1 L", "Estate Red 1.5 L 2019"], ["Red 1L", "Estate Red 1.5L 2019"], ["Red 75 cl", "Estate Red 1.75 L"], ["Red 2018", "Estate Red 2019"]])("keeps both %s and %s, so a conflict is never hidden", (name, description) => {
+    const { product } = readDeliveryList(`producer,wine,description,qty\nEstate,${name},${description},6`).rows[0];
+    expect(product).toContain(name); expect(product).toContain(description);
+  });
+  it("still leaves out a column that another one says in full", () => {
+    expect(readDeliveryList("producer,wine,description,qty\nEstate,Red 1.5 L,Estate Red 1.5 L 2019,6").rows[0].product).toBe("Estate Red 1.5 L 2019");
+  });
+  it("adds a bottle from the unit column when the name says a can or a keg", () => {
+    expect(readDeliveryList("wine,qty,unit\nRiver Red can,6,bottle\nHill White keg,1,btl\nStone Red,6,bottle").rows.map((row) => row.product)).toEqual(["River Red can bottle", "Hill White keg bottle", "Stone Red"]);
   });
   it.each([
     [",,", "nothing to load"], [",,\n,", "nothing to load"], ["bad", "The first row must name the columns"], ["", "nothing to load"], ["producer,vintage\nExample,2019", "No column names the wine"], ["wine,qty", "no wines under them"],

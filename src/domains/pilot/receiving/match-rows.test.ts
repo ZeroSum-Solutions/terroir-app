@@ -103,7 +103,19 @@ describe("matchDeliveryRows", () => {
     const named = wine("Estate", "Red 2019", null);
     expect(await match("Estate Red 2019 750 ml", [named])).toMatchObject({ preselected: false, suggestions: [{ differs: ["vintage"] }] });
     expect((await match("Estate Red 2019 2019 750 ml", [wine("Estate", "Red 2019", 2019)])).preselected).toBe(true);
-    expect((await match("Estate Red 1865 750 ml", [wine("Estate", "Red 1865", "nv")])).preselected).toBe(true);
+    // Nobody can tell a year in the name from one in a vintage column, so a non-vintage wine is a question too.
+    expect(await match("Estate Red 2019 750 ml", [wine("Estate", "Red 2019", "nv")])).toMatchObject({ preselected: false, suggestions: [{ differs: ["vintage"] }] });
+    expect(await match("Estate Red NV 2019 750 ml", [wine("Estate", "Red 2019", "nv")])).toMatchObject({ preselected: false, suggestions: [{ differs: ["vintage"] }] });
+  });
+  it("asks when the words say case, unless that is the wine's own name", async () => {
+    for (const word of ["Case", "cases", "CS"]) expect(await match(`Example Estate River Red 2019 ${word}`, [red19])).toMatchObject({ preselected: false, suggestions: [{ differs: ["kind"] }] });
+    const named = wine("Example Estate", "Case Red", 2019);
+    expect((await match("Example Estate Case Red 2019", [named])).preselected).toBe(true);
+    expect((await match("Example Estate Case Red 2019 case", [named])).preselected).toBe(false);
+  });
+  it("sees a bottle and a can in one row as a conflict", async () => {
+    expect((await match("Example Estate River Red 2019 can bottle", [red19])).preselected).toBe(false);
+    expect((await match("Example Estate River Red 2019 can bottle", [wine("Example Estate", "River Red", 2019, 750, { packageKind: "can" })])).preselected).toBe(false);
   });
   it("keeps the producer and the wine apart when the list has a column for each", async () => {
     const swapped = wine("Red", "Estate", 2019), right = wine("Estate", "Red", 2019);

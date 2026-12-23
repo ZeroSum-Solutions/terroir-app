@@ -53,6 +53,13 @@ const SINGLES = new Set(["", "b", "bt", "bts", "btl", "btls", "bot", "bottle", "
 const PACK_BEFORE = /(?<![\d.,])\d{1,2}\s*[x×]\s*(?=\d)/gi;
 const PACK_AFTER = /\s*[x×]\s*\d{1,2}(?![\d.,])/gi;
 
+/** A number with a unit of volume, anywhere in a supplier's words. */
+export const VOLUME = /(?<![\d.,])(\d+(?:[.,]\d+)*)\s*(ml|cl|litres?|liters?|ltr|lt|l)(?![a-z'’])/gi;
+/** "Case" in the words themselves: the count beside it may be cases. It can also be part of a name, so it only warns. */
+export const CASE_WORDS: ReadonlySet<string> = new Set(["case", "cases", "cs"]);
+/** The word for a case in a supplier's words, as written, or null. */
+export function caseWord(text: string): string | null { return /(?<![\p{L}\d])(?:cases?|cs)(?![\p{L}\d])/iu.exec(text)?.[0] ?? null; }
+
 /** The pack notation in a supplier's words, such as "12x750", or null. */
 export function packNotation(text: string): string | null {
   return /(?<![\d.,])\d{1,2}\s*[x×]\s*\d+(?:[.,]\d+)?(?:\s*(?:ml|cl|l)\b)?|\d+(?:[.,]\d+)?\s*(?:ml|cl|l)\s*[x×]\s*\d{1,2}(?!\d)/i.exec(text)?.[0].trim() ?? null;
@@ -85,30 +92,41 @@ function readColumns(cells: string[]): Columns | string {
   return { fields, unread: cells.filter((cell, index) => fields[index] === null && cell !== "") };
 }
 
-/** "1,000" without quotes becomes the two values "1" and "000". */
-const splitNumber = (cells: string[]) => cells.some((cell, index) => /(?:^|\D)\d{1,3}$/.test(cell) && /^\d{3}(?:\.\d+)?$/.test(cells[index + 1] ?? ""));
-
-/** `even` says every row ends in the same number of extra empty values, as some exports do. */
-function rowTrouble(record: PastedRecord, delimiter: "," | "\t", width: number, even: boolean): string | null {
+/**
+ * A comma list may end in extra empty values only when its first row does too, which `width` then counts. Otherwise an
+ * extra value means that a comma split a number, such as 1,000 bottles or 1,5 L, and every value after it is in the
+ * wrong column.
+ */
+function rowTrouble(record: PastedRecord, delimiter: "," | "\t", width: number): string | null {
   if (record.trouble) return record.trouble;
   if (record.cells.some((cell) => /[\r\n]/.test(cell))) return "A value runs over more than one line. Put it on one line.";
   if (delimiter === "," && record.others) return "This row has a tab between values, but the list is separated by commas. Use one or the other.";
   if (record.cells.slice(width).some((cell) => cell !== "")) return "This row has more values than there are columns. If a name has a comma in it, put the name in double quotes.";
-  if (delimiter === "," && record.cells.length > width && (!even || splitNumber(record.cells))) {
-    return "This row has an extra comma, so a number such as 1,000 may have been split in two. Write numbers without a comma, such as 1000, and remove the extra comma.";
+  if (delimiter === "," && record.cells.length > width) {
+    return "This row has an extra comma, so a number such as 1,000 or 1,5 may have been split in two. Write numbers without a comma, such as 1000 or 1.5, and remove the extra comma. If every row ends in a comma, end the first row in one too.";
   }
   if (record.cells.length < width) return "This row has fewer values than there are columns, so they can’t be told apart. Leave a blank value for anything missing.";
   return null;
 }
 
-/** Joins the names a supplier splits over columns, leaving out one that another already says. */
+/** Every number in a text with its unit of volume, if it has one: "1.5 L 2019" says "1.5l" and "2019", and never "1 L". */
+function numbersIn(text: string): { amount: string; unit: string }[] {
+  return [...text.matchAll(/(\d+(?:[.,]\d+)*)(?:\s*(ml|cl|litres?|liters?|ltr|lt|l)(?![a-z'’]))?/gi)].map(([, amount, unit = ""]) => ({ amount: amount.replace(/,/g, "."), unit: unit.toLowerCase().replace(/^l.*$/, "l") }));
+}
+/** False when a size, a year or another number in `part` is not said, as a whole, in `other`. */
+function saysNumbers(other: string, part: string): boolean {
+  const said = numbersIn(other);
+  return numbersIn(part).every(({ amount, unit }) => said.some((item) => item.amount === amount && (unit === "" || item.unit === unit)));
+}
+
+/** Joins the names a supplier splits over columns, leaving out one that another already says. Two that disagree on a size or a year both stay. */
 function productText(parts: string[]): string {
   const kept: string[] = [];
   const words = (text: string) => normalizeIdentityText(text).split(" ").filter(Boolean);
   parts.forEach((part, index) => {
     const own = words(part);
     const others = [...kept, ...parts.slice(index + 1)];
-    if (own.length > 0 && !others.some((other) => own.every((word) => words(other).includes(word)))) kept.push(part);
+    if (own.length > 0 && !others.some((other) => own.every((word) => words(other).includes(word)) && saysNumbers(other, part))) kept.push(part);
     else if (own.length === 0 && part !== "") kept.push(part);
   });
   return kept.join(" ");
@@ -117,8 +135,9 @@ function productText(parts: string[]): string {
 /** Some lists put the bottle size in the unit column. A bare number there is not a size: it may be bottles per case. */
 const isSize = (cell: string) => /[a-z]/i.test(cell) && typeof parseVolume(cell) === "number";
 
-/** What the unit column adds about the wine itself: its size, or that it comes in a can or a keg. */
-function unitWords(cell: string): string {
+/** What the unit column adds about the wine itself: its size, that it comes in a can or a keg, or a bottle where the name says one of those. */
+function unitWords(cell: string, name: string): string {
+  if (/^(bottles?|btls?|bts?|bot)$/.test(headerName(cell))) return /\b(?:can|keg)s?\b/i.test(name) ? "bottle" : "";
   const volume = isSize(cell) ? parseVolume(cell) : null;
   return typeof volume === "number" ? describeVolume(volume) : /^(can|keg)s?$/.exec(headerName(cell))?.[1] ?? "";
 }
@@ -143,7 +162,7 @@ function readRow(values: Fields, sourceRow: number): DeliveryListRow | string {
   if (values.note.length > 400) return "The note is longer than 400 characters.";
   const vintageText = vintage.vintageKind === "year" ? String(vintage.vintageYear) : vintage.vintageKind === "non_vintage" ? "NV" : "";
   // The vintage and size columns are always written out: "1 L" must not vanish because the description says "1.5 L".
-  const product = [productText([values.producer, values.wine, values.description]), vintageText, volume === null ? "" : sizeWords(values.size, volume), unitWords(values.unit)].filter(Boolean).join(" ");
+  const product = [productText([values.producer, values.wine, values.description]), vintageText, volume === null ? "" : sizeWords(values.size, volume), unitWords(values.unit, name)].filter(Boolean).join(" ");
   if (!isLedgerText(product, 200) || product.length > 200) return "The wine’s name is longer than 200 characters or has characters that can’t be saved.";
   const wineColumns = [values.wine, values.description].filter(Boolean).join(" ");
   const named = values.producer === "" || Math.max(values.producer.length, wineColumns.length) > MAX_NAMED_LENGTH ? null : { producer: values.producer, wine: wineColumns };
@@ -171,12 +190,11 @@ export function readDeliveryList(input: string): DeliveryList {
   }
   const rows: DeliveryListRow[] = [];
   const problems: DeliveryListProblem[] = [];
-  const even = body.every((record) => record.cells.length === body[0].cells.length);
   body.forEach((record, index) => {
     const sourceRow = index + 2;
     const values = Object.fromEntries(Object.keys(HEADERS).map((field) => [field, ""])) as Fields;
     columns.fields.forEach((field, column) => { if (field) values[field] = record.cells[column] ?? ""; });
-    const row = rowTrouble(record, delimiter, header.cells.length, even) ?? readRow(values, sourceRow);
+    const row = rowTrouble(record, delimiter, header.cells.length) ?? readRow(values, sourceRow);
     if (typeof row === "string") problems.push({ sourceRow, text: record.raw.trim(), reason: row });
     else rows.push(row);
   });

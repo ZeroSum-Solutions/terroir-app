@@ -63,9 +63,11 @@ export function newDeliveryRow(id: string, sourceRow: number, product: string, s
   return { id, sourceRow, sourceProduct: product, product, sourceRef, planned: "", arrived: "", accepted: "", excluded: "", disposition: "none", note: "", candidate: null, operationKey: null,
     revision: 1, confirmedRevision: null, status: "review", submission: null, receipt: null, legacyReceiptId: null, legacyReview: null };
 }
+/** A row that becomes a substitution loses its wine: that was the wine on the list, and another one came. The wine that came is chosen after that. */
 export function editDeliveryRow(row: DeliveryRow, patch: DeliveryPatch): DeliveryRow {
   if (row.status !== "review") throw new Error("delivery_attempt_frozen");
-  const next = deliveryRowSchema.parse({ ...row, ...patch });
+  const substituted = patch.disposition === "substitution" && row.disposition !== "substitution";
+  const next = deliveryRowSchema.parse({ ...row, ...(substituted ? { candidate: null, operationKey: null } : {}), ...patch });
   if (JSON.stringify(next) === JSON.stringify(row)) return row;
   return deliveryRowSchema.parse({ ...next, revision: row.revision + 1, confirmedRevision: null });
 }

@@ -1,5 +1,5 @@
 import { parseVolume } from "@/domains/setup/wine-csv";
-import { withoutPack, type NamedColumns } from "./delivery-import";
+import { CASE_WORDS, VOLUME, withoutPack, type NamedColumns } from "./delivery-import";
 import { canonicalIdentityOf, normalizeIdentityText, type LookupCandidate, type LookupPorts } from "./lookup";
 import type { PilotScope } from "./types";
 
@@ -23,16 +23,15 @@ export type MatchQuestion = { id: string; text: string } & Partial<NamedColumns>
 
 type Entry = { candidate: LookupCandidate; producer: string[]; wine: string[]; all: string[]; names: Set<string>; label: string; confirmable: boolean };
 /** Everything the row says about each: two answers at once are kept, because then neither is certain. */
-type Reading = { words: string[]; years: number[]; nonVintage: boolean; volumeMl: number | null; kinds: string[] };
+type Reading = { words: string[]; years: number[]; nonVintage: boolean; volumeMl: number | null; kinds: string[]; /** How often it says "case". */ cases: number };
 
 const MIN_NAME_SCORE = 0.5;
 const USUAL_VOLUME_ML = 750;
 /** Words that say nothing about which wine it is. */
 const FILLER = new Set(["a", "and", "de", "del", "della", "des", "di", "du", "et", "l", "la", "le", "les", "of", "the", "y"]);
-const PACKING = new Set(["bottle", "bottles", "bt", "btl", "btls", "case", "cases", "cs", "ml", "cl", "size"]);
+const PACKING = new Set(["bottle", "bottles", "bt", "btl", "btls", "ml", "cl", "size"]);
 const SHORT: Record<string, string> = { ch: "chateau", dom: "domaine", st: "saint", ste: "sainte" };
 const BARE_VOLUMES = new Set([187, 375, 750, 1500, 3000]);
-const VOLUME = /(?<![\d.,])(\d+(?:[.,]\d+)*)\s*(ml|cl|litres?|liters?|ltr|lt|l)(?![a-z'’])/gi;
 /** "6x2000" or "12x1.5": the number after bottles per case is a size, even without its unit. */
 const PACKED_SIZE = /(?<![\d.,])\d{1,2}\s*[x×]\s*(\d+(?:[.,]\d+)?)(?![\d.,]|\s*(?:ml|cl|litres?|liters?|ltr|lt|l)(?![a-z]))/gi;
 const NAMED_SIZES: [RegExp, number][] = [[/\bdouble[\s-]+magnums?\b/gi, 3000], [/\bmagnums?\b/gi, 1500], [/\bhalf[\s-]+(?:bottles?|btls?)\b/gi, 375]];
@@ -49,7 +48,7 @@ function wordsOf(text: string): string[] {
 /** What a supplier's own words say: the name, the vintage and the size, with bottles-per-case notation set aside. */
 export function readRowText(input: string): Reading {
   const volumes: number[] = [], years: number[] = [], kinds: string[] = [];
-  let nonVintage = false;
+  let nonVintage = false, cases = 0;
   let text = input.replace(PACKED_SIZE, (whole, amount: string) => {
     const read = parseVolume(amount);
     if (typeof read !== "number") return whole;
@@ -68,6 +67,7 @@ export function readRowText(input: string): Reading {
   }).replace(/\bn\s*\/\s*v\b|\bnon[\s-]?vintage\b/gi, " nv ");
   const words = wordsOf(text).filter((word) => {
     if (PACKING.has(word)) return false;
+    if (CASE_WORDS.has(word)) { cases += 1; return false; }
     if (word === "nv") { nonVintage = true; return false; }
     if (!/^\d+$/.test(word)) return true;
     const number = Number(word);
@@ -76,7 +76,7 @@ export function readRowText(input: string): Reading {
     return true;
   });
   // Two different sizes in one row say nothing certain about either.
-  return { words, years, nonVintage, kinds, volumeMl: volumes.length === 0 ? null : new Set(volumes).size === 1 ? volumes[0] : Number.NaN };
+  return { words, years, nonVintage, kinds, cases, volumeMl: volumes.length === 0 ? null : new Set(volumes).size === 1 ? volumes[0] : Number.NaN };
 }
 
 /** 1 for the same word, less for a shortened one ("cab" for "cabernet"), 0 otherwise. */
@@ -120,17 +120,19 @@ function vintageOf({ years, nonVintage }: Reading, entry: Entry): Said {
   // A year can be part of the name ("1865 Cabernet"): the name uses it up once, and it then says nothing about the vintage.
   const used = new Set<number>();
   const left = years.filter((year) => !entry.names.has(String(year)) || used.has(year) || !used.add(year));
-  if (nonVintage) return left.length === 0 && vintageKind === "non_vintage" ? "same" : "differs";
+  if (nonVintage) return years.length === 0 && vintageKind === "non_vintage" ? "same" : "differs";
   if (left.length > 0) return vintageKind === "year" && left.every((year) => year === vintageYear) ? "same" : "differs";
-  // The used-up year may have been meant as the vintage, and this catalog wine doesn't settle it.
-  return used.size > 0 && vintageKind === "unknown" ? "differs" : "unsaid";
+  // The used-up year may have been meant as the vintage, and no second year settles it.
+  return used.size > 0 ? "differs" : "unsaid";
 }
 /** What a list leaves out is the usual 750 ml bottle; anything else has to be said. */
 function sizeOf({ volumeMl }: Reading, { candidate }: Entry): Said {
   if (volumeMl === null) return candidate.volumeMl === USUAL_VOLUME_ML ? "unsaid" : "differs";
   return volumeMl === candidate.volumeMl ? "same" : "differs";
 }
-function kindOf({ kinds }: Reading, { candidate }: Entry): Said {
+function kindOf({ kinds, cases }: Reading, { candidate, all }: Entry): Said {
+  // "Case" that is not in the wine's own name may be what the number counts.
+  if (cases > all.filter((word) => CASE_WORDS.has(word)).length) return "differs";
   if (kinds.length === 0) return candidate.packageKind === "bottle" ? "unsaid" : "differs";
   return kinds.every((kind) => kind === candidate.packageKind) ? "same" : "differs";
 }
@@ -179,9 +181,9 @@ function hasSibling(entries: Entry[], { label, candidate, unsaid, kindUnsaid }: 
   return entries.some((entry) => entry.label === label && entry.candidate !== candidate && (unsaid || kindUnsaid && entry.candidate.packageKind !== candidate.packageKind
     && entry.candidate.volumeMl === candidate.volumeMl && entry.candidate.vintageKind === candidate.vintageKind && entry.candidate.vintageYear === candidate.vintageYear));
 }
-function compareWords({ words, years }: Reading): Compare {
-  // A year is only part of a name in the catalog's own words, so it counts towards a name but never needs explaining.
-  return comparing([...words, ...years.map(String)], words);
+function compareWords({ words, years, cases }: Reading): Compare {
+  // A year or "case" is only part of a name in the catalog's own words, so it counts towards a name but never needs explaining.
+  return comparing([...words, ...years.map(String), ...(cases > 0 ? CASE_WORDS : [])], words);
 }
 
 function rankSuggestions(row: MatchQuestion, entries: Entry[]): RowMatch {

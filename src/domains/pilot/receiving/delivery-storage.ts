@@ -26,6 +26,10 @@ export function readDeliveryDraftSnapshot(scope: ReceivingScope, uuid: () => str
 export function isFinishedReceipt(scope: ReceivingScope, operationKey: string): boolean {
   try { return readDeliveryDraft(scope, () => crypto.randomUUID()).rows.some(row => row.operationKey === operationKey && ["recorded", "legacy_recorded", "zero"].includes(row.status)); } catch { return false; }
 }
+/** True only when the list holds this receipt as saved to stock, so another copy of its request has nothing left to do. */
+export function isRecordedReceipt(scope: ReceivingScope, operationKey: string): boolean {
+  try { return readDeliveryDraft(scope, () => crypto.randomUUID()).rows.some(row => row.operationKey === operationKey && row.receipt?.operationKey === operationKey); } catch { return false; }
+}
 export function saveDeliveryDraftAgainst(snapshot: DeliveryDraftSnapshot, draft: DeliveryDraft,
   target: DraftStorage | null = receivingStorage(), allowReset = false): DeliveryDraftSnapshot | null {
   try {
