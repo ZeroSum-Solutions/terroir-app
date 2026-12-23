@@ -116,8 +116,8 @@ export const SHORT_RESERVE: VarianceSnapshot = {
   }],
 };
 
-/** No two counts to compare yet. */
-export const NOTHING_TO_COMPARE: VarianceSnapshot = { ...SHORT_RESERVE, status: "unavailable", unavailableReason: "no_window", unmappedCount: null, packages: [] };
+/** No two counts to compare yet, in the live reader's own sentence (live-window.ts). */
+export const NOTHING_TO_COMPARE: VarianceSnapshot = { ...SHORT_RESERVE, status: "unavailable", unavailableReason: "No committed closing count session was found for this venue, so closing-shift reconciliation is unavailable.", unmappedCount: null, packages: [] };
 
 /** The screen with one wine open, which the server says this person may see. */
 export const wineOnScreen = (wineId: string) => ({

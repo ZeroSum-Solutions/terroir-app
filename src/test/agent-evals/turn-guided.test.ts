@@ -9,8 +9,8 @@ const { run: RUNNABLE, notApplicable } = applicable(GUIDED_CASES);
 /**
  * What this version of the assistant must run, by name. Whether it has a
  * behaviour is read from its source, so without this list a renamed file would
- * turn cases off in silence. When the assistant learns to look up deliveries or
- * to take short answers, move those ids from the second list to the first.
+ * turn cases off in silence. A new case the assistant can't run yet goes in the
+ * second list until it can.
  */
 const MUST_RUN = [
   "stock.everything-here", "stock.one-wine", "stock.one-place", "stock.one-wine-in-two-places", "stock.one-wine-in-one-of-its-places", "stock.the-wine-on-screen",
@@ -23,11 +23,10 @@ const MUST_RUN = [
   "count.sealed-bottles", "count.what-is-left-in-an-open-bottle", "count.the-place-picks-one-of-two", "count.two-places-fit-so-nothing-is-prepared",
   "count.a-wine-that-is-not-here", "count.not-allowed-to-count",
   "help.an-action-it-does-not-do-changes-nothing",
-];
-const CANNOT_RUN_YET = [
   "deliveries.recent", "deliveries.this-week", "deliveries.nothing-came-in", "deliveries.not-allowed-to-look-up-wines",
   "followup.the-size-completes-a-receive", "followup.the-place-completes-a-count", "followup.never-mind-prepares-nothing",
 ];
+const CANNOT_RUN_YET: string[] = [];
 
 describe("assistant evals: the guided assistant people get today", () => {
   it.each(RUNNABLE.map((testCase) => [testCase.id, testCase] as const))("%s", async (_id, testCase) => {
