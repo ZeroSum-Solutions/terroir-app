@@ -100,6 +100,10 @@ function PackageWindowLine({ window }: { window: ScopedPackageReconciliation["wi
   );
 }
 
+function PackageNote({ note }: { note?: string }) {
+  return note ? <p role="note" className={`${styles.riskNote} mt-sm`}>{note}</p> : null;
+}
+
 function PackageReconciliationCard({
   pkg,
   selectedId,
@@ -116,6 +120,7 @@ function PackageReconciliationCard({
         <h3 className="mt-sm font-serif text-xl text-ink">{pkg.label}</h3>
         <PackageWindowLine window={pkg.window} />
         <p role="status" className={`${styles.riskNote} mt-sm`}>{pkg.message}</p>
+        <PackageNote note={pkg.note} />
         <dl className="my-md grid grid-cols-2 gap-sm sm:grid-cols-4">
           <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Observed count</span></dt><dd className={KPI_VALUE}><strong>{pkg.counted === null ? "Not counted" : formatMl(pkg.counted)}</strong></dd></div>
           <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Expected</span></dt><dd className={KPI_VALUE}><strong>Unavailable</strong></dd></div>
@@ -135,6 +140,7 @@ function PackageReconciliationCard({
       <p className={PILL}>Available · Opening {formatMl(pkg.openingMl)}</p>
       <h3 className="mt-sm font-serif text-xl text-ink">{pkg.label}</h3>
       <PackageWindowLine window={pkg.window} />
+      <PackageNote note={pkg.note} />
       <dl className="my-md grid grid-cols-2 gap-sm sm:grid-cols-4">
         <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Expected</span></dt><dd className={KPI_VALUE}><strong>{formatMl(pkg.expected)}</strong></dd></div>
         <div className={KPI_TILE}><dt className={KPI_LABEL}><span>Counted</span></dt><dd className={KPI_VALUE}><strong>{formatMl(pkg.counted)}</strong></dd></div>

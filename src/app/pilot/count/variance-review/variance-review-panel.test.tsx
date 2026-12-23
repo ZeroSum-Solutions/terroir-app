@@ -99,7 +99,7 @@ describe("VarianceReviewPanel", () => {
       root.render(<VarianceReviewPanel view={{
         ...view, status: "partial", unavailableReason: "Wines counted earlier may be missing.",
         packages: [
-          { ...compared, packageId: "p1", window: { ...window, openingAt: "2026-12-19T23:00:00.000000Z", cutoff: "2026-12-20T23:00:00.000000Z" } },
+          { ...compared, packageId: "p1", note: "A later delivery is not counted yet.", window: { ...window, openingAt: "2026-12-19T23:00:00.000000Z", cutoff: "2026-12-20T23:00:00.000000Z" } },
           { ...compared, packageId: "p2", window: { ...window, openingBasis: "first_delivery", openingAt: "2026-12-18T12:00:00.000000Z", cutoff: "2026-12-20T23:30:00.000000Z" } },
           { ...refused, packageId: "p3", window: { ...window, openingBasis: "none", openingAt: null, cutoff: "2026-12-17T10:15:00.000000Z" } },
           { ...refused, packageId: "p4", counted: null, count: null, window: { openingBasis: "none", openingAt: null, cutoff: "2026-12-20T23:30:00.000000Z", openingSessionIds: [], closingSessionIds: [] } },
@@ -111,6 +111,8 @@ describe("VarianceReviewPanel", () => {
     const shown = (packageId: string) => card(packageId).querySelector("[data-package-window]")?.textContent;
     expect(shown("p1")).toBe("Counted 2026-12-19 23:00 UTC to 2026-12-20 23:00 UTC");
     expect(shown("p2")).toBe("No stock at 2026-12-18 12:00 UTC, then counted 2026-12-20 23:30 UTC");
+    expect(card("p1").querySelector('[role="note"]')?.textContent).toBe("A later delivery is not counted yet.");
+    expect(card("p2").querySelector('[role="note"]')).toBeNull();
     expect(shown("p3")).toBe("Counted 2026-12-17 10:15 UTC, with no earlier count to compare");
     expect(shown("p4")).toBe("Not counted by 2026-12-20 23:30 UTC");
     expect(card("p4").querySelector("dd")?.textContent).toBe("Not counted");

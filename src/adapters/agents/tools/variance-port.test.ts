@@ -110,6 +110,21 @@ describe("variance-port & agent registry wiring", () => {
     ]);
   });
 
+  it("says a wine had no stock at the opening instead of claiming it was counted then, and names a delivery left out", async () => {
+    const [pkg] = sampleView().packages;
+    const window = { openingAt: OPEN_AT, cutoff: CLOSE_AT, openingSessionIds: [], closingSessionIds: [id(401)] };
+    vi.mocked(readLiveReconciliationWindow).mockResolvedValue(sampleView({ packages: [
+      { ...pkg, window: { ...window, openingBasis: "first_delivery" } },
+      { ...pkg, packageId: id(202), note: "A delivery came later.", window: { ...window, openingBasis: "count" } },
+    ] }));
+    const ports = createAgentToolPorts(FAKE_CLIENT, NOW);
+    const read = await ports.variance!.readVariance({ businessId: id(1), venueId: id(2), actorId: id(11), actorUserId: id(10) }, { includePos: true });
+    expect(read.packages.map((row) => row.label)).toEqual([
+      `${pkg.label} (no stock at 2026-12-20 16:00 UTC, then counted 2026-12-20 23:30 UTC)`,
+      `${pkg.label} (a later delivery is not counted yet)`,
+    ]);
+  });
+
   it("passes a wine nobody has counted through as null, not zero", async () => {
     const { packageId, wineId, label, vintageYear, packageVolumeMl } = sampleView().packages[0];
     vi.mocked(readLiveReconciliationWindow).mockResolvedValue(sampleView({ status: "partial", packages: [{
