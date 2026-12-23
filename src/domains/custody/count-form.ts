@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { custodyId, custodyScopeSchema, sameScope, type CustodyScope } from "./contract";
 import { countSessionSchema, type CountSession } from "./count-session";
+import { isDeviceFull, savingRoom } from "./count-storage-room";
 import type { RecoveryStorage } from "./physical-recovery";
 
 const targetSchema = z.record(custodyId, z.string().max(10));
@@ -50,22 +51,26 @@ export function readCountFormSnapshot(storage: RecoveryStorage | null, actorUser
 export function readCountForm(storage: RecoveryStorage | null, actorUserId: string, scope: CustodyScope): CountForm | null {
   return readCountFormSnapshot(storage, actorUserId, scope).form;
 }
-export function saveCountForm(storage: RecoveryStorage | null, value: CountForm): boolean {
-  if (!storage) return false;
+export type CountFormSave = "saved" | "full" | "failed";
+function writeCountForm(storage: RecoveryStorage | null, value: CountForm): CountFormSave {
+  if (!storage) return "failed";
   try {
     const form = countFormSchema.parse(value);
     const raw = JSON.stringify(form); const storageKey = key(form.actorUserId, form.session.scope);
-    storage.setItem(storageKey, raw);
-    return storage.getItem(storageKey) === raw;
-  } catch { return false; }
+    savingRoom(storage, form.actorUserId, form.session.scope, () => storage.setItem(storageKey, raw));
+    return storage.getItem(storageKey) === raw ? "saved" : "failed";
+  } catch (error) { return isDeviceFull(error) ? "full" : "failed"; }
 }
-/** Synchronous compare-before-write; refuses corrupt, foreign or concurrently changed retained bytes. */
-export function saveCountFormAgainst(storage: RecoveryStorage | null, value: CountForm, expectedRaw: string | null): boolean {
+export function saveCountForm(storage: RecoveryStorage | null, value: CountForm): boolean { return writeCountForm(storage, value) === "saved"; }
+/** Synchronous compare-before-write; refuses corrupt, foreign or concurrently changed retained bytes. "full" when only room was missing. */
+export function trySaveCountForm(storage: RecoveryStorage | null, value: CountForm, expectedRaw: string | null): CountFormSave {
   try {
     const previous = readCountFormSnapshot(storage, value.actorUserId, value.session.scope);
-    if (previous.raw !== expectedRaw) return false;
-    return saveCountForm(storage, value);
-  } catch { return false; }
+    return previous.raw === expectedRaw ? writeCountForm(storage, value) : "failed";
+  } catch { return "failed"; }
+}
+export function saveCountFormAgainst(storage: RecoveryStorage | null, value: CountForm, expectedRaw: string | null): boolean {
+  return trySaveCountForm(storage, value, expectedRaw) === "saved";
 }
 
 export function clearCountForm(storage: RecoveryStorage | null, actorUserId: string, scope: CustodyScope): boolean {
@@ -94,6 +99,7 @@ export function readCountRecoverySnapshot(storage: RecoveryStorage | null, actor
   const retiredSessions = readCountRetiredSessions(storage, actorUserId, scope);
   return { ...retained, retired: retained.form !== null && retiredSessions.includes(retained.form.session.sessionId) };
 }
+/** False when it couldn't be closed. A device that is still full after finished plans made room throws, so the caller can free more. */
 export function retireCountSession(storage: RecoveryStorage | null, actorUserId: string, scope: CustodyScope, sessionId: string): boolean {
   if (!storage) return false;
   try {
@@ -104,7 +110,7 @@ export function retireCountSession(storage: RecoveryStorage | null, actorUserId:
     const value = retirementSchema.parse({ ...record, sessionIds: [...new Set([...record.sessionIds, sessionId])] });
     const raw = JSON.stringify(value);
     if (storage.getItem(storageKey) !== previous) return false;
-    storage.setItem(storageKey, raw);
+    savingRoom(storage, actorUserId, scope, () => storage.setItem(storageKey, raw));
     return storage.getItem(storageKey) === raw;
-  } catch { return false; }
+  } catch (error) { if (isDeviceFull(error)) throw error; return false; }
 }

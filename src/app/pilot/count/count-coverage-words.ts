@@ -1,5 +1,5 @@
 import { compareCountPlan, type CountPlan } from "@/domains/custody/count-plan";
-import { isDeviceFull } from "@/domains/custody/count-plan-storage";
+import { isDeviceFull } from "@/domains/custody/count-storage-room";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { plural } from "../service/service-words";
 
@@ -19,6 +19,10 @@ export function coverageWords(plan: CountPlan, data: StockWorkspace, skipped: nu
   else if (!stockCurrent && !words.length) words.push("The stock on this page isn’t the latest, so whether this covers every bottle isn’t known right now.");
   else if (unlisted === null && !words.length) words.push("This covers every open and sealed bottle shown for this venue. Whether there are more at places this page can’t show couldn’t be checked.");
   return { changed: added + removed > 0, words: words.join(" ") || "This covers every open and sealed bottle Terroir has on record here." };
+}
+/** Why something about the count wasn't saved. `unsaved` is what this browser has no room for, and `then` what that means. */
+export function saveProblem(error: unknown, unsaved: string, then: string, otherwise: string): string {
+  return isDeviceFull(error) ? `This browser has no room left to save ${unsaved}${then}` : otherwise;
 }
 /** Why the plan couldn't be saved, in the words of what a person can do about it. */
 export function planProblem(error: unknown, otherwise: string): string {

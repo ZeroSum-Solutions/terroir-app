@@ -302,7 +302,7 @@ describe("frozen open and sealed count workflow", () => {
     expect(second.container.textContent).toContain("Expected 400 ml · 50 ml less than expected");
     expect(second.container.textContent).toContain("Expected 6 sealed bottles · 1 bottle fewer than expected");
 
-    expect(second.container.textContent).toContain("If stock changed after the count started, nothing is recorded");
+    expect(second.container.textContent).toContain("If the bottles in this count changed after it started, nothing is recorded");
   });
   it("retires a confirmed cutoff before clearing and never restores it across reload", async () => {
     const baseline = fetcher([], false); let sessions = 0;

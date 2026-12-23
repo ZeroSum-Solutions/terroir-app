@@ -1,13 +1,11 @@
 import { countPlanSchema, type CountPlan } from "./count-plan";
-import { isDeviceFull, parseCountPlan, pruneCountPlanArchives, savingRoom, serializeCountPlan } from "./count-plan-storage";
+import { parseCountPlan, pruneCountPlanArchives, serializeCountPlan } from "./count-plan-storage";
+import { countPlanKey, isDeviceFull, planArchivePrefix, savingRoom } from "./count-storage-room";
 import { countSessionSchema, type CountSession } from "./count-session";
-import { custodyId, custodyScopeSchema, sameScope, type CustodyScope } from "./contract";
+import { sameScope, type CustodyScope } from "./contract";
 import { readPhysicalJournalSnapshot, type RecoveryStorage } from "./physical-recovery";
 
-export function countPlanKey(user: string, scope: CustodyScope) {
-  const actor = custodyId.parse(user); const context = custodyScopeSchema.parse(scope);
-  return `terroir:count-plan:v1:${actor}:${context.actorId}:${context.tenantId}:${context.venueId}`;
-}
+export { countPlanKey };
 export function readCountPlan(storage: RecoveryStorage | null, user: string, scope: CustodyScope) {
   if (!storage) throw new Error("count_plan_storage_unavailable");
   const key = countPlanKey(user, scope); const raw = storage.getItem(key);
@@ -18,7 +16,7 @@ export function readCountPlan(storage: RecoveryStorage | null, user: string, sco
 export function saveCountPlan(storage: RecoveryStorage | null, plan: CountPlan, expectedRaw: string | null): string {
   const parsed = countPlanSchema.parse(plan); const current = readCountPlan(storage, plan.actorUserId, plan.scope);
   if (current.raw !== expectedRaw) throw new Error("count_plan_changed");
-  const raw = serializeCountPlan(parsed); savingRoom(storage!, current.key, () => storage!.setItem(current.key, raw));
+  const raw = serializeCountPlan(parsed); savingRoom(storage!, plan.actorUserId, plan.scope, () => storage!.setItem(current.key, raw));
   if (storage!.getItem(current.key) !== raw) throw new Error("count_plan_readback_failed");
   return raw;
 }
@@ -113,12 +111,12 @@ export function replaceResolvedCountPlan(storage: RecoveryStorage | null, next: 
   const current = readCountPlan(storage, next.actorUserId, next.scope);
   if (current.raw !== expectedRaw || current.plan && current.plan.currentIndex !== current.plan.slices.length) throw new Error("count_plan_unresolved");
   if (current.raw !== null) {
-    const archive = `${current.key}:archive:${current.plan!.slices[0]?.beginOperationKey ?? current.plan!.observedAt}`;
+    const archive = `${planArchivePrefix(current.key)}${current.plan!.slices[0]?.beginOperationKey ?? current.plan!.observedAt}`;
     pruneCountPlanArchives(storage!, current.key, ARCHIVES_KEPT - 1);
     const existing = storage!.getItem(archive);
     if (existing !== null && existing !== current.raw) throw new Error("count_plan_archive_collision");
     try {
-      savingRoom(storage!, current.key, () => storage!.setItem(archive, current.raw!));
+      savingRoom(storage!, next.actorUserId, next.scope, () => storage!.setItem(archive, current.raw!));
       if (storage!.getItem(archive) !== current.raw) throw new Error("count_plan_archive_failed");
     } catch (error) { if (!isDeviceFull(error)) throw error; /* The copy is for reference only: the new count goes on without it. */ }
   }

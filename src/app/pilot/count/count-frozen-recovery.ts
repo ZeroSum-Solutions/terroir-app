@@ -1,5 +1,6 @@
 import {assertCountActiveFormToken,assertCountConflictToken,countConflictSnapshotCurrent,formForFrozenCountAttempt,observeCountActiveForm,readCountConflictSnapshot,type CountActiveFormSnapshot,type CountConflictSnapshot} from "@/domains/custody/count-attempt";
 import {assertPhysicalSnapshot,assertPhysicalSnapshotToken,freezePhysicalValue,type PhysicalSnapshot,type RecoveryStorage} from "@/domains/custody/physical-recovery";
+import {savingRoom} from "@/domains/custody/count-storage-room";
 import {canonicalPhysicalRequest,physicalRequestSchema} from "@/domains/custody/physical-request";
 import {countOutsideKey} from "./count-outside";
 import {assertCountReviewToken,clearCountReviewsAgainst,countReviewSnapshotCurrent,type CountReviewSnapshot} from "./count-progress";
@@ -28,6 +29,7 @@ export function captureFrozenCountPrestate(input:FrozenCountPrestate):FrozenCoun
 function generation(expected:Prepared,current:Context,guard:()=>boolean){
  if(guard()!==true||expected.context.identity!==current.identity||expected.context.generation!==current.generation)throw new Error("count_recovery_generation_changed");
 }
+function roomFor(storage:RecoveryStorage,{active:{form}}:Prepared,write:()=>void){savingRoom(storage,form.actorUserId,form.session.scope,write);}
 function formCurrent(storage:RecoveryStorage,expected:Prepared){
  if(storage.getItem(expected.active.key)!==expected.active.raw)throw new Error("count_form_changed");
 }
@@ -41,7 +43,7 @@ function archiveOriginal(storage:RecoveryStorage,expected:Prepared,current:Conte
  if(!countReviewSnapshotCurrent(storage,expected.active.form,expected.review))throw new Error("review_record_changed");
  archiveCurrent(storage,expected.archive);
  if(expected.archive.raw!==null&&expected.archive.raw!==expected.intendedArchive.raw)throw new Error("count_conflict_archive_exists");
- if(expected.archive.raw===null){storage.setItem(expected.archive.key,expected.intendedArchive.raw!);if(storage.getItem(expected.archive.key)!==expected.intendedArchive.raw)throw new Error("count_conflict_archive_failed");}
+ if(expected.archive.raw===null){roomFor(storage,expected,()=>storage.setItem(expected.archive.key,expected.intendedArchive.raw!));if(storage.getItem(expected.archive.key)!==expected.intendedArchive.raw)throw new Error("count_conflict_archive_failed");}
  const result=Object.freeze({prepared:expected,archive:expected.intendedArchive});archivedTokens.add(result);return result;
 }
 function clearOriginalReviews(storage:RecoveryStorage,archived:Archived,current:Context,guard:()=>boolean):Cleared{
@@ -57,7 +59,7 @@ function publishRestored(storage:RecoveryStorage,cleared:Cleared,current:Context
  if(!clearedTokens.has(cleared)||!archivedTokens.has(cleared.archived)||Object.keys(cleared.empty.reviewed).length)throw new Error("count_clear_phase_required");
  const expected=cleared.archived.prepared;generation(expected,current,guard);assertPhysicalSnapshot(storage,expected.journal);archiveCurrent(storage,cleared.archived.archive);
  if(!countReviewSnapshotCurrent(storage,expected.active.form,cleared.empty))throw new Error("review_record_changed");
- formCurrent(storage,expected);storage.setItem(expected.restored.key,expected.restored.raw);
+ formCurrent(storage,expected);roomFor(storage,expected,()=>storage.setItem(expected.restored.key,expected.restored.raw));
  if(storage.getItem(expected.restored.key)!==expected.restored.raw)throw new Error("count_form_readback_failed");
  return Object.freeze({active:expected.restored,review:cleared.empty,archive:cleared.archived.archive});
 }

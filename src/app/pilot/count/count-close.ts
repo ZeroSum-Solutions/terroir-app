@@ -1,6 +1,6 @@
 import { clearCountForm, countFormKey, countLotTargetKey, readCountForm, readCountFormSnapshot, readCountRetiredSessions, readLegacyAmbiguousForm, retireCountSession, type CountForm } from "@/domains/custody/count-form";
-import { completeCountPlanSession, completeSentCountSlice, countPlanKey, restartCountPlanSession, restartSentCountSlice } from "@/domains/custody/count-plan-recovery";
-import { isDeviceFull, pruneCountPlanArchives, savingRoom, storedKeys } from "@/domains/custody/count-plan-storage";
+import { completeCountPlanSession, completeSentCountSlice, restartCountPlanSession, restartSentCountSlice } from "@/domains/custody/count-plan-recovery";
+import { isDeviceFull, savingRoom, storedKeys } from "@/domains/custody/count-storage-room";
 import { sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { readPhysicalJournalSnapshot, type RecoveryStorage } from "@/domains/custody/physical-recovery";
 import { physicalRequestSchema, type PhysicalRequest } from "@/domains/custody/physical-request";
@@ -53,23 +53,21 @@ export type CloseResult = { ok: true } | { ok: false; closed: boolean; message: 
 const AGAIN = "Press “Clear this closed count” to try again.", AGAIN_REFUSED = "Press “Discard and reload stock” to try again.";
 const CHANGED = "This count was sent or changed in another tab, so nothing more was cleared. Reload the page to see what became of it.";
 const NOT_KEPT = "This device couldn’t keep a copy of your numbers, so nothing was discarded.";
+const READ_AGAIN = "The numbers of this refused count can be read again, so nothing was discarded. Reload the page to see them, then press “Discard and reload stock”.";
 const NOT_CLOSED = "The count couldn’t be closed. Your numbers are still saved.";
 
-/** Keeps the numbers of a refused count to look back at. On a full device, what is only left over from closed counts goes first. */
-function keepRefused(storage: RecoveryStorage, user: string, scope: CustodyScope, raw: string): boolean {
-  const key = refusedKey(user, scope), write = () => storage.setItem(key, raw);
-  try {
-    try { write(); }
-    catch (error) { if (!isDeviceFull(error)) throw error; clearClosedCountRecords(storage, user, scope); savingRoom(storage, countPlanKey(user, scope), write); }
-    return storage.getItem(key) === raw;
-  } catch { return false; }
+/** A save that closing a count needs. On a full device, and only then, what is left over from closed counts goes first, then finished plans. */
+function closingRoom<T>(storage: RecoveryStorage | null, user: string, scope: CustodyScope, write: () => T): T {
+  try { return write(); }
+  catch (error) { if (!storage || !isDeviceFull(error)) throw error; clearClosedCountRecords(storage, user, scope); return savingRoom(storage, user, scope, write); }
 }
-/** Closing needs a little space itself, so it is tried once more after making room. */
+/** Keeps the numbers of a refused count to look back at. */
+function keepRefused(storage: RecoveryStorage, user: string, scope: CustodyScope, raw: string): boolean {
+  const key = refusedKey(user, scope);
+  try { closingRoom(storage, user, scope, () => storage.setItem(key, raw)); return storage.getItem(key) === raw; } catch { return false; }
+}
 function retire(storage: RecoveryStorage | null, user: string, scope: CustodyScope, sessionId: string): boolean {
-  if (retireCountSession(storage, user, scope, sessionId)) return true;
-  if (!storage) return false;
-  try { clearClosedCountRecords(storage, user, scope); pruneCountPlanArchives(storage, countPlanKey(user, scope), 0); } catch { return false; }
-  return retireCountSession(storage, user, scope, sessionId);
+  try { return closingRoom(storage, user, scope, () => retireCountSession(storage, user, scope, sessionId)); } catch { return false; }
 }
 /**
  * Closes the count on this device in steps that can each be repeated, so a failure half way, or a closed tab, is
@@ -99,16 +97,21 @@ export function closeCount(storage: RecoveryStorage | null, form: CountForm, out
   return { ok: true };
 }
 
+/** Which count the saved numbers belong to. Null when they can't be read. */
+function savedSession(storage: RecoveryStorage, user: string, scope: CustodyScope): string | null {
+  try { return readCountForm(storage, user, scope)?.session.sessionId ?? null; } catch { return null; }
+}
 /**
  * The same for a refused count whose numbers are gone from this device, for example because another tab closed it. What
  * was sent is kept to look back at, and its part of the plan starts again. Null when other numbers are saved here, also
- * ones that can't be read: they are not this count's to close.
+ * ones that can't be read: they are not this count's to close. When they are this count's after all, because the page
+ * couldn't read them before, nothing is closed until they are on screen.
  */
 export function closeSentCount(storage: RecoveryStorage | null, request: CountRequest, current: () => boolean): CloseResult | null {
   const user = request.actorUserId, scope = request.scope, sessionId = request.command.sessionId;
   try {
     if (!storage) return { ok: false, closed: false, message: NOT_KEPT };
-    if (storage.getItem(countFormKey(user, scope)) !== null) return null;
+    if (storage.getItem(countFormKey(user, scope)) !== null) return savedSession(storage, user, scope) === sessionId ? { ok: false, closed: false, message: READ_AGAIN } : null;
   } catch { return { ok: false, closed: false, message: NOT_KEPT }; }
   if (!current()) return { ok: false, closed: false, message: CHANGED };
   // A close that stopped half way may have kept more than the request holds.
@@ -129,17 +132,21 @@ export function setAsideOlderCount(storage: RecoveryStorage | null, user: string
   const journal = readPhysicalJournalSnapshot(storage, user, scope, "count").journal;
   if (journal && journal.status !== "confirmed") throw new Error("count_pending");
   const key = `${countFormKey(user, scope)}:set-aside:${legacy.session.sessionId}`;
-  storage!.setItem(key, legacy.raw); if (storage!.getItem(key) !== legacy.raw) throw new Error("not_retained");
-  if (!retireCountSession(storage, user, scope, legacy.session.sessionId)) throw new Error("not_retired");
+  closingRoom(storage, user, scope, () => storage!.setItem(key, legacy.raw)); if (storage!.getItem(key) !== legacy.raw) throw new Error("not_retained");
+  if (!retire(storage, user, scope, legacy.session.sessionId)) throw new Error("not_retired");
   const recorded = journal?.request.action === "count" && journal.request.command.sessionId === legacy.session.sessionId;
   if (recorded) completeCountPlanSession(storage, user, scope, legacy.session); else restartCountPlanSession(storage, user, scope, legacy.session, uuid);
   if (!clearCountForm(storage, user, scope)) throw new Error("not_cleared");
 }
 
-/** A sent count that has no numbers left here was recorded after all: its part of the plan says so. */
-export function settleSentCount(storage: RecoveryStorage | null, user: string, scope: CustodyScope, request: PhysicalRequest): void {
-  if (request.action !== "count") return;
+/**
+ * A sent count that has no numbers left here was recorded after all: its part of the plan says so. False when that
+ * couldn't be saved: the part then still shows as in progress, and nothing else on the page can move it on.
+ */
+export function settleSentCount(storage: RecoveryStorage | null, user: string, scope: CustodyScope, request: PhysicalRequest): boolean {
+  if (request.action !== "count") return true;
   try {
     if (storage?.getItem(countFormKey(user, scope)) === null) completeSentCountSlice(storage, user, scope, request.operationKey, request.command.sessionId);
-  } catch { /* The count itself is recorded; the plan only keeps showing the part as set aside. */ }
+    return true;
+  } catch { return false; }
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { custodyId, custodyScopeSchema } from "./contract";
 import { countPlanSchema, type CountPlan } from "./count-plan";
+import { planArchivePrefix, storedKeys } from "./count-storage-room";
 import type { RecoveryStorage } from "./physical-recovery";
 
 /**
@@ -58,32 +59,12 @@ export function serializeCountPlan(plan: CountPlan): string {
   return JSON.stringify(parseCountPlan(short)) === full ? short : full;
 }
 
-/** Keys on this device that start with `prefix`. Empty when the storage can't list its keys. */
-export function storedKeys(storage: RecoveryStorage, prefix: string): string[] {
-  const { length, key } = storage as Partial<Storage>;
-  if (typeof length !== "number" || typeof key !== "function") return [];
-  return Array.from({ length }, (_, at) => key.call(storage, at)).filter((name): name is string => name?.startsWith(prefix) ?? false);
-}
-
 /** Finished plans kept for reference, the newest `keep` of them. Older ones go, so new counts always have room. */
 export function pruneCountPlanArchives(storage: RecoveryStorage, planKey: string, keep: number): void {
-  const archives = storedKeys(storage, `${planKey}:archive:`).map(name => {
+  const archives = storedKeys(storage, planArchivePrefix(planKey)).map(name => {
     let at = "";
     try { at = parseCountPlan(storage.getItem(name) ?? "").observedAt; } catch { /* One that can't be read counts as the oldest. */ }
     return { name, at: Date.parse(at) || 0 };
   });
   for (const { name } of archives.sort((a, b) => b.at - a.at).slice(keep)) storage.removeItem(name);
-}
-
-/** The browser has no room left on this device, whatever the page wanted to save. */
-export function isDeviceFull(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "name" in error && (error.name === "QuotaExceededError" || error.name === "NS_ERROR_DOM_QUOTA_REACHED");
-}
-/** Finished plans are only kept for reference, so on a full device they go before something a count needs is refused. */
-export function savingRoom<T>(storage: RecoveryStorage, planKey: string, write: () => T): T {
-  try { return write(); }
-  catch (error) {
-    if (!isDeviceFull(error)) throw error;
-    pruneCountPlanArchives(storage, planKey, 0); return write();
-  }
 }

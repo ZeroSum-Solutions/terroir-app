@@ -2,8 +2,9 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import { countRequestFromForm, countRequestMatchesForm } from "@/domains/custody/count-attempt";
-import { countFormKey, freshCountForm, isCountSessionRetired, readCountForm, readCountFormSnapshot, readCountRecoverySnapshot, saveCountFormAgainst, type CountForm } from "@/domains/custody/count-form";
+import { freshCountForm, isCountSessionRetired, readCountFormSnapshot, readCountRecoverySnapshot, trySaveCountForm, type CountForm } from "@/domains/custody/count-form";
 import { bindCountPlanSession, matchingCountSlice, readCountPlan, resolveRejectedCountSlice } from "@/domains/custody/count-plan-recovery";
+import { isDeviceFull } from "@/domains/custody/count-storage-room";
 import type { ExactCountSelector } from "@/domains/custody/count-selector";
 import { countSessionSchema } from "@/domains/custody/count-session";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
@@ -11,11 +12,12 @@ import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { operationStorage, usePhysicalOperation } from "../service/use-physical-operation";
 import { useVenueAbility } from "../service/venue-access";
 import { useWorkspaceAccess } from "../service/workspace-access";
-import { closeCount, closeSentCount, readRefusedCount, setAsideOlderCount, settleSentCount } from "./count-close";
+import { closeCount, closeSentCount, readRefusedCount, setAsideOlderCount } from "./count-close";
+import { saveProblem } from "./count-coverage-words";
 import { recordRecentCountEntry, type RecentCountEntry } from "./count-fast-entry";
 import { captureFrozenCountPrestate, recoverFrozenCount } from "./count-frozen-recovery";
 import { countGroupLines, countGroupTails, sealedTargetsFor, stockFacts, type CountGroupLine, type StockFacts } from "./count-groups";
-import { countOutsideKey, movedNotice, outsideMoved, outsideShown, outsideSinceSent, readOutsideSeen, readStockNow, resendWarning, retainOutsideSeen, showOutsideChanges, type OutsideSeen } from "./count-outside";
+import { movedNotice, outsideMoved, outsideShown, outsideSinceSent, readOutsideSeen, readStockNow, resendWarning, retainOutsideSeen, showOutsideChanges, type OutsideSeen } from "./count-outside";
 import { countLines, countProgress, countReviewKey, filterCountLines, readCountReviews, readCountReviewSnapshot, retainCountReviewSnapshot, type CountReviews } from "./count-progress";
 import { createCountRequestGuard, isOlderCount, recoveryMessage } from "./count-request-guard";
 import { groupWalkByPlace, summarizeCountWalk } from "./count-walk";
@@ -24,7 +26,10 @@ import { useCountArchive } from "./use-count-archive";
 import { useCountFilters } from "./use-count-filters";
 import { useCountLeaveGuard } from "./use-count-leave-guard";
 import { useCountObservations } from "./use-count-observations";
+import { useCountOtherTabs } from "./use-count-other-tabs";
+import { useCountSettle } from "./use-count-settle";
 
+const NO_ROOM = "This browser still has no room left to save. Your numbers are still in this tab. Keep it open, or write them down and count on another device.";
 const memberKeys = (lines: readonly CountGroupLine[]) => lines.flatMap(line => line.members.map(member => member.key));
 
 /** Everything the count screen knows and does: saved numbers, ticks, the walk, sending and recovery. No markup. */
@@ -86,9 +91,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       startTransition(() => { setStorageBlocked(true); setOlderCount(isOlderCount(error)); setNotice({ message: recoveryMessage(error), tone: "risk" }); });
     }
   }, [data.actorUserId, scope,setForm]);
-  useEffect(() => {
-    if (accessCurrent() && operation.journal?.status === "confirmed") settleSentCount(operationStorage(), data.actorUserId, scope, operation.journal.request);
-  }, [operation.journal, data.actorUserId, scope, accessCurrent]);
+  const { planBehind, settleAgain } = useCountSettle({ actorUserId: data.actorUserId, scope, journal: operation.journal, accessCurrent, refresh });
   useEffect(() => {
     const journal = operation.journal;
     if (!accessCurrent() || readState !== "current" || storageBlocked || journal?.status !== "confirmed" || journal.request.action !== "begin_count") return;
@@ -123,11 +126,11 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       if (!restoreConfirmed.current) return;
       if (session.data.version === 2) planRaw.current = bindCountPlanSession(storage, data.actorUserId, scope, session.data) ?? null;
       const next = freshCountForm(data.actorUserId, session.data);
-      const saved = saveCountFormAgainst(storage, next, null);
+      const outcome = trySaveCountForm(storage, next, null), saved = outcome === "saved";
       retainedRaw.current = saved ? JSON.stringify(next) : null;
       startTransition(() => {
         setForm(next,saved?JSON.stringify(next):null);
-        if (!saved) { setStorageBlocked(true); setNotice({ message: "This device couldn’t save the new count, so it can’t be recorded yet. Keep this tab open and try saving again.", tone: "risk" }); }
+        if (!saved) { setStorageBlocked(true); setNotice({ message: `${outcome === "full" ? "This browser has no room left to save the new count" : "This device couldn’t save the new count"}, so it can’t be recorded yet. Keep this tab open and try saving again.`, tone: "risk" }); }
       });
     } catch (error) {
       startTransition(() => { setStorageBlocked(true); setNotice({ message: recoveryMessage(error), tone: "risk" }); });
@@ -137,12 +140,12 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   useCountLeaveGuard(!!form, recorded, currentFormRetained, heldHere);
   const reviewBinding = form ? countReviewKey(form) + JSON.stringify(form.session) : null;
   const facts = useMemo(() => stockFacts(data), [data]);
-  const grouped = (current: CountForm, stock: StockFacts, ticks: CountReviews, seen: OutsideSeen) =>
+  const grouped = (current: CountForm, stock: StockFacts, ticks: CountReviews, seen: OutsideSeen | null) =>
     countGroupLines(countLines(current, ticks), new Map(current.session.bottles.map(bottle => [bottle.bottleId, bottle.lotId])), stock, seen);
   // Once a count was sent its numbers are settled, and asking for new ticks would only stand in the way of finding out what became of it.
   const ticks = reviewsReady === reviewBinding ? reviews : {};
   const lines = !form ? [] : !countAttempt ? grouped(form, facts, ticks, outsideSeen)
-    : operation.pending ? showOutsideChanges(grouped(form, facts, ticks, {}), grouped(form, facts, {}, outsideSeen)) : grouped(form, facts, ticks, {});
+    : operation.pending ? showOutsideChanges(grouped(form, facts, ticks, null), grouped(form, facts, {}, outsideSeen)) : grouped(form, facts, ticks, null);
   const progress = countProgress(lines);
   const visibleLines = filterCountLines(lines, query, place, view, editing);
   const visibleKeys = new Set(visibleLines.map(line => line.key));
@@ -157,27 +160,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       startTransition(() => { setReviewsReady(null); setStorageBlocked(true); setNotice({ message: "Your ticks couldn’t be read back, so the count can’t be recorded. Reload the page.", tone: "risk" }); });
     }
   }, [form,identityCurrent,setReviews]);
-  useEffect(() => {
-    if (!form) return;
-    const epoch=generation.current;
-    if(!identityCurrent(epoch))return;
-    const observationKey = countFormKey(form.actorUserId, form.session.scope);
-    const changed = (event: StorageEvent) => {
-      if(!identityCurrent(epoch))return;
-      if (event.key !== null && event.key !== countReviewKey(form) && event.key !== countOutsideKey(form) && event.key !== observationKey && event.key !== `${observationKey}:retired`) return;
-      try {
-        const fresh = readCountForm(operationStorage(), data.actorUserId, scope);
-        if (!fresh || JSON.stringify(fresh) !== JSON.stringify(form)) {
-          setStorageBlocked(true); setReviewsReady(null);
-          setNotice({ message: "This count changed in another tab. Reload the page and check it before recording.", tone: "risk" });
-          return;
-        }
-        setRetired(isCountSessionRetired(operationStorage(), data.actorUserId, scope, form.session.sessionId));
-        setReviews(readCountReviewSnapshot(operationStorage(), form)); setOutsideSeen(readOutsideSeen(operationStorage(), form));
-      } catch { setStorageBlocked(true); setReviewsReady(null); setNotice({ message: "The saved count changed or can’t be read, so it can’t be recorded. Reload the page.", tone: "risk" }); }
-    };
-    window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed);
-  }, [form, data.actorUserId, scope,identityCurrent,setReviews]);
+  useCountOtherTabs({ form, generation, identityCurrent, setStorageBlocked, setReviewsReady, setRetired, setReviews, setOutsideSeen, say: setNotice });
   /** Another tab may have sent this very count: from then on its numbers and ticks are settled. */
   function stillUnsent() {
     if (operation.isRetainedCurrent()) return true;
@@ -194,7 +177,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       setReviews(retainCountReviewSnapshot(operationStorage(), form, memberKeys(targets), checked));
       if (checked) setEditing(null);
       setNotice({ message: "Tick saved. Stock hasn’t changed.", tone: "retained" });
-    } catch { setStorageBlocked(true); setNotice({ message: "The tick couldn’t be saved. Reload the page before recording.", tone: "risk" }); }
+    } catch (error) { setStorageBlocked(true); setNotice({ message: saveProblem(error, "that tick", ". Try saving again, then tick the line once more.", "The tick couldn’t be saved. Reload the page before recording."), tone: "risk" }); }
   }
   function update(line: CountGroupLine, value: string) {
     if (!form || locked || recorded || !archiveCurrent() || !stillUnsent()) return;
@@ -202,7 +185,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     editEpoch.current += 1; setEditing(line.key);
     const next = line.kind === "bottle" ? { ...form, openTargets: { ...form.openTargets, [line.id]: value } }
       : { ...form, sealedTargets: { ...form.sealedTargets, ...sealedTargetsFor(line, value) } };
-    const saved = saveCountFormAgainst(operationStorage(), next, retainedRaw.current);
+    const outcome = trySaveCountForm(operationStorage(), next, retainedRaw.current), saved = outcome === "saved"; let full = outcome === "full";
     // Every lot of the line loses its tick, also a lot whose own number stayed the same.
     const keys = memberKeys([line]), outside = outsideShown([line]);
     reviewToInvalidate.current = { keys, outside };
@@ -213,11 +196,11 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
         setReviews(retainCountReviewSnapshot(operationStorage(), next, keys, false));
         setOutsideSeen(retainOutsideSeen(operationStorage(), next, outside));
         reviewToInvalidate.current = null;
-      } catch { reviewSaved = false; }
+      } catch (error) { reviewSaved = false; full = isDeviceFull(error); }
     }
     setForm(next,saved?JSON.stringify(next):null); setStorageBlocked(!reviewSaved);
     setRecent(previous => ({ sessionId: form.session.sessionId, entries: recordRecentCountEntry(previous.sessionId === form.session.sessionId ? previous.entries : [], { key: line.key, wine: line.wine, place: line.location, value, unit: line.kind === "bottle" ? "ml" : "pkg" }) }));
-    setNotice({ message: reviewSaved ? "Saved on this device. Stock doesn’t change until you record the count." : "This device couldn’t save that number, so the count can’t be recorded yet. Try saving again.", tone: reviewSaved ? "retained" : "risk" });
+    setNotice({ message: reviewSaved ? "Saved on this device. Stock doesn’t change until you record the count." : `${full ? "This browser has no room left to save that number" : "This device couldn’t save that number"}, so the count can’t be recorded yet. Try saving again.`, tone: reviewSaved ? "retained" : "risk" });
   }
   function retryRetaining() {
     if (!form || archiveBlocked || !archiveCurrent()) return;
@@ -225,16 +208,19 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       const storage = operationStorage();
       const current = readCountRecoverySnapshot(storage, data.actorUserId, scope);
       if (current.retired) { setRetired(true); setStorageBlocked(false); setNotice({ message: "This count was closed. Its numbers are kept for reading only. Clear it to start a new count.", tone: "risk" }); return; }
+      if (!stillUnsent()) return;
       const wanted = JSON.stringify(form);
       // A previous write may have succeeded while its readback failed. Identical bytes need no rewrite.
-      if (current.raw !== wanted && !saveCountFormAgainst(storage, form, retainedRaw.current)) throw new Error("stale_form");
+      const outcome = current.raw === wanted ? "saved" : trySaveCountForm(storage, form, retainedRaw.current);
+      if (outcome === "full") { setStorageBlocked(true); setNotice({ message: NO_ROOM, tone: "risk" }); return; }
+      if (outcome !== "saved") throw new Error("stale_form");
       retainedRaw.current = wanted;setForm(form,wanted);
       let refreshed=readCountReviewSnapshot(storage,form),seen=readOutsideSeen(storage,form);
       if(reviewToInvalidate.current){refreshed=retainCountReviewSnapshot(storage,form,reviewToInvalidate.current.keys,false);seen=retainOutsideSeen(storage,form,reviewToInvalidate.current.outside);}
       reviewToInvalidate.current = null;
       setReviews(refreshed); setOutsideSeen(seen); setReviewsReady(reviewBinding); setStorageBlocked(false);
       setNotice({ message: "Saved. You can keep counting.", tone: "retained" });
-    } catch { setStorageBlocked(true); setNotice({ message: "This device still can’t save, or the count changed in another tab. Your numbers are still in this tab; keep it open.", tone: "risk" }); }
+    } catch (error) { setStorageBlocked(true); setNotice({ message: isDeviceFull(error) ? NO_ROOM : "This device still can’t save, or the count changed in another tab. Your numbers are still in this tab; keep it open.", tone: "risk" }); }
   }
   function retryReading() {
     if(archiveBlocked||!archiveCurrent())return;
@@ -281,10 +267,10 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     if (!fresh) {
       setNotice({ message: "Stock couldn’t be checked just before recording, so nothing was sent. Your numbers and ticks are saved. Try again.", tone: "risk" }); return false;
     }
-    const moved = outsideMoved(lines, grouped(current, fresh, {}, {}));
+    const moved = outsideMoved(lines, grouped(current, fresh, {}, null));
     if (!moved.length) return true;
     try { setOutsideSeen(retainOutsideSeen(operationStorage(), current, outsideShown(moved))); }
-    catch { setStorageBlocked(true); setNotice({ message: "Stock changed, and this device couldn’t save which lines to check again. Nothing was sent. Reload the page.", tone: "risk" }); return false; }
+    catch (error) { setStorageBlocked(true); setNotice({ message: saveProblem(error, "which lines to check again", ". Stock changed, and nothing was sent. Reload the page.", "Stock changed, and this device couldn’t save which lines to check again. Nothing was sent. Reload the page."), tone: "risk" }); return false; }
     setNotice({ message: movedNotice(moved), tone: "risk" });
     refresh(); return false;
   }
@@ -361,6 +347,8 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
         if (warning && (warning.about === null || resendAsked.current !== about)) { resendAsked.current = about ?? ""; setNotice({ message: warning.message, tone: "risk", sent: true }); if (fresh) refresh(); return; }
       } finally { checkingRef.current = false; setChecking(false); }
     }
+    // Each send needs its own yes: an answer that is lost again asks again.
+    resendAsked.current = "";
     await operation.submit(request, guard);
   }
   function abandonOperation() {
@@ -394,5 +382,5 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   return { scope, form, formReady: form !== null && reviewsReady === reviewBinding, retired, storageBlocked, unsupportedForm, recorded, checking, locked, reviewLocked,
     ability, canAct, operation, countAttempt, attemptMismatch, archiveBlocked, conflictingForm, refusedCount, olderCount, notice, setNotice, step, status,
     lines, progress, visibleLines, visibleKeys, walkGroups, walkPlaces, tails, recentEntries, query, setQuery, place, setPlace, view, setView,
-    currentFormRetained, focusLine, setAsideOlder, review, update, begin, submit, newSession, retryRetaining, retryReading, retryReadingArchive, recoverFrozenAttempt, retryOperation, abandonOperation };
+    currentFormRetained, focusLine, planBehind, settleAgain, setAsideOlder, review, update, begin, submit, newSession, retryRetaining, retryReading, retryReadingArchive, recoverFrozenAttempt, retryOperation, abandonOperation };
 }

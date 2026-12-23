@@ -86,7 +86,11 @@ function outsideCount(packageId: string | null, custodyLocationId: string, membe
   return { packages: rest.reduce((sum, lot) => sum + lot.packageCount, 0), deliveries: rest.length };
 }
 
-export function countGroupLines(lines: readonly CountLine[], bottleLots: ReadonlyMap<string, string>, facts: StockFacts, seen: OutsideSeen = {}): CountGroupLine[] {
+/**
+ * `seen` is what the ticks rest on. A sealed line whose saved tick has no amount there, or another one than stock has now,
+ * needs a new tick. Null compares nothing: a count that was sent keeps the ticks it was sent with.
+ */
+export function countGroupLines(lines: readonly CountLine[], bottleLots: ReadonlyMap<string, string>, facts: StockFacts, seen: OutsideSeen | null = null): CountGroupLine[] {
   const shown = (line: CountLine, lotId: string | undefined) => {
     const identity = lotId === undefined ? undefined : facts.identities.get(lotId);
     const location = placeName(line.location, line.kind === "bottle" ? facts.bottlePlaces.get(line.id) : line.locationId, facts);
@@ -104,8 +108,8 @@ export function countGroupLines(lines: readonly CountLine[], bottleLots: Readonl
       // A lot above the limit can't be recorded here at all, and the screen says so.
       const uneven = valid && members.every(member => member.expected <= LOT_COUNT_LIMIT) && allocateSealedCount(members.map(member => member.expected), Number(value)).some((count, i) => count !== Number(members[i].value));
       const outside = outsideCount(group.packageId, group.custodyLocationId, members, facts);
-      const outsideWas = members.map(member => seen[member.key]).find(packages => packages !== undefined && packages !== outside.packages) ?? null;
-      return { ...first, ...shown(first, first.id), value, expected, max, valid, reviewed: outsideWas === null && members.every(member => member.reviewed),
+      const outsideWas = members.map(member => seen?.[member.key]).find(packages => packages !== undefined && packages !== outside.packages) ?? null;
+      return { ...first, ...shown(first, first.id), value, expected, max, valid, reviewed: outsideWas === null && members.every(member => member.reviewed && (seen === null || seen[member.key] !== undefined)),
         difference: valid ? Number(value) - expected : null, // Names are captured per delivery and can be corrected between two, so every one of them finds the line.
         search: members.flatMap(member => { const identity = facts.identities.get(member.id); return [member.id, member.wine, ...(identity ? [identityText(identity), identity.producerName] : [])]; }).join(" "),
         members, deliveryOrderKnown: group.deliveryOrderKnown,

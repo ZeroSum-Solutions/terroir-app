@@ -1,6 +1,7 @@
 import type { CustodyScope } from "@/domains/custody/contract";
 import { countRequestMatchesForm } from "@/domains/custody/count-attempt";
 import { countFormKey, readCountRecoverySnapshot, readLegacyAmbiguousForm, type CountForm } from "@/domains/custody/count-form";
+import { isDeviceFull } from "@/domains/custody/count-storage-room";
 import { matchingCountSlice, readCountPlan } from "@/domains/custody/count-plan-recovery";
 import { readPhysicalJournalSnapshot, type RecoveryStorage } from "@/domains/custody/physical-recovery";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custody/physical-request";
@@ -11,7 +12,8 @@ import { countLines, countProgress, countReviewKey, readCountReviews } from "./c
 /** An older count whose numbers can't be read without guessing. It can be set aside as it is. */
 export const isOlderCount = (error: unknown) => error instanceof Error && error.message === "ambiguous_legacy_count_locations";
 export function recoveryMessage(error: unknown): string {
-  return isOlderCount(error)
+  return isDeviceFull(error) ? "This browser has no room left to save the new count. Nothing was recorded. Reload the page to try again, or count on another device."
+    : isOlderCount(error)
     ? "This older count saved one number for a wine kept in more than one place, so it can’t be recorded. Nothing was changed. Set it aside to start a new count: its numbers stay saved on this device, exactly as they are."
     : "The count saved on this device couldn’t be read, so it can’t be recorded. Nothing was changed. Reload the page.";
 }

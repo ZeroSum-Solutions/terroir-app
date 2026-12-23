@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { countLotTargetKey, type CountForm } from "@/domains/custody/count-form";
+import { savingRoom } from "@/domains/custody/count-storage-room";
 import type { RecoveryStorage } from "@/domains/custody/physical-recovery";
 import { loadStock } from "../service/physical-client-api";
 import type { PhysicalRequest } from "@/domains/custody/physical-request";
@@ -30,7 +31,7 @@ export function readOutsideSeen(storage: RecoveryStorage | null, form: CountForm
 export function retainOutsideSeen(storage: RecoveryStorage | null, form: CountForm, seen: OutsideSeen): OutsideSeen {
   const packages = { ...readOutsideSeen(storage, form), ...seen }, key = countOutsideKey(form);
   const raw = JSON.stringify(seenSchema.parse({ version: 1, sessionId: form.session.sessionId, packages }));
-  storage!.setItem(key, raw);
+  savingRoom(storage!, form.actorUserId, form.session.scope, () => storage!.setItem(key, raw));
   if (storage!.getItem(key) !== raw) throw new Error("outside_not_retained");
   return packages;
 }

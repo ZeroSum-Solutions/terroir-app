@@ -85,6 +85,13 @@ async function tab() {
     async close() { await act(async () => root.unmount()); roots.splice(roots.indexOf(root), 1); container.remove(); } };
 }
 const SEALED = "Sealed bottles counted", AGAIN = "Check and send again", RECORDED = "Count recorded. Stock was updated";
+/** This device, with a rule for what it refuses to write or remove. */
+function device(refuse: (key: string, writing: boolean) => Error | null) {
+  const backing = window.localStorage, ask = (key: string, writing: boolean) => { const error = refuse(key, writing); if (error) throw error; };
+  vi.spyOn(window, "localStorage", "get").mockReturnValue({ getItem: backing.getItem.bind(backing), get length() { return backing.length; }, key: backing.key.bind(backing),
+    removeItem: (key: string) => { ask(key, false); backing.removeItem(key); }, setItem: (key: string, value: string) => { ask(key, true); backing.setItem(key, value); } } as unknown as Storage);
+  return backing;
+}
 const journal = () => { const read = readPhysicalJournal(localStorage, user, scope, "count"); if (!read.ok) throw new Error("journal"); return read.journal; };
 const plan = () => readCountPlan(localStorage, user, scope).plan!;
 
@@ -101,6 +108,11 @@ describe("sending an unanswered count again", () => {
     expect(page.container.querySelector("[data-count-outside-changed]")?.textContent).toContain("held 2 sealed bottles then and hold 1 now.");
     now = stock(0); await page.press(AGAIN); expect(counts()).toHaveLength(1);
     await page.press(AGAIN); expect(counts()).toHaveLength(2); expect(counts()[1]).toEqual(counts()[0]); expect(page.said()).toContain(RECORDED);
+  });
+  it("asks again before every send, also when the send that was agreed to lost its answer too", async () => {
+    const page = await unanswered(); now = stock(1); answers = ["lost"]; await page.press(AGAIN); await page.press(AGAIN); expect(counts()).toHaveLength(2); expect(journal()?.status).toBe("uncertain");
+    await page.press(AGAIN); expect(counts()).toHaveLength(2); expect(page.asked()).toContain("Bottles outside this count changed");
+    await page.press(AGAIN); expect(counts()).toHaveLength(3); expect(page.said()).toContain(RECORDED);
   });
   it("says so when stock shows the count isn’t recorded, and still sends it only when asked again", async () => {
     now = stock(2, 2); const page = await unanswered(); now = stock(1, 2); await page.press(AGAIN);
@@ -140,7 +152,23 @@ describe("sending an unanswered count again", () => {
   });
 });
 
+describe("a tick that nothing says what it rests on", () => {
+  it("is asked for once more before the first send", async () => {
+    const page = await tab(); await page.start(); await page.type(SEALED, "3"); await page.tick(); await page.close();
+    localStorage.removeItem(countOutsideKey(readCountForm(localStorage, user, scope)!)); now = stock(1); const back = await tab();
+    expect(back.find("Record count")?.disabled).toBe(true); expect([...back.container.querySelectorAll<HTMLInputElement>("input[data-count-review-key]")].map(input => input.checked)).toEqual([true, false]);
+    await back.tick(); await back.press("Record count"); expect(counts()).toHaveLength(1); expect(back.said()).toContain(RECORDED);
+  });
+});
+
 describe("two tabs with one count", () => {
+  it("doesn’t save a number again over a count the other tab has sent", async () => {
+    const first = await tab(); await first.start(); await first.type(SEALED, "3"); await first.tick(); const second = await tab(), key = countFormKey(user, scope), sentForm = localStorage.getItem(key);
+    let refuse = true; device((name, writing) => refuse && writing && name === key ? new Error("refused") : null);
+    await second.type(SEALED, "2"); expect(second.said()).toContain("couldn’t save that number"); refuse = false;
+    answers = ["lost"]; await first.press("Record count"); expect(journal()?.status).toBe("uncertain");
+    await second.press("Try saving again"); expect(second.said()).toContain("This count was sent or changed in another tab"); expect(second.said()).not.toContain("Saved. You can keep counting."); expect(localStorage.getItem(key)).toBe(sentForm);
+  });
   it("doesn’t let one tab discard a count the other is sending", async () => {
     const first = await tab(); await first.start(); await first.tick(); const second = await tab();
     let release!: () => void; held = new Promise(resolve => { release = resolve; });
@@ -171,6 +199,40 @@ describe("two tabs with one count", () => {
   });
 });
 
+describe("a full device", () => {
+  const form = countFormKey(user, scope), archive = `${countPlanKey(user, scope)}:archive:${id(1)}`;
+  const SAVES: Record<string, (key: string, value: string) => boolean> = {
+    start: (key, value) => key.startsWith("terroir:physical:") && value.includes('"uncertain"'), answer: (key, value) => key.startsWith("terroir:physical:") && value.includes('"confirmed"'), "new count": key => key === form,
+    number: (key, value) => key === form && value.includes('"3"'), tick: (key, value) => key.includes("count-reviewed") && value.includes('"3"'), "outside amount": key => key.includes("count-outside") };
+  /** Refuses one kind of save for lack of room while `full` says so. */
+  function refuse(what: string, full: () => boolean) {
+    const backing = window.localStorage;
+    vi.spyOn(window, "localStorage", "get").mockReturnValue({ getItem: backing.getItem.bind(backing), get length() { return backing.length; }, key: backing.key.bind(backing), removeItem: backing.removeItem.bind(backing),
+      setItem: (key: string, value: string) => { if (SAVES[what](key, value) && full()) throw new DOMException("full", "QuotaExceededError"); backing.setItem(key, value); } } as unknown as Storage);
+  }
+  it.each(Object.keys(SAVES))("lets a finished plan go to save the %s", async what => {
+    localStorage.setItem(archive, "finished"); const page = await tab(); refuse(what, () => localStorage.getItem(archive) !== null);
+    await page.start(); await page.type(SEALED, "3"); await page.tick(); await page.press("Record count");
+    expect(counts()).toHaveLength(1); expect(page.said()).toContain(RECORDED); expect(localStorage.getItem(archive)).toBeNull();
+  });
+  it("says there is no room when a start can’t be saved, and sends nothing", async () => {
+    const page = await tab(); let full = true; refuse("start", () => full); await page.start();
+    expect(sent).toEqual([]); expect(page.said()).toContain("no room left to save what you’re sending, so nothing was sent"); expect(page.said()).not.toContain("changed in another tab"); await page.close();
+    full = false; const back = await tab(); await back.press("Start counting (2 lines)"); expect(sent).toHaveLength(1); expect(back.said()).toContain("Counting now");
+  });
+  it("says there is no room for an answer, and gets it by sending the same start again", async () => {
+    const page = await tab(); let full = true; refuse("answer", () => full); await page.start();
+    expect(sent).toHaveLength(1); expect(page.said()).toContain("The answer came back, but this browser has no room left to save it"); expect(journal()?.status).toBe("uncertain"); await page.close();
+    full = false; const back = await tab(); await back.press(AGAIN); expect(sent).toHaveLength(2); expect(sent[1]).toEqual(sent[0]); expect(back.said()).toContain("Counting now");
+  });
+  it.each(["new count", "number", "tick"])("says there is no room for the %s, and saves it once there is", async what => {
+    const page = await tab(); let full = true; refuse(what, () => full); await page.start(); if (what !== "new count") await page.type(SEALED, "3"); if (what === "tick") await page.tick();
+    expect(page.said()).toContain("This browser has no room left to save"); expect(page.find("Record count")?.disabled).toBe(true);
+    if (what !== "tick") { await page.press("Try saving again"); expect(page.said()).toContain("This browser still has no room left to save"); }
+    full = false; await page.press("Try saving again"); expect(page.said()).toContain("Saved. You can keep counting."); await page.tick(); await page.press("Record count"); expect(page.said()).toContain(RECORDED);
+  });
+});
+
 describe("closing a count", () => {
   it("makes the same part ready again after a discard", async () => {
     const page = await tab(); await page.start(); const begun = sent[0].operationKey; await page.type(SEALED, "9"); await page.press("Discard this count and start over");
@@ -193,13 +255,6 @@ describe("closing a count", () => {
     expect(page.said()).toContain("This count is closed and its numbers are kept for reading"); expect(page.said()).not.toContain("stay open");
     full = false; await page.press("Clear this closed count"); expect(readCountForm(backing, user, scope)).toBeNull(); expect(plan().slices[0].status).toBe("planned");
   });
-  /** This device, with a rule for what it refuses to write or remove. */
-  function device(refuse: (key: string, writing: boolean) => Error | null) {
-    const backing = window.localStorage, ask = (key: string, writing: boolean) => { const error = refuse(key, writing); if (error) throw error; };
-    vi.spyOn(window, "localStorage", "get").mockReturnValue({ getItem: backing.getItem.bind(backing), get length() { return backing.length; }, key: backing.key.bind(backing),
-      removeItem: (key: string) => { ask(key, false); backing.removeItem(key); }, setItem: (key: string, value: string) => { ask(key, true); backing.setItem(key, value); } } as unknown as Storage);
-    return backing;
-  }
   async function refused(value = "3") { const page = await tab(); await page.start(); await page.type(SEALED, value); await page.tick(); answers = ["stale"]; await page.press("Record count"); return page; }
   const kept = (page: Awaited<ReturnType<typeof tab>>) => page.container.querySelector('[aria-label="Numbers not recorded"]');
   it("closes a refused count whose numbers are gone, keeps what was sent, and starts its part again", async () => {
@@ -213,6 +268,26 @@ describe("closing a count", () => {
     const page = await refused(), archive = `${countPlanKey(user, scope)}:archive:${id(1)}`; localStorage.setItem(archive, "finished");
     const backing = device((key, writing) => writing && localStorage.getItem(archive) !== null ? new DOMException("full", "QuotaExceededError") : null);
     await page.press("Discard and reload stock"); expect(backing.getItem(archive)).toBeNull(); expect(journal()).toBeNull(); expect(kept(page)?.textContent).toContain("3 sealed"); expect(plan().slices[0].status).toBe("planned");
+  });
+  it("keeps finished plans when closing fails for another reason than a full device", async () => {
+    const page = await tab(); await page.start(); const archive = `${countPlanKey(user, scope)}:archive:${id(1)}`; localStorage.setItem(archive, "finished");
+    localStorage.setItem(`${countFormKey(user, scope)}:retired`, "broken"); const before = localStorage.getItem(countFormKey(user, scope));
+    await page.press("Discard this count and start over"); expect(page.said()).toContain("The count couldn’t be closed"); expect(localStorage.getItem(archive)).toBe("finished"); expect(localStorage.getItem(countFormKey(user, scope))).toBe(before);
+  });
+  it("keeps a refusal whose numbers can be read again until they are on screen", async () => {
+    const page = await refused(), key = countFormKey(user, scope); await page.close(); const backing = window.localStorage; let hidden = true;
+    vi.spyOn(window, "localStorage", "get").mockReturnValue({ getItem: (name: string) => { if (hidden && name === key) throw new Error("unreadable"); return backing.getItem(name); }, get length() { return backing.length; }, key: backing.key.bind(backing),
+      removeItem: backing.removeItem.bind(backing), setItem: backing.setItem.bind(backing) } as unknown as Storage);
+    const back = await tab(); hidden = false; await back.press("Discard and reload stock");
+    expect(back.said()).toContain("can be read again, so nothing was discarded. Reload the page"); expect(journal()?.status).toBe("stale"); expect(readCountForm(backing, user, scope)).not.toBeNull(); await back.close();
+    const again = await tab(); await again.press("Discard and reload stock"); expect(journal()).toBeNull(); expect(kept(again)?.textContent).toContain("3 sealed"); expect(plan().slices[0].status).toBe("planned");
+  });
+  it("says when a recorded count couldn’t be marked in the plan, and does it when asked again", async () => {
+    const page = await tab(); await page.start(); await page.tick(); answers = ["lost"]; await page.press("Record count"); await page.close(); localStorage.removeItem(countFormKey(user, scope)); let refuse = true;
+    device((key, writing) => refuse && writing && key.startsWith("terroir:count-plan:") ? new Error("refused") : null); const back = await tab(); await back.press(AGAIN); await back.press(AGAIN); expect(journal()?.status).toBe("confirmed");
+    const panel = () => back.container.querySelector('[aria-label="Count plan not updated"]'); expect(panel()?.textContent).toContain("still shows as in progress");
+    await back.press("Update the count plan"); expect(panel()).not.toBeNull(); refuse = false; await back.press("Update the count plan");
+    expect(panel()).toBeNull(); expect(plan().slices[0].status).toBe("complete"); expect(back.said()).toContain("Every part of this count is done or set aside.");
   });
   it("names the button that finishes closing a refused count, and says it is closed only once it is", async () => {
     const page = await refused(); let stop: "plan" | "entry" | null = "plan";

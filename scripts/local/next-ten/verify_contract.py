@@ -321,6 +321,7 @@ AUTH_SCHEMA_SOURCES = (
 AUTH_ORACLE_SUPPORT = (
     'src/app/pilot/count/pos-api.ts',
     'src/domains/custody/count-dispatch.ts',
+    'src/domains/custody/count-storage-room.ts',
     'src/domains/custody/physical-recovery.ts',
     'src/domains/custody/retained-snapshot.ts',
     'src/domains/custody/stock-read.ts',

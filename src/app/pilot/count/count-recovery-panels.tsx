@@ -21,6 +21,11 @@ export function SentCountPanel({ attempt }: { attempt: CountRequest }) {
   return <section aria-label="Sent count" className="space-y-sm rounded-card border border-risk-ink p-md"><p role="status" className="text-control text-risk-ink">A count was sent from this device, and it isn’t known yet whether it was recorded. Its numbers can’t be changed any more. “Check and send again” finds out. If it wasn’t recorded, it’s then recorded with the numbers below.</p><details className="text-control"><summary className="min-h-11 focus-ring">See the numbers that were sent</summary><SentNumbers attempt={attempt} /></details></section>;
 }
 
+/** A recorded count whose part of the plan couldn't be marked as done. Without this the part would stay in progress with nothing to press. */
+export function PlanBehindPanel({ onRetry }: { onRetry: () => void }) {
+  return <section aria-label="Count plan not updated" className="space-y-sm rounded-card border border-risk-ink p-md"><p role="status" className="text-control text-risk-ink">This count was recorded, but the count plan on this device couldn’t be updated, so its part still shows as in progress. The next part can start once the plan is updated.</p><PressButton onClick={onRetry}>Update the count plan</PressButton></section>;
+}
+
 /** The count that was sent differs from the numbers on screen. Both are kept; this restores the sent one for checking. */
 export function FrozenAttemptPanel({ attempt, disabled, onRecover }: { attempt: CountRequest; disabled: boolean; onRecover: () => void }) {
   return <section aria-label="Sent numbers differ" className="space-y-sm rounded-card border border-risk-ink p-md"><p role="status" className="text-control text-risk-ink">The numbers already sent for this count are different from the numbers on screen, so the screen ones can’t be sent or shown as recorded. Both sets are saved.</p><details className="text-control"><summary className="min-h-11 focus-ring">See the numbers that were sent</summary><SentNumbers attempt={attempt} /></details><PressButton disabled={disabled} onClick={onRecover}>Bring back the sent numbers to check</PressButton></section>;
