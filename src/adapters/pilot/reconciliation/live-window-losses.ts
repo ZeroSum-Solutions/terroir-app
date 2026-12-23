@@ -44,9 +44,11 @@ export function buildLossMovements(
   raw: RawLiveWindowData,
   events: ReconciliationInput["events"],
   openingMicros: bigint,
+  cutoffMicros: bigint,
 ): ReconciliationInput["movements"] {
   const chosen = new Map(events.map((event) => [event.id, event]));
-  const undone = new Set(events.flatMap((event) => (event.kind === "undo" ? [event.reversesEventId] : [])));
+  const undone = new Set(events.flatMap((event) =>
+    (event.kind === "undo" && micros(event.occurredAt) <= cutoffMicros ? [event.reversesEventId] : [])));
   const readIds = new Set(raw.events.map((event) => event.id));
   const reasons = new Map(raw.writeOffs.map((row) => [row.id, row]));
   const out: ReconciliationInput["movements"] = [];
@@ -67,7 +69,7 @@ export function buildLossMovements(
       throw new ReconciliationReadError("reconciliation_read_unavailable", "comp_pour_missing");
     }
     const pour = chosen.get(comp.pour_event_id);
-    // A pour of another package, or one taken back: nothing was given away here.
+    // A pour of another package, or one taken back by then: nothing was given away here.
     if (!pour || undone.has(pour.id)) continue;
     out.push({
       id: comp.id, packageId: pour.packageId, occurredAt: parseInstant(comp.recorded_at),

@@ -84,3 +84,32 @@ describe("a sale whose own record is disputed or incomplete", () => {
     expect(reconcile(only60({ returnable: false })).inputSha256).not.toBe(reconcile(only60({})).inputSha256);
   });
 });
+
+describe("reading only recent sales", () => {
+  /** A repeatable sequence, so a failure can be run again. */
+  const sequence = (seed: number) => () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647;
+
+  it("never offers a pairing that the whole history would not", () => {
+    let offered = 0;
+    for (let seed = 1; seed <= 200; seed += 1) {
+      const next = sequence(seed);
+      const times = Array.from({ length: 14 }, (_, n) => {
+        const minute = Math.floor(next() * 60);
+        return onDay(n < 11 ? 1 : 2, `${String(6 + Math.floor(next() * (n < 11 ? 5 : 2))).padStart(2, "0")}:${String(minute).padStart(2, "0")}`);
+      });
+      const rows = times.map((time, n) => (next() < 0.6 || n < 3 ? sold(60 + n, time) : refunded(60 + n, time)));
+      const from = onDay(1, "08:00");
+      const recent = rows.filter((row) => row.occurredAt >= from);
+      const old = rows.filter((row) => row.occurredAt < from);
+      const [, whole] = chain({ observations: rows }, 1350, 1500);
+      // One old sale is known through its till record, and is marked. The rest were never read.
+      const known = old.filter((row) => row.financialStatus === "sale").slice(0, 1).map((row) => ({ ...row, returnable: false as const }));
+      const [, limited] = chain({ observations: [...recent, ...known] }, 1350, 1500);
+      const oldIds = new Set(old.map((row) => row.id));
+      const mine = pairs(limited);
+      offered += mine.length;
+      expect(mine).toEqual(pairs(whole).filter((ids) => !ids.some((one) => oldIds.has(one))));
+    }
+    expect(offered).toBeGreaterThan(20);
+  });
+});

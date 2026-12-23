@@ -164,7 +164,11 @@ describe("readLiveReconciliationWindow Astra regressions", () => {
     expect(view.packages[0]).toMatchObject({ status: "available", variance: -2250 });
     expect(view.unmappedPos).toMatchObject({ status: "unavailable", reason: expect.stringMatching(/unmapped/i) });
 
-    const eventQueries = queries.filter((q) => q.table === "physical_stock_events");
+    // The undos of matched pours are looked up by the pours' own ids, so their number is bounded too.
+    const byId = (q: (typeof queries)[number]) => q.ins.some(([column]) => column === "reverses_event_id" || column === "id");
+    const allEventQueries = queries.filter((q) => q.table === "physical_stock_events");
+    for (const q of allEventQueries.filter(byId)) expect(q.ins.flatMap(([, ids]) => ids as string[])).not.toContain(id(10_000));
+    const eventQueries = allEventQueries.filter((q) => !byId(q));
     expect(eventQueries.length).toBeGreaterThan(0);
     // Further reads take back changes made since the closing count, to know what was in stock then.
     // They start at the closing count and leave out ordinary pours: only a pour of a sealed bottle

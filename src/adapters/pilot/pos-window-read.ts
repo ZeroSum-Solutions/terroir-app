@@ -81,7 +81,7 @@ function readByIds<T extends Base>(client: ReceivingDb, scope: CustodyScope, sou
 
 /** A till number may hold a quote, comma or bracket, so every value is quoted and escaped. */
 const quoted = (value: string) => `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-function tillNumberLists(numbers: readonly string[]): string[] {
+export function tillNumberLists(numbers: readonly string[]): string[] {
   const lists: string[][] = [];
   let size = 0;
   for (const value of numbers.map(quoted)) {

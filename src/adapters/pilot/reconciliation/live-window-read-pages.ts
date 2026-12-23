@@ -122,11 +122,11 @@ export async function readSessionReconciliations(
 /** Every row of a venue table whose `column` holds one of `values`. Each list is read to its end. */
 export async function readScopedByValues<T extends Record<string, unknown>>(
   client: ReceivingDb, table: string, columns: string, schema: z.ZodType<T>, scope: CustodyScope,
-  column: string, values: readonly string[],
+  column: string, values: readonly string[], narrow: (query: ReadQuery) => ReadQuery = (query) => query,
 ): Promise<T[]> {
   const allowed = new Set(values);
   const rows = await inTurns(chunked([...allowed].sort()).map((chunk) => () =>
-    readScopedPages(client, table, columns, "id", schema, scope, { narrow: (query) => query.in(column, chunk) })));
+    readScopedPages(client, table, columns, "id", schema, scope, { narrow: (query) => narrow(query.in(column, chunk)) })));
   if (rows.some((row) => !allowed.has(String(row[column])))) throw new ReconciliationReadError("reconciliation_scope_mismatch");
   return rows;
 }

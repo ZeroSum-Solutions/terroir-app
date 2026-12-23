@@ -16,6 +16,7 @@ import {
 } from "./live-window-assemble";
 import { buildConflictUnavailableRow, detectExternalRevisionConflicts } from "./live-window-checks";
 import { buildLossMovements } from "./live-window-losses";
+import { rowsForWindow } from "./live-window-evidence";
 import { ReconciliationReadError, type RawLiveWindowData } from "./live-window-schemas";
 import {
   runScopedReconciliation,
@@ -30,23 +31,8 @@ export type WindowRun = {
   result: ReconciliationResult | null;
 };
 
-/** This window's events and comps, plus originals outside it that a row inside reverses, is linked to or gives away. */
-function rowsForWindow(raw: RawLiveWindowData, opening: bigint, cutoff: bigint) {
-  const inside = (value: string) => {
-    const at = micros(parseInstant(value));
-    return at >= opening && at <= cutoff;
-  };
-  const events = raw.events.filter((row) => inside(row.occurred_at));
-  const sales = new Set(raw.observations.filter((row) => inside(row.occurred_at)).map((row) => row.id));
-  const comps = raw.comps.filter((row) => inside(row.recorded_at));
-  const referenced = new Set([
-    ...comps.map((row) => row.pour_event_id),
-    ...events.flatMap((row) => (row.event_kind === "undo" && row.reverses_event_id ? [row.reverses_event_id] : [])),
-    ...raw.links.filter((link) => sales.has(link.observation_id)).map((link) => link.physical_event_id),
-  ]);
-  for (const row of events) referenced.delete(row.id);
-  return { comps, events: [...events, ...raw.events.filter((row) => referenced.has(row.id))] };
-}
+/** The most rows of one kind that one calculation takes. More is refused by name, never cut. */
+const MAX_INPUT_ROWS = 10_000;
 
 /** Runs reconcile() once for every wine that shares one opening and closing cutoff. */
 export function reconcileWindow(
@@ -75,20 +61,23 @@ export function reconcileWindow(
   const events = buildPhysicalEvents(raw, lotMeta, readyIds);
   const eventIds = new Set(events.map((e) => e.id));
   // Venue-wide observations go through reconcile() before any packageId filter, so conflicting multi-package revisions stay visible.
-  const observations = buildObservations(raw.observations, readyIds);
+  const observations = buildObservations(raw.observations, readyIds, raw.returnsFrom);
   const observationIds = new Set(observations.map((o) => o.id));
   const links = raw.links
-    .filter((l) => observationIds.has(l.observation_id) && eventIds.has(l.physical_event_id))
+    .filter((l) => observationIds.has(l.observation_id) || eventIds.has(l.physical_event_id))
     .map((l) => ({
       id: l.id, observationId: l.observation_id, physicalEventId: l.physical_event_id, linkedAt: parseInstant(l.linked_at),
     }));
+  const movements = [...buildMovements(raw, readyIds), ...buildLossMovements(raw, events, opening, closing)];
+  if ([events, observations, links, movements].some((rows) => rows.length > MAX_INPUT_ROWS)) {
+    throw new ReconciliationReadError("reconciliation_limit_exceeded");
+  }
   try {
     // Unmapped POS import rows withhold source_record/occurred_at from authenticated SELECT (0163/0166);
     // unmapped completeness is explicitly surfaced via `unmappedPos.status = "unavailable"`.
     const view = runScopedReconciliation({
       scope, openingAt, cutoff, packages: ready,
-      movements: [...buildMovements(raw, readyIds), ...buildLossMovements(raw, events, opening)],
-      observations, unmapped: [], events, links,
+      movements, observations, unmapped: [], events, links,
     }, { labels, countLines: buildCountLines(raw.events) });
     return {
       packages: [...packages, ...view.packages],

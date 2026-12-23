@@ -4,16 +4,13 @@ import {
   EVENT_COLUMNS,
   LOT_PROJECTION,
   readHistoricalLots,
-  readReferencedEvents,
   readScopedPages,
   readSessionReconciliations,
 } from "./live-window-read-pages";
 import {
   catalogRowSchema,
   eventRowSchema,
-  linkRowSchema,
   movementRowSchema,
-  observationRowSchema,
   ReconciliationReadError,
   sessionRowSchema,
   type CountReconciliationRow,
@@ -67,13 +64,12 @@ export async function hasAnyVenueReconciliationRows(
   return false;
 }
 
-/** Phase 2: the venue rows that every comparison shares. POS rows are read only with POS access. */
+/** Phase 2: the venue rows that every comparison shares. Stock events and sales are read by date instead. */
 export async function fetchVenueRecords(
   client: ReceivingDb,
   scope: CustodyScope,
-  includePos: boolean,
-): Promise<Omit<RawLiveWindowData, "events" | "writeOffs" | "comps">> {
-  const [lots, movements, catalog, observations, links] = await Promise.all([
+): Promise<Pick<RawLiveWindowData, "lots" | "movements" | "catalog">> {
+  const [lots, movements, catalog] = await Promise.all([
     readHistoricalLots(client, scope),
     readScopedPages(
       client, "stock_movements",
@@ -85,22 +81,8 @@ export async function fetchVenueRecords(
       "approval_id,business_id,venue_id,package_id,wine_id,producer_name,wine_name,vintage_year,volume_ml",
       "approval_id", catalogRowSchema, scope, { ownerColumn: "business_id" },
     ),
-    includePos
-      ? readScopedPages(
-        client, "pilot_pos_observations",
-        "id,owner_tenant_id,venue_id,package_id,source_system,source_event_id,source_revision,quantity_ml,financial_status,occurred_at,recorded_at,source_ref,provenance",
-        "id", observationRowSchema, scope,
-      )
-      : Promise.resolve([]),
-    includePos
-      ? readScopedPages(
-        client, "pilot_pos_links",
-        "id,owner_tenant_id,venue_id,observation_id,physical_event_id,linked_at",
-        "id", linkRowSchema, scope,
-      )
-      : Promise.resolve([]),
   ]);
-  return { lots, movements, catalog, observations, links };
+  return { lots, movements, catalog };
 }
 
 /** Every stock event from one count cutoff to another, both included. */
@@ -110,32 +92,4 @@ export function fetchEventsBetween(
   return readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
     narrow: (query) => query.in("event_kind", WINDOW_EVENT_KINDS).gte("occurred_at", from).lte("occurred_at", through),
   });
-}
-
-/** Originals outside the read span that a row inside it reverses, is linked to or gives away. */
-export async function fetchReferencedOriginals(
-  client: ReceivingDb,
-  scope: CustodyScope,
-  raw: Pick<RawLiveWindowData, "events" | "observations" | "links" | "comps">,
-  from: string,
-  through: string,
-): Promise<PhysicalEventRow[]> {
-  const seen = new Set(raw.events.map((e) => e.id));
-  const start = Date.parse(from);
-  const end = Date.parse(through);
-  const inSpan = new Set(raw.observations
-    .filter((o) => {
-      const t = Date.parse(o.occurred_at);
-      return !Number.isNaN(t) && t >= start && t <= end;
-    })
-    .map((o) => o.id));
-  const missing = new Set<string>();
-  for (const ev of raw.events) {
-    if (ev.event_kind === "undo" && ev.reverses_event_id && !seen.has(ev.reverses_event_id)) missing.add(ev.reverses_event_id);
-  }
-  for (const link of raw.links) {
-    if (inSpan.has(link.observation_id) && !seen.has(link.physical_event_id)) missing.add(link.physical_event_id);
-  }
-  for (const comp of raw.comps) if (!seen.has(comp.pour_event_id)) missing.add(comp.pour_event_id);
-  return readReferencedEvents(client, scope, [...missing].sort());
 }

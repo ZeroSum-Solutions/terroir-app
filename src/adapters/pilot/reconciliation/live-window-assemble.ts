@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { canonicalInstant, type ReconciliationInput } from "@/domains/pilot/reconciliation/contract";
+import { posSourceFamily } from "@/domains/pilot/pos/mapping-source-family";
+import { canonicalInstant, micros, type ReconciliationInput } from "@/domains/pilot/reconciliation/contract";
 import type { CountLines } from "./evidence-index";
 import {
   ReconciliationReadError,
@@ -131,17 +132,29 @@ export function mergePackageCounts(parts: readonly PackageCount[]): PackageCount
   }), first);
 }
 
+/** Every version of one till record shares this. A version can carry another date or another wine. */
+export const tillKey = (row: Pick<PosObservationRow, "source_system" | "source_event_id">) =>
+  JSON.stringify([posSourceFamily(row.source_system), row.source_event_id]);
+
 export function buildObservations(
   rows: readonly PosObservationRow[],
   packageIds: ReadonlySet<string>,
+  returnsFrom: string,
 ): ReconciliationInput["observations"] {
-  return rows
-    .filter((o) => packageIds.has(o.package_id))
+  const mine = rows.filter((o) => packageIds.has(o.package_id));
+  // Another version of the same till record can name a wine that is not compared here, so the
+  // calculation never sees it. Which version is true is unknown, so no refund may use this one.
+  const elsewhere = new Set(rows.filter((o) => !packageIds.has(o.package_id)).map(tillKey));
+  const from = micros(returnsFrom);
+  const unusable = (o: PosObservationRow) => o.financial_status === "sale"
+    && (elsewhere.has(tillKey(o)) || micros(parseInstant(o.occurred_at)) < from);
+  return mine
     .map((o) => ({
       id: o.id, packageId: o.package_id, sourceSystem: o.source_system, sourceEventId: o.source_event_id,
       sourceRevision: o.source_revision, quantityMl: o.quantity_ml, financialStatus: o.financial_status,
       occurredAt: parseInstant(o.occurred_at), recordedAt: parseInstant(o.recorded_at),
       sourceRef: o.source_ref, provenance: o.provenance, possibleDuplicateOf: null,
+      ...(unusable(o) ? { returnable: false as const } : {}),
     }));
 }
 

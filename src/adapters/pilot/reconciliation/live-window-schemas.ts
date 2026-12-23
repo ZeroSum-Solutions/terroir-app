@@ -110,4 +110,6 @@ export type RawLiveWindowData = {
   observations: PosObservationRow[];
   links: PosLinkRow[];
   catalog: CatalogLabelRow[];
+  /** Every sale of a wine with a void or refund was read from here on. An older one may have records that were not. */
+  returnsFrom: string;
 };

@@ -6,12 +6,12 @@ import type { ReceivingDb } from "../receiving-catalog";
 import { buildCountLines, buildLabels, buildLotMeta, parseInstant } from "./live-window-assemble";
 import { summarizePackageStatus } from "./live-window-checks";
 import { COVERAGE_MESSAGES, findCoverageProblem, SPLIT_COUNT_MESSAGE } from "./live-window-coverage";
+import { readRelatedEvidence } from "./live-window-evidence";
 import { readCountHistory, type CountHistory } from "./live-window-history";
 import { readWindowLosses } from "./live-window-losses";
 import { COUNT_PARTS_MAX_SPAN_MICROS } from "./live-window-parts";
 import {
   fetchCommittedSessions,
-  fetchReferencedOriginals,
   fetchVenueRecords,
   hasAnyVenueReconciliationRows,
 } from "./live-window-read";
@@ -207,19 +207,19 @@ export async function readLiveReconciliationWindow(
     ? candidates.find((s) => s.cutoffMicros === micros(requestedOpening) && s.cutoffMicros < closing.cutoffMicros)
     : undefined;
 
-  const venue = await fetchVenueRecords(client, scope, includePos);
+  const venue = await fetchVenueRecords(client, scope);
   const lotMeta = buildLotMeta(venue.lots);
   const lots = buildLotReceipts(venue.lots, venue.movements);
   const reportSpanMicros = closingId || requestedCutoff ? COUNT_PARTS_MAX_SPAN_MICROS : REPORT_SPAN_MICROS;
-  const select = ({ examined, events, exhausted }: CountHistory, stock: StockRecord | null): WineWindow[] => {
-    const activity = stockActivity(events, venue.observations, lots);
+  const select = ({ examined, events, observations, exhausted }: CountHistory, stock: StockRecord | null): WineWindow[] => {
+    const activity = stockActivity(events, observations, lots);
     if (requestedOpening) {
       const at = (session?: CommittedSession) => examined.find((s) => s.sessionId === session?.sessionId);
       return pinnedWineWindows(at(pinnedOpening), at(closing)!, lots, activity, stock);
     }
     return selectWineWindows({ examined, exhausted, lots, reportSpanMicros, activity, stock });
   };
-  const history = await readCountHistory(client, scope, candidates, lotMeta, (soFar) => {
+  const history = await readCountHistory(client, scope, candidates, lotMeta, includePos, (soFar) => {
     if (requestedOpening) return soFar.examined.at(-1)!.cutoffMicros <= micros(requestedOpening);
     const reachedSpan = closing.cutoffMicros - soFar.examined.at(-1)!.cutoffMicros > reportSpanMicros;
     return reachedSpan && select(soFar, null).every((wine) => wine.settled);
@@ -244,8 +244,8 @@ export async function readLiveReconciliationWindow(
   const losses = includePos
     ? await readWindowLosses(client, scope, { openingAt: readFrom, cutoff: closing.cutoff })
     : { writeOffs: [], comps: [] };
-  const raw: RawLiveWindowData = { ...venue, ...losses, events: history.events };
-  raw.events = [...raw.events, ...await fetchReferencedOriginals(client, scope, raw, readFrom, closing.cutoff)];
+  const related = await readRelatedEvidence(client, scope, { ...history, ...losses }, readFrom, closing.cutoff, includePos);
+  const raw: RawLiveWindowData = { ...venue, ...losses, ...related };
   const labels = buildLabels(raw);
   const wineEvents = eventsByPackage(raw, lotMeta);
 
