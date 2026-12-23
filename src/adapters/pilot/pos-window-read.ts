@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
-import { readComplete, type ReadQuery, type ReadRefusal } from "./reconciliation/live-window-complete-read";
+import { countRows, readComplete, type ReadQuery, type ReadRefusal } from "./reconciliation/live-window-complete-read";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { posObservationSchema, type PosPeriod } from "@/domains/pilot/pos/contract";
 import { POS_OVERLAP_HOURS } from "@/domains/pilot/pos/period";
@@ -15,6 +15,8 @@ const CHUNK_IDS = 100;
 const CHUNK_TEXT = 4_000;
 const PARALLEL = 6;
 const DAY_MS = 86_400_000;
+/** Sales and pours can be saved while they are read. This many tries to see the days stand still. */
+const WINDOW_TRIES = 3;
 
 const observationRow = z.object({
   id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, package_id: custodyId,
@@ -49,13 +51,18 @@ const REFUSALS: Record<ReadRefusal, () => Error> = {
   cursor: () => new Error("pos_cursor_invalid"),
   changed: () => new Error("pos_read_unavailable"),
 };
+/** A record of these days was saved after they were read. Trying again usually finds them still. */
+class PosWindowChanged extends Error {}
+
+const ofVenue = (scope: CustodyScope, narrow: (query: ReadQuery) => ReadQuery) => (query: ReadQuery) =>
+  narrow(query.eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId));
 
 /** Every matching row of the venue, or an error. Rows saved during the read are counted in. */
 function readRows<T extends Base>(client: ReceivingDb, scope: CustodyScope, source: Source<T>, narrow: (query: ReadQuery) => ReadQuery, limit: number): Promise<T[]> {
   return readComplete({
     client, table: source.table, columns: source.columns, key: "id", keyOf: row => row.id, maxRows: limit,
     refuse: reason => REFUSALS[reason](),
-    narrow: query => narrow(query.eq("owner_tenant_id", scope.tenantId).eq("venue_id", scope.venueId)),
+    narrow: ofVenue(scope, narrow),
     parse: value => {
       const row = source.row.parse(value);
       if (row.owner_tenant_id !== scope.tenantId || row.venue_id !== scope.venueId) throw new Error("pos_scope_mismatch");
@@ -96,12 +103,20 @@ async function readWindow(client: ReceivingDb, scope: CustodyScope, until: strin
   const from = new Date(to.getTime() - days * DAY_MS).toISOString();
   // The latest window has no upper bound: a pour saved a moment ago must not be missed by a slow clock.
   const within = (query: ReadQuery) => until ? query.gte("occurred_at", from).lt("occurred_at", to.toISOString()) : query.gte("occurred_at", from);
+  const service = (query: ReadQuery) => within(query).in("event_kind", ["pour", "undo"]);
   const [observations, events] = await Promise.all([
     readRows(client, scope, OBSERVATIONS, within, WINDOW_ROWS),
-    readRows(client, scope, EVENTS, query => within(query).in("event_kind", ["pour", "undo"]), WINDOW_ROWS),
+    readRows(client, scope, EVENTS, service, WINDOW_ROWS),
   ]);
+  /** Rows are only ever added, so the same number of them later proves that none was saved in between. */
+  const assertUnchanged = async () => {
+    const count = (table: string, narrow: (query: ReadQuery) => ReadQuery) =>
+      countRows({ client, table, columns: "id", refuse: reason => REFUSALS[reason](), narrow: ofVenue(scope, narrow) });
+    const [sales, served] = await Promise.all([count(OBSERVATIONS.table, within), count(EVENTS.table, service)]);
+    if (sales !== observations.length || served !== events.length) throw new PosWindowChanged("pos_read_unavailable");
+  };
   const period: PosPeriod = { from, to: to.toISOString(), latest: !until, shortened: days !== POS_WINDOW_DAYS };
-  return { observations, events, period };
+  return { observations, events, period, assertUnchanged };
 }
 
 /**
@@ -153,19 +168,27 @@ async function readDays(client: ReceivingDb, scope: CustodyScope, until: string 
     if (newSales.length !== missingSales.length || newPours.length !== missingPours.length || newPours.some(event => event.event_kind !== "pour")) throw new Error("pos_link_invalid");
     if (observations.size + newSales.length > TOTAL_ROWS || pours.size + newPours.length > TOTAL_ROWS || links.size > TOTAL_ROWS) throw new PosWindowTooLarge("pos_read_unavailable");
   }
+  // A sale and its pour, or a pour and its undo, may be saved on either side of the first read.
+  await window.assertUnchanged();
   return { period: window.period, observations: [...observations.values()], pours: [...pours.values()], links: [...links.values()], undone, comped };
+}
+
+async function readSteadyDays(...days: Parameters<typeof readDays>) {
+  for (let tries = 1; ; tries += 1) {
+    try { return await readDays(...days); } catch (error) { if (!(error instanceof PosWindowChanged) || tries === WINDOW_TRIES) throw error; }
+  }
 }
 
 /** The most days that fit in one read, counting the related records as well as the days' own. */
 export async function readPosWindow(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date) {
   for (const days of NARROWER_DAYS) {
-    try { return await readDays(client, scope, until, now, days); } catch (error) { if (!(error instanceof PosWindowTooLarge)) throw error; }
+    try { return await readSteadyDays(client, scope, until, now, days); } catch (error) { if (!(error instanceof PosWindowTooLarge)) throw error; }
   }
   // The hours repeated from the newer dates may be what makes one day too much, and then no older day could ever be reached.
   if (until) {
     const cutOff = new Date(Date.parse(until) - POS_OVERLAP_HOURS * 3_600_000).toISOString();
     try {
-      const read = await readDays(client, scope, cutOff, now, 1);
+      const read = await readSteadyDays(client, scope, cutOff, now, 1);
       return { ...read, period: { ...read.period, noOverlap: true as const } };
     } catch (error) { if (!(error instanceof PosWindowTooLarge)) throw error; }
   }

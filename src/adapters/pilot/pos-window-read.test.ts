@@ -116,6 +116,21 @@ describe("sales and pours read in a window of dates", () => {
     expect([ids(read.observations)[0], ids(read.events)[0]]).toEqual([id(50), id(51)]);
   });
 
+  it("reads again when a pour and its sale are saved after the days were read, and gives up when it never stops", async () => {
+    const tables = { pilot_pos_observations: [saleRow(100, recent)], physical_stock_events: [pourRow(200, recent)], pilot_pos_links: [] };
+    let done = false;
+    const once = (table: string) => {
+      if (table !== "pilot_pos_links" || done) return;
+      done = true;
+      tables.pilot_pos_observations.push(saleRow(101, recent)); tables.physical_stock_events.push(pourRow(201, recent));
+    };
+    const read = await readPosWorkspace(database(tables, { beforeAnswer: once }).client, actorUserId, scope, null, now);
+    expect([ids(read.observations), ids(read.events)]).toEqual([[id(100), id(101)], [id(200), id(201)]]);
+    let next = 300;
+    const always = (table: string) => { if (table === "pilot_pos_links") tables.physical_stock_events.push(pourRow(next++, recent)); };
+    await expect(readPosWorkspace(database(tables, { beforeAnswer: always }).client, actorUserId, scope, null, now)).rejects.toThrow("pos_read_unavailable");
+  });
+
   it("refuses the read when sales are saved faster than they can be read", async () => {
     const sales = many(9, 1_000, n => saleRow(n, recent));
     let next = 999;
