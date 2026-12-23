@@ -28,7 +28,9 @@ export async function readPilotLosses(client: ReceivingDb, actorUserId: string, 
   try {
     const row = reply.parse(data);
     if (row.tenantId !== scope.tenantId || row.venueId !== scope.venueId
-      || micros(row.from) !== micros(from) || micros(row.to) !== micros(to)) throw new Error("losses_scope_mismatch");
+      || micros(row.from) !== micros(from) || micros(row.to) !== micros(to)
+      // A short list is only ever short because of the limit. Anything else is a read that lost entries.
+      || row.entries.length !== Math.min(row.entryCount, limit)) throw new Error("losses_scope_mismatch");
     return lossesSchema.parse({ version: 1, actorUserId, scope, from: row.from, to: row.to, entryCount: row.entryCount, totals: row.totals,
       entries: row.entries.map((entry) => ({ ...entry, identity: stockIdentityFromSnapshot(entry.identity) })),
       truncated: row.entries.length < row.entryCount });
