@@ -5,7 +5,7 @@ do $$begin
  or not (select relrowsecurity from pg_class where oid='public.pilot_count_baselines'::regclass)
  or not exists(select 1 from pg_trigger where tgrelid='public.pilot_count_baselines'::regclass and tgname='pilot_count_baselines_immutable') then raise exception 'ROUNDTRIP_0191_TABLE';end if;
  if to_regprocedure('stock_internal.pilot_commit_count_before_moved_stock(uuid,uuid,uuid,jsonb)') is null or to_regprocedure('stock_internal.pilot_begin_count_before_moved_stock(uuid,uuid,uuid,jsonb)') is null
- or to_regprocedure('stock_internal.count_outside(uuid)') is null or to_regprocedure('stock_internal.count_newer(uuid)') is null then raise exception 'ROUNDTRIP_0191_FUNCTIONS';end if;
+ or to_regprocedure('stock_internal.count_outside(uuid)') is null or to_regprocedure('stock_internal.count_standing(uuid)') is null then raise exception 'ROUNDTRIP_0191_FUNCTIONS';end if;
  if (select prosrc from pg_proc where oid='public.pilot_commit_count(uuid,uuid,uuid,jsonb)'::regprocedure) not like '%PHYSICAL_COUNT_STOCK_MOVED%'
  or (select prosrc from pg_proc where oid='public.pilot_begin_count(uuid,uuid,uuid,jsonb)'::regprocedure) not like '%count_outside%' then raise exception 'ROUNDTRIP_0191_WRAPPERS';end if;
  if not has_function_privilege('authenticated','public.pilot_commit_count(uuid,uuid,uuid,jsonb)','execute') or not has_function_privilege('authenticated','public.pilot_begin_count(uuid,uuid,uuid,jsonb)','execute')

@@ -258,7 +258,7 @@ describe("bottles outside the count that change while it is open", () => {
   const reads = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method !== "POST").length;
   const reload = async () => { await act(async () => roots.splice(0)[0].unmount()); return mount(); };
 
-  it("sends nothing, clears only that line's tick and names both amounts; a new tick records", async () => {
+  it("sends nothing, clears only that line's tick and names both amounts; only a new count goes on", async () => {
     current = withOutside(6); const container = await open();
     await type(input(container, GROUP), "8"); await tickAll(container);
     current = withOutside(5); await click(button(container, "Record count"));

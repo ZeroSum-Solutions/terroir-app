@@ -101,9 +101,12 @@ end $$;
 create function pg_temp.begin_count_before(n integer,p_key text) returns void language plpgsql security definer as $$begin
  insert into moved_results values('session-'||n,stock_internal.pilot_begin_count_before_moved_stock('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
  jsonb_build_object('version',2,'bottleIds','[]'::jsonb,'lotLocations',jsonb_build_array(jsonb_build_object('lotId',pg_temp.lot(p_key),'custodyLocationId',pg_temp.home(p_key))))));end $$;
+-- A session over one delivery begun with the version 1 command, which names the delivery and no place.
+create function pg_temp.begin_count_v1(n integer,p_key text) returns jsonb language sql as $$select public.pilot_begin_count('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),
+ jsonb_build_object('version',1,'bottleIds','[]'::jsonb,'lotIds',jsonb_build_array(pg_temp.lot(p_key))))$$;
 create function pg_temp.baselines(n integer) returns bigint language sql stable security definer as $$select count(*) from public.pilot_count_baselines where session_id=(pg_temp.r('session-'||n)->>'sessionId')::uuid$$;
 create function pg_temp.closed() returns boolean language sql stable security definer as $$select not has_table_privilege('authenticated','public.pilot_count_baselines','select,insert,update,delete')
- and not has_function_privilege('authenticated','stock_internal.count_outside(uuid)','execute') and not has_function_privilege('authenticated','stock_internal.count_newer(uuid)','execute')
+ and not has_function_privilege('authenticated','stock_internal.count_outside(uuid)','execute') and not has_function_privilege('authenticated','stock_internal.count_standing(uuid)','execute')
  and not has_function_privilege('authenticated','stock_internal.pilot_commit_count_before_moved_stock(uuid,uuid,uuid,jsonb)','execute')
  and not has_function_privilege('authenticated','stock_internal.pilot_begin_count_before_moved_stock(uuid,uuid,uuid,jsonb)','execute')$$;
 update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
@@ -214,6 +217,38 @@ select pg_temp.deliver(1101,'ag2',1,6);
 select pg_temp.begin_count(1110,'ag2');
 select pg_temp.agent_count(1120,'ag2',6);
 select throws_ok($$select pg_temp.commit_count(1110,5)$$,'PT409','PHYSICAL_COUNT_SUPERSEDED','standing assistant count: a person''s older count of the delivery is refused');
+
+-- A count that stood when the session began and was undone since does not hide a newer one that stands now.
+select pg_temp.deliver(1401,'un',1,6);
+select pg_temp.agent_count(1420,'un',6);
+select pg_temp.begin_count(1410,'un');
+select pg_temp.agent_undo(1420);
+select pg_temp.begin_count(1430,'un');
+insert into moved_results values('un-newer',pg_temp.commit_count(1430,6));
+select throws_ok($$select pg_temp.commit_count(1410,5)$$,'PT409','PHYSICAL_COUNT_SUPERSEDED','undone since: a newer count refuses the older one, also when a count that stood at its start was undone');
+select is(pg_temp.stock('un'),'6 6','undone since: the refused count changed no stock');
+select is(pg_temp.kept(1411),0::bigint,'undone since: the refused count kept nothing under its key');
+select pg_temp.deliver(1501,'un2',1,6);
+select pg_temp.agent_count(1520,'un2',6);
+select pg_temp.begin_count(1510,'un2');
+select pg_temp.agent_undo(1520);
+select is(pg_temp.commit_count(1510,5)->'sealedEntries'->0->>'packageCount','5','undone since: with no newer count, the count is recorded');
+
+-- A session begun with the version 1 command is checked like any other.
+select pg_temp.deliver(1601,'v1',1,6);
+insert into moved_results values('session-1610',pg_temp.begin_count_v1(1610,'v1'));
+select is(pg_temp.r('session-1610')->>'version'||' '||pg_temp.baselines(1610),'1 1','version 1 begin: the session has a baseline');
+select is(pg_temp.begin_count_v1(1610,'v1'),pg_temp.r('session-1610')||'{"replayed":true}','version 1 begin: a replay is answered again');
+select is(pg_temp.baselines(1610),1::bigint,'version 1 begin: a replay adds no second baseline');
+select pg_temp.deliver(1620,'v1-late',1,2);
+select throws_ok($$select pg_temp.commit_count(1610,8)$$,'PT409','PHYSICAL_COUNT_STOCK_MOVED','version 1 begin: the count is refused when another delivery was recorded after it');
+select is(pg_temp.stock('v1'),'6 6','version 1 begin: the refused count changed no stock');
+insert into moved_results values('session-1630',pg_temp.begin_count_v1(1630,'v1'));
+select pg_temp.begin_count(1640,'v1');
+insert into moved_results values('v1-newer',pg_temp.commit_count(1640,6));
+select throws_ok($$select pg_temp.commit_count(1630,5)$$,'PT409','PHYSICAL_COUNT_SUPERSEDED','version 1 begin: the count is refused when a newer count stands');
+insert into moved_results values('session-1650',pg_temp.begin_count_v1(1650,'v1'));
+select is(pg_temp.commit_count(1650,5)->'sealedEntries'->0->>'packageCount','5','version 1 begin: a count that is still true is recorded');
 
 -- A session begun before 0191 has no baseline and is passed on untouched; one begun after it has one, which no signed-in person can read.
 select pg_temp.deliver(1301,'old',1,6);

@@ -28,6 +28,11 @@ describe("migration 0191", () => {
     expect(code).toContain("b.posting_version");
     expect(code).toContain("stock_internal.count_outside(base.session_id) is distinct from base.outside");
   });
+  it("keeps which counts stood at the start, not how many, and does so for every begin whatever its version", () => {
+    expect(code).toContain("standing uuid[] not null");
+    expect(code).toContain("if not (stock_internal.count_standing(base.session_id) <@ base.standing) then");
+    expect(code).not.toMatch(/newer_counts|'version'/);
+  });
   it("lets an undone assistant count and the count that undid it stand aside, as 0187 does", () => {
     expect(code).toContain("ap.kind='count.commit' and ap.undo_state='undone' and so.operation_key in (ap.operation_key,ap.undo_operation_key)");
   });
@@ -59,6 +64,7 @@ describe("migration 0191", () => {
     expect(section).toMatch(/new app (goes )?(out )?before 0191|before 0191[^.]*new app/i);
     expect(section).toMatch(/down file before an older app/i);
     expect(section).toMatch(/reload/i);
+    expect(section).not.toMatch(/until they discard the count/i);
     expect(section).toMatch(/one (new )?table/i);
     expect(section).not.toMatch(/changes no table/i);
   });

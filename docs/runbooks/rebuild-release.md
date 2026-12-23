@@ -279,7 +279,9 @@ the place after it began, or when a newer count stands. Nothing is written for a
 
 - **The new app goes out before 0191.** An app from before it doesn't know the two new reasons: it reads them as "could
   not be confirmed", keeps offering "Check and send again", and every resend is refused again. Nothing is written by the
-  resends, but the person is stuck until they discard the count.
+  resends, but the person has no way out in that app: it offers no "Discard and reload stock" for such an entry, and
+  "Discard this count and start over" stays disabled while the entry waits. The way out is the new app and a reload of
+  the tab.
 - **Run the down file before an older app goes back,** for the same reason. The down file puts the old commands back and
   drops the table. A count begun under 0191 is then passed on unchecked, as one begun before it was.
 - **A tab opened before the new app needs a reload** to show the plain reason.

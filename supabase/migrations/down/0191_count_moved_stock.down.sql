@@ -10,7 +10,7 @@ alter function stock_internal.pilot_begin_count_before_moved_stock(uuid,uuid,uui
 alter function public.pilot_begin_count_before_moved_stock(uuid,uuid,uuid,jsonb) rename to pilot_begin_count;
 revoke all on function public.pilot_begin_count(uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.pilot_begin_count(uuid,uuid,uuid,jsonb) to authenticated;
-drop function stock_internal.count_newer(uuid);
+drop function stock_internal.count_standing(uuid);
 drop function stock_internal.count_outside(uuid);
 drop table public.pilot_count_baselines;
 notify pgrst,'reload schema';
