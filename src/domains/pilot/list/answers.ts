@@ -2,7 +2,7 @@ import type { SavedPrices, SetPricesRequest } from "@/domains/pilot/pricing/cont
 import type { WineLine } from "@/domains/setup/onboarding-contract";
 import type { ListChange, ListChangeAnswer, ListedWine } from "./contract";
 
-/** Case and spacing are not part of a wine's name: the same rule as the database's list_internal.name_key (0186), letter for letter. */
+/** Case and spacing are not part of a wine's name: the same rule as the database's list_internal.name_key (0184), letter for letter. */
 export const nameKey = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase().replaceAll("\u03c2", "\u03c3").replaceAll("i\u0307", "i");
 
 /** Whether a typed bottle is this wine: the identity rule of 0175, in one place for the page and the route. */

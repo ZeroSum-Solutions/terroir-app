@@ -1,10 +1,10 @@
--- Down 0186: puts back the functions of 0180 and 0181 word for word. Nothing is deleted.
--- FIRST put the application back on the version before 0186. 0180 and 0181 refuse the requests of the later one, and
+-- Down 0184: puts back the functions of 0180 and 0181 word for word. Nothing is deleted.
+-- FIRST put the application back on the version before 0184. 0180 and 0181 refuse the requests of the later one, and
 -- their price reader gives anyone with catalog access the prices of wines that are off the list; the application leaves
 -- those out itself, but a direct call to the function does not.
 -- Refuses while a price took the place of an earlier planned change (0181 has no way to say that, and would bring the
 -- earlier change back), and while a price was saved ahead of the server's clock (0181 would hide it until then).
--- An answer stored since 0186 no longer answers: the earlier application sends the same change without the new fields,
+-- An answer stored since 0184 no longer answers: the earlier application sends the same change without the new fields,
 -- which 0180 and 0181 refuse as another use of the key (SETUP_KEY_CONFLICT). Nothing is saved twice.
 do $$begin
  if not exists(select 1 from pg_catalog.pg_attribute where attrelid=to_regclass('public.pilot_wine_prices') and attname='replaces_planned' and not attisdropped) then
@@ -226,8 +226,8 @@ end $$;
 drop function list_internal.price_standing(uuid,uuid,uuid[],timestamptz);
 drop function list_internal.named_bottle(uuid,uuid,jsonb,uuid);
 drop function list_internal.name_key(text);
-drop function list_internal.answers_from_before_0186(public.pilot_list_requests,jsonb);
-drop function list_internal.request_before_0186(jsonb);
+drop function list_internal.answers_from_before_0184(public.pilot_list_requests,jsonb);
+drop function list_internal.request_before_0184(jsonb);
 drop function list_internal.target_valid(jsonb);
 drop index public.pilot_wine_prices_standing_idx;
 drop index public.pilot_wine_prices_previous_series_idx;

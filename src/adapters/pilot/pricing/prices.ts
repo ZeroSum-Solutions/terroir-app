@@ -12,7 +12,7 @@ export async function readWinePrices(client: ReceivingDb, venue: VenueRef, packa
 }
 
 /**
- * For a caller who is not an owner, the prices of wines on the list today only. Migration 0186 does this in the database;
+ * For a caller who is not an owner, the prices of wines on the list today only. Migration 0184 does this in the database;
  * it stays here too, so that a database put back to 0181 cannot show the price of a removed wine.
  */
 export async function readListedPrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options?: ListRpcOptions): Promise<WinePrices> {
@@ -25,7 +25,7 @@ export async function readListedPrices(client: ReceivingDb, venue: VenueRef, pac
 export async function setWinePrices(client: ReceivingDb, request: SetPricesRequest, options?: ListRpcOptions) {
   return forVenue(request, await callList(client, "pilot_set_wine_prices", {
     p_request_key: request.requestKey, p_business_id: request.businessId, p_venue_id: request.venueId, p_currency: request.currency,
-    // Migration 0186 takes a time zone with a later start, and only then.
+    // Migration 0184 takes a time zone with a later start, and only then.
     p_lines: request.lines.map(({ approvalId, serving, pourMl, expectedPriceId, expectedCurrentPriceId, amountMinor, taxBasis, startsAt }) =>
       ({ approvalId, serving, pourMl, expectedPriceId, expectedCurrentPriceId, amountMinor, taxBasis, startsAt, timeZone: startsAt === null ? null : request.timeZone })),
   }, setPricesResultSchema, options));

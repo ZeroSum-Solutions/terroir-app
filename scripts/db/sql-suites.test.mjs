@@ -392,7 +392,7 @@ test("a stopped rollback run names the migration file it reached", () => {
 const DOWN_GUARDS = {
   "0180_wine_list_management": ["wine_list_management.test", ["WINE_LIST_DOWN_REQUIRES_DOWN_0181", "WINE_LIST_DOWN_REQUIRES_NO_ROWS"]],
   "0181_wine_prices": ["wine_prices.test", ["WINE_PRICES_DOWN_REQUIRES_NO_ROWS"]],
-  "0186_wine_list_corrections": ["0186_wine_list_corrections", ["WINE_LIST_CORRECTIONS_DOWN_REQUIRES_NO_REPLACED_PLANS", "WINE_LIST_CORRECTIONS_DOWN_REQUIRES_CLOCK_CAUGHT_UP"]],
+  "0184_wine_list_corrections": ["0184_wine_list_corrections", ["WINE_LIST_CORRECTIONS_DOWN_REQUIRES_NO_REPLACED_PLANS", "WINE_LIST_CORRECTIONS_DOWN_REQUIRES_CLOCK_CAUGHT_UP"]],
 };
 for (const [migration, [name, messages]] of Object.entries(DOWN_GUARDS)) {
   test(`the down guards of ${migration} are the ones its suite proves, and come before anything is dropped`, () => {

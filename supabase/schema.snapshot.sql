@@ -22937,8 +22937,8 @@ grant execute on function public.pilot_set_wine_prices(uuid,uuid,uuid,text,jsonb
 
 notify pgrst,'reload schema';
 
--- === 0186_wine_list_corrections.sql ===
--- 0186: corrections to the wine list (0180) and its prices (0181), from two outside reviews. Requires both.
+-- === 0184_wine_list_corrections.sql ===
+-- 0184: corrections to the wine list (0180) and its prices (0181), from two outside reviews. Requires both.
 -- No recorded price, approval, replacement or answer is changed. 0180 and 0181 stay as applied.
 --
 -- Prices
@@ -23014,7 +23014,7 @@ language sql immutable set search_path='' as $$
    and t->>'approvalId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',false) end $$;
 
 -- A request as it was stored before this file: without what the page now adds to it.
-create function list_internal.request_before_0186(p jsonb) returns jsonb
+create function list_internal.request_before_0184(p jsonb) returns jsonb
 language sql immutable set search_path='' as $$
  select case when jsonb_typeof(p->'lines')='array' then jsonb_set(p,'{lines}',coalesce((select jsonb_agg(
     case when jsonb_typeof(x.value)='object' then x.value-'expectedCurrentPriceId'-'timeZone' else x.value end order by x.ordinality)
@@ -23023,11 +23023,11 @@ language sql immutable set search_path='' as $$
 
 -- Whether an answer stored before this file is the answer to this request too. The old fields must be the same, the
 -- request must be whole, and what its new fields say must be what the recorded history shows of that save.
-create function list_internal.answers_from_before_0186(r public.pilot_list_requests,p jsonb) returns boolean
+create function list_internal.answers_from_before_0184(r public.pilot_list_requests,p jsonb) returns boolean
 language plpgsql stable security definer set search_path='' as $$
 declare target jsonb;line jsonb;answer jsonb;saved public.pilot_wine_prices%rowtype;seen uuid;n integer:=0;
 begin
- if r.request is distinct from list_internal.request_before_0186(p) then return false;end if;
+ if r.request is distinct from list_internal.request_before_0184(p) then return false;end if;
  if r.kind='replace' then
   target:=p#>'{wine,target}';
   if not list_internal.target_valid(target) then return false;end if;
@@ -23071,7 +23071,7 @@ begin
  select * into r from public.pilot_list_requests x where x.actor_id=p_actor and x.kind=p_kind and x.request_key=p_key;
  if found then
   if r.request=p_request then return r.result||jsonb_build_object('replayed',true);end if;
-  if list_internal.answers_from_before_0186(r,p_request) then return r.result||jsonb_build_object('replayed',true);end if;
+  if list_internal.answers_from_before_0184(r,p_request) then return r.result||jsonb_build_object('replayed',true);end if;
  end if;
  if exists(select 1 from public.pilot_list_requests x where x.actor_id=p_actor and x.request_key=p_key) then
   raise exception using errcode='23505',message='SETUP_KEY_CONFLICT';end if;
@@ -23367,7 +23367,7 @@ end $$;
 
 -- The replaced functions keep their owner and their grants. The new ones have no caller from outside.
 revoke all on function list_internal.named_bottle(uuid,uuid,jsonb,uuid),list_internal.name_key(text),list_internal.target_valid(jsonb),
- list_internal.price_standing(uuid,uuid,uuid[],timestamptz),list_internal.request_before_0186(jsonb),
- list_internal.answers_from_before_0186(public.pilot_list_requests,jsonb) from public,anon,authenticated,service_role;
+ list_internal.price_standing(uuid,uuid,uuid[],timestamptz),list_internal.request_before_0184(jsonb),
+ list_internal.answers_from_before_0184(public.pilot_list_requests,jsonb) from public,anon,authenticated,service_role;
 
 notify pgrst,'reload schema';

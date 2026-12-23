@@ -1,4 +1,4 @@
--- 0186 corrections to the wine list and its prices. Run as postgres against the bootstrapped candidate; rollback-only.
+-- 0184 corrections to the wine list and its prices. Run as postgres against the bootstrapped candidate; rollback-only.
 -- Synthetic data only. Rows of an earlier moment are written directly, as 0181 would have left them.
 \set AUTOCOMMIT off
 set local terroir.forward_suite = 'on';
@@ -69,7 +69,7 @@ insert into public.pilot_catalog_approvals(id,package_id,business_id,venue_id,so
  select case p when pg_temp.key(900) then pg_temp.key(910) else pg_temp.key(911) end,p,pg_temp.id('business'),pg_temp.id('venue'),'synthetic','fix',pg_temp.user_id(1) from unnest(array[pg_temp.key(900),pg_temp.key(904)]) p;
 insert into s_ids values('can',pg_temp.key(910)),('can-package',pg_temp.key(900)),('imported',pg_temp.key(911)),('imported-package',pg_temp.key(904));
 
--- What each row means: a row of 0181 as before, a row that replaced plans as 0186 says.
+-- What each row means: a row of 0181 as before, a row that replaced plans as 0184 says.
 select pg_temp.versions('alpha',201,array[[-3,-3,0],[-2,1,0],[-1,3,0]]);
 select pg_temp.versions('alpha',202,array[[-3,-3,0],[-2,1,0],[-1,3,1]]);
 select pg_temp.versions('alpha',203,array[[-5,-5,0],[-4,-1,0],[-3,2,1]]);
@@ -182,7 +182,7 @@ insert into s_results select 'removed',public.pilot_list_remove(pg_temp.key(30),
 select throws_ok($$select public.pilot_list_put_back(pg_temp.key(30),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('beta'))$$,'23505','SETUP_KEY_CONFLICT','nor is a removal''s key one for putting the wine back');
 select is(public.pilot_list_remove(pg_temp.key(30),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('beta')),pg_temp.r('removed')||'{"replayed":true}'::jsonb,'the same request still gets its answer');
 
--- A save whose answer was lost before 0186 is sent again by the page of after it, with the fields that are new. The
+-- A save whose answer was lost before 0184 is sent again by the page of after it, with the fields that are new. The
 -- answer is given only if those say what was so at that save. One key had been used for two actions.
 reset role;
 insert into s_results select 'line-'||p.pour_ml,jsonb_build_object('approvalId',pg_temp.id('alpha'),'serving','glass','pourMl',p.pour_ml,'expectedPriceId',p.previous_price_id,'expectedCurrentPriceId',p.previous_price_id,
@@ -198,7 +198,7 @@ select pg_temp.legacy('remove',50,jsonb_build_object('approvalId',pg_temp.id('be
 select pg_temp.legacy('replace',52,jsonb_build_object('approvalId',pg_temp.id('gamma'),'wine',pg_temp.wine('Gammar',2019,750)),jsonb_build_object('outcome','added','approvalId',pg_temp.id('magnum')));
 select pg_temp.legacy('replace',53,jsonb_build_object('approvalId',pg_temp.id('gamma'),'wine',pg_temp.wine('Gammar',2019,750)),jsonb_build_object('outcome','already_listed','approvalId',pg_temp.id('magnum')));
 set local role authenticated;
-select is(pg_temp.save(50,pg_temp.r('line-212')),'saved','a price save stored before 0186 gives its answer, not a key conflict and not a second save');
+select is(pg_temp.save(50,pg_temp.r('line-212')),'saved','a price save stored before 0184 gives its answer, not a key conflict and not a second save');
 select is(pg_temp.save(51,pg_temp.r('line-213')),'saved','so does one with a later start');
 select is(public.pilot_list_remove(pg_temp.key(50),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('beta'))->>'outcome','removed then','and the removal stored under the same key');
 select throws_ok($$select public.pilot_list_put_back(pg_temp.key(50),pg_temp.id('business'),pg_temp.id('venue'),pg_temp.id('beta'))$$,'23505','SETUP_KEY_CONFLICT','a third action under that key is refused');
@@ -209,7 +209,7 @@ select throws_ok(format('select pg_temp.save(%s,pg_temp.r(%L)||%L::jsonb)',c.k,c
  (50,'line-212','{"timeZone":"Europe/Paris"}','so is a time zone without a later start'),
  (51,'line-213','{"timeZone":"America/New_York"}','so is another time zone'),
  (51,'line-213','{"timeZone":"No/Where"}','so is one that does not exist')) c(k,line,more,label);
-select throws_ok($$select pg_temp.save(10,(pg_temp.line(150,'1000',null)||'{"expectedPriceId":null}'::jsonb)-'expectedCurrentPriceId'-'timeZone')$$,'23505','SETUP_KEY_CONFLICT','a save of after 0186 does not answer the request of before it');
+select throws_ok($$select pg_temp.save(10,(pg_temp.line(150,'1000',null)||'{"expectedPriceId":null}'::jsonb)-'expectedCurrentPriceId'-'timeZone')$$,'23505','SETUP_KEY_CONFLICT','a save of after 0184 does not answer the request of before it');
 select is(pg_temp.replace_with(52,'gamma',pg_temp.wine('Gammar',2019,750),'{"state":"new"}')->>'outcome','added','a replacement gives its answer too');
 select is(pg_temp.replace_with(53,'gamma',pg_temp.wine('Gammar',2019,750),jsonb_build_object('state','listed','approvalId',pg_temp.id('magnum')))->>'outcome','already_listed','also one with a wine that was listed');
 select throws_ok(format('select pg_temp.replace_with(%s,%L,pg_temp.wine(%L,2019,750),%L)',c.k,'gamma',c.wine,c.target),'23505','SETUP_KEY_CONFLICT',c.label) from (values
