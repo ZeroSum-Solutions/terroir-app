@@ -72,7 +72,7 @@ describe("collection forms", () => {
     expect(problemOf(producer)).toBe("Enter the producer.");
     expect(document.activeElement).toBe(producer);
     expect(sent).toHaveLength(0);
-    expect(Object.keys(JSON.parse(localStorage.getItem(`${base}:form`)!)).sort()).toEqual(Object.keys(savedForm).sort());
+    expect(Object.keys(JSON.parse(localStorage.getItem(`${base}:form`)!)).sort()).toEqual([...Object.keys(savedForm).filter(name => name !== "lastConfirmedKey"), "entries", "recorded"].sort());
     await type(producer, "Grower");
     expect(flagged(container)).toEqual([]);
     expect(producer.getAttribute("aria-describedby")).toBeNull();

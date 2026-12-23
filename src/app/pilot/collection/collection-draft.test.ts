@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { collectionIdSchema, collectionRequestSchema } from "@/domains/pilot/collection/contract";
-import { blankForm, nextEntryId, recordedEntry, withoutRecorded, type CollectionForm } from "./collection-draft";
+import { blankForm, nextEntryId, readSavedForm, recordedEntry, withoutRecorded, type CollectionForm } from "./collection-draft";
 import { checkCollectionStep, type CollectionStep } from "./collection-form-check";
 
 const id = (n: number) => `00000000-0000-0000-0000-${n.toString().padStart(12, "0")}`;
@@ -45,5 +45,21 @@ describe("the next entry's id", () => {
     expect(withoutRecorded(form, [{ id: first, values: values(2) }, { id: second, values: values(3) }])).toMatchObject({ kept: false, cleared: true, form: { count: "1", entries: { add: third } } });
     expect(withoutRecorded(form, [{ id: second, values: values(2) }], [first])).toMatchObject({ kept: true, form: { count: "3", entries: { add: third } } });
     expect(withoutRecorded(form, [], [first])).toMatchObject({ kept: false, cleared: false, form: { count: "3", entries: { add: second } } });
+  });
+});
+
+describe("a form saved before entries had ids", () => {
+  const earlier = JSON.stringify({ producer: "", wine: "", vintage: "", volume: "750", source: "", consent: false, locationName: "Rack", parent: "", locationKind: "personal_cellar", packageId: "", count: "1", addLocation: "", lastConfirmedKey: "" });
+  const none = () => null;
+
+  it("takes the ids another window wrote first", () => {
+    const theirs = JSON.stringify({ ...blankForm(), locationName: "Rack", recorded: [] }), setItem = vi.fn();
+    expect(readSavedForm({ getItem: () => theirs, setItem }, "form", earlier, none)).toEqual({ raw: theirs, form: JSON.parse(theirs), kept: true });
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it("is not kept when the device didn't really store it", () => {
+    expect(readSavedForm({ getItem: () => earlier, setItem: () => { throw new Error("full"); } }, "form", earlier, none)).toMatchObject({ raw: earlier, kept: false });
+    expect(readSavedForm({ getItem: () => earlier, setItem: () => {} }, "form", earlier, none)).toMatchObject({ raw: earlier, kept: false });
   });
 });

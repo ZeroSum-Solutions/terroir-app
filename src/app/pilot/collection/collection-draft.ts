@@ -55,16 +55,35 @@ export function mergeRecorded(...lists: RecordedEntry[][]): RecordedEntry[] {
 }
 
 /** Reads a saved form. `last` is the last change sent from this device: a form without ids may hold exactly that entry. */
-export function readForm(raw: string, last: () => CollectionRequest | null): CollectionForm {
+function readForm(raw: string, last: () => CollectionRequest | null): { form: CollectionForm; earlier: boolean } {
   const value: unknown = JSON.parse(raw), current = formSchema.safeParse(value);
-  if (current.success) return current.data;
+  if (current.success) return { form: current.data, earlier: false };
   const { lastConfirmedKey, ...draft } = earlierFormSchema.parse(value);
   const form: CollectionForm = { ...blankForm(), ...draft, recorded: [] }, sent = last();
-  if (!sent || sent.operationKey === lastConfirmedKey) return form;
+  if (!sent || sent.operationKey === lastConfirmedKey) return { form, earlier: true };
   const { command } = sent, step = STEPS.find(name => name === command.kind);
   const sameSource = !("sourceRef" in command) || command.sourceRef === draft.source.trim() && draft.consent;
   if (step && sameSource && stepValues(step, form) === commandValues(command)) form.entries[step] = sent.operationKey;
-  return form;
+  return { form, earlier: true };
+}
+/**
+ * Reads a saved form. One without ids is written back with its ids at once, so a second window reads the same ids.
+ * `kept` is false when that couldn't be done: other windows can't know the ids then, so nothing may be sent under them.
+ */
+export function readSavedForm(storage: Pick<Storage, "getItem" | "setItem">, key: string, raw: string, last: () => CollectionRequest | null): { raw: string; form: CollectionForm; kept: boolean } {
+  for (;;) {
+    const { form, earlier } = readForm(raw, last);
+    if (!earlier) return { raw, form, kept: true };
+    const next = JSON.stringify(form);
+    let now: string | null;
+    try {
+      now = storage.getItem(key);
+      if (now === raw) { storage.setItem(key, next); now = storage.getItem(key); }
+    } catch { return { raw, form, kept: false }; }
+    if (now === next) return { raw: next, form, kept: true };
+    if (now === null || now === raw) return { raw, form, kept: false };
+    raw = now; // Another window saved in between. Its form counts.
+  }
 }
 
 /**

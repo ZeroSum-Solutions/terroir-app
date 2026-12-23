@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CollectionRequest, CollectionWorkspace } from "@/domains/pilot/collection/contract";
 import { collectionStorageKey, readCollectionJournal } from "@/domains/pilot/collection/recovery";
-import { blankForm, mergeRecorded, readForm, recordedEntry, sameValues, takeEntries, withoutRecorded, type CollectionForm, type RecordedEntry } from "./collection-draft";
+import { blankForm, mergeRecorded, readSavedForm, recordedEntry, sameValues, takeEntries, withoutRecorded, type CollectionForm, type RecordedEntry } from "./collection-draft";
 import { collectionDraftRepairFailure, preserveAndResetCollectionDraft } from "./draft-repair";
 
 const FULL = "This device can’t save your changes, so nothing can be sent.";
@@ -39,9 +39,9 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
   const refused = useRef<string[]>([]);
   const key = `${collectionStorageKey(data.actorUserId, data.scope.tenantId, data.scope.actorId)}:form`;
   const { actorUserId, scope: { actorId, tenantId } } = data;
-  const read = useCallback((raw: string) => readForm(raw, () => {
+  const read = useCallback((raw: string) => readSavedForm(localStorage, key, raw, () => {
     try { const journal = readCollectionJournal(localStorage, { actorUserId, scope: { actorId, tenantId } }); return journal && journal.status !== "rejected" ? journal.request : null; } catch { return null; }
-  }), [actorUserId, actorId, tenantId]);
+  }), [key, actorUserId, actorId, tenantId]);
   const show = useCallback((form: CollectionForm) => { mine.current = form; setDraft(form); }, []);
   const cannotRead = useCallback((raw: string | null) => {
     unreadableRaw.current = raw ?? undefined; setHasUnreadableRaw(raw !== null); setUnreadable(true); setBlocked(true); setReady(false); setOther(null); setNotice(UNREADABLE);
@@ -56,7 +56,11 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
     let raw: string | null, newer: CollectionForm | null = null;
     try { raw = localStorage.getItem(key); } catch { setOther(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
     if (raw !== null && raw !== saved.current.raw) {
-      try { newer = read(raw); } catch { cannotRead(raw); return { state: "unreadable" }; }
+      try {
+        const found = read(raw);
+        if (!found.kept) { setOther(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
+        raw = found.raw; newer = found.form;
+      } catch { cannotRead(raw); return { state: "unreadable" }; }
     }
     const recorded = mergeRecorded(newer?.recorded ?? [], wanted.recorded, seen.current);
     const strip = (form: CollectionForm) => withoutRecorded(form, recorded, refused.current);
@@ -84,8 +88,10 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
     let raw: string | null = null;
     try {
       raw = localStorage.getItem(key);
-      const form = raw === null ? { ...blankForm(), recorded: [] } : read(raw);
-      saved.current = { raw, form }; show(form); works(); return true;
+      const found = raw === null ? { raw, form: { ...blankForm(), recorded: [] }, kept: true } : read(raw);
+      saved.current = found; show(found.form);
+      if (!found.kept) { setBlocked(true); setNotice(FULL); return false; }
+      works(); return true;
     } catch { cannotRead(raw); return false; }
   }, [cannotRead, key, read, show, works]);
   const waiting = useRef(false);

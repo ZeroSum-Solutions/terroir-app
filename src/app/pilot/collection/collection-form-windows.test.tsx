@@ -345,6 +345,22 @@ describe("a form saved by the version before this one", () => {
     expect(adds()).toHaveLength(1);
   });
 
+  it("is written back with its ids when it is read, so two windows that both change it still record the bottles once", async () => {
+    save({}); const a = await openWindow(), kept = stored().entries; expect(kept.add).toMatch(/^[0-9a-f-]{36}$/); const b = await openWindow(); expect(stored().entries).toEqual(kept);
+    await type(field(a, "Place name"), "Rack"); await type(field(b, "Producer"), "Grower"); expect(question(b)).not.toBeNull();
+    const answer = answerLater(); await press(a, "Add these bottles"); await press(b, KEEP_MINE); await answer();
+    expect(sent[0].operationKey).toBe(kept.add); expect(bottles(a)).toEqual(EMPTY);
+    await press(b, "Add these bottles"); await press(b, "Add these bottles"); expect(adds()).toHaveLength(1); expect(bottles(b)).toEqual(EMPTY);
+  });
+
+  it("sends nothing until it could be written back with its ids", async () => {
+    save({}); const before = localStorage.getItem(formKey), device = formCannotBeSaved(), a = await openWindow();
+    expect(bottles(a)).toEqual(TWO); expect(a.textContent).toContain("This device can’t save your changes, so nothing can be sent."); expect(button(a, "Add these bottles").disabled).toBe(true);
+    await act(async () => step3(a).requestSubmit()); expect(sent).toHaveLength(0); expect(localStorage.getItem(formKey)).toBe(before);
+    device.recover(); const b = await openWindow(), kept = stored().entries; await press(a, "Try saving again");
+    expect(stored().entries).toEqual(kept); await press(a, "Add these bottles"); await press(b, "Add these bottles"); expect(adds()).toHaveLength(1);
+  });
+
   it("clears bottles that were recorded just before the update", async () => {
     save({}); settle("confirmed");
     expect(bottles(await openWindow())).toEqual(EMPTY);
