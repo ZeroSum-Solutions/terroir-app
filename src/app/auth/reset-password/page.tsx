@@ -12,7 +12,7 @@ async function setNewPassword(formData: FormData) {
   const password = String(formData.get("password") ?? "");
   const confirm = String(formData.get("confirm") ?? "");
 
-  if (password.length < 6 || password.length > 256) {
+  if (password.length < 8 || password.length > 256) {
     redirect("/auth/reset-password?error=invalid_password");
   }
   if (password !== confirm) {
@@ -71,10 +71,10 @@ export default async function ResetPasswordPage({
               name="password"
               autoComplete="new-password"
               required
-              minLength={6}
+              minLength={8}
               maxLength={256}
               aria-describedby={error ? "reset-password-error" : undefined}
-              placeholder="At least 6 characters"
+              placeholder="At least 8 characters"
               className={inputClassName}
             />
           </label>
@@ -88,7 +88,7 @@ export default async function ResetPasswordPage({
               name="confirm"
               autoComplete="new-password"
               required
-              minLength={6}
+              minLength={8}
               maxLength={256}
               aria-describedby={error ? "reset-password-error" : undefined}
               placeholder="Enter the same password"
