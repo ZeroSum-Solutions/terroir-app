@@ -49,6 +49,7 @@ const CANDIDATE_API_METHODS = new Map<string, ReadonlySet<string>>([
   ["/api/pilot/purchasing", new Set(["GET"])],
   ["/api/pilot/brief", new Set(["GET"])],
   ["/api/pilot/places", new Set(["GET", "POST"])],
+  ["/api/pilot/places/batch", new Set(["POST"])],
   ["/api/pilot/collection", new Set(["GET", "POST"])],
   ["/api/pilot/collection/export", new Set(["GET"])],
   ["/api/pilot/collection/photo", new Set(["GET", "POST"])],

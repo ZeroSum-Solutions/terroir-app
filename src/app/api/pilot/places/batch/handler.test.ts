@@ -6,10 +6,10 @@ vi.mock("@/adapters/pilot/batch-move", async (original) => ({ ...await original<
 import { BatchCommandError, type BatchFailure } from "@/adapters/pilot/batch-move";
 import { batchReceipt, moveRequest } from "@/domains/custody/batch-move.test-helper";
 import { id, scope, user } from "@/domains/custody/venue-place.fixtures.test-helper";
-import { postPlacesBatch } from "./handler";
+import { POST } from "./route";
 
 const context = { kind: "resolved", actorUserId: user, scope, client: {}, context: {} };
-const post = (value: unknown = moveRequest) => postPlacesBatch(new Request("http://localhost/api/pilot/places/batch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) }));
+const post = (value: unknown = moveRequest) => POST(new Request("http://localhost/api/pilot/places/batch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) }));
 beforeEach(() => { vi.resetAllMocks(); mocks.context.mockResolvedValue(context); mocks.commit.mockResolvedValue(batchReceipt(moveRequest)); });
 
 describe("POST /api/pilot/places/batch", () => {
