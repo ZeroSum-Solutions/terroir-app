@@ -14,7 +14,7 @@ export type SaveStop = {
   sourceRow: number; message: string;
   /** This browser failed to keep something, so nothing more may be sent until that is settled. */
   unkept: boolean;
-  /** Sending the same request again can't help, and it may be in stock: the person has to look at past receipts. */
+  /** The request was refused, but an earlier try may be in stock: past receipts help the person see whether it came in. */
   stuck: boolean;
 };
 export type SaveRefusal = { sourceRow: number; message: string };

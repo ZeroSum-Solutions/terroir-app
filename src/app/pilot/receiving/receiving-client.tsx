@@ -41,7 +41,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
   const receiving = useReceiving(initialScope);
   const {
     context, query, setQuery, lookup, attempt, cost, delivery, notice, recorded, busy, pending, recoveryBlocked, interacted, selectingKey,
-    selectContext, reloadContext, retryCheckingAccess, accessSuspended, search, confirm, chooseCandidate, receiveAnother, listSave, saveList, reopenListRow, resetListSave, costOpen,
+    selectContext, reloadContext, retryCheckingAccess, accessSuspended, search, confirm, chooseCandidate, receiveAnother, listSave, saveList, resetListSave, costOpen,
   } = receiving;
   const guard = useAnswerGuard();
   const access = useReceiveAccess(context.kind === "ready" && !accessSuspended ? context.scope : null);
@@ -128,7 +128,7 @@ function ReceivingSession({ initialScope }: ReceivingProps) {
         <h2 className="text-control font-medium text-ink-soft" id="receiving-more-heading">Whole delivery or past receipts</h2>
         <div className={styles.csvReview}>
           <CsvReview delivery={delivery} onClear={receiveAnother} canClose={() => cost.canLeave() && delivery.canLeave()} guarded={guarded}
-            locked={listLocked} list={{ scope, progress: listSave, save: saveList, reopen: reopenListRow, reset: resetListSave, costOpen }} />
+            locked={listLocked} list={{ scope, progress: listSave, save: saveList, reset: resetListSave, costOpen }} />
         </div>
         {history}
         {access.kind === "known" && access.canReceive ? null : <button type="button" className="inline-flex min-h-11 items-center text-control text-ink-soft underline focus-ring disabled:text-ink-disabled" disabled={busy || guarded} onClick={() => void reloadContext()}>Check my access again</button>}

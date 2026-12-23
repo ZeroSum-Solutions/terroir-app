@@ -145,7 +145,7 @@ describe("receiving a whole delivery", () => {
   it("shows every past receipt of a stuck row's wine, or none at all", async () => {
     answers = ["lost", "conflict"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await click("Send row 2 again, then save the other 2");
     past = [{ packageId: id(401), sourceRef: "INV-7" }, ...newer(60), ...newer(200, 402)]; failFrom((cursor) => cursor !== null); await click("Look at past receipts for row 2");
-    expect(text()).toContain("so the row stays as it is"); expect(find("Open row 2 for changes")).toBeUndefined();
+    expect(text()).toContain("Past receipts can’t be read right now"); expect(container.querySelector("[data-stuck-row] li")).toBeNull();
     failFrom(() => false); await click("Look at past receipts for row 2"); expect(container.querySelectorAll("[data-stuck-row] li")).toHaveLength(61); expect(container.querySelector("[data-stuck-row]")!.textContent).toContain("6 bottles under INV-7");
   });
   it("says so when past receipts can't be read", async () => {
@@ -192,16 +192,19 @@ describe("a delivery the server or the list says no to", () => {
     answers = ["never arrived", "not approved"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await click("Send row 2 again, then save the other 2");
     expect(stock.size).toBe(2); expect(text()).toContain("2 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet");
   });
-  it.each(["conflict", "invalid"] as const)("lets the person open a waiting row that is refused as %s only after past receipts are shown, and sends nothing by itself", async (kind) => {
+  it.each(["conflict", "invalid"] as const)("keeps a waiting row that is refused as %s under its own key, says it is unanswered, and only sends the same request again", async (kind) => {
     answers = ["lost", kind]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await click("Send row 2 again, then save the other 2");
-    expect(outcome()).toContain("may already be in stock"); expect(find("Send row 2 again, then save the other 2")).toBeUndefined(); expect(find("Open row 2 for changes")).toBeUndefined();
-    past = null; await click("Look at past receipts for row 2"); expect(text()).toContain("so the row stays as it is"); expect(find("Open row 2 for changes")).toBeUndefined();
+    expect(outcome()).toContain("may already be in stock");
+    past = null; await click("Look at past receipts for row 2"); expect(text()).toContain("Past receipts can’t be read right now");
     past = [{ packageId: id(401), sourceRef: "INV-7" }, { packageId: id(402), sourceRef: "INV-1" }]; await click("Look at past receipts for row 2");
-    expect(container.querySelector("[data-stuck-row]")!.textContent).toContain("6 bottles under INV-7"); expect(container.querySelector("[data-stuck-row]")!.textContent).not.toContain("INV-1");
-    await click("Open row 2 for changes"); expect(posts).toHaveLength(2); expect(text()).toContain("0 waiting for an answer · 3 not saved yet"); expect(container.querySelector("[data-stuck-row]")).toBeNull();
-    await reload(); expect(text()).toContain("0 waiting for an answer · 3 not saved yet");
-    await tick("Row 2:"); await click("Check 1 wine before saving"); expect(container.querySelector("[data-repeat-invoice]")!.textContent).toContain("Already received under INV-7");
-    await click("Save 1 wine to stock"); expect(posts).toHaveLength(3); expect(posts[2].operationKey).not.toBe(posts[0].operationKey);
+    expect(find("Open row 2 for changes")).toBeUndefined();
+    const stuck = () => container.querySelector("[data-stuck-row]")!.textContent; expect(stuck()).toContain("6 bottles under INV-7"); expect(stuck()).not.toContain("INV-1"); expect(stuck()).toContain("Row 2 is still unanswered");
+    expect(posts).toHaveLength(2); expect(text()).toContain("1 waiting for an answer · 2 not saved yet");
+    await click("Send row 2 again, then save the other 2"); expect(posts[2]).toEqual(posts[0]); expect([...stock.values()].filter((body) => body.packageId === id(401))).toHaveLength(1);
+  });
+  it("still holds that row, with its own request, after a reload", async () => {
+    answers = ["lost", "conflict"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); await click("Send row 2 again, then save the other 2"); await reload();
+    expect(text()).toContain("1 waiting for an answer · 2 not saved yet"); await click("Send row 2 again"); expect(posts[2]).toEqual(posts[0]);
   });
   it("reads past receipts again when the person presses save, and asks once more when something new turned up", async () => {
     await load(invoice); await checkAll(); expect(container.querySelector("[data-repeat-invoice]")).toBeNull();

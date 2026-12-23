@@ -12,7 +12,7 @@ import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/
 import { isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
-import { rechooseRefused, releaseRow, reopenRow } from "./delivery-list/release-row";
+import { rechooseRefused, releaseRow } from "./delivery-list/release-row";
 import { clearSetupStorage } from "../setup/setup-api";
 import { completePendingReceipt, preparePendingReceipt, readPendingReceipt, type PendingReceipt } from "./pending-receipt";
 
@@ -368,17 +368,8 @@ export function useReceiving(initialScope?: Selection) {
     }
   }
 
-  /** Opens a row whose request can't be taken as it is, after the person looked at the past receipts. Nothing is sent. */
-  function reopenListRow(id: string) {
-    const row = delivery.draft?.rows.find(item => item.id === id);
-    if (!scope || row?.status !== "prepared" || recoveryBlocked || costBlocked || costOpen || selectingRef.current || workingRef.current !== null) return false;
-    setListSave(null);
-    if (reopenRow(scope, delivery, row, () => setPending(null))) return true;
-    setRecoveryBlocked(true); setNotice("This browser couldn’t open that row for changes. Reload this page before saving more."); return false;
-  }
-
   return {
-    listSave, saveList, reopenListRow, resetListSave: () => { if (workingRef.current === null) setListSave(null); }, costOpen, context: access === "checking" ? { kind: "loading" as const } : access === "unavailable" ? { kind: "unavailable" as const } : context, accessSuspended: access !== "verified", retryCheckingAccess: verifyReceivingAccess, query, setQuery: (query: string) => edit({ query, attempt: null }), lookup, attempt,
+    listSave, saveList, resetListSave: () => { if (workingRef.current === null) setListSave(null); }, costOpen, context: access === "checking" ? { kind: "loading" as const } : access === "unavailable" ? { kind: "unavailable" as const } : context, accessSuspended: access !== "verified", retryCheckingAccess: verifyReceivingAccess, query, setQuery: (query: string) => edit({ query, attempt: null }), lookup, attempt,
     packageCount, setPackageCount: (packageCount: string) => edit({ packageCount }), sourceRef, setSourceRef: (sourceRef: string) => edit({ sourceRef }),
     chooseCandidate, chooseAdded, tell,
     getCurrentReview: () => ({ product: draftRef.current?.query ?? "", packageCount: draftRef.current?.packageCount ?? "", sourceRef: draftRef.current?.sourceRef ?? "" }),

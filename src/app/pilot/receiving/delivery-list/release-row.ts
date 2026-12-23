@@ -7,8 +7,8 @@ import { refusal } from "./save-run";
 type Rows = Pick<ReturnType<typeof useDeliveryReview>, "changeRows">;
 
 /**
- * Opens a prepared row for changes again. The caller must know that nothing is in stock under the row's operation key,
- * or give the row a new one with `reopenRow`. The browser's copy of the request goes first: a copy left behind for a
+ * Opens a prepared row for changes again. The caller must know that nothing is in stock under the row's operation key: a
+ * person who saw no past receipt does not know that, because the request may still be on its way. The browser's copy of the request goes first: a copy left behind for a
  * row that is open again would stop the whole list. `rechoose` also takes away a wine that can't be saved any more. That is
  * a second write, because storage takes a prepared row back only exactly as it was.
  */
@@ -19,11 +19,6 @@ export function releaseRow(scope: PilotScopeView, delivery: Rows, row: { id: str
   cleared();
   return delivery.changeRows([row.id], (item) => item.status === "prepared" ? releaseDeliveryRow(item) : item)
     && (!rechoose || delivery.changeRows([row.id], (item) => editDeliveryRow(item, { candidate: null, operationKey: null })));
-}
-
-/** For a request the ledger will never take as it is: the person looked at the past receipts first. A later save is a new request, never the old one. */
-export function reopenRow(scope: PilotScopeView, delivery: Rows, row: { id: string; operationKey: string | null }, cleared: () => void): boolean {
-  return releaseRow(scope, delivery, row, cleared) && delivery.changeRows([row.id], (item) => editDeliveryRow(item, { operationKey: crypto.randomUUID() }));
 }
 
 /**
