@@ -1,6 +1,8 @@
 import { parseLookup, type LookupRequest } from "./lookups/parse-lookup";
 import { COUNT_VERB, parseGuidedIntent, type GuidedIntent } from "./parse-intent";
 import { parseReceivingIntent, type ReceivingIntentDraft } from "./receiving/receiving-handler";
+import { ungroupNumbers } from "./receiving/said-amount";
+import { namesNothing } from "./receiving/same-name";
 import { isVarianceQuestion } from "./variance";
 import { parseWineQuestion, speaksFirst } from "./wine-finder/parse-wine-question";
 
@@ -28,6 +30,6 @@ export function parseRequest(text: string): GuidedRequest {
   if (isVarianceQuestion(text)) return { kind: "variance" };
   if (HOW_MANY_LEFT.test(text) || IN_STOCK.test(text)) return parseGuidedIntent(text.replace(FROM_DELIVERY, ""));
   const receipt = parseReceivingIntent(text);
-  if (RECEIVED_NUMBER.test(text) || (receipt && NO_WINE.test(receipt.wineQuery))) return { kind: "receive_unnamed" };
+  if (RECEIVED_NUMBER.test(ungroupNumbers(text)) || (receipt && !receipt.refusal && (NO_WINE.test(receipt.wineQuery) || namesNothing(receipt.wineQuery)))) return { kind: "receive_unnamed" };
   return receipt ?? parseLookup(text) ?? parseGuidedIntent(text);
 }

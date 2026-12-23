@@ -22,7 +22,6 @@ const ARTICLES = new Set(["the", "our", "my", "a", "an"]);
 /** "In total" and "at hand" name no place. */
 const NO_PLACE = new Set(["all", "total", "stock", "hand", "here", "there"]);
 const TO_A_PLACE = /\b(?:in|into|to|at|on|onto)(?: (?:the|our|my|a|an))?$/;
-const REF = /\b(?:ref(?:erence)?|invoice|inv|purchase\s+order|po)\b\s*(?:(?:number|no|is|was)\b\.?\s*|[:#]\s*)*([a-z0-9._/-]*\d[a-z0-9._/-]*)/i;
 
 /** "Bin 389" said as what was counted, when no listed place has that name: a wine. */
 export function namesBin(text: string, options: readonly Option[]): boolean {
@@ -131,11 +130,7 @@ const withoutApostrophes = (text: string) => text.replace(/\bI['’](?:d|m|ve|ll
 
 function readPart(text: string, reading: Reading): Answer | null {
   const answer = blank();
-  let rest = text.replace(/\bnon[\s-]*vintage\b/gi, " NV ");
-  if (reading.about === "receive") {
-    const ref = REF.exec(rest);
-    if (ref) { answer.sourceRef = ref[1].slice(0, 64); rest = rest.replace(ref[0], " "); }
-  }
+  const rest = text.replace(/\bnon[\s-]*vintage\b/gi, " NV ");
   const size = takeSize(rest);
   const kind = takeKind(size.rest, reading.options);
   // While ml is counted, "750 ml" may be the bottle's size or what is left in it.

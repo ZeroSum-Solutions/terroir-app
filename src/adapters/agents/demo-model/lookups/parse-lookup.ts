@@ -73,15 +73,15 @@ function parseCatalog(text: string): CatalogRequest | null {
   const found = CAN_RECEIVE.exec(text) ?? ON_LIST.exec(text);
   if (!found) return null;
   // The vintage and the size come out first, so neither is ever taken for an amount.
-  const { wineQuery: named, vintage, volumeMl } = parseWineDetails(found[1], false);
+  const { wineQuery: named, vintage, volumeMl, oddSize } = parseWineDetails(found[1]);
   const lead = AMOUNT_LEAD.exec(named)!;
   const { packageKind } = parseUnitToken(lead[1]);
   // "A magnum of Chablis" leaves "of Chablis" once the size is out.
   const wineQuery = named.slice(lead[0].length).replace(/^(?:\d+\s+)?of\s+/i, "");
   // "Can we receive cans?" says what is wanted; "a bottle of this" doesn't.
-  const unnamed = UNNAMED.test(wineQuery) && vintage === undefined && volumeMl === undefined && !(wineQuery === "" && packageKind !== undefined);
+  const unnamed = UNNAMED.test(wineQuery) && vintage === undefined && volumeMl === undefined && oddSize === undefined && !(wineQuery === "" && packageKind !== undefined);
   return { kind: "catalog", unnamed, details: { wineQuery: UNNAMED.test(wineQuery) ? "" : wineQuery,
-    ...(vintage === undefined ? {} : { vintage }), ...(volumeMl === undefined ? {} : { volumeMl }), ...(packageKind ? { packageKind } : {}) } };
+    ...(vintage === undefined ? {} : { vintage }), ...(volumeMl === undefined ? {} : { volumeMl }), ...(oddSize === undefined ? {} : { oddSize }), ...(packageKind ? { packageKind } : {}) } };
 }
 
 function parseHistory(text: string): HistoryRequest | null {

@@ -2,8 +2,8 @@ import type { ModelInput, ModelStep } from "@/domains/agents/model";
 import type { CatalogSearchOutput } from "@/domains/agents/tools/catalog-search";
 import { fitEntries, fitReply } from "../fit-reply";
 import { wineWithKind } from "../follow-up/options";
-import { fitsWords } from "../follow-up/words";
 import { CATALOG_TOOL_NAME, catalogDataSchema, PLURAL_KIND } from "../receiving/receiving-handler";
+import { fitsName } from "../receiving/same-name";
 import type { CatalogRequest } from "./parse-lookup";
 import { MAX_LOOKUP_REPLY_CHARS, runLookup, say } from "./run-lookup";
 
@@ -26,7 +26,7 @@ function answer(data: CatalogSearchOutput, truncated: boolean, { details }: Cata
   // A yes needs the list to hold what was asked. A near miss is shown as one.
   const agrees = (wine: CatalogSearchOutput["wines"][number]) => (details.vintage === undefined || wine.vintage === details.vintage)
     && (details.volumeMl === undefined || wine.volumeMl === details.volumeMl) && (details.packageKind === undefined || wine.packageKind === details.packageKind);
-  const exact = data.wines.filter((wine) => agrees(wine) && (data.match === "all" || fitsWords(wine.wine, details.wineQuery ?? "")));
+  const exact = data.wines.filter((wine) => agrees(wine) && (data.match === "all" || !details.wineQuery || fitsName(wine.wine, details.wineQuery)));
   const wines = exact.length > 0 ? exact : data.wines;
   if (exact.length === 1 && !cut) {
     const how = canReceive ? [`When it arrives, say “Receive 6 ${PLURAL_KIND[wines[0].packageKind] ?? "bottles"} of” and its name, with your own number.`] : access;
@@ -42,7 +42,8 @@ function answer(data: CatalogSearchOutput, truncated: boolean, { details }: Cata
 /** Says whether a wine can be received. It only looks: nothing is prepared, whatever amount was named. */
 export function handleCatalogStep(input: ModelInput, request: CatalogRequest): ModelStep {
   if (request.unnamed) return say("Say the wine’s name, such as “Can we receive Nebbiolo?”.");
-  const { wineQuery, ...fields } = request.details;
+  const { wineQuery, oddSize, ...fields } = request.details;
+  if (oddSize !== undefined) return say(`No wine comes in a size of “${oddSize}”, so it can’t be received. Ask again with the right size.`);
   return runLookup(input, {
     tool: CATALOG_TOOL_NAME, callId: "guided-list-1", data: catalogDataSchema, toolInput: { ...(wineQuery ? { query: wineQuery } : {}), ...fields }, what: "your wine list",
     answer: (data, truncated) => answer(data, truncated, request, input.context.actor.capabilities.includes("can_receive")),

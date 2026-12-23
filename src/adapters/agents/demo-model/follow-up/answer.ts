@@ -19,7 +19,6 @@ export type Answer = {
   codes: string[];
   volumeMl?: number;
   kind?: ReceivingPackageKind;
-  sourceRef?: string;
   yes: boolean;
   no: boolean;
   /** What it says the wine is not: "not the 2019". */
@@ -83,7 +82,7 @@ export function readAnswer(text: string, reading: Reading): ReadAnswer | null {
   if (SAYS_NO.test(text) || (answer.yes && /\bno\b/i.test(text))) answer.no = true;
   if (/^\s*(?:yes|yeah|yep)\b/i.test(text)) answer.yes = true;
   if (answer.problem === "unclear" && reading.inMl) answer.problem = "unclear_ml";
-  if (!read.amount && !identifies(answer) && !answer.yes && !answer.rejects && !answer.problem && answer.sourceRef === undefined) return null;
+  if (!read.amount && !identifies(answer) && !answer.yes && !answer.rejects && !answer.problem) return null;
   return read;
 }
 

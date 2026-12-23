@@ -135,8 +135,8 @@ describe("a place said with a delivery", () => {
 
   it("does not let a place in an answer find a wine", async () => {
     const { said, sent } = await talk(listing(BAROLO, BAROLO_NEW), "Receive 6 bottles of Barolo", "the 2019 in the bar", "2019");
-    expect(said[1]).toMatch(/^Nothing there fits that answer\. Which one arrived\?/);
-    expect(sent).toEqual([expect.objectContaining({ packageId: id(207) })]);
+    expect(said[1]).toMatch(/^Every delivery is recorded in Venue stock .* say the whole delivery again without “in the bar”\./);
+    expect(sent).toEqual([]);
   });
 });
 
