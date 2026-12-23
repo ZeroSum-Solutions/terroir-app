@@ -63,6 +63,7 @@ describe("which questions are about finding a wine", () => {
     "What wine goes with shrimp for a guest who can't have shellfish?", "What goes with lamb for a guest who can't have nuts?", "I'm looking for a vegan Syrah", "Is the Syrah suitable for a vegan diet?", "a red for my vegan sister",
     "What can someone who is expecting drink?", "Is the Syrah OK with warfarin?", "A guest gets hives from red wine", "Which reds have no added SO2?", "Which red is safest for my guest?", "Is the Riesling OK for a 17 year old?",
     "How many bottles are vegan?", "Which kosher wines are in stock?", "Is the Kosher Red in stock safe for a nut allergy?", "Do we have anything gluten free in stock for a guest?", "Is the wine we received safe for someone with a nut allergy?",
+    "Which wines contain shellfish?", "Any fish in the Syrah?", "How many bottles in stock contain egg?", "There are traces of nuts in the Merlot",
   ])("sends %s to the check that refuses it, in the person's own words", (text) => {
     expect(parseRequest(text)).toEqual({ kind: "find_wines", query: text });
   });

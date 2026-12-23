@@ -1,5 +1,5 @@
 import { withoutPrices } from "@/adapters/agents/tools/wine-knowledge-port.prices";
-import { asksAboutHealthOrDiet, readOpenOnly } from "@/domains/agents/tools";
+import { asksAboutHealthOrDiet, asksWhatIsInAWine, readOpenOnly } from "@/domains/agents/tools";
 import { parseQuery, type Term } from "@/domains/wine-knowledge/parse-query";
 import { firmKind } from "@/domains/wine-knowledge/name-match";
 
@@ -85,7 +85,8 @@ const ASKS_WHETHER = new RegExp(`${LEAD}(?:which|what(?!(?:['’]?s|\\s+is)?\\s+
 
 /** Someone's health or diet. A wine named after it, counted, stocked or received, is not a question about it. */
 function asksHealth(text: string): boolean {
-  if (PAIRS.test(text)) return true;
+  // What is in a wine is refused however it is said: no stock count or delivery answers "traces of nuts in the Syrah".
+  if (PAIRS.test(text) || asksWhatIsInAWine(text)) return true;
   const asked = /\?\s*$/.test(text) || ASKS.test(text) || IS_ASKED.test(text) || SAYS_WHO.test(text) || WINE_FOR.test(text);
   if (!asked) return false;
   // Whatever is left once the names are gone is about a person: "safe", "allergic", "pregnant".

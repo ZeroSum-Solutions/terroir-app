@@ -1,3 +1,5 @@
+import { asksWhatIsInAWine } from "./ingredient-question";
+
 /**
  * Whether words ask what a wine means for someone's health or diet. Terroir
  * records none of that, so such a question is never answered with a wine: a
@@ -74,5 +76,5 @@ function dietIsAboutTheWine(text: string): boolean {
 }
 
 export function asksAboutHealthOrDiet(text: string): boolean {
-  return HEALTH.test(text) || ASKS_IF_SAFE.test(text) || YOUNG_PERSON.test(text) || dietIsAboutTheWine(text);
+  return HEALTH.test(text) || ASKS_IF_SAFE.test(text) || YOUNG_PERSON.test(text) || dietIsAboutTheWine(text) || asksWhatIsInAWine(text);
 }

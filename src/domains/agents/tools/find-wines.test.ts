@@ -87,7 +87,7 @@ describe("find_wines", () => {
     expect(await run(findings([row(1)]))).toMatchObject({ data: { matchedNotOpen: null } });
   });
 
-  it.each(["red safe for a shellfish allergy", "vegan white", "gluten free red", "white for a pregnant guest", "red without sulphites"])("lists no wine for %s, whoever asks", async (query) => {
+  it.each(["red safe for a shellfish allergy", "vegan white", "gluten free red", "white for a pregnant guest", "red without sulphites", "wines that contain shellfish", "wines made with fish", "whites that have oysters in them"])("lists no wine for %s, whoever asks", async (query) => {
     const result = await run(findings([row(1)], { leftOut: [left(1, "sources_disagree")] }), { query });
     expect(result).toMatchObject({ ok: true, data: { notAnswered: "health_or_diet", matched: 0, wines: [], leftOut: [], understood: [] } });
     expect(JSON.stringify(result)).not.toContain("Maker");

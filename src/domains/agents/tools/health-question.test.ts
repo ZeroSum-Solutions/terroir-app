@@ -12,6 +12,8 @@ describe("questions about health or diet", () => {
     "I'm looking for a vegan Syrah", "Which wines are suitable for a vegan diet?", "wine for a vegan family", "a red for my vegan sister", "vegan red with a burger",
     "What can someone who is expecting drink?", "white for a nursing mother", "Is the Syrah OK with warfarin?", "A guest gets hives from red wine, what else?", "a red for someone with kidney disease", "Which reds are egg white free?",
     "Which reds have no added SO2?", "Which red is safest for my guest?", "Is the Riesling OK for a 17 year old?", "Can my 16-year-old have the Merlot?", "a red for a teenager",
+    "Which wines contain shellfish?", "Which wines have fish in them?", "Any fish in the Syrah?", "Fish in Hill Red?", "Any wines with nuts?", "What wines are made with egg?", "Traces of milk in the Merlot?",
+    "Which wines contain fish and go with lamb?", "Shellfish: which wines contain it?", "Which of the wines we have have shellfish?",
   ])("knows %s", (text) => {
     expect(asksAboutHealthOrDiet(text)).toBe(true);
   });
@@ -22,6 +24,7 @@ describe("questions about health or diet", () => {
     "What goes with vegan red curry?", "a white for our vegan tasting menu", "What goes with steak and kidney pie?", "What goes with chicken liver?", "a 10 year old Barolo", "What goes with a 2 year old cheddar?",
     "We’re expecting 20 guests, which red?", "You can't go wrong with Syrah", "a guest who doesn't like oak", "I'm sick of Merlot",
     "What’s our stock health?", "How healthy is our stock?",
+    "Which wines contain Syrah?", "Which wines contain Syrah and go with lamb?", "wine for shellfish", "wine with fish", "We have oysters tonight, which white?", "Table 4 have fish, which white?", "Which bins have Oyster Bay?", "duck in a cherry sauce",
   ])("leaves %s alone", (text) => {
     expect(asksAboutHealthOrDiet(text)).toBe(false);
   });
