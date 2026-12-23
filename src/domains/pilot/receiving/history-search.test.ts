@@ -21,6 +21,25 @@ describe("search patterns", () => {
     }
   });
 
+  it("finds every accented letter typed without its accents, or with them put together another way", () => {
+    const missed: string[] = [];
+    for (const [from, to] of [[0xc0, 0x24f], [0x370, 0x52f], [0x1e00, 0x1fff]]) for (let code = from; code <= to; code += 1) {
+      const stored = String.fromCodePoint(code), apart = stored.normalize("NFD");
+      if (!/\p{L}/u.test(stored) || [...apart].length < 2 || [...apart][0] === "ſ") continue;
+      const bare = [...apart][0];
+      for (const typed of [bare, bare.toLowerCase(), bare.toUpperCase(), stored, apart, `${[...apart].slice(0, 2).join("").normalize("NFC")}`]) {
+        for (const name of [stored, apart]) if (!finds(typed, `x${name}x`)) missed.push(`${typed} ${name}`);
+      }
+    }
+    expect(missed).toEqual([]);
+  });
+
+  it.each([["Nguyen", "Nguyễn"], ["da lat", "Đà Lạt"], ["Bao Dai", "Bảo Đại"], ["hisn", "Ḥiṣn"], ["aegir", "Ǽgir"], ["Ǽgir", "Aegir"], ["Ǽgir", "Ægir"], ["Oland", "Ǿland"], ["Αρχη", "Ἀρχῆ"]])("typing %s finds %s", (typed, name) => {
+    for (const stored of [name, name.normalize("NFD")]) {
+      for (const { pattern } of historySearchPatterns(typed)!) expect(new RegExp(pattern, "iu").test(stored), pattern).toBe(true);
+    }
+  });
+
   it("reads joined letters both ways without losing accented pairs", () => {
     for (const [typed, name] of [["coeur", "Cœur"], ["cœur", "Coeur"], ["moet", "Moët"], ["noe", "Noé"], ["weissburgunder", "Weißburgunder"], ["weißburgunder", "Weissburgunder"], ["CŒUR", "cœur"]]) expect(finds(typed, name), typed).toBe(true);
   });
