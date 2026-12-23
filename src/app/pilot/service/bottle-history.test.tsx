@@ -90,9 +90,11 @@ describe("exact bottle history and bounded correction review", () => {
   it("puts a part-full open bottle back as open, and never calls it a whole bottle", async () => {
     const before = { ...bottle, status: "open" as const, remainingMl: 400, stateVersion: 1 };
     const after = { ...bottle, status: "closed" as const, remainingMl: 0, stateVersion: 2 };
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: after, events: [historyEvent(1, { kind: "write_off", before, after })] }))));
-    await act(async () => root.render(render(undefined, { shown: { bottle: after, custodyLocationId: id(30) } }))); await act(async () => named("Undo write-off").click());
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: after, events: [historyEvent(1, { kind: "write_off", before, after })] })))); const undo = vi.fn();
+    await act(async () => root.render(render(undo, { shown: { bottle: after, custodyLocationId: id(30) } }))); await act(async () => named("Undo write-off").click());
     expect(container.textContent).toContain("lists it as open again"); expect(container.textContent).not.toMatch(/whole.bottle/i);
+    await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()); await act(async () => named("Put 400 ml back").click());
+    expect(undo).toHaveBeenCalledOnce(); expect(undo.mock.calls[0][0]).toMatchObject({ action: "write_off", command: { kind: "undo", restoreMl: 400, restoreStatus: "open", reversalOfOperationKey: historyEvent().operationKey } });
   });
   it("offers no undo while the card shows another version, place, lot or size of the bottle", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture()))); const undo = vi.fn(), now = shownBy(historyFixture());

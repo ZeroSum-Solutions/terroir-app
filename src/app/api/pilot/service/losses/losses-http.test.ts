@@ -51,6 +51,14 @@ describe("losses for a period", () => {
     mocks.resolve.mockResolvedValueOnce(resolved).mockResolvedValueOnce({ kind: "response", response: Response.json({ message: "no" }, { status: 403 }) });
     expect((await get(good)).status).toBe(403);
   });
+  it("gives a shortened list with its full totals, and none of it when access ends during the read", async () => {
+    const entry = { eventId: id(101), bottleId: id(6), kind: "waste", reason: null, note: null, occurredAt: "2026-10-14T12:00:00.000001Z", amountMl: 50, wholeBottle: false,
+      identity: { wine_id: id(4), package_id: id(9), producer_name: "Producer", wine_name: "Syrah", vintage_kind: "year", vintage_year: 2020, volume_ml: 750, country_code: "FR" } };
+    mocks.rpc.mockResolvedValue({ data: { version: 1, kind: "losses", tenantId: scope.tenantId, venueId: scope.venueId, from, to, entryCount: 3, totals: [{ kind: "waste", reason: null, entries: 3, wholeBottles: 0, amountMl: 150 }], entries: [entry] }, error: null });
+    expect(await (await get(`${good}&limit=1`)).json()).toMatchObject({ entryCount: 3, truncated: true, entries: [{ eventId: id(101) }], totals: [{ entries: 3, amountMl: 150 }] });
+    mocks.resolve.mockResolvedValueOnce(resolved).mockResolvedValueOnce({ kind: "response", response: Response.json({ message: "no" }, { status: 403 }) });
+    const ended = await get(`${good}&limit=1`); expect(ended.status).toBe(403); expect(await ended.text()).not.toContain("Syrah");
+  });
   it("answers 503 for any other failure, records it, and keeps its details private", async () => {
     mocks.rpc.mockResolvedValue({ data: null, error: { message: "private detail" } });
     const response = await get(good); expect(response.status).toBe(503); expect(await response.text()).not.toContain("private detail"); expect(mocks.note).toHaveBeenCalledOnce();
