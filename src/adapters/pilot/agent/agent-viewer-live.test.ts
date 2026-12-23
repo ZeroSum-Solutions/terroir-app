@@ -38,6 +38,7 @@ const PILOT_WRITERS = [
   "pilot_commit_pour_comp", "pilot_commit_prepared_receiving_cost", "pilot_commit_receipt", "pilot_commit_venue_place",
   "pilot_commit_write_off",
   "pilot_materialize_bottles", "pilot_read_receiving_cost_draft", "pilot_setup_add_venue", "pilot_setup_add_wines",
+  "pilot_setup_save_venue_settings",
   "pilot_setup_update_venue", "pilot_team_list", "pilot_team_revoke", "pilot_team_set_access", "pilot_write_receiving_cost_draft",
 ] as const;
 
@@ -200,6 +201,10 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_wines: [
         { producer: "Agent denial", wine: "Agent denial", vintageKind: "non_vintage", volumeMl: 750 },
       ] };
+    case "pilot_setup_save_venue_settings":
+      // A save an owner of this venue could make: its recorded cost is in EUR and nothing is set yet.
+      return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_expected_version: 0,
+        p_settings: { timeZone: "Europe/Paris", dayStartHour: 5, currency: "EUR" } };
     case "pilot_team_list":
       return { p_business_id: business };
     case "pilot_team_revoke":
@@ -304,6 +309,16 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
     expect(result.error?.code).toBe("42501");
     expect(result.error?.message).toMatch(/^pilot_(setup|team)_/.test(name) ? /^SETUP_NOT_OWNER$/ : /_DENIED$/);
     expect(mutableRowCounts()).toEqual(before);
+  });
+
+  test("a refused venue settings save stores no settings and no request key", async () => {
+    const call = writerCall("pilot_setup_save_venue_settings");
+    const refused = await agent.rpc("pilot_setup_save_venue_settings", call);
+    expect(refused.error?.code).toBe("42501");
+    expect(refused.error?.message).toBe("SETUP_NOT_OWNER");
+    expect(ownerQuery(`
+      select (select count(*) from public.pilot_venue_settings where venue_id = ${sqlLiteral(fixture.ids.venues.a1)})
+        + (select count(*) from public.pilot_setup_requests where request_key = ${sqlLiteral(String(call.p_request_key))})`)).toEqual(["0"]);
   });
 
   test("alternate capability branches (reverse receipt, move sealed placement) also refuse the agent", async () => {
