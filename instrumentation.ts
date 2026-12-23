@@ -1,18 +1,21 @@
 /**
- * BND-032 / INT-010 — Sentry server registration hook.
+ * Server registration hook. Next runs `register()` once at startup, before the
+ * first request.
  *
- * Next 16's `register()` runs once at server startup (before the first
- * request). We dispatch to per-runtime config files so the node and
- * edge inits can diverge as needed without an `if/else` ladder here.
+ * Failures are reported locally: one JSON line on stderr with a reference (see
+ * src/lib/observability). Pilot routes answer 503 from their own catches, so
+ * the observer watches responses; `onRequestError` covers errors nothing caught.
  *
- * `onRequestError` forwards uncaught server-side errors to Sentry with
- * the full Next.js request context. Requires @sentry/nextjs >= 8.28.0;
- * we're on 10.x so it's native.
+ * Sentry (BND-032 / INT-010) is initialised per runtime and stays inert while
+ * no DSN is set.
  */
 import * as Sentry from "@sentry/nextjs";
+import type { Instrumentation } from "next";
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { observePilotFailures } = await import("./src/lib/observability/failure-observer");
+    observePilotFailures();
     await import("./sentry.server.config");
   }
 
@@ -21,4 +24,10 @@ export async function register() {
   }
 }
 
-export const onRequestError = Sentry.captureRequestError;
+export const onRequestError: Instrumentation.onRequestError = async (error, request, context) => {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { reportUncaught } = await import("./src/lib/observability/failure-observer");
+    reportUncaught(error, request, context);
+  }
+  Sentry.captureRequestError(error, request, context);
+};

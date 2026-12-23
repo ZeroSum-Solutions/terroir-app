@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 /**
- * Disposable restore drill for encrypted Terroir database backups.
+ * Database-only restore drill, driven by environment variables. For a backup made
+ * by scripts/backup/backup-local.mjs, use scripts/backup/backup-verify.mjs: it runs
+ * the same steps and also checks the stored photos and the stock ledger.
  *
- * Proves that a downloaded DB Backup artifact actually restores: verifies
+ * Proves that an encrypted database backup actually restores: verifies
  * the artifact against its manifest and checksum file, decrypts it with an
  * offline age identity, restores the dump into a throwaway PostgreSQL 17
  * Docker container, and diffs exact per-table row counts (plus migration
@@ -15,8 +17,8 @@
  *
  * Required env:
  *   RESTORE_ARTIFACT_DIR      Directory containing one *.tar.age,
- *                             *.manifest.json, and *.sha256 (as produced by
- *                             `gh run download`, nested subdirectories ok).
+ *                             *.manifest.json, and *.sha256 (nested
+ *                             subdirectories ok).
  *   RESTORE_AGE_IDENTITY_FILE Path to a file holding the offline age
  *                             identity. Never pass identity material inline
  *                             on the command line or in an env var value.
@@ -37,7 +39,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   mkdtempSync,
@@ -52,6 +54,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { sha256File } from "./backup/file-hash.mjs";
+import {
+  DROP_EVENT_TRIGGERS_SQL, PAUSE_JOBS_ARGS, assertJobsPaused, containerPsqlArgs, dockerEnv,
+} from "./backup/scratch-database.mjs";
 import { verifyBackupArtifact } from "./backup/verify-artifact.mjs";
 import { compareDatabaseEvidence } from "./backup/compare-database-evidence.mjs";
 
@@ -81,8 +87,7 @@ function requireEnv(name) {
   return value;
 }
 
-// No drill duration is recorded (docs/RESTORE-DRILL.md); the one recorded drill restored a
-// dump whose largest table holds about 211,000 rows. Local steps (decrypt, untar, copy,
+// No drill duration is recorded yet (docs/RESTORE-DRILL.md). Local steps (decrypt, untar, copy,
 // one psql statement) get five minutes. Starting the container (it may pull the image)
 // and pg_restore get fifteen, the child guard's ceiling. A step past its bound is killed.
 export const RESTORE_STEP_TIMEOUT_MS = 5 * 60 * 1000;
@@ -139,7 +144,7 @@ function findOne(dir, suffix) {
   return matches[0];
 }
 
-function verifyChecksumFile(checksumsFile) {
+export function verifyChecksumFile(checksumsFile) {
   const baseDir = dirname(checksumsFile);
   const lines = readFileSync(checksumsFile, "utf8")
     .split("\n")
@@ -152,16 +157,13 @@ function verifyChecksumFile(checksumsFile) {
     const match = line.match(/^([0-9a-f]{64})\s+\*?(.+)$/u);
     if (!match) throw new Error(`Malformed checksum line: ${line}`);
     const [, expected, name] = match;
-    const actual = createHash("sha256")
-      .update(readFileSync(join(baseDir, name)))
-      .digest("hex");
-    if (actual !== expected) {
+    if (sha256File(join(baseDir, name)) !== expected) {
       throw new Error(`Checksum mismatch for ${name}.`);
     }
   }
 }
 
-function getFreePort() {
+export function getFreePort() {
   return new Promise((resolve, reject) => {
     const server = createServer();
     server.on("error", reject);
@@ -211,65 +213,31 @@ export function stopScratchContainer(container) {
   spawnSync("docker", ["stop", "-t", "5", container], { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });
 }
 
-/** Starts the scratch database; it may pull the image, so it gets the long bound. */
+/**
+ * Starts the scratch database; it may pull the image, so it gets the long bound. The
+ * password goes through the child's environment, never its command line.
+ */
 export function startScratchContainer({ containerName, password, port, dockerImage }, step = run) {
-  return step("docker", ["run", "-d", "--rm", "--name", containerName, "-e", `POSTGRES_PASSWORD=${password}`,
-    "-p", `127.0.0.1:${port}:5432`, dockerImage], { timeout: RESTORE_LONG_STEP_TIMEOUT_MS });
+  return step("docker", ["run", "-d", "--rm", "--name", containerName, "-e", "POSTGRES_PASSWORD",
+    "-p", `127.0.0.1:${port}:5432`, dockerImage],
+  { timeout: RESTORE_LONG_STEP_TIMEOUT_MS, env: dockerEnv("POSTGRES_PASSWORD", password) });
+}
+
+/** Clears what blocks pg_restore, and stops scheduled jobs from changing the restored copy. */
+export function prepareScratchDatabase({ containerName, password }, step = run) {
+  step("docker", [...containerPsqlArgs(containerName), "-c", DROP_EVENT_TRIGGERS_SQL], { env: dockerEnv("PGPASSWORD", password) });
+  assertJobsPaused(step("docker", [...containerPsqlArgs(containerName), ...PAUSE_JOBS_ARGS], { env: dockerEnv("PGPASSWORD", password) }));
 }
 
 /** Restores the copied dump with pg_restore under the long bound. */
 export function restoreDump({ containerName, password }, step = run) {
-  return step("docker", ["exec", "-e", `PGPASSWORD=${password}`, containerName, "pg_restore",
+  return step("docker", ["exec", "-e", "PGPASSWORD", containerName, "pg_restore",
     "--username", "supabase_admin", "--dbname", "postgres", "--clean", "--if-exists",
     "--no-owner", "--no-privileges", "--exit-on-error", "/tmp/restore.dump"],
-  { timeout: RESTORE_LONG_STEP_TIMEOUT_MS });
+  { timeout: RESTORE_LONG_STEP_TIMEOUT_MS, env: dockerEnv("PGPASSWORD", password) });
 }
 
-// The Supabase Postgres image bootstraps a handful of its own event
-// triggers (PostgREST schema-cache reload, pg_graphql/pg_cron/pg_net access
-// hooks) that are not part of the dump's own object graph. `pg_restore
-// --clean` computes its DROP order from the archive alone, so it can try to
-// drop a function these image-bootstrapped triggers still depend on before
-// dropping the trigger itself. Clearing them first — while leaving any
-// triggers that truly belong to an installed extension alone, since those
-// must be dropped (or left) as a unit with the extension — gives the dump's
-// own CREATE statements a clean slate to restore the production definitions
-// into.
-function dropNonExtensionEventTriggers(container, password) {
-  run("docker", [
-    "exec",
-    "-e",
-    `PGPASSWORD=${password}`,
-    container,
-    "psql",
-    "-U",
-    "supabase_admin",
-    "-d",
-    "postgres",
-    "-v",
-    "ON_ERROR_STOP=1",
-    "-c",
-    `do $$
-     declare t record;
-     begin
-       for t in
-         select evt.evtname
-         from pg_event_trigger evt
-         where not exists (
-           select 1
-           from pg_depend d
-           where d.classid = 'pg_event_trigger'::regclass
-             and d.objid = evt.oid
-             and d.deptype = 'e'
-         )
-       loop
-         execute format('drop event trigger if exists %I', t.evtname);
-       end loop;
-     end $$;`,
-  ]);
-}
-
-function printComparisonTable(sourceEvidence, restoredEvidence) {
+export function printComparisonTable(sourceEvidence, restoredEvidence) {
   const restoredCounts = new Map(
     restoredEvidence.tables.map((entry) => [
       `${entry.schema}.${entry.table}`,
@@ -360,7 +328,7 @@ async function main() {
     const password = randomBytes(24).toString("hex");
     startScratchContainer({ containerName, password, port, dockerImage });
     await waitForPostgres(containerName);
-    dropNonExtensionEventTriggers(containerName, password);
+    prepareScratchDatabase({ containerName, password });
 
     console.log("Restoring dump into the scratch database...");
     run("docker", ["cp", dumpFile, `${containerName}:/tmp/restore.dump`]);
@@ -388,9 +356,9 @@ async function main() {
     console.log("Collecting restored evidence (exact per-table counts)...");
     const { writeDatabaseEvidence } = await import("./backup/collect-database-evidence.mjs");
     const restoredEvidenceFile = join(workDir, "restored-evidence.json");
-    await writeDatabaseEvidence({ file: restoredEvidenceFile });
-
     const sourceEvidence = JSON.parse(readFileSync(sourceEvidenceFile, "utf8"));
+    await writeDatabaseEvidence({ file: restoredEvidenceFile, checksumAll: sourceEvidence.checksum_scope === "all" });
+
     const restoredEvidence = JSON.parse(readFileSync(restoredEvidenceFile, "utf8"));
     const comparison = compareDatabaseEvidence(sourceEvidence, restoredEvidence);
 

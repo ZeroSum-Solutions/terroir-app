@@ -1,0 +1,79 @@
+// @vitest-environment node
+import { readdirSync } from "node:fs";
+import path from "node:path";
+import type { IncomingMessage } from "node:http";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { observePilotFailures, REFERENCE_HEADER } from "./failure-observer";
+import { memorySink } from "./failure-report";
+import { serve } from "./observed-server.test-helper";
+
+/** Every pilot route handler, forced to fail where it opens its session, through a real HTTP server. */
+const SECRETS = ["guest@example.test", "sk-synthetic-token", "1234.56"];
+const fail = vi.hoisted(() => () => Promise.reject(Object.assign(new Error("guest@example.test sk-synthetic-token 1234.56"),
+  { name: "AuthRetryableFetchError", code: "sk-synthetic-token" })));
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: fail, createVerifiedSessionClient: fail, createClientWithTransport: fail,
+}));
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/auth/redirects", () => ({ getAppOrigin: () => "http://terroir.test" }));
+
+const ID = "3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b";
+const ROOT = path.join(process.cwd(), "src/app/api/pilot");
+const routes = readdirSync(ROOT, { recursive: true, encoding: "utf8" })
+  .filter((file) => path.basename(file) === "route.ts").map((file) => path.dirname(file)).sort();
+type Handler = (request: Request, context: { params: Promise<{ id: string }> }) => Promise<Response>;
+const handlers = new Map<string, Handler>();
+const sink = memorySink();
+let server: Awaited<ReturnType<typeof serve>>;
+let stop: () => void;
+
+/** What a handler needs before it opens a session; every other one opens it first. */
+const QUERY: Record<string, string> = { "GET team": `?businessId=${ID}` };
+const SESSION = JSON.stringify({ email: "guest@example.test", password: "synthetic" });
+
+async function answer(incoming: IncomingMessage): Promise<Response> {
+  const url = new URL(incoming.url ?? "/", "http://terroir.test");
+  const route = url.pathname.replace("/api/pilot/", "").replace(ID, "[id]");
+  const handler = handlers.get(`${incoming.method} ${route}`);
+  if (!handler) return new Response(null, { status: 404 });
+  const chunks: Buffer[] = [];
+  for await (const chunk of incoming) chunks.push(chunk as Buffer);
+  const body = Buffer.concat(chunks);
+  return handler(new Request(url, { method: incoming.method, headers: { origin: "http://terroir.test" },
+    ...(body.length > 0 ? { body } : {}) }), { params: Promise.resolve({ id: ID }) });
+}
+
+beforeAll(async () => {
+  for (const route of routes) {
+    const loaded = await import(/* @vite-ignore */ path.join(ROOT, route, "route.ts")) as Record<string, unknown>;
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) {
+      if (typeof loaded[method] === "function") handlers.set(`${method} ${route}`, loaded[method] as Handler);
+    }
+  }
+  stop = observePilotFailures(sink);
+  server = await serve(answer);
+});
+afterAll(async () => { stop(); await server.close(); });
+beforeEach(() => { sink.records.length = 0; vi.spyOn(console, "error").mockImplementation(() => {}); });
+
+describe("every pilot route", () => {
+  it("is loaded", () => { expect(handlers.size).toBeGreaterThanOrEqual(routes.length); });
+
+  it.each(routes)("%s reports one failure per method, with its reference in the header", async (route) => {
+    const methods = [...handlers.keys()].filter((key) => key.endsWith(` ${route}`));
+    expect(methods).not.toEqual([]);
+    for (const key of methods) {
+      sink.records.length = 0;
+      const method = key.split(" ")[0];
+      const response = await fetch(`${server.origin}/api/pilot/${route.replace("[id]", ID)}${QUERY[key] ?? ""}`,
+        { method, ...(method === "POST" ? { body: SESSION } : {}) });
+      expect(response.status, key).toBe(503);
+      expect(sink.records, key).toHaveLength(1);
+      expect(sink.records[0].errorName, `${key}: call noteFailure(error) in the catch that answers 503`).toBe("AuthRetryableFetchError");
+      expect(sink.records[0]).toMatchObject({ reference: response.headers.get(REFERENCE_HEADER),
+        route: `/api/pilot/${route}`, operation: method });
+      const output = JSON.stringify(sink.records) + JSON.stringify([...response.headers]) + await response.text();
+      for (const secret of [...SECRETS, ID]) expect(output, key).not.toContain(secret);
+    }
+  });
+});
