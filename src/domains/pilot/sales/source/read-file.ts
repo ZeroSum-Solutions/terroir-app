@@ -28,17 +28,23 @@ const count = (value: number) => value.toLocaleString("en-US");
 /** Never "split it anywhere": without line ids, two identical sales are told apart only while they are in one file. */
 const SPLIT_BY_DAY = "Split it by day and add the files one at a time. If one day is still too much, split it where the time changes, so sales made at the same time stay together.";
 const HEADINGS_FIRST = "The first row should hold the column headings. If there is a title above them, delete it.";
-const unreadableHeadings = (record?: CsvRecord | null) => refuse(`The column headings can't be read. ${record?.broken ?? HEADINGS_FIRST}`);
-
+const COMMAS_OR_SEMICOLONS = "Use a file with commas or semicolons between the columns.";
 const UNREADABLE_LETTERS = "The letters in this file can't be read. Save it again as CSV UTF-8 and add it once more.";
+
+/**
+ * UTF-16 without its mark passes as UTF-8 with a NUL beside every plain letter, so its headings hold one. A NUL further
+ * down is that row's own problem, also when a stray quote mark joined that row to the headings.
+ */
+function headingRefusal(record: CsvRecord | null | undefined): SalesFileRefusal | null {
+  if (record && record.row === record.lastRow && record.cells.some((cell) => cell.includes("\u0000"))) return refuse(UNREADABLE_LETTERS);
+  return record && !record.broken ? null : refuse(`The column headings can't be read. ${record?.broken ?? HEADINGS_FIRST}`);
+}
 
 function decode(file: Uint8Array): string | SalesFileRefusal {
   if (file.byteLength > SALES_FILE_MAX_BYTES) return refuse(`This file is larger than 1 MB. ${SPLIT_BY_DAY}`);
   try {
     // Drops a leading byte order mark. Bytes that are not UTF-8 are refused, because accents would be read wrongly.
     const text = new TextDecoder("utf-8", { fatal: true }).decode(file);
-    // UTF-16 without its mark passes as UTF-8 with a NUL beside every plain letter. A stray NUL further down is that row's own problem.
-    if (/^[^\n]*\u0000/.test(text)) return refuse(UNREADABLE_LETTERS);
     return text.trim() === "" ? refuse("This file is empty.") : text;
   } catch {
     return refuse(UNREADABLE_LETTERS);
@@ -55,14 +61,18 @@ export function readSalesHeadings(file: Uint8Array, separator?: Separator): Sale
   const text = decode(file);
   if (typeof text !== "string") return text;
   // The person's choice first, then what the file says, then whichever splits the headings into more columns.
-  const stated = ([",", ";"] as const).find((mark) => mark === (separator ?? separatorLine(text)?.mark));
+  const named = separator ?? separatorLine(text)?.mark;
+  const stated = ([",", ";"] as const).find((mark) => mark === named);
+  if (named && !stated) return refuse(`The first line says that something else separates the columns. ${COMMAS_OR_SEMICOLONS}`);
   const found = (stated ? [stated] : [",", ";"] as const).map((mark) => ({ mark, record: headingRecord(text, mark) }));
   const options = found.filter((option) => option.record && !option.record.broken)
     .sort((a, b) => (b.record?.cells.length ?? 0) - (a.record?.cells.length ?? 0));
   const [best, other] = options;
   const broken = found.find(({ record }) => record?.broken)?.record;
-  if (!best?.record || (best.record.cells.length < 2 && broken)) return unreadableHeadings(broken);
-  if (best.record.cells.length < 2) return refuse(`Only one column was found. Use a file with commas or semicolons between the columns. ${HEADINGS_FIRST}`);
+  const refusal = headingRefusal(best?.record ?? broken);
+  if (refusal || !best?.record) return refusal ?? refuse(HEADINGS_FIRST);
+  if (best.record.cells.length < 2 && broken) return headingRefusal(broken) ?? refuse(HEADINGS_FIRST);
+  if (best.record.cells.length < 2) return refuse(`Only one column was found. ${COMMAS_OR_SEMICOLONS} ${HEADINGS_FIRST}`);
   if (other?.record?.cells.length === best.record.cells.length) return refuse("The first row has as many commas as semicolons. Choose which one separates the columns.");
   return { ok: true, separator: best.mark, headings: best.record.cells.map(tidyText) };
 }
@@ -142,7 +152,8 @@ export async function readSalesFile(file: Uint8Array, columnProfile: SalesFilePr
     records.push(record);
     rows += record.lastRow - record.row + 1;
   }
-  if (!heading || heading.broken) return unreadableHeadings(heading);
+  const refusal = headingRefusal(heading);
+  if (refusal || !heading) return refusal ?? refuse(HEADINGS_FIRST);
   const places = placeColumns(heading.cells.map(tidyText), profile);
   if (!(places instanceof Map)) return places;
   if (rows === 0) return refuse("This file has headings but no sales.");

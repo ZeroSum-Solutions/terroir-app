@@ -85,8 +85,17 @@ describe("a file that starts by naming its separator", () => {
 
   it("is only that whole first line, and never stands in for headings", () => {
     expect(readSalesHeadings(lines("sep=;"))).toMatchObject({ ok: false, problems: [expect.stringContaining("column headings")] });
+    expect(readSalesHeadings(lines("sep=a;", "PRIVATE-GUEST;1"))).toMatchObject({ ok: true, headings: ["sep=a", ""] });
     expect(readSalesHeadings(lines("sep=a;b"))).toMatchObject({ ok: true, headings: ["sep=a", "b"] });
     expect(readSalesHeadings(lines("a;b", "sep=;"))).toMatchObject({ ok: true, headings: ["a", "b"] });
+  });
+});
+
+describe("a file that names a separator Terroir does not read", () => {
+  it.each(["\t", "|", ":"])("is refused and not guessed, unless the person says: %j", (mark) => {
+    const file = lines(`sep=${mark}`, `Item, Name${mark}Qty${mark}Time`, `W${mark}1${mark}2`);
+    expect(readSalesHeadings(file)).toEqual({ ok: false, problems: [expect.stringContaining("Use a file with commas or semicolons")] });
+    expect(readSalesHeadings(lines(`sep=${mark}`, "a,b"), ",")).toMatchObject({ ok: true, headings: ["a", "b"] });
   });
 });
 
@@ -248,6 +257,22 @@ describe("line ids and revisions from the file", () => {
   });
 });
 
+describe("check numbers and line ids as the till wrote them", () => {
+  it("stay apart when they differ only in the spaces inside", async () => {
+    const at = "2026-05-01T19:30:00Z";
+    const { servings, problems } = await reading(lines("id,at,qty,item", `A B,${at},1,Wine`, ` A  B ,${at},1,Wine`), plainProfile, NEW_YORK);
+    expect(problems).toEqual([]);
+    expect(servings.map((serving) => serving.sourceLineId)).toEqual(["A B", "A  B"]);
+  });
+
+  it("can be any check number the file allows when the line id is worked out", async () => {
+    const profile: SalesFileProfile = { ...semicolonProfile, identity: { kind: "derived", check: "Kellner" } };
+    const { servings, problems } = await reading(lines(SEMICOLON_HEADINGS, `Rosé;1;22.06.2026 19:30;9,50;${"/".repeat(90)}`), profile, BERLIN);
+    expect(problems).toEqual([]);
+    expect(servings).toHaveLength(1);
+  });
+});
+
 describe("a revision order with no revision column", () => {
   const profile: SalesFileProfile = { ...quotedProfile, revisionSequence: "Guest" };
   const row = (quantity: number, sequence: string) => `7,1,s,W,Wine,${quantity},Sold,12/05/2026,7:30 PM,14,${sequence},c`;
@@ -296,18 +321,36 @@ describe("files that are refused whole", () => {
   });
 
   it("when it is UTF-16, with or without its mark", async () => {
+    // A blank first line, a "sep=;" line and quoted headings must not hide it.
     const utf16 = (text: string) => Uint8Array.from([...text].flatMap((char) => [char.charCodeAt(0) & 255, char.charCodeAt(0) >> 8]));
-    for (const mark of ["\uFEFF", ""]) {
-      const file = utf16(`${mark}${SEMICOLON_HEADINGS}\r\n${good}\r\n`);
+    for (const start of ["\uFEFF", "", "\n", "\r\n", "sep=;\r\n", '"Nr";']) {
+      const file = utf16(`${start}${SEMICOLON_HEADINGS}\r\n${good}\r\n`);
       expect(readSalesHeadings(file)).toEqual({ ok: false, problems: [expect.stringContaining("CSV UTF-8")] });
       expect(await refusal(file, semicolonProfile)).toContain("CSV UTF-8");
     }
   });
 
-  it("but not for one bad character in one sale", async () => {
-    const { problems, summary } = await german(good, good.replace("Rosé", "Ro\u0000sé"));
+  it("when a heading holds a bad character below a line that names the separator", async () => {
+    const file = lines("sep=;", SEMICOLON_HEADINGS.replace("Kellner", "Kell\u0000ner"), good);
+    expect(readSalesHeadings(file)).toMatchObject({ ok: false, problems: [expect.stringContaining("CSV UTF-8")] });
+    expect(await refusal(file, semicolonProfile)).toContain("CSV UTF-8");
+  });
+
+  it.each(["\n", "\r\n", "\r"])("but not for one bad character in one sale, with rows ending in %j", async (end) => {
+    const file = (bad: string) => bytes([SEMICOLON_HEADINGS, good, bad].join(end));
+    const mapped = file(good.replace("Rosé", "Ro\u0000sé"));
+    expect(readSalesHeadings(mapped)).toMatchObject({ ok: true, separator: ";" });
+    const { problems, summary } = await reading(mapped, semicolonProfile, BERLIN);
     expect(problems).toMatchObject([{ row: 3, issues: [{ field: "itemLabel" }] }]);
     expect(summary).toMatchObject({ rows: 2, readRows: 1, problemRows: 1 });
+    expect((await reading(file(good.replace(";x", ";\u0000")), semicolonProfile, BERLIN)).summary).toMatchObject({ readRows: 2, problemRows: 0 });
+  });
+
+  it("for the quote mark, and not the letters, when a stray one joins a bad sale to the headings", async () => {
+    const file = lines('Artikel;Menge;"Zeit', "Ro\u0000sé;1;x");
+    for (const result of [readSalesHeadings(file), await readSalesFile(file, semicolonProfile, BERLIN)]) {
+      expect(result).toMatchObject({ ok: false, problems: [expect.stringContaining("never closed")] });
+    }
   });
 
   it("when the separator can't be told, unless the person says", () => {
