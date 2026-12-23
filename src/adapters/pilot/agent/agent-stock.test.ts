@@ -220,6 +220,41 @@ describe("stock_list over the paged stock route", () => {
     expect(await find("open road sealed")).toEqual(road.filter((row) => row.status === "sealed").map(keyOf));
   });
 
+  it("compares a status word and nv with the whole words beside them, across producer, wine and place", async () => {
+    const named = [["Villa Openheimer", "Reopen Reserve"], ["Quinta", "Unsealed Reserve"], ["Sandbar", "Open-Road"], ["Open", "Road"], ["Estate", "Bin NV"], ["Quinta", "NV Reserve"]];
+    for (const [index, [producer_name, wine_name]] of named.entries()) venue.lots[index].identity = { ...venue.lots[index].identity, producer_name, wine_name };
+    venue.lots[6].identity = { ...venue.lots[6].identity, producer_name: "Maison", wine_name: "Brut", vintage_kind: "non_vintage", vintage_year: null };
+    const closed = { ...venue.bottles[0], id: `c${venue.bottles[0].id.slice(1)}`, lotId: venue.lots[7].id, status: "closed" as const, remainingMl: 0 };
+    venue.bottles.push(closed);
+    const { run } = agent();
+    const all = (await readAll(run, { ...ids })).rows, find = async (query: string) => (await readAll(run, { ...ids, query })).rows.map(keyOf);
+    const lots = (...indexes: number[]) => all.filter((row) => indexes.some((index) => row.lotId === venue.lots[index].id));
+    const keys = (rows: typeof all) => rows.map(keyOf);
+    const only = (status: string, ...indexes: number[]) => keys(lots(...indexes).filter((row) => row.status === status));
+    // The status alone: no name has these words side by side.
+    expect(await find("villa open")).toEqual(only("open", 0));
+    expect(await find("open reserve")).toEqual(only("open", 0, 1, 5));
+    expect(await find("sealed reserve")).toEqual(only("sealed", 0, 1, 5));
+    expect(await find("bar open")).toEqual(keys(all.filter((row) => row.status === "open" && (row.place === "Bar B" || row.wine.includes("Sandbar")))));
+    // A name, whatever its bottles are.
+    for (const typed of ["open road", "open-road", "Open-Road"]) expect(await find(typed), typed).toEqual(keys(lots(2, 3)));
+    // "nv" alone is a wine without a vintage, and beside its own neighbour it is a name.
+    expect(await find("nv")).toEqual(keys(lots(6)));
+    expect(await find("brut nv")).toEqual(keys(lots(6)));
+    expect(await find("bin nv")).toEqual(keys(lots(4)));
+    expect(await find("nv reserve")).toEqual(keys(lots(5)));
+    expect(await find("closed")).toEqual(only("closed", 7));
+    expect(await find("closed")).toHaveLength(1);
+    expect(await find("-")).toEqual([]);
+  });
+
+  it("finds a place called NV by its whole name", async () => {
+    venue.places[0].label = "Rack NV";
+    const { run } = agent();
+    const all = (await readAll(run, { ...ids })).rows;
+    expect((await readAll(run, { ...ids, query: "rack nv" })).rows.map(keyOf)).toEqual(all.filter((row) => row.placeId === venue.places[0].id).map(keyOf));
+  });
+
   it("takes a number whole, so 1 isn't found in Bin 10", async () => {
     const [ten, one] = venue.places;
     [ten.label, one.label] = ["Bin 10", "Bin 1"];

@@ -120,21 +120,25 @@ function holds(text: string, token: string): boolean {
   return false;
 }
 
+/** Words as a person sees them: a space, a line break or a hyphen ends one. */
+const wordsOf = (text: string) => text.toLowerCase().split(/[\s\p{Pd}]+/u).filter(Boolean);
+
 /**
  * Only what a person can read on the row: an id holds digits, so matching one would answer a vintage with the wrong wine.
- * A status word means the status, unless it stands beside another word just as a name has them: "open road" finds Open Road.
+ * A status word means the status, and "nv" a wine without a vintage, unless it stands beside another whole word just as
+ * the producer, wine and place have them: "open road" finds Open Road and Open-Road, "villa open" not Villa Openheimer.
  */
-function matchesSearch(item: PagedStockItem, tokens: readonly string[]): boolean {
-  if (tokens.length === 0) return true;
+function matchesSearch(item: PagedStockItem, search: readonly string[]): boolean {
+  if (search.length === 0) return true;
   const { producerName, wineName, vintageKind, vintageYear } = item.identity;
   const vintage = vintageKind === "non_vintage" ? "nv" : vintageYear !== null ? String(vintageYear) : "";
-  const names = [producerName, wineName, item.locationLabel].join("\n").toLowerCase().replace(/[^\S\n]+/g, " ");
-  return tokens.every((token, index) => {
-    if (token === "nv") return vintage === "nv";
-    if (!STATUS_WORDS.has(token)) return holds(names, token) || holds(vintage, token);
-    if (item.status === token) return true;
-    const before = tokens[index - 1], after = tokens[index + 1];
-    return before !== undefined && holds(names, `${before} ${token}`) || after !== undefined && holds(names, `${token} ${after}`);
+  const words = wordsOf([producerName, wineName, item.locationLabel].join("\n")), names = words.join("\n");
+  const beside = (first: string | undefined, second: string | undefined) => words.some((word, at) => word === first && words[at + 1] === second);
+  const tokens = wordsOf(search.join(" "));
+  return tokens.length > 0 && tokens.every((token, index) => {
+    if (token !== "nv" && !STATUS_WORDS.has(token)) return holds(names, token) || holds(vintage, token);
+    if (token === vintage || token === item.status) return true;
+    return index > 0 && beside(tokens[index - 1], token) || index + 1 < tokens.length && beside(token, tokens[index + 1]);
   });
 }
 
