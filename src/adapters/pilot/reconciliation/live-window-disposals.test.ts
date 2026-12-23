@@ -200,6 +200,49 @@ describe("bottles that end without being opened, elsewhere in the read", () => {
   });
 });
 
+describe("losses when wines have different windows", () => {
+  it("gives each wine only the losses between its own two counts", async () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 5);
+    week.lot(2, OTHER, at(1, "10:00"), 4);
+    week.service("open", at(2, "18:00"), 1, BOTTLE, 750, 750)
+      .count(10, at(18, "23:00"), [{ lot: 1, after: 4 }, { lot: 1, bottle: BOTTLE, after: 750 }])
+      .service("pour", at(19, "12:00"), 1, BOTTLE, 750, 600).comp(at(19, "12:05"), BOTTLE)
+      .dispose("write_off", at(19, "13:00"), 1, 61, "sealed")
+      .count(11, at(19, "23:00"), [{ lot: 1, after: 3 }, { lot: 1, bottle: BOTTLE, after: 600 }, { lot: 2, after: 4 }])
+      .dispose("write_off", at(20, "13:00"), 2, 62, "sealed").count(12, at(20, "23:00"), [{ lot: 2, after: 3 }]);
+    const view = await readTables(week.tables());
+    expect(rowFor(view, WINE)).toMatchObject({ status: "available", expected: 2850, variance: 0, window: { cutoff: at(19, "23:00") } });
+    expect(rowFor(view, OTHER)).toMatchObject({ status: "available", expected: 2250, variance: 0, window: { openingAt: at(19, "23:00") } });
+  });
+
+  it("leaves out a comp recorded after the wine's own closing count", async () => {
+    const night = (comped: boolean) => {
+      const week = venueWeek();
+      week.lot(1, WINE, at(1, "10:00"), 1);
+      week.lot(2, OTHER, at(1, "10:00"), 4);
+      week.service("open", at(2, "18:00"), 1, BOTTLE, 750, 750).count(10, at(18, "23:00"), [{ lot: 1, bottle: BOTTLE, after: 750 }])
+        .service("pour", at(19, "12:00"), 1, BOTTLE, 750, 600)
+        .count(11, at(19, "23:00"), [{ lot: 1, bottle: BOTTLE, after: 600 }, { lot: 2, after: 4 }]);
+      if (comped) week.comp(at(20, "10:00"), BOTTLE);
+      return week.count(12, at(20, "23:00"), [{ lot: 2, after: 4 }]);
+    };
+    const row = await read(night(true));
+    expect(row).toMatchObject({ status: "available", expected: 750, variance: -150 });
+    // The same answer as when nobody had recorded the comp yet.
+    expect(row).toEqual(await read(night(false)));
+  });
+
+  it("reads a comped pour from before everything the report reads", async () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 1);
+    week.service("open", at(2, "18:00"), 1, BOTTLE, 750, 750).service("pour", at(18, "22:00"), 1, BOTTLE, 750, 600)
+      .count(10, at(19, "23:00"), [{ lot: 1, bottle: BOTTLE, after: 600 }]).comp(at(20, "10:00"), BOTTLE)
+      .count(11, at(20, "23:00"), [{ lot: 1, bottle: BOTTLE, after: 600 }]);
+    expect(await compared(week)).toMatchObject({ expected: 450, variance: 150, unexplained: 0 });
+  });
+});
+
 describe("reading today's stock while service goes on", () => {
   it("reads undos before stock and bottles leaving after it, and never ordinary pours", async () => {
     const week = venueWeek();

@@ -14,6 +14,7 @@ export function venueWeek() {
   const rows: Record<string, Row[]> = {
     pilot_count_sessions: [], pilot_count_reconciliations: [], stock_lots: [], stock_movements: [],
     physical_stock_events: [], pilot_pos_observations: [], pilot_pos_links: [], pilot_v1_approved_catalog: [],
+    pilot_pour_comps: [],
     [UNDONE_LIST_RPC]: [],
   };
   const scoped = { owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId };
@@ -83,6 +84,12 @@ export function venueWeek() {
         ...last, id: fresh(), operation_id: fresh(), event_kind: "undo", before_state: last.after_state, after_state: last.before_state,
         occurred_at: when, reverses_event_id: original ?? last.id, movement_id: fresh(),
       });
+      return week;
+    },
+    /** Gives away the last pour of a bottle. */
+    comp(when: string, bottle: number) {
+      const pour = rows.physical_stock_events.filter((row) => row.bottle_id === id(bottle) && row.event_kind === "pour").at(-1)!;
+      rows.pilot_pour_comps.push({ id: fresh(), ...scoped, pour_event_id: pour.id, recorded_at: when });
       return week;
     },
     /** Moves one sealed bottle, as the placement command records it. */
