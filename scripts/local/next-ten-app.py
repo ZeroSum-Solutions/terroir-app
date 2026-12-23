@@ -55,7 +55,9 @@ def environment(jev_synthetic=False):
     env={key:os.environ[key] for key in ('PATH','HOME','LANG','TMPDIR','NEXT_TELEMETRY_DISABLED','DO_NOT_TRACK') if key in os.environ}
     env.update(NEXT_PUBLIC_SUPABASE_URL=p.API,NEXT_PUBLIC_SUPABASE_AUTH_COOKIE_NAME='sb-'+p.PROJECT+'-auth-token',
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=key,SUPABASE_SERVICE_ROLE_KEY=status['SERVICE_ROLE_KEY'],
-        NEXT_PUBLIC_APP_URL=p.APP,ACTIVE_RESTAURANT_COOKIE_SECRET=secrets.token_hex(32))
+        NEXT_PUBLIC_APP_URL=p.APP,ACTIVE_RESTAURANT_COOKIE_SECRET=secrets.token_hex(32),
+        # The specs open the made-up sales file tools, which only the keyless demo shows.
+        TERROIR_AGENT_MODEL='guided-demo')
     if jev_synthetic:enable_synthetic_jev(env)
     return env
 
