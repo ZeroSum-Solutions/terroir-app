@@ -52,3 +52,42 @@ describe("a tab that is turned away says why", () => {
     expect(words(page)).toContain("aren’t saved");
   });
 });
+
+describe("the words say what is true of the step and of what is running", () => {
+  const settings = { version: 1, businessId: id(1), venueId: id(2), settingsVersion: 0, timeZone: null, dayStartHour: null, currency: null, updatedAt: null, canEdit: true, recordedCurrencies: [], accountId: id(90) } as unknown as VenueSettingsView;
+  const click = async (page: Element, text: string) => { await act(async () => { [...page.querySelectorAll("button")].find((item) => item.textContent === text)!.click(); }); };
+  const choose = async (page: Element) => {
+    const select = [...page.querySelectorAll("label")].find((item) => item.textContent?.startsWith("Currency"))!.querySelector("select")!;
+    await act(async () => { select.value = "EUR"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  };
+  const said = (page: Element) => [...page.querySelectorAll("[role=alert]")].map((item) => item.textContent).join(" | ");
+  let pending: Array<(value: VenueSettingsView | null) => void>;
+  const open = () => show(<VenueSettingsPanel settings={settings} refresh={() => new Promise((done) => { pending.push(done); })} onSomeoneElse={() => undefined} onRefused={() => undefined} cleared={0} venueName="Dining room" hidden={false} onFinished={() => undefined} />);
+  beforeEach(() => { pending = []; });
+  it("names only buttons the check step has", async () => {
+    const page = await open();
+    await choose(page); await click(page, "Check changes");
+    expect(await tryTab()).toBe(true);
+    expect(words(page)).toContain("Save these settings");
+    expect(words(page)).not.toContain("Undo my changes");
+  });
+  it("does not say a save is running while what is saved is being read", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("offline"); }));
+    const page = await open();
+    await choose(page); await click(page, "Check changes");
+    await act(async () => { [...page.querySelectorAll("button")].find((item) => item.textContent === "Save these settings")!.click(); });
+    await act(async () => { pending.shift()!(null); });
+    await click(page, "Check what is saved now");
+    expect(await tryTab()).toBe(true);
+    expect(said(page)).not.toContain("still being saved");
+    expect(said(page)).toContain("being read");
+  });
+  it("draws the words when a read of what is saved holds the page and nothing else is shown", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => { const body = JSON.parse(String(init?.body)); return Response.json({ version: 1, kind: "venue_settings", businessId: body.businessId, venueId: body.venueId, settingsVersion: 1, ...body.settings, outcome: "saved", replayed: false }); }));
+    const page = await open();
+    await choose(page); await click(page, "Check changes"); await click(page, "Save these settings");
+    await click(page, "Check what is saved now");
+    expect(await tryTab()).toBe(true);
+    expect(said(page)).toContain("being read");
+  });
+});

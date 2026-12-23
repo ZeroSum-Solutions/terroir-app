@@ -47,7 +47,9 @@ function savedNotice(version: number, settings: VenueSettingsView): Notice {
 export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, cleared }: FormProps) {
   const [step, setStep] = useState<"edit" | "check">("edit");
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** What is running: a save, or a read of what is stored. */
+  const [doing, setDoing] = useState<"saving" | "reading" | null>(null);
+  const busy = doing !== null;
   const [problem, setProblem] = useState<Problem | null>(null);
   /** The version the last save was confirmed as. */
   const [saved, setSaved] = useState<number | null>(null);
@@ -67,8 +69,13 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   const values = draft?.values ?? valuesOf(settings);
   const changes = changedFields(from, values);
   const unfinished = settings.canEdit && (busy || changes.length > 0);
-  const held = useLeaveGuardWithWords(unfinished, () => busy
-    ? "Your settings are still being saved. Wait for the result, then leave."
+  /** The last save is newer than anything read so far, so there is nothing true to show yet. */
+  const unread = saved !== null && saved > settings.settingsVersion;
+  // The words name only what is on the page: the check step has no Undo button, and the unread page has neither Save nor Undo.
+  const held = useLeaveGuardWithWords(unfinished, () => doing === "saving" ? "Your settings are still being saved. Wait for the result, then leave."
+    : doing === "reading" ? "What is saved now is still being read. Wait for it, then leave."
+    : unread ? "What is saved can’t be shown yet. Press Check what is saved now, then leave."
+    : step === "check" ? "Your changes to these settings aren’t saved. Press Save these settings, or Keep editing, then leave."
     : "Your changes to these settings aren’t saved. Save them, or press Undo my changes, then leave.");
 
   /** A save without an answer can still be made. */
@@ -96,13 +103,13 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
   }
 
   /** One send or check at a time. It always ends, and touches nothing once the page or the session has moved on. */
-  async function work(run: (here: () => boolean) => Promise<void>) {
+  async function work(what: "saving" | "reading", run: (here: () => boolean) => Promise<void>) {
     if (working.current) return;
     working.current = true;
-    setBusy(true);
+    setDoing(what);
     try { await run(answerGuard()); } finally {
       working.current = false;
-      setBusy(false);
+      setDoing(null);
     }
   }
   /** Reads what is stored after a save that was not confirmed, and says what is known. */
@@ -110,7 +117,7 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
     const now = await refresh();
     if (here()) setProblem({ ...after, unread: now === null });
   }
-  const save = () => work(async (here) => {
+  const save = () => work("saving", async (here) => {
     if (changes.length === 0) return;
     const { businessId, venueId, settingsVersion } = from;
     const sent = await sendSave({ requestKey: crypto.randomUUID(), businessId, venueId, expectedVersion: settingsVersion, settings: values }, from);
@@ -136,10 +143,8 @@ export function useSettingsForm({ settings, refresh, onSomeoneElse, onRefused, c
       if (here()) setStep("edit");
     }
   });
-  const checkStored = () => work(async (here) => { if (problem) await look(problem, here); else await refresh(); });
+  const checkStored = () => work("reading", async (here) => { if (problem) await look(problem, here); else await refresh(); });
 
-  /** The last save is newer than anything read so far, so there is nothing true to show yet. */
-  const unread = saved !== null && saved > settings.settingsVersion;
   const notice = problem ? problemNotice(problem, settings) : saved === null ? null : savedNotice(saved, settings);
   return { step, moveOn, from, values, changes, busy, notice, unfinished, held, unread, edit, startOver, save, checkStored };
 }
