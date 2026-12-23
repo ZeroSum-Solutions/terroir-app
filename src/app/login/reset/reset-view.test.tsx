@@ -69,8 +69,13 @@ describe("the page an emailed link opens", () => {
   it("says when it could not check, rather than that the link is gone", async () => {
     fetch.mockRejectedValueOnce(new Error("offline"));
     await open({});
-    expect(container.textContent).toContain("Refresh this page to try again");
+    expect(heading()).toBe("We couldn't check your reset");
+    expect(document.activeElement).toBe(container.querySelector("h1"));
     expect(container.querySelector('a[href="/login/forgot"]')).not.toBeNull();
+    fetch.mockResolvedValueOnce(Response.json({ ready: true, email: "guest@example.test" }));
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[type="button"]')!.click(); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(heading()).toBe("Choose a new password");
   });
 
   it("goes from Continue to the new password to sign-in", async () => {

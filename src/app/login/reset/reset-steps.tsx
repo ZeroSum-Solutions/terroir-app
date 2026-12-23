@@ -10,12 +10,12 @@ type Step =
   | { name: "checking" }
   | { name: "continue"; tokenHash: string }
   | { name: "password"; email: string }
+  | { name: "unread" }
   | { name: "ended"; message: string }
   | { name: "devices" };
 
 const SIGN_IN_AGAIN = "/login?reset_done=1";
 const NO_LINK = "This page opens from the link in your password email.";
-const NOT_READ = "We couldn't check whether a reset is open in this browser. Refresh this page to try again, or ask for a new link.";
 /** Refusals after which only a new link helps. */
 const ENDED: ReadonlySet<RecoveryRefusal> = new Set(["LINK_INVALID", "LINK_REQUIRED"]);
 const headingClassName = "font-serif text-heading-sm tracking-tight text-ink outline-none";
@@ -23,6 +23,7 @@ const bodyClassName = "mt-xs text-body-sm text-ink-soft";
 
 export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
   const [step, setStep] = useState<Step>(tokenHash ? { name: "continue", tokenHash } : { name: "checking" });
+  const [checks, setChecks] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const inFlight = useRef(false);
@@ -34,10 +35,12 @@ export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
     if (tokenHash) return;
     let current = true;
     void readRecovery().then((open) => {
-      if (current) setStep(open?.ready ? { name: "password", email: open.email } : { name: "ended", message: open ? NO_LINK : NOT_READ });
+      if (!current) return;
+      if (!open) setStep({ name: "unread" });
+      else setStep(open.ready ? { name: "password", email: open.email } : { name: "ended", message: NO_LINK });
     });
     return () => { current = false; };
-  }, [tokenHash]);
+  }, [tokenHash, checks]);
 
   // A new step replaces the control that had focus, so focus moves to what it says.
   useEffect(() => {
@@ -45,6 +48,11 @@ export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
     opened.current = step.name;
     heading.current?.focus();
   }, [step.name]);
+
+  function checkAgain() {
+    setStep({ name: "checking" });
+    setChecks((count) => count + 1);
+  }
 
   async function run(work: () => Promise<RecoveryRefusal | null>) {
     if (inFlight.current) return;
@@ -146,6 +154,17 @@ export function ResetSteps({ tokenHash }: { tokenHash: string | null }) {
         <div className="mt-lg border-t border-rule pt-md">
           <a href="/login" className={linkClassName}>Back to sign in</a>
         </div>
+      </>
+    );
+  }
+
+  if (step.name === "unread") {
+    return (
+      <>
+        <h1 ref={heading} tabIndex={-1} className={headingClassName}>We couldn&apos;t check your reset</h1>
+        <p className={bodyClassName}>It may still be open in this browser. Check your connection, then try again.</p>
+        <button type="button" onClick={checkAgain} className={`mt-lg w-full ${primaryClassName}`}>Try again</button>
+        <a href="/login/forgot" className={`mt-sm ${linkClassName}`}>Ask for a new link</a>
       </>
     );
   }
