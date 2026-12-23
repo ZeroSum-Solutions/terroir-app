@@ -49,6 +49,15 @@ describe("a delivery the opening count missed and that was then taken back", () 
     expect(rowFor(await read(week), WINE)).toMatchObject({ status: "available", expected: 7500, counted: 7500, variance: 0 });
   });
 
+  it.each([
+    ["is refused when the opening count found fewer bottles than were taken back", 6, 4, refusedFor(NOT_AT_OPENING)],
+    ["reconciles when the opening count corrected the records up to the full delivery", 4, 6, { status: "available", variance: 0 }],
+  ])("%s", async (_name, before, after, expected) => {
+    const { week, missed } = withMissedLot();
+    week.count(10, OPENED, [{ lot: 1, after: 10 }, { lot: 2, before, after }]).reverse(missed, at(20, "18:00")).count(11, CLOSED, [{ lot: 1, after: 10 }]);
+    expect(rowFor(await read(week), WINE)).toMatchObject(expected);
+  });
+
   it("is refused when its receiving record is unclear, so the calculation cannot subtract it", async () => {
     const { week, missed } = withMissedLot();
     const tables = week.count(10, OPENED, [{ lot: 1, after: 10 }, { lot: 2, after: 6 }])
@@ -98,6 +107,15 @@ describe("stock that changed between two parts of tonight's count", () => {
   });
 
   // The records look the same as a split count, so the safe answer is the same.
+  it("also refuses two counts within six hours when the last bottle was opened between them", async () => {
+    const week = venueWeek();
+    week.lot(1, WINE, at(1, "10:00"), 1);
+    week.count(10, at(20, "18:00"), [{ lot: 1, after: 1 }]);
+    week.service("open", at(20, "19:00"), 1, 51, 750, 750).service("pour", at(20, "19:01"), 1, 51, 750, 600);
+    week.count(11, at(20, "23:00"), [{ lot: 1, bottle: 51, after: 600 }]);
+    expect(rowFor(await read(week), WINE)).toMatchObject(refusedFor(SPLIT));
+  });
+
   it("also refuses two counts within six hours when the whole lot moved between them", async () => {
     const week = venueWeek();
     week.lot(1, WINE, at(1, "10:00"), 1);
@@ -212,7 +230,7 @@ describe("a wine delivered and never counted", () => {
 });
 
 describe("a report that cannot read all of its period", () => {
-  it("says wines may be missing instead of reading as complete", async () => {
+  const busyWeek = () => {
     const week = venueWeek();
     week.lot(1, WINE, at(1, "10:00"), 20);
     week.lot(2, OTHER, at(1, "10:00"), 20);
@@ -220,8 +238,25 @@ describe("a report that cannot read all of its period", () => {
     for (let i = 0; i < 202; i++) {
       week.count(100 + i, at(19, `${String(10 + Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`), [{ lot: 2, after: 8 }]);
     }
+    return week;
+  };
+  const MAY_BE_MISSING = /may be missing/i;
+
+  it("says so even when a wine it did read cannot be compared", async () => {
+    const some = busyWeek();
+    some.lot(3, 302, at(19, "10:30"), 6);
+    const partial = await read(some);
+    expect(rowFor(partial, 302)).toMatchObject({ status: "unavailable" });
+    expect(partial).toMatchObject({ status: "partial", unavailableReason: expect.stringMatching(MAY_BE_MISSING) });
+    // Tonight's last pour is from a bottle nobody opened, so the only wine read is refused too.
+    const none = busyWeek().service("pour", "2026-12-19T13:20:30.000000Z", 2, 51, 150, 0);
+    expect(await read(none)).toMatchObject({ status: "unavailable", unavailableReason: expect.stringMatching(/opening count.*may be missing/i) });
+  });
+
+  it("says wines may be missing instead of reading as complete", async () => {
+    const week = busyWeek();
     const view = await read(week);
-    expect(view).toMatchObject({ status: "partial", unavailableReason: expect.stringMatching(/may be missing/i) });
+    expect(view).toMatchObject({ status: "partial", unavailableReason: expect.stringMatching(MAY_BE_MISSING) });
     expect(rowFor(view, OTHER)).toMatchObject({ status: "available", variance: 0 });
     expect(await read(week, { packageId: id(WINE) })).toMatchObject({ status: "unavailable", unavailableReason: expect.stringMatching(/too far back/i) });
     expect((await read(week, { packageId: id(OTHER) })).status).toBe("available");
@@ -236,14 +271,20 @@ it("never returns an opening later than the cutoff for a wine counted only once"
   expect(await read(week, { packageId: id(WINE) })).toMatchObject({ status: "unavailable", openingAt: at(19, "16:00"), cutoff: at(19, "16:00") });
 });
 
-it("refuses only the wine that has more count lines than one calculation can hold", async () => {
+it("refuses only the wine whose joined parts hold more count lines than one calculation can take", async () => {
   const week = venueWeek();
   week.lot(1, OTHER, at(1, "10:00"), 6);
   week.lot(2, WINE, at(1, "10:00"), 1001);
   const lines = Array.from({ length: 1001 }, (_, i) => ({ lot: 2, place: 5000 + i, after: 1 }));
-  for (const [session, day] of [[10, 19], [11, 20]] as const) week.count(session, at(day, "23:00"), [{ lot: 1, after: 6 }, ...lines]);
+  // Eleven parts of up to 100 lines on each night, a minute apart.
+  for (const [session, day] of [[100, 19], [200, 20]] as const) {
+    for (let part = 0; part < 11; part++) {
+      const first = part === 0 ? [{ lot: 1, after: 6 }] : [];
+      week.count(session + part, at(day, `23:${String(part).padStart(2, "0")}`), [...first, ...lines.slice(part * 100, part * 100 + 100)]);
+    }
+  }
   const view = await read(week);
   expect(view.status).toBe("partial");
-  expect(rowFor(view, OTHER)).toMatchObject({ status: "available", variance: 0 });
   expect(rowFor(view, WINE)).toMatchObject(refusedFor(/more than 1,000 count lines/i));
+  expect(await read(week, { packageId: id(OTHER) })).toMatchObject({ status: "available", packages: [{ variance: 0 }] });
 });

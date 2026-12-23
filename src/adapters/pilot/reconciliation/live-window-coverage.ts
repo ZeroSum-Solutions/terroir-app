@@ -71,7 +71,7 @@ export function findCoverageProblem(input: CoverageInput): CoverageProblem | nul
   const add = (key: string, delta: number) => balance.set(key, (balance.get(key) ?? 0) + delta);
 
   // A delivery taken back leaves whole, wherever its bottles stood. The calculation subtracts all
-  // of it, which is right only when the opening count covered all of it.
+  // of it, which is right only when the opening count found all of it.
   const reversed = new Set<string>();
   for (const lot of input.lots) {
     if (lot.reversedMicros === null || !inWindow(lot.reversedMicros)) continue;
@@ -79,7 +79,7 @@ export function findCoverageProblem(input: CoverageInput): CoverageProblem | nul
     if (lot.receivedMicros > openingMicros) continue;
     if (!lot.recorded) return "receipt_unclear";
     let covered = 0;
-    for (const [key, count] of openingKeys) if (lotOf(key) === lot.lotId) covered += count.recordedBefore ?? count.counted;
+    for (const [key, count] of openingKeys) if (lotOf(key) === lot.lotId) covered += count.counted;
     if (covered < lot.packages) return "missing_at_opening";
   }
 

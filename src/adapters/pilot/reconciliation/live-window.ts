@@ -277,7 +277,9 @@ export async function readLiveReconciliationWindow(
   const fallback = [requestedOpening, previous?.cutoff].find((value) => value && micros(value) < micros(last)) ?? last;
   const summary = summarizePackageStatus(packages);
   if (cutShort && !packageFilter && summary.status === "available") summary.status = "partial";
-  if (cutShort && !packageFilter) summary.unavailableReason ??= REPORT_CUT_SHORT;
+  if (cutShort && !packageFilter) {
+    summary.unavailableReason = [summary.unavailableReason, REPORT_CUT_SHORT].filter(Boolean).join(" ");
+  }
   const reconciledShown = !packageFilter || runs.some((run) => run.result?.rows.some((row) => row.packageId === packageFilter));
 
   return {
