@@ -117,15 +117,24 @@ const clip = (text: string, limit = HISTORY_TEXT_LIMIT) => {
  * reply keeps the server's read sentences (a retry returns it byte for byte);
  * they are taken off before clipping, so the model sees only its own words.
  * The one that says wine facts were used is put back, for `redactMessage`.
+ * A reply that unanswered turns came after carries what they said, as
+ * `unanswered`: no provider is sent it. `interrupted` adds one whose words never
+ * reached the server.
  */
-export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: number): TurnHistoryMessage[] {
+export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: number, interrupted = false): TurnHistoryMessage[] {
   const answered = turns.filter((turn) => turn.status === "answered" && turn.turn < beforeTurn && turn.replyText !== null)
     .sort((a, b) => a.turn - b.turn)
     .slice(-HISTORY_TURN_LIMIT);
-  return answered.flatMap((turn) => [
-    { role: "user" as const, text: clip(turn.personText) },
-    { role: "assistant" as const, text: historyReply(turn.replyText!, (words) => clip(words)) },
-  ]);
+  const said = new Map(turns.map((turn) => [turn.turn, clip(turn.personText)]));
+  return answered.flatMap((turn, index) => {
+    const between = (answered[index + 1]?.turn ?? beforeTurn) - turn.turn - 1;
+    const unanswered = Array.from({ length: Math.min(between, HISTORY_TURN_LIMIT) }, (_, after) => said.get(turn.turn + after + 1) ?? "");
+    if (interrupted && index === answered.length - 1) unanswered.push("");
+    return [
+      { role: "user" as const, text: clip(turn.personText) },
+      { role: "assistant" as const, text: historyReply(turn.replyText!, (words) => clip(words)), ...(unanswered.length > 0 ? { unanswered } : {}) },
+    ];
+  });
 }
 
 /** A turn as a reload returns it. `overdue` marks one left unfinished for so long that its first attempt is presumed lost. */
@@ -210,7 +219,7 @@ export class ConversationRefusal extends Error {
 export type ConversationStore = {
   begin(scope: ConversationScope, request: BeginTurn): Promise<BeginResult>;
   complete(scope: ConversationScope, request: CompleteTurn): Promise<void>;
-  /** The newest answered turns before `beforeTurn` (at most HISTORY_TURN_LIMIT), for model history. */
+  /** The newest answered turns before `beforeTurn` (at most HISTORY_TURN_LIMIT), oldest first, for model history. Newest unanswered ones come with them when some are missing in between. */
   history(scope: ConversationScope, conversationId: string, beforeTurn: number): Promise<StoredTurn[]>;
   /** How one turn stands, by its number, or null when the caller has no such turn. */
   find(scope: ConversationScope, conversationId: string, turn: number): Promise<(Omit<StoredTurnState, "admittedAt"> & Pick<StoredTurn, "personText">) | null>;

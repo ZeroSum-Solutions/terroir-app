@@ -131,7 +131,7 @@ describe("POST /api/pilot/agent/turn: the turn is begun before any work", () => 
 });
 
 describe("POST /api/pilot/agent/turn: model history comes from the store", () => {
-  it("sends the stored answered turns, oldest first, and leaves out failed ones", async () => {
+  it("sends the stored answered turns, oldest first, and only marks where a failed one was", async () => {
     await answered(2);
     configure([new Error("model down")]);
     expect((await (await POST(post(next(3)))).json()).result.kind).toBe("failed");
@@ -140,7 +140,7 @@ describe("POST /api/pilot/agent/turn: model history comes from the store", () =>
     expect(store.history).toHaveBeenLastCalledWith(SCOPE, ISSUED, 4);
     expect(models.at(-1)!.seen[0]).toEqual([
       { role: "user", text: "Message 1." }, { role: "assistant", text: "Reply 1." },
-      { role: "user", text: "Message 2." }, { role: "assistant", text: "Reply 2." },
+      { role: "user", text: "Message 2." }, { role: "assistant", text: "Reply 2.", unanswered: ["Message 3."] },
       { role: "user", text: "Message 4." },
     ]);
   });

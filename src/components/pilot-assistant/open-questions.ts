@@ -50,6 +50,12 @@ export function heldBefore(open: readonly OpenQuestion[], attempt: TurnAttempt):
 /** Whether these words, asked in a chat that has started, may also be on the server in a chat of their own. */
 export const alsoAlone = (open: readonly OpenQuestion[], attempt: TurnAttempt) =>
   attempt.conversationId !== undefined && open.some((item) => item.missing && item.attempt.message === attempt.message);
+/**
+ * Whether something else was asked here since the last answer and never became a
+ * turn. Then this one doesn't answer what the assistant asked before that.
+ */
+export const wasInterrupted = (open: readonly OpenQuestion[], attempt: TurnAttempt) =>
+  open.some((item) => sameTurn(item.attempt, attempt) && item.attempt.message !== attempt.message);
 /** The words of a question, with the chat they were asked in. */
 export const goneFrom = ({ conversationId, message }: TurnAttempt): Gone => ({ chat: conversationId ?? null, words: message });
 /** Whether its chat was left, so that a new chat is no way to ask the same words afresh. */
@@ -75,12 +81,15 @@ export function remember(open: readonly OpenQuestion[], attempt: TurnAttempt, se
 
 /**
  * After looking for a stopped question that the server doesn't hold. In a chat
- * that had started, the next question takes its number, so it can't be taken
- * twice and is let go. A first question is kept as missing, with every earlier
- * try under the same key.
+ * that had started, the next question takes its number, so none of those asked
+ * under it can be taken twice: they are only kept as said. A first question is
+ * kept as missing, with every earlier try under the same key.
  */
 export function notFound(open: readonly OpenQuestion[], attempt: TurnAttempt, sentAt: number): OpenQuestion[] {
-  if (attempt.conversationId) return remember(withoutTurn(open, attempt), attempt, sentAt, false);
+  if (attempt.conversationId) {
+    const said = open.map((item) => (sameTurn(item.attempt, attempt) ? { attempt: item.attempt, sentAt: item.sentAt, unsure: false, held: false } : item));
+    return remember(said, attempt, sentAt, false);
+  }
   return remember(open, attempt, sentAt, true).map((item) => (item.unsure && sameTurn(item.attempt, attempt) ? { ...item, missing: true } : item));
 }
 

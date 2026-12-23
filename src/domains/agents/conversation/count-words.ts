@@ -16,13 +16,16 @@ export function countedThings({ bottleCount, sealedCount, itemCount }: CountProp
   return parts.join(" and ") || `${itemCount} ${itemCount === 1 ? "item" : "items"}`;
 }
 
-const readsAs = (item: CountItem) => [item.kind, item.wineName?.trim() ?? "", item.locationLabel?.trim() ?? ""].join("\0");
-
-/** A short code, only for a counted item that would otherwise read the same as another one. */
-export function countItemCode(item: CountItem, items: readonly CountItem[]): string | null {
-  if (items.filter((other) => readsAs(other) === readsAs(item)).length < 2) return null;
+/**
+ * The short code of the bottle or delivery that was counted. Always shown: two vintages of a wine can share
+ * every other word on the card, and `_items` is only what this proposal holds, not what else is in stock.
+ */
+export function countItemCode(item: CountItem, _items?: readonly CountItem[]): string {
   return (item.kind === "bottle" ? item.bottleId : item.lotId).slice(-6);
 }
+
+/** Said beside Undo when `undoRestoresWithNewBottles` is set. */
+export const COUNT_UNDO_NEW_ENTRIES = "Undoing puts what was sealed back as new entries in stock.";
 
 /** "Records say 420 ml, counted 380 ml (40 ml less)". */
 export function countDifference(item: CountItem): string {

@@ -15,13 +15,10 @@ describe("count wording", () => {
     expect(things(0, 1)).toBe("sealed stock");
   });
 
-  it("adds a code only to items that would read the same", () => {
-    if (bottle.kind !== "bottle") throw new Error("fixture order changed");
-    const twin = { ...bottle, bottleId: "20000000-0000-4000-8000-0000000abcde" };
-    expect(countItemCode(bottle, [bottle, sealed])).toBeNull();
-    expect(countItemCode(twin, [bottle, twin, sealed])).toBe("0abcde");
-    expect(countItemCode(bottle, [bottle, twin, sealed])).toBe(bottle.bottleId.slice(-6));
-    expect(countItemCode(sealed, [bottle, twin, sealed])).toBeNull();
+  it("always gives the code of the bottle or delivery, even for the only item", () => {
+    if (bottle.kind !== "bottle" || sealed.kind !== "sealed") throw new Error("fixture order changed");
+    expect(countItemCode(bottle, [bottle])).toBe(bottle.bottleId.slice(-6));
+    expect(countItemCode(sealed, [bottle, sealed])).toBe(sealed.lotId.slice(-6));
   });
 
   it("gives a difference its direction", () => {

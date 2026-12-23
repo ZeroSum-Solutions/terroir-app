@@ -18,7 +18,7 @@ vi.mock("@/adapters/agents/demo-model/parse-intent", async (original) => {
   const real = await original<typeof import("@/adapters/agents/demo-model/parse-intent")>();
   return { ...real, parseGuidedIntent: (raw: string) => {
     const intent = real.parseGuidedIntent(raw);
-    return parser.broken && intent.kind !== "help" ? { ...intent, wineTokens: [], placeTokens: [] } : intent;
+    return parser.broken && intent.kind !== "help" ? { ...intent, rawQuery: "What’s in stock?" } : intent;
   } };
 });
 
@@ -37,7 +37,7 @@ describe("comparing two eval reports", () => {
     const after = await guided();
     const { regressions } = compareReports(saved(before), after);
     const ids = regressions.map((entry) => entry.id);
-    expect(ids).toEqual(expect.arrayContaining(["stock.one-wine", "stock.one-place", "stock.a-wine-that-is-not-here", "count.sealed-bottles"]));
+    expect(ids).toEqual(expect.arrayContaining(["stock.one-wine", "stock.one-place", "stock.a-wine-that-is-not-here"]));
     expect(ids).not.toContain("receive.the-one-close-match");
     expect(regressions.find((entry) => entry.id === "stock.one-wine")!.reason).toContain("states.wines");
 

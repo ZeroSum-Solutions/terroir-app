@@ -4,13 +4,16 @@ import { scopeOf } from "./context";
 import {
   isoTime, rowCap, TOOL_CAPABILITIES, TOOL_EVIDENCE_CEILING, toolUuid, TRUNCATED_NOTE, type AgentTool, type EvidenceRef,
 } from "./contract";
-import { evidenceRef, receiptName, wineLabel } from "./labels";
+import { evidenceRef, receiptName, shortId, utcDate, wineLabel } from "./labels";
+import { moneyText } from "./money";
 import { assertScoped, type ReceiptCostRow, type ReceiptLineRow, type ToolPorts } from "./ports";
 import { readReceiptsConsistently } from "./receipt-read";
 
 const DEFAULT_DAYS = 30;
+/** A leap year, so that the whole of "this year" can always be read. */
+const MAX_DAYS = 366;
 const inputSchema = z.strictObject({
-  days: z.number().int().min(1).max(365).optional().describe(`How many days back to look. Default ${DEFAULT_DAYS}.`),
+  days: z.number().int().min(1).max(MAX_DAYS).optional().describe(`How many days back to look. Default ${DEFAULT_DAYS}.`),
   packageId: toolUuid.optional().describe("Only this package: other lines of the same receipts are left out."),
 });
 export type ReceivingRecentInput = z.infer<typeof inputSchema>;
@@ -62,9 +65,10 @@ function groupReceipts(rows: ReceiptLineRow[]): Map<string, ReceiptLineRow[]> {
   return receipts;
 }
 
+/** Which delivery comes before the wine: two of the same wine and amount stay apart, and a long name is cut from its end. */
 export function lineEvidence(row: ReceiptLineRow): EvidenceRef {
   return evidenceRef("receipt_line", `${row.receiptId}:${row.packageId}`,
-    `${row.packageCount} received · ${wineLabel(row)}`, row.receivedAt);
+    `${row.packageCount} received · ${utcDate(row.receivedAt)} · ${shortId(row.receiptId)} · ${wineLabel(row)}`, row.receivedAt);
 }
 
 /** The reversal is cited at the time it happened, by its own ledger event. */
@@ -73,9 +77,13 @@ export function reversalEvidence(row: ReceiptLineRow): EvidenceRef {
     `reversed · ${receiptName(row, false)}`, row.reversedAt ?? row.receivedAt);
 }
 
+const BASIS_WORDS: Readonly<Record<ReceiptCostRow["basis"], string>> = {
+  per_package: "for each package", line_total: "for the whole line", document_total: "for the whole delivery",
+};
+
 function costEvidence(row: ReceiptCostRow): EvidenceRef {
   return evidenceRef("receipt_cost", row.costId,
-    `${row.component} (${row.basis}) ${row.amountMinor ?? "unresolved"} ${row.currency}`, row.recordedAt);
+    `${row.component} ${BASIS_WORDS[row.basis]}: ${moneyText(row.amountMinor, row.currency)} · receipt ${shortId(row.receiptId)}, cost ${shortId(row.costId)}`, row.recordedAt);
 }
 
 export function receivingRecentTool(ports: ToolPorts): AgentTool<ReceivingRecentInput, ReceivingRecentOutput> {

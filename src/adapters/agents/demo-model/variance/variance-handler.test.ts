@@ -124,7 +124,7 @@ describe("demo-model variance handler", () => {
     if (step.kind !== "say") return;
     expect(step.text.length).toBeLessThanOrEqual(MAX_VARIANCE_REPLY_CHARS);
     expect(step.text).toBe([
-      "1 wine of 1 differs between the counts on Dec 20, 4:00 PM and Dec 20, 11:30 PM.",
+      "1 wine of 1 differs between the counts on Dec 20, 4:00 PM UTC and Dec 20, 11:30 PM UTC.",
       "- Domaine Test · Reserve Pinot · 2021 · 750 ml: 2,250 ml short. Expected 6,750 ml, counted 4,500 ml.",
       "  May be a pour with no matching sale: 750 ml.",
       "  May be a voided or refunded sale: 750 ml.",

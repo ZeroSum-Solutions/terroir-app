@@ -16,6 +16,12 @@ export const modelMessageSchema = z.strictObject({
   role: z.enum(MODEL_ROLES),
   text: z.string(),
   callId: z.string().min(1).optional(),
+  /**
+   * On a stored reply: what the person said right after it that was never
+   * answered, or "" where the words are gone. Only the guided model reads it,
+   * so that no later answer is joined to a request they had moved on from.
+   */
+  unanswered: z.array(z.string()).optional(),
 });
 export type ModelMessage = z.infer<typeof modelMessageSchema>;
 

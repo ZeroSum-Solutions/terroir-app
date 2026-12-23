@@ -73,6 +73,15 @@ describe("buildRedactedOutboundPayload & resolveTurnRefs", () => {
     expect(payload.refMap.idToToken.has(IDS.untrustedUuid)).toBe(false);
   });
 
+  it("sends the same payload whether or not a reply is marked with turns that were never answered", () => {
+    const sent = (mark: { unanswered?: string[] }) => {
+      const messages = [{ role: "user" as const, text: "Hello" }, { role: "assistant" as const, text: "Hi.", ...mark }, { role: "user" as const, text: "What is open?" }];
+      const { systemPrompt, messages: wire, tools } = buildRedactedOutboundPayload({ context: makeTestContext(), messages, tools: [] }, { allowedDataClasses: DEFAULT_ALLOWED_DATA_CLASSES, maxOutboundChars: 12_000 });
+      return JSON.stringify({ systemPrompt, wire, tools });
+    };
+    expect(sent({ unanswered: ["Words nobody answered"] })).toBe(sent({}));
+  });
+
   it("maps turn-local refs back to canonical IDs and rejects unknown or forged references", () => {
     const input: ModelInput = {
       context: makeTestContext(),
@@ -160,6 +169,7 @@ describe("buildRedactedOutboundPayload & resolveTurnRefs", () => {
             expectedMl: 6750, countedMl: 4500, varianceMl: -2250, attributedMl: -1500, unexplainedMl: -750,
             evidenceIds: [`pos_obs:${IDS.evidenceId}`], unitCost: 88,
             candidates: [{ kind: "unmatched_pour", label: "Unlinked pour", attributedMl: -750, evidenceIds: [IDS.eventId] }],
+            otherCandidates: { count: 3, attributedMl: -750, supplier: "Private" },
           }, { status: "unavailable", label: "Never counted", countedMl: null, varianceMl: null, evidenceIds: [] }],
         }),
         ...toolPair("c-del", "screen_describe_entity", {
@@ -205,6 +215,7 @@ describe("buildRedactedOutboundPayload & resolveTurnRefs", () => {
       expectedMl: 6750, countedMl: 4500, attributedMl: -1500, unexplainedMl: -750,
       evidenceIds: [`pos_obs:${payload.refMap.idToToken.get(IDS.evidenceId)}`],
     });
+    expect(variancePkg.otherCandidates).toEqual({ count: 3, attributedMl: -750 });
     expect(byCall.get("c-var").data.packages[1]).toMatchObject({ status: "unavailable", countedMl: null, varianceMl: null });
     expect(byCall.get("c-del").data.title).toBe("Delivery receipt");
     expect(byCall.get("c-del").data.facts).toEqual([{ label: "packages received", value: 12 }]);

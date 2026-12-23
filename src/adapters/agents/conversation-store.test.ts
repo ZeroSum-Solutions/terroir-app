@@ -111,6 +111,20 @@ describe("createConversationStore", () => {
       ["lt", "turn", 4], ["order", "turn", { ascending: false }], ["limit", 10]] });
   });
 
+  it("adds the turns nobody was answered on when some are missing in between", async () => {
+    const failed = { ...ROW, turn: 2, status: "failed", reply_text: null, result_kind: "failed" };
+    const { client, queries } = fakeClient(undefined, [
+      { data: { id: ID, last_turn: 4 }, error: null },
+      { data: [{ ...ROW, turn: 3 }, { ...ROW, turn: 1 }], error: null },
+      { data: [failed], error: null },
+    ]);
+    const turns = await createConversationStore(client).history(SCOPE, ID, 4);
+    expect(turns.map((turn) => [turn.turn, turn.status])).toEqual([[1, "answered"], [2, "failed"], [3, "answered"]]);
+    expect(queries[2]).toEqual({ relation: "agent_conversation_turns", calls: [
+      ["select", "turn,status,person_text,reply_text,result_kind,proposal_id"], ["eq", "conversation_id", ID], ["in", "status", ["pending", "failed"]],
+      ["lt", "turn", 4], ["order", "turn", { ascending: false }], ["limit", 10]] });
+  });
+
   it("returns empty history without reading turns when the conversation is outside the caller's venue or business", async () => {
     const { client, queries } = fakeClient(undefined, [{ data: null, error: null }]);
     const turns = await createConversationStore(client).history(SCOPE, ID, 4);

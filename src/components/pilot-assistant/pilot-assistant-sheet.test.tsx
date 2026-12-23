@@ -97,6 +97,12 @@ afterEach(() => {
 });
 
 describe("PilotAssistantSheet", () => {
+  it("offers open bottles as the answer gives them: a total for each wine and place", () => {
+    renderSheet();
+    expect(container.textContent).toContain("Open bottles and how much is left in all, by wine and place");
+    expect(container.textContent).not.toContain("left in each");
+  });
+
   it("completes stock question -> grounded evidence -> proposal -> Confirm -> Undo flow", async () => {
     const pendingProposal = proposalView({ status: "pending" });
     const confirmedProposal = proposalView({ status: "executed", result: executedResult("receive"), undoEligible: true, canUndo: true });

@@ -16,6 +16,7 @@ import { evidenceRef } from "./labels";
 import { assertScoped, type ToolPorts, type VarianceCitation, type VariancePackageRow } from "./ports";
 
 export const EXPLAIN_VARIANCE_TOOL = "explain_variance" as const;
+export const MAX_WINE_WORDS = 200;
 const POS_CAPABILITY = "can_reconcile_pos";
 const MAX_CANDIDATES_PER_PACKAGE = 10;
 const MAX_CITATIONS_PER_PACKAGE = 12;
@@ -23,6 +24,7 @@ const MAX_TOP_CITATIONS = 20;
 
 const inputSchema = z.strictObject({
   packageId: toolUuid.optional().describe("Limit closing-shift reconciliation to one package."),
+  wine: z.string().max(MAX_WINE_WORDS).optional().describe("Words of the wines asked about. The wines they fit best come first, so a cut never hides them. Nothing is left out for it."),
   openingAt: isoTime.optional().describe("Opening boundary ISO timestamp (exclusive)."),
   cutoff: isoTime.optional().describe("Closing count cutoff ISO timestamp (inclusive)."),
 });
@@ -57,7 +59,10 @@ const availablePackageSchema = z.strictObject({
   attributedMl: z.number().int(),
   unexplainedMl: z.number().int(),
   linkedCount: z.number().int().min(0),
+  /** Possible explanations. A record that accounts for none of the gap has attributedMl 0. */
   candidates: z.array(candidateSchema),
+  /** Present only when more records account for part of the gap than are listed. */
+  otherCandidates: z.strictObject({ count: z.number().int().min(1), attributedMl: z.number().int() }).optional(),
   citations: z.array(citationSchema),
 });
 
@@ -100,6 +105,14 @@ function sanitizeCitations(citations: readonly VarianceCitation[], posIncluded: 
   return posIncluded ? [...citations] : citations.filter((item) => !isPosCitation(item));
 }
 
+const squeeze = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, "");
+
+/** How many of the words asked about a label holds, however it is spaced. */
+function wordsHeld(wine: string | undefined): (label: string) => number {
+  const words = squeeze(wine ?? "").split(/\s+/).filter(Boolean);
+  return (label) => { const held = squeeze(label).replace(/\s+/g, ""); return words.filter((word) => held.includes(word)).length; };
+}
+
 function mapPackageRow(row: VariancePackageRow, posIncluded: boolean) {
   const cleanCitations = sanitizeCitations(row.citations, posIncluded);
   const shownCitations = cleanCitations.slice(0, MAX_CITATIONS_PER_PACKAGE);
@@ -127,7 +140,11 @@ function mapPackageRow(row: VariancePackageRow, posIncluded: boolean) {
     };
   }
 
-  const shownCandidates = row.candidates.slice(0, MAX_CANDIDATES_PER_PACKAGE);
+  // What accounts for part of the gap comes first, so a cut never hides it behind a record that doesn't.
+  const contributes = (item: { attributedMl: number }) => item.attributedMl !== 0;
+  const ordered = [...row.candidates.filter(contributes), ...row.candidates.filter((item) => !contributes(item))];
+  const shownCandidates = ordered.slice(0, MAX_CANDIDATES_PER_PACKAGE);
+  const left = ordered.slice(MAX_CANDIDATES_PER_PACKAGE).filter(contributes);
   const candidateClipped = shownCandidates.length < row.candidates.length;
   return {
     clipped: citationClipped || candidateClipped,
@@ -146,6 +163,7 @@ function mapPackageRow(row: VariancePackageRow, posIncluded: boolean) {
       unexplainedMl: row.unexplainedMl,
       linkedCount: row.linkedCount,
       candidates: shownCandidates,
+      ...(left.length > 0 ? { otherCandidates: { count: left.length, attributedMl: left.reduce((sum, item) => sum + item.attributedMl, 0) } } : {}),
       citations: shownCitations,
     },
   };
@@ -182,7 +200,8 @@ export function explainVarianceTool(ports: ToolPorts): AgentTool<ExplainVariance
 
       const posIncluded = hasPosGrant && snapshot.posIncluded;
       const cap = rowCap(context);
-      const sorted = [...snapshot.packages].sort((a, b) => a.label.localeCompare(b.label) || a.packageId.localeCompare(b.packageId));
+      const held = wordsHeld(input.wine);
+      const sorted = [...snapshot.packages].sort((a, b) => held(b.label) - held(a.label) || a.label.localeCompare(b.label) || a.packageId.localeCompare(b.packageId));
       const bounded = sorted.slice(0, cap);
       const mapped = bounded.map((row) => mapPackageRow(row, posIncluded));
       const packages = mapped.map((entry) => entry.item);

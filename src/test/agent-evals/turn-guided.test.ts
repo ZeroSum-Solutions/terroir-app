@@ -23,8 +23,8 @@ const MUST_RUN = [
   "count.sealed-bottles", "count.what-is-left-in-an-open-bottle", "count.the-place-picks-one-of-two", "count.two-places-fit-so-nothing-is-prepared",
   "count.a-wine-that-is-not-here", "count.not-allowed-to-count",
   "help.an-action-it-does-not-do-changes-nothing",
-  "deliveries.recent", "deliveries.this-week", "deliveries.nothing-came-in", "deliveries.not-allowed-to-look-up-wines",
-  "followup.the-size-completes-a-receive", "followup.the-place-completes-a-count", "followup.never-mind-prepares-nothing",
+  "deliveries.recent", "deliveries.last-week", "deliveries.nothing-came-in", "deliveries.not-allowed-to-look-up-wines",
+  "followup.the-number-completes-a-receive", "followup.the-number-completes-a-count", "followup.never-mind-prepares-nothing",
 ];
 const CANNOT_RUN_YET: string[] = [];
 

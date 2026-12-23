@@ -6,7 +6,7 @@ import { parseRequest } from "./parse-request";
 
 /** The first message of a conversation decides which records are read, so each wording is held to its kind. */
 const KINDS: [message: string, kind: string][] = [
-  ["What’s in stock here?", "stock"],
+    ["What’s in stock here?", "stock"],
   ["How many bottles of Nebbiolo are left?", "stock"],
   ["Which bottles are open?", "stock"],
   ["How many bottles of Special Delivery do we have?", "stock"],
@@ -39,7 +39,8 @@ const KINDS: [message: string, kind: string][] = [
 
 describe("what a first message asks for", () => {
   it.each(KINDS)("reads %j as %s", (message, kind) => {
-    expect(parseRequest(message).kind).toBe(kind);
+    const request = parseRequest(message);
+    expect(request.kind === "asked" ? request.asked.statement.kind : request.kind).toBe(kind);
   });
 });
 
@@ -65,8 +66,8 @@ describe("a wine named like something else", () => {
 describe("a size or a container in 'can we receive'", () => {
   const chablis = (packageKind: "bottle" | "can", volumeMl: number) => [{ ...catalogEntry(1, identity(1, { producerName: "Beta", wineName: "Chablis", vintageYear: 2021, volumeMl })), packageKind }];
 
-  it("reads a magnum as a size, with no stray “of”", async () => {
-    expect((await guidedConversation({ catalog: chablis("bottle", 750) }).say("Can we receive a magnum of Chablis?")).text).toContain("matches “Chablis 1500 ml” exactly.");
+  it("reads a magnum as a size", async () => {
+    expect((await guidedConversation({ catalog: chablis("bottle", 750) }).say("Can we receive a magnum of Chablis?")).text).toContain("matches “magnum of Chablis” exactly.");
     expect((await guidedConversation({ catalog: chablis("bottle", 1500) }).say("Can we receive a magnum of Chablis?")).text).toMatch(/^Yes\. .*Chablis/);
   });
 
@@ -85,7 +86,7 @@ describe("names in other scripts", () => {
 
   it("finds the deliveries of one", async () => {
     const { text } = await guidedConversation({ receipts: [line(1, KOSHU, 6), line(2, CHABLIS, 3)] }).say("Did we receive 甲州?");
-    expect(text).toContain("1 delivery of “甲州” in the last 30 days, with 6 received in all.");
+    expect(text).toContain("1 delivery of Alpha · 甲州 · 2021 · 750 ml in the last 30 days, with 6 received in all.");
     expect(text).not.toContain("Chablis");
     const none = await guidedConversation({ receipts: [line(2, CHABLIS, 3)] }).say("Did we receive 甲州?");
     expect(none.text).toContain("matches “甲州”. Here is what did arrive.");

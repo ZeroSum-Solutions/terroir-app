@@ -27,7 +27,9 @@ export const COUNT_CAPABILITIES: readonly string[] = COUNT_TOOL_CAPABILITIES;
  * name only such items: never ids from the person's text, the history or the
  * model's own tool arguments.
  */
-export type OfferedCountItem = { kind: "bottle"; bottleId: string } | { kind: "sealed"; lotId: string; custodyLocationId: string };
+export type OfferedCountItem = ({ kind: "bottle"; bottleId: string } | { kind: "sealed"; lotId: string; custodyLocationId: string })
+  /** The wine and place, as the read itself named them. */
+  & { label?: string };
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const BOTTLE_REF = new RegExp(`^bottle:(${UUID})$`, "i");
@@ -61,24 +63,26 @@ function collectCountItems(data: unknown, asked: string, into: OfferedCountItem[
   if (typeof data !== "object" || data === null) return;
   const record = data as Record<string, unknown>;
   if (Array.isArray(record.evidenceIds)) {
+    const named = typeof record.wine === "string" && typeof record.place === "string"
+      ? { label: `${record.wine}${typeof record.packageKind === "string" ? ` (${record.packageKind.replaceAll("_", "-")})` : ""}, ${record.place}` } : {};
     for (const ref of record.evidenceIds) {
       if (typeof ref !== "string") continue;
       const bottle = BOTTLE_REF.exec(ref);
       const lot = LOT_REF.exec(ref);
       if (bottle) {
         const bottleId = canonicalId(bottle[1]);
-        if (!asked.includes(bottleId)) into.push({ kind: "bottle", bottleId });
+        if (!asked.includes(bottleId)) into.push({ kind: "bottle", bottleId, ...named });
       } else if (lot) {
         const lotId = canonicalId(lot[1]);
         const custodyLocationId = canonicalId(lot[2]);
-        if (!asked.includes(lotId) && !asked.includes(custodyLocationId)) into.push({ kind: "sealed", lotId, custodyLocationId });
+        if (!asked.includes(lotId) && !asked.includes(custodyLocationId)) into.push({ kind: "sealed", lotId, custodyLocationId, ...named });
       }
     }
   }
   for (const value of Object.values(record)) collectCountItems(value, asked, into);
 }
 
-const keyOf = (item: OfferedCountItem | CountIntent["items"][number]) => (item.kind === "bottle" ? `b:${canonicalId(item.bottleId)}`
+const keyOf = (item: OfferedCountItem | CountIntent["items"][number] | CountProposalView["items"][number]) => (item.kind === "bottle" ? `b:${canonicalId(item.bottleId)}`
   : `s:${canonicalId(item.lotId)}@${canonicalId(item.custodyLocationId)}`);
 
 /** The intent's items with every id in canonical form, so a replay in another case binds the same proposal. */
@@ -102,6 +106,19 @@ export function countProposalText(view: CountProposalView): string {
   if (view.status === "pending") return `Here’s ${what} to check. Nothing in stock changes until you confirm it.`;
   if (view.status === "executed") return `This message already led to ${what}, and it was confirmed.`;
   return `This message already led to ${what}. ${endedText(view.status)}`;
+}
+
+/**
+ * The stored basis names a wine without its producer, vintage or size (0172), so a new count also says which
+ * wine the read found under the stored ids. Left out unless every stored item has a name.
+ */
+function countedNames({ items, summary }: CountProposalView, offered: readonly OfferedCountItem[]): string {
+  const labels = new Map(offered.map((item) => [keyOf(item), item.label]));
+  const names = items.map((item) => {
+    const label = labels.get(keyOf(item));
+    return label && `${label} (${item.kind === "bottle" ? `open bottle ${item.bottleId.slice(-6)}` : `sealed, delivery ${item.lotId.slice(-6)}`})`;
+  });
+  return names.length === summary.itemCount && names.length <= 5 && names.every(Boolean) ? ` It’s for ${names.join("; ")}.` : "";
 }
 
 type Refused = Extract<TurnResult, { kind: "refused" }>;
@@ -143,5 +160,5 @@ export async function proposeCountFromTurn(
     || view.venueId === null || canonicalId(view.venueId) !== scope.venueId) {
     return unavailable;
   }
-  return { kind: "proposal", proposal: view, text: countProposalText(view) };
+  return { kind: "proposal", proposal: view, text: countProposalText(view) + (view.status === "pending" ? countedNames(view, offered) : "") };
 }

@@ -28,6 +28,11 @@ export const turnRequestSchema = z.strictObject({
   startKey: agentId.transform(canonicalId).optional(),
   turn: z.number().int().min(1).max(10_000),
   message: turnText(4000),
+  /**
+   * Something else was asked after the last answer and refused before it was a
+   * turn. It can only close a question, never open one, and isn't hashed, so a retry may differ in it.
+   */
+  interrupted: z.literal(true).optional(),
   screen: z.strictObject({
     route: z.string().regex(/^\/[A-Za-z0-9/_-]{0,200}$/),
     entity: z.strictObject({ kind: z.enum(["bottle", "wine", "package", "delivery", "count"]), id: agentId.transform(canonicalId) }).optional(),

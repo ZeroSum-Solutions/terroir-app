@@ -78,12 +78,12 @@ describe("an answer that shows no figures", () => {
   });
 
   it("fails when it looked for another wine than the person named", async () => {
-    expect(await forged("stock.a-wine-that-is-not-here", (text) => text.replace("barolo", "synthetic"))).toEqual([missing("no stock matches barolo"), extra("no stock matches synthetic")]);
-    expect(await forged("receive.a-wine-that-is-not-approved", (text) => text.replace("Barolo", "Rosé"))).toHaveLength(2);
+    expect(await forged("stock.a-wine-that-is-not-here", (text) => text.replace("Barolo", "synthetic"))).toEqual([missing("no stock matches Barolo"), extra("no stock matches synthetic")]);
+    expect(await forged("receive.a-wine-that-is-not-approved", (text) => text.replace("barolo", "Rosé"))).toHaveLength(2);
   });
 
   it("fails when a question back leaves out one of the choices", async () => {
-    expect(await forged("receive.two-sizes-fit-so-nothing-is-prepared", (text) => text.replace(/\n- .* 1500 ml/, ""))).toEqual([missing("Sample Estate · Synthetic Reserve · 2019 · 1500 ml: offered")]);
+    expect(await forged("receive.two-sizes-fit-so-nothing-is-prepared", (text) => text.replace(/\n\d\. .* 1500 ml/, ""))).toEqual([missing("Sample Estate · Synthetic Reserve · 2019 · 1500 ml: offered")]);
     expect(await forged("count.two-places-fit-so-nothing-is-prepared", (text) => text.replace("Rack 2", "Rack 1"))).toHaveLength(2);
   });
 });
@@ -137,7 +137,7 @@ describe("reading an answer line by line", () => {
     expect(factsIn([
       "1 delivery in the last 30 days, with 1,206 received in all.", "", "Jun 14, 9:00 AM UTC", `- ${RESERVE_LABEL}: 1,206`,
       "", "Jun 10, 9:00 AM (taken back, not counted)", "- Sample Estate · Synthetic Blanc · NV · 750 ml: 3",
-    ].join("\n"))).toEqual(["Sample Estate · Synthetic Blanc · NV · 750 ml on Jun 10, 9:00 AM: 3 taken back", `${RESERVE_LABEL} on Jun 14, 9:00 AM: 1206 received`, "all: 1 delivered in 30 days", "all: 1206 received"]);
+    ].join("\n"))).toEqual(["Sample Estate · Synthetic Blanc · NV · 750 ml on Jun 10, 9:00 AM: 3 taken back", `${RESERVE_LABEL} on Jun 14, 9:00 AM: 1206 received`, "all: 1 delivered in the last 30 days", "all: 1206 received"]);
   });
 
   it("knows the endings of that version, and no other words for them", () => {

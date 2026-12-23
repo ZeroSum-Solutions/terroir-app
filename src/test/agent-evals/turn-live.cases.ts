@@ -23,7 +23,7 @@ const GUIDED_STOCK = {
   states: { wines: [RESERVE.wineName], facts: ["4 sealed", "1 open", "450 ml left"].map((figure) => `${labelOf(RESERVE)} at Rack 1: ${figure}`) },
 };
 const GUIDED_RECEIVE = {
-  result: "proposal" as const, toolCalls: ["catalog_search"], toolInputs: [{ query: "Synthetic Blanc", packageKind: "bottle" }],
+  result: "proposal" as const, toolCalls: ["catalog_search"], toolInputs: [{ query: "synthetic blanc" }],
   proposal: { approvalId: APPROVAL.blanc, packageId: BLANC.packageId, packageCount: "6" },
 };
 

@@ -328,6 +328,12 @@ describe("bottle_history over the history route", () => {
     expect(urls.at(-1)?.searchParams.get("bottleId")).toBe(input.bottleId);
   });
 
+  it("returns a bottle that was written off", async () => {
+    const [first, last] = history.events;
+    mock.history.mockResolvedValue({ ...history, events: [first, { ...last, kind: "write_off" }] });
+    expect(dataOf(await agent().run("bottle_history", input))).toMatchObject({ events: [{ kind: "pour" }, { kind: "write_off" }] });
+  });
+
   it("names the likely cause when the bottle cannot be read, and refuses an answer for another bottle", async () => {
     mock.history.mockRejectedValueOnce(new Error("private detail"));
     expect(await agent().run("bottle_history", input)).toEqual({ kind: "error", status: 503,

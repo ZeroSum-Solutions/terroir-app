@@ -12,7 +12,7 @@ import type { AssistantThreadEntry } from "./assistant-thread-item";
 import { inOrder, moment, standingOf } from "./decision-order";
 import { lostTurn } from "./lost-turn";
 import { proposalCard, readChat, type ChatTarget, type ShownChat } from "./read-chat";
-import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, unanswered, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
+import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeTaken, notFound, remember, settleWith, unanswered, wasInterrupted, wasLeft, withoutTurn, type OpenQuestion } from "./open-questions";
 import { findStoppedTurn } from "./stopped-turn";
 import { entriesFromReload, entryFromTurnResponse, withEntry } from "./thread-entries";
 import {
@@ -152,15 +152,7 @@ export function useAssistantConversation(params: {
       drafts.clear(conversationId, [goneFrom(attempt)]);
     }
     try {
-      const outcome = await sendAgentTurn({
-        scope,
-        message: attempt.message,
-        turn: attempt.turn,
-        startKey: attempt.conversationId ? undefined : attempt.startKey,
-        conversationId: attempt.conversationId,
-        screen: attempt.screen,
-        signal,
-      });
+      const outcome = await sendAgentTurn({ ...attempt, scope, interrupted: wasInterrupted(open, attempt), signal });
       if (request.outOfDate(running)) return;
       // An answer given before comes without its proposal, so that is loaded to be confirmed here.
       const replayed = outcome.kind === "ok" && outcome.data.replay ? outcome.data.turn.proposalId : null;

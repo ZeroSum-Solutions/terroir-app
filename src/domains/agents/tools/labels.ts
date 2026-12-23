@@ -41,8 +41,11 @@ export function wineTitle(identities: readonly Named[], complete: boolean): stri
     .filter((part) => part.length > 0).join(" · ");
 }
 
+/** The first 8 hex digits of an id: enough to tell two records with the same words apart. */
+export const shortId = (id: string) => id.slice(0, 8).toLowerCase();
+
 /** A receipt's received date as a UTC calendar date, whatever offset the stored time carries. */
-function utcDate(time: string): string {
+export function utcDate(time: string): string {
   const at = new Date(time);
   return Number.isNaN(at.getTime()) ? "date unknown" : `${at.toISOString().slice(0, 10)} UTC`;
 }
@@ -54,7 +57,7 @@ function utcDate(time: string): string {
  * reference or one date stay apart.
  */
 export function receiptName(receipt: { receiptId: string; sourceRef: string; receivedAt: string }, canSeeCost: boolean): string {
-  const short = receipt.receiptId.slice(0, 8).toLowerCase();
+  const short = shortId(receipt.receiptId);
   return canSeeCost ? `Receipt ${receipt.sourceRef} · ${short}` : `Receipt received ${utcDate(receipt.receivedAt)} · ${short}`;
 }
 

@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AgentEntity } from "@/domains/agents/context";
 import type { ModelMessage } from "@/domains/agents/model";
 import type { StockGroup, StockOnHandOutput } from "@/domains/agents/tools/stock-on-hand";
-import { normalizeText } from "./parse-intent";
+import { foldWords, parseOption, wineWithKind, type Option } from "./follow-up/options";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const BOTTLE_REF = new RegExp(`^bottle:(${UUID})$`, "i");
@@ -23,6 +23,8 @@ const stockEnvelopeSchema = z.object({
         locationId: z.string(),
         place: z.string(),
         evidenceIds: z.array(z.string()),
+        packageKind: z.string().optional(),
+        setupNeeded: z.array(z.string()).optional(),
         sealedPackages: z.number().int().min(0),
         openBottles: z.number().int().min(0),
         openRemainingMl: z.number().int().min(0),
@@ -35,6 +37,8 @@ const stockEnvelopeSchema = z.object({
         locationId: z.string(),
         place: z.string(),
         evidenceIds: z.array(z.string()),
+        packageKind: z.enum(["can", "bag_in_box", "keg"]).optional(),
+        setupNeeded: z.array(z.string()).optional(),
         sealedPackagesAtLeast: z.number().int().min(1).optional(),
         openBottlesAtLeast: z.number().int().min(1).optional(),
         reason: z.string(),
@@ -67,6 +71,9 @@ function safeJsonParse(text: string): unknown {
     return null;
   }
 }
+
+/** A wine as the replies name it, with its container unless that is a bottle. */
+export const groupName = (group: StockGroup) => (group.packageKind ? wineWithKind(group.wine, group.packageKind) : group.wine);
 
 /** Reads the latest `stock_on_hand` tool outcome produced after the latest user message. */
 export function readCurrentTurnStock(messages: readonly ModelMessage[]): StockTurnResult {
@@ -116,13 +123,7 @@ export function readCurrentTurnStock(messages: readonly ModelMessage[]): StockTu
   return latest;
 }
 
-export function fieldMatchesTokens(field: string, tokens: readonly string[]): boolean {
-  if (tokens.length === 0) return true;
-  const words = normalizeText(field).split(" ").filter(Boolean);
-  return tokens.every((token) => (token.length <= 2 || /^\d+$/.test(token)
-    ? words.includes(token)
-    : words.some((word) => word.includes(token))));
-}
+export const groupOption = (group: StockGroup): Option => ({ ...parseOption(groupName(group)), place: foldWords(group.place) });
 
 export function groupMatchesEntity(group: StockGroup, entity: AgentEntity): boolean {
   const id = entity.id.toLowerCase();
@@ -130,31 +131,6 @@ export function groupMatchesEntity(group: StockGroup, entity: AgentEntity): bool
   if (entity.kind === "wine") return group.wineId.toLowerCase() === id;
   if (entity.kind === "bottle") return group.evidenceIds.some((ref) => ref.toLowerCase() === `bottle:${id}`);
   return false;
-}
-
-export function filterStockGroups(
-  groups: readonly StockGroup[],
-  wineTokens: readonly string[],
-  placeTokens: readonly string[],
-  options: { entity?: AgentEntity; isThisRef?: boolean } = {},
-): StockGroup[] {
-  if (wineTokens.length === 0 && placeTokens.length === 0) {
-    if (options.isThisRef && options.entity) {
-      return groups.filter((group) => groupMatchesEntity(group, options.entity!));
-    }
-    return [...groups];
-  }
-  if (placeTokens.length > 0) {
-    const primary = groups.filter((group) => fieldMatchesTokens(group.wine, wineTokens) && fieldMatchesTokens(group.place, placeTokens));
-    if (primary.length > 0) return primary;
-    if (wineTokens.length > 0) {
-      return groups.filter((group) => fieldMatchesTokens(group.wine, [...wineTokens, ...placeTokens]));
-    }
-    return [];
-  }
-  const byWine = groups.filter((group) => fieldMatchesTokens(group.wine, wineTokens));
-  if (byWine.length > 0) return byWine;
-  return groups.filter((group) => fieldMatchesTokens(`${group.wine} ${group.place}`, wineTokens));
 }
 
 export function extractCountCandidates(groups: readonly StockGroup[], unit: "sealed" | "ml"): CountCandidate[] {

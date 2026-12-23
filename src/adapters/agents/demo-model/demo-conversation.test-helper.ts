@@ -48,7 +48,11 @@ export function guidedConversation(data: FakeData) {
     stored.push({ turn, personText: message, status: "answered", replyText: text } as StoredTurn);
     return { result, text, reads: "reads" in result ? (result.reads ?? []).map((read) => read.tool) : [] };
   }
-  return { say, counts, receives, data };
+  /** A message the store kept but nobody was answered on: the turn failed, or never finished. */
+  const lose = (message: string, status: "failed" | "pending" = "failed") => {
+    stored.push({ turn: stored.length + 1, personText: message, status, replyText: status === "failed" ? "The assistant couldn’t finish that." : null } as StoredTurn);
+  };
+  return { say, lose, counts, receives, data };
 }
 
 /** Says each message in turn, and gives every reply with what was prepared for checking. */

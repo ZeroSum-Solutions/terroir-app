@@ -24,6 +24,18 @@ describe("resolveAgentContext", () => {
     expect(AGENT_POLICY_REVISION).toMatch(/^policy-[0-9a-f]{64}$/);
   });
 
+  it("uses the time zone this venue has set, never another venue's, and stops when it can't be read", async () => {
+    const settings = (venue_id: string, time_zone: string | null) => ({ venue_id, owner_tenant_id: IDS.business, time_zone });
+    const zoneWith = async (...rows: ReturnType<typeof settings>[]) => (await contextIn(world([grant({})], { pilot_venue_settings: rows }))).place.timezone;
+    expect(await zoneWith(settings(IDS.otherVenue, "Asia/Tokyo"), settings(IDS.venue, "America/New_York"))).toBe("America/New_York");
+    expect(await zoneWith(settings(IDS.otherVenue, "Asia/Tokyo"))).toBe("UTC");
+    expect(await zoneWith(settings(IDS.venue, null))).toBe("UTC");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failed = await resolveIn(world([grant({})]), {}, { client: { failing: ["pilot_venue_settings"] } });
+    expect(failed.result).toMatchObject({ kind: "response", response: { status: 503 } });
+    errors.mockRestore();
+  });
+
   it("takes cost visibility from the server's grant, never from the hint", async () => {
     const withCost = await contextIn(world([grant({ view_cost: true })]));
     expect(withCost.limits.canSeeCost).toBe(true);

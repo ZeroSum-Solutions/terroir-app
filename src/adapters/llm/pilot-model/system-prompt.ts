@@ -17,6 +17,8 @@ const RULES = [
     + "lists or totals as complete. An empty list in a truncated result does not mean there are none.",
   "IDs are ref_N tokens and are valid only in this turn. Copy them exactly and never show them to the person. In evidenceIds, "
     + "stock_lot:ref_A@ref_B gives lotId ref_A and custodyLocationId ref_B, and bottle:ref_C gives bottleId ref_C.",
+  "Stock listed in setupNeeded was received and not set up, so it can’t be counted yet. Don’t prepare a count for it. "
+    + "Say to open “Set up received bottles” on the Service page first.",
   "You never change stock. terroir_propose only prepares a draft, and a person confirms it. Never say something was saved, counted or received.",
   "A tool message with an error and a code means your last step couldn’t be used. unknown_ref: use only tokens shown in this turn. "
     + "unoffered_tool: call only an offered tool. multiple_tools: call one tool at a time. malformed_step or invalid_input: match the tool’s schema, "

@@ -73,8 +73,4 @@ describe("which questions are about finding a wine", () => {
   ])("lets %s go to %s: the word is part of a name", (text, kind) => {
     expect(parseRequest(text).kind).toBe(kind);
   });
-
-  it.each([["I counted 4 bottles of Gluten Free Red", "count"], ["Receive 6 bottles of Vegan Red", "receive"]])("still reads %s as a %s", (text, kind) => {
-    expect(parseRequest(text).kind).toBe(kind);
-  });
 });

@@ -138,6 +138,8 @@ function projectStockData(data: Obj, registry: RefRegistry, scrub: Scrubber): Ob
       for (const k of ["packageId", "wineId", "locationId"]) copyRef(item, g, k, registry);
       for (const k of STOCK_GROUP_FIELDS) copyPrimitive(item, g, k, scrub, k === "vintageYear");
       copyEvidenceIds(item, g, scrub);
+      // The deliveries here that can't be counted yet, by the same references as the evidence.
+      if (Array.isArray(g.setupNeeded)) item.setupNeeded = asArray(g.setupNeeded).filter((ref): ref is string => typeof ref === "string").map((ref) => scrub(ref));
       return item;
     });
   }
@@ -160,6 +162,11 @@ function projectVarianceData(data: Obj, registry: RefRegistry, scrub: Scrubber):
           copyEvidenceIds(co, c, scrub);
           return co;
         });
+      }
+      if (isRecord(pkg.otherCandidates)) {
+        const others: Obj = {};
+        for (const k of ["count", "attributedMl"]) copyPrimitive(others, pkg.otherCandidates, k, scrub);
+        item.otherCandidates = others;
       }
       if (Array.isArray(pkg.citations)) item.citations = asArray(pkg.citations).filter(isRecord).map((c) => projectCitation(c, registry, scrub));
       return item;

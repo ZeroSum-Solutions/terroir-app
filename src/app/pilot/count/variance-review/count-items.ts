@@ -38,7 +38,7 @@ export const countItemKey = (item: CountItem) => (item.kind === "bottle" ? `b:${
 const reading = (item: CountItem) => [
   item.identity ? wineLabel(item.identity) : item.wineName?.trim() || "Unknown wine",
   item.locationLabel?.trim(),
-  item.kind === "bottle" ? "open bottle" : "sealed bottles",
+  item.kind === "bottle" ? "open bottle" : "sealed",
 ].filter(Boolean).join(" · ");
 
 /** The end of an id, or all of it when another id ends the same way. */

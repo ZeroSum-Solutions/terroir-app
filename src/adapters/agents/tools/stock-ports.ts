@@ -1,9 +1,9 @@
 import type { CustodyScope } from "@/domains/custody/contract";
-import type { StockIdentity } from "@/domains/custody/stock-read";
+import type { StockIdentity, StockLot } from "@/domains/custody/stock-read";
 import type { PilotScope } from "@/domains/pilot/receiving";
 import { z } from "zod";
 
-import { UNSEEN_CHECK_MAX_PLACES, type StockReadPort, type StockSnapshot, type ToolScope, type WineIdentity } from "@/domains/agents/tools";
+import { UNSEEN_CHECK_MAX_PLACES, type StockReadPort, type StockSnapshot, type StockedWine, type ToolScope, type WineIdentity } from "@/domains/agents/tools";
 import { readPhysicalStock } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { readStockSummary } from "@/adapters/pilot/stock-query/stock-summary";
@@ -32,6 +32,9 @@ export function wineIdentity(identity: StockIdentity): WineIdentity {
     volumeMl: identity.volumeMl,
   };
 }
+
+const stockedWine = ({ identity, packageKind }: Pick<StockLot, "identity" | "packageKind">): StockedWine =>
+  ({ ...wineIdentity(identity), ...(packageKind ? { packageKind } : {}) });
 
 /**
  * Stock for the agent tools from the bounded database summary
@@ -104,12 +107,14 @@ async function readStockOnce(client: ReceivingDb, scope: ToolScope, now: () => D
     observedAt: stock.observation.completedAt,
     lots: stock.lots.map((lot) => ({
       businessId: lot.tenantId, venueId: lot.venueId, lotId: lot.lotId, locationId: lot.custodyLocationId,
-      locationLabel: lot.locationLabel, packageCount: lot.packageCount, identity: wineIdentity(lot.identity),
+      locationLabel: lot.locationLabel, packageCount: lot.packageCount, identity: stockedWine(lot),
+      // Sealed stock with no tracked bottle was never set up (the Service page’s own rule), and the database refuses a count of it (0172).
+      ...(lot.packageCount > 0 && lot.materializedCount === 0 ? { needsSetup: true as const } : {}),
     })),
-    bottles: stock.bottles.map(({ bottle, custodyLocationId, locationLabel, identity }) => ({
+    bottles: stock.bottles.map(({ bottle, custodyLocationId, locationLabel, identity, packageKind }) => ({
       businessId: bottle.tenantId, venueId: bottle.venueId, bottleId: bottle.bottleId, lotId: bottle.lotId,
       locationId: custodyLocationId, locationLabel, status: bottle.status, remainingMl: bottle.remainingMl,
-      capacityMl: bottle.capturedCapacityMl, identity: wineIdentity(identity),
+      capacityMl: bottle.capturedCapacityMl, identity: stockedWine({ identity, packageKind }),
     })),
   });
 }

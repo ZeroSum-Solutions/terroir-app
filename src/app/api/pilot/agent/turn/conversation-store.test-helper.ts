@@ -58,9 +58,11 @@ export function memoryConversationStore() {
       if (!row || row.status !== "pending" || row.requestHash !== request.requestHash) throw new ConversationRefusal("turn_closed");
       Object.assign(row, { status: request.status, replyText: request.replyText, resultKind: request.resultKind, proposalId: request.proposalId });
     }),
-    history: vi.fn(async (scope: ConversationScope, id: string, beforeTurn: number): Promise<StoredTurn[]> =>
-      [...owned(scope, id).turns.values()].filter((row) => row.status === "answered" && row.turn < beforeTurn)
-        .sort((a, b) => b.turn - a.turn).slice(0, HISTORY_TURN_LIMIT).reverse().map(view)),
+    history: vi.fn(async (scope: ConversationScope, id: string, beforeTurn: number): Promise<StoredTurn[]> => {
+      const earlier = [...owned(scope, id).turns.values()].filter((row) => row.turn < beforeTurn).sort((a, b) => b.turn - a.turn);
+      const newest = (answered: boolean) => earlier.filter((row) => (row.status === "answered") === answered).slice(0, HISTORY_TURN_LIMIT);
+      return [...newest(true), ...newest(false)].sort((a, b) => a.turn - b.turn).map(view);
+    }),
     find: vi.fn(async (scope: ConversationScope, id: string, turn: number) => {
       const conversation = held.get(id);
       const row = conversation?.scope.businessId === scope.businessId && conversation.scope.venueId === scope.venueId ? conversation.turns.get(turn) : undefined;

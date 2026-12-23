@@ -171,7 +171,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   if (!specs) return { kind: "failed", reason: "tools_unavailable" };
   const known = new Set(specs.map((spec) => spec.name));
   const cap = capOf(context.limits.maxToolCalls);
-  const messages: ModelMessage[] = [...input.history.map(({ role, text }) => ({ role, text })), { role: "user", text: input.message }];
+  const messages: ModelMessage[] = [...input.history.map(({ role, text, unanswered }) => ({ role, text, ...(unanswered ? { unanswered: [...unanswered] } : {}) })), { role: "user", text: input.message }];
   const heardWineFacts = input.model.repeatsHistory !== false && wineFactReplies(input.history).size > 0;
   const evidence = evidenceCollector();
   const refusals: ToolCallRefusal[] = [];

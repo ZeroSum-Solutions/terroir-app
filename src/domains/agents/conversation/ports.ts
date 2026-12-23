@@ -80,7 +80,7 @@ export function endedTurn(signal: AbortSignal | undefined): Extract<TurnResult, 
 export type EvidenceGroup = { callId: string; tool: string; refs: EvidenceRef[]; observed: number; dropped: number; trimmed: boolean };
 
 /** Earlier turns a caller may replay to the model. Tool output is never accepted from outside. */
-export type TurnHistoryMessage = { role: "user" | "assistant"; text: string };
+export type TurnHistoryMessage = { role: "user" | "assistant"; text: string; /** See `ModelMessage`. */ unanswered?: string[] };
 
 export type TurnInput = {
   context: TurnContext;
