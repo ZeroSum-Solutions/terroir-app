@@ -98,7 +98,7 @@ export function syncSent(storage: SentStorage | null, user: string, scope: Custo
     if (next !== null && next !== record && !find(storage, record)) continue;
     if (next === null) storage!.removeItem(keyOf(record.request)); else if (next !== record) write(storage!, next);
   }
-  return { ...read, records: withAnswers(read.records, journal) };
+  return readSent(storage, user, scope);
 }
 /** Whether the journal holds an answer that hasn't been copied yet. */
 export function syncNeeded(storage: SentStorage | null, user: string, scope: CustodyScope): boolean {
@@ -173,8 +173,7 @@ export function noteAttempt(storage: SentStorage | null, request: PhysicalReques
   try {
     const record = findRequest(storage, request);
     if (!record) return "missing";
-    const before = storage!.getItem(keyOf(request))!;
-    try { write(storage!, { ...record, attempt }); return "noted"; } catch { storage!.setItem(keyOf(request), before); return "failed"; }
+    write(storage!, { ...record, attempt }); return "noted";
   } catch { return "failed"; }
 }
 /** Forgets an operation the server refused, just before its refusal is cleared from the journal. `false`: it is still kept. */

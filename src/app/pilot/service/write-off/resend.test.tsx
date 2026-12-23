@@ -138,3 +138,20 @@ it("takes over what another tab sent while this one was reading stock again, and
   expect(db.actions()).toEqual(["service", "comp"]); expect(a.said()).not.toContain("reload the page"); expect(a.find("Mark as on the house")).toBeUndefined();
   await a.press(CHECK); expect(db.comps).toHaveLength(1); expect(db.actions()).toEqual(["service", "comp", "comp"]);
 });
+/** Storage that refuses some writes until told otherwise. */
+function refusing(refused: (key: string, value: string) => boolean) {
+  const real = window.localStorage, state = { on: true };
+  vi.spyOn(window, "localStorage", "get").mockReturnValue({ get length() { return real.length; }, key: real.key.bind(real), getItem: real.getItem.bind(real), removeItem: real.removeItem.bind(real), clear: real.clear.bind(real),
+    setItem: (key: string, value: string) => { if (state.on && refused(key, value)) throw new DOMException("full", "QuotaExceededError"); real.setItem(key, value); } } as Storage);
+  return state;
+}
+it("copies how a mark ended before an older entry is checked and takes its place", async () => {
+  const db = server(["never-arrived"]); let screen = await mount(); await writeOff(screen); await screen.press(TAKE);
+  const [key, value] = Object.entries({ ...localStorage }).find(([name]) => name.includes(":service-sent:"))!; await leave(); localStorage.clear();
+  screen = await mount(); await screen.settle(); const full = refusing((name, text) => name.includes(":service-sent:") && text.includes('"outcome":"marked"'));
+  await pourFor(screen, "Guest"); await screen.press("Record pour on the house"); await screen.settle(); expect(db.comps).toHaveLength(1); expect(records()[0].outcome).toBeUndefined();
+  localStorage.setItem(key, value); await tell(); await screen.settle();
+  await screen.press("Check this entry"); expect(db.sent).toHaveLength(3); expect(screen.said()).toContain("couldn’t save");
+  full.on = false; await screen.press("Check this entry"); expect(db.sent).toHaveLength(4);
+  expect(records().find(record => record.mark)!.outcome).toBe("marked"); expect(screen.find("Leave as an ordinary pour")).toBeUndefined();
+});

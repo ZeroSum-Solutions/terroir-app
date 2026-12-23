@@ -5,7 +5,7 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { unresolved } from "@/domains/custody/service-attempts";
 import type { BottleForm } from "@/domains/custody/service-form";
-import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markRequest, markState, noteAttempt, readSent, takeBackSent, unanswered, type SentMark, type SentRecord } from "@/domains/custody/service-sent";
+import { clearUnreadableSent, closeMark, dropRefusedSent, keepSent, markRequest, markState, noteAttempt, readSent, syncSent, takeBackSent, unanswered, type SentMark, type SentRecord } from "@/domains/custody/service-sent";
 import { takeStockTurn } from "@/domains/custody/stock-turn";
 import { assertWorkflowAdmissionCurrent, captureWorkflowAdmission, verifyWorkflowAdmissionDigests } from "@/domains/custody/workflow-admission";
 import type { ServiceNotice } from "./service-storage-controls";
@@ -62,7 +62,10 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
         if (now.journal && now.journal.status !== "confirmed") return risk(OTHER_SENT);
         if (now.recorded || now.changed && !comp) return risk(TAB_CHANGED);
       } else {
-        const record = readSent(storage, actorUserId, scope).records.find(item => same(item.request, request));
+        // The entry shown now gives up the journal's place, so its answer is copied first or nothing is sent.
+        let kept: SentRecord[];
+        try { kept = syncSent(storage, actorUserId, scope).records; } catch { return risk(NOT_KEPT); }
+        const record = kept.find(item => same(item.request, request));
         if (held ? !open : !record || !unanswered(record)) return risk(SETTLED_ELSEWHERE);
         if (!held && now.journal && now.journal.status !== "confirmed") return risk(OTHER_SENT);
         if (now.recorded) return risk(TAB_CHANGED);

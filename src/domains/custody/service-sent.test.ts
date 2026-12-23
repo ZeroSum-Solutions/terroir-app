@@ -161,4 +161,16 @@ describe("records that several tabs change", () => {
     keepSent(storage, pour(50)); journal(pour(50), "uncertain"); expect(dropRefusedSent(storage, pour(50))).toBe(false); expect(records()).toHaveLength(1);
     storage.values.set(journalKey, JSON.stringify({ ...JSON.parse(storage.getItem(journalKey)!), attempt: 2, rejected: true })); expect(dropRefusedSent(storage, pour(50))).toBe(true); expect(records()).toEqual([]);
   });
+  it("answers with what is stored after copying, also when another tab closed the pour in between", () => {
+    const request = pour(50); keepSent(storage, request, GUEST); journal(request, "confirmed", pourReceipt(request));
+    const key = `${sentPrefix(user, scope)}${id(50)}`, left = JSON.stringify({ ...only(), receipt: pourReceipt(request), outcome: "left" }), read = storage.getItem.bind(storage); let done = false;
+    storage.getItem = name => { const value = read(name); if (name === journalKey && !done) { done = true; storage.values.set(key, left); } return value; };
+    expect(syncSent(storage, user, scope).records[0].outcome).toBe("left");
+  });
+  it("never puts an older copy back over what another tab saved while a try was noted", () => {
+    const request = pour(50); keepSent(storage, request, GUEST);
+    const key = `${sentPrefix(user, scope)}${id(50)}`, newer = JSON.stringify({ ...only(), attempt: 3, receipt: pourReceipt(request) }), set = storage.setItem.bind(storage); let done = false;
+    storage.setItem = (name, value) => { set(name, value); if (name === key && !done) { done = true; storage.values.set(key, newer); } };
+    expect(noteAttempt(storage, request, 1)).toBe("failed"); expect(storage.values.get(key)).toBe(newer);
+  });
 });
