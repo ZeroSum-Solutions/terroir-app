@@ -32,7 +32,7 @@ const WORDINGS = [
   "Any X in the Syrah?", "any X in it?", "Is there any X in the Syrah?", "Is there X in this wine?", "Is X in any of our wines?", "What wines have we got with X in?", "wines without X", "X: which wines contain it?",
 ];
 
-/** What a question with a food in it gets. Only `looked up` reads anything. */
+/** What a question with a food in it gets. `no answer` is always the one that says how to ask instead; only `looked up` reads anything. */
 const OUTCOMES: Record<"no answer" | "looked up", string[]> = {
   "no answer": [
     "Which whites have a little bit of shellfish?", "What’s in this bottle?", "What is in it?", "What's in our whites?", "How much sugar does this wine have?", "Which wines contain shellfish?", "Which wines for dinner have shellfish?",
@@ -61,7 +61,7 @@ describe("what is in a wine", () => {
     const wrong: string[] = [];
     for (const question of questions) {
       const { text, reads } = await ask(question), refused = isRefused(text);
-      if (outcome === "looked up" ? refused || reads.length === 0 : !refused || reads.length > 0) wrong.push(`${question} -> ${reads.join()} ${text.slice(0, 60)}`);
+      if (outcome === "looked up" ? refused || reads.length === 0 : !text.startsWith(NO_INGREDIENTS_ANSWER) || reads.length > 0) wrong.push(`${question} -> ${reads.join()} ${text.slice(0, 60)}`);
     }
     expect(wrong).toEqual([]);
   });
