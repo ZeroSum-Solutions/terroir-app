@@ -1978,18 +1978,15 @@ function main() {
   syncFailuresReport(state);
   writeChunkPlanToDisk(state);
 
-  // Set the code and return; do not call process.exit() here. Exiting while V8
-  // still compiles in the background can deadlock Node 24, so the finished
-  // validator sometimes hung until its caller timed out.
+  // Not process.exit(): it can deadlock Node 24 while V8 compiles in the background.
   process.exitCode = verdict.pass ? 0 : 1;
 }
 
 // Guarded like scripts/fixtures/generate-partner-cellar.mjs's isMain check —
 // lets a test import splitLogicalRecords()/AmbiguousRecordSplitError for
-// focused unit coverage without main() running and setting the exit code as
-// an import side effect. End-to-end assertions still drive this file as a
-// subprocess (see src/test/fixtures/validate-bulk-import.test.ts) so they
-// exercise the real CLI, not a reimplementation.
+// focused unit coverage without running main(). End-to-end assertions still
+// drive this file as a subprocess (src/test/fixtures/validate-bulk-import.test.ts)
+// so they exercise the real CLI, not a reimplementation.
 const isMain = process.argv[1] && (() => {
   try {
     return fileURLToPath(import.meta.url) === process.argv[1];
