@@ -12,6 +12,12 @@ function valueOf(row: Row, column: string): unknown {
   return key ? (row[name] as Row | null)?.[key] : row[name];
 }
 
+/** Adds the columns a select names itself, such as `wine:identity_snapshot->>wine_name`. */
+function withAliases(row: Row, columns: string): Row {
+  const named = columns.split(",").flatMap((column) => { const [, alias, from] = /^([a-z_]+):(?!:)(.+)$/.exec(column) ?? []; return alias ? [[alias, text(valueOf(row, from))]] : []; });
+  return named.length ? { ...row, ...Object.fromEntries(named) } : row;
+}
+
 const moments = new Map<string, number | null>();
 /** Microseconds since 1970 for a timestamp, as the database keeps them, or null for other text. */
 function momentOf(value: string): number | null {
@@ -93,7 +99,7 @@ export function fakePostgrest(tables: Record<string, Row[]>, options: { rowCap?:
           calls.push(call);
           if (options.fail?.table === table && calls.filter((made) => made.table === table).length === options.fail.call) return options.fail.answer === "hidden" ? { data: [], error: null } : { data: null, error: options.fail.answer === "nothing" ? null : { message: "down" } };
           const rows = inOrder(table, orders).filter((row) => tests.every((test) => test(row)));
-          return { data: rows.slice(first, first + Math.min(count, options.rowCap ?? Infinity)), error: null };
+          return { data: rows.slice(first, first + Math.min(count, options.rowCap ?? Infinity)).map((row) => withAliases(row, call.columns)), error: null };
         }).then(resolve, reject);
       },
     };

@@ -69,11 +69,41 @@ describe("one page of receipts", () => {
     const asked: string[] = [];
     const client = createClient("http://localhost:1", "synthetic-key", { global: { fetch: async (address) => { asked.push(String(address)); return Response.json([]); } } });
     const after = { receivedAt: "2026-12-20T09:00:00.123456+00:00", receiptId: receiptId(1) };
-    for (const search of ["o".repeat(60), "ő".repeat(60), "2019 2020 2021 2022 2023 2024 aeiouaeiou aeiouaeiouaeioua", "Weingut Groß Weißburgunder Sacré-Cœur Moët Noé Œuvre Größe", "\\\\".repeat(15), "ж".repeat(60)]) {
+    for (const search of ["o".repeat(60), "ő".repeat(60), "ώ".repeat(60), "Domaine Exemple Inventé Synthèse-Fictive Les Imaginaires", "\\\\".repeat(15), "ж".repeat(60)]) {
       await readReceiptPage(client, VENUE, { filter: { ...find(search), from: after.receivedAt, before: after.receivedAt, packageIds: Array.from({ length: HISTORY_WINES_MAX }, (_, n) => packageId(n)) }, after });
     }
     expect(asked).toHaveLength(6); for (const address of asked) expect(address.length).toBeLessThan(6_500);
-    await expect(readReceiptPage(client, VENUE, { filter: find("ώ".repeat(60)), after: null })).rejects.toThrow("receipt_history_search_too_long");
+    await expect(readReceiptPage(client, VENUE, { filter: find("2019 2020 2021 2022 2023 2024 aeiouaeiou aeiouaeiouaeioua"), after: null })).rejects.toThrow("receipt_history_search_too_long");
+  });
+
+  const named = (receipt: number, wine: number, producer_name: string, wine_name: string, patch = {}) =>
+    historyLine(receipt, wine, { identity_snapshot: { producer_name, wine_name, vintage_kind: "year", vintage_year: 2022 }, ...patch });
+  const LONG = "Mas Cabernet Sauvignon Grande Reserve Speciale 2022", REST = "Cabernet Sauvignon Grande Réserve Spéciale";
+
+  it("finds the same receipts by a search too long to spell out, and nothing that only looks alike", async () => {
+    const { client } = over([named(1, 1, "Mas", REST), named(2, 1, "Més", REST), named(3, 1, "Màs", REST, { source_ref: "X" }),
+      // Each word has to be on one wine: here they are spread over two.
+      named(4, 1, "Mas", "Cabernet"), named(4, 2, "Plain", "Sauvignon Grande Réserve Spéciale"),
+      historyLine(5, 1, { identity_snapshot: { producer_name: "Mas", wine_name: REST, vintage_kind: "year", vintage_year: 2021 } }), named(6, 1, "Nguyễn", "Chardonnay"), named(7, 1, "Ngảyen", "Chardonnay")]);
+    const hits = async (search: string) => ids((await readReceiptPage(client, VENUE, { filter: find(search), after: null })).rows);
+    expect(await hits(LONG)).toEqual([receiptId(3), receiptId(1)]); expect(await hits("Mas")).toEqual([5, 4, 3, 1].map(receiptId));
+    expect(await hits("Nguyen Chardonnay")).toEqual([receiptId(6)]);
+  });
+
+  it("pages through a long search with no gap or repeat, also where an answer ends inside a receipt", async () => {
+    // Every receipt has three wines that look alike, and only the last one matches, on two receipts of three.
+    const rows = Array.from({ length: 180 }, (_, n) => [named(n + 1, 1, "Més", REST), named(n + 1, 2, "Mós", REST), named(n + 1, 3, n % 3 ? "Mas" : "Mís", REST)]).flat();
+    const expected = Array.from({ length: 180 }, (_, n) => 180 - n).filter((n) => (n - 1) % 3).map(receiptId);
+    for (const rowCap of [undefined, 50]) {
+      const pages = await walk(over(rows, { rowCap }).client, find(LONG));
+      expect(pages.map((page) => ids(page.rows).length)).toEqual([50, 50, 20]); expect(pages.flatMap((page) => ids(page.rows))).toEqual(expected);
+      expect(pages.every((page) => page.rows.length === ids(page.rows).length * 3)).toBe(true);
+    }
+  });
+
+  it("asks for a shorter search rather than reading alike names without end, or calling them no match", async () => {
+    const { client, calls } = over(Array.from({ length: 30 }, (_, n) => named(n + 1, 1, "Més", REST)), { rowCap: 1 });
+    await expect(readReceiptPage(client, VENUE, { filter: find(LONG), after: null })).rejects.toThrow("receipt_history_search_too_long"); expect(calls).toHaveLength(20);
   });
 
   it("finds one old receipt by its id or its days", async () => {

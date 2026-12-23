@@ -55,13 +55,44 @@ describe("search patterns", () => {
     for (let code = 0x300; code <= 0x36f; code += 1) expect(finds(String.fromCodePoint(code), "Plain wine"), code.toString(16)).toBe(false);
   });
 
-  it("switches a long search to a shorter form instead of refusing it, and refuses only what still does not fit", () => {
-    const name = "Domaine Exemple Inventé Synthèse-Fictive Les Imaginaires";
-    for (const [typed, target] of [[name, name], ["o".repeat(60), "ő".repeat(60)], ["kovacic ".repeat(7).trim(), "Kovačić"]]) {
-      const words = historySearchPatterns(typed)!; expect(words).not.toBeNull();
-      for (const { pattern } of words) expect(new RegExp(pattern, "iu").test(target)).toBe(true);
-      const size = words.reduce((sum, { pattern }) => sum + 3 * encodeURIComponent(pattern).length, 0); expect(size).toBeLessThan(HISTORY_FILTER_MAX);
+  /** What a search finds in the end: every word in the pattern sent, and in the exact one where the sent one is loose. */
+  const holds = (typed: string, name: string) => historySearchPatterns(typed)!.every(({ pattern, exact }) =>
+    new RegExp(pattern, "iu").test(name) && (exact === null || new RegExp(exact, "iu").test(name)));
+
+  it("never lets one accented letter stand for another, however long the search is", () => {
+    const rest = " Cabernet Sauvignon Grande Réserve Spéciale 2022";
+    for (const typed of ["Mas", "Mas Cabernet Sauvignon Grande Reserve Speciale 2022"]) {
+      expect(holds(typed, `Mas${rest}`), typed).toBe(true); expect(holds(typed, `Màs${rest}`), typed).toBe(true);
+      for (const other of ["Més", "Més".normalize("NFD"), "Mős", "Mæs"]) expect(holds(typed, `${other}${rest}`), `${typed} ${other}`).toBe(false);
     }
-    expect(historySearchPatterns("ώ".repeat(60))).toBeNull();
+    for (const name of ["Nguyễn Chardonnay", "Nguyễn Chardonnay".normalize("NFD"), "NGUYEN CHARDONNAY"]) expect(holds("Nguyen Chardonnay", name), name).toBe(true);
+    for (const name of ["Ngảyen Chardonnay", "Nguyễn Chardőnnéy", "Nguyễn Chablis"]) expect(holds("Nguyen Chardonnay", name), name).toBe(false);
+  });
+
+  it.each([["Domaine Bao Dai", "Domaine Bảo Đại"], ["Domaine Ǽgir Reserve", "Domaine Ægir Réserve"], ["Domaine Aegir Reserve", "Domaine Ǽgir Réserve"], ["Ελληνικο κρασι Αρχη", "Ελληνικό κρασί Ἀρχῆ"],
+    ["Chateau Da Lat Reserve", "Château Đà Lạt Réserve"], ["Domaine Oland Reserve", "Domaine Øland Réserve"], ["Chateau La Mission Haut Brion", "Château La Mission Haut-Brion"], ["Kovacic Pinot Noir", "Kovačić Pinot Noir"],
+    ["Weissburgunder Gross Reserve", "Weißburgunder Groß Réserve"], ["Cabernet Sauvignon Reserve", "Cabernet Sauvignon Réserve"]])("finds by several words, sent short: %s", (typed, name) => {
+    expect(historySearchPatterns(typed)!.every((word) => word.exact !== null)).toBe(true);
+    for (const stored of [name, name.normalize("NFD"), name.toUpperCase()]) for (const asked of [typed, name, name.normalize("NFD")]) expect(holds(asked, stored), `${asked} in ${stored}`).toBe(true);
+  });
+
+  it("asks the short way for every letter the exact way finds, whatever the database does with case", () => {
+    const filler = " Cabernet Sauvignon Reserve", missed: string[] = [];
+    for (const [from, to] of [[0xc0, 0x24f], [0x370, 0x52f], [0x1e00, 0x1fff]]) for (let code = from; code <= to; code += 1) {
+      const letter = String.fromCodePoint(code); if (!/\p{L}/u.test(letter)) continue;
+      for (const typed of [letter, [...letter.normalize("NFD")][0]]) {
+        const { pattern, exact } = historySearchPatterns(`x${typed}x${filler}`)![0]; expect(exact).not.toBeNull();
+        for (const name of [letter, letter.normalize("NFD"), letter.toUpperCase()]) if (new RegExp(exact!, "u").test(`x${name}x`) && !new RegExp(pattern, "u").test(`x${name}x`)) missed.push(`${typed} ${name}`);
+      }
+    }
+    expect(missed).toEqual([]);
+  });
+
+  it("refuses only what does not fit even when sent short", () => {
+    for (const typed of ["o".repeat(60), "ώ".repeat(60), "ж".repeat(60), "Domaine Exemple Inventé Synthèse-Fictive Les Imaginaires"]) {
+      const words = historySearchPatterns(typed)!; expect(words, typed).not.toBeNull();
+      expect(words.reduce((sum, { pattern }) => sum + 3 * encodeURIComponent(pattern).length, 0)).toBeLessThan(HISTORY_FILTER_MAX);
+    }
+    expect(historySearchPatterns("a b c d e f g hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh")).toBeNull();
   });
 });

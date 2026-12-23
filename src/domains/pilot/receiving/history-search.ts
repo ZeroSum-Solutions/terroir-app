@@ -5,7 +5,13 @@
  * so each letter is widened to its accented forms. A letter typed with an accent
  * is always part of its own pattern: a name typed exactly is always found.
  */
-export type SearchWord = { word: string; pattern: string };
+export type SearchWord = {
+  word: string;
+  /** What the database is asked for. */
+  pattern: string;
+  /** Null when `pattern` says exactly what was typed. Otherwise it also finds other names, and each row must match this too. */
+  exact: string | null;
+};
 
 /**
  * The longest search filter, counted as it travels in the address. Gateways
@@ -59,21 +65,14 @@ for (const [from, to] of ACCENTED_BLOCKS) for (let code = from; code <= to; code
 }
 const ALL_FORMS = new Map([...ALL_LETTERS].map(([plain, letters]) => [plain, asRanges(letters)]));
 
-/** Any accented Latin letter: looser than FORMS and a third of the length, for a search too long to spell each one out. */
-const ANY_LATIN = "À-ɏ";
-const ANY_LATIN_LETTERS = lettersIn(ANY_LATIN);
 /** Accent marks stored apart from their letter, as some imported names have them. */
 const LOOSE_MARKS = "[\u0300-\u036f]*";
-/** How a search is spelled out, from the most thorough to the shortest. The first that fits the address is sent. */
-const SPELLINGS = [
-  { every: true, marks: true, compact: false }, { every: false, marks: true, compact: false },
-  { every: true, marks: false, compact: false }, { every: false, marks: false, compact: false },
-  { every: false, marks: false, compact: true },
-] as const;
-type Spelling = (typeof SPELLINGS)[number];
+/** Every accented letter and accent mark of the Latin, Greek and Cyrillic blocks, and so all of ALL_FORMS that is a letter. */
+const ANY_ACCENTED = "\u00c0-\u1fff";
+const isAnyAccented = (letter: string) => letter >= "\u00c0" && letter <= "\u1fff";
 /** Two plain letters that a label may print as one. */
 const JOINED: Record<string, [string, string]> = { oe: ["o", "e"], œ: ["o", "e"], ae: ["a", "e"], æ: ["a", "e"], ss: ["s", "s"], ß: ["s", "s"], ẞ: ["s", "s"] };
-const JOINED_FORMS: Record<string, string> = { oe: "œŒ", ae: "æÆ", ss: "ßẞ" };
+const JOINED_FORMS: Record<string, string> = { oe: "œŒ", ae: "æÆǢǣǼǽ", ss: "ßẞ" };
 const ACCENTED_AE = "ǢǣǼǽ";
 
 const upper = (letter: string) => { const large = letter.toUpperCase(); return [...large].length === 1 ? large : letter; };
@@ -83,29 +82,40 @@ function plainOf(letter: string): string {
   return plainKey([...letter.normalize("NFD")][0].toLowerCase());
 }
 
-function letterPattern(letter: string, { every, marks, compact }: Spelling): string {
-  const plain = plainOf(letter), forms = every ? ALL_FORMS.get(plain) : FORMS[plain];
-  if (!forms && !/\p{L}/u.test(letter)) return letter.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
-  const loose = Boolean(compact && forms && /[a-z]/.test(plain));
+/** Everything one typed letter may be on a label, as the inside of a set, or null for a character that is only itself. */
+function lettersFor(letter: string): string | null {
+  const plain = plainOf(letter), forms = ALL_FORMS.get(plain);
+  if (!forms && !/\p{L}/u.test(letter)) return null;
   // Plain ASCII needs no second case: the match is case-blind for it everywhere.
-  const base = /[a-z']/.test(plain) ? [plain] : [plain, upper(plain)];
-  const known = new Set([...base, ...(loose ? ANY_LATIN_LETTERS : (every ? ALL_LETTERS : FORM_LETTERS).get(plain) ?? [])]);
-  let letters = [...new Set(base)].join("") + (loose ? ANY_LATIN : forms ?? "");
+  const base = /[a-z']/.test(plain) ? [plain] : [plain, upper(plain)], known = new Set([...base, ...(ALL_LETTERS.get(plain) ?? [])]);
+  let letters = [...new Set(base)].join("") + (forms ?? "");
   for (const own of [letter, [...letter.toLowerCase()][0], upper(letter)]) {
     if (!/[a-z]/i.test(own) && !known.has(own)) { known.add(own); letters += own; }
   }
-  return (letters.length === 1 ? letters : `[${letters}]`) + (marks ? LOOSE_MARKS : "");
+  return letters;
 }
 
-function wordPattern(word: string, spelling: Spelling): string {
+function exactLetter(letter: string): string {
+  const letters = lettersFor(letter);
+  return letters === null ? letter.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&") : `${letters.length === 1 ? letters : `[${letters}]`}${LOOSE_MARKS}`;
+}
+
+/** A third of the length: the plain letters, or any accented one. It finds all that `exactLetter` finds, and more. */
+function roughLetters(typed: string[]): string {
+  if (!typed.every((letter) => /\p{L}/u.test(letter))) return typed.map(exactLetter).join("");
+  const others = [...new Set(typed.flatMap((letter) => [plainOf(letter), upper(plainOf(letter)), letter, upper(letter)]))]
+    .filter((letter) => !isAnyAccented(letter) && !/[A-Z]/.test(letter));
+  return `[${others.join("")}${ANY_ACCENTED}]+`;
+}
+
+function wordPattern(word: string, rough: boolean): string {
   // Marks belong to the letter before them. A word of nothing but marks is looked for as typed: an empty pattern would match every receipt.
   const typed = word.normalize("NFC"), parts = (typed.replace(/[\u0300-\u036f]/g, "") || typed).match(/[oO][eE]|[aA][eE]|[sS][sS]|[\s\S]/gu) ?? [];
   return parts.map((part) => {
     // "ǽ" is read as "æ", and keeps its own place in the set.
-    const accented = ACCENTED_AE.includes(part), pair = JOINED[accented ? "æ" : part.toLowerCase()];
-    if (!pair) return letterPattern(part, spelling);
-    const key = pair.join(""), one = JOINED_FORMS[key] + (key === "ae" && (spelling.every || accented) ? ACCENTED_AE : "");
-    return `(?:${pair.map((letter) => letterPattern(letter, spelling)).join("")}|[${one}]${spelling.every && spelling.marks ? LOOSE_MARKS : ""})`;
+    const pair = JOINED[ACCENTED_AE.includes(part) ? "æ" : part.toLowerCase()];
+    if (rough) return roughLetters(pair ?? [part]);
+    return pair ? `(?:${pair.map(exactLetter).join("")}|[${JOINED_FORMS[pair.join("")]}]${LOOSE_MARKS})` : exactLetter(part);
   }).join("");
 }
 
@@ -116,12 +126,22 @@ export function historySearchWords(search: string): string[] {
 
 const encodedLength = (text: string) => new URLSearchParams([["", text]]).toString().length;
 
-/** One pattern for each typed word, or null when even the short form would make the address too long. */
+/** Whether the patterns fit the address. Each is sent for three columns, inside quotes that double its backslashes. */
+function fits(words: SearchWord[]): boolean {
+  return words.reduce((sum, { pattern }) => sum + WORD_FRAME + 3 * encodedLength(pattern.replace(/["\\]/g, "\\$&")), 0) <= HISTORY_FILTER_MAX;
+}
+
+/**
+ * One pattern for each typed word, or null when the search is too long to send.
+ *
+ * The same words find the same receipts at any length. Two or three ordinary
+ * words, spelled out in full for three columns, are already too long for an
+ * address, so those are sent in a short form that finds too much, never too
+ * little, and the reader checks every row against `exact`.
+ */
 export function historySearchPatterns(search: string): SearchWord[] | null {
-  for (const spelling of SPELLINGS) {
-    const words = historySearchWords(search).map((word) => ({ word, pattern: wordPattern(word, spelling) }));
-    // Each pattern is sent for three columns, inside quotes that double its backslashes.
-    if (words.reduce((sum, { pattern }) => sum + WORD_FRAME + 3 * encodedLength(pattern.replace(/["\\]/g, "\\$&")), 0) <= HISTORY_FILTER_MAX) return words;
-  }
-  return null;
+  const typed = historySearchWords(search), exact = typed.map((word) => ({ word, pattern: wordPattern(word, false), exact: null }));
+  if (fits(exact)) return exact;
+  const rough = exact.map(({ word, pattern }) => ({ word, pattern: wordPattern(word, true), exact: pattern }));
+  return fits(rough) ? rough : null;
 }

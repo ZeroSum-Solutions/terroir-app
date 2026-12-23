@@ -55,6 +55,12 @@ describe("receipt history route", () => {
     serve([historyLine(1, 1)], { fail: { table: "stock_receipt_costs", call: 1, answer: "nothing" } }); expect((await (await ask()).json()).costs).toBeNull(); logged.mockRestore();
   });
 
+  it("asks for a shorter search when too many names look alike", async () => {
+    serve(Array.from({ length: 30 }, (_, n) => historyLine(n + 1, 1, { identity_snapshot: { producer_name: "Més", wine_name: "Cabernet Sauvignon Réserve", vintage_kind: "unknown", vintage_year: null } })), { rowCap: 1 });
+    const response = await ask(`?search=${encodeURIComponent("Mas Cabernet Sauvignon Reserve")}`);
+    expect(response.status).toBe(400); expect(await response.json()).toEqual({ message: "That search is too long. Shorten it." });
+  });
+
   it("checks access again before it says there are no receipts, and only then", async () => {
     const found = await mocks.resolve(); mocks.resolve.mockClear(); serve([]);
     const empty = await ask(); expect(empty.status).toBe(200); expect((await empty.json()).rows).toEqual([]); expect(mocks.resolve).toHaveBeenCalledTimes(2);

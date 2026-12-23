@@ -23,9 +23,15 @@ import type { PilotScope } from "@/domains/pilot/receiving";
  */
 const VIEW = "pilot_receipt_history";
 const LINE_PAGE = 1000;
+/** How many pages of lines one long search may read before it is called too long: enough for 20,000 lines. */
+const SEARCH_READS = 20;
+/** A search the address or the read can't carry. The person is asked to shorten it. */
+export const SEARCH_TOO_LONG = "receipt_history_search_too_long";
 const columns = "receipt_id,owner_tenant_id,venue_id,source_ref,received_at,corrects_receipt_id,package_id,package_count,package_volume_ml,identity_snapshot,reversed,reversed_at,correction_event_id";
 const scoped = { receipt_id: receivingId, owner_tenant_id: receivingId, venue_id: receivingId };
 const headSchema = z.object({ ...scoped, received_at: z.string() });
+const searchedSchema = headSchema.extend({ package_id: receivingId, source_ref: z.string(),
+  producer: z.string().nullable(), wine: z.string().nullable(), vintage: z.string().nullable() });
 const correctingSchema = z.object({ ...scoped, corrects_receipt_id: receivingId });
 const rowSchema = z.object({ ...scoped,
   source_ref: z.string(), received_at: z.string(), corrects_receipt_id: receivingId.nullable(), package_id: receivingId,
@@ -69,26 +75,62 @@ function receiptsAfter({ receivedAt, receiptId }: HistoryPosition): string {
   return `received_at.lt.${quoted(receivedAt)},and(received_at.eq.${quoted(receivedAt)},receipt_id.lt.${receiptId})`;
 }
 
+/** The venue's lines inside a filter, newest receipt first, without its search. */
+function matching(client: ReceivingDb, scope: PilotScope, filter: HistoryFilter, select: string) {
+  let query = client.from(VIEW).select(select).eq("owner_tenant_id", scope.businessId).eq("venue_id", scope.venueId);
+  if (filter.receiptId) query = query.eq("receipt_id", filter.receiptId);
+  if (filter.packageIds.length) query = query.in("package_id", [...filter.packageIds]);
+  if (filter.from) query = query.gte("received_at", filter.from);
+  if (filter.before) query = query.lt("received_at", filter.before);
+  return query.order("received_at", { ascending: false }).order("receipt_id", { ascending: false });
+}
+
 /** The next receipts that match, up to one more than a page so the caller knows whether older ones exist. */
 async function readHeads(client: ReceivingDb, scope: PilotScope, filter: HistoryFilter, after: HistoryPosition | null) {
   const heads = new Map<string, HistoryPosition>(), words = historySearchPatterns(filter.search);
-  if (!words) throw new ReceivingAdapterError("receipt_history_search_too_long");
+  if (!words) throw new ReceivingAdapterError(SEARCH_TOO_LONG);
+  if (words.some((word) => word.exact !== null)) return readCheckedHeads(client, scope, filter, words, after);
   for (let position = after; heads.size <= HISTORY_PAGE_RECEIPTS;) {
-    let query = client.from(VIEW).select("receipt_id,owner_tenant_id,venue_id,received_at")
-      .eq("owner_tenant_id", scope.businessId).eq("venue_id", scope.venueId);
-    if (filter.receiptId) query = query.eq("receipt_id", filter.receiptId);
-    if (filter.packageIds.length) query = query.in("package_id", [...filter.packageIds]);
-    if (filter.from) query = query.gte("received_at", filter.from);
-    if (filter.before) query = query.lt("received_at", filter.before);
+    let query = matching(client, scope, filter, "receipt_id,owner_tenant_id,venue_id,received_at");
     for (const word of words) query = query.or(wordFilter(word));
     if (position) query = query.or(receiptsAfter(position));
-    const found = rowsOf(await query.order("received_at", { ascending: false }).order("receipt_id", { ascending: false })
-      .limit(HISTORY_PAGE_RECEIPTS + 1), headSchema, scope);
+    const found = rowsOf(await query.limit(HISTORY_PAGE_RECEIPTS + 1), headSchema, scope);
     if (!found.length) break;
     // The wines of one receipt share a head. A head already passed means the read did not move on.
     if (found.some((row) => heads.has(row.receipt_id) || row.receipt_id === position?.receiptId)) throw new ReceivingAdapterError("receipt_history_scope_or_duplicate");
     for (const row of found) heads.set(row.receipt_id, { receiptId: row.receipt_id, receivedAt: row.received_at });
     position = [...heads.values()].at(-1)!;
+  }
+  return [...heads.values()];
+}
+
+/**
+ * The same for a search too long to spell out in the address. The database gives
+ * every line that may match and each is checked here, so this moves on line by
+ * line: a receipt's matching wine may come after ones that don't match.
+ */
+async function readCheckedHeads(client: ReceivingDb, scope: PilotScope, filter: HistoryFilter, words: SearchWord[], after: HistoryPosition | null) {
+  const heads = new Map<string, HistoryPosition>(), seen = new Set<string>();
+  const checks = words.map(({ word, pattern, exact }) => ({ year: /^[0-9]{4}$/.test(word) ? word : null, text: new RegExp(exact ?? pattern, "iu") }));
+  let from = after && receiptsAfter(after);
+  for (let reads = 0; heads.size <= HISTORY_PAGE_RECEIPTS; reads += 1) {
+    if (reads === SEARCH_READS) throw new ReceivingAdapterError(SEARCH_TOO_LONG);
+    let query = matching(client, scope, filter, "receipt_id,owner_tenant_id,venue_id,received_at,package_id,source_ref,producer:identity_snapshot->>producer_name,wine:identity_snapshot->>wine_name,vintage:identity_snapshot->>vintage_year");
+    for (const word of words) query = query.or(wordFilter(word));
+    if (from) query = query.or(from);
+    const found = rowsOf(await query.order("package_id").limit(LINE_PAGE), searchedSchema, scope);
+    if (!found.length) break;
+    for (const row of found) {
+      const key = `${row.receipt_id}:${row.package_id}`;
+      if (seen.has(key) || row.receipt_id === after?.receiptId) throw new ReceivingAdapterError("receipt_history_scope_or_duplicate");
+      seen.add(key);
+      if (checks.every(({ year, text }) => [row.source_ref, row.producer, row.wine].some((value) => value !== null && text.test(value)) || year !== null && row.vintage === year)) {
+        heads.set(row.receipt_id, { receiptId: row.receipt_id, receivedAt: row.received_at });
+      }
+    }
+    const last = found.at(-1)!;
+    from = `${receiptsAfter({ receivedAt: last.received_at, receiptId: last.receipt_id })},`
+      + `and(received_at.eq.${quoted(last.received_at)},receipt_id.eq.${last.receipt_id},package_id.gt.${last.package_id})`;
   }
   return [...heads.values()];
 }
