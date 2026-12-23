@@ -20,7 +20,7 @@ const base = collectionStorageKey(data.actorUserId, data.scope.tenantId, data.sc
 const oldForm = { producer: "", wine: "", vintage: "", volume: "750", source: "My label", consent: true, locationName: "", parent: "", locationKind: "personal_cellar", packageId: id(8), count: "2", addLocation: id(6), lastConfirmedKey: "" };
 
 const roots: Root[] = [];
-let sent: CollectionRequest[], recorded: Map<string, string>, hold: Promise<void> | null;
+let sent: CollectionRequest[], recorded: Map<string, string>, hold: Promise<void> | null, offline: boolean;
 function receipt(request: CollectionRequest) {
   const c = request.command;
   return { version: 1, kind: "collection", action: c.kind, operationKey: request.operationKey, tenantId: id(3), venueId: null, actorId: id(2), eventId: id(41), replayed: false,
@@ -28,9 +28,10 @@ function receipt(request: CollectionRequest) {
       : c.kind === "location" ? { locationId: id(60) } : c.kind === "move" ? { bottleId: c.bottleId, locationId: c.locationId, postState: { stateVersion: c.expectedVersion + 1, bottleId: c.bottleId, tenantId: id(3), venueId: null } } : {}) };
 }
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); sent = []; recorded = new Map(); hold = null;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); sent = []; recorded = new Map(); hold = null; offline = false;
   // Answers as the database does: one record for one key, the same receipt when it is sent again, a refusal when its content differs.
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method !== "POST" && offline) return Response.json({ error: "unavailable" }, { status: 503 });
     if (init?.method !== "POST") return Response.json(url.includes("view=recovery-access") ? { actorUserId: data.actorUserId, scope: data.scope } : data);
     const request = collectionRequestSchema.parse(JSON.parse(String(init.body))), canonicalRequest = canonicalCollectionRequest(request); sent.push(request);
     if (hold) await hold;
@@ -86,6 +87,8 @@ function formFits(limit: () => number) {
     setItem: (key, value) => { if (key === formKey && value.length > limit()) throw new DOMException("full", "QuotaExceededError"); real.setItem(key, value); } });
 }
 const leaving = async (name: "terroir:workspace-navigation" | "beforeunload" = "terroir:workspace-navigation") => { const event = new Event(name, { cancelable: true }); await act(async () => window.dispatchEvent(event)); return !event.defaultPrevented; };
+/** What the screen does when a person comes back to the window. */
+const comeBack = () => act(async () => window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })));
 const closePanel = (container: ParentNode) => act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close action panel"]')!.click());
 const panelOpen = (container: ParentNode) => button(container, "Grow your collection").getAttribute("aria-expanded") === "true";
 function answerLater() { let answer!: () => void; hold = new Promise(resolve => { answer = resolve; }); return () => act(async () => { hold = null; answer(); }); }
@@ -526,5 +529,63 @@ describe("closing or reloading the tab", () => {
   it("asks nothing when only a recorded entry couldn't be taken out", async () => {
     const a = await openWindow(); await enterBottles(a); formCannotBeSaved(); await press(a, "Add these bottles");
     expect(adds()).toHaveLength(1); expect(await leaving("beforeunload")).toBe(true);
+  });
+});
+
+describe("what the form says and shows", () => {
+  const add = "Add these bottles", WAITING = "A change from another window is still waiting.";
+
+  it("reads nothing while access is being checked", async () => {
+    const a = await openWindow(); await type(field(a, "Producer"), "Old"); const b = await openWindow(); await type(field(b, "Producer"), "First");
+    offline = true; await comeBack(); expect(field(a, "Producer").value).toBe("Old");
+    offline = false; await comeBack(); expect(field(a, "Producer").value).toBe("First");
+  });
+
+  it("says that the other window's version is shown when an entry is recorded meanwhile", async () => {
+    const a = await openWindow(); await enterBottles(a); const b = await openWindow(), answer = answerLater();
+    await press(a, add); await type(field(b, "Place name"), "New rack"); await answer();
+    expect(field(a, "Place name").value).toBe("New rack"); expect(a.textContent).toContain("Recorded. This form was changed in another window, and that version is shown.");
+  });
+
+  it("keeps the recorded entry's failed save on screen instead of showing the bottles as ready again", async () => {
+    const a = await openWindow(); await enterBottles(a); formCannotBeSaved(); await press(a, add);
+    expect(bottles(a)).toEqual(EMPTY); await comeBack(); expect(bottles(a)).toEqual(EMPTY); expect(button(a, add).disabled).toBe(true);
+  });
+
+  it("drops the unreadable message once the form can be read, for the question and for a full device", async () => {
+    const a = await openWindow(); await type(field(a, "Producer"), "Old"); const readable = localStorage.getItem(formKey)!;
+    localStorage.setItem(formKey, "{not a form"); await type(field(a, "Original source"), "Mine"); expect(find(a, "Keep a copy and start fresh")).toBeDefined();
+    localStorage.setItem(formKey, readable); const device = formCannotBeSaved(); await press(a, "Check again");
+    expect(find(a, "Keep a copy and start fresh")).toBeUndefined(); expect(button(a, "Try saving again").disabled).toBe(false);
+    device.recover(); localStorage.setItem(formKey, "{not a form"); await press(a, "Try saving again"); expect(find(a, "Keep a copy and start fresh")).toBeDefined();
+    localStorage.setItem(formKey, readable.replace("Old", "Fixed")); await press(a, "Check again");
+    expect(question(a)!.textContent).toContain("Fixed"); expect(find(a, "Keep a copy and start fresh")).toBeUndefined();
+  });
+
+  it("keeps the panel open while typing on an unreadable form isn't saved", async () => {
+    const a = await openWindow(); localStorage.setItem(formKey, "{not a form"); await type(field(a, "Producer"), "Mine");
+    await closePanel(a); expect(panelOpen(a)).toBe(true); expect(a.textContent).toContain("What you typed isn’t saved.");
+    await press(a, "Keep a copy and start fresh"); await closePanel(a); expect(panelOpen(a)).toBe(false);
+  });
+
+  it("never shows recorded bottles as the other window's", async () => {
+    const a = await openWindow(); await enterBottles(a); const b = await openWindow(), device = formCannotBeSaved(); await press(a, add); device.recover();
+    await type(field(b, "Producer"), "Theirs"); await press(a, "Clear edited form");
+    expect(question(a)!.textContent).toContain("Theirs"); expect(question(a)!.textContent).not.toContain("Whole bottles"); expect(question(a)!.textContent).not.toContain("Wine to add");
+    await press(a, USE_OTHER); expect(bottles(a)).toEqual(EMPTY); expect(field(a, "Producer").value).toBe("Theirs");
+  });
+
+  it("drops the waiting message when the other window's change has settled", async () => {
+    const a = await openWindow(); await type(field(a, "Place name"), "Rack"); const b = await openWindow(), answer = answerLater();
+    await press(a, "Add this place"); await enterBottles(b); await press(b, add); expect(b.textContent).toContain(WAITING);
+    await answer(); await comeBack();
+    expect(b.textContent).not.toContain(WAITING); expect(button(b, add).disabled).toBe(false);
+  });
+
+  it("says that the other window's change was refused, not that it is waiting", async () => {
+    const a = await openWindow(); await enterBottles(a); const b = await openWindow(); recorded.set(stored().entries.add, "something else");
+    await press(a, add); await press(b, add);
+    expect(b.textContent).toContain("This change was refused."); expect(b.textContent).not.toContain(WAITING);
+    await press(b, "Got it, reload my collection"); expect(bottles(b)).toEqual(TWO); await press(b, add); expect(adds()).toHaveLength(1);
   });
 });

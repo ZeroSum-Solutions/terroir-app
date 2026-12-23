@@ -49,10 +49,15 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
     try { const journal = readCollectionJournal(localStorage, { actorUserId, scope: { actorId, tenantId } }); return journal && journal.status !== "rejected" ? journal.request : null; } catch { return null; }
   }), [key, actorUserId, actorId, tenantId]);
   const show = useCallback((form: CollectionForm) => { mine.current = form; setDraft(form); }, []);
+  /** Something here still has to be sorted out, so the saved form isn't read over it. Known at once, not after the next render. */
+  const waiting = useRef(false);
+  const block = useCallback((value: boolean) => { waiting.current = value; setBlocked(value); }, []);
   const cannotRead = useCallback((raw: string | null) => {
-    unreadableRaw.current = raw ?? undefined; setHasUnreadableRaw(raw !== null); setUnreadable(true); setBlocked(true); setReady(false); ask(null); setNotice(UNREADABLE);
-  }, [ask]);
-  const works = useCallback(() => { unreadableRaw.current = undefined; setHasUnreadableRaw(false); setUnreadable(false); setBlocked(false); setReady(true); ask(null); }, [ask]);
+    unreadableRaw.current = raw ?? undefined; setHasUnreadableRaw(raw !== null); setUnreadable(true); block(true); setReady(false); ask(null); setNotice(UNREADABLE);
+  }, [ask, block]);
+  const readable = useCallback(() => { unreadableRaw.current = undefined; setHasUnreadableRaw(false); setUnreadable(false); setReady(true); }, []);
+  const works = useCallback(() => { readable(); block(false); ask(null); }, [ask, block, readable]);
+  const cannotSave = useCallback(() => { readable(); ask(null); block(true); setNotice(FULL); }, [ask, block, readable]);
 
   const save = useCallback((patch: Partial<CollectionForm> = {}): Saved => {
     if (!accessCurrent()) return { state: "closed" };
@@ -60,11 +65,11 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
     const wanted = { ...mine.current, ...patch };
     show(wanted);
     let raw: string | null, newer: CollectionForm | null = null;
-    try { raw = localStorage.getItem(key); } catch { ask(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
+    try { raw = localStorage.getItem(key); } catch { cannotSave(); return { state: "full" }; }
     if (raw !== null && (asking.current || raw !== saved.current.raw)) {
       try {
         const found = read(raw);
-        if (!found.kept) { ask(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
+        if (!found.kept) { cannotSave(); return { state: "full" }; }
         raw = found.raw; newer = found.form;
       } catch { cannotRead(raw); return { state: "unreadable" }; }
     }
@@ -78,17 +83,17 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
       next = { ...next, form: catchUpEntries(next.form, theirs.form) };
       if (!unsaved.current) next = theirs;
       else if ((changed || asking.current) && !sameValues(theirs.form, next.form)) {
-        show(next.form); ask({ raw, form: newer }); setBlocked(true);
+        show(next.form); readable(); ask({ raw, form: theirs.form }); block(true);
         setNotice("This form was changed in another window. Choose which version to keep. Nothing was sent.");
         return { state: "asked" };
       } else next = { ...next, form: takeEntries(next.form, before, theirs.form) };
     }
     const written = writeSavedForm(localStorage, key, raw, next.form);
     show(written?.form ?? next.form);
-    if (!written) { ask(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
+    if (!written) { cannotSave(); return { state: "full" }; }
     saved.current = written; mark(false); works();
     return { state: "saved", ...next, newer: changed };
-  }, [accessCurrent, ask, cannotRead, key, mark, read, show, works]);
+  }, [accessCurrent, ask, block, cannotRead, cannotSave, key, mark, read, readable, show, works]);
 
   const load = useCallback(() => {
     let raw: string | null = null;
@@ -96,15 +101,10 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
       raw = localStorage.getItem(key);
       const found = raw === null ? { raw, form: { ...blankForm(), recorded: [] }, kept: true } : read(raw);
       saved.current = found; show(found.form);
-      if (!found.kept) { setBlocked(true); setNotice(FULL); return false; }
+      if (!found.kept) { cannotSave(); return false; }
       works(); return true;
     } catch { cannotRead(raw); return false; }
-  }, [cannotRead, key, read, show, works]);
-  const waiting = useRef(false);
-  useEffect(() => { waiting.current = blocked; }, [blocked]);
-  // Reads the form when it opens, and again on coming back to this window, unless something here still has to be saved.
-  useEffect(() => { let alive = true; queueMicrotask(() => { if (alive && !unsaved.current && !waiting.current) load(); }); return () => { alive = false; }; }, [load, accessCurrent]);
-
+  }, [cannotRead, cannotSave, key, read, show, works]);
   useEffect(() => {
     const entry = confirmed && recordedEntry(confirmed);
     if (!ready || !entry || !accessCurrent()) return;
@@ -131,6 +131,13 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
       if (save().state === "saved") setNotice(REFUSED);
     });
   }, [ready, rejected, accessCurrent, save]);
+  // Reads the form when it opens, and again on coming back to this window, unless something here still has to be saved.
+  // It comes after the recorded and refused entries, which compare with the form as this window last knew it.
+  useEffect(() => {
+    if (!accessCurrent()) return;
+    let alive = true; queueMicrotask(() => { if (alive && accessCurrent() && !unsaved.current && !waiting.current) load(); });
+    return () => { alive = false; };
+  }, [load, accessCurrent]);
 
   /** Leaving now would lose something the person typed. */
   const dirty = typing && !isEmpty(draft);
