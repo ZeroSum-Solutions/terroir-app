@@ -224,7 +224,7 @@ describe("stock that moved while Discover was open", () => {
 describe("when a fact was noted around a clock change", () => {
   const clocks = "Before or after the clocks went back?";
   const ready = async (time: string) => {
-    await show(); await press("Record facts for this wine", card("Wine 20")); await openForm();
+    await show(); await press("Record facts for this wine", card("Wine 20"));
     await fill("Which label, tasting or document", "Label A"); await fill("Style", "red"); await fill("When you noted it", time);
     await act(async () => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].at(-1)!.click()); await fill("Type SAVE to confirm", "SAVE");
   };

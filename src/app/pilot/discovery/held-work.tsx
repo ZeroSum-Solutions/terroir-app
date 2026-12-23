@@ -32,7 +32,7 @@ export function OwnHeldWork({ question, stock, busy, onChoose, onKeep, onDiscard
   const discarding = useSecondYes([question]);
   if (question.kind === "versions") return <SavedWorkChoice conflict={question.conflict} moved={question.moved} stock={stock} busy={busy} onChoose={onChoose}/>;
   const { draft, unreadable } = question;
-  return <div className="mt-md border-t border-rule pt-md">
+  return <div className="mt-md border-t border-current/25 pt-md">
     <p>{unreadable === null ? "This tab’s copy isn’t saved in this browser." : `The copy saved in this browser can’t be read. ${draft ? "You can save this tab’s copy in its place" : "You can start fresh"}, and the unreadable one is kept in this browser too.`}</p>
     {draft && <p className="mt-xs">Discarding this tab’s copy can’t be undone.{draft.journal?.status === "uncertain" ? " It holds wine facts that were sent and got no clear answer. Check that wine’s recorded facts before you send them again." : ""}</p>}
     <div className="mt-sm flex flex-wrap gap-sm">

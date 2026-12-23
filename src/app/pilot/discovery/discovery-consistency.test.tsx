@@ -115,7 +115,6 @@ describe("the same wine in a can and in a bottle", () => {
     await act(async () => can.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     expect(container.querySelector("[data-advice-package-id]")?.textContent).toContain("250 ml can");
     await press("Record facts for this wine", can);
-    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent?.startsWith("Record wine facts"))!.click());
     expect(container.querySelector('[role="region"]')?.textContent).toContain("250 ml can");
   });
 });

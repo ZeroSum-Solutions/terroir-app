@@ -23,7 +23,7 @@ describe("actual discovery consent/recovery/handoff UI",()=>{
   await act(async()=>root.render(<DiscoveryClient/>));
   const card=container.querySelector("article")!;
   const warning=[...card.querySelectorAll("p")].find(p=>p.textContent?.startsWith("Wine facts:"))!;
-  expect(warning.className).toContain("riskNote");expect(warning.textContent).toContain("Advice can't rank this wine for this request");
+  expect(warning.className).toContain("bg-risk-wash");expect(warning.className).toContain("text-risk-ink");expect(warning.textContent).toContain("Advice can't rank this wine for this request");
   const vintage=[...card.querySelectorAll("p")].find(p=>p.textContent?.startsWith("Vintage unknown"))!;
   expect(vintage.className).not.toContain("mono");expect(vintage.querySelector("span")?.textContent).toBe("750");
   expect(card.textContent).toContain("sealed bottle");expect(card.textContent).not.toContain("sealed bottles");

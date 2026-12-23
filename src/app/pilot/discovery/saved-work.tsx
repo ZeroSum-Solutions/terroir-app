@@ -41,7 +41,7 @@ export function SavedWorkChoice({ conflict, moved, stock, busy, onChoose }: { co
     const [, words, other = words] = held[i];
     return JSON.stringify(value) === JSON.stringify(other) ? [] : [{ name, saved, held: words }];
   });
-  return <section aria-labelledby="discovery-conflict-heading" className="mt-md border-t border-rule pt-md">
+  return <section aria-labelledby="discovery-conflict-heading" className="mt-md border-t border-current/25 pt-md">
     <h2 id="discovery-conflict-heading" className="font-serif text-subheading">Two versions of this work</h2>
     <p className="mt-xs">{moved ? "Another tab saved something different." : "The copy saved in this browser is different from this tab’s."} {rows.length ? "This is where they differ." : "Nothing you typed, chose or sent is different."}</p>
     <dl className="mt-sm space-y-sm">{rows.map(row => <div key={row.name}>

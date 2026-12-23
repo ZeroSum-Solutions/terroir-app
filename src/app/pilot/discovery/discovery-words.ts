@@ -7,6 +7,11 @@ import type { EvidenceFilter } from "./shortlist";
 /** Plain words for Discover. Kept apart from the views so every screen says the same thing. */
 export const INPUT = "min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm py-xs text-base focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 
+/** A disclosure line with a full-size target. */
+export const SUMMARY = "min-h-11 cursor-pointer rounded-sm py-xs font-medium focus-ring";
+/** A problem: words on pink, with the way out beside them. */
+export const PROBLEM = "rounded-card bg-risk-wash p-md text-risk-ink";
+
 export function wineLabel(c: AdviceCandidate) {
   const vintage = c.vintageYear ?? (c.vintageKind === "non_vintage" ? "NV" : "vintage unknown");
   return `${c.producerName} · ${c.wineName} · ${vintage} · ${sizeWords(c)}`;
