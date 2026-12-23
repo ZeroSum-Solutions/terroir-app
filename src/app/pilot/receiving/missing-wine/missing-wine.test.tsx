@@ -124,7 +124,7 @@ describe("an owner and a wine that is not on the list", () => {
   });
   it("changes nothing in the delivery when the server says no", async () => {
     addAnswers = ["denied"]; await load(); await count(); await click(ADD); await put(field("Vintage"), "2015"); await put(field("Bottle size"), "750"); const before = storedRows(), lookups = vi.mocked(fetch).mock.calls.length;
-    await click("Add to the wine list"); expect(text()).toContain("Only the restaurant's owner can do this."); expect(storedRows()).toBe(before); expect(vi.mocked(fetch).mock.calls.length).toBe(lookups + 1);
+    await click("Add to the wine list"); expect(text()).toContain("Only the restaurant's owner can do this."); expect(storedRows()).toBe(before); expect(find("Copy details for an owner, row 3")).toBeDefined(); expect(vi.mocked(fetch).mock.calls.length).toBe(lookups + 1);
     expect(field("Vintage")!.value).toBe("2015"); expect(row(3).textContent).toContain(COUNTED); expect(row(3).textContent).not.toContain("Goes in as");
   });
   it("says the wine is listed when it can't be looked up, and chooses it later without adding it again", async () => {

@@ -5,6 +5,7 @@ import { addWinesResultSchema, type WineLine } from "@/domains/setup/onboarding-
 import { readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard } from "../../setup/setup-api";
 import { WineLineForm, type WineLineFields } from "../../setup/wine-line-form";
 import { lookupProduct, type LookupCandidateView, type PilotScopeView } from "../receiving-api";
+import { AskOwner } from "./ask-owner";
 import { pickAdded, queryFor, type AddedWine, type MissingWineFacts } from "./details";
 
 /** Puts the wine on the entry it was added for. Answers why not, in plain words, when it can't. */
@@ -26,7 +27,7 @@ export function typedFields(account: string, slot: string, words: string): WineL
  */
 export function AddWine({ scope, account, slot, facts, locked, onAdded }: { scope: PilotScopeView; account: string; slot: string; facts: MissingWineFacts; locked: boolean; onAdded: UseAdded }) {
   const [initial] = useState<WineLineFields>(() => typedFields(account, slot, facts.words) ?? { producer: facts.named?.producer ?? "", wine: facts.named?.wine ?? "", vintage: "", size: "" });
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null), [added, setAdded] = useState<AddedWine | null>(null);
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null), [added, setAdded] = useState<AddedWine | null>(null), [denied, setDenied] = useState(false);
   const guard = useAnswerGuard(), latest = useRef({ onAdded, locked });
   useEffect(() => { latest.current = { onAdded, locked }; });
   useLeaveGuard(busy);
@@ -35,12 +36,12 @@ export function AddWine({ scope, account, slot, facts, locked, onAdded }: { scop
   async function add(line: WineLine) {
     if (busy || locked) return;
     const body = { businessId, venueId, wines: [line] }, current = guard();
-    setBusy(true); setMessage(null);
+    setBusy(true); setMessage(null); setDenied(false);
     const sent = await sendSetup("/api/pilot/setup/wines", addWinesResultSchema, { body: { requestKey: requestKeyFor(account, slot, body), ...body } });
     if (!current()) return;
     settleRequestKey(account, slot, sent);
     const wine = sent.ok && sent.data.businessId === businessId && sent.data.venueId === venueId && sent.data.wines.length === 1 ? sent.data.wines[0] : null;
-    if (!wine) { setBusy(false); setMessage(`${sent.ok ? "Terroir sent an answer this page can’t read. Add the wine again: it is never listed twice." : sent.message} Your delivery numbers are unchanged.`); return; }
+    if (!wine) { setBusy(false); setDenied(!sent.ok && sent.status === 403); setMessage(`${sent.ok ? "Terroir sent an answer this page can’t read. Add the wine again: it is never listed twice." : sent.message} Your delivery numbers are unchanged.`); return; }
     setAdded(wine);
     await choose(wine, current);
   }
@@ -70,5 +71,6 @@ export function AddWine({ scope, account, slot, facts, locked, onAdded }: { scop
     <WineLineForm disabled={busy || locked} onAdd={(line) => void add(line)}
       stated={{ initial, submitLabel: busy ? "Adding…" : "Add to the wine list", onChange: (fields) => saveDraft(account, slot, JSON.stringify({ words: facts.words, fields })) }} />
     {message ? <p role="alert" className="break-words text-control text-risk-ink">{message}</p> : null}
+    {denied ? <AskOwner facts={facts} venueName={scope.venueName} locked={locked} /> : null}
   </div>;
 }
