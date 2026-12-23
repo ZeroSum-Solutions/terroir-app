@@ -25,12 +25,36 @@ function mapCitation(citation: EvidenceCitation): VarianceCitation {
   };
 }
 
+const minute = (instant: string) => `${instant.slice(0, 10)} ${instant.slice(11, 16)} UTC`;
+
+function describeOwnWindow(pkg: ScopedPackageReconciliation, view: LiveReconciliationView): string | null {
+  const own = pkg.window;
+  if (!own) return null;
+  // Nobody counted this wine at the opening: it had no stock then. That is said even in the stated window.
+  if (own.openingAt && own.openingBasis === "first_delivery") {
+    return `no stock at ${minute(own.openingAt)}, then counted ${minute(own.cutoff)}`;
+  }
+  if (own.cutoff === view.cutoff && (own.openingAt === null || own.openingAt === view.openingAt)) return null;
+  return own.openingAt ? `counted ${minute(own.openingAt)} to ${minute(own.cutoff)}` : `counted ${minute(own.cutoff)}`;
+}
+
+/**
+ * The snapshot states one window. A wine compared between other counts says so in its label, and
+ * so does one with a delivery that its comparison leaves out.
+ */
+function labelWithWindow(pkg: ScopedPackageReconciliation, view: LiveReconciliationView): string {
+  const details = [describeOwnWindow(pkg, view), pkg.note ? "a later delivery is not counted yet" : null].filter(Boolean);
+  return details.length > 0 ? `${pkg.label} (${details.join("; ")})` : pkg.label;
+}
+
 function mapPackage(
   pkg: ScopedPackageReconciliation,
+  view: LiveReconciliationView,
   businessId: string,
   venueId: string,
 ): VariancePackageRow {
   const citations = pkg.citations.map(mapCitation);
+  const label = labelWithWindow(pkg, view);
   if (pkg.status === "unavailable") {
     return {
       status: "unavailable",
@@ -38,7 +62,7 @@ function mapPackage(
       venueId,
       packageId: pkg.packageId,
       wineId: pkg.wineId,
-      label: pkg.label,
+      label,
       vintageYear: pkg.vintageYear,
       packageVolumeMl: pkg.packageVolumeMl,
       countedMl: pkg.counted,
@@ -53,7 +77,7 @@ function mapPackage(
     venueId,
     packageId: pkg.packageId,
     wineId: pkg.wineId,
-    label: pkg.label,
+    label,
     vintageYear: pkg.vintageYear,
     packageVolumeMl: pkg.packageVolumeMl,
     openingMl: pkg.openingMl,
@@ -85,7 +109,7 @@ function toSnapshot(view: LiveReconciliationView, observedAt: string): VarianceS
     cutoff: view.cutoff,
     observedAt,
     ...(view.unavailableReason ? { unavailableReason: view.unavailableReason } : {}),
-    packages: view.packages.map((pkg) => mapPackage(pkg, businessId, venueId)),
+    packages: view.packages.map((pkg) => mapPackage(pkg, view, businessId, venueId)),
     unmappedCount: view.unmappedPos?.status === "unavailable" ? null : view.unmappedCount,
     ...(view.unmappedPos ? { unmappedPosStatus: view.unmappedPos.status } : {}),
   };

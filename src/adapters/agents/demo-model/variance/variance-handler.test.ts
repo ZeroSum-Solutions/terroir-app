@@ -146,8 +146,8 @@ describe("demo-model variance handler", () => {
       return step.text;
     };
     const { data } = shortagePayload(), [pkg] = data.packages;
-    const unknown = (reason: string) => ({ status: "unavailable", packageId: pkg.packageId, wineId: pkg.wineId, label: pkg.label, vintageYear: 2021, packageVolumeMl: 750,
-      expectedMl: null, countedMl: 4500, varianceMl: null, attributedMl: null, unexplainedMl: null, reason, message: "Not shown to people.", citations: [] });
+    const unknown = (reason: string, message = "This wine was counted in more than one part, so expected stock and variance are unavailable.") => ({ status: "unavailable", packageId: pkg.packageId, wineId: pkg.wineId, label: pkg.label, vintageYear: 2021, packageVolumeMl: 750,
+      expectedMl: null, countedMl: 4500, varianceMl: null, attributedMl: null, unexplainedMl: null, reason, message, citations: [] });
     expect(reply({ truncated: false, data: { ...data, unmappedCount: null } })).toContain("Sales that aren’t matched to a wine couldn’t be checked.");
     expect(reply({ truncated: false, data: { ...data, status: "unavailable", unmappedCount: null, packages: [] } })).toContain("There’s nothing to compare yet.");
     expect(reply({ truncated: false, data: { ...data, status: "unavailable", packages: [unknown("incomplete_history")] } })).toContain("There’s nothing to compare yet.");
@@ -164,9 +164,19 @@ describe("demo-model variance handler", () => {
     const same = { ...pkg, varianceMl: 0, countedMl: 6750, attributedMl: 0, unexplainedMl: 0, candidates: [] };
     const mixed = reply({ truncated: false, data: { ...data, status: "partial", packages: [same, unknown("incomplete_history"), unknown("ambiguous_revision")] } });
     expect(mixed).toContain("Everything that could be compared matches: 1 wine");
-    expect(mixed).toContain("1 wine couldn’t be compared, because the two counts don’t both cover it fully.");
+    expect(mixed).toContain("1 wine couldn’t be compared: This wine was counted in more than one part.");
     expect(mixed).toContain("1 wine couldn’t be compared, because the sales records for it don’t agree with each other.");
     expect(reply({ truncated: true, data: { ...data, packages: [same] } })).toContain("Every wine this could read and compare matches: 1 wine");
+    const cutShort = "Wines counted earlier may be missing from this report.";
+    const partial = reply({ truncated: false, data: { ...data, status: "partial", unavailableReason: cutShort, packages: [same] } });
+    expect(partial).toContain("Everything that could be compared matches: 1 wine"); expect(partial).toContain(cutShort);
+    const undone = "This closing count was undone, so expected stock and variance are unavailable for it.";
+    expect(reply({ truncated: false, data: { ...data, status: "unavailable", unavailableReason: undone, packages: [] } }))
+      .toContain("There’s nothing to compare yet. This closing count was undone.");
+    const reasons = ["No opening.", "No opening.", "Split."].map((message) => unknown("incomplete_history", message));
+    const generic = "Reconciliation is unavailable because source history in this window is ambiguous or incomplete.";
+    expect(reply({ truncated: false, data: { ...data, status: "unavailable", unavailableReason: `${generic} ${cutShort}`, packages: reasons } }))
+      .toContain(`There’s nothing to compare yet. 2 wines couldn’t be compared: No opening. 1 wine couldn’t be compared: Split. ${cutShort}`);
     expect(reply({ truncated: false, data: { surprise: true } })).toBe("The counts couldn’t be compared just now. Ask again in a moment.");
   });
 

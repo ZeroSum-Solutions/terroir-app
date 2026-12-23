@@ -66,6 +66,26 @@ describe("candidate proxy containment", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
+  it.each(["/sw.js", "/offline.html"])("passes reads of the offline file %s and denies writes", async (pathname) => {
+    for (const method of ["GET", "HEAD"]) {
+      expect(proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { method })).headers.get("x-middleware-next")).toBe("1");
+    }
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { method }));
+      expect(response.status).toBe(404);
+      expect(response.headers.get("x-middleware-next")).toBeNull();
+    }
+  });
+
+  it.each(["/sw.js/", "/sw.js.map", "/service-worker.js", "/offline", "/offline.html/"])("denies the near match %s of an offline file", (pathname) => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = proxy(new NextRequest(`http://127.0.0.1:3100${pathname}`, { method }));
+      expect(response.status).toBe(404);
+      expect(response.headers.get("x-middleware-next")).toBeNull();
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+  });
+
   it("passes the root entrance as a document and denies router transport to it", async () => {
     expect(proxy(new NextRequest("http://127.0.0.1:3100/")).headers.get("x-middleware-next")).toBe("1");
     for (const name of ["Next-Action", "RSC", "Next-Router-State-Tree", "Next-Router-Prefetch", "Next-Router-Segment-Prefetch", "Next-Url", "Next-HMR-Refresh"]) {
