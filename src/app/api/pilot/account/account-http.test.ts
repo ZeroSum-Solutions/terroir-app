@@ -102,6 +102,9 @@ describe("who is signed in", () => {
     // A renewed token refused in turn says something is wrong with Auth, not that the sign-in is over.
     replies.clear(); await signInAs(alice); replies.set("GET user", refusal(403, "bad_jwt"));
     expect((await accountResponse()).status).toBe(503); expect(asked("GET user")).toBe(2);
+    // A renewal refused that way is not tried again: the client has let the session go by then, and would call it missing.
+    replies.clear(); await signInAs(alice); rewriteCookie({ expires_at: secondsFromNow(30) }); replies.set(RENEW, refusal(403, "bad_jwt"));
+    expect((await accountResponse()).status).toBe(503); expect(asked(RENEW)).toBe(1); expect(signedInCookie()).toBe(true);
   });
 });
 

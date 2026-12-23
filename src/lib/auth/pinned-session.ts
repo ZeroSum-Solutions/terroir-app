@@ -24,7 +24,7 @@ export type NoSession = { ended: boolean; error: AuthFailure | null };
  */
 export async function pinSession(): Promise<PinnedSession | NoSession> {
   const { client, persistSessionCookies } = await createVerifiedSessionClient();
-  const pin = async (reading: Promise<{ data: { session: { access_token: string } | null }; error: AuthFailure | null }>): Promise<PinnedSession | NoSession> => {
+  const pin = async (reading: Promise<{ data: { session: { access_token: string } | null }; error: AuthFailure | null }>): Promise<PinnedSession | (NoSession & { tokenRefused?: boolean })> => {
     // The client returns every failure of Auth's. It throws only for a cookie it can't decode or renew from.
     const read = await reading.catch((error: AuthFailure) => ({ unreadable: error }));
     if ("unreadable" in read) return { ended: true, error: read.unreadable };
@@ -34,11 +34,11 @@ export async function pinSession(): Promise<PinnedSession | NoSession> {
 
     const accessToken = read.data.session.access_token;
     const owner = await createStatelessAuthClient().auth.getUser(accessToken);
-    if (owner.error) return { ended: isSessionEnded(owner.error), error: owner.error };
+    if (owner.error) return { ended: isSessionEnded(owner.error), error: owner.error, tokenRefused: owner.error.code === "bad_jwt" };
     return { user: owner.data.user, accessToken };
   };
   const session = await pin(client.auth.getSession());
-  return "user" in session || session.error?.code !== "bad_jwt" ? session : pin(client.auth.refreshSession());
+  return "tokenRefused" in session && session.tokenRefused ? pin(client.auth.refreshSession()) : session;
 }
 
 /**
