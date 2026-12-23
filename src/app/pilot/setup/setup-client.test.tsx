@@ -467,6 +467,46 @@ describe("restaurant setup", () => {
     expect(container.querySelector("[role=alert]")?.textContent).toContain("still being saved");
   });
 
+  it("holds the page while a wine is half typed beside a pasted list, and says so where it was typed", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };
+    const container = await mount();
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,,2020,750 ml"));
+    await act(async () => type(field(container, "Producer"), "Half Typed Estate"));
+    const typing = field(container, "Producer").closest("details")!;
+    typing.open = false;
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+    expect(typing.querySelector("[role=alert]")?.textContent).toBe("This wine isn't on the review list yet. Add it, or clear its boxes, then leave.");
+    expect(typing.open).toBe(true);
+    // Clearing the boxes is enough, the bottle size too, and the words go with them.
+    await act(async () => type(field(container, "Producer"), ""));
+    await act(async () => type(field(container, "Bottle size"), ""));
+    expect(typing.querySelector("[role=alert]")).toBeNull();
+    expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
+    await act(async () => type(field(container, "Bottle size"), "1.5 L"));
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+  });
+
+  it("brings the reason into view each time leaving is held", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }), "POST /api/pilot/setup/wines": never };
+    const seen: string[] = [];
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value(this: HTMLElement) { seen.push(this.textContent ?? ""); } });
+    try {
+      const container = await mount();
+      await act(async () => type(field(container, "Producer"), "Half Typed Estate"));
+      for (const times of [1, 2]) {
+        await act(async () => { requestWorkspaceNavigation("/pilot/service"); });
+        expect(seen).toHaveLength(times);
+      }
+      expect(seen[1]).toContain("isn't on the review list yet");
+      await act(async () => type(field(container, "Wine"), "Rouge"));
+      await act(async () => button(container, "Add to the review list").click());
+      await act(async () => button(container, "Save 1 wine").click());
+      expect(seen).toHaveLength(2);
+      await act(async () => { requestWorkspaceNavigation("/pilot/service"); });
+      expect(seen[2]).toContain("still being saved");
+    } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+  });
+
   it("lets an owner of two restaurants choose which one to set up, and names it", async () => {
     const second = { businessId: id(4), businessName: "Second Table", venues: [{ ...venue, venueId: id(5), venueName: "Patio" }] };
     routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, owned: [...owned.owned, second] }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };

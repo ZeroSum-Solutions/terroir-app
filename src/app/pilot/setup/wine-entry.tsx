@@ -4,7 +4,7 @@ import { useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { addWinesResultSchema, SETUP_WINE_BATCH_LIMIT, wineLineSchema, type AddWinesResult, type WineLine } from "@/domains/setup/onboarding-contract";
 import { describeVintage, describeVolume, keptRows, parseWineList, wineIdentity, type WineProblem } from "@/domains/setup/wine-csv";
-import { INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useLeaveGuard } from "./setup-api";
+import { INPUT, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, useAnswerGuard, useHeldReason, useLeaveGuard } from "./setup-api";
 import { WineLineForm } from "./wine-line-form";
 
 type Reviewed = { line: WineLine; assumedSize: boolean };
@@ -41,10 +41,12 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [result, setResult] = useState<AddWinesResult | null>(null);
+  const { reason, show } = useHeldReason();
   useLeaveGuard(busy || draft.review.length > 0 || draft.paste.trim() !== "", () => {
-    if (busy) { setMessage("Your wines are still being saved. You can leave when that finishes."); return true; }
+    if (busy) { setMessage("Your wines are still being saved. You can leave when that finishes."); show(); return true; }
     if (readDraft(account, slot) === JSON.stringify(draft)) return false;
     setMessage("This browser can't keep these wines while you're away. Save them, or remove them and clear the box, then leave.");
+    show();
     return true;
   });
 
@@ -149,7 +151,7 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
           </PressButton>
         </section>
       ) : null}
-      {message ? <p role="alert" className="text-control text-risk-ink">{message}</p> : null}
+      {message ? <p ref={reason} role="alert" className="text-control text-risk-ink">{message}</p> : null}
       {result ? <p role="status" className="rounded-card border border-ready-ink bg-ready-wash p-md text-control text-ready-ink">{resultLine(result)}</p> : null}
     </div>
   );

@@ -195,6 +195,22 @@ export function useLeaveGuard(dirty: boolean, hold?: () => boolean): void {
   }, [dirty, hold]);
 }
 
+/**
+ * For the words that say why leaving was held: put `reason` on them and call `show` with each refusal. They come into
+ * view once they are drawn, out of a folded section too.
+ */
+export function useHeldReason() {
+  const reason = useRef<HTMLParagraphElement>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (refusals === 0 || !reason.current) return;
+    const folded = reason.current.closest("details");
+    if (folded) folded.open = true;
+    reason.current.scrollIntoView?.({ block: "nearest" });
+  }, [refusals]);
+  return { reason, show: useCallback(() => setRefusals((value) => value + 1), []) };
+}
+
 /** One place name per line; blank lines are ignored. */
 export function placeLines(text: string): string[] {
   return text.split(/\r\n|\n|\r/).map((line) => line.trim()).filter((line) => line !== "");
