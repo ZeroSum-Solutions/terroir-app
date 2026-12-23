@@ -7,12 +7,14 @@ import {
   COUNT_PROPOSAL_KIND, countBasisItemSchema, countDifference, countItemCode, countedThings, mlWords, proposalFailureMessage,
   type AnyProposalSummary, type AnyProposalView, type CountProposalView,
 } from "@/domains/agents";
+import { wineLabel } from "@/domains/agents/tools/labels";
 import {
   createAssistantUuid, decideProposal, loadProposalDetail,
   type AssistantScope, type ProposalDecisionAction,
 } from "./assistant-api";
 import { moment, standingOf } from "./decision-order";
 import styles from "./pilot-assistant.module.css";
+import { useCountWines } from "./use-count-wines";
 
 type InlineProposal = AnyProposalView | AnyProposalSummary;
 type CountBasisItem = CountProposalView["items"][number];
@@ -55,6 +57,11 @@ function hasCountItems(proposal: InlineProposal): proposal is CountProposalView 
     && Array.isArray(proposal.items)
     && proposal.items.length > 0
     && proposal.items.every((item) => countBasisItemSchema.safeParse(item).success);
+}
+
+/** The answer to a decision leaves out which wines were counted, so the ones already known are kept with it. */
+function keepWines(answer: AnyProposalView, wineOf: ReturnType<typeof useCountWines>): AnyProposalView {
+  return hasCountItems(answer) ? { ...answer, items: answer.items.map((item) => ({ ...item, identity: wineOf(item) })) } : answer;
 }
 
 function formatCountQuantities(item: CountBasisItem): string {
@@ -111,6 +118,10 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
   const detailsReady = !isCount || countItems !== null;
   const pending = current.status === "pending";
   const canUndo = current.canUndo && current.status === "executed" && current.undoState === "not_undone";
+  const wineOf = useCountWines({ proposalId: current.id, digest: current.digest, items: countItems, open: pending || canUndo, scope });
+  // The wines can arrive while a decision is on its way.
+  const wineOfRef = useRef(wineOf);
+  useEffect(() => { wineOfRef.current = wineOf; });
   const receivingMeta = current.kind === COUNT_PROPOSAL_KIND ? null : formatReceivingMeta(current);
 
   async function handleLoadDetails() {
@@ -154,7 +165,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
       setBusyAction(null);
       if (outcome.kind === "ok") {
         setReason("");
-        onUpdated(outcome.data.proposal);
+        onUpdated(keepWines(outcome.data.proposal, wineOfRef.current));
         return;
       }
       fail(outcome.message);
@@ -185,7 +196,8 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
           <ul className={styles.countItemList} aria-label="Counted items">
             {countItems.map((item) => {
               const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
-              const wine = item.wineName?.trim() || "Unknown wine";
+              const identity = wineOf(item);
+              const wine = identity ? wineLabel(identity) : item.wineName?.trim() || "Unknown wine";
               const place = item.locationLabel?.trim() || "Place not named";
               const code = countItemCode(item, countItems);
               const tag = `${item.kind === "bottle" ? "open bottle" : "sealed bottles"}${code ? ` ${code}` : ""}`;

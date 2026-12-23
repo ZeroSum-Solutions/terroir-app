@@ -16,6 +16,8 @@ type Props = { actorUserId: string; scope: CustodyScope; bottleId: string } & (
     /** Off until Service accepts the undo of a write-off or a whole-bottle sale. */ canUndoWholeBottle?: boolean }
 );
 const EVENT_WORD: Record<BottleHistoryEvent["kind"], string> = { open: "Opened", pour: "Pour", waste: "Waste", close: "Closed", undo: "Undo", count: "Count", move: "Moved", write_off: "Written off" };
+/** Only a whole sale takes a bottle straight from sealed to finished as a pour. */
+const eventWord = (event: BottleHistoryEvent) => event.kind === "pour" && endedWholeBottle(event) && event.before.status === "sealed" ? "Sold whole" : EVENT_WORD[event.kind];
 const REASONS: Record<string, string> = {
   "Service permission is not assigned.": "You can’t undo here: your account doesn’t include Service.",
   "Only the same open, active bottle can receive an undo.": "Can’t undo: this bottle is no longer open.",
@@ -91,7 +93,7 @@ export function BottleHistory({ actorUserId, scope, bottleId, stateVersion, lock
           const wholeBottleHeld = eligible.eligible && !canUndoWholeBottle && endedWholeBottle(event);
           const reversal = history.events.find(row => row.reversesEventId === event.eventId);
           return <li key={event.eventId} className="min-w-0 rounded-card border border-rule p-sm">
-            <p className="text-control font-medium">{EVENT_WORD[event.kind]} · {event.before.remainingMl} → {event.after.remainingMl} ml</p>
+            <p className="text-control font-medium">{eventWord(event)} · {event.before.remainingMl} → {event.after.remainingMl} ml</p>
             <p className="break-words text-control text-grey"><time dateTime={event.occurredAt}>{readableTime(event.occurredAt)}</time>{event.before.status !== event.after.status ? ` · ${bottleStatusWord(event.before.status)} → ${bottleStatusWord(event.after.status)}` : ""}</p>
             {event.reversesEventId ? <p className="text-control text-ink-soft">This undid an earlier entry.</p> : null}
             {reversal ? <p className="text-control text-ink-soft">Undone later. This entry stays in the history.</p> : null}

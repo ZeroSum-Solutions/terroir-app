@@ -55,4 +55,10 @@ describe("choice names", () => {
     expect(vintageWords({ vintage_kind: "non_vintage", vintage_year: null })).toBe("NV");
     expect(vintageWords({ vintage_kind: "unknown", vintage_year: null })).toBe("Vintage unknown");
   });
+  it("stops a tab or other control character in the source before anything is sent", () => {
+    for (const source of ["Invoice\t42", "Invoice\n42", "Invoice\u007f42", "Invoice\u008542"]) {
+      const checked = check("add", { source });
+      expect("problems" in checked && Object.keys(checked.problems)).toEqual(["source"]);
+    }
+  });
 });
