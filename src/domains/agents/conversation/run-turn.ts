@@ -9,6 +9,7 @@ import { countItemsIn, type OfferedCountItem } from "./propose-count-step";
 import { proposeFromTurn, type OfferedPair } from "./propose-step";
 import type { EvidenceRef, ModelMessage, ModelToolSpec, TurnFailure, TurnInput, TurnResult } from "./ports";
 import { readStateOf, turnRead, type ReadLabels, type TurnRead } from "./read-labels";
+import { stoppableWriter, unlessStopped } from "./stop";
 import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
 
 /**
@@ -59,7 +60,9 @@ import { classifyToolError, type ToolCallRefusal } from "./tool-outcome";
  *   comes from the model's text.
  * - Stop: an aborted `signal` ends the turn as `stopped` before the next model
  *   step, tool call or proposal write, without waiting for a read in flight.
- *   Once a proposal write starts it is finished and its outcome is returned.
+ *   The last look is right before the writer is called, and a writer that sees
+ *   the Stop before it sends anything says so (`TurnStopped`). Once a proposal
+ *   write is sent it is finished and its outcome is returned.
  */
 export const TOOL_CALL_CEILING = 16;
 export const FAULT_BUDGET = 1;
@@ -137,22 +140,6 @@ function listTools(input: TurnInput, context: Parameters<typeof adapterCopy>[0])
 
 const STOPPED: TurnResult = { kind: "failed", reason: "stopped" };
 
-/** Waits for a model step or a read, or rejects as soon as the person stops. The abandoned work changes nothing. */
-async function unlessStopped<T>(signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
-  if (!signal) return work();
-  signal.throwIfAborted();
-  let stop = () => {};
-  const stopped = new Promise<never>((_resolve, reject) => {
-    stop = () => reject(signal.reason);
-    signal.addEventListener("abort", stop, { once: true });
-  });
-  try {
-    return await Promise.race([work(), stopped]);
-  } finally {
-    signal.removeEventListener("abort", stop);
-  }
-}
-
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const context = snapshotTurnContext(input.context);
   if (!context) return { kind: "failed", reason: "context_invalid" };
@@ -207,7 +194,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }
     if (step.kind === "propose") {
       const intent = jsonSnapshot(step.intent);
-      return intent ? proposeFromTurn(context, intent.value, input.writer, offered, counted) : { kind: "refused", reason: "intent_invalid" };
+      if (!intent) return { kind: "refused", reason: "intent_invalid" };
+      const last = stoppableWriter(input.writer, input.signal);
+      const proposed = await proposeFromTurn(context, intent.value, last.writer, offered, counted);
+      return last.unsent() ? STOPPED : proposed;
     }
 
     if (toolCalls >= cap) return { kind: "failed", reason: "tool_call_limit" };

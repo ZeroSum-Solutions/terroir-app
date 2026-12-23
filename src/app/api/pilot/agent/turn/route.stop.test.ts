@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { proposalView } from "@/domains/agents/proposal-view.test-helper";
-import type { ModelStep } from "@/domains/agents/conversation";
+import { ConversationStoreFault } from "@/adapters/agents/conversation-store";
+import { STALE_PENDING_MS, TURN_UNSURE_TEXT, type ModelStep } from "@/domains/agents/conversation";
 import { APPROVAL, PACKAGE, fakeTools } from "@/domains/agents/conversation/turn-fakes.test-helper";
 import { fakeScopeClient } from "@/test/fixtures/pilot-scope-client";
 import { resetConversationStore, type MemoryConversationStore } from "./conversation-store.test-helper";
@@ -74,6 +75,15 @@ describe("POST /api/pilot/agent/turn: Stop", () => {
     expect(await next.json()).toMatchObject({ conversation: { id: ISSUED, turn: 2 }, result: { kind: "answer" } });
   });
 
+  it("sends nothing when Stop comes while the writer is being made ready", async () => {
+    const controller = new AbortController();
+    assistant([LOOKUP, PROPOSE]);
+    transportClientMock.mockImplementation(async () => { controller.abort(); return { rpc }; });
+    await ask(FIRST_TURN, controller.signal);
+    expect(rpc).not.toHaveBeenCalled();
+    expect(store.held.get(ISSUED)!.turns.get(1)).toMatchObject({ status: "failed", replyText: STOPPED_TEXT, proposalId: null });
+  });
+
   it("stores the proposal when Stop comes after its write began", async () => {
     const controller = new AbortController();
     assistant([LOOKUP, PROPOSE]);
@@ -81,5 +91,53 @@ describe("POST /api/pilot/agent/turn: Stop", () => {
     await ask(FIRST_TURN, controller.signal);
     const proposalId = rpc.mock.calls[0][1].p_id;
     expect(store.held.get(ISSUED)!.turns.get(1)).toMatchObject({ status: "answered", resultKind: "proposal", proposalId });
+  });
+});
+
+describe("POST /api/pilot/agent/turn: a turn run again after its first attempt was lost", () => {
+  const view = vi.fn<(args: { p_id: string; p_business_id: string; p_venue_id: string }) => { data: unknown; error: unknown }>();
+
+  /** The first attempt wrote its proposal, but storing the turn failed; then the wait before it may run again passes. */
+  async function loseFirstAttempt() {
+    assistant([LOOKUP, PROPOSE]);
+    store.complete.mockRejectedValueOnce(new ConversationStoreFault("down"));
+    expect((await ask(FIRST_TURN)).status).toBe(503);
+    store.clock.now += STALE_PENDING_MS;
+    createClientMock.mockImplementation(async () => ({ ...fakeScopeClient(), rpc: async (name: string, args: never) => {
+      expect(name).toBe("pilot_agent_view_proposal");
+      return view(args);
+    } }));
+    return rpc.mock.calls[0][1].p_id;
+  }
+  const stoppedAgain = () => {
+    const controller = new AbortController();
+    const model = assistant([LOOKUP, PROPOSE], () => controller.abort());
+    return { model, run: ask(FIRST_TURN, controller.signal) };
+  };
+  const stored = () => store.held.get(ISSUED)!.turns.get(1);
+
+  it("stores and shows the proposal the first attempt made, and asks the model nothing", async () => {
+    const proposalId = await loseFirstAttempt();
+    view.mockImplementation((args) => ({ data: proposalView({ id: args.p_id, businessId: args.p_business_id, venueId: args.p_venue_id }), error: null }));
+    const { model, run } = stoppedAgain();
+    expect(await (await run).json()).toMatchObject({ result: { kind: "proposal", proposal: { id: proposalId } } });
+    expect(model).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ status: "answered", resultKind: "proposal", proposalId });
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("says nothing was prepared only when the database has no such proposal", async () => {
+    await loseFirstAttempt();
+    view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
+    await stoppedAgain().run;
+    expect(stored()).toMatchObject({ status: "failed", replyText: STOPPED_TEXT });
+  });
+
+  it("points to Today when it couldn't be looked up", async () => {
+    await loseFirstAttempt();
+    view.mockReturnValue({ data: null, error: { code: "57014", message: "timeout" } });
+    await stoppedAgain().run;
+    expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT, proposalId: null });
+    expect(TURN_UNSURE_TEXT).not.toContain("Nothing was prepared");
   });
 });

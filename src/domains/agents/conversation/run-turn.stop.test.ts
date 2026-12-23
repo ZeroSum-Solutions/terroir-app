@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { turnResultMessage } from "./messages";
 import type { ModelMessage, ModelStep, TurnModel, TurnTools } from "./ports";
 import { runTurn } from "./run-turn";
+import { TurnStopped, stoppableWriter } from "./stop";
 import { APPROVAL, PACKAGE, fakeTools, memoryProposals, scriptedModel, turnContext } from "./turn-fakes.test-helper";
 
 const SIX = { kind: "receive.commit", approvalId: APPROVAL, packageId: PACKAGE, packageCount: "6", sourceRef: "DEL-6" };
@@ -76,6 +77,28 @@ describe("runTurn: Stop", () => {
     expect(store.rows.size).toBe(0);
   });
 
+  it("makes no writer call when Stop comes while the proposal is being put together", async () => {
+    const controller = new AbortController();
+    const digest = vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(async () => {
+      controller.abort();
+      return new ArrayBuffer(32);
+    });
+    const { run, store } = start(controller, scriptedModel([LOOKUP, { kind: "propose", intent: SIX }]));
+    expect(await run).toEqual(STOPPED);
+    digest.mockRestore();
+    expect(store.calls).toEqual([]);
+  });
+
+  it("ends as stopped when the writer saw the Stop before it sent anything, and as a failure when it did not", async () => {
+    const store = memoryProposals();
+    store.writer.propose = async () => { throw new TurnStopped(); };
+    const steps = () => scriptedModel([LOOKUP, { kind: "propose", intent: SIX }]);
+    expect(await start(new AbortController(), steps(), fakeTools(), store).run).toEqual(STOPPED);
+    const controller = new AbortController();
+    store.writer.propose = async () => { controller.abort(); throw new Error("connection lost"); };
+    expect(await start(controller, steps(), fakeTools(), store).run).toEqual({ kind: "failed", reason: "proposal_unavailable" });
+  });
+
   it("returns the proposal when Stop comes after its write began, so nothing prepared is hidden", async () => {
     const controller = new AbortController();
     const store = memoryProposals();
@@ -87,6 +110,15 @@ describe("runTurn: Stop", () => {
     const { run } = start(controller, scriptedModel([LOOKUP, { kind: "propose", intent: SIX }]), fakeTools(), store);
     expect((await run).kind).toBe("proposal");
     expect(store.rows.size).toBe(1);
+  });
+
+  it("looks at Stop before a count is written too, and leaves a writer without counts as it is", async () => {
+    const proposeCount = vi.fn();
+    const stopped = stoppableWriter({ propose: vi.fn(), proposeCount }, AbortSignal.abort());
+    await expect(stopped.writer.proposeCount!({} as never, {} as never, "count" as never)).rejects.toBeInstanceOf(TurnStopped);
+    expect(proposeCount).not.toHaveBeenCalled();
+    expect(stopped.unsent()).toBe(true);
+    expect(stoppableWriter({ propose: vi.fn() }, undefined).writer.proposeCount).toBeUndefined();
   });
 
   it("says plainly that nothing was prepared", () => {

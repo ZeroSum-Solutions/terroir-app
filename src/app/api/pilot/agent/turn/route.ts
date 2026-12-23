@@ -2,7 +2,7 @@ import { createConversationStore } from "@/adapters/agents/conversation-store";
 import { createProposalOnlyWriter } from "@/adapters/agents/proposal-only-client";
 import type { CountProposalWriter, ProposalWriter, VenueScope } from "@/domains/agents";
 import {
-  ADMISSION_REFUSALS, FAILED_TURN, canonicalId, historyFromTurns, requestHash, resolveConversationClaim, runTurn,
+  ADMISSION_REFUSALS, FAILED_TURN, TURN_UNSURE_TEXT, TurnStopped, canonicalId, historyFromTurns, requestHash, resolveConversationClaim, runTurn,
   snapshotTurnContext, turnCompletion, turnResultMessage, type BeginResult, type ConversationStore, type TurnContext,
 } from "@/domains/agents/conversation";
 import { proposalJson, withProposalScope } from "@/lib/pilot/agent-proposal-http";
@@ -13,13 +13,24 @@ import {
   ASSISTANT_UNAVAILABLE, CONVERSATION_UNAVAILABLE, conversationErrorResponse, storedTurnJson,
 } from "../conversations/conversation-http";
 import { resolveTurnAssistant } from "./assistant";
+import { earlierProposal } from "./earlier-proposal";
 import { turnRequestSchema, type TurnRequest } from "./turn-request";
 
-/** Built only when the turn proposes (a receipt or an exact count), on the person's session with a propose-only transport. */
-const lazyProposalOnlyWriter: ProposalWriter & CountProposalWriter = {
-  propose: async (scope, draft) => (await createProposalOnlyWriter()).propose(scope, draft),
-  proposeCount: async (scope, intent, agentRole) => (await createProposalOnlyWriter()).proposeCount(scope, intent, agentRole),
-};
+/**
+ * Built only when the turn proposes (a receipt or an exact count), on the person's session with a propose-only
+ * transport. Building it takes a moment, so Stop is looked at once more before anything is sent.
+ */
+function lazyProposalOnlyWriter(signal: AbortSignal): ProposalWriter & CountProposalWriter {
+  const ready = async () => {
+    const writer = await createProposalOnlyWriter();
+    if (signal.aborted) throw new TurnStopped();
+    return writer;
+  };
+  return {
+    propose: async (scope, draft) => (await ready()).propose(scope, draft),
+    proposeCount: async (scope, intent, agentRole) => (await ready()).proposeCount(scope, intent, agentRole),
+  };
+}
 
 type Expected = Readonly<{
   scope: Readonly<VenueScope>; actorUserId: string; actorId: string; conversationId: string; turn: number;
@@ -69,9 +80,10 @@ async function begin(store: ConversationStore, scope: Readonly<VenueScope>, body
  * skipped, stale or still-running turn is refused (409). Model history comes
  * from the stored answered turns, never from the request. A person's Stop
  * aborts the request: seen before the turn begins it leaves no turn, seen
- * before the proposal write it stores the turn as failed, and after that the
- * outcome is finished and stored. The route stays
- * closed behind the proxy.
+ * before the proposal write is sent it stores the turn as failed, and after
+ * that the outcome is finished and stored. A turn admitted again after its first
+ * attempt was lost first looks for the proposal that attempt may have made. The
+ * route stays closed behind the proxy.
  */
 export async function POST(request: Request): Promise<Response> {
   return withProposalScope(request, async ({ client, scope, actorUserId, actorId, pilot }) => {
@@ -107,6 +119,17 @@ export async function POST(request: Request): Promise<Response> {
 
     let completion: ReturnType<typeof turnCompletion>;
     let answer: Response;
+    // A turn run again may have prepared something before its first attempt was lost. Then that is its outcome.
+    const earlier = begun.readmitted ? await earlierProposal(client, owner, key) : null;
+    if (earlier && earlier !== "unknown") {
+      const message = turnResultMessage(earlier);
+      try {
+        await store.complete(expected.scope, { ...key, ...turnCompletion(earlier, message) });
+      } catch (error) {
+        return conversationErrorResponse(error);
+      }
+      return proposalJson({ ...reply, result: earlier, message });
+    }
     try {
       const history = historyFromTurns(await store.history(expected.scope, key.conversationId, key.turn), key.turn);
       const built = await assistant.buildContext({
@@ -122,10 +145,11 @@ export async function POST(request: Request): Promise<Response> {
         return pilotJson(ASSISTANT_UNAVAILABLE, 503);
       }
       const result = await runTurn({
-        context, message: body.message, history, model: assistant.model, tools: assistant.tools, writer: lazyProposalOnlyWriter,
+        context, message: body.message, history, model: assistant.model, tools: assistant.tools, writer: lazyProposalOnlyWriter(request.signal),
         signal: request.signal,
       });
-      const message = turnResultMessage(result);
+      const unsure = earlier === "unknown" && (result.kind === "failed" || result.kind === "refused");
+      const message = unsure ? TURN_UNSURE_TEXT : turnResultMessage(result);
       completion = turnCompletion(result, message);
       answer = proposalJson({ ...reply, result, message });
     } catch (error) {
