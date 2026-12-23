@@ -135,16 +135,34 @@ export function viewRows(venue: Venue) {
   return visibleBottles.map(bottleRow);
 }
 
-/** The embedded balance rows the full reader pages through. */
-export function balanceRows(venue: Venue) {
+/** `opened_packages` as the ledger keeps it (0154): unretired open and closed bottles of a lot at a place. */
+function openedBalances(venue: Venue): Balance[] {
+  const opened = new Map<string, Balance>();
+  for (const b of venue.bottles) {
+    if (b.retired || b.status === "sealed") continue;
+    const key = `${b.lotId}:${b.placeId}`;
+    const found = opened.get(key);
+    if (found) found.quantity += 1;
+    else opened.set(key, { lotId: b.lotId, placeId: b.placeId, quantity: 1, postingVersion: 1, accountActive: true,
+      // A stable id of its own, apart from the lot's sealed account there.
+      accountId: createHash("md5").update(key).digest("hex").replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, "$1-$2-4$3-8$4-$5") });
+  }
+  return [...opened.values()];
+}
+
+/** The embedded balance rows the full reader pages through, sealed only or with the opened ones it counts finished bottles from. */
+export function balanceRows(venue: Venue, kinds: readonly string[] = ["available_sealed"]) {
   const { place, lot, visibleBalances } = context(venue);
-  return visibleBalances.map((b) => {
+  const opened = kinds.includes("opened_packages") ? context({ ...venue, balances: openedBalances(venue) }).visibleBalances : [];
+  const rows = [...visibleBalances.map((b) => ({ ...b, kind: "available_sealed" })), ...opened.map((b) => ({ ...b, kind: "opened_packages" }))]
+    .sort((a, b) => byKey(`${a.lotId}:${a.accountId}`, `${b.lotId}:${b.accountId}`));
+  return rows.map((b) => {
     const { identity } = lot.get(b.lotId)!;
     const p = place.get(b.placeId)!;
     const owner = venue.businessId;
     return { owner_tenant_id: owner, lot_id: b.lotId, account_id: b.accountId, unit_kind: "package", quantity: b.quantity,
       posting_version: b.postingVersion,
-      account: { id: b.accountId, owner_tenant_id: owner, custody_location_id: p.id, kind: "available_sealed", unit_kind: "package",
+      account: { id: b.accountId, owner_tenant_id: owner, custody_location_id: p.id, kind: b.kind, unit_kind: "package",
         active: true, location: { id: p.id, tenant_id: owner, venue_id: venue.venueId, name: p.label, active: true } },
       lot: { id: b.lotId, owner_tenant_id: owner, package_id: identity.package_id, package_volume_ml: identity.volume_ml,
         disposition: { id: ID(700), owner_tenant_id: owner, receipt_line_id: ID(701),
@@ -207,12 +225,16 @@ export function venueClient(venue: Venue, options: ClientOptions) {
     const arg = (method: string, column?: string) => calls.find((c) => c[0] === method && (column === undefined || c[1] === column));
     if (table === "pilot_stock_bottles") {
       const after = arg("gt", "bottle_id")?.[2] as string | undefined;
-      return { data: viewRows(venue).filter((row) => after === undefined || row.bottle_id > after).slice(0, 1000), error: null };
+      const statuses = arg("in", "status")?.[2] as string[] | undefined;
+      const status = arg("eq", "status")?.[2] as string | undefined;
+      const ids = arg("in", "bottle_id")?.[2] as string[] | undefined;
+      return { data: viewRows(venue).filter((row) => (after === undefined || row.bottle_id > after) && (!statuses || statuses.includes(row.status))
+        && (status === undefined || row.status === status) && (!ids || ids.includes(row.bottle_id))).slice(0, 1000), error: null };
     }
     if (table === "stock_balances") {
       const cursor = (arg("or")?.[1] as string | undefined)?.match(/^lot_id\.gt\.([0-9a-f-]+),and\(lot_id\.eq\.\1,account_id\.gt\.([0-9a-f-]+)\)$/);
       const after = cursor ? `${cursor[1]}:${cursor[2]}` : undefined;
-      return { data: balanceRows(venue).filter((row) => after === undefined || `${row.lot_id}:${row.account_id}` > after).slice(0, 1000),
+      return { data: balanceRows(venue, arg("in", "account.kind")?.[2] as string[] | undefined).filter((row) => after === undefined || `${row.lot_id}:${row.account_id}` > after).slice(0, 1000),
         error: null };
     }
     if (table === "physical_bottles") {

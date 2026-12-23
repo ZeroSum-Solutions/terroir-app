@@ -10,7 +10,8 @@ import { StockSummaryRow } from "./stock-summary-row";
 export type StockBrowserPanelProps = {
   actorUserId: string;
   scope: CustodyScope;
-  onSelectBottle: (bottleId: string) => void;
+  /** Omitted where nothing can act on a bottle: the browser then only shows stock. */
+  onSelectBottle?: (bottleId: string) => void;
   onSelectExactBottle?: (bottle: ExactBottleItem) => void;
   placeId?: string;
   pageSize?: number;
@@ -139,7 +140,8 @@ function StockBrowserSurface({
         </p>
         <h2 className="font-serif text-subheading text-ink">Browse cellar stock</h2>
         <p className="text-control text-ink-soft">
-          Paged view for large cellars. Inspect exact bottles before selecting one for service or count actions.
+          {onSelectBottle ? "Paged view for large cellars. Inspect exact bottles before selecting one for service or count actions."
+            : "Paged view for large cellars. Inspect exact bottles to see what is open and how much is left."}
         </p>
       </header>
 
