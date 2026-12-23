@@ -52,7 +52,7 @@ describe("the catalog's distinct failures", () => {
     expect(sink.records).toMatchObject([{ route: "/api/pilot/catalog", errorName, errorCode }]);
   });
 
-  it("names a refused read of the member's access, met in shared scope code", async () => {
+  it("names a refused read of the member's access, which this route makes itself", async () => {
     mocks.create.mockResolvedValue(client(() => ({ data: [], error: null }), () => ({ data: null, error: { code: "42501", message: "private" } })));
     expect((await fetch(`${server.origin}/api/pilot/catalog`)).status).toBe(503);
     expect(sink.records).toMatchObject([{ route: "/api/pilot/catalog", errorName: "DatabaseError", errorCode: "42501" }]);

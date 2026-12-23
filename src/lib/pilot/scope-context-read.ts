@@ -34,8 +34,13 @@ export type ScopePageResult = {
   count?: number | null;
 };
 
-/** `reason` is a PostgREST error code or a fixed literal: never ids or row data. */
-export type ScopeRead<T> = { ok: true; rows: T[] } | { ok: false; reason: string };
+/**
+ * `reason` is a PostgREST error code or a fixed literal: never ids or row data.
+ * A read the database or its gateway refused also keeps the returned `error`, for
+ * the failure record only; one without a code (an HTML 502, no connection) is
+ * `read_failed`, never `shape`, which means rows that did not match.
+ */
+export type ScopeRead<T> = { ok: true; rows: T[] } | { ok: false; reason: string; error?: unknown };
 
 /**
  * Reads every page of one relation. `page(from, to, countRows)` must build a fresh
@@ -52,7 +57,7 @@ export async function readAllPages<T>(
   for (let index = 0; index < SCOPE_MAX_PAGES; index += 1) {
     const from = index * SCOPE_PAGE_SIZE;
     const { data, error, count } = await page(from, from + SCOPE_PAGE_SIZE - 1, index === 0);
-    if (error) return { ok: false, reason: error.code ?? "shape" };
+    if (error) return { ok: false, reason: error.code || "read_failed", error };
     if (index === 0 && count !== null && count !== undefined) {
       if (!Number.isSafeInteger(count) || count < 0) return { ok: false, reason: "shape" };
       expected = count;
@@ -75,7 +80,7 @@ export async function readAllPages<T>(
 export function noteFailedRead(...reads: ScopeRead<unknown>[]): void {
   const failed = reads.find((read) => !read.ok);
   if (!failed || failed.ok) return;
+  if (failed.error) return noteSharedFailure(failed.error);
   if (failed.reason === "shape") return noteSharedFailure(null, "DATA_SHAPE_INVALID");
-  if (failed.reason === "count" || failed.reason === "pages") return noteSharedFailure(null, "SCOPE_READ_INCOMPLETE");
-  noteSharedFailure({ code: failed.reason, message: "" });
+  noteSharedFailure(null, "SCOPE_READ_INCOMPLETE");
 }
