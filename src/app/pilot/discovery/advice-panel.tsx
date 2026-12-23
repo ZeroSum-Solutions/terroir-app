@@ -5,8 +5,8 @@ import type { AdviceCandidate, AdviceResult as Result } from "@/domains/pilot/ad
 import type { AdviceDraft } from "@/domains/pilot/advice/recovery";
 import { explainWine } from "@/domains/wine-knowledge/find-wines";
 import { venueTimeInSentence } from "../today/venue-time";
-import { SHORTLIST_LIMIT } from "./shortlist";
-import { INPUT, exclusionWords, factsLine, needsFacts, noteWords, reasonWords, sourceKindLabel, wineLabel } from "./discovery-words";
+import { SHORTLIST_LIMIT, hasTooManyFacts } from "./shortlist";
+import { INPUT, exclusionWords, factsLine, needsFacts, noteWords, reasonWords, sourceKindLabel, tooManyFactsWords, wineLabel } from "./discovery-words";
 import { GuideNote, SourceLines, WhyMatch } from "./why-match";
 
 type Props = {
@@ -21,6 +21,8 @@ type Props = {
  */
 export function AdvicePanel(p: Props) {
   const chosen = p.selectionIds.length;
+  const tooMany = p.shortlist?.filter(hasTooManyFacts) ?? [];
+  const canAsk = Boolean(p.shortlist?.length) && !tooMany.length;
   return <section aria-labelledby="discovery-advice-heading" className="rounded-card border border-rule bg-surface p-md shadow-card">
     <h2 id="discovery-advice-heading" className="font-serif text-subheading">What are you serving?</h2>
     <label className="mt-sm block">Advice for
@@ -43,12 +45,13 @@ export function AdvicePanel(p: Props) {
     </details>
     {chosen === 0 && <p className="mt-sm text-control">Tick one to eight wines in the stock list. None are chosen for you.</p>}
     {p.shortlist === null && <p role="alert" className="mt-sm text-control text-risk-ink">A chosen wine is no longer in stock here. Clear your choices and choose again.</p>}
+    {tooMany.map(c => <p key={c.packageId} role="alert" className="mt-sm break-words text-control text-risk-ink">{tooManyFactsWords(c)} Take it out of your choices to continue.</p>)}
     {chosen > 0 && <PressButton className="mt-sm" disabled={p.blocked || p.busy} onClick={() => p.onChange({ selectedPackageIds: [] })}>Clear chosen wines</PressButton>}
     <label className="mt-sm flex min-h-11 items-start gap-sm">
-      <input type="checkbox" aria-label="Consent to share this request with Typesafe JEV" className="mt-xs size-5 shrink-0" checked={p.hasConsent} disabled={p.blocked || p.busy || !p.shortlist?.length} onChange={e => p.onConsent(e.target.checked)} />
+      <input type="checkbox" aria-label="Consent to share this request with Typesafe JEV" className="mt-xs size-5 shrink-0" checked={p.hasConsent} disabled={p.blocked || p.busy || !canAsk} onChange={e => p.onConsent(e.target.checked)} />
       <span>For this request only, share my request text, the names of the chosen wines and their dated wine facts with Typesafe JEV. No costs, photos or locations are sent.</span>
     </label>
-    <PressButton tone="primary" className="mt-sm w-full sm:w-auto" disabled={!p.hasConsent || !p.shortlist?.length || !p.draft?.query.trim() || p.blocked || p.busy} onClick={p.onEvaluate}>{p.busy ? "Asking…" : "Get advice"}</PressButton>
+    <PressButton tone="primary" className="mt-sm w-full sm:w-auto" disabled={!p.hasConsent || !canAsk || !p.draft?.query.trim() || p.blocked || p.busy} onClick={p.onEvaluate}>{p.busy ? "Asking…" : "Get advice"}</PressButton>
     <p className="mt-sm text-control text-grey">You tick again for each request. If advice fails, the stock list still works.</p>
   </section>;
 }

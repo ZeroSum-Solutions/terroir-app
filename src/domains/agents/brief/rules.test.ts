@@ -78,7 +78,7 @@ describe("count overdue card", () => {
 
   it("asks for a first count only where there is stock", () => {
     const card = briefCardSchema.parse(countOverdueCard(stock(12, 1), NOW));
-    expect(card.evidence[0].detail).toBe("12 sealed bottles and 1 open bottle");
+    expect(card.evidence[0].detail).toBe("12 sealed and 1 open");
     expect(countOverdueCard(stock(0, 0), NOW)).toBeNull();
     expect(countOverdueCard({ venueId: VENUE, lastCount: null, stock: null }, NOW)).toBeNull();
   });
