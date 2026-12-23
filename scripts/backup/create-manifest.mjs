@@ -1,14 +1,9 @@
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-function fileEvidence(file) {
-  return {
-    bytes: statSync(file).size,
-    sha256: createHash("sha256").update(readFileSync(file)).digest("hex"),
-  };
-}
+import { fileEvidence } from "./file-hash.mjs";
 
 export function createBackupManifest(env = process.env) {
   const required = [
@@ -56,7 +51,7 @@ export function createBackupManifest(env = process.env) {
       ...fileEvidence(env.BACKUP_ENCRYPTED_FILE),
     },
     encryption: {
-      algorithm: "age-x25519",
+      algorithm: env.BACKUP_ENCRYPTION_ALGORITHM ?? "age-x25519",
       age_version: env.BACKUP_AGE_VERSION,
       recipient_sha256: createHash("sha256")
         .update(env.BACKUP_AGE_RECIPIENT)
