@@ -451,6 +451,13 @@ describe("a second window that already shows a save this one has no answer for",
 });
 
 describe("a first save whose check of the server can't be answered", () => {
+  it("leaves the reference it recovered, which the first window may count on by now", async () => {
+    await enterSix(); localStorage.removeItem(scopeStorageKey(partition, "private-record")); let checks = 0;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => String(raw).includes("/cost-draft") && !init?.body && ++checks > 1 ? response({}, 503) : server(raw, init));
+    await openSecond(); expect(checks).toBeGreaterThan(1); expect(JSON.parse(pointer()!)).toMatchObject({ id: record!.id, revision: record!.revision });
+    await act(async () => { value.cost.setAmount("2"); value.cost.setAmount("22"); }); await settle();
+    expect(value.notice).not.toBe(CHANGED); expect(value.cost.blocked).toBe(false); expect(record?.draft.costAmount).toBe("22");
+  });
   it("lets the person try again and keeps the change made meanwhile, without calling it another window", async () => {
     await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
     let refused = false, answer = () => {}; const held = new Promise<void>(resolve => { answer = resolve; });

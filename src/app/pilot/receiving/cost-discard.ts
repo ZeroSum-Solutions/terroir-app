@@ -23,13 +23,13 @@ function unchanged(scope: ReceivingScope, believed: Believed) {
  */
 export async function keepRecoveredPointer(record: PrivateCostRecord, believed: Believed): Promise<boolean> {
   // Another window that only opened the receipt may have stored this very record first. That is this save, not a change, and the
-  // reference is that window's too, so it is neither written nor taken back here.
+  // reference is that window's too, so it is not written again here.
   const now = readCostPointer(record.scope); if (now?.id === record.id && now.revision === record.revision && now.state === record.state) return true;
   if (!unchanged(record.scope, believed)) throw new CostChangedElsewhere();
   if (!saveCostPointer(record)) return false;
   if (believed) return true;
-  // Without an answer the reference is taken back, so the window is where a lost answer leaves it: nothing kept yet, and trying again settles it.
-  let seen: PrivateCostRecord | null; try { seen = await readPrivateCost(record.scope, record.id); } catch (error) { clearCostPointer(record.scope, record); throw error; }
+  // Without an answer the reference stays: another window may count on it by now, and trying again or reloading asks the server about it either way.
+  const seen = await readPrivateCost(record.scope, record.id);
   if (seen?.state === "abandoned") { clearCostPointer(record.scope, record); throw new CostChangedElsewhere(); }
   return true;
 }
