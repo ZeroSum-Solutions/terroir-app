@@ -147,6 +147,8 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
   }
   function purgeAccess() { ++generation.current; suspended.current = false; hidden.current = null; update({ identity: null, draft: null, snapshot: null, blocked: true, notice: "" }); }
   return { ...live, resumeAccess, purgeAccess, canLeave: () => !holds(), row: live.draft?.rows.find(row => row.id === live.draft?.activeRowId) ?? null,
+    /** The list holds as many rows as it keeps and none is chosen, so another wine has nowhere to go. */
+    listFull: Boolean(live.draft && live.draft.rows.length >= 100 && !live.draft.rows.some(row => row.id === live.draft?.activeRowId)),
     /** A pasted list is open but no row is chosen, so a wine has nowhere to go. */
     needsRow: live.draft?.kind === "csv" && !live.draft.rows.some(row => row.id === live.draft?.activeRowId), bind, edit, select, rechoose, changeRows, prepare, release, acknowledge,
     /** The rows as they were last kept, also while a save is running and the screen has not caught up. */

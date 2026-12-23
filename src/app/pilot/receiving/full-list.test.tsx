@@ -6,7 +6,7 @@ vi.mock("./receive-access-api", async (original) => ({ ...await original<typeof 
 vi.mock("./cost-api", async (original) => ({ ...await original<typeof import("./cost-api")>(), loadCostPermission: async () => false }));
 import { saveDeliveryDraftAgainst, readDeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
 import { newDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
-import { NOTE } from "./receiving-notes";
+import { LIST_FULL } from "./receiving-notes";
 import { useReceiving } from "./use-receiving";
 
 const scope = { actorUserId: "10000000-0000-4000-8000-000000000001", businessId: "10000000-0000-4000-8000-000000000002", venueId: "10000000-0000-4000-8000-000000000003", businessName: "Business", venueName: "Venue", role: "owner" };
@@ -31,7 +31,7 @@ describe("a delivery list that is full", () => {
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => root!.render(<Harness />)); await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     await act(async () => latest.setQuery("Wine")); await act(async () => latest.search(event));
-    expect(latest.notice).toBe(NOTE.listFull); expect(latest.recoveryBlocked).toBe(false); expect(latest.attempt).toBeNull(); expect(latest.delivery.blocked).toBe(false);
+    expect(latest.notice).toBe(LIST_FULL); expect(latest.recoveryBlocked).toBe(false); expect(latest.attempt).toBeNull(); expect(latest.delivery.blocked).toBe(false);
     await act(async () => { expect(latest.delivery.clear()).toBe(true); }); expect(latest.delivery.draft?.rows).toEqual([]);
     await act(async () => latest.search(event)); expect(latest.attempt?.candidate.wineName).toBe("Wine"); expect(latest.recoveryBlocked).toBe(false);
   });

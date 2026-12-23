@@ -9,7 +9,7 @@ import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useDeliveryReview } from "./use-delivery-review";
 import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { isFinishedReceipt, isRecordedReceipt } from "@/domains/pilot/receiving/delivery-storage";
-import { isNote, NOTE } from "./receiving-notes";
+import { isNote, LIST_FULL, NOTE } from "./receiving-notes";
 import { comesFirst } from "./cost-discard";
 import { useReceivingCost } from "./use-receiving-cost";
 import { saveRows, type SaveResult } from "./delivery-list/save-run";
@@ -238,6 +238,7 @@ export function useReceiving(initialScope?: Selection) {
     if (outcome.kind === "context") {
       ++generationRef.current; applyContext(outcome.state);
     } else if (outcome.kind === "error") setNotice(outcome.message);
+    else if (outcome.result.kind === "exact" && delivery.listFull) setNotice(LIST_FULL);
     else {
       setLookup(outcome.result);
       const nextAttempt = outcome.result.kind === "exact" ? { candidate: outcome.result.candidate, operationKey: globalThis.crypto.randomUUID() } : null;
