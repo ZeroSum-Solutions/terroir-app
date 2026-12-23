@@ -232,6 +232,9 @@ double_confirm_changes = true
 enable_confirmations = false
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
 secure_password_change = true
+# If enabled, users need their current password to change it, unless the session began with a
+# one-time password, magic link or recovery link. An account with no password yet is exempt too.
+require_current_password = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 max_frequency = "1s"
 # Number of characters used in the email OTP.
