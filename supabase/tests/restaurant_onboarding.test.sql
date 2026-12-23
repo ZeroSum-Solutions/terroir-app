@@ -341,6 +341,9 @@ reset role;
 update auth.users set deleted_at=null,is_anonymous=true where id=pg_temp.user_id(14);
 select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),0::bigint,'an anonymous owner does not count');
 update auth.users set is_anonymous=false where id=pg_temp.user_id(14);
+-- 0182 turned the actor off with the account; restoring the account does not turn it on.
+select isnt((select disabled_at from public.actors where auth_user_id=pg_temp.user_id(14)),null,'a restored account leaves its actor off');
+update public.actors set disabled_at=null where auth_user_id=pg_temp.user_id(14);
 -- An owner grant missing part of the owner set is not an owner: it reads as custom, does not count, cannot act, and is completed in place.
 update public.scope_grants set view_cost=false where id=(select id from s_ids where name='grant14');
 select is(setup_internal.other_owner_count((select id from s_ids where name='create'),(select id from s_ids where name='grant1')),0::bigint,'an incomplete owner grant does not count');
