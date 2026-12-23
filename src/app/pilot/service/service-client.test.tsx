@@ -138,21 +138,36 @@ describe("real-data service workflow", () => {
     await click(button(container, "Record pour"));
     expect(notice().textContent).toContain("Check the entry");
     expect(notice().className).toContain("text-risk-ink");
-    // Said in the entry itself, just before its buttons, and nowhere else on the page.
+    // Announced from the page's own status, which stays where it was; the entry repeats it in plain text by its button.
     const form = card(container).querySelector("form")!;
-    expect(form.contains(notice())).toBe(true);
-    expect(notice().compareDocumentPosition(button(form, "Record pour")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(container.textContent!.split("Check the entry").length).toBe(2);
+    const said = () => [...form.querySelectorAll("p")].filter(p => p.textContent!.startsWith("Check the entry"));
+    expect(form.contains(notice())).toBe(false);
+    expect(said()).toHaveLength(1); expect(said()[0].closest('[role="status"], [role="alert"], [aria-live]')).toBeNull();
+    expect(said()[0].nextElementSibling!.contains(button(form, "Record pour"))).toBe(true);
+    await type(form.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!, "5"); expect(said()).toHaveLength(0);
+    await type(form.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!, "0"); await click(button(form, "Record pour")); expect(said()).toHaveLength(1);
+    await click(quick(container, "history", secondBottle.bottleId)); expect(card(container, secondBottle.bottleId).textContent).not.toContain("Check the entry");
+    await click(quick(container, "history")); expect(card(container).textContent).not.toContain("Check the entry");
     expect(transport.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   });
-  it("moves to the reason when setting up received bottles can't be sent while a bottle is chosen above", async () => {
+  it("says in the entry itself that another tab changed the saved entries, when its own button is refused", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(workspace)));
+    const { container } = await mount(); await selectPour(container);
+    localStorage.removeItem(serviceFormKey(id(90), scope));
+    await click(button(container, "Record pour"));
+    await vi.waitFor(() => expect(card(container).querySelector("form")!.textContent).toContain("Something changed in another tab"));
+    expect(card(container).querySelector('[role="status"]')).toBeNull();
+  });
+  it("keeps a failure to set up received bottles out of the chosen bottle's entry, and leaves the focus alone", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...workspace, lots: [{ lotId: id(40), tenantId: scope.tenantId, venueId: scope.venueId, packageVolumeMl: bottle.capturedCapacityMl, custodyLocationId: id(15), locationLabel: "Bin A5", identity: workspace.bottles[0].identity, packageCount: 2, materializedCount: 0 }] })));
     const { container } = await mount(); await click(quick(container, "history"));
     // Another window changed the saved entries, and this one hasn't heard yet.
     localStorage.removeItem(serviceFormKey(id(90), scope));
+    const search = serviceSearch(container); search.focus();
     await click(button(container, "Set up 2 bottles"));
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toContain("Something changed in another tab"));
-    expect(card(container).contains(document.activeElement)).toBe(true);
+    await vi.waitFor(() => expect([...container.querySelectorAll('[role="status"]')].some(p => p.textContent!.includes("Something changed in another tab"))).toBe(true));
+    expect(card(container).textContent).not.toContain("Something changed in another tab");
+    expect(document.activeElement).toBe(search);
   });
   it("shows recorded volume gauges and real location cues without inventing a wine style", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(workspace)));
@@ -573,6 +588,9 @@ describe("real-data service workflow", () => {
     await type(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!, "100");
     expect(button(container, "Record pour").disabled).toBe(true);
 
+    // Recovery is for every saved entry on this device, so it is never part of one bottle's.
+    for (const name of ["Try saving again", "Reload saved entries"]) expect(button(container, name).closest("form, li")).toBeNull();
+    expect(card(container).textContent).not.toContain("couldn’t save");
     storageSpy.mockRestore();
     await click(button(container, "Try saving again"));
     expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("100");
