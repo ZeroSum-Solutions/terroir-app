@@ -206,11 +206,11 @@ const CRASH = (ms) => `
   console.log(server.pid);
   setTimeout(() => process.kill(process.pid, "SIGKILL"), ${ms});`;
 
-async function crashed(ms) {
+async function crashed(ms, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), "verify-phase-"));
   const fd = openSync(join(dir, "out"), "w");
   try {
-    const run = superviseChild(process.execPath, ["-e", CRASH(ms)], { env: process.env, log: () => {}, stdio: ["ignore", fd, "ignore"] });
+    const run = superviseChild(process.execPath, ["-e", CRASH(ms)], { env: process.env, log: () => {}, stdio: ["ignore", fd, "ignore"], ...options });
     await assert.rejects(run, /^Error: interrupted: the browser run was stopped by SIGKILL$/);
     const pid = Number(readFileSync(join(dir, "out"), "utf8").trim());
     assert.ok(pid > 0);
@@ -223,6 +223,8 @@ async function crashed(ms) {
 
 test("a run that dies 700 ms after it started its server leaves no server behind", async () => {
   assert.equal(await crashed(700), true);
+  // The start is sampled fast enough on its own, without the search for lost servers.
+  assert.equal(await crashed(700, { finder: () => undefined }), true);
 });
 
 // Orphans go to pid 1 on macOS, where the stack runs; a Linux session can hand them to another process.
@@ -271,6 +273,11 @@ test("a group is not ours once nobody of ours is in it, even when its leader's p
   assert.deepEqual(tree.sample(), [10]);
   assert.deepEqual(tree.sample(), [10]);
   assert.deepEqual(tree.sample(), []);
+
+  const looks = [[row(10, 1, 10), row(12, 10, 10)], [row(12, 1, 10), row(10, 1, 10, "Tue 2"), row(51, 1, 10, "Tue 2")]];
+  const other = trackTree(10, () => looks.shift());
+  assert.deepEqual(other.sample(), [10, 12]);
+  assert.deepEqual(other.sample(), [12], "a stranger now leads the group");
 });
 
 test("an app server no sample caught is found by its command, its directory and its missing parent", () => {
