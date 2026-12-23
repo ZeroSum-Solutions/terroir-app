@@ -9,7 +9,7 @@ import { Bottle } from "./bottle";
 import { CountUp } from "./parts";
 
 export type HeroBottle = { id: string; name: string; detail: string; photo: StaticImageData };
-const ROW = "rf-scroll absolute inset-x-0 bottom-[256px] z-10 flex snap-x items-end gap-7 overflow-x-auto overflow-y-hidden px-[8cqw] mix-blend-multiply lg:bottom-0 lg:gap-[4cqw] lg:pb-5 lg:pl-[56cqw]";
+const ROW = "rf-scroll absolute inset-x-0 bottom-[calc(256px+env(safe-area-inset-bottom))] z-10 flex snap-x items-end gap-7 overflow-x-auto overflow-y-hidden px-[8cqw] lg:bottom-0 lg:gap-[4cqw] lg:pb-5 lg:pl-[56cqw]";
 const HEIGHT = "h-[40svh] w-auto max-w-none lg:h-[78svh]";
 
 /** The number fills the width whatever its length. */
@@ -18,17 +18,18 @@ const numberSize = (value: number) => NUMBER_SIZE[Math.min(3, Math.max(0, value.
 
 /** The whole cellar in one number, the bottles standing in front of it, and one card with the next step. */
 export function CellarHero({ total, label, bottles = [], onBottle, decor, card, className }: {
-  total: number; label: string; card: ReactNode; className?: string;
+  /** Null when the records do not settle it. */
+  total: number | null; label: string; card: ReactNode; className?: string;
   bottles?: HeroBottle[]; onBottle?: (id: string) => void;
   /** Bottles that name no wine, for a cellar whose wines have no known colour. */
-  decor?: StaticImageData[];
+  decor?: readonly StaticImageData[];
 }) {
   const reduced = useTerroirReducedMotion();
   return (
     <section className={cn("relative isolate h-dvh min-h-[640px] overflow-hidden bg-(--rf-field) [container-type:inline-size]", className)}>
-      <h1 className="absolute left-5 top-[76px] z-0 lg:left-10 lg:top-[92px]">
+      <h1 tabIndex={-1} className="outline-none! absolute left-5 top-[76px] z-0 lg:left-10 lg:top-[92px]">
         <span className="block text-base font-semibold lg:text-xl">{label}</span>
-        <span className={cn(numberSize(total), "rf-display -ml-[0.04em] mt-2 block font-extrabold leading-[0.8] tracking-[-0.03em] text-(--rf-red)")}><CountUp value={total} /></span>
+        {total === null ? <span className="rf-display mt-2 block text-[17cqw] font-extrabold leading-none tracking-tight lg:text-[10cqw]">Not known</span> : <span className={cn(numberSize(total), "rf-display -ml-[0.04em] mt-2 block font-extrabold leading-[0.8] tracking-[-0.03em] text-(--rf-red)")}><CountUp value={total} /></span>}
       </h1>
       {decor ? <div aria-hidden="true" className={cn(ROW, "lg:pb-8")}>{decor.map((photo, index) => (
         <motion.span key={photo.src} className="shrink-0" initial={reduced ? false : { y: 90, opacity: 0 }} animate={{ y: 0, opacity: 1 }}
@@ -45,7 +46,7 @@ export function CellarHero({ total, label, bottles = [], onBottle, decor, card, 
           </motion.li>
         ))}
       </ul>}
-      <div className="absolute inset-x-4 bottom-[92px] z-20 rounded-[28px] bg-(--rf-white) p-4 lg:inset-x-auto lg:bottom-8 lg:left-10 lg:w-[420px] lg:p-5">{card}</div>
+      <div className="absolute inset-x-4 bottom-[calc(92px+env(safe-area-inset-bottom))] z-20 rounded-[28px] bg-(--rf-white) p-4 lg:inset-x-auto lg:bottom-8 lg:left-10 lg:w-[420px] lg:p-5">{card}</div>
     </section>
   );
 }

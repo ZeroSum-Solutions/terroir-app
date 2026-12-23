@@ -26,15 +26,22 @@ it.each([
 const block = (marker: string) => css.slice(css.indexOf(marker), css.indexOf("}", css.indexOf(marker)));
 const token = (from: string, name: string) => new RegExp(`--t-${name}:\\s*(#[0-9a-f]{6})`, "iu").exec(from)?.[1] ?? "";
 const shared = block('.lit-rack-shell:has([data-look="red-field"][data-chrome="app"]),');
-const page = block("/* Sign-in:");
 it.each([["ink", "canvas"], ["ink", "surface"], ["ink-soft", "canvas"], ["ink-soft", "surface"], ["grey", "canvas"], ["grey", "surface"], ["ink-disabled", "surface"]])("sets app %s text on %s at 4.5:1 or better", (text, ground) => {
   expect(contrast(token(shared, text), token(shared, ground))).toBeGreaterThanOrEqual(4.5);
 });
 it("keeps the sign-in button, its hover and its messages readable, and the field edges visible", () => {
-  for (const [text, ground] of [["seal-ink", "primary"], ["seal-ink", "primary-hover"], ["risk-ink", "risk-wash"]]) expect(contrast(token(page, text), token(page, ground))).toBeGreaterThanOrEqual(4.5);
-  expect(contrast(token(page, "edge"), "#ffffff")).toBeGreaterThanOrEqual(3);
-  expect(token(page, "risk-ink")).not.toBe(colour("red"));
+  for (const [text, ground] of [["seal-ink", "primary"], ["seal-ink", "primary-hover"], ["risk-ink", "risk-wash"], ["ready-ink", "ready-wash"], ["hold-ink", "hold-wash"], ["on-inverse", "surface-inverse"]]) expect(contrast(token(shared, text), token(shared, ground)), text).toBeGreaterThanOrEqual(4.5);
+  for (const ground of ["canvas", "surface"]) expect(contrast(token(shared, "edge"), token(shared, ground)), ground).toBeGreaterThanOrEqual(3);
+  expect(token(shared, "risk-ink")).not.toBe(colour("red"));
 });
 it("keeps the red total, always display size, at 3:1 on the field", () => {
   expect(contrast(colour("red"), colour("field"))).toBeGreaterThanOrEqual(3);
+});
+it("sets every colour the app's dark theme changes, so none of it reaches this always-light look", () => {
+  const app = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
+  const names = (from: string) => [...from.matchAll(/(--t-[a-z-]+):/gu)].map((match) => match[1]);
+  const at = app.indexOf("--t-primary: #f3f5f9");
+  const dark = names(app.slice(app.lastIndexOf("{", at), app.indexOf("}", at)));
+  expect(dark.length).toBeGreaterThan(20);
+  expect(dark.filter((name) => !names(shared).includes(name))).toEqual([]);
 });

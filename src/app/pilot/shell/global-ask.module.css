@@ -32,7 +32,7 @@
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; border-radius: 9999px; color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  background: #881532;
+  background: var(--t-merlot-gradient, #881532);
 }
 
 .triggerButton:focus-visible, .closeButton:focus-visible, .venueButton:focus-visible, .changeVenueButton:focus-visible {

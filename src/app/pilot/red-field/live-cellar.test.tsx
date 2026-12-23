@@ -1,0 +1,60 @@
+import { act } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
+import type { StockLot, StockWorkspace } from "@/domains/custody/stock-read";
+import { emitProposalChanged } from "@/lib/pilot/assistant-events";
+import { cleanup, mount } from "@/test/render";
+import { LiveCellar } from "./live-cellar";
+
+const transport = vi.hoisted(() => ({ load: vi.fn(), read: vi.fn(), leave: vi.fn() }));
+vi.mock("../service/physical-client-api", async (original) => ({ ...await original<object>(), loadStock: transport.load }));
+vi.mock("@/lib/pilot/read-fetch", () => ({ readFetch: transport.read }));
+vi.mock("@/lib/pilot/navigation-events", async (original) => ({ ...await original<object>(), requestWorkspaceNavigation: transport.leave }));
+// Vitest imports a photo as a plain path, so next/image has no size to read.
+vi.mock("next/image", () => ({ default: () => null }));
+
+const identity = { wineId: bottle.wineId, packageId: id(16), producerName: "Grower", wineName: "Cuvée", vintageKind: "year" as const, vintageYear: 2021, volumeMl: 750 };
+const lot = (packageCount: number): StockLot => ({ lotId: bottle.lotId, tenantId: scope.tenantId, venueId: scope.venueId, custodyLocationId: id(30), locationLabel: "Bar",
+  packageCount, packageVolumeMl: 750, materializedCount: 0, identity });
+const stock = (count: number): StockWorkspace => ({ actorUserId: id(90), scope, context: { businessName: "Business", venueName: "Venue" }, bottles: [], lots: [lot(count)],
+  observation: { startedAt: "2026-10-14T12:00:00.000Z", completedAt: "2026-10-14T12:00:02.000Z", consistency: "multiquery" } });
+const may = (service: boolean, count: boolean) => transport.read.mockResolvedValue(Response.json({ contexts: [{ kind: "business", tenantId: scope.tenantId, tenantName: "Business", venueId: scope.venueId, venueName: "Venue",
+  capabilities: { receive: false, correct: false, service, count, collection: false } }] }));
+const total = (from: Element) => from.querySelector("h1 .sr-only")?.textContent;
+const links = (from: Element) => [...from.querySelectorAll("a")].map((item) => item.textContent);
+
+beforeEach(() => {
+  transport.load.mockReset(); transport.leave.mockReset().mockReturnValue(false); may(true, true);
+  vi.spyOn(window, "matchMedia").mockImplementation((media) => ({ media, matches: true, onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: () => true }));
+});
+afterEach(async () => { await cleanup(); vi.restoreAllMocks(); });
+
+it("reads stock again when Ask changes it at this venue, and not for another one", async () => {
+  transport.load.mockResolvedValueOnce({ kind: "loaded", data: stock(4) }).mockResolvedValueOnce({ kind: "loaded", data: stock(3) });
+  const container = await mount(<LiveCellar />);
+  expect(total(container)).toBe("4");
+  await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: id(77) }));
+  expect(transport.load).toHaveBeenCalledTimes(1);
+  await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId }));
+  expect(total(container)).toBe("3");
+});
+it("offers only what this person may do here", async () => {
+  transport.load.mockResolvedValue({ kind: "loaded", data: stock(4) }); may(false, true);
+  expect(links(await mount(<LiveCellar />))).toEqual(["Count stock"]);
+});
+it("lets a click for a new tab through without asking to leave", async () => {
+  transport.load.mockResolvedValue({ kind: "loaded", data: stock(4) });
+  const container = await mount(<LiveCellar />);
+  const link = container.querySelector("a")!;
+  container.addEventListener("click", (event) => event.preventDefault());
+  link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+  expect(transport.leave).not.toHaveBeenCalled();
+});
+it("gives a way to refresh, not a number, when the records disagree", async () => {
+  const split = stock(4); split.lots.push({ ...lot(1), custodyLocationId: id(31), locationLabel: "Wall", identity: { ...identity, wineName: "Another" } });
+  transport.load.mockResolvedValueOnce({ kind: "loaded", data: split }).mockResolvedValueOnce({ kind: "loaded", data: stock(4) });
+  const container = await mount(<LiveCellar />);
+  expect(total(container)).toBeUndefined();
+  await act(async () => [...container.querySelectorAll("button")].find((item) => item.textContent === "Refresh stock")!.click());
+  expect(total(container)).toBe("4");
+});

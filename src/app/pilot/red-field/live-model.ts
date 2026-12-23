@@ -1,34 +1,34 @@
-import { summarizeAvailability, type AvailabilityRow } from "@/domains/custody/availability";
+import { summarizeAvailability } from "@/domains/custody/availability";
 import type { StockIdentity, StockWorkspace } from "@/domains/custody/stock-read";
+import { summarizeVenueWines, venuePlaces, venueWineTotals, type VenueWine } from "@/domains/custody/venue-wines";
 
-export type LivePlace = { id: string; label: string; count: number; unsettled: boolean; rows: AvailabilityRow[] };
-export type LiveCellarView = { sealed: number; open: number; openMl: number; unsettled: boolean; places: LivePlace[] };
+/** A count is null when the records do not settle it. It is never shown as a number. */
+export type LivePlace = { id: string; label: string; count: number | null; unsettled: boolean; wines: VenueWine[] };
+export type LiveCellarView = { sealed: number | null; open: number; openMl: number; unsettled: boolean; places: LivePlace[] };
 
-/**
- * One venue's stock as places. Counts are sealed bottles. A place whose reads
- * disagree is marked, so its number is never shown as settled.
- */
-export function liveCellar(data: StockWorkspace): LiveCellarView {
-  const places = new Map<string, LivePlace>();
-  let sealed = 0, open = 0, openMl = 0, unsettled = false;
-  for (const row of summarizeAvailability(data)) {
-    const count = row.sealedPackages ?? row.preparedSealed;
-    if (count === 0 && row.openBottles === 0 && !row.conflicting) continue;
-    const place = places.get(row.custodyLocationId) ?? { id: row.custodyLocationId, label: row.locationLabel, count: 0, unsettled: false, rows: [] };
-    place.count += count;
-    place.unsettled ||= row.conflicting;
-    place.rows.push(row);
-    places.set(place.id, place);
-    sealed += count; open += row.openBottles; openMl += row.remainingOpenMl; unsettled ||= row.conflicting;
-  }
-  return { sealed, open, openMl, unsettled, places: [...places.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)) };
+/** One venue's stock as places, counted the way Service counts it. Null when the records contradict each other. */
+export function liveCellar(data: StockWorkspace): LiveCellarView | null {
+  try {
+    const rows = summarizeAvailability(data);
+    const wines = summarizeVenueWines(rows);
+    const totals = venueWineTotals(wines);
+    const places = venuePlaces(rows).map(({ id, text }): LivePlace => {
+      const here = summarizeVenueWines(rows, id);
+      return { id, label: text, count: venueWineTotals(here).sealedPackages, unsettled: here.some((wine) => wine.conflicting), wines: here };
+    });
+    return {
+      sealed: totals.sealedPackages, open: totals.openBottles, openMl: totals.remainingOpenMl, unsettled: wines.some((wine) => wine.conflicting),
+      places: places.sort((a, b) => (b.count ?? -1) - (a.count ?? -1) || a.label.localeCompare(b.label)),
+    };
+  } catch { return null; }
 }
 
 export function wineTitle(identity: StockIdentity): string {
   const vintage = identity.vintageKind === "year" && identity.vintageYear ? ` ${identity.vintageYear}` : identity.vintageKind === "non_vintage" ? " NV" : "";
   return `${identity.wineName}${vintage}`;
 }
-export function rowAmount(row: AvailabilityRow): string {
-  const sealed = row.sealedPackages ?? row.preparedSealed;
-  return [sealed > 0 || row.openBottles === 0 ? `${sealed} sealed` : "", row.openBottles > 0 ? `${row.openBottles} open` : ""].filter(Boolean).join(", ");
+export function wineAmount(wine: VenueWine): string {
+  if (wine.conflicting) return "Changed while loading";
+  const sealed = wine.sealedPackages === null ? "Sealed unknown" : wine.sealedPackages > 0 || wine.openBottles === 0 ? `${wine.sealedPackages} sealed` : "";
+  return [sealed, wine.openBottles > 0 ? `${wine.openBottles} open` : ""].filter(Boolean).join(", ");
 }

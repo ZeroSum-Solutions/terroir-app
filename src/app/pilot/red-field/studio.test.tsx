@@ -52,4 +52,23 @@ describe("Red Field preview", () => {
     await press("Racks");
     expect(container.querySelector('nav [aria-current="page"]')?.textContent).toBe("Racks");
   });
+  it("asks on the heading, so a held Enter confirms nothing, and drops an old receipt when the wine changes", async () => {
+    const { container, press, said } = await open("open");
+    await press("Open one");
+    expect(document.activeElement?.tagName).toBe("H2");
+    await press("Confirm");
+    expect(said()).not.toBe("");
+    await press("Change wine");
+    await click([...container.querySelectorAll("dialog li button")].at(-1)!);
+    expect(said()).toBe("");
+  });
+  it("pours the last of a bottle that holds less than the smallest glass", async () => {
+    const { container, press } = await open("pour");
+    for (const size of [250, 250]) { const pick = [...container.querySelectorAll("label")].find((item) => item.textContent === `${size} ml`)!; await click(pick.querySelector("input")!); await press(`Pour ${size} ml`); await press("Confirm"); }
+    await press("Pour 20 ml"); await press("Confirm");
+    expect(container.textContent).not.toContain("20 ml left");
+  });
+  it.each(["cellar", "open", "racks", "pour"] as const)("says the %s screen shows samples", async (screen) => {
+    expect((await open(screen)).container.querySelector("main")?.textContent).toMatch(/sample/i);
+  });
 });

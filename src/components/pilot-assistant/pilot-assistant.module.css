@@ -13,7 +13,7 @@
   font-size: 14px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em;
 }
 .launcherBtn:hover:not(:disabled), .merlotActionBtn:hover:not(:disabled), .sendButton:hover:not(:disabled) {
-  filter: brightness(1.06); transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.28);
+  filter: var(--ask-hover-lift, brightness(1.06)); transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.28);
 }
 .launcherBtn:active:not(:disabled), .merlotActionBtn:active:not(:disabled), .sendButton:active:not(:disabled) { transform: scale(0.97); }
 .merlotActionBtn:disabled, .sendButton:disabled {

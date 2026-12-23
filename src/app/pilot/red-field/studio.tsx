@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { sampleCellar, SAMPLE_VENUE } from "../tour/sample-cellar";
 import { proposal, type Change } from "../tour/stock";
@@ -33,6 +33,11 @@ export function RedFieldStudio({ currentYear, initialScreen }: { currentYear: nu
   const [pouring, setPouring] = useState<string | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [said, setSaid] = useState("");
+  useEffect(() => {
+    if (!said) return;
+    const timer = window.setTimeout(() => setSaid(""), 6000);
+    return () => window.clearTimeout(timer);
+  }, [said]);
 
   const wine = wines.find((item) => item.id === chosen) ?? order[0] ?? wines[0];
   const open = wines.filter((item) => item.remaining > 0);
@@ -60,7 +65,7 @@ export function RedFieldStudio({ currentYear, initialScreen }: { currentYear: nu
     setSheet(null);
   };
   const list = (items: TourWine[], detail: (item: TourWine) => string, pick: (id: string) => void) => (
-    <ul className="rf-scroll -mx-2 mt-4 min-h-0 divide-y divide-black/15 overflow-y-auto">
+    <ul className="rf-scroll -mx-2 mt-4 min-h-24 divide-y divide-black/15 overflow-y-auto">
       {items.map((item) => <li key={item.id}>
         <button type="button" onClick={() => pick(item.id)} className="flex min-h-14 w-full items-center justify-between gap-4 rounded-xl px-2 py-3 text-left text-lg font-semibold transition hover:bg-black/10">
           <span>{item.name} {item.vintage}</span><span className="shrink-0 tabular-nums">{detail(item)}</span>
@@ -73,6 +78,7 @@ export function RedFieldStudio({ currentYear, initialScreen }: { currentYear: nu
   return (
     <div data-look="red-field" data-chrome="own" className="min-h-dvh">
       <main>
+        {screen === "cellar" ? null : <p className={cn("absolute left-5 top-1.5 z-30 text-[13px] font-semibold leading-none lg:left-10 lg:top-9 lg:text-base", screen === "open" ? "" : "text-(--rf-soft)")}>Sample wines</p>}
         {screen === "cellar" ? <>
           <div className="absolute inset-x-5 top-4 z-30 flex items-center justify-between lg:inset-x-10 lg:top-6">
             <p className="rf-display text-2xl font-extrabold tracking-tight">Terroir</p>
@@ -90,7 +96,7 @@ export function RedFieldStudio({ currentYear, initialScreen }: { currentYear: nu
         </> : null}
         {screen === "open" && wine ? <WindowScreen key={wine.id} wine={wine} currentYear={currentYear} onChange={() => setSheet({ kind: "wines" })} onOpenOne={() => propose(wine.id, "drink", 1)} /> : null}
         {screen === "racks" ? <section className="px-4 pb-32 pt-10 lg:px-10 lg:pb-16 lg:pt-28">
-          <h1 className="rf-display px-1 text-5xl font-extrabold leading-[0.95] tracking-tight lg:text-8xl">Your racks</h1>
+          <h1 tabIndex={-1} className="rf-display outline-none! px-1 text-5xl font-extrabold leading-[0.95] tracking-tight lg:text-8xl">Your racks</h1>
           <RackTiles onOpen={(id) => setSheet({ kind: "rack", colour: id as TourColour })} tiles={COLOURS.map(({ id, label }) => {
             const items = wines.filter((item) => item.colour === id);
             const photos = [...new Set(items.map((item) => photoFor(id, item.id)))];
@@ -117,7 +123,7 @@ export function RedFieldStudio({ currentYear, initialScreen }: { currentYear: nu
       </RedSheet> : null}
       {sheet?.kind === "wines" ? <RedSheet title="Soonest to open" close={() => setSheet(null)}>{list(order, (item) => stateAt(item, currentYear) === "young" ? `From ${item.from}` : `To ${item.until}`, show)}{shut}</RedSheet> : null}
       {sheet?.kind === "glasses" ? <RedSheet title="Open bottles" close={() => setSheet(null)}>
-        {list(open, (item) => `${item.remaining} ml`, (id) => { setPouring(id); setSheet(null); })}
+        {list(open, (item) => `${item.remaining} ml`, (id) => { setPouring(id); setSaid(""); setSheet(null); })}
         {sealed.length > 0 ? <RedButton tone="field" className="mt-4 w-full shrink-0" onClick={() => setSheet({ kind: "sealed" })}>Open another</RedButton> : null}{shut}
       </RedSheet> : null}
       {sheet?.kind === "sealed" ? <RedSheet title="Open for the glass" close={() => setSheet(null)}>{list(sealed, (item) => `${item.bottles} sealed`, (id) => propose(id, "open", 1))}{shut}</RedSheet> : null}

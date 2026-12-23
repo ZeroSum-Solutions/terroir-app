@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { LocatedBottle, StockLot, StockWorkspace } from "@/domains/custody/stock-read";
 import { sampleCellar } from "../tour/sample-cellar";
-import { liveCellar, rowAmount, wineTitle } from "./live-model";
+import { liveCellar, wineAmount, wineTitle } from "./live-model";
 import { openingOrder, redScreen, ripeness, stateAt, windowWords, yearRange } from "./model";
 
 const wine = { ...sampleCellar(2026)[0], from: 2028, until: 2030 };
@@ -39,19 +39,30 @@ const stock = (bottles: LocatedBottle[], lots: StockLot[]): StockWorkspace => ({
 
 describe("live cellar", () => {
   it("totals sealed and open bottles and orders places by how much they hold", () => {
-    const view = liveCellar(stock([located(100, "open", id(30), "Bar")], [lot(id(30), "Bar", 2), lot(id(31), "Wall", 9), lot(id(32), "Empty", 0)]));
+    const view = liveCellar(stock([located(100, "open", id(30), "Bar")], [lot(id(30), "Bar", 2), lot(id(31), "Wall", 9), lot(id(32), "Empty", 0)]))!;
     expect(view).toMatchObject({ sealed: 11, open: 1, openMl: 400, unsettled: false });
     expect(view.places.map((place) => [place.label, place.count])).toEqual([["Wall", 9], ["Bar", 2]]);
-    expect(rowAmount(view.places[1].rows[0])).toBe("2 sealed, 1 open");
+    expect(wineAmount(view.places[1].wines[0])).toBe("2 sealed, 1 open");
   });
-  it("keeps a place that holds only an open bottle", () => {
-    const view = liveCellar(stock([located(100, "open", id(30), "Bar")], []));
-    expect(view.places[0]).toMatchObject({ label: "Bar", count: 0 });
-    expect(rowAmount(view.places[0].rows[0])).toBe("1 open");
+  it("keeps a place that holds only an open bottle, and never calls its unknown sealed count zero", () => {
+    const view = liveCellar(stock([located(100, "open", id(30), "Bar")], []))!;
+    expect(view.sealed).toBeNull();
+    expect(view.places[0]).toMatchObject({ label: "Bar", count: null });
+    expect(wineAmount(view.places[0].wines[0])).toBe("Sealed unknown, 1 open");
   });
-  it("marks stock whose reads disagree", () => {
-    const view = liveCellar(stock([located(100, "sealed", id(30), "Bar"), located(101, "sealed", id(30), "Bar")], [lot(id(30), "Bar", 1)]));
-    expect([view.unsettled, view.places[0].unsettled]).toEqual([true, true]);
+  it("gives no number for stock whose reads disagree", () => {
+    const view = liveCellar(stock([located(100, "sealed", id(30), "Bar"), located(101, "sealed", id(30), "Bar")], [lot(id(30), "Bar", 1)]))!;
+    expect(view).toMatchObject({ sealed: null, unsettled: true });
+    expect(view.places[0]).toMatchObject({ count: null, unsettled: true });
+    expect(wineAmount(view.places[0].wines[0])).toBe("Changed while loading");
+  });
+  it("tells apart two places with one name", () => {
+    const labels = liveCellar(stock([], [lot(id(30), "Bar", 2), lot(id(31), "Bar", 1)]))!.places.map((place) => place.label);
+    expect(new Set(labels).size).toBe(2);
+  });
+  it("answers with nothing, not a crash, when one package is described as two wines", () => {
+    const other = { ...lot(id(31), "Wall", 1), identity: { ...identity, wineName: "Another" } };
+    expect(liveCellar(stock([], [lot(id(30), "Bar", 2), other]))).toBeNull();
   });
   it("names the vintage only when it is known", () => {
     expect(wineTitle(identity)).toBe("Cuvée 2021");

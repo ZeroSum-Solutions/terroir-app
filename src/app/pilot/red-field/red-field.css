@@ -25,7 +25,8 @@
 }
 [data-look="red-field"] .rf-display { font-family: var(--rf-display); }
 [data-look="red-field"] :focus-visible { outline: 3px solid var(--rf-ink); outline-offset: 3px; }
-[data-look="red-field"] .rf-on-dark:focus-visible { outline-color: var(--rf-white); }
+/* A scrolling list clips a ring drawn outside its items. */
+[data-look="red-field"] .rf-scroll :focus-visible { outline-offset: -3px; }
 [data-look="red-field"] .rf-scroll { scrollbar-width: none; }
 [data-look="red-field"] .rf-scroll::-webkit-scrollbar { display: none; }
 
@@ -53,17 +54,18 @@
 [data-look="red-field"][data-chrome="page"] {
   --t-canvas: #e5e5e2; --t-surface: #ffffff; --t-surface-raised: #ffffff; --t-wash: #e5e5e2;
   --t-ink: #000000; --t-ink-soft: #3d3b3a; --t-grey: #5a5856; --t-mark: #e4290f; --t-focus: #000000;
-  --t-rule: #d2d2ce; --t-rule-strong: #b4b4b0; --t-edge: #d2d2ce; --t-glass: rgb(255 255 255 / 0.82); --t-glass-solid: #ffffff; --t-glass-edge: rgb(255 255 255 / 0.6);
+  --t-rule: #d2d2ce; --t-rule-strong: #b4b4b0; --t-edge: #767672; --t-glass: rgb(255 255 255 / 0.82); --t-glass-solid: #ffffff; --t-glass-edge: rgb(255 255 255 / 0.6);
   --t-btn-glass-bg: #ffffff; --t-btn-glass-shadow: none; --t-shadow-card: none; --t-shadow-glass: 0 8px 30px rgb(11 10 10 / 0.14); --t-card-highlight: transparent;
   --t-surface-sunken: #dcdcd8; --t-ink-disabled: #6b6967; --t-lit: #e4290f; --t-accent: #e4290f;
   --t-merlot: #e4290f; --t-merlot-gradient: #e4290f; --t-merlot-gradient-hover: #000000; --t-shadow-merlot: none;
+  /* Red is the one button. A problem is said in black on white, never in the brand's red. */
+  --t-primary: #e4290f; --t-primary-hover: #000000; --t-seal-ink: #ffffff; --ask-hover-lift: none;
+  --t-surface-inverse: #000000; --t-on-inverse: #ffffff; --t-scrim: rgb(0 0 0 / 0.6); --t-glass-shadow: rgb(11 10 10 / 0.14);
+  --t-ready: #007a3d; --t-ready-wash: #e6f5ed; --t-ready-ink: #006b35; --t-hold: #2a62d4; --t-hold-wash: #e8f0fe; --t-hold-ink: #2457c0;
+  --t-peak-wash: #dcdcd8; --t-peak-ink: #000000; --t-risk-wash: #ffffff; --t-risk-ink: #000000; --t-risk-fill: #000000; --t-risk-fill-hover: #3d3b3a; --t-on-risk: #ffffff;
+  --t-window-ramp-start: #dcdcd8; --t-window-marker: #000000;
   --font-serif: "Funnel Display", ui-sans-serif, system-ui, sans-serif; --font-mono: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
   background: #e5e5e2; color: #000000; color-scheme: light; font-family: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
-}
-/* Sign-in: red is the one button. A problem is said in black on white, never in the brand's red. */
-[data-look="red-field"][data-chrome="page"] {
-  --t-primary: #e4290f; --t-primary-hover: #000000; --t-seal-ink: #ffffff; --t-edge: #8a8a86;
-  --t-risk-ink: #000000; --t-risk-wash: #ffffff;
 }
 .lit-rack-shell:has([data-look="red-field"][data-chrome="app"]) .lit-rack-brand { font-family: "Funnel Display", ui-sans-serif, system-ui, sans-serif; font-weight: 800; }
 @media (max-width: 1023px) {
