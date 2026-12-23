@@ -257,6 +257,21 @@ describe("a cost discard with a second window open", () => {
     await reload(); expect(pointer()).not.toBeNull();
     await act(async () => value.confirm(event)); expect(keptRow().status).toBe("recorded"); expect(pointer()).toBeNull();
   });
+  it("lets go of the cost reference once the delivery list settles the copy without a cost", async () => {
+    await loseDiscardAnswer(); const submission = keptRow().submission;
+    expect(preparePendingReceipt(scope, candidate, submission)).not.toBeNull(); stock.push(submission);
+    await reload(); expect(pointer()).not.toBeNull();
+    await act(async () => value.saveList([keptRow().id])); await settle();
+    expect(keptRow().status).toBe("recorded"); expect(pointer()).toBeNull(); expect(value.recoveryBlocked).toBe(false);
+  });
+  it("keeps the cost reference, and says so, when the browser can’t remove it as the copy without a cost is settled", async () => {
+    await loseDiscardAnswer(); const submission = keptRow().submission;
+    expect(preparePendingReceipt(scope, candidate, submission)).not.toBeNull(); stock.push(submission);
+    await reload(); const allow = refuse("removeItem", "private-record");
+    await act(async () => value.confirm(event)); await settle();
+    expect(pointer()).not.toBeNull(); expect(value.recoveryBlocked).toBe(true); expect(value.notice).toContain("Reload this page");
+    allow(); await reload(); expect(pointer()).toBeNull(); expect(value.recoveryBlocked).toBe(false); expect(keptRow().status).toBe("recorded");
+  });
   it("changes nothing while the browser can’t say whether a copy without a cost went out", async () => {
     await loseDiscardAnswer(); const submission = keptRow().submission; await unmount();
     expect(preparePendingReceipt(scope, candidate, submission)).not.toBeNull(); stock.push(submission);
