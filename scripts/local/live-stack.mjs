@@ -107,16 +107,42 @@ export function verifyLiveTarget(owned, {
 
 /**
  * The checks every stack-bound run makes after taking the lock: candidate status,
- * container ownership with exact bindings, and the migration history.
+ * container ownership with exact bindings, and the migration history. Only verify:phase
+ * passes `allowLegacy` (see assertHistoryMatches); every other caller stays strict. Tests
+ * replace the reads.
  */
-export function checkOwnedStack(log = console.log) {
-  const status = candidateStatus();
+export function checkOwnedStack(log = console.log, { allowLegacy = false } = {}, {
+  candidate = candidateStatus, network = requireNetworkId, inspect = assertOwnedStack, query = pinnedQuery,
+} = {}) {
+  const status = candidate();
   log(`verify:phase stack: candidate status ${status.API_URL} and database port ${new URL(status.DB_URL).port}`);
-  const networkId = requireNetworkId();
-  const containers = assertOwnedStack(networkId);
+  const networkId = network();
+  const containers = inspect(networkId);
   log(`verify:phase stack: ${CANDIDATE.project} containers each publish one binding, 127.0.0.1:58321 and 127.0.0.1:58322`);
   const migrations = forwardMigrations(resolve(REPO_ROOT, "supabase/migrations"));
-  assertHistoryMatches(migrations, pinnedQuery({ containers }));
-  log(`verify:phase stack: schema_migrations checked against the ${migrations.length} migration files of this checkout`);
+  const history = assertHistoryMatches(migrations, query({ containers }), log, { allowLegacy });
+  log(`verify:phase stack: schema_migrations checked against the ${migrations.length} migration files of this checkout${history === "legacy" ? " by version and name only" : ""}`);
   return { status, networkId, containers };
+}
+
+/**
+ * After a browser run: the endpoints must still be the containers inspected before it,
+ * never restarted or recreated, on the same network and volume, with the same cluster
+ * behind the database URL. The app server and the browser make no per-request check,
+ * so this is what says every request of the run reached the stack that was checked.
+ * @param {{ networkId: string, containers: Record<string, { id: string, startedAt: string, volume?: string }> }} owned
+ * @param {string} systemIdentifier the cluster id read before the run
+ */
+export function assertStackUnchanged(owned, systemIdentifier, { log = console.log, read, networkId = requireNetworkId, inspect = undefined }) {
+  const network = networkId();
+  if (network !== owned.networkId) throw new Error("REFUSING: the stack changed during the run: its network was recreated.");
+  const now = assertOwnedStack(network, inspect);
+  for (const [name, before] of Object.entries(owned.containers)) {
+    const changed = ["id", "startedAt", "volume"].filter((key) => now[name]?.[key] !== before[key]);
+    if (changed.length) throw new Error(`REFUSING: the stack changed during the run: ${name} has another ${changed.join(", ")} than before it.`);
+  }
+  if (confirmCluster({ log, read }) !== systemIdentifier) {
+    throw new Error("REFUSING: the stack changed during the run: the database URL reaches another cluster than before it.");
+  }
+  log("verify:phase stack: the same containers, start times and cluster after the browser run");
 }
