@@ -101,7 +101,8 @@ async function readSealedBalances(client: ReceivingDb, scope: CustodyScope, mate
       .order("lot_id").order("account_id").range(0, 999);
     if (cursor) query = query.or(`lot_id.gt.${cursor[0]},and(lot_id.eq.${cursor[0]},account_id.gt.${cursor[1]})`);
     const { data, error } = await query;
-    if (error || !Array.isArray(data) || rows.length + data.length > 10_000) throw new Error("stock_read_unavailable");
+    if (error || !Array.isArray(data)) throw new Error("stock_read_unavailable");
+    if (rows.length + data.length > 10_000) throw new Error("stock_projection_too_large");
     rows.push(...data.map(row => projectSealedBalance(row, scope, materialized)));
     for (const value of data) { const parsed = balanceRowSchema.parse(value); versions.push(`${parsed.lot_id}:${parsed.account_id}:${parsed.posting_version}`); }
     // A short page is not an end marker: a hosted row cap below 1000 would truncate silently.
