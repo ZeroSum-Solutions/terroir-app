@@ -18,11 +18,14 @@ import { OperationRecovery } from "./operation-recovery";
 import type { VenueSelection } from "./physical-client-api";
 import { ServiceActionForm, ServiceBottleCard, entryOutdated, type ServiceAction } from "./service-bottle-card";
 import { ServiceBottleList } from "./service-bottle-list";
-import { ServiceKeptEntries, entryHasDetails, entryMatchesCommand, entryWords } from "./service-kept-entries";
+import { goneCommand, sentCommand } from "./service-disposal";
+import { DisposalArea } from "./service-disposal-panel";
+import { ServiceKeptEntries, entryHasDetails, entrySettledBy, entryWords } from "./service-kept-entries";
 import { ServiceMore } from "./service-more-sections";
 import { ServiceStorageControls, type ServiceNotice } from "./service-storage-controls";
 import { serviceNamedBottles } from "./named-bottles";
 import { StockWorkspaceLoader } from "./stock-workspace";
+import { useDisposalChoice } from "./use-disposal-choice";
 import { useServiceEditor } from "./use-service-editor";
 import { operationStorage, usePhysicalOperation } from "./use-physical-operation";
 import { entrySummary, refsFor } from "./service-words";
@@ -54,7 +57,12 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const [formNotice, setFormNotice] = useState<ServiceNotice>({ message: "", tone: "retained" });
   // A note about this window's own entry no longer applies once another window's entries replace it.
   const [adoptions, setAdoptions] = useState(editor.adoptions);
-  if (adoptions !== editor.adoptions) { setAdoptions(editor.adoptions); setFormNotice({ message: "", tone: "retained" }); }
+  const [reloads, setReloads] = useState(editor.reloads);
+  if (adoptions !== editor.adoptions || reloads !== editor.reloads) {
+    setAdoptions(editor.adoptions); setReloads(editor.reloads);
+    // Loading the entries here is answered by its own button, so only another window's takeover clears the notice.
+    if (reloads === editor.reloads) setFormNotice({ message: "", tone: "retained" });
+  }
   const submittingRef = useRef(false);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
@@ -77,22 +85,27 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const baseLocked = frozen || operation.blocked;
   // An entry sent from any window has its own answer, so an earlier refusal no longer describes it, nor after a discard.
   if (formNotice.refused && (operation.pending || operation.blocked)) setFormNotice({ message: "", tone: "retained" });
+  // A choice dropped here was never sent; once the journal holds another entry, from any window, that no longer needs saying.
+  if (formNotice.unsent && formNotice.unsent.after !== (operation.journal?.request.operationKey ?? "")) setFormNotice({ message: "", tone: "retained" });
   const selection = { businessId: data.scope.tenantId, venueId: data.scope.venueId };
-  const sent = operation.journal?.request.action === "service" ? operation.journal.request.command : null;
+  const sent = sentCommand(operation.journal?.request);
   const last = operation.journal?.status === "confirmed" ? sent : null;
   const lastRow = last ? data.bottles.find(({ bottle }) => bottle.bottleId === last.bottleId) : undefined;
   const unanswered = operation.journal?.status === "prepared" || operation.journal?.status === "uncertain" ? sent : null;
   /** The entry left on the card says what the server just confirmed, whether or not stock has refreshed since. */
-  const recorded = !!selected && !!draft && entryMatchesCommand(draft, last);
+  const recorded = !!selected && !!draft && entrySettledBy(draft, last);
   /** The chosen bottle still shows its level from before the last confirmed entry, so nothing can be based on it yet. */
   const stockBehind = !!selected && last?.bottleId === selectedId && selected.bottle.stateVersion <= last.expectedVersion;
   const locked = baseLocked || placementDirty || !canAct || stockBehind;
   /** Sent, but no answer came back: it may already be recorded, so nothing may call it unsent. */
-  const awaiting = !!draft && entryMatchesCommand(draft, unanswered);
+  const awaiting = !!draft && entrySettledBy(draft, unanswered);
   /** A recorded entry is still on this device. Only the last request proves it was recorded, so nothing that
       would replace that request is offered until the entry is cleared with Done. */
-  const finishedEntry = Object.values(form.forms).some(entry => entryMatchesCommand(entry, last));
+  const finishedEntry = Object.values(form.forms).some(entry => entrySettledBy(entry, last));
   const dirty = draft ? serviceFormMeaningful(draft) && !recorded : false;
+  /** The chosen bottle was written off or sold whole by the last entry: still unanswered, or confirmed and nothing since. */
+  const goneUnanswered = goneCommand(unanswered, selectedId), goneRecorded = goneCommand(last, selectedId);
+  const goneNow = goneRecorded && selected && selected.bottle.stateVersion <= goneRecorded.expectedVersion + 1 ? goneRecorded : null;
   const activeDirty = dirty || operation.pending;
   /** Undo last only works while that entry is the bottle's latest change; anything older is undone from its history. */
   const reversible = last && (last.kind === "pour" || last.kind === "waste") && last.bottleId === selectedId
@@ -117,7 +130,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   });
   /** Entries still to be recorded: a confirmed one is dropped as soon as the next choice is made. */
   function openForms() {
-    return Object.fromEntries(Object.entries(form.forms).filter(([, entry]) => !entryMatchesCommand(entry, last)));
+    return Object.fromEntries(Object.entries(form.forms).filter(([, entry]) => !entrySettledBy(entry, last)));
   }
   /** One tap chooses the bottle and what happened to it. Without an action, or on a locked screen, it only moves the choice. */
   function pick(id: string, chosen?: Exclude<ServiceAction, "">) {
@@ -125,6 +138,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     if (operation.pending || operation.busy) { setFormNotice({ message: "Finish or check the last entry before choosing another bottle.", tone: "risk" }); return; }
     const row = data.bottles.find(item => item.bottle.bottleId === id);
     if (!row) return;
+    disposal.clear();
     const forms = openForms(), existing = forms[id];
     focusEntry.current = chosen ? id : null;
     setHistoryFor(chosen ? null : id);
@@ -195,6 +209,10 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope, operationKey, action: "service", command }, selected.bottle.bottleId);
     } catch { if (!editor.current()) return; setFormNotice({ message: "Check the entry: amounts are whole ml above zero and no more than what’s left, waste needs a reason, and only an empty bottle can be closed.", tone: "risk", refused: selected.bottle.bottleId }); }
   }
+  const disposal = useDisposalChoice({ data, selected, sentKey: operation.journal?.request.operationKey, sent: last ?? unanswered, confirmed: operation.journal?.status === "confirmed", adoptions: editor.adoptions, reloads: editor.reloads, locked, finished: finishedEntry,
+    current: editor.current, sending: () => submittingRef.current, submit: submitScoped, notify: setFormNotice,
+    // The bottle becomes the chosen one, as with Open. An entry already recorded is dropped here, as any next choice does.
+    select: id => { setHistoryFor(null); return selectedId === id && !finishedEntry || persist({ ...form, selectedId: id, forms: openForms() }, true); } });
   async function undoHistory(request: PhysicalRequest) {
     if (!editor.current() || !selected || locked || dirty || finishedEntry || request.actorUserId !== actorUserId || !sameScope(request.scope, data.scope)
       || request.action !== "service" || request.command.kind !== "undo" || request.command.bottleId !== selected.bottle.bottleId) return;
@@ -206,6 +224,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     await submitScoped({ version: 1, actorUserId: data.actorUserId, scope: data.scope,
       operationKey: crypto.randomUUID(), action: "materialize", command: { version: 1, lotId } });
   }
+  const refusal = !recorded && !awaiting && !storageBlocked && !editor.recoveryNotice && formNotice.refused === selectedId ? formNotice.message : "";
   const setupLots = data.lots.filter((lot) => lot.materializedCount === 0 && lot.packageCount > 0);
   return <div className="space-y-lg">
     <header><AvailabilityPanel data={data} refresh={refresh} readState={readState}><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2></AvailabilityPanel></header>
@@ -215,9 +234,11 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     <OperationRecovery journal={operation.journal} summary={last && lastRow ? entrySummary(last, lastRow.identity.wineName) : ""} busy={operation.busy} blocked={operation.blocked || placementDirty || storageBlocked || readBehind} retryBlocked={!canAct}
       notice={ability.state === "denied" && operation.pending ? "We couldn’t confirm this entry was recorded, and sending it again needs Service access. It is kept on this device." : placementDirty ? "A place change is still open under “Places and moving bottles”. Finish or clear it before recording pours." : operation.notice} retry={() => { if (canAct && editor.current() && !placementDirty && operation.journal) void submitScoped(operation.journal.request); }} abandon={() => { if (editor.current() && !placementDirty) operation.abandonRejected(); }} />
     {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
-      quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
+      quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)} onDispose={kind => { if (locked) pick(row.bottle.bottleId); else disposal.choose(row.bottle.bottleId, kind); }}>
       {selected && selected.bottle.bottleId === row.bottle.bottleId ? <>
-        <ServiceActionForm key={selectedId} refusal={!recorded && !awaiting && !storageBlocked && !editor.recoveryNotice && formNotice.refused === selectedId ? formNotice.message : ""} row={selected} draft={draft} recorded={recorded} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoable={!!reversible} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
+        <DisposalArea key={`gone:${selectedId}`} row={selected} refText={bottleRef(selected.bottle.bottleId)} choice={disposal.choice} awaiting={goneUnanswered} recorded={goneNow} stockBehind={stockBehind} busy={operation.busy} locked={locked}
+          refusal={refusal} leftover={!!draft} clearDisabled={frozen} onChange={disposal.change} onSend={() => void disposal.send()} onCancel={disposal.cancel} onDone={() => removeEntry(selected.bottle.bottleId)}>
+        <ServiceActionForm key={selectedId} refusal={refusal} onDispose={kind => disposal.choose(selected.bottle.bottleId, kind)} row={selected} draft={draft} recorded={recorded} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoable={!!reversible} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} /></DisposalArea>
         <div className="mt-sm"><ActionIsland key={`${selectedId}:${historyFor === selectedId}`} defaultOpen={historyFor === selectedId} label="Bottle history" title="This bottle’s history" dirty={operation.pending}><BottleHistory actorUserId={actorUserId} scope={data.scope} bottleId={selected.bottle.bottleId} stateVersion={selected.bottle.stateVersion} locked={locked || dirty || finishedEntry} onUndo={undoHistory} /></ActionIsland></div>
       </> : null}</ServiceBottleCard>} /> : null}
     <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
