@@ -59,15 +59,15 @@ has no action to enable an account again.
 
 ## Changing a password without a link
 
-The app has no such screen, but a signed-in session can ask Auth directly. Two settings in
-`supabase/config.toml` guard that, and a hosted project needs both:
+A signed-in person changes it on `/pilot/account`, which asks for the current one. A signed-in
+session can also ask Auth directly, without the app. Two settings in `supabase/config.toml`
+guard that, and a hosted project needs both:
 
 - `require_current_password` makes the request carry the current password. Auth exempts a session
   that began with an emailed link, and an account that has no password yet.
 - `secure_password_change` makes a session older than 24 hours prove itself again first.
 
-Both take effect when the stack restarts. This is read from Auth's source, not yet seen on a
-running stack.
+Both take effect when the stack restarts. See "After the stack restarts" below.
 
 ## Where a link opens
 
@@ -77,19 +77,30 @@ computer that runs the stack, with the app on port 3140. On a phone or another c
 opens nothing. The private preview on port 3145 (`local-stack.md`) cannot complete a reset yet.
 On a hosted project, set `site_url` to the app's real address; links then work on any device.
 
-## Before the reset routes are turned on
+## After the stack restarts
 
-Nothing here has run against a real Auth server. With a synthetic account on the local stack,
-restarted so that it reads the settings and the template, check and keep the output:
+The reset has run against the local stack's own Auth server and mail catcher, but on a stack
+that was started before this file's settings and email existed. That stack requires neither the
+current password nor a recent sign-in, takes passwords of six characters, and sends Auth's
+standard email, whose link does not open the app. The app itself asks for eight characters.
 
-1. Ask for a link, and find it in the mail catcher. An unknown address gets the same page and no email.
-2. Open the link twice without **Continue**; it still works. Then continue, try two different
-   passwords, and save a matching one. `LINK_REQUIRED` here means Auth's token names another
-   sign-in method than `recovery-session.ts` expects.
-3. The old password is refused and the new one works. A second browser that was signed in is
-   signed out. The used link offers **Ask for a new link**.
-4. A new ordinary session that sends Auth `PUT /user` with only a new password is refused.
-5. The operator's `create`, `recovery-link` and `disable` each work with `--confirm`.
+Nothing refuses to work on such a stack: the checks compare the settings file with its pinned
+hash, not with the running containers. But until it restarts, a person who asks for a link gets
+one that does not lead to `/login/reset`; use `pnpm ops:account recovery-link` for them.
+
+After the next restart, check these with a synthetic account:
+
+1. The email is the one in "The email" below, and its link opens `/login/reset`.
+2. A reset still saves without the current password.
+3. An ordinary session that sends Auth `PUT /user` with only a new password is refused.
+4. The reset page shows its own message for a password that Auth finds too weak.
+
+## Known limits
+
+- Auth can accept one link twice when **Continue** is pressed twice in the same instant. Both
+  are the holder of the same link, and the first saved password ends both.
+- Auth sends one person at most one email in a set time (`max_frequency`). A second request
+  inside it gets the same answer on the page and no email; the app log has the line above.
 
 ## The email
 
