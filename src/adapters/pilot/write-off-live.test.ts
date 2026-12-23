@@ -27,6 +27,8 @@ import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 import { readBottleHistory } from "./bottle-history";
 import { readPilotLosses } from "./losses-read";
 import { commitPhysicalRequest } from "./physical-ledger";
+import { readWindowLosses } from "./reconciliation/live-window-losses";
+import { readReferencedEvents } from "./reconciliation/live-window-read-pages";
 
 describe.skipIf(!runLive).sequential("write-offs, sales and comps against the live schema, RLS and Auth", () => {
   test("three bottles: a write-off and its undo, an open remainder, a sale, a comp and the losses that remain", async () => {
@@ -96,6 +98,14 @@ describe.skipIf(!runLive).sequential("write-offs, sales and comps against the li
       ]);
       expect(losses.entries.map((entry) => [entry.kind, entry.note, entry.amountMl])).toEqual([["write_off", "wet cardboard", rest], ["comp", null, 100]]);
       expect(losses.entries.every((entry) => entry.identity.packageId === seeded.ids.catalog.packageId.toLowerCase())).toBe(true);
+
+      // The reconciliation window reads the same rows: both write-offs with their reasons, and the comp with its pour.
+      const named = await readWindowLosses(client, scope, { openingAt: range.from, cutoff: range.to });
+      expect(named.writeOffs.map((row) => row.reason_code).sort()).toEqual(["broken", "corked"]);
+      expect(named.comps.map((row) => row.pour_event_id)).toEqual([pour.eventId]);
+      const written = (await history(second)).events.at(-1)!;
+      const [row] = await readReferencedEvents(client, scope, [written.eventId]);
+      expect(named.writeOffs.find((item) => item.id === row.movement_id)?.reason_code).toBe("corked");
 
       // Another account: no losses, no comp rows, and no write-off.
       const outsider = await signIn(seeded, "noGrant");
