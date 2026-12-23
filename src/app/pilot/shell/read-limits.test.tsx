@@ -5,6 +5,7 @@ import { collectionAccessSchema } from "@/domains/pilot/collection/contract";
 import { id, scope } from "@/domains/custody/fixtures.test-helper";
 import { READ_LIMIT_MS, ReadTimeoutError } from "@/lib/pilot/read-fetch";
 import { preserveAndResetCollectionDraft } from "../collection/draft-repair";
+import { loadCountDeliveries } from "../count/count-deliveries";
 import { loadPos } from "../count/pos-api";
 import { loadPosImportCatalog } from "../count/pos-import-api";
 import { loadMappingWorkspace } from "../count/pos-mappings-api";
@@ -40,6 +41,7 @@ describe("smaller reads that never answer", () => {
     ["the receiving search", () => lookupProduct(receivingScope, "Clos"), (outcome) => expect(outcome).toMatchObject({ kind: "error" })],
     ["the list of places", () => loadVenuePlaces(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
     ["losses and comps", () => loadLosses(actorUserId, scope, { from: "2026-10-13T00:00:00.000Z", to: "2026-10-14T00:00:00.000Z" }, new AbortController().signal), (outcome) => expect(outcome).toEqual({ kind: "failed" })],
+    ["the deliveries a count depends on", () => loadCountDeliveries(actorUserId, scope), (outcome) => expect(outcome).toBeNull()],
     ["the sales records", () => loadPos(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
     ["the choices for a sales file", () => loadPosImportCatalog(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
     ["the matched menu items", () => loadMappingWorkspace(actorUserId, scope), (outcome) => expect(outcome).toBeInstanceOf(ReadTimeoutError)],
