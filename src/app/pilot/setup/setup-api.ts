@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
-import { limitRead, ReadTimeoutError } from "@/lib/pilot/read-fetch";
+import { limitRead, readFetch, ReadTimeoutError } from "@/lib/pilot/read-fetch";
 
 export const INPUT = "mt-xs min-h-12 w-full rounded-[14px] border border-edge bg-surface px-sm text-base text-ink focus-ring disabled:bg-surface-sunken disabled:text-ink-disabled disabled:cursor-not-allowed aria-invalid:border-risk-ink";
 export const CARD = "rounded-card border border-rule bg-surface p-lg shadow-card";
@@ -15,20 +15,21 @@ export type Sent<T> = { ok: true; data: T } | Refused;
 const OFFLINE = "We couldn't reach Terroir. Check the connection and try again. Nothing new was saved unless the page says so.";
 
 type Answer = { response: Response; payload: unknown };
-async function answerOf(url: string, init: RequestInit): Promise<Answer> {
-  const response = await fetch(url, init);
+async function answerOf(sent: Promise<Response>): Promise<Answer> {
+  const response = await sent;
   return { response, payload: await response.json().catch(() => null) };
 }
 
 /**
  * Sends one request and reads the route's `{ code, message }` refusal shape. Never throws. Without a body it is a
- * read, which ends at the shared time limit. A send never does: it may already be saved.
+ * read, which ends at the shared time limit and waits while someone signs out. A send does neither: it may already
+ * be saved.
  */
 export async function sendSetup<T>(url: string, schema: z.ZodType<T>, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<Sent<T>> {
   try {
     const { response, payload } = options.body === undefined
-      ? await limitRead((signal) => answerOf(url, { cache: "no-store", signal }), options.signal)
-      : await answerOf(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal });
+      ? await limitRead((signal) => answerOf(readFetch(url, { cache: "no-store", signal })), options.signal)
+      : await answerOf(fetch(url, { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(options.body), signal: options.signal }));
     if (response.ok) {
       const parsed = schema.safeParse(payload);
       return parsed.success ? { ok: true, data: parsed.data } : { ok: false, status: 502, code: "SETUP_UNREADABLE", message: "Terroir sent an answer this page can't read. Reload to see what was saved." };

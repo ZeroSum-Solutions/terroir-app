@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
+import { pauseReads, READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
 import { clearSetupStorage, readDraft, requestKeyFor, saveDraft, sendSetup, settleRequestKey, type Sent } from "./setup-api";
 
 const ACCOUNT = "00000000-0000-4000-8000-0000000000a1";
@@ -9,7 +9,19 @@ const OTHER = "00000000-0000-4000-8000-0000000000b2";
 const body = { businessName: "North", venueName: "Bar", places: [] };
 const refused = (status: number, code: string): Sent<unknown> => ({ ok: false, status, code, message: "" });
 
-afterEach(() => sessionStorage.clear());
+afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+describe("requests while someone signs out", () => {
+  it("holds a read back but never a write", async () => {
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => { sent.push(url); return Response.json({}); }));
+    const resume = pauseReads();
+    const reading = sendSetup("/read", z.object({}));
+    expect(await sendSetup("/write", z.object({}), { body })).toEqual({ ok: true, data: {} }); expect(sent).toEqual(["/write"]);
+    resume();
+    expect(await reading).toEqual({ ok: true, data: {} }); expect(sent).toEqual(["/write", "/read"]);
+  });
+});
 
 describe("a slow connection", () => {
   const URL = "/api/pilot/setup";
