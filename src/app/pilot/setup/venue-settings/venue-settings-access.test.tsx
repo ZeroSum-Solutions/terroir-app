@@ -2,8 +2,9 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const nav = vi.hoisted(() => ({ query: "" }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/setup/venue", useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/pilot/setup/venue", useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams(nav.query) }));
 
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { READ_LIMIT_MS, READ_TIMEOUT_MESSAGE } from "@/lib/pilot/read-fetch";
@@ -32,17 +33,23 @@ const as = (who: object) => Response.json({ ...stored, ...who, accountId: accoun
 const CLEARED = "Anything that wasn’t saved here was cleared.";
 const lost: Send = () => { throw new TypeError("offline"); };
 
-let page: HTMLElement, close: () => void;
+/** The list of venues, by number. */
+const venues = (...numbers: number[]) => Response.json({ accountId: account, contexts: numbers.map((n) => ({
+  kind: "business", tenantId: id(1), tenantName: "Synthetic Bistro", venueId: id(n), venueName: n === 2 ? "Dining room" : `Venue ${n}`,
+  capabilities: { receive: true, correct: true, service: true, count: true, collection: false },
+})) });
+
+let page: HTMLElement, close: () => void, draw: () => void;
 const settle = () => act(async () => { for (let turn = 0; turn < 4; turn += 1) await new Promise((done) => setTimeout(done, 0)); });
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   sessionStorage.clear();
+  nav.query = "";
   account = id(people += 10);
   reads = 0;
   stored = { version: 1, businessId: id(1), venueId: id(2), settingsVersion: 0, timeZone: null, dayStartHour: null, currency: null, updatedAt: null, ...OWNER };
-  const capabilities = { receive: true, correct: true, service: true, count: true, collection: false };
   onRead = now;
-  onList = () => Response.json({ accountId: account, contexts: [{ kind: "business", tenantId: id(1), tenantName: "Synthetic Bistro", venueId: id(2), venueName: "Dining room", capabilities }] });
+  onList = () => venues(2);
   onSave = commit;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") return onSave(JSON.parse(String(init.body)));
@@ -54,7 +61,8 @@ beforeEach(async () => {
   document.body.append(page);
   const root = createRoot(page);
   close = () => root.unmount();
-  await act(async () => root.render(<VenueSettingsClient />));
+  draw = () => root.render(<VenueSettingsClient />);
+  await act(async () => draw());
   await settle();
 });
 afterEach(async () => { await act(async () => close()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
@@ -64,6 +72,7 @@ const press = async (text: string) => { await act(async () => button(text)!.clic
 const choose = (label: string, value: string) => act(async () => { const select = field(label); select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
 const saveCurrency = async (code: string) => { await choose("Currency", code); await press("Check changes"); await press("Save these settings"); };
 const returnToTab = async () => { await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); }); await settle(); };
+const visit = async (n: number) => { nav.query = `businessId=${id(1)}&venueId=${id(n)}`; await act(async () => draw()); await settle(); };
 const alert = () => page.querySelector("[role=alert]")?.textContent;
 const button = (text: string) => [...page.querySelectorAll("button")].find((item) => item.textContent?.startsWith(text));
 /** What can be read on the page: nothing inside a hidden part. */
@@ -386,6 +395,21 @@ it("is not closed by a refusal of a read from before it was closed and opened ag
   await press("Try again");
   await choose("Currency", "GBP");
   await slow.open(denied());
+  expect(field("Currency").value).toBe("GBP");
+});
+
+it.each([["refused", denied], ["answered for staff", () => as(STAFF)]])("keeps a new draft when a read from before going to another venue and back is %s", async (_how, answer) => {
+  onList = () => venues(2, 3);
+  await visit(2);
+  const old = later();
+  onRead = old.wait;
+  await saveCurrency("EUR");
+  onRead = () => as({ venueId: id(3) });
+  await visit(3);
+  onRead = now;
+  await visit(2);
+  await choose("Currency", "GBP");
+  await old.open(answer());
   expect(field("Currency").value).toBe("GBP");
 });
 
