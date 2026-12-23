@@ -15,7 +15,7 @@ const PILL_TRACK =
 const PILL_ITEM =
   "min-h-11 rounded-pill px-3.5 text-body-sm font-medium tracking-tight transition-[background,background-color,color,box-shadow] duration-150 focus-ring";
 const PILL_ACTIVE =
-  "[background:var(--t-merlot-gradient)] text-white [box-shadow:var(--t-shadow-merlot)]";
+  "bg-primary text-seal-ink";
 const PILL_IDLE = "text-ink-soft hover:bg-surface/80 hover:text-ink";
 
 export type CountProposalItem = CountProposalSummary | CountProposalView;

@@ -1,14 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalCountSessionPayload } from "@/domains/custody/count-session";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { canonicalPhysicalRequest, physicalRequestSchema } from "@/domains/custody/physical-request";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { NO_SALES_ACCESS } from "@/domains/pilot/reconciliation/plain-words";
-import { TourDemoPreviews } from "../../tour/tour-demo-previews";
 import { CountClient } from "../count-client";
 
 vi.mock("motion/react", () => {
@@ -104,16 +102,5 @@ describe("the count comparison on Stock count", () => {
     await press("Record count");
     expect(posts).toEqual(["begin_count", "count"]); expect(comparisons).toBe(before + 1);
     expect(summary()).toBe("Everything matches: 1 wine.");
-  });
-});
-
-describe("the sample comparison in the tour", () => {
-  it("still renders on the server, marked as invented and in the same words", async () => {
-    const html = renderToString(<TourDemoPreviews />); container.innerHTML = html;
-    const panel = container.querySelector('section[aria-label="How your last counts compare"]')!;
-    expect(panel.textContent).toContain("This is an invented example, not your stock.");
-    expect(panel.textContent).toContain("Not explained yet75 ml");
-    // The same text on the server and in any reader's browser: the sample names its own clock.
-    expect(panel.querySelector("[data-variance-window]")!.textContent!.replace(/\s/g, " ")).toContain("From Dec 20, 4:00 PM to Dec 20, 11:30 PM.");
   });
 });

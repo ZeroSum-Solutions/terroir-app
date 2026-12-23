@@ -1,4 +1,4 @@
-import type { TourColour, TourWine } from "../tour/types";
+import type { TourColour, TourWine } from "../sample/types";
 
 /** Pure reads behind the Red Field screens. Nothing here changes stock. */
 export type RedScreen = "cellar" | "open" | "racks" | "pour";

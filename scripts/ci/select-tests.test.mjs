@@ -624,8 +624,8 @@ test("a pull request ignores --base and keeps the merge base with main", () => {
 });
 
 test("files a test may read without importing select the full vitest list", () => {
-  for (const file of ["src/app/pilot/service/pilot-flow.module.css", "src/app/lit-rack-fonts.css",
-    "public/terroir-v3/NOTICE.md", "scripts/local/next-ten/auth_http_wire_vectors.json", "src/app/icon.svg"]) {
+  for (const file of ["src/app/pilot/service/pilot-flow.module.css", "src/app/fonts.css",
+    "src/app/fonts/host-grotesk-OFL.txt", "scripts/local/next-ten/auth_http_wire_vectors.json", "src/app/icon.png"]) {
     assert.equal(classifyFile(file), "other", file);
     assert.equal(pr([file]).vitest, "full", file);
   }

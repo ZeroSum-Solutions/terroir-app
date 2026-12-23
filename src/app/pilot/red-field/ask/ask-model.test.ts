@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sampleCellar } from "../../tour/sample-cellar";
+import { sampleCellar } from "../../sample/sample-cellar";
 import { ASK_PERSONAS, askPersona, aboutPour, aboutWindow, nextMove, opening, PERSONA_ORDER, reply, suggestions } from "./ask-model";
 
 const YEAR = 2026;

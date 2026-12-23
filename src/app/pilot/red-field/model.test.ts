@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import type { LocatedBottle, StockLot, StockWorkspace } from "@/domains/custody/stock-read";
-import { sampleCellar } from "../tour/sample-cellar";
+import { sampleCellar } from "../sample/sample-cellar";
 import { liveCellar, wineAmount, wineTitle } from "./live-model";
 import { openingOrder, redScreen, ripeness, stateAt, windowWords, yearRange } from "./model";
 

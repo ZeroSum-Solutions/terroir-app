@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
-import { sampleCellar, SAMPLE_VENUE } from "../tour/sample-cellar";
-import { proposal, type Change } from "../tour/stock";
-import type { StockAction, TourColour, TourWine } from "../tour/types";
-import { usd } from "../tour/windows";
+import { sampleCellar, SAMPLE_VENUE } from "../sample/sample-cellar";
+import { proposal, type Change } from "../sample/stock";
+import type { StockAction, TourColour, TourWine } from "../sample/types";
+import { usd } from "../sample/windows";
 import { photoFor } from "./bottle";
 import { CellarHero, HeroFigures } from "./cellar-hero";
 import { bottles, COLOURS, openingOrder, RED_SCREENS, stateAt, sum, type RedScreen } from "./model";

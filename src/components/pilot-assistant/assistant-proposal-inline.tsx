@@ -233,7 +233,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
         <div className={styles.proposalActions}>
           {pending ? (
             <>
-              <PressButton tone="primary" className={styles.merlotActionBtn} busy={busyAction === "confirm"} disabled={busyAction !== null || !detailsReady} onClick={() => void handleAction("confirm")}>
+              <PressButton tone="primary" className={styles.primaryActionBtn} busy={busyAction === "confirm"} disabled={busyAction !== null || !detailsReady} onClick={() => void handleAction("confirm")}>
                 Confirm
               </PressButton>
               <PressButton tone="secondary" className={styles.glassActionBtn} busy={busyAction === "reject"} disabled={busyAction !== null} onClick={() => void handleAction("reject")}>

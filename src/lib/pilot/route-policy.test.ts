@@ -6,21 +6,12 @@ import { describe, expect, it } from "vitest";
 import { proxy } from "../../proxy";
 import { classifyPilotRoute } from "./route-policy";
 
-const LIT_RACK_ASSET_PATHS = [
-  "/icon.svg",
-  "/terroir-v3/fonts/geist-normal-latin.woff2",
-  "/terroir-v3/fonts/geist-normal-latin-ext.woff2",
-  "/terroir-v3/fonts/geist-mono-normal-latin.woff2",
-  "/terroir-v3/fonts/geist-mono-normal-latin-ext.woff2",
-  "/terroir-v3/fonts/newsreader-normal-latin.woff2",
-  "/terroir-v3/fonts/newsreader-normal-latin-ext.woff2",
-  "/terroir-v3/fonts/newsreader-italic-latin.woff2",
-  "/terroir-v3/fonts/newsreader-italic-latin-ext.woff2",
-  "/terroir-v3/fonts/geist-OFL.txt",
-  "/terroir-v3/fonts/geistmono-OFL.txt",
-  "/terroir-v3/fonts/newsreader-OFL.txt",
-  "/terroir-v3/identity/icons-LICENSE.txt",
-  "/terroir-v3/NOTICE.md",
+const BRAND_ASSET_PATHS = [
+  "/icon.png",
+  "/apple-icon.png",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/icon-maskable-512.png",
 ] as const;
 
 describe("candidate route policy", () => {
@@ -44,7 +35,7 @@ describe("candidate route policy", () => {
       expect(classifyPilotRoute(path, "GET")).toBe("denied");
     }
   });
-  it.each(LIT_RACK_ASSET_PATHS)("admits only read methods for reviewed Lit Rack asset %s", (pathname) => {
+  it.each(BRAND_ASSET_PATHS)("admits only read methods for reviewed brand asset %s", (pathname) => {
     for (const method of ["GET", "HEAD"]) {
       expect(classifyPilotRoute(pathname, method)).toBe("required-asset");
       const response = proxy(new NextRequest(`http://127.0.0.1:3120${pathname}`, { method }));
@@ -59,7 +50,7 @@ describe("candidate route policy", () => {
     }
   });
 
-  it.each(LIT_RACK_ASSET_PATHS)("keeps near matches closed for Lit Rack asset %s", (pathname) => {
+  it.each(BRAND_ASSET_PATHS)("keeps near matches closed for brand asset %s", (pathname) => {
     const variants = [pathname + "/", pathname.toUpperCase(), pathname + ".backup", pathname.replace(/\.(?=[^.]+$)/, "%2E"), pathname.replace(/\//g, "%2F")];
     for (const variant of variants) {
       for (const method of ["GET", "HEAD"]) {
@@ -92,30 +83,20 @@ describe("candidate route policy", () => {
     expect(classifyPilotRoute(pathname, "HEAD")).toBe("denied");
   });
 
-  it("registers every locally imported and preloaded Lit Rack font file", () => {
-    const fontCss = readFileSync(resolve(process.cwd(), "src/app/lit-rack-fonts.css"), "utf8");
-    const layout = readFileSync(resolve(process.cwd(), "src/app/layout.tsx"), "utf8");
-    const fontUrls = [...fontCss.matchAll(/url\((\/terroir-v3\/fonts\/[^)]+)\)/g)].map((match) => match[1]);
-    const preloads = [...layout.matchAll(/"([^"]+\.woff2)"/g)].map((match) => `/terroir-v3/fonts/${match[1]}`);
-    expect(new Set(fontUrls).size).toBe(8);
-    expect(preloads.length).toBeGreaterThan(0);
-    for (const pathname of [...fontUrls, ...preloads]) {
-      expect(LIT_RACK_ASSET_PATHS).toContain(pathname);
-      expect(classifyPilotRoute(pathname, "GET")).toBe("required-asset");
-      expect(existsSync(resolve(process.cwd(), "public" + pathname))).toBe(true);
-    }
-    expect(existsSync(resolve(process.cwd(), "src/app/icon.svg"))).toBe(true);
-    for (const pathname of LIT_RACK_ASSET_PATHS.filter((path) => path !== "/icon.svg")) {
-      expect(existsSync(resolve(process.cwd(), "public" + pathname))).toBe(true);
+  it("keeps the retired look's addresses closed, and serves its fonts from the build", () => {
+    const fontCss = readFileSync(resolve(process.cwd(), "src/app/fonts.css"), "utf8");
+    const fontUrls = [...fontCss.matchAll(/url\("(\.\/fonts\/[^"]+)"\)/g)].map((match) => match[1]);
+    expect(new Set(fontUrls).size).toBe(4);
+    for (const url of fontUrls) expect(existsSync(resolve(process.cwd(), "src/app", url))).toBe(true);
+    for (const pathname of ["/icon.svg", "/terroir-v3/fonts/geist-normal-latin.woff2", "/terroir-v3/NOTICE.md", "/pilot/design", "/pilot/design/ask"]) {
+      expect(classifyPilotRoute(pathname, "GET")).toBe("denied");
     }
   });
 
   it.each([
     ["/pilot", "candidate-page"],
     ["/pilot/receiving", "candidate-page"],
-    ["/pilot/design", "candidate-page"],
     ["/pilot/design/red-field", "candidate-page"],
-    ["/pilot/design/ask", "candidate-page"],
     ["/pilot/cellar", "candidate-page"],
     ["/pilot/start", "candidate-page"],
     ["/pilot/service", "candidate-page"],
@@ -154,7 +135,7 @@ describe("candidate route policy", () => {
   it.each([
     ["HEAD", "/pilot"],
     ["HEAD", "/pilot/receiving"],
-    ["HEAD", "/pilot/design"],
+    ["HEAD", "/pilot/design/red-field"],
     ["HEAD", "/api/pilot/catalog"],
     ["POST", "/api/pilot/session"],
     ["DELETE", "/api/pilot/session"],
@@ -269,8 +250,8 @@ describe("candidate route policy", () => {
     ["PUT", "/api/pilot/session"],
     ["POST", "/pilot/receiving"],
     ["PUT", "/pilot/receiving"],
-    ["POST", "/pilot/design"],
-    ["PUT", "/pilot/design"],
+    ["POST", "/pilot/design/red-field"],
+    ["PUT", "/pilot/design/red-field"],
     ["HEAD", "/api/pilot/receiving/lookup"],
     ["POST", "/api/pilot/receiving/lookup"],
     ["GET", "/api/pilot/receiving"],

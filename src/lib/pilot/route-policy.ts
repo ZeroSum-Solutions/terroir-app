@@ -5,7 +5,7 @@ export type PilotRouteKind =
   | "denied";
 
 const CANDIDATE_PAGES = new Set([
-  "/pilot", "/pilot/receiving", "/pilot/design", "/pilot/design/red-field", "/pilot/design/ask", "/pilot/start",
+  "/pilot", "/pilot/receiving", "/pilot/design/red-field", "/pilot/start",
   "/pilot/service", "/pilot/count", "/pilot/collection", "/pilot/discovery",
   "/pilot/today", "/pilot/cellar", "/pilot/tour", "/pilot/setup", "/pilot/setup/venue", "/pilot/team", "/pilot/purchasing", "/pilot/account",
 ]);
@@ -77,22 +77,6 @@ const REQUIRED_ASSETS = new Set([
   "/apple-icon.png",
   "/favicon.ico",
   "/icon.png",
-  // Reviewed Lit Rack font files and their copied notices. Exact paths only:
-  // registering these reads does not expose the public directory or writers.
-  "/icon.svg",
-  "/terroir-v3/fonts/geist-normal-latin.woff2",
-  "/terroir-v3/fonts/geist-normal-latin-ext.woff2",
-  "/terroir-v3/fonts/geist-mono-normal-latin.woff2",
-  "/terroir-v3/fonts/geist-mono-normal-latin-ext.woff2",
-  "/terroir-v3/fonts/newsreader-normal-latin.woff2",
-  "/terroir-v3/fonts/newsreader-normal-latin-ext.woff2",
-  "/terroir-v3/fonts/newsreader-italic-latin.woff2",
-  "/terroir-v3/fonts/newsreader-italic-latin-ext.woff2",
-  "/terroir-v3/fonts/geist-OFL.txt",
-  "/terroir-v3/fonts/geistmono-OFL.txt",
-  "/terroir-v3/fonts/newsreader-OFL.txt",
-  "/terroir-v3/identity/icons-LICENSE.txt",
-  "/terroir-v3/NOTICE.md",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/icon-maskable-512.png",

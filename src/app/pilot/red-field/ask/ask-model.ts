@@ -1,6 +1,6 @@
 import type { PersonaMode, ServiceRole } from "@/domains/personas/preferences";
-import { answer, label, windowText, type Answer } from "../../tour/answers";
-import type { StockAction, TourRole, TourWine } from "../../tour/types";
+import { answer, label, windowText, type Answer } from "../../sample/answers";
+import type { StockAction, TourRole, TourWine } from "../../sample/types";
 import { openingOrder, stateAt, windowWords } from "../model";
 
 /**

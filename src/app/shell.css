@@ -1,0 +1,95 @@
+/* The app shell. Semantic tokens stay in globals.css.
+   Phone: a top bar (brand, venue, Ask, settings) and a floating tab pill for the work.
+   From 1024px: one sticky sidebar, work first, Ask after it, settings at the foot. */
+.app-shell { min-block-size: 100dvh; background: var(--t-canvas); color: var(--t-ink); }
+.shell-content { min-inline-size: 0; padding-block-end: calc(var(--chrome-tabbar-total) + 24px); }
+
+.shell-workspace { position: relative; z-index: var(--z-chrome); isolation: isolate; color: var(--t-ink); }
+.shell-bar { display: flex; align-items: center; gap: 8px; min-block-size: 64px; padding: 10px 12px; }
+.shell-bar-spacer { flex: 1; }
+.shell-brand { display: inline-flex; align-items: center; gap: 10px; min-block-size: 44px; min-inline-size: 44px; flex-shrink: 0; border-radius: 12px; color: var(--t-ink); font-family: var(--font-serif); font-size: 24px; font-weight: 800; letter-spacing: -.035em; text-decoration: none; }
+
+/* Current venue: the name wraps rather than being cut off. */
+.shell-venue { position: relative; display: flex; align-items: center; gap: 8px; min-inline-size: 0; min-block-size: 44px; flex: 1; padding: 4px 12px; border: 1px solid var(--t-edge); border-radius: 16px; background: var(--t-surface); transition: border-color var(--motion-fast) var(--ease-standard); }
+.shell-venue[data-single="true"] { border-color: transparent; background: none; box-shadow: none; padding-inline: 4px; }
+.shell-venue:has(select:focus-visible) { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+.shell-venue-text { display: grid; min-inline-size: 0; flex: 1; }
+.shell-venue-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; line-height: 1.25; }
+.shell-venue-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t-ink-soft); font-size: 12px; line-height: 1.35; }
+.shell-venue-chevron { flex-shrink: 0; color: var(--t-ink-soft); }
+.shell-venue-select { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; cursor: pointer; font-size: 16px; appearance: none; }
+
+/* Ask: the mark itself, in the chrome, never floating over content. */
+.shell-ask { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-inline-size: 44px; min-block-size: 44px; flex-shrink: 0; padding: 0 12px; border: 1px solid transparent; border-radius: 999px; background: var(--t-surface); color: var(--t-ink); font-size: 14px; font-weight: 600; cursor: pointer; touch-action: manipulation; transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard); }
+.shell-ask-label { white-space: nowrap; }
+.shell-settings-toggle { display: inline-flex; align-items: center; justify-content: center; inline-size: 44px; block-size: 44px; flex-shrink: 0; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--t-ink-soft); cursor: pointer; transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard); }
+.shell-settings-toggle[aria-expanded="true"] { border-color: var(--t-rule); background: var(--t-wash); color: var(--t-ink); }
+
+/* Settings: a sheet under the phone header, the sidebar foot on desktop. */
+.shell-settings { max-block-size: calc(100dvh - var(--chrome-tabbar-total) - 88px); overflow-y: auto; overscroll-behavior: contain; position: absolute; inset-block-start: calc(100% + 8px); inset-inline-end: 12px; z-index: var(--z-overlay); display: flex; flex-direction: column; gap: 16px; inline-size: min(320px, calc(100vw - 24px)); padding: 16px; border: 1px solid var(--t-rule-strong); border-radius: var(--radius-card); background: var(--t-surface); box-shadow: var(--t-shadow-glass); }
+.shell-settings[data-open="false"] { display: none; }
+.shell-settings-links, .shell-manage { display: flex; flex-direction: column; gap: 2px; }
+.shell-settings-links a, .shell-settings-links button, .shell-manage a { display: flex; align-items: center; gap: 12px; min-block-size: 44px; padding: 8px 12px; border: 1px solid transparent; border-radius: 999px; color: var(--t-ink-soft); font-size: 15px; font-weight: 500; text-decoration: none; transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard); }
+.shell-settings-links button { cursor: pointer; text-align: start; }
+.shell-settings-links button[aria-disabled="true"] { cursor: progress; }
+.shell-settings-links a[aria-current="page"], .shell-manage a[aria-current="page"] { color: var(--t-ink); background: var(--t-wash); }
+.shell-section-label { padding: 0 12px 4px; color: var(--t-grey); font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.shell-theme { padding: 0 4px; }
+.shell-notice { margin: 0 12px 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--t-risk-ink) 30%, transparent); border-radius: 12px; background: var(--t-risk-wash); color: var(--t-risk-ink); font-size: 14px; line-height: 1.45; }
+
+.shell-tabs { position: fixed; inset-inline: 12px; inset-block-end: calc(var(--safe-bottom) + var(--shell-tabs-gap)); z-index: var(--z-chrome); display: flex; justify-content: center; gap: 2px; max-inline-size: 480px; margin-inline: auto; padding: 5px; border: 1px solid var(--t-rule); border-radius: 999px; background: var(--t-surface); box-shadow: var(--t-shadow-glass); }
+.shell-tabs a { position: relative; display: flex; min-inline-size: 44px; min-block-size: 50px; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 6px 4px; border-radius: 999px; color: var(--t-ink-soft); font-size: 12px; font-weight: 560; text-decoration: none; transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard); }
+.shell-tabs a[aria-current="page"], .shell-tabs a[aria-current="page"]:hover { color: var(--t-on-inverse); background: var(--t-surface-inverse); font-weight: 600; }
+@media (hover: hover) {
+  .shell-tabs a:hover, .shell-settings-toggle:hover, .shell-settings-links a:hover, .shell-settings-links button:hover, .shell-manage a:hover, .shell-ask:hover { background: var(--t-surface-sunken); color: var(--t-ink); }
+  .shell-venue:hover { border-color: var(--t-rule-strong); }
+  .shell-venue[data-single="true"]:hover { border-color: transparent; }
+}
+.shell-chooser { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 12px; }
+.shell-chooser a, .shell-chooser button { min-block-size: 44px; display: inline-flex; align-items: center; padding: 8px 14px; border: 1px solid var(--t-edge); border-radius: 999px; background: var(--t-surface); color: var(--t-ink); font-size: 15px; overflow-wrap: anywhere; text-decoration: none; }
+.shell-chooser p { inline-size: 100%; font-size: 15px; color: var(--t-ink-soft); }
+.shell-skip { position: absolute; inset-inline-start: 12px; inset-block-start: 8px; z-index: var(--z-toast); transform: translateY(-150%); padding: 12px 16px; border-radius: 999px; background: var(--t-primary); color: var(--t-seal-ink); }
+.shell-skip:focus { transform: none; }
+html:has(.shell-tabs) { scroll-padding-block-end: calc(var(--chrome-tabbar-total) + 24px); }
+/* The offline notice stays at the top while scrolling, so a focused field stops below it. */
+html:has(.shell-content > [data-offline]) { scroll-padding-block-start: calc(112px + var(--safe-top)); }
+.app-shell input, .app-shell textarea, .app-shell select { scroll-margin-block-end: calc(var(--chrome-tabbar-total) + 24px); }
+
+/* Phones: with a venue showing, the mark alone names the brand; Ask keeps its icon. */
+@media (max-width: 479px) {
+  .shell-workspace[data-has-venue="true"] .shell-wordmark { display: none; }
+  .shell-ask { padding: 0; inline-size: 44px; }
+  .shell-ask-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (max-width: 359px) { .shell-tabs a { font-size: 11px; padding-inline: 2px; } .shell-wordmark { display: none; } }
+
+@media (min-width: 1024px) {
+  .app-shell:has(> .shell-workspace) { display: grid; grid-template-columns: 272px minmax(0, 1fr); }
+  .app-shell:has(> .shell-workspace) > .shell-workspace { grid-column: 1; grid-row: 1; }
+  .app-shell:has(> .shell-workspace) > .shell-content { grid-column: 2; grid-row: 1; }
+  .shell-content { padding-block-end: 48px; }
+  /* The column runs the full page height; the rail inside it stays in view. */
+  .shell-workspace { border-inline-end: 1px solid var(--t-rule); }
+  .shell-rail { position: sticky; inset-block-start: 0; display: flex; flex-direction: column; gap: 20px; min-block-size: 100dvh; max-block-size: 100dvh; overflow-y: auto; overscroll-behavior: contain; padding: 24px 16px; }
+  /* Entries keep their height, so a short window scrolls the rail instead of laying them over each other. */
+  .shell-rail > * { flex-shrink: 0; }
+  .shell-bar { flex-direction: column; align-items: stretch; gap: 16px; min-block-size: 0; padding: 0; }
+  .shell-bar-spacer, .shell-settings-toggle { display: none; }
+  .shell-brand { align-self: flex-start; padding-inline: 8px; font-size: 26px; }
+  .shell-brand [data-brand-mark] { inline-size: 32px; }
+  .shell-venue { flex: none; min-block-size: 56px; padding: 8px 12px; }
+  .shell-venue-name { display: block; -webkit-line-clamp: unset; line-clamp: none; }
+  .shell-venue-detail { overflow-wrap: anywhere; white-space: normal; }
+  .shell-tabs { position: static; flex-direction: column; justify-content: flex-start; gap: 2px; max-inline-size: none; margin: 0; padding: 0; border: none; border-radius: 0; background: none; box-shadow: none; }
+  .shell-tabs a { flex: none; flex-direction: row; justify-content: flex-start; min-block-size: 44px; gap: 12px; padding: 8px 16px; font-size: 15px; }
+  .shell-ask { inline-size: 100%; justify-content: flex-start; gap: 12px; padding: 0 14px; min-block-size: 48px; }
+  .shell-chooser { flex-direction: column; flex-wrap: nowrap; padding: 0; }
+  .shell-settings, .shell-settings[data-open="false"] { position: static; display: flex; flex-shrink: 0; inline-size: auto; max-block-size: none; overflow-y: visible; margin-block-start: auto; padding: 16px 0 0; border: none; border-block-start: 1px solid var(--t-rule); border-radius: 0; background: none; box-shadow: none; }
+  .shell-notice { margin: auto 0 0; }
+  .shell-notice + .shell-settings, .shell-notice + .shell-settings[data-open="false"] { margin-block-start: 0; }
+  html:has(.shell-tabs) { scroll-padding-block-end: 24px; }
+  .app-shell input, .app-shell textarea, .app-shell select { scroll-margin-block-end: 24px; }
+}
+.app-shell:not(:has(.shell-workspace)) .shell-content { padding-block-end: 24px; }
+.app-shell:not(:has(.shell-tabs)) .shell-content { padding-block-end: 24px; }
+@media (forced-colors: active) { .shell-tabs a[aria-current="page"] { outline: 2px solid CanvasText; outline-offset: -3px; } .shell-venue-select { opacity: 0; } }

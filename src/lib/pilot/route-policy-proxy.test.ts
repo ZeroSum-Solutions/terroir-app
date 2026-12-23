@@ -21,7 +21,7 @@ describe("candidate proxy containment", () => {
   it.each([
     "/pilot",
     "/pilot/receiving",
-    "/pilot/design",
+    "/pilot/tour",
     "/api/health",
     "/api/pilot/catalog",
     "/_next/static/chunks/app.js",
@@ -272,9 +272,8 @@ describe("candidate proxy containment", () => {
   it.each([
     "src/app/pilot/page.tsx",
     "src/app/pilot/receiving/page.tsx",
-    "src/app/pilot/design/page.tsx",
     "src/app/pilot/design/red-field/page.tsx",
-    "src/app/pilot/design/ask/page.tsx",
+    "src/app/pilot/tour/page.tsx",
     "src/app/pilot/cellar/page.tsx",
     "src/app/pilot/start/page.tsx",
     "src/app/pilot/service/page.tsx",

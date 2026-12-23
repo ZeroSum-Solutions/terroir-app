@@ -5,7 +5,7 @@
  * boundary and the proxy's not-found document). Values are the DESIGN.md
  * tokens; theme-colors.test.ts fails when either side drifts.
  */
-export const THEME_COLORS = { light: "#edf0f5", dark: "#0b0e14" } as const;
+export const THEME_COLORS = { light: "#e5e5e2", dark: "#0e0d0d" } as const;
 
 export type StandalonePalette = {
   canvas: string; surface: string; ink: string; grey: string; rule: string;
@@ -15,12 +15,12 @@ export type StandalonePalette = {
 /** DESIGN.md tokens for pages that cannot load globals.css. */
 export const STANDALONE_PALETTE: { light: StandalonePalette; dark: StandalonePalette } = {
   light: {
-    canvas: THEME_COLORS.light, surface: "#f9fafc", ink: "#101520", grey: "#5a6478", rule: "#d7dde7",
-    primary: "#151922", primaryInk: "#f9fafc", focus: "#881532",
+    canvas: THEME_COLORS.light, surface: "#ffffff", ink: "#000000", grey: "#5a5856", rule: "#d2d2ce",
+    primary: "#e4290f", primaryInk: "#ffffff", focus: "#000000",
   },
   dark: {
-    canvas: THEME_COLORS.dark, surface: "#121620", ink: "#f1f4f9", grey: "#919cb0", rule: "#232a3a",
-    primary: "#f3f5f9", primaryInk: "#0b0e14", focus: "#e87893",
+    canvas: THEME_COLORS.dark, surface: "#1a1918", ink: "#f7f7f4", grey: "#a8a6a2", rule: "#2e2d2b",
+    primary: "#e4290f", primaryInk: "#000000", focus: "#ffffff",
   },
 };
 

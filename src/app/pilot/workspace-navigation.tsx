@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { LogIn, Map as MapIcon, SlidersHorizontal } from "lucide-react";
-import { LitRackMark } from "@/components/terroir-ui/lit-rack-mark";
+import { BrandMark } from "@/components/terroir-ui/brand/brand-mark";
 import { ThemeToggle } from "@/app/(app)/theme-toggle";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
@@ -96,7 +96,7 @@ export function WorkspaceNavigation() {
     && (state.kind === "signed-out" || (state.kind === "ready" && !current));
   const askAvailable = ready && isAskAvailable(pathname, contexts);
   const manage = current ? manageEntries(current) : [];
-  const ask = askAvailable ? <AskTerroirButton className="lit-rack-ask focus-ring" /> : null;
+  const ask = askAvailable ? <AskTerroirButton className="shell-ask focus-ring" /> : null;
   const choose = (next: WorkspaceContext) => {
     const href = workspaceHref(firstPath(next), next);
     if (requestWorkspaceNavigation(href)) router.push(href);
@@ -105,28 +105,28 @@ export function WorkspaceNavigation() {
 
   return (
     <>
-      <header className="lit-rack-workspace" data-has-venue={current ? "true" : "false"}>
-        <div className="lit-rack-rail">
-          <div className="lit-rack-bar">
-            <Link href="/pilot" onClick={guarded("/pilot")} className="lit-rack-brand focus-ring" aria-label="Terroir home"><LitRackMark /> <span className="lit-rack-wordmark">terroir</span></Link>
-            {current ? <VenueSwitcher contexts={contexts} current={current} onChoose={choose} /> : <span className="lit-rack-bar-spacer" />}
+      <header className="shell-workspace" data-has-venue={current ? "true" : "false"}>
+        <div className="shell-rail">
+          <div className="shell-bar">
+            <Link href="/pilot" onClick={guarded("/pilot")} className="shell-brand focus-ring" aria-label="Terroir home"><BrandMark state="arrive" /> <span className="shell-wordmark">Terroir</span></Link>
+            {current ? <VenueSwitcher contexts={contexts} current={current} onChoose={choose} /> : <span className="shell-bar-spacer" />}
             {wide ? null : ask}
             {settings.toggle}
           </div>
-          {current ? <nav aria-label="Workspace sections" className="lit-rack-tabs">
+          {current ? <nav aria-label="Workspace sections" className="shell-tabs">
             <EntryLinks entries={workEntries(current)} pathname={pathname} />
-          </nav> : contexts.length > 0 ? <nav aria-label="Choose a workspace" className="lit-rack-chooser">
+          </nav> : contexts.length > 0 ? <nav aria-label="Choose a workspace" className="shell-chooser">
             {contexts.map((context) => { const href = workspaceHref(firstPath(context), context); return <Link key={workspaceKey(context)} href={href} onClick={guarded(href)} className="focus-ring">{context.kind === "business" ? `${context.venueName} · ${context.tenantName}` : `${context.tenantName} · Personal`}</Link>; })}
-          </nav> : state.kind === "unavailable" ? <div className="lit-rack-chooser"><p>Workspace navigation is unavailable.</p><button type="button" className="focus-ring" onClick={() => setSessionRevision((value) => value + 1)}>Try again</button></div> : null}
+          </nav> : state.kind === "unavailable" ? <div className="shell-chooser"><p>Workspace navigation is unavailable.</p><button type="button" className="focus-ring" onClick={() => setSessionRevision((value) => value + 1)}>Try again</button></div> : null}
           {wide ? ask : null}
           {/* Outside the menu, which may have closed by the time the answer comes. */}
-          {signOut.problem ? <p role="alert" className="lit-rack-notice">{signOut.problem}</p> : null}
+          {signOut.problem ? <p role="alert" className="shell-notice">{signOut.problem}</p> : null}
           {settings.panel(<>
-            {manage.length > 0 ? <nav aria-label="Manage" className="lit-rack-manage">
-              <p className="lit-rack-section-label">Manage</p>
+            {manage.length > 0 ? <nav aria-label="Manage" className="shell-manage">
+              <p className="shell-section-label">Manage</p>
               <EntryLinks entries={manage} pathname={pathname} />
             </nav> : null}
-            <div className="lit-rack-settings-links">
+            <div className="shell-settings-links">
               {personalize ? <Link href={personalize} onClick={guarded(personalize)} className="focus-ring" aria-current={pathname === "/pilot/start" ? "page" : undefined}><SlidersHorizontal size={20} strokeWidth={1.75} aria-hidden="true" /><span>Personalize</span></Link> : null}
               {showTourLink ? <Link href="/pilot/tour" onClick={guarded("/pilot/tour")} className="focus-ring"><MapIcon size={20} strokeWidth={1.75} aria-hidden="true" /><span>Sample tour</span></Link> : null}
               {/* Plain link: /login is a document-only entrance. */}
@@ -134,7 +134,7 @@ export function WorkspaceNavigation() {
             </div>
             {/* Also while the venue list is being read or can't be: leaving a shared tablet never depends on it. */}
             {state.kind === "signed-out" ? null : <AccountMenu current={current} pathname={pathname} leaving={signOut.leaving} onSignOut={signOut.signOut} onFollow={guarded} />}
-            <ThemeToggle className="lit-rack-theme" />
+            <ThemeToggle className="shell-theme" />
           </>)}
         </div>
       </header>

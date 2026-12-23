@@ -62,7 +62,7 @@ describe("authenticated workspace navigation", () => {
     expect(tour.querySelector('[data-testid="global-ask-trigger"]')).toBeNull();
     expect(tour.querySelector('a[href="/pilot/tour"]')).toBeNull();
 
-    route.pathname = "/pilot/design";
+    route.pathname = "/pilot/design/red-field";
     const design = await mount();
     expect(design.innerHTML).toBe("");
   });

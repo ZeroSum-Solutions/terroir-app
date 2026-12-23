@@ -2,13 +2,8 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActionIsland } from "./action-island";
-import { CellarExplorer, SAMPLE_SHELVES } from "./cellar-explorer";
 import { PersonaOnboarding } from "./persona-onboarding";
-import { ModeSwitch } from "./mode-switch";
 import { motionTransition } from "./motion";
-import { SAMPLE_WINES } from "@/app/pilot/design/sample-data";
-import { DesignPreview } from "@/app/pilot/design/design-preview";
-import { PERSONA_STORAGE_KEY, defaultPreference } from "@/domains/personas/preferences";
 
 const reducedMotion = vi.hoisted(() => ({ value: false }));
 const layoutMotion = vi.hoisted(() => ({ complete: null as (() => void) | null, afterRender: [] as (() => void)[] }));
@@ -56,12 +51,6 @@ function button(container: ParentNode, text: string) {
   return [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.includes(text))!;
 }
 async function click(element: HTMLElement) { await act(async () => element.click()); }
-async function type(input: HTMLInputElement, value: string) {
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
 
 describe("fluid component interactions", () => {
   it("keeps current keyboard focus visible after the final island layout render without refocusing", async () => {
@@ -175,12 +164,10 @@ describe("fluid component interactions", () => {
     expect(container.querySelector<HTMLInputElement>("input")?.value).toBe("150");
   });
 
-  it("removes springs and supplies a flat accessible cellar in reduced-motion mode", async () => {
+  it("removes springs in reduced-motion mode", async () => {
     reducedMotion.value = true;
-    const { container } = await mount(<><ActionIsland label="Open" title="Example">Body</ActionIsland><CellarExplorer shelves={SAMPLE_SHELVES} wines={SAMPLE_WINES} onSelect={vi.fn()} /></>);
+    const { container } = await mount(<ActionIsland label="Open" title="Example">Body</ActionIsland>);
     expect(container.querySelector('[data-motion="none"]')).not.toBeNull();
-    expect(container.querySelector(".is-2d")).not.toBeNull();
-    expect(container.querySelector(".is-3d")).toBeNull();
     expect(motionTransition(true)).toEqual({ duration: 0 });
     expect(motionTransition(false).type).toBe("spring");
   });
@@ -214,29 +201,6 @@ describe("fluid component interactions", () => {
     expect(container.querySelector('[role="region"]')).not.toBeNull();
   });
 
-  it("lets keyboard users inspect a slot and switch between the same 3D/2D records", async () => {
-    const select = vi.fn(() => true);
-    const { container } = await mount(<CellarExplorer shelves={SAMPLE_SHELVES} wines={SAMPLE_WINES} onSelect={select} />);
-    const slot = container.querySelector<HTMLButtonElement>('[aria-label^="Shelf A, slot 1:"]')!;
-    slot.focus();
-    await click(slot);
-    expect(select).toHaveBeenCalledWith(SAMPLE_WINES[0]);
-    expect(slot.getAttribute("aria-pressed")).toBe("true");
-    await click(button(container, "Use 2D"));
-    expect(container.querySelectorAll(".terroir-cellar-slot")).toHaveLength(12);
-    expect(container.querySelector('[aria-label^="Shelf A, slot 1:"]')?.getAttribute("aria-pressed")).toBe("true");
-    expect(container.querySelector('[role="status"]')?.textContent).toContain("A1");
-  });
-
-  it("keeps the mode selection a native keyboard choice and blocks it while disabled", async () => {
-    const change = vi.fn();
-    const { container, root } = await mount(<ModeSwitch value="service" onChange={change} />);
-    await click(container.querySelector<HTMLInputElement>('input[value="collector"]')!);
-    expect(change).toHaveBeenCalledWith("collector");
-    await act(async () => root.render(<ModeSwitch value="service" onChange={change} disabled />));
-    expect(container.querySelector("fieldset")?.disabled).toBe(true);
-  });
-
   it("requires an explicit onboarding choice, preserves Back choices, and focuses each step", async () => {
     const complete = vi.fn();
     const { container } = await mount(<PersonaOnboarding onComplete={complete} />);
@@ -261,67 +225,5 @@ describe("fluid component interactions", () => {
     expect([...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map((input) => input.value)).toEqual(["service", "discovery"]);
     expect(container.querySelector("input:checked")).toBeNull();
     expect(button(container, "Continue").disabled).toBe(true);
-  });
-
-  it("opens onboarding on a first visit and rejects invalid saved role claims", async () => {
-    localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify({ ...defaultPreference("service"), serviceRole: "admin" }));
-    const { container } = await mount(<DesignPreview />);
-    expect(container.textContent).toContain("What brings you here?");
-    expect(container.querySelectorAll('input[type="radio"]:checked')).toHaveLength(1); // Header mode only; onboarding has no implicit answer.
-    expect(button(container, "Continue").disabled).toBe(true);
-  });
-
-  it("restores a valid view without onboarding and resolves a physical-bottle attempt before mode switch", async () => {
-    localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify(defaultPreference("service")));
-    const { container } = await mount(<DesignPreview />);
-    expect(container.textContent).not.toContain("What brings you here?");
-    await click(button(container, "Open sample service"));
-    await click(button(container, "Sample bottle A"));
-    const action = container.querySelector<HTMLSelectElement>('[aria-label="Sample action"]')!;
-    await act(async () => { action.value = "pour"; action.dispatchEvent(new Event("change", { bubbles: true })); });
-    const input = container.querySelector<HTMLInputElement>('[aria-label="Amount in ml"]')!;
-    await type(input, "150");
-    await click(container.querySelector<HTMLInputElement>('input[value="collector"]')!);
-    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-    await click(button(container, "Retain attempt"));
-    expect(container.textContent).toContain("The collection");
-    expect(container.textContent).toContain("Retained sample attempt for Sample bottle A: pour · 150 ml");
-    expect(JSON.parse(localStorage.getItem(PERSONA_STORAGE_KEY)!)).toEqual({ version: 1, mode: "collector", goal: "browse" });
-  });
-
-  it("keeps cellar wine selection separate from physical-bottle selection", async () => {
-    localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify({ version: 1, mode: "collector", goal: "cellar" }));
-    const { container } = await mount(<DesignPreview />);
-    const cellar = container.querySelector<HTMLElement>('[aria-label="Sample cellar explorer"]')!;
-    const first = cellar.querySelector<HTMLButtonElement>('[aria-label^="Shelf A, slot 1:"]')!;
-    const second = cellar.querySelector<HTMLButtonElement>('[aria-label^="Shelf A, slot 3:"]')!;
-    await click(first);
-    await click(button(container, "Open sample service"));
-    await click(button(container, "Sample bottle A"));
-    await click(second);
-    expect(first.getAttribute("aria-pressed")).toBe("false");
-    expect(second.getAttribute("aria-pressed")).toBe("true");
-    expect(cellar.querySelector('[role="status"]')!.textContent).toContain(SAMPLE_WINES[1].name);
-    expect(button(container, "Sample bottle A").getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("preserves a physical-bottle attempt when Escape cancels the dialog and keeps the island open", async () => {
-    localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify(defaultPreference("service")));
-    const { container } = await mount(<DesignPreview />);
-    await click(button(container, "Open sample service"));
-    await click(button(container, "Sample bottle A"));
-    const action = container.querySelector<HTMLSelectElement>('[aria-label="Sample action"]')!;
-    await act(async () => { action.value = "pour"; action.dispatchEvent(new Event("change", { bubbles: true })); });
-    const input = container.querySelector<HTMLInputElement>('[aria-label="Amount in ml"]')!;
-    await type(input, "125");
-    input.focus();
-    await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    expect(container.querySelector('[role="region"]')).not.toBeNull();
-    expect(input.value).toBe("125");
-    await click(container.querySelector<HTMLInputElement>('input[value="collector"]')!);
-    await act(async () => container.querySelector('[role="dialog"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    expect(container.querySelector('[role="dialog"]')).toBeNull();
-    expect(input.value).toBe("125");
-    expect(container.textContent).not.toContain("The collection");
   });
 });

@@ -1,5 +1,5 @@
 import Image, { type StaticImageData } from "next/image";
-import type { TourColour } from "../tour/types";
+import type { TourColour } from "../sample/types";
 import red from "./media/red.webp";
 import red2 from "./media/red2.webp";
 import rose from "./media/rose.webp";

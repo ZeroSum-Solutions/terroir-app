@@ -21,7 +21,7 @@ function PeriodChoice({ days, onChange }: { days: WindowDays; onChange: (days: W
         // The ring sits outside the pill: drawn inside, it is the same colour as the chosen one and can't be seen.
         <button key={option} type="button" aria-pressed={days === option} onClick={() => onChange(option)}
           className={`min-h-11 rounded-pill px-3.5 text-body-sm font-medium tracking-tight transition-colors duration-150 focus-ring ${days === option
-            ? "[background:var(--t-merlot-gradient)] text-white [box-shadow:var(--t-shadow-merlot)]" : "text-ink-soft hover:bg-surface/80 hover:text-ink"}`}>
+            ? "bg-primary text-seal-ink" : "text-ink-soft hover:bg-surface/80 hover:text-ink"}`}>
           {option} days
         </button>
       ))}

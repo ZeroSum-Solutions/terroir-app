@@ -3,7 +3,7 @@
 import { animate, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTerroirReducedMotion } from "@/components/terroir-ui/use-reduced-motion";
-import type { TourWine } from "../tour/types";
+import type { TourWine } from "../sample/types";
 import { Bottle, photoFor } from "./bottle";
 import { bottles, ripeness, stateAt, windowWords, yearRange } from "./model";
 import { RedButton } from "./parts";

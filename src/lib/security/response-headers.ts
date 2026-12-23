@@ -22,7 +22,7 @@ export const NON_PAGE_CSP =
  */
 export const OFFLINE_WORKER_CSP = `${NON_PAGE_CSP}; connect-src 'self'`;
 export const OFFLINE_PAGE_CSP =
-  `${NON_PAGE_CSP}; style-src 'sha256-0B+XbrQwOWqynF5tUab+427aNYJEi2bM516EfbI031Q='`;
+  `${NON_PAGE_CSP}; style-src 'sha256-TPBSy9g1RrbtiK2R4wlCgPgyS85yG9rW8np+VBQll9A='`;
 /** Exact addresses. next.config.ts lists them after the shared policy; the later entry wins. */
 export const OFFLINE_FILE_POLICIES = [
   { source: "/sw.js", policy: OFFLINE_WORKER_CSP },

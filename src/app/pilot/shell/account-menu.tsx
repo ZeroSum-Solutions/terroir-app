@@ -83,9 +83,9 @@ export function AccountMenu({ current, pathname, leaving, onSignOut, onFollow }:
 
   return (
     <section aria-label="Account">
-      <p className="lit-rack-section-label">Signed in as</p>
+      <p className="shell-section-label">Signed in as</p>
       <p data-testid="signed-in-email" className="px-sm pb-3xs text-body-sm text-ink wrap-anywhere">{whoText(state)}</p>
-      <div className="lit-rack-settings-links">
+      <div className="shell-settings-links">
         <Link href={href} onClick={onFollow(href)} aria-current={pathname === ACCOUNT_PATH ? "page" : undefined} className="focus-ring">
           <UserRound size={20} strokeWidth={1.75} aria-hidden="true" /><span>Account</span>
         </Link>

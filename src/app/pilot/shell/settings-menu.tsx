@@ -6,7 +6,7 @@ import { Settings, X } from "lucide-react";
 /**
  * Settings sit last. On a phone they fold behind one header button so the
  * work keeps the screen; from 1024px the panel is always shown at the foot of
- * the sidebar and the button is hidden (lit-rack.css). The hook keeps the two
+ * the sidebar and the button is hidden (shell.css). The hook keeps the two
  * halves in step while the shell places them apart.
  */
 export function useSettingsMenu(resetKey: string) {
@@ -45,7 +45,7 @@ export function useSettingsMenu(resetKey: string) {
     <button
       ref={toggleRef}
       type="button"
-      className="lit-rack-settings-toggle focus-ring"
+      className="shell-settings-toggle focus-ring"
       aria-expanded={open}
       aria-controls={panelId}
       aria-label="Settings"
@@ -55,7 +55,7 @@ export function useSettingsMenu(resetKey: string) {
     </button>
   );
   const panel = (children: ReactNode) => (
-    <div ref={panelRef} id={panelId} className="lit-rack-settings" data-open={open ? "true" : "false"}>
+    <div ref={panelRef} id={panelId} className="shell-settings" data-open={open ? "true" : "false"}>
       {children}
     </div>
   );

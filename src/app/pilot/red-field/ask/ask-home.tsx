@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { useState } from "react";
 import { useTerroirReducedMotion } from "@/components/terroir-ui/use-reduced-motion";
 import { cn } from "@/lib/utils";
-import type { TourWine } from "../../tour/types";
+import type { TourWine } from "../../sample/types";
 import { Bottle, photoFor, SHELF, SHELF_HEIGHT } from "../bottle";
 import { ASK_PERSONAS, dish, PERSONA_ORDER, type AskPersona, type Opening } from "./ask-model";
 
