@@ -13,12 +13,14 @@ import { useVenueAbility } from "../service/venue-access";
 import { useWorkspaceAccess } from "../service/workspace-access";
 import { recordRecentCountEntry, type RecentCountEntry } from "./count-fast-entry";
 import { captureFrozenCountPrestate, recoverFrozenCount } from "./count-frozen-recovery";
-import { countFormTails } from "./count-lines";
+import { countGroupLines, countGroupTails, sealedTargetsFor, stockFacts, type CountGroupLine } from "./count-groups";
 import { countLines, countProgress, countReviewKey, filterCountLines, readCountReviews, readCountReviewSnapshot, retainCountReviewSnapshot, type CountView } from "./count-progress";
 import { createCountRequestGuard, recoveryMessage } from "./count-request-guard";
 import { groupWalkByPlace, summarizeCountWalk } from "./count-walk";
 import type { CountEndStatus } from "./count-walk-summary";
 import { useCountObservations } from "./use-count-observations";
+
+const memberKeys = (lines: readonly CountGroupLine[]) => lines.flatMap(line => line.members.map(member => member.key));
 
 /** Everything the count screen knows and does: saved numbers, ticks, the walk, sending and recovery. No markup. */
 export function useCountWorkspace(data: StockWorkspace, refresh: () => void, readState: AvailabilityReadState) {
@@ -37,7 +39,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
   const [archiveGate,setArchiveGate]=useState<{binding:string|null;state:"unverified"|"absent"|"present"|"error";snapshot?:CountConflictSnapshot}>({binding:null,state:"unverified"});
   const retainedRaw = useRef<string | null>(null);
   const restoreConfirmed = useRef(true);
-  const reviewToInvalidate = useRef<string | null>(null);
+  const reviewToInvalidate = useRef<string[] | null>(null);
   const [reviewsReady, setReviewsReady] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [place, setPlace] = useState("");
@@ -151,7 +153,8 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     return () => window.removeEventListener("terroir:workspace-navigation", guard);
   }, [form, currentFormRetained]);
   const reviewBinding = form ? countReviewKey(form) + JSON.stringify(form.session) : null;
-  const lines = form ? countLines(form, reviewsReady === reviewBinding ? reviews : {}) : [];
+  const facts = useMemo(() => stockFacts(data), [data]);
+  const lines = form ? countGroupLines(countLines(form, reviewsReady === reviewBinding ? reviews : {}), new Map(form.session.bottles.map(bottle => [bottle.bottleId, bottle.lotId])), facts) : [];
   const progress = countProgress(lines);
   const visibleLines = filterCountLines(lines, query, place, view);
   const visibleKeys = new Set(visibleLines.map(line => line.key));
@@ -187,33 +190,35 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
     };
     window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed);
   }, [form, data.actorUserId, scope,identityCurrent,setReviews]);
-  function review(key: string, checked: boolean) {
+  /** One tick covers every saved lot behind the given lines, in one write. */
+  function review(targets: readonly CountGroupLine[], checked: boolean) {
     if (!form || reviewLocked || recorded || reviewsReady !== reviewBinding || !archiveCurrent()) return;
     try {
       if (!currentFormRetained() || isCountSessionRetired(operationStorage(), data.actorUserId, scope, form.session.sessionId)) throw new Error("stale_or_retired_form");
-      setReviews(retainCountReviewSnapshot(operationStorage(), form, key, checked));
+      setReviews(retainCountReviewSnapshot(operationStorage(), form, memberKeys(targets), checked));
       setNotice({ message: "Tick saved. Stock hasn’t changed.", tone: "retained" });
     } catch { setStorageBlocked(true); setNotice({ message: "The tick couldn’t be saved. Reload the page before recording.", tone: "risk" }); }
   }
-  function update(kind: "openTargets" | "sealedTargets", id: string, value: string) {
+  function update(line: CountGroupLine, value: string) {
     if (!form || locked || recorded || !archiveCurrent()) return;
     if (!currentFormEditableRetained()) { setStorageBlocked(true); setNotice({ message: "This count changed or was closed in another tab. Reload the page before changing it.", tone: "risk" }); return; }
     editEpoch.current += 1;
-    const next = { ...form, [kind]: { ...form[kind], [id]: value } };
+    const next = line.kind === "bottle" ? { ...form, openTargets: { ...form.openTargets, [line.id]: value } }
+      : { ...form, sealedTargets: { ...form.sealedTargets, ...sealedTargetsFor(line, value) } };
     const saved = saveCountFormAgainst(operationStorage(), next, retainedRaw.current);
-    const line = countLines(next, {}).find(line => line.kind === (kind === "openTargets" ? "bottle" : "lot") && (line.kind === "bottle" ? line.id === id : `${line.id}:${line.locationId}` === id));
-    reviewToInvalidate.current = line?.key ?? null;
+    // Every lot of the line loses its tick, also a lot whose own number stayed the same.
+    const keys = memberKeys([line]);
+    reviewToInvalidate.current = keys;
     if (saved) retainedRaw.current = JSON.stringify(next);
     let reviewSaved = saved;
     if (saved) {
       try {
-        if (!line) throw new Error("missing_line");
-        setReviews(retainCountReviewSnapshot(operationStorage(), next, line.key, false));
+        setReviews(retainCountReviewSnapshot(operationStorage(), next, keys, false));
         reviewToInvalidate.current = null;
       } catch { reviewSaved = false; }
     }
     setForm(next,saved?JSON.stringify(next):null); setStorageBlocked(!reviewSaved);
-    if (line) setRecent(previous => ({ sessionId: form.session.sessionId, entries: recordRecentCountEntry(previous.sessionId === form.session.sessionId ? previous.entries : [], { key: line.key, wine: line.wine, place: line.location, value, unit: line.kind === "bottle" ? "ml" : "pkg" }) }));
+    setRecent(previous => ({ sessionId: form.session.sessionId, entries: recordRecentCountEntry(previous.sessionId === form.session.sessionId ? previous.entries : [], { key: line.key, wine: line.wine, place: line.location, value, unit: line.kind === "bottle" ? "ml" : "pkg" }) }));
     setNotice({ message: reviewSaved ? "Saved on this device. Stock doesn’t change until you record the count." : "This device couldn’t save that number, so the count can’t be recorded yet. Try saving again.", tone: reviewSaved ? "retained" : "risk" });
   }
   function retryRetaining() {
@@ -316,7 +321,7 @@ export function useCountWorkspace(data: StockWorkspace, refresh: () => void, rea
       operation.abandonRejected();
     } catch { setStorageBlocked(true); setNotice({ message: "The count plan couldn’t be updated. The earlier attempt is unchanged.", tone: "risk" }); }
   }
-  const tails = countFormTails(form);
+  const tails = countGroupTails(lines);
   const recentEntries = form && recent.sessionId === form.session.sessionId
     ? recent.entries.flatMap(entry => { const line = lines.find(item => item.key === entry.key); return line ? [{ ...entry, value: line.value, tail: tails.get(entry.key) }] : []; }) : [];
   const step: 1 | 2 | 3 = !form ? 1 : recorded || progress.complete ? 3 : 2;

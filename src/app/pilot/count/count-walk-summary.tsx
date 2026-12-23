@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountLine, CountView } from "./count-progress";
 import { parseWholeCount } from "./count-fast-entry";
+import { focusCountInput } from "./focus-count-input";
 import { findNextUnreviewed, orderCountWalk, summarizeCountWalk, type CountWalkPlace } from "./count-walk";
 import { differenceWords, plural } from "../service/service-words";
 
@@ -15,13 +16,6 @@ function invalidWords({ kind, value, max }: CountLine): string {
 }
 
 export const VIEW_NAMES: Record<CountView, string> = { all: "Everything", remaining: "Not checked yet", discrepancies: "Different from expected" };
-
-function focusCountInput(key: string): boolean {
-  const target = [...document.querySelectorAll<HTMLInputElement>("input[data-count-key]")].find(input => input.dataset.countKey === key);
-  if (!target || target.disabled) return false;
-  target.focus();
-  return document.activeElement === target;
-}
 
 /** Plain-language list of the filters that currently hide a line. */
 function activeFilters(query: string, place: string, view: CountView): string {

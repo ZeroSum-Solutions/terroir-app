@@ -1,12 +1,13 @@
 "use client";
 import { useWorkspaceAccess } from "../service/workspace-access";
-import { startTransition, useEffect, useState } from "react";
+import { startTransition, useEffect, useMemo, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
-import { createCountPlan, countPlanCoverage, type CountPlan } from "@/domains/custody/count-plan";
+import { createCountPlan, type CountPlan } from "@/domains/custody/count-plan";
 import { readCountPlan, saveCountPlan, replaceResolvedCountPlan } from "@/domains/custody/count-plan-recovery";
 import { countSelectorKeys, type ExactCountSelector } from "@/domains/custody/count-selector";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { operationStorage } from "../service/use-physical-operation";
+import { identityDetails, stockFacts, type StockFacts } from "./count-groups";
 import { plural, timeInSentence, shortRef } from "../service/service-words";
 
 const REASONS: Record<string, string> = {
@@ -17,17 +18,34 @@ const REASONS: Record<string, string> = {
 };
 const STATUS: Record<string, string> = { planned: "ready to start", active: "in progress", complete: "done", retired: "set aside", rejected: "not recorded" };
 type Target = CountPlan["targets"][number];
-function targetState(target: Target, included: ReadonlySet<string>): string {
-  if (target.disposition === "planned") return included.has(target.key) ? "In this part" : "In another part";
-  return "Can’t be counted here";
+/** One line to count: an open bottle, or every delivery of one package at one place that is in the same part. */
+type PlanLine = { targets: Target[]; part: number | null; quantity: number; details: string };
+/** The saved plan names lots one by one. Current stock says which are the same package; a lot it no longer has stays on its own. */
+function planLines(plan: CountPlan, facts: StockFacts): PlanLine[] {
+  const parts = new Map(plan.slices.flatMap(slice => countSelectorKeys(slice.selector).map(key => [key, slice.index] as const)));
+  const lines = new Map<string, PlanLine>();
+  for (const target of plan.targets) {
+    // Left out: a sealed bottle is already in its place's sealed total, and a finished one has nothing to count.
+    if (target.disposition === "excluded") continue;
+    const identity = facts.identities.get(target.lotId), part = parts.get(target.key) ?? null;
+    const key = target.kind === "lot" && part !== null && identity ? `${part}:${identity.packageId}:${target.custodyLocationId}` : target.key;
+    const line = lines.get(key);
+    if (line) { line.targets.push(target); line.quantity += target.quantity; }
+    else lines.set(key, { targets: [target], part, quantity: target.quantity, details: identity ? identityDetails(identity) : "" });
+  }
+  return [...lines.values()];
 }
-const expected = (target: Target) => target.kind === "bottle" ? `${target.quantity} ml expected` : `${plural(target.quantity, "sealed bottle")} expected`;
+function lineState(line: PlanLine, current: number | undefined): string {
+  return line.part === null ? "Can’t be counted here" : line.part === current ? "In this part" : "In another part";
+}
+const expected = (line: PlanLine) => line.targets[0].kind === "bottle" ? `${line.quantity} ml expected` : `${plural(line.quantity, "sealed bottle")} expected`;
 
 export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorkspace; disabled: boolean;
   begin: (selector: ExactCountSelector, operationKey: string, expectedRaw: string) => void }) {
   const accessCurrent = useWorkspaceAccess();
   const [state, setState] = useState<{ plan: CountPlan; raw: string | null } | null>(null);
   const [error, setError] = useState("");
+  const facts = useMemo(() => stockFacts(data), [data]);
   useEffect(() => {
     try {
       const saved = readCountPlan(operationStorage(), data.actorUserId, data.scope);
@@ -50,25 +68,26 @@ export function CountSlicePlanner({ data, disabled, begin }: { data: StockWorksp
     } catch { setError("Finish or set aside every part before planning a new count. Nothing was changed."); }
   }
   if (!state || error) return <p role="status" className="text-control text-risk-ink">{error || "Loading the count plan…"}</p>;
-  const { plan } = state; const coverage = countPlanCoverage(plan); const slice = plan.slices[plan.currentIndex];
-  const included = new Set(slice ? countSelectorKeys(slice.selector) : []);
-  const skipped = coverage.unsupported;
-  // Left out of the list: a sealed bottle is already in its place's sealed total, and a finished one has nothing to count.
-  const lines = plan.targets.filter(target => target.disposition !== "excluded");
+  const { plan } = state; const slice = plan.slices[plan.currentIndex];
+  const lines = planLines(plan, facts), countable = lines.filter(line => line.part !== null);
+  const included = countable.filter(line => line.part === slice?.index).length, skipped = lines.length - countable.length;
+  const counted = countable.filter(line => plan.slices[line.part!].status === "complete").length;
   return <section aria-label="Count plan" className="space-y-md rounded-card border border-rule bg-surface p-md shadow-card">
     <h3 className="font-serif text-subheading">Start a count</h3>
-    {slice ? <p className="text-body-lg">Part {slice.index + 1} of {plan.slices.length} · {plural(included.size, "line")} · {STATUS[slice.status] ?? slice.status}</p>
+    {slice ? <p className="text-body-lg">Part {slice.index + 1} of {plan.slices.length} · {plural(included, "line")} · {STATUS[slice.status] ?? slice.status}</p>
       : <p role="status" className="text-control">{plan.slices.length ? "Every part of this count is done or set aside." : "Nothing here can be counted yet."}</p>}
-    <p className="text-control">{coverage.counted} of {plural(coverage.planned, skipped ? "countable line" : "line")} counted so far. Stock as of {timeInSentence(plan.observedAt)}.</p>
-    <p className="text-control text-ink-soft">{plan.slices.length > 1 ? "Larger stock is counted in parts of up to 100 lines, and each part is recorded on its own. " : ""}{skipped ? `${plural(skipped, "line")} can’t be counted here and ${skipped === 1 ? "stays" : "stay"} uncounted, so this isn’t a count of the whole venue.` : "This covers every open and sealed bottle Terroir has on record here."} Refreshing the page keeps this plan.</p>
+    <p className="text-control">{counted} of {plural(countable.length, skipped ? "countable line" : "line")} counted so far. Stock as of {timeInSentence(plan.observedAt)}.</p>
+    <p className="text-control text-ink-soft">{plan.slices.length > 1 ? "Larger stock is counted in parts, place by place, and each part is recorded on its own. " : ""}{skipped ? `${plural(skipped, "line")} can’t be counted here and ${skipped === 1 ? "stays" : "stay"} uncounted, so this isn’t a count of the whole venue.` : "This covers every open and sealed bottle Terroir has on record here."} Refreshing the page keeps this plan.</p>
     {slice && <><label className="flex min-h-11 items-center gap-sm text-control"><input type="checkbox" data-count-slice-review checked={slice.reviewed} disabled={disabled || slice.status !== "planned"} onChange={event => review(event.target.checked)} />{skipped ? "I looked over what’s in this part and what isn’t counted." : "I looked over what’s in this part."}</label>
-      <PressButton tone="primary" disabled={disabled || !slice.reviewed || state.raw === null || slice.status !== "planned"} onClick={() => { if (accessCurrent() && state.raw) begin(slice.selector, slice.beginOperationKey, state.raw); }}>Start counting ({plural(included.size, "line")})</PressButton></>}
+      <PressButton tone="primary" disabled={disabled || !slice.reviewed || state.raw === null || slice.status !== "planned"} onClick={() => { if (accessCurrent() && state.raw) begin(slice.selector, slice.beginOperationKey, state.raw); }}>Start counting ({plural(included, "line")})</PressButton></>}
     {!slice && <PressButton disabled={disabled} onClick={replan}>Plan a new count from current stock</PressButton>}
     <details className="text-control"><summary className="min-h-11 cursor-pointer py-sm focus-ring">What’s in this count ({plural(lines.length, "line")})</summary>
-      <div className="space-y-sm">{lines.map(target => <article key={target.key} className="min-w-0 rounded-card border border-rule p-sm text-control">
-        <p>{target.label}</p><p>{expected(target)} · {targetState(target, included)}</p>
-        <p className="text-ink-soft">{REASONS[target.reason] ?? target.reason}</p><p className="font-mono text-ink-soft">Ref {shortRef(target.bottleId ?? target.lotId)}</p>
-      </article>)}</div>
+      <div className="space-y-sm">{lines.map(line => { const target = line.targets[0]; return <article key={target.key} className="min-w-0 rounded-card border border-rule p-sm text-control">
+        <p>{target.label}</p>{line.details ? <p>{line.details}</p> : null}<p>{expected(line)} · {lineState(line, slice?.index)}</p>
+        <p className="text-ink-soft">{REASONS[target.reason] ?? target.reason}</p>
+        {line.targets.length > 1 ? <p className="text-ink-soft">{plural(line.targets.length, "delivery", "deliveries")}, counted together.</p>
+          : <p className="font-mono text-ink-soft">Ref {shortRef(target.bottleId ?? target.lotId)}</p>}
+      </article>; })}</div>
     </details>
   </section>;
 }

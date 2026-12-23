@@ -4,7 +4,6 @@ import Link from "next/link";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import type { CustodyScope } from "@/domains/custody/contract";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
-import { countLotTargetKey, type CountForm } from "@/domains/custody/count-form";
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { OperationRecovery } from "../service/operation-recovery";
@@ -12,12 +11,13 @@ import { scopeQuery } from "../service/physical-client-api";
 import { plural } from "../service/service-words";
 import { AccessNote } from "../service/venue-access";
 import { CountRecentStrip } from "./count-fast-entry-controls";
-import { CountBottleLine, CountLotLine } from "./count-lines";
-import type { CountLine } from "./count-progress";
+import type { CountGroupLine } from "./count-groups";
+import { CountLineCard } from "./count-lines";
 import { ArchiveBlockedPanel, ConflictingObservations, FrozenAttemptPanel } from "./count-recovery-panels";
 import { COUNT_HEADING_ID, CountProgressPanel, CountSessionCard, CountSteps } from "./count-session-view";
 import { CountSlicePlanner } from "./count-slice-planner";
 import { CountEndSummary, CountPlaceGroup, CountWalkControls } from "./count-walk-summary";
+import { CountZeroFold, nothingExpected } from "./count-zero-fold";
 import { useCountWorkspace } from "./use-count-workspace";
 
 /** The count screen. `panels` renders the sections that sit beside a count, such as sales records; the scope it gets keeps its identity across renders. */
@@ -26,10 +26,14 @@ export function CountWorkspace({ data, refresh, readState, panels }: { data: Sto
   const { scope, form, formReady, retired, storageBlocked, unsupportedForm, recorded, locked, reviewLocked, ability, canAct, operation, countAttempt,
     attemptMismatch, archiveBlocked, conflictingForm, notice, setNotice, step, status, lines, progress, visibleLines, visibleKeys, walkGroups, walkPlaces,
     tails, recentEntries, query, setQuery, place, setPlace, view, setView, currentFormRetained, review, update } = count;
-  function lineSection(form: CountForm, line: CountLine) {
-    const props = { form, line, tail: tails.get(line.key)!, sameName: lines.some(other => other.key !== line.key && other.wine === line.wine && other.location === line.location), inputDisabled: locked || recorded, reviewDisabled: reviewLocked || recorded || !line.valid || !formReady, onReview: (checked: boolean) => review(line.key, checked) };
-    return line.kind === "bottle" ? <CountBottleLine key={line.id} {...props} onValue={value => update("openTargets", line.id, value)} />
-      : <CountLotLine key={`${line.id}:${line.locationId}`} {...props} onValue={value => update("sealedTargets", countLotTargetKey({ lotId: line.id, custodyLocationId: line.locationId }), value)} />;
+  const lineSection = (line: CountGroupLine) => <CountLineCard key={line.key} line={line} tail={tails.get(line.key)!}
+    sameName={lines.some(other => other.key !== line.key && other.wine === line.wine && other.location === line.location)} inputDisabled={locked || recorded}
+    reviewDisabled={reviewLocked || recorded || !line.valid || !formReady} onReview={checked => review([line], checked)} onValue={value => update(line, value)} />;
+  function placeSections(location: string, placeLines: CountGroupLine[]) {
+    const zero = placeLines.filter(nothingExpected);
+    return <>{placeLines.filter(line => !nothingExpected(line)).map(lineSection)}
+      {zero.length ? <CountZeroFold location={location} lines={zero} open={query.trim() !== "" || view !== "all"} reviewDisabled={reviewLocked || recorded || !formReady}
+        onReview={review}>{zero.map(lineSection)}</CountZeroFold> : null}</>;
   }
   const serviceHref = `/pilot/service${scopeQuery({ businessId: scope.tenantId, venueId: scope.venueId })}`;
   const canOpenService = ability.state === "denied" ? Boolean(ability.capabilities?.service) : ability.state !== "allowed" || ability.capabilities?.service !== false;
@@ -44,7 +48,7 @@ export function CountWorkspace({ data, refresh, readState, panels }: { data: Sto
     <CountProgressPanel lines={lines} progress={progress} shown={visibleLines.length} query={query} place={place} view={view} onQuery={setQuery} onPlace={setPlace} onView={setView}>
       <CountWalkControls key={form.session.sessionId} lines={lines} visibleKeys={visibleKeys} query={query} place={place} view={view} disabled={locked || recorded} onView={setView} onClearFilters={() => { setQuery(""); setPlace(""); setView("all"); }} />
     </CountProgressPanel><CountRecentStrip key={form.session.sessionId} entries={recentEntries} visibleKeys={visibleKeys} disabled={locked || recorded} />
-    <form className="mt-md space-y-md" onSubmit={event => event.preventDefault()}>{walkGroups.map(group => <CountPlaceGroup key={group.location} location={group.location} progress={walkPlaces.get(group.location)}>{group.lines.map(line => lineSection(form, line))}</CountPlaceGroup>)}<CountEndSummary lines={lines} tails={tails} status={status} /></form>
+    <form className="mt-md space-y-md" onSubmit={event => event.preventDefault()}>{walkGroups.map(group => <CountPlaceGroup key={group.location} location={group.location} progress={walkPlaces.get(group.location)}>{placeSections(group.location, group.lines)}</CountPlaceGroup>)}<CountEndSummary lines={lines} tails={tails} status={status} /></form>
       {canAct && !retired && !recorded ? <section aria-label="Finish the count" className="mt-md rounded-card border border-rule bg-surface shadow-card p-md"><h3 className="font-serif text-subheading">Record the count</h3><p className="mt-xs text-control">Recording sets stock to what you counted, for every line in this count. If stock changed after the count started, nothing is recorded and you&rsquo;ll be told.</p>{!progress.complete ? <p className="mt-xs text-control text-ink-soft">Tick every line first: {plural(progress.remaining, "line")} still to check{progress.invalid ? `, ${plural(progress.invalid, "line")} need a number` : ""}.</p> : null}<PressButton type="button" className="mt-md" tone="primary" busy={operation.busy} disabled={locked || recorded || !progress.complete || !formReady} onClick={() => void count.submit()}>Record count</PressButton></section> : null}
     {canAct ? <PressButton className="mt-md" disabled={operation.pending || operation.busy || archiveBlocked} onClick={count.newSession}>{retired ? "Clear this closed count" : recorded ? "Start another count" : "Discard this count and start over"}</PressButton> : null}</section>}
     {panels(scope)}

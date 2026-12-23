@@ -6,7 +6,9 @@ import type { RecoveryStorage } from "@/domains/custody/physical-recovery";
 /** Names used when a saved count has no display name for a line. */
 export const OPEN = "Open bottle", SEALED = "Sealed bottles", PLACE = "Place not named";
 export type CountLine = { key: string; id: string; kind: "bottle" | "lot"; locationId: string; location: string;
-  wine: string; value: string; expected: number; max: number; valid: boolean; reviewed: boolean; difference: number | null };
+  wine: string; value: string; expected: number; max: number; valid: boolean; reviewed: boolean; difference: number | null;
+  /** More text a search matches, such as the ids of every delivery behind a grouped line. */
+  search?: string };
 export type CountReviews = Record<string, string>;
 const reviewSchema = z.strictObject({ version: z.literal(1), actorUserId: custodyId, scope: custodyScopeSchema,
   sessionId: custodyId, snapshot: z.string(), reviewed: z.record(z.string(), z.string().max(10)) });
@@ -41,14 +43,17 @@ export function clearCountReviewsAgainst(storage:RecoveryStorage|null,form:Count
  storage.setItem(expected.key,raw);if(storage.getItem(expected.key)!==raw)throw new Error("review_not_retained");return intended;
 }
 export function readCountReviews(storage: RecoveryStorage | null, form: CountForm): CountReviews {return {...readCountReviewSnapshot(storage,form).reviewed};}
-/** Fresh merge and synchronous readback keep an older rendered review map from erasing another tab's marks. */
-export function retainCountReviewSnapshot(storage: RecoveryStorage | null, form: CountForm, key: string, checked: boolean): CountReviewSnapshot {
+/** Fresh merge and synchronous readback keep an older rendered review map from erasing another tab's marks. Several keys are ticked in one write, or not at all. */
+export function retainCountReviewSnapshot(storage: RecoveryStorage | null, form: CountForm, key: string | readonly string[], checked: boolean): CountReviewSnapshot {
   if (!storage) throw new Error("review_storage_unavailable");
   const previous = readCountReviews(storage, form);
-  const line = countLines(form, previous).find(line => line.key === key);
-  if (!line || (checked && !line.valid)) throw new Error("invalid_review");
+  const lines = new Map(countLines(form, previous).map(line => [line.key, line])), keys = typeof key === "string" ? [key] : key;
   const reviewed = { ...previous };
-  if (checked) reviewed[key] = line.value; else delete reviewed[key];
+  for (const item of keys) {
+    const line = lines.get(item);
+    if (!line || (checked && !line.valid)) throw new Error("invalid_review");
+    if (checked) reviewed[item] = line.value; else delete reviewed[item];
+  }
   const raw = JSON.stringify(reviewSchema.parse({ version: 1, actorUserId: form.actorUserId, scope: form.session.scope,
     sessionId: form.session.sessionId, snapshot: snapshot(form), reviewed }));
   const intended=reviewToken(form,raw,reviewed);
@@ -87,9 +92,9 @@ export function countProgress(lines: CountLine[]) {
     invalid: lines.filter(line => !line.valid).length, complete: lines.length > 0 && reviewed === lines.length && lines.every(line => line.valid) };
 }
 export type CountView = "all" | "remaining" | "discrepancies";
-export function filterCountLines(lines: CountLine[], query: string, location: string, view: CountView) {
+export function filterCountLines<T extends CountLine>(lines: readonly T[], query: string, location: string, view: CountView): T[] {
   const normalized = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const q = normalized(query.trim());
-  return lines.filter(line => (!location || line.location === location) && normalized(`${line.wine} ${line.location} ${line.id}`).includes(q)
+  return lines.filter(line => (!location || line.location === location) && normalized(`${line.wine} ${line.location} ${line.id} ${line.search ?? ""}`).includes(q)
     && (view === "all" || view === "remaining" && !line.reviewed || view === "discrepancies" && line.difference !== null && line.difference !== 0));
 }

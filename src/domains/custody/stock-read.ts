@@ -17,6 +17,8 @@ export const stockLotSchema = z.strictObject({
   lotId: custodyId, tenantId: custodyId, venueId: custodyId, custodyLocationId: custodyId,
   locationLabel: placeNameLength, packageCount: wholeMl,
   packageVolumeMl: wholeMl.min(1), materializedCount: wholeMl, identity: stockIdentitySchema,
+  /** When the delivery arrived. Left out by a read that doesn't carry it. */
+  receivedAt: z.string().datetime({ offset: true }).optional(),
 }).refine((row) => row.packageVolumeMl === row.identity.volumeMl);
 export const stockObservationSchema = z.strictObject({
   startedAt: z.string().datetime({ offset: true }), completedAt: z.string().datetime({ offset: true }),

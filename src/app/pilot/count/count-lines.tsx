@@ -1,51 +1,32 @@
 import { differenceWords, plural } from "../service/service-words";
-import { countLotTargetKey, type CountForm } from "@/domains/custody/count-form";
-import { OPEN, PLACE, SEALED, type CountLine } from "./count-progress";
-import { CountObservationFields, countTails } from "./count-observation-fields";
+import type { CountGroupLine } from "./count-groups";
+import { CountObservationFields } from "./count-observation-fields";
 
-function wholeTarget(value: string | undefined): number {
-  if (value === undefined || !/^[0-9]{1,10}$/.test(value)) throw new Error("invalid_target");
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed)) throw new Error("invalid_target");
-  return parsed;
-}
 /** "Expected 6 sealed bottles · 2 bottles more than expected", in words rather than a signed number. */
-function expectation(value: string | undefined, expected: number, unit: "ml" | "bottle"): string {
-  const wanted = unit === "ml" ? `${expected} ml` : plural(expected, "sealed bottle");
-  try { return `Expected ${wanted} · ${differenceWords(wholeTarget(value), expected, unit)}`; } catch { return `Expected ${wanted} · enter a whole number to compare`; }
+function expectation(line: CountGroupLine): string {
+  const unit = line.kind === "bottle" ? "ml" : "bottle";
+  const wanted = unit === "ml" ? `${line.expected} ml` : plural(line.expected, "sealed bottle");
+  return `Expected ${wanted} · ${/^[0-9]{1,10}$/.test(line.value) ? differenceWords(Number(line.value), line.expected, unit) : "enter a whole number to compare"}`;
+}
+/** Says that one number covers several deliveries, and where a difference goes. */
+function spreadWords(line: CountGroupLine): string {
+  const how = line.deliveryOrderKnown ? ": missing bottles come off the oldest delivery first, and extra ones go on the newest" : "";
+  return `Counted together from ${plural(line.members.length, "delivery", "deliveries")}. If your number differs, Terroir spreads the difference across them${how}.`;
 }
 
-/** Shortest unique ID tails for every line in the cutoff, so accessible names never repeat. */
-export function countFormTails(form: CountForm | null): Map<string, string> {
-  if (!form) return new Map<string, string>();
-  return countTails([...form.session.bottles.map(bottle => { const row = form.session.display?.bottles.find(item => item.bottleId === bottle.bottleId);
-    return { key: `bottle:${bottle.bottleId}`, name: `bottle ${row?.wineName ?? OPEN} at ${row?.locationLabel ?? PLACE}`, parts: [bottle.bottleId] }; }),
-    ...form.session.lots.map(lot => { const row = form.session.display?.lots.find(item => item.lotId === lot.lotId && item.custodyLocationId === lot.custodyLocationId);
-      return { key: `lot:${lot.lotId}:${lot.custodyLocationId}`, name: `lot ${row?.wineName ?? SEALED} at ${row?.locationLabel ?? PLACE}`, parts: [lot.lotId, lot.custodyLocationId] }; })]);
-}
-
-type LineProps = {
-  form: CountForm; line: CountLine; tail: string; sameName: boolean; inputDisabled: boolean; reviewDisabled: boolean;
+/** Wine, what tells it apart, then place. The short ref, shown only when needed, keeps two lines that still read alike apart. */
+export function CountLineCard({ line, tail, sameName, inputDisabled, reviewDisabled, onValue, onReview }: {
+  line: CountGroupLine; tail: string; sameName: boolean; inputDisabled: boolean; reviewDisabled: boolean;
   onValue: (value: string) => void; onReview: (checked: boolean) => void;
-};
-
-/** Wine, then place. The short ref, shown only when needed, keeps two lines with the same wine and place apart. */
-function LineHead({ wine, place, tail }: { wine: string; place: string; tail?: string }) {
-  return <><p className="break-words font-serif text-body-lg">{wine}</p><p className="break-words text-control text-ink-soft">{place}{tail ? ` · ref ${tail}` : ""}</p></>;
-}
-
-export function CountBottleLine({ form, line, tail, sameName, inputDisabled, reviewDisabled, onValue, onReview }: LineProps) {
-  const bottle = form.session.bottles.find(item => item.bottleId === line.id)!;
-  const row = form.session.display?.bottles.find((item) => item.bottleId === bottle.bottleId);
-  const wine = row?.wineName ?? OPEN, place = row?.locationLabel ?? PLACE;
-  return <section className="rounded-card border border-rule bg-surface p-md shadow-card"><LineHead wine={wine} place={place} tail={sameName ? tail : undefined} /><CountObservationFields line={line} wine={wine} place={place} tail={tail} value={form.openTargets[bottle.bottleId] ?? ""}
-    inputDisabled={inputDisabled} reviewDisabled={reviewDisabled} onValue={onValue} onReview={onReview}><p className="mt-xs text-control">{expectation(form.openTargets[bottle.bottleId], bottle.remainingMl, "ml")}</p></CountObservationFields></section>;
-}
-
-export function CountLotLine({ form, line, tail, sameName, inputDisabled, reviewDisabled, onValue, onReview }: LineProps) {
-  const lot = form.session.lots.find(item => item.lotId === line.id && item.custodyLocationId === line.locationId)!;
-  const row = form.session.display?.lots.find((item) => item.lotId === lot.lotId && item.custodyLocationId === lot.custodyLocationId);
-  const wine = row?.wineName ?? SEALED, place = row?.locationLabel ?? PLACE;
-  return <section className="rounded-card border border-rule bg-surface p-md shadow-card"><LineHead wine={wine} place={place} tail={sameName ? tail : undefined} /><CountObservationFields line={line} wine={wine} place={place} tail={tail} value={form.sealedTargets[countLotTargetKey(lot)] ?? ""}
-    inputDisabled={inputDisabled} reviewDisabled={reviewDisabled} onValue={onValue} onReview={onReview}><p className="mt-xs text-control">{expectation(form.sealedTargets[countLotTargetKey(lot)], lot.packageCount, "bottle")}</p></CountObservationFields></section>;
+}) {
+  return <section className="rounded-card border border-rule bg-surface p-md shadow-card">
+    <p className="break-words font-serif text-body-lg">{line.name}</p>
+    {line.details ? <p className="break-words text-control">{line.details}</p> : null}
+    <p className="break-words text-control text-ink-soft">{line.location}{sameName ? ` · ref ${tail}` : ""}</p>
+    <CountObservationFields line={line} wine={line.wine} place={line.location} tail={tail} value={line.value}
+      inputDisabled={inputDisabled} reviewDisabled={reviewDisabled} onValue={onValue} onReview={onReview}>
+      <p className="mt-xs text-control">{expectation(line)}</p>
+      {line.members.length > 1 ? <p className="mt-xs text-control text-ink-soft">{spreadWords(line)}</p> : null}
+    </CountObservationFields>
+  </section>;
 }
