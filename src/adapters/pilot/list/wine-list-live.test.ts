@@ -1,11 +1,11 @@
 // @vitest-environment node
 //
 // Live checks for the wine list (migration 0180) through the real PostgREST, Auth and row-level security, with
-// ordinary signed-in clients: two removals at the same moment leave one withdrawal, one request key sent twice is one
+// ordinary signed-in clients: two owners removing a wine at the same moment leave one withdrawal, one request key sent twice is one
 // change, a removed wine leaves the receiving catalogue and a put-back one returns.
 //
-// NOT HERE: replacements and prices. Their rows are immutable, so a test could not clean up after itself; the SQL
-// suites wine_list_management.test.sql and wine_prices.test.sql cover them inside one rolled-back transaction.
+// NOT HERE: replacements and prices. Their rows are immutable, so this suite could not clean up after itself. The SQL
+// suites cover them inside one rolled-back transaction, and wine-prices-live.test.ts keeps its rows.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>`. Without live variables the suite is skipped, and a
 // skip is not a pass.
@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { ownerQuery, ownerSql, runLive, signIn } from "@/adapters/agents/context/live.test-helper";
 import { readApprovedCatalog } from "@/adapters/pilot/receiving-catalog";
-import { addWines, createRestaurant } from "@/adapters/pilot/setup/onboarding";
+import { addWines, createRestaurant, setTeamAccess } from "@/adapters/pilot/setup/onboarding";
 import { createPilotFreshFixture, type PilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 import { ListRefusal } from "./rpc";
@@ -57,7 +57,7 @@ describe.skipIf(!runLive).sequential("the wine list against the live schema, RLS
     if (failed) throw failed;
   }, 60_000);
 
-  test("two removals at once leave one withdrawal, and putting back returns the wine", async () => {
+  test("two owners removing at once leave one withdrawal, and putting back returns the wine", async () => {
     const owner = await signIn(fixture, "noGrant");
     const made = await createRestaurant(owner, { requestKey: randomUUID(), businessName: `List ${fixture.runId}`, venueName: "Dining room", places: ["Cellar"] });
     const scope = { businessId: made.businessId, venueId: made.venueId };
@@ -66,8 +66,11 @@ describe.skipIf(!runLive).sequential("the wine list against the live schema, RLS
     const page = (view: "listed" | "removed") => readWineList(owner, scope, { view, search: "", after: null });
     expect((await page("listed")).wines.map((row) => row.approvalId)).toEqual([wine.approvalId]);
 
-    const remove = () => changeWineList(owner, { action: "remove", requestKey: randomUUID(), ...scope, approvalId: wine.approvalId });
-    const outcomes = await Promise.allSettled([remove(), remove()]);
+    // Two accounts: one account's own requests wait for each other before they reach the list.
+    await setTeamAccess(owner, { businessId: scope.businessId, venueId: null, email: fixture.actors.a2.email, role: "owner" });
+    const partner = await signIn(fixture, "a2");
+    const remove = (client: typeof owner) => changeWineList(client, { action: "remove", requestKey: randomUUID(), ...scope, approvalId: wine.approvalId });
+    const outcomes = await Promise.allSettled([remove(owner), remove(partner)]);
     expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
     const lost = outcomes.find((outcome) => outcome.status === "rejected");
     expect(lost?.status === "rejected" && lost.reason instanceof ListRefusal ? lost.reason.code : lost).toBe("LIST_CHANGED");
