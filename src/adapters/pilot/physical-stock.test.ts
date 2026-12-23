@@ -42,7 +42,7 @@ function pagedClient(pages: unknown[][]) {
   return { calls, client: { from: (table: string) => {
     let keyset = false;
     const query: Record<string, unknown> = {};
-    for (const method of ["select", "eq", "order", "range", "or", "gt", "gte"]) query[method] = (...args: unknown[]) => { calls.push([table, method, ...args]); if (method === "or" || method === "gt") keyset = true; return query; };
+    for (const method of ["select", "eq", "order", "range", "or", "gt", "gte", "in"]) query[method] = (...args: unknown[]) => { calls.push([table, method, ...args]); if (method === "or" || method === "gt") keyset = true; return query; };
     query.then = (resolve: (value: unknown) => unknown) => {
       if (table === "stock_balances" && !keyset) page = 0;
       const result = table === "stock_balances" ? (pages[page++] ?? []).map(value => "lot_id" in (value as object) && "package_count" in (value as object) ? balanceRow(value as ReturnType<typeof lotRow>) : value) : [];
@@ -100,7 +100,7 @@ describe("stock read consistency and row caps", () => {
     let next = 0, nextBalance = 0;
     return { client: { from: (table: string) => {
       const query: Record<string, unknown> = {}; let keyset = false;
-      for (const method of ["select", "eq", "order", "range", "or", "gt", "gte"]) query[method] = () => { if (method === "gt" || method === "or") keyset = true; return query; };
+      for (const method of ["select", "eq", "order", "range", "or", "gt", "gte", "in"]) query[method] = () => { if (method === "gt" || method === "or") keyset = true; return query; };
       query.then = (resolve: (value: unknown) => unknown) => {
         const data = keyset ? [] : table === "pilot_stock_bottles" ? (reads[next++] ?? []) : table === "stock_balances" ? (balances[nextBalance++] ?? []) : [];
         return Promise.resolve({ data, error: null }).then(resolve);
@@ -155,7 +155,7 @@ describe("stock observation window", () => {
     const times = [new Date("2026-10-14T12:00:00.000Z"), new Date("2026-10-14T12:00:03.000Z")];
     const result = await readPhysicalStock(fixture.client, scope, () => times.shift()!);
     expect(result.observation).toEqual({ startedAt: "2026-10-14T12:00:00.000Z", completedAt: "2026-10-14T12:00:03.000Z", consistency: "multiquery" });
-    expect(fixture.calls.every(call => ["select", "eq", "order", "range", "or", "gt", "gte"].includes(call[1]))).toBe(true);
+    expect(fixture.calls.every(call => ["select", "eq", "order", "range", "or", "gt", "gte", "in"].includes(call[1]))).toBe(true);
     expect(JSON.stringify(result)).not.toMatch(/private_cost|unit_cost/);
   });
   it("fails on clock rollback rather than publishing a backward observation window", async () => {
@@ -172,11 +172,12 @@ describe("actual persisted sealed-zero read path", () => {
     const fixture = pagedClient([[source]]); const result = await readPhysicalStock(fixture.client, scope);
     expect(result.lots).toEqual([expect.objectContaining({ lotId: id(5), custodyLocationId: id(30), packageCount: 0, materializedCount: 0 })]);
     expect(fixture.calls).toContainEqual(["stock_balances", "gte", "quantity", 0]);
-    for (const [column, value] of [["unit_kind", "package"], ["account.kind", "available_sealed"], ["account.active", true], ["account.location.active", true],
+    for (const [column, value] of [["unit_kind", "package"], ["account.active", true], ["account.location.active", true],
       ["account.location.tenant_id", scope.tenantId], ["account.location.venue_id", scope.venueId], ["lot.disposition.line.venue_id", scope.venueId],
       ["lot.disposition.line.receipt.venue_id", scope.venueId]]) {
       expect(fixture.calls).toContainEqual(["stock_balances", "eq", column, value]);
     }
+    expect(fixture.calls).toContainEqual(["stock_balances", "in", "account.kind", ["available_sealed", "opened_packages"]]);
     const select = fixture.calls.find(call => call[0] === "stock_balances" && call[1] === "select")![2] as string;
     for (const table of ["stock_accounts", "custody_locations", "stock_lots", "receipt_line_dispositions", "receipt_lines"]) expect(select).toContain(`${table}!inner`);
     expect(select).toContain("receipts!receipt_lines_receipt_id_owner_tenant_id_venue_id_fkey!inner");
