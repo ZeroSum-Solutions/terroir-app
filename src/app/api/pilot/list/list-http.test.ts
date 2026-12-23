@@ -133,6 +133,18 @@ describe("what only an owner may read", () => {
     expect((await (await listGet(get("", "&view=removed"))).json()).prices.prices).toEqual([]);
   });
 
+  it("gives an owner, and nobody else, the last prices of a wine off the list when they are asked for by name", async () => {
+    const off = { tables: { pilot_v1_approved_catalog: [] } }, asked = get("/prices", `${LISTED}&offList=yes`);
+    session({}, off);
+    expect((await (await pricesGet(asked)).json()).prices).toEqual(prices.prices);
+    session({ pilot_read_wine_prices: { data: { ...prices, canEdit: false }, error: null } }, off);
+    expect((await (await pricesGet(asked)).json()).prices).toEqual([]);
+    for (const [handler, path, more] of [[pricesGet, "/prices", "&offList=1"], [marginsGet, "/margins", "&offList=yes"]] as const) {
+      session({}, off);
+      expect((await handler(get(path, `${LISTED}${more}`))).status).toBe(400);
+    }
+  });
+
   it("does not include prices of a wine off the list for anyone else, and asks no owner question", async () => {
     const other = { ...price("bottle", null, "4000"), packageId: id(201) }, reader = { ...prices, canEdit: false, prices: [price("bottle", null, "5000"), other] };
     const { call } = session({ pilot_read_wine_prices: { data: reader, error: null } });

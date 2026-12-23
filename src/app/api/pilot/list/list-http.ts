@@ -69,8 +69,8 @@ function query(request: Request, keys: readonly string[]): Map<string, string> {
   return values;
 }
 
-function packageIdsOf(request: Request): string[] {
-  const ids = (query(request, ["packageIds"]).get("packageIds") ?? "").split(",");
+function packageIdsOf(params: Map<string, string>): string[] {
+  const ids = (params.get("packageIds") ?? "").split(",");
   if (ids.length > PRICE_READ_LIMIT || !ids.every((id) => PILOT_UUID.safeParse(id).success)) throw new SetupInputError();
   return ids.map((id) => id.toLowerCase());
 }
@@ -97,15 +97,20 @@ export function listGet(request: Request): Promise<Response> {
   }, (context, value) => stillOwner(context, value.list.canEdit || value.prices.canEdit));
 }
 
+/** `offList=yes` asks for the last prices of wines off the list too. It gives them to an owner only. */
 export function pricesGet(request: Request): Promise<Response> {
-  return readRoute<PricesAnswer>(request, async (context) => ({ accountId: context.actorUserId, ...await readListedPrices(context.client, venueOf(context), packageIdsOf(request)) }),
+  return readRoute<PricesAnswer>(request, async (context) => {
+    const params = query(request, ["packageIds", "offList"]), offList = params.get("offList");
+    if (offList !== undefined && offList !== "yes") throw new SetupInputError();
+    return { accountId: context.actorUserId, ...await readListedPrices(context.client, venueOf(context), packageIdsOf(params), { offList: offList === "yes" }) };
+  },
     (context, value) => stillOwner(context, value.canEdit));
 }
 
 /** No cost query is sent without view_cost, and the figures are dropped when that access ended during the read. */
 export async function marginsGet(request: Request): Promise<Response> {
   return readRoute<Margins>(request, async (context) => {
-    const packageIds = packageIdsOf(request);
+    const packageIds = packageIdsOf(query(request, ["packageIds"]));
     const read = await readMarginRows(context.client, context.scope, () => readListedPrices(context.client, venueOf(context), packageIds));
     if (!read) throw new ListRefusal("LIST_COST_DENIED");
     return marginsSchema.parse({ version: 1, accountId: context.actorUserId, ...venueOf(context), ...read });

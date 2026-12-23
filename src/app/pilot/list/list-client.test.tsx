@@ -134,7 +134,7 @@ describe("changing the list", () => {
     site.routes = {
       [`GET ${LIST}`]: (call) => replaced ? page([row(2, "Village Rosé")]) : call.params.get("search") ? page([], [], { list: { view: call.params.get("view") } }) : page([row(1)], [series(1, "5000")]),
       [`POST ${LIST}`]: () => { replaced = true; return done("replace", 2, { wine: wine(2, "Village Rosé"), replaced: wine(1), outcome: "added" }); },
-      [`GET ${PRICES}`]: () => priceAnswer([]),
+      [`GET ${PRICES}`]: () => priceAnswer([series(1, "5000")]),
       [`POST ${PRICES}`]: (call) => savedLines(call.body!),
     };
     await mount();
@@ -151,6 +151,32 @@ describe("changing the list", () => {
     await press("Review prices");
     await press("Save prices");
     expect(posts(PRICES)).toMatchObject([{ currency: "USD", lines: [{ approvalId: id(202), expectedPriceId: null, amountMinor: "5000", taxBasis: "before_tax" }] }]);
+  });
+});
+
+describe("the old price offered after a correction", () => {
+  async function corrected(prices: () => unknown) {
+    let replaced = false;
+    site.routes = { [`GET ${PRICES}`]: prices, [`POST ${LIST}`]: () => { replaced = true; return { version: 1, kind: "replace", accountId: ACCOUNT, ...scope, approvalId: id(202), replayed: false, wine: wine(2, "Village Rosé"), replaced: wine(1), outcome: "added" }; },
+      [`GET ${LIST}`]: (call) => replaced ? page([row(2, "Village Rosé")]) : call.params.get("search") ? page([], [], { list: { view: call.params.get("view") } }) : page([row(1)], [series(1, "5000")]) };
+    await mount();
+    await press("Correct Domaine Test");
+    await type("Wine", "Village Rosé");
+    await press("Check the correction");
+    await press("Replace");
+    expect(text()).toContain("Replaced.");
+  }
+
+  it("is the one read after the correction, not the one the page still had", async () => {
+    await corrected(() => priceAnswer([series(1, "5600", id(302))]));
+    expect(field("Bottle").value).toBe("56.00");
+    expect(reads(PRICES).map((call) => [call.params.get("offList"), call.params.get("packageIds")])).toEqual([["yes", `${id(101)},${id(102)}`]]);
+  });
+
+  it.each<[string, () => unknown]>([["could not be read", () => refuse(503, "SETUP_UNAVAILABLE", "x")], ["is not in the answer", () => priceAnswer([])]])("is not offered when it %s", async (_, prices) => {
+    await corrected(prices);
+    expect(button("Review prices")).toBeUndefined();
+    expect(text()).not.toContain("50.00");
   });
 });
 
@@ -188,7 +214,7 @@ describe("correcting a wine", () => {
   });
 
   it("settles a correction the database answered with a wine listed meanwhile, and holds nothing back", async () => {
-    site.routes = { [`GET ${LIST}`]: target(null), [`POST ${LIST}`]: () => ({ ...done(), outcome: "already_listed" }) };
+    site.routes = { [`GET ${LIST}`]: target(null), [`POST ${LIST}`]: () => ({ ...done(), outcome: "already_listed" }), [`GET ${PRICES}`]: () => priceAnswer([]) };
     await correct("Village Rosé");
     await press("Replace");
     expect(text()).toContain("Replaced. Domaine Test Village Rosé is on the list.");

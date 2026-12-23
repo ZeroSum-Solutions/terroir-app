@@ -29,10 +29,10 @@ export async function readListPage(venue: VenueChoice, page: { view: ListView; s
   return sent;
 }
 
-async function inBatches<T extends Asked, R>(asked: Asked, path: string, ids: readonly string[], schema: z.ZodType<T>, rows: (value: T) => R[]): Promise<Sent<R[]>> {
+async function inBatches<T extends Asked, R>(asked: Asked, path: string, ids: readonly string[], schema: z.ZodType<T>, rows: (value: T) => R[], more: Record<string, string> = {}): Promise<Sent<R[]>> {
   const all: R[] = [];
   for (let index = 0; index < ids.length; index += BATCH) {
-    const sent = await sendSetup(address(path, asked, { packageIds: ids.slice(index, index + BATCH).join(",") }), schema);
+    const sent = await sendSetup(address(path, asked, { packageIds: ids.slice(index, index + BATCH).join(","), ...more }), schema);
     if (!sent.ok) return sent;
     if (!sameVenue(asked, sent.data) || sent.data.accountId !== asked.accountId) return otherAnswer;
     all.push(...rows(sent.data));
@@ -42,9 +42,9 @@ async function inBatches<T extends Asked, R>(asked: Asked, path: string, ids: re
 export function readPrices(asked: Asked, ids: readonly string[]): Promise<Sent<PriceSeries[]>> {
   return inBatches(asked, PRICES_URL, ids, pricesAnswerSchema, (value) => value.prices);
 }
-/** For the price form: an answer given to someone who is not an owner any more counts as lost access. */
-export async function readOwnerPrices(asked: Asked, ids: readonly string[]): Promise<Sent<PriceSeries[]>> {
-  const sent = await inBatches(asked, PRICES_URL, ids, pricesAnswerSchema, (value) => [value]);
+/** For the price form; `offList` asks for the last prices of wines off the list too. An answer given to someone who is not an owner any more counts as lost access. */
+export async function readOwnerPrices(asked: Asked, ids: readonly string[], offList = false): Promise<Sent<PriceSeries[]>> {
+  const sent = await inBatches(asked, PRICES_URL, ids, pricesAnswerSchema, (value) => [value], offList ? { offList: "yes" } : {});
   if (!sent.ok) return sent;
   return sent.data.every((value) => value.canEdit) ? { ok: true, data: sent.data.flatMap((value) => value.prices) } : otherAnswer;
 }

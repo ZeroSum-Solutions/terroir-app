@@ -4,10 +4,9 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { LIST_SEARCH_LIMIT, type ListChangeAnswer, type ListPage, type ListRow } from "@/domains/pilot/list/contract";
-import type { PriceSeries } from "@/domains/pilot/pricing/contract";
 import { COST_TAX_WORDS } from "@/domains/pilot/pricing/margin";
 import { CARD, INPUT, PRIMARY_LINK, useAnswerGuard } from "../setup/setup-api";
-import { accessLost, readOwnerPrices, readPrices, type Asked, type VenueChoice } from "./list-api";
+import { accessLost, readOwnerPrices, type Asked, type VenueChoice } from "./list-api";
 import { PutBackDialog, RemoveDialog } from "./list-changes";
 import type { Ended, Kept } from "./pending";
 import { PriceEditor, type PriceSheet } from "./price-editor";
@@ -72,16 +71,21 @@ export function ListWorkspace({ venue, checks }: { venue: VenueChoice; checks: n
     openSheet({ asked, wines, prices: sent.data.filter((item) => ids.includes(item.packageId)), currency, timeZone });
   }
 
-  /** After a replacement the old wine's prices are offered for the new one. Nothing is copied until a person saves. */
+  /**
+   * After a replacement the old wine's last prices, read after it, are offered for the new one: the page may have had
+   * older ones. Without that read nothing is offered. Nothing is copied until a person saves.
+   */
   async function replaced(result: ListChangeAnswer, from: { asked: Asked; row: ListRow; prices: ListPage["prices"] }) {
-    const offers: PriceSeries[] = from.prices.prices.filter((item) => item.packageId === from.row.packageId && item.current && item.current.amountMinor !== null);
     finish(`Replaced. ${result.wine.producer} ${result.wine.wine} is on the list.`);
-    if (offers.length === 0 || !from.prices.currency) return;
+    if (!from.prices.currency) return;
     const current = answerGuard(), mine = turn.current;
-    const own = await readPrices(from.asked, [result.wine.packageId]);
+    const sent = await readOwnerPrices(from.asked, [from.row.packageId, result.wine.packageId], true);
     if (!current() || turn.current !== mine) return;
-    if (own.ok) openSheet({ asked: from.asked, wines: [{ ...result.wine, approvalId: result.approvalId }], prices: own.data, offers, currency: from.prices.currency, timeZone: from.prices.timeZone });
-    else setNotice({ text: "Replaced. The old prices couldn't be offered just now; set the new wine's prices from the list.", alert: true });
+    if (!sent.ok && accessLost(sent)) return list.lost(sent);
+    const offers = sent.ok ? sent.data.filter((item) => item.packageId === from.row.packageId && item.current && item.current.amountMinor !== null) : [];
+    if (sent.ok && offers.length > 0) openSheet({ asked: from.asked, wines: [{ ...result.wine, approvalId: result.approvalId }],
+      prices: sent.data.filter((item) => item.packageId === result.wine.packageId), offers, currency: from.prices.currency, timeZone: from.prices.timeZone });
+    else if (!sent.ok) setNotice({ text: "Replaced. The old prices couldn't be offered just now; set the new wine's prices from the list.", alert: true });
   }
 
   /** An answer given again tells what was saved then, not how the list is now, so it says only that. */

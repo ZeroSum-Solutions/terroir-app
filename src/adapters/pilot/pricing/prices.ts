@@ -13,9 +13,13 @@ export async function readWinePrices(client: ReceivingDb, venue: VenueRef, packa
   }, winePricesSchema, options));
 }
 
-/** The prices of wines on the list today only, for owners too: a removed or corrected wine has a history but no price now. */
-export async function readListedPrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options?: ListRpcOptions): Promise<WinePrices> {
+/**
+ * The prices of wines on the list today only, for owners too: a removed or corrected wine has a history but no price
+ * now. With `offList` an owner, and nobody else, gets the last prices of the others too, to offer them again.
+ */
+export async function readListedPrices(client: ReceivingDb, venue: VenueRef, packageIds: readonly string[], options?: ListRpcOptions & { offList?: boolean }): Promise<WinePrices> {
   const prices = await readWinePrices(client, venue, packageIds, options);
+  if (options?.offList && prices.canEdit) return prices;
   const listed = new Set((await readOnList(client, venue, "package_id", packageIds)).map((wine) => wine.packageId));
   return { ...prices, prices: prices.prices.filter((series) => listed.has(series.packageId)) };
 }
