@@ -3,6 +3,7 @@ import { custodyId, custodyScopeSchema, sameScope } from "./contract";
 import { createServiceCommand, physicalBottleSchema } from "./physical-command";
 import { physicalRequestSchema, type PhysicalRequest } from "./physical-request";
 import { stockObservationSchema } from "./stock-read";
+import { createDisposalCommand } from "./write-off";
 
 export const historyTimeSchema = z.string().datetime({ offset: true }).refine(value => (value.match(/\.(\d+)/)?.[1].length ?? 0) <= 6);
 export const historyStateProjection = z.object({
@@ -12,7 +13,7 @@ export const historyStateProjection = z.object({
 export const bottleHistoryEventSchema = z.strictObject({
   eventId: custodyId, operationKey: custodyId, bottleId: custodyId, lotId: custodyId,
   custodyLocationId: custodyId, actorRef: custodyId,
-  kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move"]),
+  kind: z.enum(["open", "pour", "waste", "close", "undo", "count", "move", "write_off"]),
   occurredAt: historyTimeSchema, recordedAt: historyTimeSchema,
   before: physicalBottleSchema, after: physicalBottleSchema, reversesEventId: custodyId.nullable(),
 });
@@ -40,13 +41,19 @@ export const bottleHistorySchema = z.strictObject({
       || (event.kind === "undo") !== (event.reversesEventId !== null);
   });
   const reversed = history.events.flatMap(event => event.reversesEventId ? [event.reversesEventId] : []);
-  if (invalid || new Set(reversed).size !== reversed.length || reversed.some(id => !history.events.some(event => event.eventId === id && (event.kind === "pour" || event.kind === "waste")))) {
+  if (invalid || new Set(reversed).size !== reversed.length || reversed.some(id => !history.events.some(event => event.eventId === id && (event.kind === "pour" || event.kind === "waste" || event.kind === "write_off")))) {
     ctx.addIssue({ code: "custom", message: "Invalid bottle history associations" });
   }
 });
 export type BottleHistory = z.infer<typeof bottleHistorySchema>;
-export function historyUndoEligibility(history: BottleHistory, event: BottleHistoryEvent): { eligible: true; restoreMl: number } | { eligible: false; reason: string } {
+/** A write-off, or a pour that emptied a sealed bottle in one step: a whole-bottle sale. Its undo is a write-off command. */
+export function endedWholeBottle(event: Pick<BottleHistoryEvent, "kind" | "before">): boolean {
+  return event.kind === "write_off" || event.kind === "pour" && event.before.status === "sealed";
+}
+type UndoEligibility = { eligible: true; restoreMl: number; restoreStatus?: "sealed" | "open" } | { eligible: false; reason: string };
+export function historyUndoEligibility(history: BottleHistory, event: BottleHistoryEvent): UndoEligibility {
   if (!history.canService) return { eligible: false, reason: "Service permission is not assigned." };
+  if (endedWholeBottle(event)) return endedBottleEligibility(history, event);
   if (history.retired || history.bottle.status !== "open") return { eligible: false, reason: "Only the same open, active bottle can receive an undo." };
   if (event.kind !== "pour" && event.kind !== "waste") return { eligible: false, reason: "Only a recorded pour or waste can be undone." };
   if (!history.events.some(row => row.eventId === event.eventId && JSON.stringify(row) === JSON.stringify(event))) return { eligible: false, reason: "This event is not in the current history." };
@@ -57,6 +64,16 @@ export function historyUndoEligibility(history: BottleHistory, event: BottleHist
     || restoreMl > history.bottle.capturedCapacityMl - history.bottle.remainingMl) return { eligible: false, reason: "The full original amount cannot be restored to this bottle." };
   return { eligible: true, restoreMl };
 }
+/** The bottle must still be as the write-off or sale left it: nothing recorded since. */
+function endedBottleEligibility(history: BottleHistory, event: BottleHistoryEvent): UndoEligibility {
+  if (!history.events.some(row => row.eventId === event.eventId && JSON.stringify(row) === JSON.stringify(event))) return { eligible: false, reason: "This event is not in the current history." };
+  if (history.events.some(row => row.reversesEventId === event.eventId)) return { eligible: false, reason: "This event already has a reversal." };
+  const { status, remainingMl } = event.before;
+  if (history.retired || history.bottle.status !== "closed" || status === "closed" || remainingMl <= 0
+    || event.after.stateVersion !== event.before.stateVersion + 1
+    || JSON.stringify(event.after) !== JSON.stringify(history.bottle)) return { eligible: false, reason: "The bottle changed after this entry." };
+  return { eligible: true, restoreMl: remainingMl, restoreStatus: status };
+}
 export function createHistoryUndoRequest(value: unknown, eventId: string, operationKey: string, confirmsSameBottlePresent: boolean,
   expectedActorUserId: string, expectedScope: BottleHistory["scope"], expectedBottleId: string): PhysicalRequest {
   const history = bottleHistorySchema.parse(value);
@@ -66,6 +83,11 @@ export function createHistoryUndoRequest(value: unknown, eventId: string, operat
   if (!event) throw new Error("history_event_unavailable");
   const eligibility = historyUndoEligibility(history, event);
   if (!eligibility.eligible) throw new Error("history_undo_ineligible");
+  if (eligibility.restoreStatus) {
+    const undo = createDisposalCommand(history.bottle, history.scope, { kind: "undo", operationKey, reversalOfOperationKey: event.operationKey,
+      restoreMl: eligibility.restoreMl, restoreStatus: eligibility.restoreStatus, confirmsSameBottlePresent: true });
+    return physicalRequestSchema.parse({ version: 1, action: "write_off", actorUserId: history.actorUserId, scope: history.scope, operationKey, command: undo });
+  }
   const command = createServiceCommand(history.bottle, history.scope, { kind: "undo", operationKey,
     reversalOfOperationKey: event.operationKey, restoreMl: eligibility.restoreMl, confirmsSameBottlePresent: true });
   return physicalRequestSchema.parse({ version: 1, action: "service", actorUserId: history.actorUserId,

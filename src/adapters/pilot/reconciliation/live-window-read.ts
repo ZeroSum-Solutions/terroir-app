@@ -22,7 +22,7 @@ import {
   type RawLiveWindowData,
 } from "./live-window-schemas";
 
-const WINDOW_EVENT_KINDS = ["count", "sealed_count", "open", "close", "pour", "waste", "undo", "move"] as const;
+const WINDOW_EVENT_KINDS = ["count", "sealed_count", "open", "close", "pour", "waste", "write_off", "undo", "move"] as const;
 
 /** Phase 1: read venue count sessions and committed reconciliations to bound subsequent reads. */
 export async function fetchCommittedSessions(
@@ -72,7 +72,7 @@ export async function fetchVenueRecords(
   client: ReceivingDb,
   scope: CustodyScope,
   includePos: boolean,
-): Promise<Omit<RawLiveWindowData, "events">> {
+): Promise<Omit<RawLiveWindowData, "events" | "writeOffs" | "comps">> {
   const [lots, movements, catalog, observations, links] = await Promise.all([
     readHistoricalLots(client, scope),
     readScopedPages(
@@ -114,11 +114,11 @@ export function fetchEventsBetween(
   });
 }
 
-/** Originals outside the read span that a row inside it reverses or is linked to. */
+/** Originals outside the read span that a row inside it reverses, is linked to or gives away. */
 export async function fetchReferencedOriginals(
   client: ReceivingDb,
   scope: CustodyScope,
-  raw: Pick<RawLiveWindowData, "events" | "observations" | "links">,
+  raw: Pick<RawLiveWindowData, "events" | "observations" | "links" | "comps">,
   from: string,
   through: string,
 ): Promise<PhysicalEventRow[]> {
@@ -138,5 +138,6 @@ export async function fetchReferencedOriginals(
   for (const link of raw.links) {
     if (inSpan.has(link.observation_id) && !seen.has(link.physical_event_id)) missing.add(link.physical_event_id);
   }
+  for (const comp of raw.comps) if (!seen.has(comp.pour_event_id)) missing.add(comp.pour_event_id);
   return readReferencedEvents(client, scope, [...missing].sort());
 }

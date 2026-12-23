@@ -27,13 +27,24 @@ describe("sales and pours read in a window of dates", () => {
     expect(ids(read.events)).toEqual(many(50, 400_000, n => ({ id: id(n) })).map(row => row.id));
     expect(read.period).toEqual({ from: "2026-11-07T12:00:00.000Z", to: now.toISOString(), latest: true, shortened: false });
     // Every read of sales, pours, matches or lots names its dates or the exact records it needs, and its venue.
-    const scoped = db.asked.filter(({ table }) => ["pilot_pos_observations", "physical_stock_events", "pilot_pos_links", "stock_lots"].includes(table));
+    const scoped = db.asked.filter(({ table }) => ["pilot_pos_observations", "physical_stock_events", "pilot_pos_links", "pilot_pour_comps", "stock_lots"].includes(table));
     expect(scoped.length).toBeGreaterThan(0);
     for (const { table, filters } of scoped) {
       expect(filters.some(filter => filter === "occurred_at gte" || / in$/.test(filter) && filter !== "event_kind in")).toBe(true);
       expect(filters).toContain(`owner_tenant_id eq ${scope.tenantId}`);
       if (table !== "stock_lots") expect(filters).toContain(`venue_id eq ${scope.venueId}`);
     }
+  });
+
+  it("says a glass was given away when an older pour is pulled in by its undo", async () => {
+    const comp = (n: number, pour: number) => ({ id: id(n), owner_tenant_id: scope.tenantId, venue_id: scope.venueId, pour_event_id: id(pour) });
+    const db = database({
+      physical_stock_events: [pourRow(200, recent), pourRow(201, recent), pourRow(300, old), undoRow(301, recent, 300)],
+      pilot_pour_comps: [comp(700, 200), comp(701, 300)],
+    });
+    const read = await readPosWorkspace(db.client, actorUserId, scope, null, now);
+    expect(ids(read.events)).toEqual([id(200), id(201), id(300)]);
+    expect(ids(read.events.filter(pour => pour.comped))).toEqual([id(200), id(300)]);
   });
 
   it("reads an older window only when asked, up to but not including its end", async () => {

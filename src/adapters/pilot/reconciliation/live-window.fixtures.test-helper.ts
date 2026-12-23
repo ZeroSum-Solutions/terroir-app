@@ -22,6 +22,12 @@ export type RecordedQuery = {
   ltes: [string, string][];
 };
 
+/** Reads a column, or a `column->>key` path the way PostgREST does. */
+function columnValue(row: Record<string, unknown>, column: string): unknown {
+  const [name, key] = column.split("->>");
+  return key ? (row[name] as Record<string, unknown> | null)?.[key] : row[name];
+}
+
 function compareBound(value: unknown, bound: string): number {
   const str = String(value);
   if (/T\d{2}:\d{2}:\d{2}/.test(str) && /T\d{2}:\d{2}:\d{2}/.test(bound)) {
@@ -70,7 +76,7 @@ export function stubDb(given: TableMap) {
         rows.sort((a, b) => orderBy.reduce((order, col) => order || String(a[col]).localeCompare(String(b[col])), 0));
         for (const [col, val] of record.eqs) {
           if (!col.includes(".") && col !== "owner_tenant_id" && col !== "venue_id" && col !== "business_id") {
-            rows = rows.filter((r) => r[col] === val);
+            rows = rows.filter((r) => columnValue(r, col) === val);
           }
         }
         for (const [col, vals] of record.ins) rows = rows.filter((r) => vals.includes(String(r[col])));
