@@ -90,24 +90,17 @@ function tillNumberLists(numbers: readonly string[]): string[] {
 }
 const tillKey = (row: PosObservationRow) => JSON.stringify([posSourceFamily(row.source_system), row.source_event_id]);
 
-async function readWindow(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date) {
+async function readWindow(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date, days: number) {
   const to = until ? new Date(until) : now;
-  for (const days of NARROWER_DAYS) {
-    const from = new Date(to.getTime() - days * DAY_MS).toISOString();
-    // The latest window has no upper bound: a pour saved a moment ago must not be missed by a slow clock.
-    const within = (query: Query) => until ? query.gte("occurred_at", from).lt("occurred_at", to.toISOString()) : query.gte("occurred_at", from);
-    try {
-      const [observations, events] = await Promise.all([
-        readRows(client, scope, OBSERVATIONS, within, WINDOW_ROWS),
-        readRows(client, scope, EVENTS, query => within(query).in("event_kind", ["pour", "undo"]), WINDOW_ROWS),
-      ]);
-      const period: PosPeriod = { from, to: to.toISOString(), latest: !until, shortened: days !== POS_WINDOW_DAYS };
-      return { observations, events, period };
-    } catch (error) {
-      if (!(error instanceof PosWindowTooLarge)) throw error;
-    }
-  }
-  throw new Error("pos_read_unavailable");
+  const from = new Date(to.getTime() - days * DAY_MS).toISOString();
+  // The latest window has no upper bound: a pour saved a moment ago must not be missed by a slow clock.
+  const within = (query: Query) => until ? query.gte("occurred_at", from).lt("occurred_at", to.toISOString()) : query.gte("occurred_at", from);
+  const [observations, events] = await Promise.all([
+    readRows(client, scope, OBSERVATIONS, within, WINDOW_ROWS),
+    readRows(client, scope, EVENTS, query => within(query).in("event_kind", ["pour", "undo"]), WINDOW_ROWS),
+  ]);
+  const period: PosPeriod = { from, to: to.toISOString(), latest: !until, shortened: days !== POS_WINDOW_DAYS };
+  return { observations, events, period };
 }
 
 /**
@@ -115,8 +108,8 @@ async function readWindow(client: ReceivingDb, scope: CustodyScope, until: strin
  * the same till number, matches, matched sales and pours, and undos. Without those, a matched or
  * undone record at the edge of the window would look open.
  */
-export async function readPosWindow(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date) {
-  const window = await readWindow(client, scope, until, now);
+async function readDays(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date, days: number) {
+  const window = await readWindow(client, scope, until, now, days);
   const observations = new Map<string, PosObservationRow>(), pours = new Map<string, PosEventRow>(), links = new Map<string, PosLinkRow>();
   const undone = new Set<string>(), askedTills = new Set<string>();
   let newSales = window.observations;
@@ -152,7 +145,15 @@ export async function readPosWindow(client: ReceivingDb, scope: CustodyScope, un
     ]);
     // A match whose sale or pour cannot be read is refused, never dropped.
     if (newSales.length !== missingSales.length || newPours.length !== missingPours.length || newPours.some(event => event.event_kind !== "pour")) throw new Error("pos_link_invalid");
-    if (observations.size + newSales.length > TOTAL_ROWS || pours.size + newPours.length > TOTAL_ROWS || links.size > TOTAL_ROWS) throw new Error("pos_read_unavailable");
+    if (observations.size + newSales.length > TOTAL_ROWS || pours.size + newPours.length > TOTAL_ROWS || links.size > TOTAL_ROWS) throw new PosWindowTooLarge("pos_read_unavailable");
   }
   return { period: window.period, observations: [...observations.values()], pours: [...pours.values()], links: [...links.values()], undone };
+}
+
+/** The most days that fit in one read, counting the related records as well as the days' own. */
+export async function readPosWindow(client: ReceivingDb, scope: CustodyScope, until: string | null, now: Date) {
+  for (const days of NARROWER_DAYS) {
+    try { return await readDays(client, scope, until, now, days); } catch (error) { if (!(error instanceof PosWindowTooLarge)) throw error; }
+  }
+  throw new Error("pos_read_unavailable");
 }

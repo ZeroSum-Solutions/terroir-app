@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { confirmWord } from "./confirm-word";
-import { fromLocalInput, toLocalInput } from "./local-datetime";
+import { fromLocalInput, LOCAL_INPUT_MAX, localTimeProblem, readInstant, readLocalInput, repeatedHour, shownLocalInput, toLocalInput } from "./local-datetime";
 
 // Test files run in their own process, so this zone does not leak into other suites.
 const zone = process.env.TZ;
@@ -24,6 +24,30 @@ describe("local date and time field", () => {
     expect(toLocalInput("last Tuesday")).toBe("");
     expect(toLocalInput("")).toBe("");
     expect(fromLocalInput("")).toBe("");
+  });
+  it("finds both moments of the hour that happens twice", () => {
+    const hour = { before: "2026-11-01T05:30:00.000Z", after: "2026-11-01T06:30:00.000Z" };
+    for (const value of ["2026-11-01T01:30", hour.before, hour.after]) expect(repeatedHour(value)).toEqual(hour);
+    expect(localTimeProblem("2026-11-01T01:30")).toBe("repeated");
+    for (const value of ["2026-11-01T00:59", "2026-11-01T02:00", "2026-03-08T03:30", "2026-07-01T01:30", ""]) expect(repeatedHour(value)).toBeNull();
+    process.env.TZ = "Europe/London";
+    try { expect(repeatedHour("2026-10-25T01:30")).toEqual({ before: "2026-10-25T00:30:00.000Z", after: "2026-10-25T01:30:00.000Z" }); expect(localTimeProblem("2026-03-29T01:30")).toBe("skipped"); }
+    finally { process.env.TZ = "America/New_York"; }
+  });
+  it("finds the hour that never happened", () => {
+    expect(localTimeProblem("2026-03-08T02:30")).toBe("skipped");
+    for (const value of ["2026-03-08T01:59", "2026-03-08T03:00", "0002-12-22T19:30", "2026-03-08T07:30:00Z", ""]) expect(localTimeProblem(value)).toBeNull();
+  });
+  it("keeps a skipped or repeated time as typed until it is settled, then keeps the chosen side", () => {
+    expect(readLocalInput("2026-03-08T02:30")).toBe("2026-03-08T02:30"); expect(shownLocalInput("2026-03-08T02:30")).toBe("2026-03-08T02:30");
+    expect(readLocalInput("2026-11-01T01:30", "2026-11-01T18:00:00.000Z")).toBe("2026-11-01T01:30");
+    expect(readLocalInput("2026-11-01T01:45", "2026-11-01T06:30:00.000Z")).toBe("2026-11-01T06:45:00.000Z");
+    expect(readLocalInput("2026-11-01T01:45", "2026-11-01T05:30:00.000Z")).toBe("2026-11-01T05:45:00.000Z");
+    expect(readLocalInput("2026-10-31T19:30")).toBe("2026-10-31T23:30:00.000Z");
+  });
+  it("does not move a day the calendar doesn't have, and limits the year to four digits", () => {
+    for (const value of ["2026-02-30T12:00:00Z", "2026-02-29T12:00", "2026-04-31T12:00"]) { expect(readInstant(value)).toBeNaN(); expect(toLocalInput(value)).toBe(""); expect(fromLocalInput(value)).toBe(""); }
+    expect(toLocalInput("2024-02-29T17:00:00Z")).toBe("2024-02-29T12:00"); expect(LOCAL_INPUT_MAX).toMatch(/^9999-/);
   });
 });
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { actorUserId, id, scope } from "@/domains/pilot/pos/fixtures.test-helper";
-import { actionablePosSales, buildPosExceptions } from "@/domains/pilot/pos/exceptions";
+import { olderPosUntil } from "@/domains/pilot/pos/period";
+import { actionablePosSales, buildPosExceptions, matchingPosPours } from "@/domains/pilot/pos/exceptions";
 import { fakeDatabase, grantRow, linkRow, lotRow, pourRow, saleRow, undoRow } from "./pos-read.fake.test-helper";
 const physical = vi.hoisted(() => vi.fn());
 vi.mock("./physical-stock", () => ({ readPhysicalStock: physical }));
@@ -97,6 +98,30 @@ describe("sales and pours read in a window of dates", () => {
     const read = await readPosWorkspace(database({ pilot_pos_observations: [...many(5_001, 100_000, n => saleRow(n, "2026-11-20T20:00:00Z")), saleRow(100, recent)] }).client, actorUserId, scope, null, now);
     expect(ids(read.observations)).toEqual([id(100)]);
     expect(read.period).toEqual({ from: "2026-12-08T12:00:00.000Z", to: now.toISOString(), latest: true, shortened: true });
+  });
+
+  it("shows a sale and its pour on either side of a cut-off together in the next older dates", async () => {
+    const pour = "2026-11-07T11:59:00Z", sale = "2026-11-07T12:01:00Z";
+    const tables = { pilot_pos_observations: [saleRow(100, sale)], physical_stock_events: [pourRow(200, pour)] };
+    const latest = await readPosWorkspace(database(tables).client, actorUserId, scope, null, now);
+    expect([ids(latest.observations), ids(latest.events)]).toEqual([[id(100)], []]);
+    const until = olderPosUntil(latest.period!); expect(until).toBe("2026-11-08T00:00:00.000Z");
+    const older = await readPosWorkspace(database(tables).client, actorUserId, scope, until, now);
+    expect(older.period!.to).toBe(until); expect(matchingPosPours(older, id(100)).map(event => event.id)).toEqual([id(200)]);
+  });
+
+  it("keeps stepping back when only one day fits", async () => {
+    const crowd = [...many(5_001, 100_000, n => saleRow(n, "2026-12-20T20:00:00Z"))];
+    const read = await readPosWorkspace(database({ pilot_pos_observations: crowd }).client, actorUserId, scope, null, now);
+    expect(read.period).toMatchObject({ from: "2026-12-21T12:00:00.000Z", shortened: true });
+    expect(Date.parse(olderPosUntil(read.period!))).toBeLessThan(Date.parse(read.period!.to));
+  });
+
+  it("reads fewer days when the records that belong with the dates' own are too many", async () => {
+    const versions = many(3_500, 100_000, n => saleRow(n, "2026-11-20T20:00:00Z"));
+    const earlier = [1, 2].flatMap(v => many(3_500, 100_000 + v * 10_000, n => saleRow(n, old, { source_event_id: `Till-${n - v * 10_000}`, source_revision: `old-${v}` })));
+    const read = await readPosWorkspace(database({ pilot_pos_observations: [...versions, ...earlier, saleRow(100, recent)] }).client, actorUserId, scope, null, now);
+    expect(ids(read.observations)).toEqual([id(100)]); expect(read.period!.shortened).toBe(true);
   });
 
   it("refuses the read when sales access is taken away before it ends", async () => {

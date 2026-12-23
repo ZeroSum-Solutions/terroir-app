@@ -5,6 +5,7 @@ import { ActionIsland } from "@/components/terroir-ui/action-island";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import type { AdviceDraft } from "@/domains/pilot/advice/recovery";
 import { venueTimeInSentence } from "../today/venue-time";
+import { LOCAL_INPUT_MAX } from "@/lib/pilot/local-datetime";
 import { CONFIRM_WORD_INPUT, confirmWord } from "@/lib/pilot/confirm-word";
 import { INPUT, factsLine, fromLocalInput, sourceKindLabel, toLocalInput, wineLabel } from "./discovery-words";
 
@@ -59,7 +60,7 @@ export function FactsForm(p: FormProps) {
         <input aria-label="Which label, tasting or document" className={INPUT} maxLength={1000} value={p.assertion.sourceRef} disabled={off} onChange={e => p.onChange({ sourceRef: e.target.value })} />
       </label>
       <label className="block">When you noted it
-        <input type="datetime-local" aria-label="When you noted it" className={INPUT} value={toLocalInput(p.assertion.observedAt)} disabled={off} onChange={e => p.onChange({ observedAt: fromLocalInput(e.target.value) })} />
+        <input type="datetime-local" max={LOCAL_INPUT_MAX} aria-label="When you noted it" className={INPUT} value={toLocalInput(p.assertion.observedAt)} disabled={off} onChange={e => p.onChange({ observedAt: fromLocalInput(e.target.value) })} />
       </label>
       <label className="block">Grapes, separated by commas
         <input aria-label="Grapes, separated by commas" className={INPUT} maxLength={2000} value={p.assertion.grapes} disabled={off} onChange={e => p.onChange({ grapes: e.target.value })} />

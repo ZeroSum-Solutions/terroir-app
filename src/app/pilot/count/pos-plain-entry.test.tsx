@@ -115,15 +115,72 @@ describe("entering a sale in plain words", () => {
   });
 });
 
+describe("a till record that is already saved", () => {
+  async function refuse() { serve(() => Response.json(workspace)); const reply = fetch; vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (init?.method !== "POST") return reply(url, init); sent.push(JSON.parse(String(init.body))); return Response.json({ code: "pos_rejected" }, { status: 409 }); })); }
+  async function enter(number: string) {
+    await refuse(); await act(async () => root.render(<PosPanel actorUserId={actorUserId} scope={scope} />)); await click("Sales records"); await click("Enter a sale by hand");
+    await fill("Wine and bottle size", workspace.packages[0].packageId); await fill("Till record number", number); await fill("ml sold", "150"); await fill("When it happened", "2026-12-20T19:30");
+  }
+  it("is named while its number is typed, and shown first when a repeat is refused", async () => {
+    await enter("Register-sale-42");
+    expect(has("This till record is already saved:Producer · Wine · 2021 · 750 ml · Sale · 150 ml")).toBe(true); expect(has("Don’t enter the same sale again.")).toBe(true);
+    await save(); expect(sent).toHaveLength(1);
+    const outcome = [...container.querySelectorAll("h4")].find(h => h.textContent === "Sales record refused")!.parentElement!.textContent!;
+    expect(outcome).toContain("This till record is already saved: Producer · Wine · 2021 · 750 ml · Sale · 150 ml"); expect(outcome).toContain("version 1");
+    expect(outcome).toContain("If it is the same sale, clear this and do not enter it again. Only use a new version for a later void, refund or correction.");
+    expect(outcome.indexOf("same sale")).toBeLessThan(outcome.indexOf("new version"));
+  });
+  it("may be on other dates when it isn't on screen", async () => {
+    await enter("Till-9"); expect(has("This till record is already saved")).toBe(false); await save();
+    expect(has("This till record may already be saved, perhaps on dates not shown below. If it is the same sale, clear this and do not enter it again.")).toBe(true);
+    expect(has("is saved once")).toBe(false);
+  });
+});
+
+describe("the time of a sale", () => {
+  const side = "Before or after the clocks went back?";
+  it("asks which one when the clocks went back, and keeps the answer while the minutes change", async () => {
+    await saleForm(); expect(field("When it happened").getAttribute("max")).toBe("9999-12-31T23:59");
+    await fill("When it happened", "2026-11-01T01:30"); expect(field("When it happened").value).toBe("2026-11-01T01:30"); expect(field(side).value).toBe("");
+    await save(); expect(sent).toEqual([]); expect(document.activeElement).toBe(field(side)); expect(has("Say if this was before or after")).toBe(true);
+    await fill(side, "after"); expect(readPosRecovery(actorUserId, scope).draft.occurredAt).toBe("2026-11-01T06:30:00.000Z");
+    await fill("When it happened", "2026-11-01T01:45"); expect(field(side).value).toBe("after");
+    await fill(side, "before"); await fill(side, "after"); await save();
+    expect(sent[0].command).toMatchObject({ occurredAt: "2026-11-01T06:45:00.000Z" });
+  });
+  it("sends the first of the two when that is chosen, and asks nothing at any other time", async () => {
+    await saleForm(); await fill("When it happened", "2026-11-01T01:30"); await fill(side, "before"); await save();
+    expect(sent[0].command).toMatchObject({ occurredAt: "2026-11-01T05:30:00.000Z" });
+    await act(async () => root.unmount()); root = createRoot(container); localStorage.clear();
+    await saleForm(); await fill("When it happened", "2026-11-01T02:00"); expect(container.querySelector(`[aria-label="${side}"]`)).toBeNull();
+  });
+  it("says a time the clocks skipped never happened, and does not move it", async () => {
+    await saleForm(); await fill("When it happened", "2026-03-08T02:30");
+    expect(field("When it happened").value).toBe("2026-03-08T02:30"); expect(has("so it never happened")).toBe(true);
+    await save(); expect(sent).toEqual([]); expect(document.activeElement).toBe(field("When it happened"));
+    await fill("When it happened", "2026-03-08T03:30"); expect(has("so it never happened")).toBe(false);
+  });
+  it("sends an older draft's time in a form the server takes, and stops one that isn't a real date", async () => {
+    for (const [kept, instant] of [["2026-10-11T19:30+01:00", "2026-10-11T18:30:00.000Z"], ["2026-10-11T19:30:00.1234567Z", "2026-10-11T19:30:00.123Z"], ["2026-10-11T19:30:00.123456Z", "2026-10-11T19:30:00.123456Z"], ["2026-02-30T12:00:00Z", null]] as const) {
+      sent.length = 0;
+      savePosRecovery({ actorUserId, scope, draft: { ...emptyPosDraft(), packageId: workspace.packages[0].packageId, sourceEventId: "Till-9", quantityMl: "150", occurredAt: kept }, journal: null });
+      await open(); await click("Enter a sale by hand"); await save();
+      if (instant) expect(sent[0].command, kept).toMatchObject({ occurredAt: instant });
+      else { expect(sent).toEqual([]); expect(field("When it happened").getAttribute("aria-invalid")).toBe("true"); expect(document.activeElement).toBe(field("When it happened")); }
+      await act(async () => root.unmount()); root = createRoot(container); localStorage.clear();
+    }
+  });
+});
+
 describe("dates shown", () => {
   const latest = { ...workspace, period: { from: "2026-11-07T17:00:00.000Z", to: "2026-12-22T17:00:00.000Z", latest: true, shortened: false } };
-  const older = { ...workspace, observations: [{ ...observation, id: id(80), sourceEventId: "Old-sale" }], events: [], period: { from: "2026-09-23T17:00:00.000Z", to: "2026-11-07T17:00:00.000Z", latest: false, shortened: true } };
-  const until = "&until=2026-11-07T17%3A00%3A00.000Z";
+  const older = { ...workspace, observations: [{ ...observation, id: id(80), sourceEventId: "Old-sale" }], events: [], period: { from: "2026-09-24T05:00:00.000Z", to: "2026-11-08T05:00:00.000Z", latest: false, shortened: true } };
+  const until = "&until=2026-11-08T05%3A00%3A00.000Z";
   async function openPeriods(answer?: (url: string) => Response | undefined) { serve(url => answer?.(url) ?? Response.json(url.includes("until=") ? older : { ...latest, observations: [], events: [] })); await act(async () => root.render(<PosPanel actorUserId={actorUserId} scope={scope} />)); await click("Sales records"); }
 
   it("says which dates are shown, reads older ones on request and comes back", async () => {
     await openPeriods(); expect(has("Showing sales and pours since")).toBe(true); expect(has("recorded on these dates")).toBe(true); expect(has("at this venue yet")).toBe(false);
-    await click("Show older sales"); expect(reads.at(-1)).toContain(until);
+    await click("Show older sales"); expect(reads.at(-1)).toContain(until); expect(has("overlap these by 12 hours")).toBe(true);
     expect(has("Old-sale")).toBe(true); expect(has("Showing sales and pours from")).toBe(true); expect(has("fewer days are shown")).toBe(true);
     await click("Show the latest sales"); expect(reads.at(-1)).not.toContain("until="); expect(has("Old-sale")).toBe(false);
   });
@@ -142,12 +199,13 @@ describe("dates shown", () => {
     fail = false; await click("Show older sales"); expect(has("Old-sale")).toBe(true);
   });
 
-  it("re-reads the dates on screen after a failed step back and a save, and never carries them to another venue", async () => {
+  it("stays on the dates shown after a failed step back and a save, and never carries them to another venue", async () => {
     let fail = true;
     await openPeriods(url => fail && url.includes("until=") ? Response.json({}, { status: 503 }) : undefined);
     await click("Enter a sale by hand"); await click("Show older sales"); fail = false;
     await fill("Wine and bottle size", workspace.packages[0].packageId); await fill("Till record number", "Till-9"); await fill("ml sold", "150"); await fill("When it happened", "2026-10-10T12:00"); await save();
-    expect(has("Old-sale")).toBe(true);
+    expect(has("Sales record saved")).toBe(true); expect(reads.at(-1)).not.toContain("until="); expect(has("Old-sale")).toBe(false); expect(has("Showing sales and pours since")).toBe(true);
+    await click("Show older sales"); expect(has("Old-sale")).toBe(true);
     await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
     expect(reads.at(-1)).toContain(until); expect(has("Old-sale")).toBe(true);
     const before = reads.length, other = { ...scope, venueId: id(990) };
@@ -196,6 +254,21 @@ describe("made-up sales file tools", () => {
     expect(keptTestFiles(actorUserId, scope)).toEqual({ import: true, mapping: false, mappingImport: false });
     store({ status: "confirmed", acknowledgementSha256: requestSha256, receipt: importReceipt(request) }); expect(readPosImportRecovery(actorUserId, scope).journal?.status).toBe("confirmed");
     expect(keptTestFiles(actorUserId, scope).import).toBe(false);
+  });
+
+  it("look again for unfinished sends when they are turned off, and then only offer to finish them", async () => {
+    const show = (enabled: boolean, prior: typeof workspace.observations) => act(async () => root.render(<PosTestFiles actorUserId={actorUserId} scope={scope} enabled={enabled} priorRevisions={prior} onConfirmed={() => {}} />));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ mappings: mappingCatalog, catalog })));
+    await show(true, []); await click("Review effective source mappings");
+    const wait = async (ready: () => boolean) => { for (let n = 0; n < 100 && !ready(); n++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); }); };
+    await wait(() => has("Exact source item key")); expect(has("Exact source item key")).toBe(true);
+    const { version: _v, kind: _k, sourceNamespace: _n, ...draft } = mappingRequest.command;
+    localStorage.setItem(mappingRecoveryKey(actorUserId, scope), JSON.stringify({ version: 1, actorUserId, scope, draft: { ...draft, seriesId: null }, journal: { request: mappingRequest, requestSha256: await posImportSha256(canonicalMappingRequest(mappingRequest)), status: "uncertain" } }));
+    await show(false, []); expect(has("Import sales evidence")).toBe(false); expect(has("Unfinished test sales file")).toBe(true);
+    await wait(() => has("Refresh versions and recovery")); await click("Refresh versions and recovery"); await wait(() => has("Retry exact saved mapping"));
+    expect(has("Retry exact saved mapping")).toBe(true); expect(has("Exact source item key")).toBe(false);
+    localStorage.clear(); await show(false, [observation]); expect(has("Unfinished test sales file")).toBe(true);
+    await show(true, []); await show(false, []); expect(container.textContent).toBe("");
   });
 
   it("stay reachable, one by one, when this device holds an unfinished or unreadable one", async () => {
