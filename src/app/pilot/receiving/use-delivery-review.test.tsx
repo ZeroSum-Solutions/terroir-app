@@ -70,6 +70,16 @@ describe("delivery hidden snapshot continuity", () => {
   expect(view.draft).toEqual(retained); expect(view.row?.status).toBe("prepared"); expect(restore).toHaveBeenCalledTimes(calls);
   expect(Array.from({ length: localStorage.length }, (_, n) => localStorage.getItem(localStorage.key(n)!)).join()).not.toMatch(/costAmount|costCurrency|costMinor/);
  });
+ it("holds the menu only while entries could be lost", async () => {
+  const leave = () => window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { href: "/pilot" } }));
+  const Unopened = () => { useDeliveryReview(null, null, restore, () => null); return null; };
+  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root!.render(<Unopened />)); expect(leave()).toBe(true);
+  await act(async () => root!.unmount()); await mount(); expect(leave()).toBe(true);
+  vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new Error("storage full"); });
+  await act(async () => { expect(view.edit({ planned: "2" })).toBe(false); }); expect(leave()).toBe(false);
+  await suspend(); expect(leave()).toBe(false);
+ });
  it("treats unknown and plain session events as hard invalidation", async () => {
   await mount(); await suspend(); await suspend("unknown"); await act(async () => view.resumeAccess()); expect(view.draft).toBeNull();
   await act(async () => window.dispatchEvent(new Event("terroir:session-changed"))); expect(view.draft).toBeNull();

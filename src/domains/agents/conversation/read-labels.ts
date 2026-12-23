@@ -70,6 +70,9 @@ export const READ_NOTICES = {
   notCounted: "Tracked bottles at places this read does not cover could not be counted.",
 } as const;
 
+/** Said last when the guided assistant stood in for the live model. */
+export const SIMPLER_NOTICE = "The main assistant couldn’t answer, so a simpler one did.";
+
 export function uncountedNotice(count: number): string {
   return count === 1 ? "1 tracked bottle is at a place this read does not cover."
     : `${count} tracked bottles are at places this read does not cover.`;
@@ -169,8 +172,15 @@ const SUFFIX = new RegExp(`${escaped(BREAK)}(?:${escaped(READ_NOTICES.no_read)}|
  * break, is removed; anything else is returned unchanged. A model paragraph
  * identical to such a suffix is removed too; that ambiguity is accepted. A
  * count above Number.MAX_SAFE_INTEGER is never built, so a suffix with one stays.
+ * SIMPLER_NOTICE goes too, alone after the break or last after such a suffix.
  */
 export function stripReadLabels(reply: string): string {
+  if (reply.endsWith(`${BREAK}${SIMPLER_NOTICE}`)) return reply.slice(0, -(BREAK.length + SIMPLER_NOTICE.length));
+  if (reply.endsWith(` ${SIMPLER_NOTICE}`)) {
+    const labelled = reply.slice(0, -(SIMPLER_NOTICE.length + 1));
+    const words = stripReadLabels(labelled);
+    return words === labelled ? reply : words;
+  }
   const found = SUFFIX.exec(reply);
   // A count readNotice builds is a safe integer (turnRead drops any other), and the fixed sentences hold no digits.
   const buildable = found !== null && (found[0].match(/\d+/g) ?? []).every((digits) => Number.isSafeInteger(Number(digits)));
