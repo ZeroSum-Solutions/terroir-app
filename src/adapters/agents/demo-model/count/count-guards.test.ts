@@ -54,6 +54,11 @@ describe("“this” with a bottle or wine on screen", () => {
     }
   });
 
+  it("counts it where it is sealed when no place was said and the bottle's own place has none", async () => {
+    expect((await converse(["I counted 4 bottles of this"], cellared(), { entity: OLD_BOTTLE })).counts).toEqual([sealed(4, 2, 4)]);
+    expect((await converse(["I counted 4 bottles of this"], service(), { entity: OLD_BOTTLE })).last).toContain("No sealed stock of it is on record");
+  });
+
   it("asks which delivery when the wine on screen has two there", async () => {
     const data = cellared(lot(5, 2, 7, OLD, at("Cellar")), lot(6, 2, 7, NEW, at("Cellar")));
     const { texts, counts } = await converse(["I counted 4 bottles of this in the cellar", id(305).slice(-6)], data, { entity: OLD_BOTTLE });

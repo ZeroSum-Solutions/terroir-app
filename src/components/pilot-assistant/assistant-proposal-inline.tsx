@@ -14,6 +14,7 @@ import {
 } from "./assistant-api";
 import { moment, standingOf } from "./decision-order";
 import styles from "./pilot-assistant.module.css";
+import { useCountWines } from "./use-count-wines";
 
 type InlineProposal = AnyProposalView | AnyProposalSummary;
 type CountBasisItem = CountProposalView["items"][number];
@@ -118,6 +119,7 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
   const countItems = hasCountItems(current) ? current.items : null;
   const detailsReady = !isCount || countItems !== null;
   const pending = current.status === "pending";
+  const wineOf = useCountWines({ proposalId: current.id, items: countItems, pending, scope });
   const canUndo = current.canUndo && current.status === "executed" && current.undoState === "not_undone";
   const receivingMeta = current.kind === COUNT_PROPOSAL_KIND ? null : formatReceivingMeta(current);
 
@@ -193,7 +195,8 @@ export function AssistantProposalInline({ proposal: current, asOf, scope, onUpda
           <ul className={styles.countItemList} aria-label="Counted items">
             {countItems.map((item) => {
               const key = item.kind === "bottle" ? `b:${item.bottleId}` : `s:${item.lotId}:${item.custodyLocationId}`;
-              const wine = item.identity ? wineLabel(item.identity) : item.wineName?.trim() || "Unknown wine";
+              const identity = wineOf(item);
+              const wine = identity ? wineLabel(identity) : item.wineName?.trim() || "Unknown wine";
               const place = item.locationLabel?.trim() || "Place not named";
               const code = countItemCode(item, countItems);
               const tag = `${item.kind === "bottle" ? "open bottle" : "sealed bottles"}${code ? ` ${code}` : ""}`;

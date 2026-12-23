@@ -348,6 +348,29 @@ describe("PilotAssistantSheet", () => {
     expect(fetchMock.mock.calls[2][0]).toBe(`/api/pilot/agent/proposals/confirm?businessId=${BUSINESS}&venueId=${VENUE}`);
   });
 
+  it("reads the vintage and size of a count that was just prepared, and never holds Confirm for them", async () => {
+    const answer = { scope: { businessId: BUSINESS, venueId: VENUE }, conversation: { id: CONV_A, turn: 1 }, message: "Prepared.", result: { kind: "proposal", proposal: countProposalView(), text: "Prepared." } };
+    let arrive: (response: Response) => void = () => undefined;
+    fetchMock.mockResolvedValueOnce(jsonResponse(answer)).mockReturnValueOnce(new Promise<Response>((resolve) => { arrive = resolve; }));
+    renderSheet();
+    await clickButton("Which bottles are open?");
+
+    const confirm = () => Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "Confirm");
+    expect(fetchMock.mock.calls[1][0]).toBe(`/api/pilot/agent/proposals?proposalId=${PROPOSAL}&businessId=${BUSINESS}&venueId=${VENUE}`);
+    expect(container.textContent).not.toContain(wineLabel(WINE_IDENTITY));
+    expect(confirm()?.disabled).toBe(false);
+
+    await act(async () => arrive(jsonResponse({ scope: answer.scope, proposal: countProposalRead() })));
+    expect(container.textContent).toContain(wineLabel(WINE_IDENTITY));
+    expect(confirm()?.disabled).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ scope: answer.scope, proposal: countProposalView({ status: "executed", result: countResult() }) }));
+    await clickButton("Confirm");
+    expect(container.textContent).toContain("Count confirmed");
+    expect(container.textContent).toContain(wineLabel(WINE_IDENTITY));
+  });
+
   it("displays wine, place, expected, and counted quantities immediately when full count details are present", async () => {
     const fullCount = countProposalView();
     fetchMock.mockResolvedValueOnce(jsonResponse({
