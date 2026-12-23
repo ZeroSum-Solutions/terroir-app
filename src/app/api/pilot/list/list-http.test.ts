@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACTOR, BUSINESS, daysAgo, grant, id, lotRow, NOW, OTHER_VENUE, PACKAGE, USER, VENUE, venueClient, type VenueOptions } from "@/adapters/pilot/purchasing/venue.fixtures.test-helper";
+import { ACTOR, BUSINESS, costRow, daysAgo, grant, id, lotRow, NOW, OTHER_VENUE, PACKAGE, reversalRow, USER, VENUE, venueClient, type VenueOptions } from "@/adapters/pilot/purchasing/venue.fixtures.test-helper";
 import { listGet, listPost, marginsGet, pricesGet, pricesPost } from "./list-http";
 
 const mock = vi.hoisted(() => ({ create: vi.fn() }));
@@ -98,6 +98,24 @@ describe("margins", () => {
       expect.objectContaining({ serving: "bottle", priceFrom: daysAgo(3), cost: { amountMinor: "1500", currency: "USD", receivedAt: daysAgo(60) }, margin: { state: "known", profitMinor: "3500", marginPercent: "70.0%", costPercent: "30.0%" } }),
       expect.objectContaining({ serving: "glass", pourMl: 150, margin: { state: "known", profitMinor: "900", marginPercent: "75.0%", costPercent: "25.0%" } }),
     ]);
+  });
+
+  it("ignores freight, case and unsettled costs, and dates a corrected delivery by its original", async () => {
+    session({}, { tables: { stock_lots: [lotRow(0, daysAgo(60)), lotRow(1, daysAgo(30)), lotRow(2, daysAgo(1), id(300))],
+      stock_movements: [reversalRow(0)],
+      stock_receipt_costs: [costRow(0, "100"), costRow(1, "2000"), costRow(2, "200"), { ...costRow(1, "9000"), id: id(790), component_kind: "freight" },
+        { ...costRow(1, "9100"), id: id(791), basis: "per_case" }, { ...costRow(1, "9200"), id: id(792), normalization_status: "unresolved" }] } });
+    expect((await (await ask()).json()).rows[0].cost).toEqual({ amountMinor: "2000", currency: "USD", receivedAt: daysAgo(30) });
+  });
+
+  it("puts the lowest margin first and prices without one last", async () => {
+    session({ pilot_read_wine_prices: { data: { ...prices, prices: [price("bottle", null, "5000"), price("glass", 150, "1200"), price("glass", 90, "200")] }, error: null } });
+    expect((await (await ask()).json()).rows.map((row: { pourMl: number | null }) => row.pourMl)).toEqual([90, null, 150]);
+  });
+
+  it("asks again instead of mixing two moments when a delivery is taken back during the read", async () => {
+    session({}, { onRead: (table, tables) => { if (table === "stock_receipt_costs") tables.stock_movements = [reversalRow(0)]; } });
+    expect((await ask()).status).toBe(503);
   });
 
   it("says no cost when the only delivery has none", async () => {
