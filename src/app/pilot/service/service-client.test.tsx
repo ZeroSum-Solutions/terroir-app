@@ -167,6 +167,19 @@ describe("real-data service workflow", () => {
     expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("125");
     expect(localStorage.getItem(key)).toBe(theirs);
   });
+  it("drops an earlier refusal once the entry is really sent, and doesn't bring it back when the server refuses", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => init?.method === "POST" ? Response.json({ code: "PHYSICAL_IDENTITY_MISMATCH" }, { status: 409 }) : Response.json(workspace)));
+    const { container } = await mount(); await selectPour(container);
+    const key = serviceFormKey(id(90), scope), mine = localStorage.getItem(key)!;
+    localStorage.removeItem(key); await click(button(container, "Record pour"));
+    await vi.waitFor(() => expect(card(container).textContent).toContain("Something changed in another tab"));
+    localStorage.setItem(key, mine); await click(button(container, "Record pour"));
+    await vi.waitFor(() => expect(container.textContent).toContain("Not recorded: this entry was refused"));
+    expect(container.textContent).not.toContain("Something changed in another tab");
+    await click(button(container, "Discard and reload stock"));
+    await vi.waitFor(() => expect(container.textContent).not.toContain("this entry was refused"));
+    expect(container.textContent).not.toContain("Something changed in another tab");
+  });
   it("keeps a failure to set up received bottles out of the chosen bottle's entry, and leaves the focus alone", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...workspace, lots: [{ lotId: id(40), tenantId: scope.tenantId, venueId: scope.venueId, packageVolumeMl: bottle.capturedCapacityMl, custodyLocationId: id(15), locationLabel: "Bin A5", identity: workspace.bottles[0].identity, packageCount: 2, materializedCount: 0 }] })));
     const { container } = await mount(); await click(quick(container, "history"));

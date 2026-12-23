@@ -161,6 +161,8 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       const admission = captureWorkflowAdmission(operationStorage(), makeFrame(request));
       await verifyWorkflowAdmissionDigests(admission);
       if (!editor.current()) return;
+      // This attempt is going out, so an earlier refusal no longer describes the entry.
+      setFormNotice(shown => shown.refused ? { message: "", tone: "retained" } : shown);
       await operation.submit(request, undefined, (outgoing, pending) => {
         if (!editor.current() || pending.raw === null || canonicalPhysicalRequest(outgoing) !== canonicalPhysicalRequest(request)) return false;
         assertWorkflowAdmissionCurrent(admission, operationStorage(), makeFrame(outgoing), pending.raw);
