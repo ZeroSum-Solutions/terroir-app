@@ -29,8 +29,9 @@ export function TeamPanel({ businessName, team, version, cleared, onBusy, onChan
   useLayoutEffect(() => { latestVersion.current = version; }, [version]);
   const answerGuard = useAnswerGuard();
   const busy = sending || waitingFor === version;
-  const held = useLeaveGuardWithWords(busy || email.trim() !== "", busy
+  const held = useLeaveGuardWithWords(busy || email.trim() !== "", sending
     ? "A change to who has access is still being made. Wait for the result, then leave."
+    : busy ? "Who has access is still being read again. Wait for the list, then leave."
     : "An email address is still on this form. Press Give access, or clear the address, then leave.");
   // A refusal comes from a button that may be far down a long list, so it is brought into view.
   const { reason: noticeLine, show } = useHeldReason();

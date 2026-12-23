@@ -51,6 +51,9 @@ describe("a list read before an access change", () => {
     await settle();
     expect(container.textContent).toContain("Access removed.");
     expect(button(container, "Give access")!.disabled).toBe(true);
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:workspace-navigation", { cancelable: true, detail: { destination: "/pilot/count" } })); });
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("being read again");
+    expect(container.textContent).not.toContain("still being made");
     await act(async () => { newer(); });
     await settle();
     expect(button(container, "Give access")!.disabled).toBe(false);

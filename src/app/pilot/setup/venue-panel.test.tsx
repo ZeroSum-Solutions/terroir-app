@@ -16,7 +16,7 @@ const navigationHeld = (destination = "/pilot/count") => { const event = new Cus
 const unloadHeld = () => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; };
 
 describe("adding a venue when another tab adds the last one", () => {
-  it("lets the page go once the form has been replaced by the limit message", async () => {
+  it("shows what was typed and holds the page until it is discarded", async () => {
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container); roots.push(root);
     const form = (venueCount: number) => <AddVenueForm account="a" businessId="b" venueCount={venueCount} cleared={0} onAdded={() => undefined} />;
@@ -26,7 +26,16 @@ describe("adding a venue when another tab adds the last one", () => {
     await act(async () => root.render(form(SETUP_VENUE_LIMIT)));
     expect(container.querySelector("input")).toBeNull();
     expect(container.textContent).toContain("the most allowed here");
+    expect(container.textContent).toContain("Terrace");
+    let held = false;
+    await act(async () => { held = navigationHeld(); });
+    expect(held).toBe(true);
+    expect(unloadHeld()).toBe(true);
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("Discard this new venue");
+    await act(async () => [...container.querySelectorAll("button")].find((item) => item.textContent === "Discard this new venue")!.click());
+    expect(container.textContent).not.toContain("Terrace");
     expect(navigationHeld()).toBe(false);
     expect(unloadHeld()).toBe(false);
+    expect(document.activeElement?.textContent).toContain("the most allowed here");
   });
 });

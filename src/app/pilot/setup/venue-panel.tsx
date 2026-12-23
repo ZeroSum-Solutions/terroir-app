@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SETUP_VENUE_LIMIT, setupNameSchema, venueResultSchema, type SetupStatus } from "@/domains/setup/onboarding-contract";
 import { placesProblem } from "./create-restaurant-form";
@@ -75,14 +75,28 @@ export function AddVenueForm({ account, businessId, venueCount, cleared, onAdded
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const answerGuard = useAnswerGuard();
-  // Another tab can add the last venue while this one is typed in. The fields are then gone, so typing in them holds nothing.
+  // Another tab can add the last venue while this one is typed in. What was typed is then shown to be copied or discarded.
   const full = venueCount >= SETUP_VENUE_LIMIT;
-  const held = useLeaveGuardWithWords(busy || (!full && (name.trim() !== "" || rooms.trim() !== "")), busy
+  const typed = name.trim() !== "" || rooms.trim() !== "", limit = useRef<HTMLParagraphElement>(null);
+  const clear = () => { setName(""); setRooms(""); setMessage(null); };
+  const held = useLeaveGuardWithWords(busy || typed, busy
     ? "This venue is still being added. Wait for the result, then leave."
+    : full ? "The new venue you typed can’t be added now. Copy what you need, press Discard this new venue, then leave."
     : "A new venue is still on this form. Press Add this venue, or clear its name and rooms, then leave.");
-  useOnClear(cleared, () => { setName(""); setRooms(""); setMessage(null); });
+  useOnClear(cleared, clear);
   const roomsBad = placesProblem(rooms);
-  if (full) return <><p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>{held}</>;
+  if (full) return (
+    <div className="grid gap-sm">
+      <p ref={limit} tabIndex={-1} className="focus-ring text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>
+      {typed ? <>
+        <p className="text-control">This is the new venue you typed:</p>
+        <p className="whitespace-pre-wrap break-words text-control">{[name.trim(), rooms.trim()].filter(Boolean).join("\n")}</p>
+        <div><PressButton disabled={busy} onClick={() => { clear(); limit.current?.focus(); }}>Discard this new venue</PressButton></div>
+      </> : null}
+      {message ? <p role="alert" className="text-control text-risk-ink">{message}</p> : null}
+      {held}
+    </div>
+  );
 
   async function submit(event: FormEvent) {
     event.preventDefault();

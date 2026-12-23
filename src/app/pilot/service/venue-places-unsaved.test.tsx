@@ -3,7 +3,7 @@ import {createRoot,type Root} from "react-dom/client";
 import {beforeEach,afterEach,describe,it,expect,vi} from "vitest";
 import {StockWorkspaceLoader} from "./stock-workspace";
 import {VenuePlacesPanel} from "./venue-places-panel";
-import {user,scope,id,workspace,bottle} from "@/domains/custody/venue-place.fixtures.test-helper";
+import {user,scope,id,workspace,bottle,createRequest} from "@/domains/custody/venue-place.fixtures.test-helper";
 import {locatedBottleSchema} from "@/domains/custody/stock-read";
 import {readVenuePlaceRecovery,venuePlaceRecoveryKey} from "@/domains/custody/venue-place-recovery";
 vi.mock("motion/react",()=>{const element=(tag:string)=>function MockMotion(props:Record<string,unknown>){const{children,initial:_i,layout:_l,layoutId:_id,layoutDependency:_d,animate:_a,transition:_t,whileTap:_w,...dom}=props;return createElement(tag,dom,children as ReactNode);};return{motion:{button:element("button"),section:element("section"),span:element("span")}};});
@@ -63,6 +63,20 @@ describe("a room name typed when storage is full",()=>{
   await open();const heal=fillStorage();await fill("Place name","Back cellar");heal();const now=readVenuePlaceRecovery(user,scope),other=JSON.stringify({...now,draft:{...now.draft,name:"Other tab work"}});
   localStorage.setItem(venuePlaceRecoveryKey(user,scope),other);await click("Discard this edit");
   expect(field("Place name").value).toBe("Other tab work");expect(localStorage.getItem(venuePlaceRecoveryKey(user,scope))).toBe(other);
+ });
+ it("keeps a copy of another tab's draft that was only read while hidden",async()=>{
+  await open();const now=readVenuePlaceRecovery(user,scope),other=JSON.stringify({...now,draft:{...now.draft,name:"Other tab work"}}),stored=venuePlaceRecoveryKey(user,scope);
+  localStorage.setItem(stored,other);await fill("Place name","Back cellar");vi.stubGlobal("fetch",vi.fn(async()=>Response.json({},{status:503})));await recheck();await until(()=>reachable(DISCARD));
+  await click(DISCARD);await click("Yes, discard the edit");await until(()=>field("Place name").value==="Other tab work");
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...workspace,permissions:{managePlaces:false,placeSealed:false}})));await click("Retry feature access");await until(()=>!!find("Set this place change aside"));
+  await click("Set this place change aside");await click("Yes, set it aside");
+  expect(Object.keys(localStorage).filter(k=>k.startsWith(`${stored}:set-aside:`)).map(k=>localStorage.getItem(k))).toEqual([other]);
+ });
+ it("finds a kept change that was altered when an unsaved edit is discarded",async()=>{
+  await open();const now=readVenuePlaceRecovery(user,scope),stored=venuePlaceRecoveryKey(user,scope);
+  localStorage.setItem(stored,JSON.stringify({...now,journal:{request:createRequest,requestSha256:"0".repeat(64),status:"uncertain"}}));
+  await fill("Place name","Back cellar");await click("Discard this edit");await until(()=>container.textContent?.includes("can’t be read")===true);
+  expect(find("Check and send the place change again")).toBeUndefined();expect(find("Set this place change aside")).toBeDefined();
  });
  it("doesn't hold the person for a saved draft while a failed check hides it",async()=>{
   await open();await fill("Place name","Back cellar");expect(navigationBlocked()).toBe(true);

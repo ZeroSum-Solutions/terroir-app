@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {PressButton} from "@/components/terroir-ui/press-button";
-import {useWorkspaceAllowed} from "./workspace-access";
+import {useWorkspaceAllowed,useWorkspaceHidden} from "./workspace-access";
 
 /** One button that asks before it acts. Each step replaces the buttons, so the focus goes to what is there next. */
 export function AskFirst({children,ask,yes,no,disabled=false,onAsk,onYes}:{children:ReactNode;ask:string;yes:string;no:string;disabled?:boolean;/** A new try, so what came of the last one can go. */onAsk?:()=>void;onYes:()=>void}){
@@ -17,8 +17,8 @@ export function AskFirst({children,ask,yes,no,disabled=false,onAsk,onYes}:{child
  * check may hide it at first, and only if the person hasn't put the focus somewhere else by then.
  */
 export function ResultLine({children,role="status"}:{children:ReactNode;role?:"status"|"alert"}){
- const allowed=useWorkspaceAllowed(),line=useRef<HTMLParagraphElement>(null),taken=useRef(false);
- useEffect(()=>{if(taken.current||!line.current||line.current.closest("[hidden]"))return;taken.current=true;if(!document.activeElement||document.activeElement===document.body)line.current.focus();},[allowed]);
+ const allowed=useWorkspaceAllowed(),hidden=useWorkspaceHidden(),line=useRef<HTMLParagraphElement>(null),taken=useRef(false);
+ useEffect(()=>{if(taken.current||!line.current||line.current.closest("[hidden]"))return;taken.current=true;if(!document.activeElement||document.activeElement===document.body)line.current.focus();},[allowed,hidden]);
  return <p ref={line} tabIndex={-1} role={role} className="focus-ring">{children}</p>;
 }
 

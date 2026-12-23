@@ -52,7 +52,7 @@ export function PlacesWorkspace({selected,choices,onChoose,refText=shortRef,lock
    {command.kind==="move"?<p>Move bottle {refText(command.bottleId)} from {name(command.sourcePlaceId)} to {name(command.destinationPlaceId)}</p>
     :<p>Add {KIND[command.placeKind].toLowerCase()} “{command.name}” in {name(command.parentId)}</p>}
    {journal.receipt?.replayed&&<p>This was already recorded, so it wasn’t recorded twice.</p>}
-   {p.pending?!sendable?<SetAside sending={p.sending} disabled={p.loading||p.busy||!p.allowed} onAsk={p.askAside} onSetAside={p.setAside}/>:<PressButton disabled={p.busy||p.blocked||locked||!p.allowed} onClick={()=>void p.send()}>Check and send the place change again</PressButton>
+   {p.pending?!sendable?<SetAside sending={p.sending} disabled={p.loading||p.busy||!p.allowed} onAsk={p.askAside} onSetAside={p.setAside}/>:<><PressButton disabled={p.busy||p.blocked||p.sending||locked||!p.allowed} onClick={()=>void p.send()}>Check and send the place change again</PressButton>{p.sending&&<p role="status">It is still being sent. Wait for the answer first.</p>}</>
     :<PressButton disabled={p.loading||p.busy||p.blocked||!p.allowed} onClick={p.clear}>{journal.status==="confirmed"?"Done":"Clear this place change"}</PressButton>}
    {journal.status==="rejected"&&<p>Places or the bottle changed before this arrived. Clear it, then try again.</p>}
   </section>}

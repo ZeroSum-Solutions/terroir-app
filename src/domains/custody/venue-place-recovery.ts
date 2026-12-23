@@ -27,26 +27,25 @@ export async function retainVenuePlace(expected:VenuePlaceRecovery,request:Venue
  return write({...expected,journal:{request:parsed,requestSha256:digest,status:"uncertain"}},storage);}catch{return null;}}
 export function settleVenuePlace(request:VenuePlaceRequest,outcome:{status:"uncertain"|"confirmed"|"rejected";receipt?:VenuePlaceReceipt},storage=venuePlaceStorage()){try{const current=readVenuePlaceRecovery(request.actorUserId,request.scope,storage);if(!current.journal||canonicalVenuePlaceRequest(current.journal.request)!==canonicalVenuePlaceRequest(request))return null;if(current.journal.status!=="uncertain")return current;return write({...current,journal:{...current.journal,...outcome}},storage);}catch{return null;}}
 export function clearVenuePlace(expected:VenuePlaceRecovery,storage=venuePlaceStorage()){try{return expected.journal?.status!=="uncertain"&&currentMatches(expected,storage)?write({...expected,journal:null,draft:emptyVenuePlaceDraft()},storage):null;}catch{return null;}}
-/** What this device keeps for a place change, as the stored text and whether it holds anything that stops pours: an unanswered change, an unsent draft, or a record that can't be read. Null when storage can't be read. */
+/** What this device keeps for a place change, as the stored text and whether it holds anything that stops pours: a change that wasn't cleared, whose digest isn't checked here, an unsent draft, or a record that can't be read. Null when storage can't be read. */
 export function keptVenuePlace(user:string,scope:CustodyScope,storage=venuePlaceStorage()):{raw:string|null;held:boolean}|null{
- try{if(!storage)return null;const raw=storage.getItem(venuePlaceRecoveryKey(user,scope));try{const r=decodeVenuePlaceRecovery(raw,user,scope);return{raw,held:r.journal?.status==="uncertain"||venuePlaceDraftDirty(r.draft)};}catch{return{raw,held:true};}}catch{return null;}
+ try{if(!storage)return null;const raw=storage.getItem(venuePlaceRecoveryKey(user,scope));try{const r=decodeVenuePlaceRecovery(raw,user,scope);return{raw,held:r.journal!==null||venuePlaceDraftDirty(r.draft)};}catch{return{raw,held:true};}}catch{return null;}
 }
 export type SetAsideResult="done"|"changed"|"failed";
 /**
- * Clears exactly the stored text the page read (`shown`), also a change with no answer, which `clearVenuePlace` keeps.
- * Text stored since then is another tab's work and is left alone. Text that can't be read, or that the page found
- * `damaged`, is copied beside it first.
+ * Clears exactly the stored text `expected`, also a change with no answer, which `clearVenuePlace` keeps. Text
+ * stored since then is another tab's work and is left alone. A copy is kept beside it first: the change may have been
+ * recorded, and only this text holds the key that proves it. Without that copy nothing is cleared.
  */
-export function setAsideVenuePlace(user:string,scope:CustodyScope,shown:string|null,damaged=false,storage=venuePlaceStorage()):SetAsideResult{
- const key=venuePlaceRecoveryKey(user,scope);let copy:string|null=null;
+export function setAsideVenuePlace(user:string,scope:CustodyScope,expected:string|null,storage=venuePlaceStorage()):SetAsideResult{
+ const key=venuePlaceRecoveryKey(user,scope),copy=`${key}:set-aside:${crypto.randomUUID()}`;
  try{
-  if(!storage)return"failed";if(storage.getItem(key)!==shown)return"changed";
-  try{decodeVenuePlaceRecovery(shown,user,scope);}catch{damaged=true;}
-  if(damaged){copy=`${key}:unreadable:${crypto.randomUUID()}`;storage.setItem(copy,shown??"");if(storage.getItem(copy)!==shown)throw new Error("placement_copy_refused");}
-  if(storage.getItem(key)!==shown)return"changed";
+  if(!storage)return"failed";if(storage.getItem(key)!==expected)return"changed";
+  if(expected!==null){storage.setItem(copy,expected);if(storage.getItem(copy)!==expected)throw new Error("placement_copy_refused");}
+  if(storage.getItem(key)!==expected)return"changed";
   if(write(decodeVenuePlaceRecovery(null,user,scope),storage))return"done";
  }catch{/* What was kept is still there. */}
- try{if(copy&&storage?.getItem(key)===shown)storage.removeItem?.(copy);}catch{/* The original is still there. */}
+ try{if(storage?.getItem(key)===expected)storage.removeItem?.(copy);}catch{/* The original is still there. */}
  return"failed";
 }
 export function venuePlaceDraftDirty(d:VenuePlaceDraft){return JSON.stringify(d)!==JSON.stringify(emptyVenuePlaceDraft());}
