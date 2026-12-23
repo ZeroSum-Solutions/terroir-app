@@ -59,9 +59,9 @@ export function tokenize(text: string, notNames: ReadonlySet<string> = new Set()
   const normalized = normalizeText(text);
   if (!normalized) return [];
   const isNameWord = (word: string | undefined) => word !== undefined && !STOP_WORDS.has(word) && !notNames.has(word);
-  // "Cuvée A" is not "Cuvée": a letter that ends a name belongs to it. Before a name, "a" is an article.
-  const endsName = (at: number, all: readonly string[]) => isNameWord(all[at - 1]) && !COUNTED_NOUN.test(all[at + 1] ?? "") && (!isNameWord(all[at + 1]) || /^\d+$/.test(all[at + 1]));
-  return normalized.split(" ").filter((word, at, all) => isNameWord(word) || (word === "a" && endsName(at, all)));
+  // "Cuvée A" is not "Cuvée": a letter after a name's word belongs to it, as in "Block A Shiraz". Anywhere else "a" is an article.
+  const inName = (at: number, all: readonly string[]) => isNameWord(all[at - 1]) && !COUNTED_NOUN.test(all[at + 1] ?? "");
+  return normalized.split(" ").filter((word, at, all) => isNameWord(word) || (word === "a" && inName(at, all)));
 }
 
 export function tokenizePlace(text: string): string[] {

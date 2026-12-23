@@ -16,11 +16,22 @@ const can = (n: number) => wine(n, "Alpha", "Spritz", { volumeMl: 250, packageKi
 
 describe("a bottle size at the end of a count", () => {
   const data = (): FakeData => ({ stock: { lots: [lot(1, 1, 6, CHABLIS, { locationLabel: "Bar" })], bottles: [bottle(1, 1, 1, "open", 450, CHABLIS, { locationLabel: "Bar" })] } });
-  it.each(["I counted 4 Chablis 750 ml", "I counted 4 Chablis, 750 ml", "I counted 4 Beta Chablis 2021 750 ml", "I counted 4 Chablis bottles 750 ml", "I counted 4 bottles of Chablis 750 ml", "I counted 4 Chablis 750ml", "I counted 4 Chablis 750", "I counted 4 Chablis in the bar 750 ml", "I counted 4 bottles of Chablis in the bar, 750 ml"])("never makes it what is left in a bottle: %j", async (words) => {
+  it.each(["I counted 4 Chablis 750 ml", "I counted 4 Chablis, 750 ml", "I counted 4 Beta Chablis 2021 750 ml", "I counted 4 Chablis bottles 750 ml", "I counted 4 bottles of Chablis 750 ml", "I counted 4 Chablis 750ml", "I counted 4 Chablis in the bar 750 ml", "I counted 4 bottles of Chablis in the bar, 750 ml"])("never makes it what is left in a bottle: %j", async (words) => {
     expect((await converse([words], data())).counts).toEqual([sealed(1)]);
   });
   it("is not taken from a number that belongs to a name", async () => {
     expect((await converse(["I counted 4 bottles of Bin 750"], stock([wine(1, "Gamma", "Bin 389"), "Bar"]))).counts).toEqual([]);
+  });
+  it.each(["I counted 4 Chablis 750", "I counted 4 bottles of Chablis 750"])("asks before a bare number after a name is taken for its size: %j", async (words) => {
+    const { counts, last } = await converse([words], data());
+    expect(counts).toEqual([]); expect(last).toMatch(/^That number isn’t in its name, but it is its bottle size\. Is it the one you counted\?/);
+    expect((await converse([words, "yes"], data())).counts).toEqual([sealed(1)]);
+  });
+  it("still asks once the place is settled", async () => {
+    const twice = stock([CHABLIS, "Cellar"], [CHABLIS, "Bar"]);
+    const { counts, last } = await converse(["I counted 4 Chablis 750", "the bar"], twice);
+    expect(counts).toEqual([]); expect(last).toMatch(/^That number isn’t in its name/);
+    expect((await converse(["I counted 4 Chablis 750", "the bar", "yes"], twice)).counts).toEqual([sealed(2)]);
   });
 });
 

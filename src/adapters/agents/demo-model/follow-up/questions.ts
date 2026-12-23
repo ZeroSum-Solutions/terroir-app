@@ -33,6 +33,7 @@ export const CONFIRM_WHY = {
   differs: "This one differs from the vintage, size or container you said first.",
   partial: "Nothing on your wine list has exactly the name you said.",
   name_year: "That year is in its name, but isn’t its recorded vintage.",
+  bare_number: "That number isn’t in its name, but it is its bottle size.",
   refused: "You said no to this one, but your answer fits it.",
   amount: "The amount is changed.",
   unnamed: "You didn’t name a wine.",

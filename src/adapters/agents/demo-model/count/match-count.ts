@@ -19,7 +19,7 @@ export function describeCandidate(candidate: CountCandidate): string {
 export const optionOf = (candidate: CountCandidate): Option => parseOption(describeCandidate(candidate));
 
 /** Why a wine that fits what was said still needs a yes. `sure`: every word is a word of its name, or its vintage or size. */
-type Fit = "sure" | Extract<ConfirmWhy, "name_year" | "unsure" | "place_word" | "unnamed">;
+type Fit = "sure" | Extract<ConfirmWhy, "name_year" | "bare_number" | "unsure" | "place_word" | "unnamed">;
 
 type Said = Pick<CountIntentDraft, "wineTokens" | "volumeMl" | "letters">;
 
@@ -38,7 +38,7 @@ const hasOtherNumber = (name: readonly string[], before: string | undefined, wor
 function readFit(option: Option, { wineTokens, volumeMl, letters }: Said): { fit: Fit; begun: string[] } | null {
   if ((volumeMl !== undefined && option.volumeMl !== volumeMl) || !holdsLetters(option, letters)) return null;
   const begun: string[] = [];
-  let named = false, placed = false, year = false;
+  let named = false, placed = false, year = false, bare = false;
   for (const [at, word] of wineTokens.entries()) {
     if (option.vintage === word || (word === "unknown" && option.vintageUnknown) || /^[a-z]$/.test(word)) continue;
     const isNumber = /^\p{N}+$/u.test(word);
@@ -46,13 +46,15 @@ function readFit(option: Option, { wineTokens, volumeMl, letters }: Said): { fit
     if (option.name.includes(word) || (isMagnum(option, word) && option.name.includes("magnum"))) {
       if (isYear(word)) year = true;
       else named = true;
-    } else if (isMagnum(option, word) || (isNumber && option.volumeMl === Number(word))) continue;
+    } else if (isMagnum(option, word)) continue;
+    // "Chablis 750" may be its size, or a wine of another name.
+    else if (isNumber && option.volumeMl === Number(word)) bare ||= option.name.includes(wineTokens[at - 1]);
     else if (option.place.includes(word)) placed = true;
     else if (word.length > 2 && option.name.some((held) => held.startsWith(word))) begun.push(word);
     else return null;
   }
   const letter = letters?.some(({ article }) => !article) ?? false;
-  return { fit: placed ? "place_word" : begun.length > 0 ? "unsure" : year ? "name_year" : named || letter ? "sure" : "unnamed", begun };
+  return { fit: placed ? "place_word" : begun.length > 0 ? "unsure" : year ? "name_year" : bare ? "bare_number" : named || letter ? "sure" : "unnamed", begun };
 }
 
 /** A container's word that is part of this wine's name says nothing about what it comes in: "1 Can Blau". */
@@ -96,7 +98,7 @@ export function matchCount(groups: readonly StockGroup[], intent: CountIntentDra
   const sure = tier("sure");
   // A year may be the vintage of one wine and part of another's name.
   const named = sure.length > 0 && !intent.wineTokens.some(isYear) ? sure : tier("sure", "name_year");
-  const found = [named, tier("unsure"), tier("unnamed"), tier("place_word")].find((rows) => rows.length > 0) ?? [];
+  const found = [named, tier("bare_number"), tier("unsure"), tier("unnamed"), tier("place_word")].find((rows) => rows.length > 0) ?? [];
 
   const placed = found.filter(({ option }) => holdsPlace(option.place, intent.placeTokens));
   // "At Dawn" can be the end of a wine's name, but "the bar" is never part of "Barone".
@@ -124,6 +126,7 @@ export function doubtLeft(option: Option, intent: CountIntentDraft, said: readon
   const read = readFit(option, intent);
   const words = said.flatMap((answer) => answer.phrases.flat()).filter((word) => option.name.includes(word));
   if (read?.fit === "unsure" && !read.begun.every((begun) => words.some((word) => word.startsWith(begun)))) return "unsure";
+  if (read?.fit === "bare_number" && !said.some((answer) => answer.volumeMl !== undefined && answer.volumeMl === option.volumeMl)) return "bare_number";
   const years = said.flatMap((answer) => answer.vintages);
   if (read?.fit === "name_year" && !years.some((year) => year === option.vintage || (year === "unknown" && option.vintageUnknown))) return "name_year";
   // A question about the amount names the wine only once the page or the words settled it.

@@ -26,6 +26,10 @@ describe("a stock answer about one name", () => {
     expect(answer).toMatch(/^Nothing on record here has exactly the name “neb”\. The closest:/);
     expect(answer).toContain("5 sealed"); expect(answer).not.toContain("in all");
   });
+  it("keeps a letter in the middle of a name", async () => {
+    const answer = await ask("How many bottles of Block A Shiraz are left?", stock(["Alpha", "Block A Shiraz", 5, "Bar"], ["Alpha", "Block B Shiraz", 3, "Bar"]));
+    expect(answer).toContain("5 sealed"); expect(answer).not.toMatch(/Block B|8/);
+  });
   it("keeps Cuvée A apart from Cuvée B", async () => {
     const answer = await ask("How many bottles of Cuvée A are left?", stock(["Alpha", "Cuvée A", 5, "Bar"], ["Alpha", "Cuvée B", 3, "Bar"]));
     expect(answer).toContain("5 sealed"); expect(answer).not.toContain("Cuvée B");
