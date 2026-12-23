@@ -49,9 +49,10 @@ describe("receipt history route", () => {
     const page = await (await ask()).json();
     expect(page.costs).toEqual([{ receiptId: receiptId(1), cost: { costMinor: "1250", currency: "EUR", basis: "per_package" } }]);
     expect(JSON.stringify(page.rows)).not.toContain("cost");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     serve([historyLine(1, 1)], { fail: { table: "stock_receipt_costs", call: 1 } });
-    const without = await ask(); expect(without.status).toBe(200); expect(await without.json()).toMatchObject({ costs: null, rows: [{ receiptId: receiptId(1) }] });
-    serve([historyLine(1, 1)], { fail: { table: "stock_receipt_costs", call: 1, answer: "nothing" } }); expect((await (await ask()).json()).costs).toBeNull();
+    const without = await ask(); expect(logged).toHaveBeenCalledOnce(); expect(JSON.stringify(logged.mock.calls)).not.toContain("down"); expect(without.status).toBe(200); expect(await without.json()).toMatchObject({ costs: null, rows: [{ receiptId: receiptId(1) }] });
+    serve([historyLine(1, 1)], { fail: { table: "stock_receipt_costs", call: 1, answer: "nothing" } }); expect((await (await ask()).json()).costs).toBeNull(); logged.mockRestore();
   });
 
   it("refuses another venue's page address and an unreadable request before reading anything", async () => {
@@ -80,6 +81,19 @@ describe("receipt export route", () => {
     const response = await download(); expect(response.status).toBe(503); expect(response.headers.get("Content-Disposition")).toBeNull();
     serve(longHistory(6000), { fail: { table: "pilot_receipt_history", call: 2, answer: "nothing" } });
     const cut = await download(); expect(cut.status).toBe(503); expect(cut.headers.get("Content-Disposition")).toBeNull();
+  });
+  it("sends no file when the right is removed on the way, even if it is back a moment later", async () => {
+    const refused = () => ({ kind: "response", response: Response.json({}, { status: 403 }) });
+    for (const [rows, call] of [[longHistory(6000), 2], [longHistory(6000), 7]] as const) {
+      serve(rows, { fail: { table: "pilot_receipt_history", call, answer: "hidden" } });
+      const cut = await download(); expect(cut.status).toBe(503); expect(cut.headers.get("Content-Disposition")).toBeNull();
+    }
+    const allowed = await mocks.resolve(); serve(longHistory(30), { fail: { table: "pilot_receipt_history", call: 1, answer: "hidden" } });
+    mocks.resolve.mockResolvedValueOnce(allowed).mockResolvedValueOnce(refused());
+    const none = await download(); expect(none.status).toBe(403); expect(none.headers.get("Content-Disposition")).toBeNull();
+    serve(longHistory(30)); mocks.resolve.mockResolvedValueOnce(allowed).mockResolvedValueOnce({ ...allowed, context: { ...allowed.context, venueId: id(77) } });
+    expect((await download()).status).toBe(403);
+    serve([]); const empty = await download(); expect(empty.status).toBe(200); expect((await empty.text()).trimEnd().split("\r\n")).toHaveLength(1);
   });
   it("reads nothing for a person who is refused", async () => {
     const { calls } = serve([historyLine(1, 1)]); mocks.resolve.mockResolvedValue({ kind: "response", response: Response.json({}, { status: 403 }) });

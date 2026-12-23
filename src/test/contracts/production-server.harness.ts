@@ -42,8 +42,8 @@ function rows(table: string, query: URLSearchParams): unknown[] {
       sha256: createHash("sha256").update(PHOTO_BYTES).digest("hex"), mime_type: "image/png", byte_size: PHOTO_BYTES.length,
       captured_at: "2026-01-02T12:00:00.000Z", semantics: "label",
     }];
-    // The export asks for the lines after the last one it read, in an `or` filter: this one receipt has none.
-    case "pilot_receipt_history": return query.has("or") || (query.get("offset") ?? "0") !== "0" ? [] : [{
+    // The export asks for the last line it read and those after it, in an `or` filter: that is this one line again.
+    case "pilot_receipt_history": return (query.has("or") && !query.get("or")!.includes(`package_id.gte.${PACKAGE}`)) || (query.get("offset") ?? "0") !== "0" ? [] : [{
       receipt_id: RECEIPT, owner_tenant_id: BUSINESS, venue_id: VENUE, source_ref: "EXAMPLE-1", received_at: "2026-01-02T12:00:00.000Z",
       corrects_receipt_id: null, package_id: PACKAGE, package_count: 6, package_volume_ml: 750,
       identity_snapshot: { producer_name: "Example Producer", wine_name: "Example Red", vintage_kind: "year", vintage_year: 2020 },

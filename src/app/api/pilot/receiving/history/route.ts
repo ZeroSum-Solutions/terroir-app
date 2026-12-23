@@ -4,7 +4,15 @@ import { createAuthorityAdapter, type ReceivingDb } from "@/adapters/pilot/recei
 import { maySeeReceiptCosts, readReceiptCosts } from "@/adapters/pilot/receipt-costs";
 import { readReceiptPage } from "@/adapters/pilot/receiving-history";
 import { parseHistoryRequest } from "@/domains/pilot/receiving/history-page";
+import { safeErrorCode, safeErrorName } from "@/lib/observability/failure-report";
 import { noteFailure } from "@/lib/observability/note-failure";
+
+/** The page still goes out without costs, so the failure record, kept for 5xx answers only, would never show this. No message: it may carry identifiers. */
+function costsUnread(error: unknown): null {
+  noteFailure(error);
+  console.error("[pilot/receiving/history] cost read failed", { name: safeErrorName(error), code: safeErrorCode(error) });
+  return null;
+}
 
 /** One page of past receipts, newest first, with what this person may do here. */
 export async function GET(request: Request): Promise<Response> {
@@ -18,7 +26,7 @@ export async function GET(request: Request): Promise<Response> {
     const [page, receive, correct, replace, seeCosts] = await Promise.all([readReceiptPage(client, scope, wanted),
       decide(["can_receive"]), decide(["can_correct"]), decide(["can_receive", "can_correct"]), maySeeReceiptCosts(client, scope)]);
     // Without the right there is no costs key at all. With it, a failed cost read must not take corrections away: it is null.
-    const costs = seeCosts ? { costs: await readReceiptCosts(client, scope, page.rows).catch((error: unknown) => { noteFailure(error); return null; }) } : {};
+    const costs = seeCosts ? { costs: await readReceiptCosts(client, scope, page.rows).catch(costsUnread) } : {};
     return Response.json({ scope: { actorUserId: resolution.actorUserId, businessId, venueId },
       permissions: { canReceive: receive.allowed, canCorrect: correct.allowed, canReplace: replace.allowed }, ...page, ...costs }, { headers: NO_STORE });
   } catch (error) { noteFailure(error); return pilotJson("Receipt history is temporarily unavailable.", 503); }

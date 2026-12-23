@@ -16,7 +16,10 @@ import type { PilotScope } from "@/domains/pilot/receiving";
  *  - `receiptLinePages`: every line in a bound, for the download and the assistant.
  * Both page by the last row read, never by an offset, so a receipt saved
  * meanwhile cannot shift a page. A short page is never read as the end (a
- * hosted row cap would then cut the history silently): only an empty one is.
+ * hosted row cap would then cut the history silently). An empty page may also be
+ * row security answering a person whose right was just removed, so the full read
+ * asks each time for the last line it already has: only an answer that still
+ * shows that line, and nothing after it, is the end.
  */
 const VIEW = "pilot_receipt_history";
 const LINE_PAGE = 1000;
@@ -134,7 +137,11 @@ export async function readReceiptPage(client: ReceivingDb, scope: PilotScope, { 
 /** Which receipts a full read covers: those received since a moment, one receipt, or (with nothing given) all of them. */
 export type ReceiptBound = { since: string } | { receiptId: string };
 
-/** Every receipt line in the bound, newest receipt first, a page at a time. A read that cannot finish throws. */
+/**
+ * Every receipt line in the bound, newest receipt first, a page at a time. A read
+ * that cannot finish throws, and so does one whose right is removed on the way.
+ * Nothing at all is not proof of an empty history: the caller checks access again.
+ */
 export async function* receiptLinePages(client: ReceivingDb, scope: PilotScope, bound?: ReceiptBound): AsyncGenerator<ReceiptHistoryRow[], void> {
   const seen = new Set<string>();
   for (let last: z.infer<typeof rowSchema> | null = null; ;) {
@@ -142,9 +149,12 @@ export async function* receiptLinePages(client: ReceivingDb, scope: PilotScope, 
     if (bound && "since" in bound) query = query.gte("received_at", bound.since);
     if (bound && "receiptId" in bound) query = query.eq("receipt_id", bound.receiptId);
     if (last) query = query.or(`${receiptsAfter({ receivedAt: last.received_at, receiptId: last.receipt_id })},`
-      + `and(received_at.eq.${quoted(last.received_at)},receipt_id.eq.${last.receipt_id},package_id.gt.${last.package_id})`);
-    const page = rowsOf(await query.order("received_at", { ascending: false }).order("receipt_id", { ascending: false }).order("package_id")
+      + `and(received_at.eq.${quoted(last.received_at)},receipt_id.eq.${last.receipt_id},package_id.gte.${last.package_id})`);
+    const answer = rowsOf(await query.order("received_at", { ascending: false }).order("receipt_id", { ascending: false }).order("package_id")
       .limit(LINE_PAGE), rowSchema, scope);
+    // The last line comes first again, in the same answer as whatever follows it. Without it, the history is out of sight, not finished.
+    if (last && (answer[0]?.receipt_id !== last.receipt_id || answer[0].package_id !== last.package_id)) throw new ReceivingAdapterError("receipt_history_incomplete");
+    const page: z.infer<typeof rowSchema>[] = last ? answer.slice(1) : answer;
     if (!page.length) return;
     for (const row of page) {
       const key = `${row.receipt_id}:${row.package_id}`;

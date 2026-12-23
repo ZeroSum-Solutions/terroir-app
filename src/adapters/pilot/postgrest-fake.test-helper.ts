@@ -2,8 +2,8 @@ import type { ReceivingDb } from "./receiving-catalog";
 
 type Row = Record<string, unknown>;
 type Test = (row: Row) => boolean;
-/** `answer: "nothing"` is a gateway that answers with no body: no rows and no error. */
-type Failure = { table: string; call: number; answer?: "error" | "nothing" };
+/** `answer: "nothing"` is a gateway that answers with no body: no rows and no error. "hidden" is row security: an empty list. */
+type Failure = { table: string; call: number; answer?: "error" | "nothing" | "hidden" };
 
 const text = (value: unknown) => value === null || value === undefined ? null : String(value);
 
@@ -91,7 +91,7 @@ export function fakePostgrest(tables: Record<string, Row[]>, options: { rowCap?:
       then(resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) {
         return Promise.resolve().then(() => {
           calls.push(call);
-          if (options.fail?.table === table && calls.filter((made) => made.table === table).length === options.fail.call) return { data: null, error: options.fail.answer === "nothing" ? null : { message: "down" } };
+          if (options.fail?.table === table && calls.filter((made) => made.table === table).length === options.fail.call) return options.fail.answer === "hidden" ? { data: [], error: null } : { data: null, error: options.fail.answer === "nothing" ? null : { message: "down" } };
           const rows = inOrder(table, orders).filter((row) => tests.every((test) => test(row)));
           return { data: rows.slice(first, first + Math.min(count, options.rowCap ?? Infinity)), error: null };
         }).then(resolve, reject);

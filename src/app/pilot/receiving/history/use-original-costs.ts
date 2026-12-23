@@ -10,6 +10,8 @@ export type OriginalCosts = { known: (receiptId: string) => KnownCosts | undefin
  * "reading" is not "none": until the answer is in, nobody has been told whether
  * a recorded cost would be lost, so the save waits. Pass null when nothing is
  * being replaced; without `costs` the person may not see any, and nothing is read.
+ * An answer is dropped when its read is over, so a right that is lost and given
+ * back starts again from "reading".
  */
 export function useOriginalCosts(receiptId: string | null, costs: OriginalCosts | null): KnownCosts | "reading" {
   const [read, setRead] = useState<{ receiptId: string; costs: KnownCosts } | null>(null);
@@ -19,7 +21,7 @@ export function useOriginalCosts(receiptId: string | null, costs: OriginalCosts 
     const controller = new AbortController();
     void fetchOne(receiptId, controller.signal).catch((): KnownCosts => "unread")
       .then((found) => { if (!controller.signal.aborted) setRead({ receiptId, costs: found }); });
-    return () => controller.abort();
+    return () => { controller.abort(); setRead(null); };
   }, [receiptId, fetchOne]);
   if (!costs || !receiptId) return [];
   return known ?? (read?.receiptId === receiptId ? read.costs : "reading");

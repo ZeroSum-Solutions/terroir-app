@@ -1,9 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ALL_RECEIPTS, type HistoryFilter } from "@/domains/pilot/receiving/history-page";
+import { ALL_RECEIPTS, type HistoryFilter, type ReceiptHistoryPage } from "@/domains/pilot/receiving/history-page";
 import type { ReceivingScope } from "@/domains/pilot/receiving/review-draft";
-import { HistoryRefusal, loadReceiptHistory } from "../history-api";
-import { firstView, refreshedView, withOlderPage, withoutLostCosts, withRightsOf, type HistoryView, type KnownCosts } from "./history-view";
+import { HistoryDenied, HistoryRefusal, loadReceiptHistory } from "../history-api";
+import { firstView, refreshedView, withOlderPage, withoutCosts, withoutLostCosts, withRightsOf, type HistoryView, type KnownCosts } from "./history-view";
 
 export type HistoryTask = "search" | "older" | "refresh" | "one";
 export type HistoryProblem = { task: HistoryTask; message: string; retry: (() => void) | null };
@@ -35,6 +35,20 @@ export function useReceiptPages(scope: ReceivingScope) {
   /** A refresh still owed to the list, when it failed or another read cut it short. */
   const owed = useRef<{ receiptId?: string } | null>(null);
 
+  /**
+   * Every read goes through here. One answer without costs, or a refusal, is
+   * enough to take the amounts off the screen at once: another read that is
+   * slow or fails must not keep them there.
+   */
+  const read = useCallback(async (signal: AbortSignal | undefined, request: { filter: HistoryFilter; cursor: string | null }): Promise<ReceiptHistoryPage> => {
+    const hideCosts = () => { if (!signal?.aborted) { setView(withoutCosts); setOne(withoutCosts); } };
+    try {
+      const page = await loadReceiptHistory(scope, signal, request);
+      if (page.costs === undefined) hideCosts();
+      return page;
+    } catch (error) { if (error instanceof HistoryDenied) hideCosts(); throw error; }
+  }, [scope]);
+
   const run = useCallback(async (kind: HistoryTask, work: (signal: AbortSignal) => Promise<void>, again: () => void): Promise<boolean> => {
     running.current?.abort();
     const controller = new AbortController(); running.current = controller;
@@ -50,10 +64,10 @@ export function useReceiptPages(scope: ReceivingScope) {
   const search = useCallback(async function again(filter: HistoryFilter): Promise<boolean> {
     wanted.current = filter;
     return run("search", async (signal) => {
-      const page = await loadReceiptHistory(scope, signal, { filter, cursor: null });
+      const page = await read(signal, { filter, cursor: null });
       if (!signal.aborted) { owed.current = null; openId.current = null; setOne(null); setView(firstView(filter, page)); }
     }, () => void again(filter));
-  }, [run, scope]);
+  }, [read, run]);
 
   useEffect(() => { queueMicrotask(() => void search(ALL_RECEIPTS)); return () => running.current?.abort(); }, [search]);
 
@@ -62,7 +76,7 @@ export function useReceiptPages(scope: ReceivingScope) {
     if (!view?.nextCursor || task) return null;
     const { filter, nextCursor } = view; let first: string | null = null;
     const done = await run("older", async (signal) => {
-      const page = await loadReceiptHistory(scope, signal, { filter, cursor: nextCursor });
+      const page = await read(signal, { filter, cursor: nextCursor });
       if (!signal.aborted) setView((current) => current && current.nextCursor === nextCursor ? withOlderPage(current, page) : current);
       first = page.rows[0]?.receiptId ?? null;
     }, () => void older());
@@ -70,7 +84,7 @@ export function useReceiptPages(scope: ReceivingScope) {
   }
 
   const loadOne = useCallback((receiptId: string, signal?: AbortSignal) =>
-    loadReceiptHistory(scope, signal, { filter: { ...ALL_RECEIPTS, receiptId }, cursor: null }), [scope]);
+    read(signal, { filter: { ...ALL_RECEIPTS, receiptId }, cursor: null }), [read]);
 
   /** Opens one receipt that is not on screen. */
   async function openOne(receiptId: string): Promise<boolean> {
@@ -88,7 +102,7 @@ export function useReceiptPages(scope: ReceivingScope) {
     const filter = wanted.current; owed.current = { receiptId };
     return run("refresh", async (signal) => {
       const shown = openId.current;
-      const [newest, corrected, open] = await Promise.all([loadReceiptHistory(scope, signal, { filter, cursor: null }),
+      const [newest, corrected, open] = await Promise.all([read(signal, { filter, cursor: null }),
         receiptId ? loadOne(receiptId, signal) : null, shown && shown !== receiptId ? loadOne(shown, signal) : null]);
       if (signal.aborted) return;
       owed.current = null;
@@ -111,7 +125,6 @@ export function useReceiptPages(scope: ReceivingScope) {
   /** The costs of a receipt that is not on screen, such as one from a saved draft. */
   const readCosts = useCallback(async (receiptId: string, signal: AbortSignal): Promise<KnownCosts> => {
     const page = await loadOne(receiptId, signal);
-    if (page.costs === undefined && !signal.aborted) { const hide = (current: HistoryView | null) => current && withoutLostCosts(current, [page]); setView(hide); setOne(hide); }
     return page.costs === null ? "unread" : page.costs ?? [];
   }, [loadOne]);
 

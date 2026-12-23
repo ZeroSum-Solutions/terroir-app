@@ -31,9 +31,13 @@ export function firstView(filter: HistoryFilter, page: ReceiptHistoryPage): Hist
     permissions: page.permissions, costs: costsOf(page), nextCursor: page.nextCursor };
 }
 
-/** Takes every amount off the view when any of these answers came without costs: the person no longer has the right to see them. */
+/** Takes every amount off the view: the person no longer has the right to see them. */
+export function withoutCosts<View extends HistoryView | null>(view: View): View {
+  return view?.costs ? { ...view, costs: null } : view;
+}
+/** The same, when any of these answers came without costs. */
 export function withoutLostCosts(view: HistoryView, answers: readonly (ReceiptHistoryPage | null)[]): HistoryView {
-  return view.costs && answers.some((answer) => answer && answer.costs === undefined) ? { ...view, costs: null } : view;
+  return answers.some((answer) => answer && answer.costs === undefined) ? withoutCosts(view) : view;
 }
 
 /** The rights of a newer answer over receipts it did not read again. */

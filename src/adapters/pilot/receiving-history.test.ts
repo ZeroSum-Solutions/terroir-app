@@ -128,6 +128,12 @@ describe("every receipt line", () => {
     await pages.next(); await pages.next(); await expect(pages.next()).rejects.toThrow("receipt_history_unavailable");
   });
 
+  it("takes an empty answer for the end only while the last line is still in sight", async () => {
+    for (const call of [2, 3, 4]) await expect(readReceiptHistory(over(longHistory(3000), { fail: { table: VIEW, call, answer: "hidden" } }).client, VENUE)).rejects.toThrow("receipt_history_incomplete");
+    await expect(readReceiptHistory(over(longHistory(30), { fail: { table: VIEW, call: 2, answer: "hidden" } }).client, VENUE, { since: "2020-01-01T00:00:00Z" })).rejects.toThrow("receipt_history_incomplete");
+    expect(await readReceiptHistory(over([]).client, VENUE)).toEqual([]);
+  });
+
   it("does not take an answer with no list for the end of the history", async () => {
     await expect(readReceiptHistory(over(longHistory(3000), { fail: { table: VIEW, call: 2, answer: "nothing" } }).client, VENUE)).rejects.toThrow("receipt_history_unavailable");
     await expect(readReceiptPage(over(longHistory(30), { fail: { table: VIEW, call: 1, answer: "nothing" } }).client, VENUE, { filter: ALL_RECEIPTS, after: null })).rejects.toThrow("receipt_history_unavailable");

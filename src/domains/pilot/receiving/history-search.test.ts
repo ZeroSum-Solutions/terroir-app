@@ -30,6 +30,12 @@ describe("search patterns", () => {
     for (const typed of ["a.(b)|c", "[x]{2}\\", "d’été", "d'ete", "50%"]) expect(finds(typed, typed.replace("d'ete", "d’Été"))).toBe(true);
   });
 
+  it("finds a name stored with its accent marks apart, however it is typed, and never widens a lone mark to everything", () => {
+    for (const name of ["Kovačić", "Château", "Йод", "Dvořák"]) for (const typed of [name, name.normalize("NFD"), plain(name), name.toUpperCase()]) expect(finds(typed, name.normalize("NFD")), typed).toBe(true);
+    expect(finds("mas", "Més".normalize("NFD"))).toBe(false);
+    for (let code = 0x300; code <= 0x36f; code += 1) expect(finds(String.fromCodePoint(code), "Plain wine"), code.toString(16)).toBe(false);
+  });
+
   it("switches a long search to a shorter form instead of refusing it, and refuses only what still does not fit", () => {
     const name = "Domaine Exemple Inventé Synthèse-Fictive Les Imaginaires";
     for (const [typed, target] of [[name, name], ["o".repeat(60), "ő".repeat(60)], ["kovacic ".repeat(7).trim(), "Kovačić"]]) {

@@ -5,6 +5,8 @@ import { receivingScopeSchema, type ReceivingScope } from "@/domains/pilot/recei
 export function receivingScopeQuery(scope: { businessId: string; venueId: string }) { return `?businessId=${encodeURIComponent(scope.businessId)}&venueId=${encodeURIComponent(scope.venueId)}`; }
 /** The server read the request and refused it. Its message says what to change. */
 export class HistoryRefusal extends Error {}
+/** Signed out, or no longer allowed to read this venue's receipts. */
+export class HistoryDenied extends Error {}
 /** One page of receipts, newest first: the first page, or the one a cursor points at. */
 export async function loadReceiptHistory(scope: ReceivingScope, signal?: AbortSignal,
   request: { filter: HistoryFilter; cursor: string | null } = { filter: ALL_RECEIPTS, cursor: null }): Promise<ReceiptHistoryPage> {
@@ -14,6 +16,7 @@ export async function loadReceiptHistory(scope: ReceivingScope, signal?: AbortSi
     const refusal = z.object({ message: z.string() }).safeParse(await response.json().catch(() => null));
     if (refusal.success) throw new HistoryRefusal(refusal.data.message);
   }
+  if (response.status === 401 || response.status === 403) throw new HistoryDenied("history_denied");
   if (!response.ok) throw new Error("history_unavailable"); const value = receiptHistoryPageSchema.parse(await response.json());
   const ids = new Set(value.rows.map((row) => row.receiptId));
   if (JSON.stringify(value.scope) !== JSON.stringify(scope) || value.rows.some((row) => row.businessId !== scope.businessId || row.venueId !== scope.venueId)

@@ -121,6 +121,21 @@ describe("past receipts", () => {
     await click(box, "Back to the list"); expect(titles(box)).toHaveLength(2); expect(box.textContent).not.toMatch(/EUR|cost/i); expect(named(box, "Correct this receipt")).toBeUndefined();
   });
 
+  it.each([["one answer has no costs and another fails", 503, 200], ["one answer has no costs and another never comes", 0, 200], ["every read is refused", 403, 403], ["the session has ended", 401, 401]])("takes every amount off when, after a correction, %s", async (_name, receipt, list) => {
+    history = () => Response.json(page([row(5), row(4)], { costs: [euros(5), euros(4)] })); correction = () => Response.json({ code: "STOCK_REVERSAL_UNAVAILABLE" }, { status: 409 });
+    const { box } = await open(); expect(box.textContent).toContain("EUR 12.50");
+    await click(box, "Correct this receipt"); await fill(box, "Why it’s being corrected", "Wrong");
+    history = (params) => { const status = params.get("receiptId") ? receipt : list; return !status ? new Promise(() => {}) : status === 200 ? Response.json(page([row(5), row(4)])) : Response.json({}, { status }); };
+    await click(box, "Save correction"); expect(titles(box)).toHaveLength(2); expect(box.textContent).not.toMatch(/EUR|cost/i);
+    if (receipt) expect(box.textContent).toContain("The list couldn’t be brought up to date");
+  });
+
+  it("keeps the amounts when a refresh only fails", async () => {
+    history = () => Response.json(page([row(5)], { costs: [euros(5)] })); correction = () => Response.json({ code: "STOCK_REVERSAL_UNAVAILABLE" }, { status: 409 });
+    const { box } = await open(); await click(box, "Correct this receipt"); await fill(box, "Why it’s being corrected", "Wrong");
+    history = () => Response.json({}, { status: 503 }); await click(box, "Save correction"); expect(box.textContent).toContain("EUR 12.50");
+  });
+
   it("says nothing about costs to a person who may not see them", async () => {
     const { box } = await open(); await click(box, "Correct this receipt"); await fill(box, "What needs to happen", "replace"); await settle();
     expect(box.textContent).not.toMatch(/cost|EUR/i);
@@ -169,6 +184,20 @@ describe("replacing a past receipt", () => {
     const { box } = await open(); await click(box, "Correct a receipt"); const save = () => named(box, "Save correction")!;
     expect(box.textContent).toContain("Checking the original for a recorded cost…"); expect(save().disabled).toBe(true); await click(box, "Save correction"); expect(sent).toEqual([]);
     await fill(box, "What needs to happen", "reverse"); expect(save().disabled).toBe(false); await fill(box, "What needs to happen", "replace"); expect(save().disabled).toBe(true);
+    await act(async () => waiting.at(-1)!(Response.json(page([row(5)], { costs: [euros(5)] })))); await settle();
+    expect(box.textContent).toContain("EUR 12.50 per package. The replacement"); expect(save().disabled).toBe(false);
+  });
+
+  it("checks the original again when the right to see costs is lost and given back", async () => {
+    history = () => Response.json(page([row(5)], { costs: [] })); const first = await open();
+    await click(first.box, "Correct this receipt"); await fill(first.box, "What needs to happen", "replace"); await act(async () => first.root.unmount()); roots.pop(); first.box.remove();
+    let costs = false, held = false; const waiting: ((response: Response) => void)[] = [];
+    history = (params) => params.get("receiptId") ? held ? new Promise((resolve) => waiting.push(resolve)) : Response.json(page([row(5)], { costs: [] })) : Response.json(page([row(6)], { nextCursor: "older", ...(costs ? { costs: [euros(6)] } : {}) }));
+    costs = true; const { box } = await open(); await click(box, "Correct a receipt"); const save = () => named(box, "Save correction")!; expect(save().disabled).toBe(false);
+    const search = async () => { await act(async () => { box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle(); };
+    costs = false; await search(); expect(box.textContent).not.toMatch(/EUR/);
+    costs = true; held = true; await search();
+    expect(box.textContent).toContain("Checking the original for a recorded cost…"); expect(save().disabled).toBe(true);
     await act(async () => waiting.at(-1)!(Response.json(page([row(5)], { costs: [euros(5)] })))); await settle();
     expect(box.textContent).toContain("EUR 12.50 per package. The replacement"); expect(save().disabled).toBe(false);
   });
