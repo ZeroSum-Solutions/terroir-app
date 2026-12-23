@@ -28,6 +28,7 @@ text wins over this page.
 | Run a browser spec | `pnpm verify:phase e2e/pilot-scope.test.ts` | None when it finishes |
 | | `pnpm verify:phase e2e/pilot-receiving.test.ts` | Stock history, with its people and venue |
 | | `pnpm verify:phase e2e/pilot-proposal-receiving.test.ts` | Stock history, with its people and venue |
+| Measure a very large venue | `scripts/local/load-large-venue.mts`, as [assistant-evals.md](../evals/assistant-evals.md#large-venue-load) says | Thousands of stock rows, for good. Not yet proven on this stack |
 
 A SQL suite can also advance a sequence, which no rollback puts back. A run stopped part way
 can leave more than the table says; see
@@ -83,9 +84,9 @@ and database listen on this machine only, and that port 3140 is free. Then it ru
 
 These commands share one lock for the whole machine, `~/.cache/terroir-rebuild/db.lock`:
 `db:bootstrap`, `db:migrate`, `db:types`, `db:test:forward`, `db:test:rollback`,
-`demo:restaurant`, `agent:viewer`, `scripts/backup/backup-local.mjs`, and `verify:phase` when
-it is given SQL, a live suite or a browser spec. A busy lock is never taken over. The refusal
-names its owner and the one `rm -rf` command that clears it. Use that command only when the
+`demo:restaurant`, `agent:viewer`, `scripts/backup/backup-local.mjs`,
+`scripts/local/load-large-venue.mts`, and `verify:phase` when it is given SQL, a live suite
+or a browser spec. A busy lock is never taken over. The refusal names its owner and the one `rm -rf` command that clears it. Use that command only when the
 owner is gone, and read "A kept lock" below first if the owner was a browser run.
 
 ### What `verify:phase` accepts
