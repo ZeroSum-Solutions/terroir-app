@@ -7,7 +7,7 @@ type Options = {
   /** Which load is on screen, or null while none is. */ shown: string | null;
   busy: boolean; isBusy: () => boolean;
   read: (signal: AbortSignal) => Promise<AdviceWorkspace>;
-  onFresh: (fresh: AdviceWorkspace) => void; onFailed: (error: unknown) => void;
+  onFresh: (fresh: AdviceWorkspace) => void; onFailed: () => void;
   /** Loads the whole screen, for when no stock is shown yet. */ reload: () => void;
 };
 
@@ -25,7 +25,7 @@ export function useStockRefresh(options: Options) {
     reading.current?.abort();
     const controller = new AbortController(); reading.current = controller;
     const settle = (then: () => void) => { if (controller.signal.aborted) return; reading.current = null; if (isBusy()) waiting.current = true; else then(); };
-    read(controller.signal).then(fresh => settle(() => onFresh(fresh)), error => settle(() => onFailed(error)));
+    read(controller.signal).then(fresh => settle(() => onFresh(fresh)), () => settle(onFailed));
   });
   const changed = useEffectEvent((businessId: string, venueId: string) => {
     const { scope } = options;
