@@ -20,8 +20,7 @@ vi.mock("motion/react", () => {
 const sealed = { ...openBottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };
 const other = { ...sealed, bottleId: id(7) };
 type Bottle = Omit<typeof sealed, "status"> & { status: "sealed" | "open" | "closed" };
-/** The stock and the ledger behind the page. A used key gets its first answer back, as migration 0176 does.
-    It stands in for the route: whether /api/pilot/service takes a write-off is not shown here. */
+/** The stock and the ledger behind the page. A used key gets its first answer back, as migration 0176 does. */
 let stock: Bottle[], place: string, ledger: Map<string, string>, bodies: string[], answer: "arrives" | "lost" | "stale", stockAnswers: boolean;
 let root: Root, container: HTMLDivElement;
 

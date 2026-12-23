@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { id, scope } from "@/domains/custody/fixtures.test-helper";
+import { bottle as openBottle, id, scope } from "@/domains/custody/fixtures.test-helper";
+import { canonicalDisposalPayload, createDisposalCommand, previewDisposalCommand } from "@/domains/custody/write-off";
 import { POST } from "./route";
 
 const mocks = vi.hoisted(() => ({ resolve: vi.fn(), rpc: vi.fn() }));
@@ -45,5 +46,36 @@ describe("authenticated physical service route", () => {
     mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "PHYSICAL_STALE_STATE" } });
     const response = await POST(request()); expect(response.status).toBe(409);
     expect((await response.json()).code).toBe("PHYSICAL_STALE_STATE");
+  });
+});
+describe("write-offs and whole-bottle sales", () => {
+  const sealed = { ...openBottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };
+  const inputs = { write_off: { operationKey: id(20), kind: "write_off", reason: "broken", note: null }, sell_bottle: { operationKey: id(20), kind: "sell_bottle" },
+    undo: { operationKey: id(20), kind: "undo", reversalOfOperationKey: id(21), restoreMl: 750, restoreStatus: "sealed", confirmsSameBottlePresent: true } };
+  const command = (kind: keyof typeof inputs) => createDisposalCommand(kind === "undo" ? { ...sealed, status: "closed", remainingMl: 0 } : sealed, scope, inputs[kind]);
+  const send = (kind: keyof typeof inputs, overrides: object = {}) => POST(request({ action: "write_off", command: command(kind), ...overrides }));
+
+  it.each(["write_off", "sell_bottle"] as const)("passes a %s into one ledger call", async kind => {
+    mocks.rpc.mockResolvedValue({ data: { version: 1, kind: "bottle_disposal", ...scope, operationKey: id(20), canonicalPayload: canonicalDisposalPayload(command(kind)),
+      eventId: id(40), postState: previewDisposalCommand(command(kind), sealed, scope), replayed: false }, error: null });
+    expect((await send(kind)).status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("pilot_commit_write_off", { p_tenant_id: scope.tenantId, p_venue_id: scope.venueId, p_operation_key: id(20), p_command: command(kind) });
+  });
+  it("refuses the undo of one, and a comp, before the ledger", async () => {
+    expect((await send("undo")).status).toBe(400);
+    const comp = { version: 1, operationKey: id(20), ...scope, bottleId: sealed.bottleId, pourEventId: id(41), amountMl: 100, kind: "comp", reason: "guest", note: null };
+    expect((await POST(request({ action: "comp", command: comp }))).status).toBe(400);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+  it("refuses another venue's entry before the ledger", async () => {
+    const elsewhere = { ...scope, venueId: id(98) };
+    expect((await send("write_off", { scope: elsewhere, command: { ...command("write_off"), venueId: id(98) } })).status).toBe(403);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+  it("refuses a person without Service access, whether the venue or the ledger says so", async () => {
+    mocks.resolve.mockResolvedValueOnce({ kind: "response", response: Response.json({ message: "denied" }, { status: 403 }) });
+    expect((await send("write_off")).status).toBe(403); expect(mocks.rpc).not.toHaveBeenCalled();
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "PHYSICAL_PERMISSION_DENIED" } });
+    expect((await send("sell_bottle")).status).toBe(403);
   });
 });

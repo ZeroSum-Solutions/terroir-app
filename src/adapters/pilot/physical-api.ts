@@ -24,12 +24,13 @@ function errorResponse(error: unknown) {
       "WRITE_OFF_UNAVAILABLE", "POUR_COMP_UNAVAILABLE", "POUR_COMP_UNDONE", "POUR_COMP_EXISTS", "POUR_COMP_LINKED"].includes(code) ? 409 : 503;
   return Response.json({ code, message: status === 409 ? "This operation needs review against its original snapshot." : "The operation could not be confirmed." }, { status, headers: NO_STORE });
 }
-export async function physicalPost(request: Request, allowed: PhysicalRequest["action"][]) {
+/** `accepts` narrows an allowed action further; what it turns down is refused before the ledger is reached. */
+export async function physicalPost(request: Request, allowed: PhysicalRequest["action"][], accepts: (operation: PhysicalRequest) => boolean = () => true) {
   try {
     const context = await physicalContext(request);
     if (context.kind === "response") return context.response;
     const parsed = physicalRequestSchema.safeParse(await readPilotJson(request));
-    if (!parsed.success || !allowed.includes(parsed.data.action)) return pilotJson("Check the operation details.", 400);
+    if (!parsed.success || !allowed.includes(parsed.data.action) || !accepts(parsed.data)) return pilotJson("Check the operation details.", 400);
     const operation = parsed.data;
     if (operation.actorUserId !== context.actorUserId || !sameScope(operation.scope, context.scope)) {
       return pilotJson("Sign in to the original venue before retrying this operation.", 403);
