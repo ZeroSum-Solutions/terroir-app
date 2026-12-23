@@ -72,10 +72,12 @@ export function AddVenueForm({ account, businessId, venueCount, cleared, onAdded
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const answerGuard = useAnswerGuard();
-  useLeaveGuard(busy || name.trim() !== "" || rooms.trim() !== "");
+  // Another tab can add the last venue while this one is typed in. The fields are then gone, so typing in them holds nothing.
+  const full = venueCount >= SETUP_VENUE_LIMIT;
+  useLeaveGuard(busy || (!full && (name.trim() !== "" || rooms.trim() !== "")));
   useOnClear(cleared, () => { setName(""); setRooms(""); setMessage(null); });
   const roomsBad = placesProblem(rooms);
-  if (venueCount >= SETUP_VENUE_LIMIT) return <p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>;
+  if (full) return <p className="text-control text-ink-soft">This restaurant has {SETUP_VENUE_LIMIT} venues, the most allowed here.</p>;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
