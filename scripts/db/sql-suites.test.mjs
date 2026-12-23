@@ -338,6 +338,21 @@ test("the runner takes one mode; only forward and rollback take --allow-legacy-h
   ]) assert.throws(() => parseArgs(argv), /usage: /, argv.join(" "));
 });
 
+test("rollback takes one version of its list, and sends down, seed, up and check in that order", () => {
+  const { ROLLBACK_ROUNDTRIP_MIGRATIONS: pairs, parseArgs, rollbackRoundtripScript } = runner;
+  assert.deepEqual(parseArgs(["rollback", "0182"]), { mode: "rollback", allowLegacy: false, only: "0182" });
+  for (const argv of [["rollback", "0001"], ["rollback", "018"], ["rollback", "0179", "0182"], ["forward", "0182"], ["inventory", "0182"]]) {
+    assert.throws(() => parseArgs(argv), /usage: /, argv.join(" "));
+  }
+  const pair = pairs.find(({ name }) => name.startsWith("0182_"));
+  const script = rollbackRoundtripScript(CLUSTER, [pair]);
+  const at = [pair.down, pair.seed, pair.up, pair.check].map((file) => script.indexOf(readFileSync(join(REPO_ROOT, file), "utf8")));
+  assert.ok(at[0] > 0 && at.every((place, index) => index === 0 || place > at[index - 1]), at.join(" "));
+  const control = sqlStatements(script).filter((statement) => statement.control).map((statement) => statement.keyword);
+  assert.deepEqual(control, ["begin", "rollback"], "only the runner's BEGIN and ROLLBACK");
+  assert.ok(script.startsWith("BEGIN;") && script.endsWith("ROLLBACK;"));
+});
+
 test("forward and rollback refuse a history without file text before any suite, and take it only with the flag", () => {
   const rows = expectedHistory(forwardMigrations(join(REPO_ROOT, "supabase/migrations")));
   const legacy = JSON.stringify(rows.map(([version, name]) => [version, name, null, null]));
@@ -372,8 +387,9 @@ test("forward and rollback refuse a history without file text before any suite, 
 test("the rollback run takes every listed migration down newest first, then up oldest first, in one transaction", () => {
   const pairs = runner.ROLLBACK_ROUNDTRIP_MIGRATIONS;
   const script = runner.rollbackRoundtripScript(CLUSTER);
-  const ran = [...script.matchAll(/^select '(supabase\/migrations\/\S+)' as running;$/gm)].map((match) => match[1]);
-  assert.deepEqual(ran, [...[...pairs].reverse().map((pair) => pair.down), ...pairs.map((pair) => pair.up)]);
+  const ran = [...script.matchAll(/^select '(supabase\/\S+)' as running;$/gm)].map((match) => match[1]);
+  assert.deepEqual(ran, [...[...pairs].reverse().map((pair) => pair.down), ...pairs.flatMap((pair) => [pair.seed, pair.up, pair.check].filter(Boolean))]);
+  assert.equal(ran.length, 2 * pairs.length + 2, "0182 has a seed and a check");
   assert.ok(ran.indexOf("supabase/migrations/down/0181_wine_prices.down.sql") < ran.indexOf("supabase/migrations/down/0180_wine_list_management.down.sql"));
   assert.ok(script.startsWith("BEGIN;\nDO $cluster_guard$"), "the transaction opens before the cluster check and the files");
   assert.deepEqual(sqlStatements(script).filter((statement) => statement.control).map((statement) => statement.keyword), ["begin", "rollback"]);

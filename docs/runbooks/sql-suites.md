@@ -9,7 +9,7 @@ listed file is missing.
 | Command | What it runs | Database | Rows left behind |
 |---|---|---|---|
 | `pnpm db:test:forward` | The pgTAP suites in `FORWARD_SQL_SUITES`, one psql session per suite | Yes, under the host lock | None from a run that passes, unless a suite does something on the [Limits](#limits) list. A run whose marker check fires fails, and keeps the rows written before the suite's commit (see [Scope](#scope)) |
-| `pnpm db:test:rollback` | `downs:check`, then every migration in `ROLLBACK_ROUNDTRIP_MIGRATIONS` down, newest first, and up again, oldest first, inside one `BEGIN ... ROLLBACK`. A down file that refuses because of kept rows stops the run and is named | Yes, under the host lock | None by design (unchanged by this runbook and not rerun for it) |
+| `pnpm db:test:rollback` | `downs:check`, then every migration in `ROLLBACK_ROUNDTRIP_MIGRATIONS` down, newest first, and up again, oldest first, inside one `BEGIN ... ROLLBACK`. A `seed` file goes right before its migration runs again and a `check` file right after (0182). A down file that refuses because of kept rows stops the run and is named. `pnpm db:test:rollback 0182` runs one migration alone; that works only when no later one builds on it | Yes, under the host lock | None by design (unchanged by this runbook and not rerun for it) |
 | `pnpm db:test:concurrency` | The Python source contracts in `CONCURRENCY_CONTRACT_SUITES` | No | None: they only read files |
 | `node scripts/db/sql-suites.mjs inventory` | The classification check alone | No | None |
 
@@ -20,7 +20,9 @@ The rows that do accumulate on the shared stack come from the live Vitest suites
 `pnpm verify:phase` (retained pilot runs keep immutable ledger rows on purpose; see
 "Maintenance of retained and leftover runs" in [local-stack.md](local-stack.md)), not from
 these modes. The multi-session concurrency drills under `scripts/local/` are separate
-scripts and are not part of `db:test:concurrency`.
+scripts and are not part of `db:test:concurrency`. So is the one for 0182, which commits
+synthetic rows and removes them:
+`bash scripts/local/candidate-env.sh node scripts/db/account-race.mjs`.
 
 ## Forward: safe to repeat on the shared stack
 
