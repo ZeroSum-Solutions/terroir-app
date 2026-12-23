@@ -26,7 +26,10 @@ export function FactsOutcome({ journal, busy, blocked, canAssert, onRetry, onCle
       <p className="mt-xs text-control">The last send got no clear answer. Sending again sends exactly the same request.</p>
       <PressButton className="mt-sm" disabled={busy || blocked || !canAssert} onClick={onRetry}>Send the same facts again</PressButton>
     </>}
-    {journal.status === "rejected" && <PressButton className="mt-sm" disabled={busy || blocked} onClick={onClear}>Clear and start again</PressButton>}
+    {journal.status === "rejected" && <>
+      <p className="mt-xs text-control">These facts were checked and refused, so nothing was saved. The wine may no longer be approved here, or a detail may need correcting.</p>
+      <PressButton className="mt-sm" disabled={busy || blocked} onClick={onClear}>Clear and start again</PressButton>
+    </>}
   </section>;
 }
 
