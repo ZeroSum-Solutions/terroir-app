@@ -107,7 +107,7 @@ describe("saving a delivery row by row", () => {
   });
   it("stops when a refused row can't be opened again", async () => {
     const { ports, sent } = refusing(2, "not_approved"); ports.release = () => false;
-    expect(await run([row(2), row(3)], ports)).toMatchObject({ refused: [], stopped: { sourceRow: 2, unkept: true, message: expect.stringContaining("Nothing was added to stock") } }); expect(sent).toEqual([]);
+    expect(await run([row(2), row(3)], ports)).toMatchObject({ refused: [], stopped: { sourceRow: 2, unkept: true, message: expect.stringContaining("couldn’t open its row. Reload this page") } }); expect(sent).toEqual([]);
   });
   it("opens the row again when its copy can't be kept, because nothing was sent", async () => {
     const { ports, steps } = setup({ keep: () => null });

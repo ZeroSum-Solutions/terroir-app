@@ -27,15 +27,6 @@ describe("C9 retained version/scope/request integrity", () => {
     for (const altered of [{ accepted: "3", excluded: "2" }, { candidate: deliveryCandidate }, { operationKey: deliveryId(98) }, { revision: open.revision + 1 }]) expect(saveDeliveryDraftAgainst(basis, { ...prepared, rows: [{ ...open, ...altered }] })).toBeNull();
     expect(saveDeliveryDraftAgainst(basis, { ...prepared, rows: [open] })).not.toBeNull();
   });
-  it("gives a request that comes back to the row that was opened again, under its old key, and never as a second row", () => {
-    const pending = { candidate: deliveryCandidate, submission: deliverySubmission() };
-    const first = reviewedDelivery({ ...reviewedDelivery().rows[0], id: pending.submission.operationKey }), sent = { ...first, rows: [prepareDeliveryRow(first.rows[0], pending.submission)] };
-    const open = rechooseDeliveryRow(sent.rows[0]), at = (row: typeof open) => adoptLegacyPending({ ...sent, activeRowId: null, rows: [row] }, pending);
-    expect(at(open)).toMatchObject({ activeRowId: open.id, rows: [{ status: "prepared", operationKey: pending.submission.operationKey, submission: pending.submission, planned: "6", arrived: "5", accepted: "4", excluded: "1", note: open.note }] });
-    const other = editDeliveryRow(open, { candidate: { ...deliveryCandidate, packageId: deliveryId(97), wineName: "Another wine" }, operationKey: deliveryId(98), product: "Another wine", accepted: "3" });
-    expect(at(other).rows).toHaveLength(1); expect(at(other).rows[0]).toMatchObject({ status: "prepared", product: "Same label", candidate: deliveryCandidate, accepted: "4", submission: pending.submission });
-    expect(at(editDeliveryRow(open, { arrived: "9" })).rows).toMatchObject([{ status: "legacy_pending", arrived: "9", accepted: "4", submission: pending.submission }]);
-  });
   it("prevents stale tabs from replacing prepared quantities or acknowledged rows", () => {
     const draft = reviewedDelivery(), submission = deliverySubmission(draft.rows[0]); const prepared = { ...draft, rows: [prepareDeliveryRow(draft.rows[0], submission)] };
     expect(saveDeliveryDraft(prepared)).toBe(true);

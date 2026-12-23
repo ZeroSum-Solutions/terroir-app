@@ -1,5 +1,5 @@
-import { editDeliveryRow, releaseDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
-import { completePendingReceipt, readPendingReceipt } from "../pending-receipt";
+import { editDeliveryRow, rechooseDeliveryRow, releaseDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
+import { addRefusedReceipt, completePendingReceipt, readPendingReceipt } from "../pending-receipt";
 import type { PilotScopeView, SubmitOutcome } from "../receiving-api";
 import type { useDeliveryReview } from "../use-delivery-review";
 import { refusal } from "./save-run";
@@ -16,13 +16,14 @@ function clearCopy(scope: PilotScopeView, operationKey: string | null): boolean 
 /**
  * Opens a prepared row for changes again. The caller must know that nothing is in stock under the row's operation key,
  * or give the row a new one with `reopenRow`. The browser's copy of the request goes first: a copy left behind for a
- * row that is open again would hold up the whole list. `rechoose` also takes away a wine that can't be saved any more, in a second write.
+ * row that is open again would stop the whole list. `rechoose` is only for a refusal that proves the wine is no longer approved: it
+ * takes the wine and key away in the same write, and the refused key is kept before anything else, so that no tab can bring the request
+ * back. When another tab kept that key first, nothing is written here: the row is that tab's to open, or the next reload's.
  */
 export function releaseRow(scope: PilotScopeView, delivery: Rows, row: { id: string; operationKey: string | null }, cleared: () => void, rechoose = false): boolean {
-  if (!clearCopy(scope, row.operationKey)) return false;
+  if (rechoose && !(row.operationKey && addRefusedReceipt(scope, row.operationKey)) || !clearCopy(scope, row.operationKey)) return false;
   cleared();
-  return delivery.changeRows([row.id], (item) => item.status === "prepared" ? releaseDeliveryRow(item) : item)
-    && (!rechoose || delivery.changeRows([row.id], (item) => editDeliveryRow(item, { candidate: null, operationKey: null })));
+  return delivery.changeRows([row.id], (item) => item.status === "prepared" ? (rechoose ? rechooseDeliveryRow : releaseDeliveryRow)(item) : item);
 }
 
 /** For a request the ledger will never take as it is: the person looked at the past receipts first. A later save is a new request, never the old one. */
@@ -39,8 +40,8 @@ export function rechooseRefused(scope: PilotScopeView, delivery: Pick<ReturnType
   outcome: SubmitOutcome, cleared: () => void): { opened: boolean; message: string } | null {
   const no = refusal(outcome), row = delivery.keptRows().find((item) => item.operationKey === operationKey);
   if (!no || row?.status !== "prepared") return null;
-  // The copy goes first, as in `releaseRow`. If a later step fails, a reload finds the receipt either as it was sent or open with its numbers.
-  const gone = clearCopy(scope, operationKey); if (gone) cleared();
+  // The same order as in `releaseRow`. Once the key is kept, a reload opens the row whatever fails after it.
+  const gone = addRefusedReceipt(scope, operationKey) && clearCopy(scope, operationKey); if (gone) cleared();
   const opened = gone && delivery.rechoose(row.id);
   // Not opened can also mean that another tab opened it and saved it since, so nothing is said about the stock.
   return { opened, message: opened ? `Nothing was added to stock. ${no} Your invoice number and quantities are kept.`

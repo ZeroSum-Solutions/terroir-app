@@ -30,4 +30,8 @@ describe("unanswered", () => {
     expect(unanswered([question({ held: true })], "here", [{ turn: 2 }], null)).toBe(false);
     expect(unanswered([question({ held: true })], "elsewhere", [{ turn: 2, pending: true }], null)).toBe(false);
   });
+  it("lets go of one that was left in its chat or not found, which stays kept there", () => {
+    expect(unanswered([question({ left: true })], "elsewhere", [], null)).toBe(false);
+    expect(unanswered([question({ missing: true })], "elsewhere", [], null)).toBe(false);
+  });
 });

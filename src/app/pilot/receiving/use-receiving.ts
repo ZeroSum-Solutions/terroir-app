@@ -253,8 +253,6 @@ export function useReceiving(initialScope?: Selection) {
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!scope || !attempt || recoveryBlocked || costBlocked || selectingRef.current || workingRef.current !== null) return;
-    // Checked before the row is touched: a copy this page doesn't know came from another tab, and a second key next to it could not be read back.
-    if (!pending && readPendingReceipt(scope).kind !== "none") { setRecoveryBlocked(true); setNotice("This browser holds a copy of an earlier receipt, so nothing was sent. Reload this page to finish that one first."); return; }
     const count = Number(packageCount), reference = sourceRef.trim();
     if (!pending && packageCount === "0") {
       const row = delivery.row;

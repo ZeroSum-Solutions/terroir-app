@@ -141,6 +141,31 @@ describe("what the browser keeps", () => {
     answers = ["not approved"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock");
     expect(stock.size).toBe(2); expect(row(2).textContent).not.toContain("Goes in as"); await tick("Row 2:"); expect(row(2).textContent).toContain("Choose the wine that came.");
   });
+  /** Row 2 is saved from the entry form and refused, and another tab puts the browser's copy back. */
+  async function refusedInTheForm() {
+    answers = ["not approved"]; await load(invoice); await click("Match row 2 to a wine"); await type("#delivery-planned", "6"); await type("#delivery-arrived", "6"); await type("#delivery-excluded", "0"); await type("#receiving-count", "6"); await click("These numbers are right");
+    let copy: [string, string] | null = null; const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => { if (init?.method === "POST" && !copy) copy = [copyKey()!, localStorage.getItem(copyKey()!)!]; return answer(raw, init); });
+    await click("Save to stock"); expect(posts).toHaveLength(1); expect(copyKey()).toBeUndefined(); localStorage.setItem(...copy!);
+  }
+  const expectListOpen = async () => {
+    await reload(); expect(copyKey()).toBeUndefined(); expect(container.querySelectorAll("[data-delivery-row]")).toHaveLength(3); expect(find("Clear this list")!.disabled).toBe(false); expect(find("Retry saved receipt")).toBeUndefined();
+  };
+  it("drops a refused copy that another tab put back for a row saved from the entry form", async () => {
+    await refusedInTheForm(); await expectListOpen(); expect(posts).toHaveLength(1); expect(stock.size).toBe(0);
+  });
+  it("saves another row of the list beside a refused copy that another tab put back", async () => {
+    await refusedInTheForm(); if (!container.querySelector("[data-delivery-row]")) await click("Paste a delivery list");
+    await tick("Row 3:"); await click("All arrived as ordered"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock");
+    expect([...stock.values()].map((body) => body.packageId)).toEqual([id(402)]); await expectListOpen();
+  });
+  it("asks for a reload and leaves the row alone when another tab got the same refusal for the list first", async () => {
+    answers = ["not approved"]; await load(invoice); await checkAll(); const answer = vi.mocked(fetch).getMockImplementation()!, { actorUserId, businessId, venueId } = scope;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => { const reply = await answer(raw, init);
+      if (init?.method === "POST") localStorage.setItem(`terroir:refused-receipts:${actorUserId}:${businessId}:${venueId}`, JSON.stringify({ version: 1, scope: { actorUserId, businessId, venueId }, keys: [posts[0].operationKey] })); return reply; });
+    await click("Save 3 wines to stock"); expect(posts).toHaveLength(1); expect(outcome()).toContain("Reload this page"); expect(outcome()).not.toContain("Nothing was added to stock");
+    await expectListOpen(); expect(posts).toHaveLength(1);
+  });
   it("clears a copy left behind by a receipt that is already in stock, and saves the next row", async () => {
     answers = ["lost"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock"); const key = copyKey()!, copy = localStorage.getItem(key)!;
     await click("Send row 2 again, then save the other 2"); expect(stock.size).toBe(3); expect(copyKey()).toBeUndefined();

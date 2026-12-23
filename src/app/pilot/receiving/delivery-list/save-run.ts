@@ -94,7 +94,7 @@ export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string
     const no = refusal(outcome);
     // A row from before the delivery list has no way back to review, so it can only be sent again.
     if (no && row.status !== "legacy_pending") {
-      if (!ports.release(row, true)) return stop(row, `${no} Nothing was added to stock for it, but this browser couldn’t open the row for changes again.`, true);
+      if (!ports.release(row, true)) return stop(row, `${no} This browser couldn’t open its row. Reload this page before going on.`, true);
       refused.push({ sourceRow: row.sourceRow, message: no });
       continue;
     }

@@ -6,8 +6,13 @@ import { confirmDeliveryRow, deliveryDraftSchema, editDeliveryRow, emptyDelivery
   type DeliveryDraft, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { importDeliveryList } from "@/domains/pilot/receiving/delivery-import";
 import { adoptLegacyPending, readDeliveryDraftSnapshot, safeDeliverySubmission, saveDeliveryDraftAgainst, type DeliveryDraftSnapshot } from "@/domains/pilot/receiving/delivery-storage";
+import { isRefusedReceipt } from "./pending-receipt";
 import type { LookupCandidateView, PilotScopeView, ReceiptSubmission, ReceiptView } from "./receiving-api";
 type Pending = { candidate: LookupCandidateView; submission: ReceiptSubmission } | null;
+/** Gives the list a row for the request that waits, unless the server refused it since this page read it: then nothing waits. */
+function adopt(draft: DeliveryDraft, pending: NonNullable<Pending>) {
+  return isRefusedReceipt(draft.scope, pending.submission.operationKey) ? draft : adoptLegacyPending(draft, { ...pending, submission: safeDeliverySubmission(pending.submission) });
+}
 /** `restore` shows a row in the entry form, or empties the form for null. It answers false when the browser didn't keep that. */
 export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending, restore: (row: DeliveryRow | null) => boolean | void, getBase: () => ReceivingDraft | null) {
   const actor = scope?.actorUserId, business = scope?.businessId, venue = scope?.venueId;
@@ -32,8 +37,9 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
       try {
         const partition = receivingScopeSchema.parse({ actorUserId: actor, businessId: business, venueId: venue });
         const snapshot = readDeliveryDraftSnapshot(partition, () => crypto.randomUUID());
-        let draft = snapshot.value;
-        if (pendingRef.current) draft = adoptLegacyPending(draft, { ...pendingRef.current, submission: safeDeliverySubmission(pendingRef.current.submission) });
+        // A row still waiting under a refused key can't be sent any more. The tab that got the refusal didn't open it, so it opens here.
+        let draft: DeliveryDraft = { ...snapshot.value, rows: snapshot.value.rows.map(row => row.status === "prepared" && row.operationKey && isRefusedReceipt(partition, row.operationKey) ? rechooseDeliveryRow(row) : row) };
+        if (pendingRef.current) draft = adopt(draft, pendingRef.current);
         const base = baseRef.current();
         if (!draft.rows.length && !pendingRef.current && base?.attempt) {
           const row = { ...newDeliveryRow(base.attempt.operationKey, 1, base.query, base.sourceRef), accepted: base.packageCount,
@@ -54,7 +60,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     void Promise.resolve().then(() => {
       if (suspended.current || epoch !== generation.current || ref.current.identity !== identity || !ref.current.draft || ref.current.blocked) return;
       try {
-        const draft = adoptLegacyPending(ref.current.draft, { ...pending, submission: safeDeliverySubmission(pending.submission) });
+        const draft = adopt(ref.current.draft, pending);
         if (draft !== ref.current.draft) retain(draft);
       } catch { update({ ...ref.current, blocked: true, notice: "The saved receipt doesn’t match its row in the list. Send the saved receipt again and don’t change its numbers." }); }
     });
