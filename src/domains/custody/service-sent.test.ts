@@ -162,6 +162,10 @@ describe("records that several tabs change", () => {
     keepSent(storage, pour(50)); journal(pour(50), "uncertain"); expect(dropRefusedSent(storage, pour(50))).toBe(false); expect(records()).toHaveLength(1);
     storage.values.set(journalKey, JSON.stringify({ ...JSON.parse(storage.getItem(journalKey)!), attempt: 2, rejected: true })); expect(dropRefusedSent(storage, pour(50))).toBe(true); expect(records()).toEqual([]);
   });
+  it("closes a mark as refused only while the journal says so", () => {
+    const mark = markRequest(recorded())!; expect(dropRefusedSent(storage, mark)).toBe(false); journal(mark, "uncertain"); expect(dropRefusedSent(storage, mark)).toBe(false); expect(only().outcome).toBeUndefined();
+    journal(mark, "stale"); expect(dropRefusedSent(storage, mark)).toBe(true); expect(only().outcome).toBe("refused");
+  });
   it("answers with what is stored after copying, also when another tab closed the pour in between", () => {
     const request = pour(50); keepSent(storage, request, GUEST); journal(request, "confirmed", pourReceipt(request));
     const key = `${sentPrefix(user, scope)}${id(50)}`, left = JSON.stringify({ ...only(), receipt: pourReceipt(request), outcome: "left" }), read = storage.getItem.bind(storage); let done = false;

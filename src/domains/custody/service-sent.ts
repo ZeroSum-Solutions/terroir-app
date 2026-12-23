@@ -196,9 +196,9 @@ export function noteAttempt(storage: SentStorage | null, request: PhysicalReques
 /** Lets go of what is kept for a refused request, just before the journal clears it. A mark is closed; its pour stays. `false`: it is still kept. */
 export function dropRefusedSent(storage: SentStorage | null, request: PhysicalRequest): boolean {
   try {
-    if (request.action === "comp") { const record = recordFor(readSent(storage, request.actorUserId, request.scope).records, request); return !record || closeMark(storage, record, "refused") === "closed"; }
     const journal = readJournal(storage, request.actorUserId, request.scope);
     if (!journal || !sameRequest(journal.request, request) || !refusedBy(journal)) return false;
+    if (request.action === "comp") { const record = recordFor(readSent(storage, request.actorUserId, request.scope).records, request); return !record || closeMark(storage, record, "refused") === "closed"; }
     storage!.removeItem(keyOf(request)); return storage!.getItem(keyOf(request)) === null;
   } catch { return false; }
 }
