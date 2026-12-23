@@ -89,6 +89,19 @@ describe("C8 actual receiving hook private lifecycle", () => {
     await act(async () => value.confirm(event)); expect(submissions[1]).toEqual(original); expect(value.recorded?.receipt.receiptId).toBe(id(20)); expect(value.pending).toBeNull();
     expect(Array.from({ length: localStorage.length }, (_, n) => localStorage.key(n)).some(key => key?.includes("private-record"))).toBe(false);
   });
+  it("never sends a delivery row from the list once it went out with a cost, and says where to send it", async () => {
+    await mount(); await act(async () => value.delivery.importText("product,package_count,source_ref\nWine,1,INV-1\nWine,2,INV-1"));
+    await act(async () => value.delivery.select(value.delivery.draft!.rows[0].id)); await act(async () => value.search(event));
+    await act(async () => value.setPackageCount("1")); await act(async () => value.delivery.edit({ arrived: "1", excluded: "0" })); await act(async () => value.delivery.confirm());
+    await act(async () => value.cost.enable()); await act(async () => value.cost.setAmount("5.00")); await act(async () => value.cost.setConfirmed(true));
+    loseAck = true; await act(async () => value.confirm(event)); expect(submissions).toHaveLength(1);
+    const waiting = value.delivery.draft!.rows[0]; expect(waiting.status).toBe("prepared");
+    await act(async () => value.saveList([waiting.id])); expect(submissions).toHaveLength(1);
+    await act(async () => root!.unmount()); root = null; host.remove(); await mount(true); await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === "Paste a delivery list")!.click());
+    expect(host.textContent).toContain("Row 2 was sent with a cost. Send it again in the receipt form above");
+    expect([...host.querySelectorAll("button")].some(button => button.textContent?.trim().startsWith("Send row"))).toBe(false); expect(submissions).toHaveLength(1);
+  });
   it("hides and purges memory on fresh denied retry while keeping only an opaque server recovery reference", async () => {
     await mount(); await startCost(); loseAck = true; await act(async () => value.confirm(event));
     allowed = false; await act(async () => value.confirm(event));

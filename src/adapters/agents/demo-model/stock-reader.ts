@@ -116,7 +116,7 @@ export function readCurrentTurnStock(messages: readonly ModelMessage[]): StockTu
   return latest;
 }
 
-function fieldMatchesTokens(field: string, tokens: readonly string[]): boolean {
+export function fieldMatchesTokens(field: string, tokens: readonly string[]): boolean {
   if (tokens.length === 0) return true;
   const words = normalizeText(field).split(" ").filter(Boolean);
   return tokens.every((token) => (token.length <= 2 || /^\d+$/.test(token)

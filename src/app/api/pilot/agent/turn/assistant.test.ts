@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IDS, fakeClient, grant, world } from "@/adapters/agents/context/fake-client.test-helper";
-import { GUIDED_DEMO_HELP_TEXT } from "@/adapters/agents/demo-model";
+import { GUIDED_DEMO_NO_TOOLS_TEXT } from "@/adapters/agents/demo-model";
 import { resolvePilotScope } from "@/lib/pilot/scope-context";
 import { OFFLINE_MODEL_TEXT, resolveTurnAssistant } from "./assistant";
 
@@ -69,7 +69,7 @@ describe("resolveTurnAssistant: the composition the route runs", () => {
     const guidedOne = resolveTurnAssistant(client)!;
     const guidedTwo = resolveTurnAssistant(client)!;
     expect(guidedOne.model).not.toBe(guidedTwo.model);
-    expect(await guidedOne.model.next(step)).toEqual({ kind: "say", text: GUIDED_DEMO_HELP_TEXT });
+    expect(await guidedOne.model.next(step)).toEqual({ kind: "say", text: GUIDED_DEMO_NO_TOOLS_TEXT });
     expect(await guidedTwo.model.next({
       context: { screen: { route: "/pilot/stock" } } as never,
       messages: [{ role: "user", text: "what's in stock?" }],
@@ -86,7 +86,7 @@ describe("resolveTurnAssistant: the composition the route runs", () => {
     expect(one.model).not.toBe(two.model);
 
     const step = { context: { screen: { route: "/pilot/stock" } } as never, messages: [{ role: "user" as const, text: "help" }], tools: [] };
-    expect(await one.model.next(step)).toEqual({ kind: "say", text: GUIDED_DEMO_HELP_TEXT });
+    expect(await one.model.next(step)).toEqual({ kind: "say", text: GUIDED_DEMO_NO_TOOLS_TEXT });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
