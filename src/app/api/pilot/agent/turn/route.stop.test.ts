@@ -185,6 +185,9 @@ describe("POST /api/pilot/agent/turn: a proposal whose reply was lost", () => {
     ["the database lost its own connection", async () => ({ data: null, error: { code: "08006", message: "connection failure" } })],
     ["the database couldn't say how it ended", async () => ({ data: null, error: { code: "40003", message: "statement completion unknown" } })],
     ["the answer couldn't be read", async () => ({ data: { id: 1 }, error: null })],
+    ["a gateway made up a code of five digits", async () => ({ data: null, error: { code: "50400", message: "Gateway timeout" } })],
+    ["the code is one nobody checked", async () => ({ data: null, error: { code: "03000", message: "statement not complete" } })],
+    ["the code is a number", async () => ({ data: null, error: { code: 40001, message: "not now" } })],
   ])("points to Today when %s and no such proposal is found yet", async (_name, answer) => {
     rpc.mockImplementation(answer as never);
     view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
@@ -192,7 +195,7 @@ describe("POST /api/pilot/agent/turn: a proposal whose reply was lost", () => {
     expect(stored()).toMatchObject({ status: "failed", replyText: TURN_UNSURE_TEXT, proposalId: null });
   });
 
-  it.each(["40001", "55P03", "57014"])("asks for the same message again when the database itself turned the write down (%s)", async (code) => {
+  it.each(["40001", "40P01", "55P03", "57014", "P0001", "42501", "22023", "23505"])("asks for the same message again when the database itself turned the write down (%s)", async (code) => {
     rpc.mockImplementation((async () => ({ data: null, error: { code, message: "not now" } })) as never);
     view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
     expect((await (await ask(FIRST_TURN)).json()).message).toContain("Send the same message again");

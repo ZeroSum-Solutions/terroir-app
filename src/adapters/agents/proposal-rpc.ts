@@ -47,10 +47,16 @@ export function mapProposalError(error: RpcError): Error {
   return new ProposalAdapterError("proposal_unavailable", { cause: error, sqlstate: error.code });
 }
 
-/** SQLSTATE classes that are errors. Not success, warnings or no data (00 to 02), and not XX or 58, where the server itself broke. */
-const ERROR_SQLSTATE = /^(?:0[39A-Z]|[2-5][0-9A-Z]|P0)[0-9A-Z]{3}$/;
-/** Errors after which the work may still have been saved: the connection or the server went away. A cancelled statement (57014) was undone. */
-const UNSURE_SQLSTATE = /^(?:08|58|57(?!014)|40003)/;
+/**
+ * Codes PostgreSQL gives only when it has undone the work: a write goes through one function call in one transaction,
+ * and each of these ends it. Serialization, deadlock, lock and cancel, a raised refusal, no permission, then bad data
+ * and broken constraints. Not a lost connection (08), a shutdown (57P) or 40003, after which it may have been saved.
+ */
+const UNDONE_SQLSTATES: ReadonlySet<unknown> = new Set([
+  "40001", "40P01", "55P03", "57014", "P0001", "42501",
+  "22000", "22001", "22003", "22004", "22007", "22008", "22012", "22021", "22023", "22P02", "22P05",
+  "23000", "23001", "23502", "23503", "23505", "23514", "23P01",
+]);
 
 /**
  * Whether the database itself turned a write down, so nothing was saved. A lost connection, a gateway's
@@ -58,8 +64,7 @@ const UNSURE_SQLSTATE = /^(?:08|58|57(?!014)|40003)/;
  */
 export function wroteNothing(error: unknown): boolean {
   if (error instanceof ProposalError) return true;
-  const code = error instanceof ProposalAdapterError ? error.sqlstate : null;
-  return code !== null && ERROR_SQLSTATE.test(code) && !UNSURE_SQLSTATE.test(code);
+  return error instanceof ProposalAdapterError && UNDONE_SQLSTATES.has(error.sqlstate);
 }
 
 const rawJson = z.unknown();
