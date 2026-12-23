@@ -316,9 +316,10 @@ export function useReceiving(initialScope?: Selection) {
     }
   }
 
+  const costOpen = Boolean(cost.draft) || privateRecord !== null || cost.hasBoundPending;
   /** Saves checked rows of the delivery list, each as its own receipt, through the same steps as `confirm` without a cost. */
   async function saveList(ids: readonly string[]) {
-    if (!scope?.actorUserId || recoveryBlocked || costBlocked || cost.draft || privateRecord || selectingRef.current || workingRef.current !== null) return;
+    if (!scope?.actorUserId || recoveryBlocked || costBlocked || costOpen || selectingRef.current || workingRef.current !== null) return;
     const wanted = new Set(ids), rows = delivery.draft?.rows.filter(row => wanted.has(row.id)) ?? [], generation = generationRef.current, run = ++listRun.current, actor = scope.actorUserId;
     workingRef.current = generation;
     const live = () => generation === generationRef.current && workingRef.current === generation && retainedScope.current?.actorUserId === actor
@@ -341,7 +342,7 @@ export function useReceiving(initialScope?: Selection) {
   }
 
   return {
-    listSave, saveList, context: access === "checking" ? { kind: "loading" as const } : access === "unavailable" ? { kind: "unavailable" as const } : context, accessSuspended: access !== "verified", retryCheckingAccess: verifyReceivingAccess, query, setQuery: (query: string) => edit({ query, attempt: null }), lookup, attempt,
+    listSave, saveList, costOpen, context: access === "checking" ? { kind: "loading" as const } : access === "unavailable" ? { kind: "unavailable" as const } : context, accessSuspended: access !== "verified", retryCheckingAccess: verifyReceivingAccess, query, setQuery: (query: string) => edit({ query, attempt: null }), lookup, attempt,
     packageCount, setPackageCount: (packageCount: string) => edit({ packageCount }), sourceRef, setSourceRef: (sourceRef: string) => edit({ sourceRef }),
     chooseCandidate,
     getCurrentReview: () => ({ product: draftRef.current?.query ?? "", packageCount: draftRef.current?.packageCount ?? "", sourceRef: draftRef.current?.sourceRef ?? "" }),

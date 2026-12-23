@@ -16,7 +16,8 @@ import { SaveCheck } from "./save-check";
 import { isChecked, isWaiting, type SaveResult } from "./save-run";
 import { useSuggestions } from "./use-suggestions";
 
-export type ListSave = { scope: PilotScopeView; progress: { running: boolean; result: SaveResult | null } | null; save: (ids: readonly string[]) => Promise<void> };
+export type ListSave = { scope: PilotScopeView; progress: { running: boolean; result: SaveResult | null } | null; save: (ids: readonly string[]) => Promise<void>;
+  /** A cost is open or was sent with a receipt. Only the single-receipt form can finish that one. */ costOpen: boolean };
 type Check = { ids: string[]; stamp: string; warnings: RepeatWarning[]; history: "ready" | "unavailable" };
 
 const stampOf = (rows: DeliveryRow[]) => rows.map((row) => `${row.id}:${row.revision}:${row.status}`).join();
@@ -37,7 +38,7 @@ export function ListProblems({ text, loaded }: { text: string; loaded: readonly 
 
 /** The whole delivery on one screen: suggested wines, one invoice number, what differs, one look, then save. */
 export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<typeof useDeliveryReview>; list: ListSave; locked: boolean }) {
-  const { scope, progress, save } = list;
+  const { scope, progress, save, costOpen } = list;
   const rows = useMemo(() => delivery.draft?.rows ?? [], [delivery.draft]);
   const suggestions = useSuggestions(scope, delivery);
   const [ticks, setTicks] = useState<ReadonlySet<string>>(new Set());
@@ -50,7 +51,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
   const running = progress?.running === true, result = progress?.result ?? null;
   useEffect(() => { if (result) outcome.current?.focus(); }, [result]);
   const open = rows.filter((row) => row.status === "review"), waiting = rows.find(isWaiting) ?? null;
-  const still = locked || delivery.blocked || waiting !== null || looking;
+  const still = locked || delivery.blocked || costOpen || waiting !== null || looking;
   const ticked = open.filter((row) => ticks.has(row.id)), ready = ticked.filter(isReady), unready = ticked.filter((row) => !isReady(row));
   const rest = waiting ? open.filter((row) => isChecked(row) && isReady(row)) : [];
   const checking = check && check.stamp === stampOf(rows.filter((row) => check.ids.includes(row.id))) ? check : null;
@@ -96,7 +97,8 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     {result ? <p ref={outcome} tabIndex={-1} role={result.stopped ? "alert" : "status"} data-delivery-outcome className={`break-words text-control focus-ring ${result.stopped ? "text-risk-ink" : "text-ink"}`}>
       {summary}{result.stopped ? ` Stopped at row ${result.stopped.sourceRow}: ${result.stopped.message} Nothing after it was sent.` : ""}
     </p> : null}
-    {waiting && !running ? <PressButton tone="primary" size="lg" disabled={locked || delivery.blocked} onClick={() => send([waiting.id, ...rest.map((row) => row.id)])}>
+    {costOpen && !running ? <p role="status" className="text-control text-ink-soft">{waiting ? `Row ${waiting.sourceRow} was sent with a cost. Send it again` : "A receipt with a cost is open. Save it or discard its cost"} in the receipt form above, then come back to this list.</p> : null}
+    {waiting && !running && !costOpen ? <PressButton tone="primary" size="lg" disabled={locked || delivery.blocked} onClick={() => send([waiting.id, ...rest.map((row) => row.id)])}>
       Send row {waiting.sourceRow} again{rest.length ? `, then save the other ${rest.length}` : ""}</PressButton> : null}
     {open.length && !running ? <>
       {suggestions.state === "unavailable" ? <div role="alert" className="text-body-sm text-risk-ink">Suggestions can’t load right now. You can still match each row by hand. <PressButton className="mt-xs" disabled={still} onClick={suggestions.retry}>Try suggestions again</PressButton></div> : null}

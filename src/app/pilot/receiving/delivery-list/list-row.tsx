@@ -31,14 +31,14 @@ function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch }
     {row.candidate ? <p className="break-words text-control">Goes in as <span className="font-medium">{wineWords(row.candidate)}</span></p>
       : <p className="text-body-sm text-grey">{looking ? "Looking for this wine…" : others.length ? "Which wine is it?" : "No suggestion for this row. Match it by hand."}</p>}
     {warning ? <p className="text-body-sm text-risk-ink">{warning}</p> : null}
-    {row.candidate && others.length && !changing ? <PressButton aria-expanded={false} disabled={locked} onClick={() => setChanging(true)}>Change the wine of row {row.sourceRow}</PressButton> : null}
+    {row.candidate && others.length && !changing ? <PressButton className="mr-sm" aria-expanded={false} disabled={locked} onClick={() => setChanging(true)}>Other suggestions for row {row.sourceRow}</PressButton> : null}
     {!row.candidate || changing ? others.length ? <ul aria-label={`Suggested wines for row ${row.sourceRow}`} className="grid gap-sm">{others.map(({ candidate, differs, confirmable }) => <li key={`${candidate.approvalId}:${candidate.packageId}`} className="min-w-0 rounded-card border border-rule bg-surface p-sm">
       <p className="break-words text-control">{wineWords(candidate)}</p>
       {differs.length ? <p className="mt-2xs text-body-sm text-risk-ink">{differsWords(differs)}</p> : null}
       {confirmable ? <PressButton className="mt-xs" aria-label={`Use ${wineWords(candidate)} for row ${row.sourceRow}`} disabled={locked} onClick={() => { setChanging(false); onChoose(candidate); }}>Use this wine</PressButton>
         : <p className="mt-2xs text-body-sm text-grey">This wine is in the catalog twice, so it can’t be chosen. Ask an owner to merge the two.</p>}
     </li>)}</ul> : null : null}
-    {!row.candidate || changing || inForm || match === null && !looking ? <PressButton aria-pressed={inForm} disabled={locked} onClick={onSearch}>Match row {row.sourceRow} to a wine</PressButton> : null}
+    <PressButton aria-pressed={inForm} disabled={locked} onClick={onSearch}>Match row {row.sourceRow} to a wine</PressButton>
   </div>;
 }
 

@@ -72,6 +72,11 @@ describe("receiving a whole delivery", () => {
     expect(document.activeElement).toBe(container.querySelector("[data-delivery-outcome]"));
     expect(find("Save to stock")).toBeUndefined();
   });
+  it("lets the person change a wine that was filled in, even when it was the only suggestion", async () => {
+    catalog = [wine(1, "River Red")]; await load("Wine,Vintage,Qty,Invoice\nExample Estate River Red,2019,6,INV-7");
+    expect(row(2).textContent).toContain("Goes in as Example Estate River Red"); expect(find("Match row 2 to a wine")!.disabled).toBe(false);
+    await click("Match row 2 to a wine"); expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toContain("River Red"); expect(posts).toEqual([]);
+  });
   it("saves only the rows that are selected", async () => {
     await load(invoice); await tick("Row 3:"); await click("All arrived as ordered"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock");
     expect(posts.map((body) => body.packageId)).toEqual([id(402)]); expect(text()).toContain("1 saved · 0 none accepted · 0 waiting for an answer · 2 not saved yet");
