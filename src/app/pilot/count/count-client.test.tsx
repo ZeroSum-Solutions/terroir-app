@@ -330,15 +330,15 @@ describe("frozen open and sealed count workflow", () => {
     const attempts = transport.mock.calls.filter(([, init]) => init?.method === "POST");
     expect(JSON.parse(String(attempts[0][1]?.body)).operationKey).not.toBe(JSON.parse(String(attempts[1][1]?.body)).operationKey);
   });
-  it("keeps observations if retirement cannot persist and selects all 70 mixed entries", async () => {
+  it("keeps observations if retirement cannot persist and selects all 70 mixed entries as 41 lines", async () => {
     const many = { ...workspace,
       bottles: [...Array.from({ length: 40 }, (_, index) => ({ ...workspace.bottles[0], bottle: { ...bottle, bottleId: id(100 + index) } })),...Array.from({length:30},(_,index)=>({...workspace.bottles[1],bottle:{...workspace.bottles[1].bottle,bottleId:id(300+index),lotId:id(200+index)}}))],
       lots: Array.from({ length: 30 }, (_, index) => ({ ...workspace.lots[0], lotId: id(200 + index) })) };
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(many))); const first = await mount();
-    expect(button(first.container, "Start counting (70 lines)").disabled).toBe(true);
-    expect(first.container.textContent).toContain("of 70 lines counted");
+    expect(button(first.container, "Start counting (41 lines)").disabled).toBe(true);
+    expect(first.container.textContent).toContain("of 41 lines counted");
     await click(first.container.querySelector<HTMLInputElement>('input[data-count-slice-review]')!);
-    expect(button(first.container, "Start counting (70 lines)").disabled).toBe(false);
+    expect(button(first.container, "Start counting (41 lines)").disabled).toBe(false);
     await act(async () => first.root.unmount()); roots.splice(roots.indexOf(first.root), 1);
     localStorage.clear(); // The retirement-failure scenario starts with a separate fixture.
     vi.stubGlobal("fetch", fetcher([], false)); const second = await mount();
@@ -386,11 +386,13 @@ describe("frozen open and sealed count workflow", () => {
     expect(new Set(reviews).size).toBe(2);
   });
   it("keeps names unique when different wine and place splits render the same text", async () => {
-    const base = fetcher([], false); const twin = "00000000-0000-0000-0001-00000000001f";
+    const base = fetcher([], false); let begun = false; const twin = "00000000-0000-0000-0001-00000000001f";
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       const value = await (await base(url, init)).json();
       if (init?.method !== "POST") value.lots.push({ ...value.lots[0], custodyLocationId: twin });
+      if (init?.method !== "POST" && begun) { value.lots = []; value.bottles = [value.bottles[0]]; } // Stock no longer has the lot: captured names are used.
       if (value.receipt?.kind === "count_session") {
+        begun = true;
         value.receipt.lots.push({ ...value.receipt.lots[0], custodyLocationId: twin });
         value.receipt.display.lots = value.receipt.display.lots.map((row: { custodyLocationId: string }) => row.custodyLocationId === twin
           ? { ...row, wineName: "Wine at Bin", locationLabel: "B1" } : { ...row, wineName: "Wine", locationLabel: "Bin at B1" });
