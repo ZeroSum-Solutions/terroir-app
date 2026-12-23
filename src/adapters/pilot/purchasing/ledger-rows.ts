@@ -16,7 +16,7 @@ const sealedState = z.object({ packageCount: wholeMl });
 
 const EVENT_COLUMNS = "id,owner_tenant_id,venue_id,lot_id,event_kind,before_state,after_state,occurred_at,reverses_event_id";
 /** Opening, closing and moving a bottle use no wine, so they are not read. Moves are counted, see `moveRows`. */
-const EVENT_KINDS = ["pour", "waste", "undo", "count", "sealed_count"] as const;
+const EVENT_KINDS = ["pour", "waste", "write_off", "undo", "count", "sealed_count"] as const;
 const eventRowSchema = z.object({
   id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId, lot_id: custodyId, event_kind: z.enum(EVENT_KINDS),
   before_state: z.unknown(), after_state: z.unknown(), occurred_at: instant, reverses_event_id: custodyId.nullable(),
@@ -31,7 +31,8 @@ function toEvent(row: z.infer<typeof eventRowSchema>): HistoryEvent {
   }
   const before = bottleState.safeParse(row.before_state), after = bottleState.safeParse(row.after_state);
   if (!before.success || !after.success) throw new PurchasingReadError("read_unavailable");
-  return { ...base, kind: row.event_kind, beforeMl: before.data.remainingMl, afterMl: after.data.remainingMl,
+  // A write-off is waste of all that was left in the bottle.
+  return { ...base, kind: row.event_kind === "write_off" ? "waste" : row.event_kind, beforeMl: before.data.remainingMl, afterMl: after.data.remainingMl,
     reversesEventId: row.reverses_event_id };
 }
 

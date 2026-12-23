@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readFetch } from "@/lib/pilot/read-fetch";
 
 import {
   COUNT_PROPOSAL_KIND,
@@ -62,7 +63,7 @@ export async function loadCountProposals(
 ): Promise<CountProposalListLoad> {
   try {
     const query = buildProposalQuery(selection, { kind: COUNT_PROPOSAL_KIND });
-    const response = await fetch(`${BASE}${query}`, { signal, cache: "no-store" });
+    const response = await readFetch(`${BASE}${query}`, { signal, cache: "no-store" });
     if (response.status === 401) return { kind: "signed-out" };
     if (response.status === 403) return { kind: "denied" };
     const body: unknown = await response.json();
@@ -90,7 +91,7 @@ export async function loadCountProposal(
 ): Promise<CountProposalDetailLoad> {
   try {
     const query = buildProposalQuery(scope, { proposalId });
-    const response = await fetch(`${BASE}${query}`, { signal, cache: "no-store" });
+    const response = await readFetch(`${BASE}${query}`, { signal, cache: "no-store" });
     if (response.status === 401) return { kind: "signed-out" };
     if (response.status === 403) return { kind: "denied" };
     if (!response.ok) return { kind: "unavailable" };

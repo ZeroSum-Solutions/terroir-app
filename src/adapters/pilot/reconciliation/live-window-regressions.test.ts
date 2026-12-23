@@ -166,14 +166,19 @@ describe("readLiveReconciliationWindow Astra regressions", () => {
 
     const eventQueries = queries.filter((q) => q.table === "physical_stock_events");
     expect(eventQueries.length).toBeGreaterThan(0);
-    // One further read takes back changes made since the closing count, to know what was in stock
-    // then. It starts at the closing count and never includes pours.
+    // Further reads take back changes made since the closing count, to know what was in stock then.
+    // They start at the closing count and leave out ordinary pours: only a pour of a sealed bottle
+    // (sold whole) and an undo that returns an ended bottle change what is held.
     const later = eventQueries.filter((q) => q.ltes.length === 0);
-    expect(later.length).toBeGreaterThan(0);
-    for (const q of later) {
-      expect(q.gtes).toContainEqual(["occurred_at", CLOSE_AT]);
-      expect(q.ins).toEqual([["event_kind", ["open", "close", "move", "sealed_count"]]]);
-    }
+    for (const q of later) expect(q.gtes).toContainEqual(["occurred_at", CLOSE_AT]);
+    const own = (eqs: [string, unknown][]) => eqs.filter(([column]) => !["owner_tenant_id", "venue_id"].includes(column));
+    // A read asks for pages until one comes back empty, so the same question can appear twice.
+    const asked = new Map(later.map((q) => [JSON.stringify([q.eqs, q.ins]), { eqs: own(q.eqs), ins: q.ins }]));
+    expect([...asked.values()]).toEqual([
+      { eqs: [], ins: [["event_kind", ["open", "close", "write_off", "move", "sealed_count"]]] },
+      { eqs: [["event_kind", "pour"], ["before_state->>status", "sealed"]], ins: [] },
+      { eqs: [["event_kind", "undo"], ["before_state->>status", "closed"]], ins: [] },
+    ]);
     for (const q of eventQueries.filter((query) => query.ltes.length > 0)) {
       expect(q.gtes).toContainEqual(["occurred_at", OPEN_AT]);
       expect(q.ltes).toContainEqual(["occurred_at", CLOSE_AT]);

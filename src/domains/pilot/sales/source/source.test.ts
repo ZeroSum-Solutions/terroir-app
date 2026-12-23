@@ -80,7 +80,7 @@ describe("values", () => {
   });
   it("takes only a time zone that names a place", () => {
     for (const zone of ["America/New_York", "America/Port-au-Prince", "US/Eastern", "Asia/Calcutta", "Asia/Kolkata", "Europe/Kiev"]) expect(venueClock(zone)).not.toBeNull();
-    for (const zone of ["EST", "UTC", "GMT", "Etc/GMT+5", "etc/utc", "+02:00", "No/Where", undefined, null]) expect(venueClock(zone as string)).toBeNull();
+    for (const zone of ["EST", "UTC", "GMT", "Etc/GMT+5", "etc/utc", "SystemV/EST5", "systemv/est5edt", "+02:00", "No/Where", undefined, null]) expect(venueClock(zone as string)).toBeNull();
   });
   it("handles a half-hour clock change and a day a zone skipped", () => {
     const at = (day: number, month: number, year: number, hour: number, minute: number) => ({ year, month, day, hour, minute, second: 0 });

@@ -14,13 +14,6 @@ Docker and age. Neither has been run against a real database yet, and no recover
 has been measured. The first drill is described in [RESTORE-DRILL.md](../RESTORE-DRILL.md).
 Hosted backups do not exist; see [Owner decisions](#owner-decisions).
 
-If the `pnpm` names are not in `package.json` yet, run the same thing directly:
-
-```sh
-bash scripts/local/candidate-env.sh node scripts/backup/backup-local.mjs <flags>
-bash scripts/local/candidate-env.sh node scripts/backup/backup-verify.mjs <flags>
-```
-
 ## What you need
 
 - The local stack running ([local-stack.md](local-stack.md)). `backup:verify` needs only Docker.

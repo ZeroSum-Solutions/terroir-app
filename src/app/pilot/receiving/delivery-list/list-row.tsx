@@ -1,5 +1,5 @@
 "use client";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SelectField } from "@/components/terroir-ui/select-field";
 import { deliveryIssues, dispositionSchema, type DeliveryPatch, type DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
@@ -13,6 +13,7 @@ import { isWaiting } from "./save-run";
 type Props = {
   row: DeliveryRow; match: RowMatchView | null; looking: boolean; ticked: boolean; locked: boolean; inForm: boolean;
   onTick: (ticked: boolean) => void; onChange: (patch: DeliveryPatch) => void; onChoose: (candidate: LookupCandidateView) => void; onSearch: () => void;
+  /** What to do when the wine is not on the wine list. */ missing?: ReactNode;
 };
 const FIELDS = [["planned", "Ordered"], ["arrived", "Arrived"], ["accepted", "Accepted into stock"], ["excluded", "Turned away"]] as const;
 
@@ -22,13 +23,13 @@ function finished(row: DeliveryRow): string | null {
   return isWaiting(row) ? "Not confirmed as saved yet. Send this receipt again." : null;
 }
 
-function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch }: Omit<Props, "ticked" | "onTick" | "onChange">) {
+function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch, missing }: Omit<Props, "ticked" | "onTick" | "onChange">) {
   const others = (match?.suggestions ?? []).filter(({ candidate }) => candidate.packageId !== row.candidate?.packageId || candidate.approvalId !== row.candidate?.approvalId);
   const chosen = match?.suggestions.find(({ candidate }) => candidate.packageId === row.candidate?.packageId);
   const [changing, setChanging] = useState(false);
   const warning = chosen ? differsWords(chosen.differs) : null;
   return <div className="mt-sm space-y-sm">
-    {row.candidate ? <p className="break-words text-control">Goes in as <span className="font-medium">{wineWords(row.candidate)}</span></p>
+    {row.candidate ? <p tabIndex={-1} data-row-wine className="break-words text-control focus-ring">Goes in as <span className="font-medium">{wineWords(row.candidate)}</span></p>
       : <p className="text-body-sm text-grey">{looking ? "Looking for this wine…" : row.disposition === "substitution" ? "Choose the wine that came instead." : others.length ? "Which wine is it?" : "No suggestion for this row. Match it by hand."}</p>}
     {warning ? <p className="text-body-sm text-risk-ink">{warning}</p> : null}
     {row.candidate && others.length && !changing ? <PressButton className="mr-sm" aria-expanded={false} disabled={locked} onClick={() => setChanging(true)}>Other suggestions for row {row.sourceRow}</PressButton> : null}
@@ -39,6 +40,7 @@ function Suggestions({ row, match, looking, locked, inForm, onChoose, onSearch }
         : <p className="mt-2xs text-body-sm text-grey">This wine is in the catalog twice, so it can’t be chosen. Ask an owner to merge the two.</p>}
     </li>)}</ul> : null : null}
     <PressButton aria-pressed={inForm} disabled={locked} onClick={onSearch}>Match row {row.sourceRow} to a wine</PressButton>
+    {missing}
   </div>;
 }
 

@@ -35,7 +35,7 @@ export type SelectionInput = {
   reportSpanMicros: bigint;
 };
 
-const ACTIVITY_KINDS = new Set(["open", "close", "pour", "waste", "undo", "move"]);
+const ACTIVITY_KINDS = new Set(["open", "close", "pour", "waste", "write_off", "undo", "move"]);
 export type StockActivity = (packageId: string, after: bigint, through: bigint) => boolean;
 
 /** Anything that changed a wine's stock, or claims to: service, moves, deliveries, reversals and POS lines. */
