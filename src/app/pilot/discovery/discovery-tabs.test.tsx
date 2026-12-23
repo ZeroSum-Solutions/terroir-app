@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdviceCandidate } from "@/domains/pilot/advice/contract";
 import { adviceStorageKey, emptyAssertion, readAdviceDraft, type AdviceDraft } from "@/domains/pilot/advice/recovery";
-import { assertion, candidate, id, receipt, scope } from "@/domains/pilot/advice/fixtures.test-helper";
+import { assertion, candidate, id, scope } from "@/domains/pilot/advice/fixtures.test-helper";
 import { emitProposalChanged } from "@/lib/pilot/assistant-events";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("motion/react", () => { const element = (tag: string) => function MockMotion(props: Record<string, unknown>) { const { children, initial: _i, layout: _l, layoutId: _id, layoutDependency: _d, onLayoutAnimationComplete: _o, animate: _a, transition: _t, whileTap: _w, ...dom } = props; return createElement(tag, dom, children as ReactNode); }; return { motion: { button: element("button"), section: element("section"), span: element("span") } }; });
@@ -94,13 +94,14 @@ describe("stock that moved while Discover was open", () => {
     expect(loads).toBe(2); expect(card("Wine 20").textContent).toContain("12sealed bottles");
   });
   it("lets a send that is on its way finish before it reads stock again", async () => {
-    let answer: (r: Response) => void = () => {}, sent: Record<string, unknown> = {};
-    post = (_path, body) => { sent = body; return new Promise(r => { answer = r; }); };
+    let answer: (r: Response) => void = () => {};
+    post = () => new Promise(r => { answer = r; });
     localStorage.setItem(key, JSON.stringify(draft("Mine", { request: assertion, label: "Sent wine", status: "uncertain" })));
     await show(); await press("Send the same facts again");
     await act(async () => emitProposalChanged({ businessId: scope.tenantId, venueId: scope.venueId! })); expect(loads).toBe(1);
-    await act(async () => answer(Response.json({ scope, canonicalRequest: JSON.stringify(sent), receipt })));
-    expect(loads).toBeGreaterThan(1); expect(container.textContent).toContain("Wine facts saved"); expect(readAdviceDraft(scope).journal?.status).toBe("confirmed");
+    // A refusal changes nothing by itself, so only the decision can be why stock is read again.
+    await act(async () => answer(Response.json({ code: "assertion_rejected" }, { status: 409 })));
+    expect(loads).toBe(2); expect(container.textContent).toContain("Wine facts not saved"); expect(readAdviceDraft(scope).journal?.status).toBe("rejected");
   });
 });
 
@@ -132,6 +133,10 @@ describe("the notice about chosen wines", () => {
     stock = Array.from({ length: 9 }, (_, i) => wine(20 + i)); await show();
     for (const c of stock) await act(async () => card(c.wineName).querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     expect(container.textContent).toContain("Eight wines are chosen. Remove one");
+    // The same eight again is a new choice, so an old notice doesn't come back with it.
+    for (let i = 0; i < 2; i++) await act(async () => card("Wine 20").querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(container.textContent).toContain("8 of 8 chosen"); expect(container.textContent).not.toContain("Eight wines are chosen");
+    await act(async () => card("Wine 28").querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()); expect(container.textContent).toContain("Eight wines are chosen");
     await press("Clear chosen wines");
     expect(container.textContent).toContain("0 of 8 chosen"); expect(container.textContent).not.toContain("Eight wines are chosen");
   });
