@@ -46,8 +46,8 @@ describe("authenticated physical service route", () => {
     const response = await POST(request()); expect(response.status).toBe(409);
     expect((await response.json()).code).toBe("PHYSICAL_STALE_STATE");
   });
-  // pilot_materialize_bottles replays a used operation key before it looks at the delivery, and the refusal rolls
-  // the call back, so this answer proves that nothing is recorded under the key.
+  // pilot_materialize_bottles replays a used operation key before it looks at the delivery, and the refusal rolls the
+  // call back, so a setup recorded earlier is never answered like this (supabase/tests/0154_physical_stock.sql).
   it("answers a delivery that can't be set up as a refusal, not as an outage", async () => {
     mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", message: "PHYSICAL_LOT_UNAVAILABLE" } });
     const response = await POST(request()); expect(response.status).toBe(409);

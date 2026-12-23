@@ -25,6 +25,8 @@ export const refusalKind = (code: string): "stale" | "conflict" | null => Object
 /** What to say when the answer arrives, for a refusal of which "stock changed, try again" is not true. It is not saved. */
 const NOTICES: Readonly<Record<string, string>> = {
   PHYSICAL_REVERSAL_INVALID: "Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.",
-  PHYSICAL_LOT_UNAVAILABLE: "Nothing was recorded: these bottles can’t be set up here any more, or there are more than 1,000 in one delivery. Discard this to see stock as it is now.",
+  // Another tab can send the same setup again and get a receipt once a count finds a sealed bottle. That adds no bottles either,
+  // so this says what the refusal did and not that nothing is recorded.
+  PHYSICAL_LOT_UNAVAILABLE: "This setup was refused and added no bottles: these bottles can’t be set up here, or there are more than 1,000 in one delivery. Discard this to see stock as it is now.",
 };
 export const refusalNotice = (code: string | undefined): string | undefined => code !== undefined && Object.hasOwn(NOTICES, code) ? NOTICES[code] : undefined;

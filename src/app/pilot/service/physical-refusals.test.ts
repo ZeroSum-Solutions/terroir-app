@@ -35,6 +35,7 @@ describe("what a refusal means for the entry", () => {
     expect(refusalNotice("toString")).toBeUndefined(); expect(refusalNotice(undefined)).toBeUndefined();
     // The same code answers an undo whose pour isn't found, so a count or a change since is only ever possible.
     expect(refusalNotice("PHYSICAL_REVERSAL_INVALID")).toBe("Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.");
+    expect(refusalNotice("PHYSICAL_LOT_UNAVAILABLE")).toBe("This setup was refused and added no bottles: these bottles can’t be set up here, or there are more than 1,000 in one delivery. Discard this to see stock as it is now.");
   });
   it("never guesses about a code it does not know", () => {
     for (const code of ["PHYSICAL_UNAVAILABLE", "toString", ""]) expect(refusalKind(code)).toBeNull();

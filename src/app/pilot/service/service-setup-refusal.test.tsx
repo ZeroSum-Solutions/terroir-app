@@ -46,7 +46,7 @@ describe("a delivery the server won't set up", () => {
     serve(refused);
     let container = await open(); await click(container, "Set up 2 bottles");
     await vi.waitFor(() => expect(find(lastEntry(container), "Discard and reload stock")?.disabled).toBe(false));
-    expect(lastEntry(container).textContent).toContain("Nothing was recorded: these bottles can’t be set up here any more, or there are more than 1,000 in one delivery.");
+    expect(lastEntry(container).textContent).toContain("This setup was refused and added no bottles: these bottles can’t be set up here, or there are more than 1,000 in one delivery.");
     expect(lastEntry(container).textContent).not.toContain("stock changed"); expect(find(lastEntry(container), "Check and send again")).toBeUndefined();
     expect(pour(container).disabled).toBe(true);
     // The sentence isn't saved, so after a reload the heading stands alone and must hold for both causes.
