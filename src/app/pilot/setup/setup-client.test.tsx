@@ -524,6 +524,28 @@ describe("restaurant setup", () => {
     expect(await follow()).toBe(true);
   });
 
+  it("keeps saying a save may have gone through while rows are pasted and leaving is held", async () => {
+    routes = { "GET /api/pilot/setup": () => Response.json(owned), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }), "POST /api/pilot/setup/wines": () => Promise.reject(new TypeError("offline")) };
+    const container = await mount();
+    const says = (words: string) => [...container.querySelectorAll("[role=alert]")].filter((item) => item.textContent?.includes(words)).length;
+    await act(async () => type(field(container, "Rows to read"), "Domaine Example,Village Rouge,2020,750 ml"));
+    await act(async () => button(container, "Read these rows").click());
+    await act(async () => button(container, "Save 1 wine").click()); await settle();
+    expect(says("don't know if this was saved")).toBe(1);
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    await act(async () => type(field(container, "Rows to read"), "Another"));
+    expect(says("don't know if this was saved")).toBe(1);
+    await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
+    expect([says("don't know if this was saved"), says("can't keep these wines")]).toEqual([1, 1]);
+    // Editing answers only the reason for holding the page.
+    await act(async () => type(field(container, "Rows to read"), "Another one"));
+    expect([says("don't know if this was saved"), says("can't keep these wines")]).toEqual([1, 0]);
+    full.mockRestore();
+    routes["POST /api/pilot/setup/wines"] = never;
+    await act(async () => button(container, "Save 1 wine").click());
+    expect(says("don't know if this was saved")).toBe(0);
+  });
+
   it("lets an owner of two restaurants choose which one to set up, and names it", async () => {
     const second = { businessId: id(4), businessName: "Second Table", venues: [{ ...venue, venueId: id(5), venueName: "Patio" }] };
     routes = { "GET /api/pilot/setup": () => Response.json({ ...owned, owned: [...owned.owned, second] }), "GET /api/pilot/workspaces": () => Response.json({ contexts: [context] }) };

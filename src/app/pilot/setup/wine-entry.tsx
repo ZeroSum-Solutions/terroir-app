@@ -39,7 +39,10 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
   const answerGuard = useAnswerGuard();
   const [problems, setProblems] = useState<WineProblem[]>([]);
   const [busy, setBusy] = useState(false);
+  /** Why something here was refused. An edit clears it. */
   const [message, setMessage] = useState<string | null>(null);
+  /** What the last save answered. It may have gone through, so only the next save clears it. */
+  const [unsaved, setUnsaved] = useState<string | null>(null);
   const [result, setResult] = useState<AddWinesResult | null>(null);
   const { reason, show } = useHeldReason();
   useLeaveGuard(busy || draft.review.length > 0 || draft.paste.trim() !== "", () => {
@@ -91,12 +94,14 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
     const body = { businessId, venueId, wines: draft.review.map((item) => item.line) };
     setBusy(true);
     setMessage(null);
+    setUnsaved(null);
     const current = answerGuard();
     const sent = await sendSetup("/api/pilot/setup/wines", addWinesResultSchema, { body: { requestKey: requestKeyFor(account, slot, body), ...body } });
     if (!current()) return;
     setBusy(false);
     settleRequestKey(account, slot, sent);
-    setMessage(sent.ok ? null : sent.message);
+    setMessage(null);
+    setUnsaved(sent.ok ? null : sent.message);
     if (!sent.ok) return;
     setDraft({ paste: draft.paste, review: [] });
     setProblems((items) => items.filter((problem) => problem.retry));
@@ -151,6 +156,7 @@ export function WineEntry({ account, businessId, venueId, venueName, onSaved }: 
           </PressButton>
         </section>
       ) : null}
+      {unsaved ? <p role="alert" className="text-control text-risk-ink">{unsaved}</p> : null}
       {message ? <p ref={reason} role="alert" className="text-control text-risk-ink">{message}</p> : null}
       {result ? <p role="status" className="rounded-card border border-ready-ink bg-ready-wash p-md text-control text-ready-ink">{resultLine(result)}</p> : null}
     </div>
