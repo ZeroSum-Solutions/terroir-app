@@ -5,10 +5,10 @@ import {prepareCountDispatch,countDispatchCurrent} from "@/domains/custody/count
 import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/physical-request";
 import {applyAnswer,beginAttempt,clearRejected,isConfirmedKey,noteConfirmed,readLastConfirmed,undoAttempt,type AnswerEffect,type ServiceAnswer} from "@/domains/custody/service-attempts";
 import {assertPhysicalSnapshot,clearPhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
-import {stockTurnsSupported,takeStockTurn} from "@/domains/custody/stock-turn";
+import {stockTurnsSupported,waitForStockTurn} from "@/domains/custody/stock-turn";
 import {useWorkspaceAccess} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
-import {CLEARED_RECORDED,COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,RECORDING_OFF,REFUSED,REFUSED_AGAIN,SETUP_DISCARDED,SETUP_REFUSED,UNCONFIRMED} from "./write-off/write-off-words";
+import {ANSWER_WAITS,CLEARED_RECORDED,COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,RECORDING_OFF,REFUSED,REFUSED_AGAIN,SETUP_DISCARDED,SETUP_REFUSED,UNCONFIRMED} from "./write-off/write-off-words";
 export function operationStorage():RecoveryStorage|null{try{return window.localStorage;}catch{return null;}}
 const canonical=canonicalPhysicalRequest;
 /** What to say about a service entry as stored now. */
@@ -86,10 +86,11 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    // Obsolete generations never read or mutate any recovery journal after ACK.
    if(!current())return;
    if(outcome.kind==="blocked"){if(!back)throw new Error("dispatch_blocked");const stored=readPhysicalJournalSnapshot(storage,actorUserId,{actorId,tenantId,venueId},channel);restore(stored,storage);setNotice("");return;}
-   // Tabs settle in turn too; this one gave its own turn up when the request left.
-   const turn=await takeStockTurn(actorUserId,{actorId,tenantId,venueId});let effect:AnswerEffect,next:PhysicalSnapshot;
+   // Tabs settle in turn too; this one gave its own turn up when the request left. The answer is kept here until it has
+   // one, and what is stored is read again then: another tab may have sent the request again meanwhile.
+   const turn=await waitForStockTurn(actorUserId,{actorId,tenantId,venueId},current,()=>setNotice(ANSWER_WAITS));if(!turn)return;let effect:AnswerEffect,next:PhysicalSnapshot;
    try{
-    if(!current())return;
+    if(turn.state!=="held"){setNotice(RECORDING_OFF);return;}
     ({effect,snapshot:next}=applyAnswer(storage,readPhysicalJournalSnapshot(storage,actorUserId,{actorId,tenantId,venueId},channel),sent,outcome as ServiceAnswer));
     if(outcome.kind==="confirmed")recorded(request);
     restore(next,storage);

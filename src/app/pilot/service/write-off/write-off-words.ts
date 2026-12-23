@@ -55,3 +55,4 @@ export const SETUP_TOO_MANY = "More than 1,000 bottles can’t be set up at once
 export const RECORDING_OFF = "Nothing can be recorded in this browser: it’s too old to keep two open tabs apart. Update the browser, or use another one. You can still look at stock and history here.";
 export const RECORDING_OFF_KEPT = "This is kept on this device. Update the browser to finish it.";
 export const UNREADABLE_CLEARED = "Cleared. What it asked for may be recorded, so look at the bottle’s history and how much it holds now before recording anything on it.";
+export const ANSWER_WAITS = "The server answered. Another tab is busy, so saving the answer waits its turn. Keep this page open.";

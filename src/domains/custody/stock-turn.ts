@@ -28,3 +28,15 @@ export async function takeStockTurn(user: string, scope: CustodyScope, waitMs = 
     try { locks.request(name, { signal: stop.signal }, () => new Promise<void>(release => { clearTimeout(timer); resolve({ state: "held", release }); })).catch(busy); } catch { busy(); }
   });
 }
+
+const AGAIN_MS = 250;
+/** Waits as long as it takes, for an answer that must not be lost or written out of turn. Null once `still` says it no longer matters. */
+export async function waitForStockTurn(user: string, scope: CustodyScope, still: () => boolean, onWait: () => void): Promise<StockTurn | null> {
+  while (still()) {
+    const turn = await takeStockTurn(user, scope);
+    if (turn.state !== "busy") { if (still()) return turn; turn.release(); return null; }
+    if (still()) onWait();
+    await new Promise(done => setTimeout(done, AGAIN_MS));
+  }
+  return null;
+}
