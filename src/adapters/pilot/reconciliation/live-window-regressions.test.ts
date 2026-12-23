@@ -123,6 +123,24 @@ describe("readLiveReconciliationWindow Astra regressions", () => {
     });
   });
 
+  it("answers for one package without the figures of any other", async () => {
+    const tables = threeBottleShortageTables();
+    const pkg = id(100), other = id(150), otherLot = id(152);
+    (tables.stock_lots.data as unknown[]).push(lotRow(otherLot, other, id(151), "Second Cuvee", id(550)));
+    const counted = (n: number, operation: number, packages: number, when: string) => ({
+      id: id(n), operation_id: id(operation), owner_tenant_id: SCOPE.tenantId, venue_id: SCOPE.venueId, bottle_id: null, lot_id: otherLot,
+      event_kind: "sealed_count", before_state: { packageCount: 10 }, after_state: { packageCount: packages }, occurred_at: when, reverses_event_id: null,
+    });
+    (tables.physical_stock_events.data as unknown[]).push(counted(390, 20, 10, OPEN_AT), counted(391, 21, 8, CLOSE_AT));
+    const all = await readLiveReconciliationWindow(stubDb(tables).client, SCOPE, {}, NOW);
+    expect(all.result?.rows.map((row) => row.packageId).sort()).toEqual([pkg, other]);
+    const one = await readLiveReconciliationWindow(stubDb(tables).client, SCOPE, { packageId: pkg }, NOW);
+    expect(one.packages.map((row) => row.packageId)).toEqual([pkg]);
+    expect(one.packages[0].variance).toBe(-2250);
+    expect(one.result).toBeNull();
+    expect(JSON.stringify(one)).not.toContain(other);
+  });
+
   it("bounds physical_stock_events queries to [openingAt, cutoff] so old lifetime events do not break recent shifts", async () => {
     const tables = threeBottleShortageTables();
     const oldEvents = Array.from({ length: 10_500 }, (_, i) => ({

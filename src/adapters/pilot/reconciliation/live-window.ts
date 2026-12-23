@@ -345,7 +345,8 @@ async function readWindow(
     inputSha256: reconciledShown ? hashRuns(runs, allPackages) : null,
     ...(summary.unavailableReason ? { unavailableReason: summary.unavailableReason } : {}),
     packages, unmappedCount: 0, exceptions,
-    // One calculation has one full result. With several, the rows are the answer.
-    result: reconciledShown && runs.length === 1 ? runs[0].result : null,
+    // One calculation has one full result. With several, or for one package only, the rows are the
+    // answer: a full result would also hold the packages that were not asked for.
+    result: !packageFilter && runs.length === 1 ? runs[0].result : null,
   };
 }
