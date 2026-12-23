@@ -1,17 +1,19 @@
 // @vitest-environment node
 //
-// Live checks for the batch set-up and batch move commands (migration 0178) through the real PostgREST, Auth and
-// row-level security, with ordinary signed-in clients and the shipped adapters only.
-// supabase/tests/0178_batch_setup_and_move.sql covers every refusal and the corruption checks; this file proves the
-// wire: exact receipts, the 409 review code, replay, two people at once, the largest batch, and another account.
+// Live check that the batch set-up and batch move commands are closed (migration 0184), through the real PostgREST and
+// Auth, with ordinary signed-in clients and the shipped adapters only. The agent viewer's own refusal is in
+// agent/agent-viewer-live.test.ts; exact owner and manager access is in supabase/tests/0184_close_batch_stock_commands.sql.
+//
+// NOT COVERED LIVE while the commands are closed: exact receipts, replay, the 409 review code, two people moving from one
+// count at once, and a 100-bottle batch. supabase/tests/0178_batch_setup_and_move.sql covers the first three, but not two
+// people at once and not a batch of 100. The migration that opens the commands again must bring those live checks back:
+// they are in this file's history, in the version that came with migration 0178.
 //
 // ENVIRONMENT: runs only through `pnpm verify:phase <this file>` (see the agent live helper's header).
 // With no live variables the suite is skipped, and a skip is not a pass.
 //
 // CLEANUP: stock history is immutable, so the fixture's rows stay in the local stack under this run's own ids once a
 // receipt commits. Raised permissions on this run's own grants go back to their earlier values through the journal.
-// ORDER: the 0178 down file refuses while those rows exist. Run db:test:rollback, and finish any change to 0178, first
-// (docs/runbooks/local-migrate.md, "A migration that is not on main yet").
 import { randomUUID } from "node:crypto";
 
 import { describe, expect, test } from "vitest";
@@ -19,93 +21,86 @@ import { describe, expect, test } from "vitest";
 import { actorIdOf, ownerQuery, raiseGrantFlags, runLive, signIn, withLedgerFixture } from "@/adapters/agents/context/live.test-helper";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
 import { batchRequestSchema, type BatchRequest } from "@/domains/custody/batch-move";
-import { createServiceCommand } from "@/domains/custody/physical-command";
 import { venuePlaceRequestSchema } from "@/domains/custody/venue-place-contract";
 import { createPilotFreshFixture } from "@/test/fixtures/pilot-fresh";
 import { sqlLiteral } from "@/test/fixtures/pilot-fresh-sql";
 
 import { commitBatch } from "./batch-move";
-import { readBottleHistory } from "./bottle-history";
 import { commitPhysicalRequest } from "./physical-ledger";
 import { commitVenuePlace } from "./venue-places";
 
-describe.skipIf(!runLive).sequential("batch set-up and move against the live schema, RLS and Auth", () => {
-  test("a counter sets up three deliveries, moves bottles together, and cannot pour", async () => {
+const CLOSED = { setup: "pilot_materialize_bottles_batch", move: "pilot_commit_batch_move" } as const;
+
+describe.skipIf(!runLive).sequential("batch set-up and move are closed on the live schema and Auth", () => {
+  test("two people with every stock permission and a signed-out caller are refused, and the single commands still work", async () => {
     await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
       const business = seeded.ids.businesses.a, { a1 } = seeded.ids.venues;
-      const session = await signIn(seeded, "a1Cost"), client = session as unknown as ReceivingDb;
-      const actorUserId = seeded.actors.a1Cost.id;
-      const scope = { actorId: actorIdOf(seeded, "a1Cost"), tenantId: business.toLowerCase(), venueId: a1.toLowerCase() };
       const packageId = seeded.ids.catalog.packageId.toLowerCase();
+      const signedIn = async (name: "a1Cost" | "a1") => {
+        const session = await signIn(seeded, name);
+        raiseGrantFlags(seeded, name, a1, ["can_service", "can_count", "can_manage_places", "can_place_sealed"]);
+        return { session, client: session as unknown as ReceivingDb, actorUserId: seeded.actors[name].id,
+          scope: { actorId: actorIdOf(seeded, name), tenantId: business.toLowerCase(), venueId: a1.toLowerCase() } };
+      };
+      // Neither has the exact access of an owner or a manager. Each holds one grant for this venue, raised to every
+      // permission the batch commands ask for. a1Cost can also see and enter costs, and a1 cannot.
+      const costPerson = await signedIn("a1Cost"), stockPerson = await signedIn("a1");
 
       const lotIds: string[] = [];
-      for (const count of ["60", "50", "4"]) {
-        const receipt = await session.rpc("pilot_commit_receipt", { p_business_id: business, p_venue_id: a1, p_operation_key: randomUUID(),
-          p_command: { version: 1, kind: "receive", source_ref: "batch move live", approval_id: seeded.ids.catalog.approvalId, package_id: seeded.ids.catalog.packageId, package_count: count } });
+      for (const count of ["3", "2"]) {
+        const receipt = await costPerson.session.rpc("pilot_commit_receipt", { p_business_id: business, p_venue_id: a1, p_operation_key: randomUUID(),
+          p_command: { version: 1, kind: "receive", source_ref: "closed batch live", approval_id: seeded.ids.catalog.approvalId, package_id: seeded.ids.catalog.packageId, package_count: count } });
         expect(receipt.error).toBeNull();
         markCommitted();
         lotIds.push(...ownerQuery(`select l.id from public.stock_lots l join public.receipt_line_dispositions d on d.id = l.origin_disposition_id
           join public.receipt_lines rl on rl.id = d.receipt_line_id where rl.receipt_id = ${sqlLiteral((receipt.data as { receipt_id: string }).receipt_id)}`));
       }
-      const request = (action: BatchRequest["action"], command: object) => batchRequestSchema.parse({ version: 1, actorUserId, scope, operationKey: randomUUID(), action, command });
-      const setup = request("setup", { version: 1, lotIds: [...lotIds].sort() });
-      await expect(commitBatch(client, setup)).rejects.toThrow("batch_denied");
-      raiseGrantFlags(seeded, "a1Cost", a1, ["can_count"]);
-      const made = await commitBatch(client, setup);
-      expect(made).toMatchObject({ createdBottles: 114, replayed: false });
-      expect(await commitBatch(client, setup)).toEqual({ ...made, replayed: true });
+      expect(lotIds).toHaveLength(2);
 
-      const at = (placeId: string) => Number(ownerQuery(`select count(*) from public.physical_bottles where owner_tenant_id = ${sqlLiteral(business)}
-        and custody_location_id = ${sqlLiteral(placeId)} and status = 'sealed' and not retired`)[0]);
-      const total = () => ownerQuery(`select coalesce(sum(b.quantity), 0) from public.stock_balances b join public.stock_accounts a on a.id = b.account_id
-        where b.owner_tenant_id = ${sqlLiteral(business)} and a.kind = 'available_sealed'`)[0];
-      const stockBefore = total();
+      // The single commands: one delivery is set up, a bin is made and one bottle moves there.
+      await commitPhysicalRequest(costPerson.client, { version: 1, actorUserId: costPerson.actorUserId, scope: costPerson.scope, operationKey: randomUUID(),
+        action: "materialize", command: { version: 1, lotId: lotIds[0] } });
       const [home] = ownerQuery(`select distinct custody_location_id from public.physical_bottles where lot_id = ${sqlLiteral(lotIds[0])}`);
       const bin = randomUUID();
-      const move = (from: string, to: string, quantity: number, expectedSourceCount: number) => request("move",
-        { version: 1, kind: "batch_move", packageId, sourcePlaceId: from, destinationPlaceId: to, quantity, expectedSourceCount, confirmsBottlesPresent: true });
-      await expect(commitBatch(client, move(home, bin, 12, 114))).rejects.toThrow("batch_denied");
+      await commitVenuePlace(stockPerson.client, venuePlaceRequestSchema.parse({ actorUserId: stockPerson.actorUserId, scope: stockPerson.scope, operationKey: randomUUID(),
+        command: { version: 1, kind: "create", placeId: bin, parentId: home, placeKind: "bin", name: "Closed batch bin" } }));
+      const bottleOf = (id: string) => stockPerson.session.from("pilot_stock_bottles")
+        .select("bottle_id,lot_id,wine_id,captured_capacity_ml,remaining_ml,state_version,custody_location_id").eq("bottle_id", id).single();
+      const [bottleId] = ownerQuery(`select id from public.physical_bottles where lot_id = ${sqlLiteral(lotIds[0])} order by lot_ordinal limit 1`);
+      const { data: bottle, error: unread } = await bottleOf(bottleId);
+      expect(unread).toBeNull();
+      await commitVenuePlace(stockPerson.client, venuePlaceRequestSchema.parse({ actorUserId: stockPerson.actorUserId, scope: stockPerson.scope, operationKey: randomUUID(),
+        command: { version: 1, kind: "move", bottleId, lotId: bottle?.lot_id, packageId, wineId: bottle?.wine_id, capturedCapacityMl: bottle?.captured_capacity_ml,
+          expectedVersion: bottle?.state_version, expectedRemainingMl: bottle?.remaining_ml, expectedStatus: "sealed", expectedRetired: false,
+          sourcePlaceId: home, destinationPlaceId: bin, reason: "Closed batch single move", confirmsSameBottlePresent: true } }));
+      expect((await bottleOf(bottleId)).data?.custody_location_id).toBe(bin);
 
-      raiseGrantFlags(seeded, "a1Cost", a1, ["can_manage_places", "can_place_sealed"]);
-      raiseGrantFlags(seeded, "a1", a1, ["can_place_sealed"]);
-      await commitVenuePlace(client, venuePlaceRequestSchema.parse({ actorUserId, scope, operationKey: randomUUID(),
-        command: { version: 1, kind: "create", placeId: bin, parentId: home, placeKind: "bin", name: "Batch live bin" } }));
-
-      // Two people move from the same count at once: one move is recorded, the other is asked to look again.
-      const colleague = await signIn(seeded, "a1") as unknown as ReceivingDb;
-      const theirs = move(home, bin, 12, 114);
-      const race = [{ client, request: move(home, bin, 12, 114) },
-        { client: colleague, request: batchRequestSchema.parse({ ...theirs, actorUserId: seeded.actors.a1.id, scope: { ...scope, actorId: actorIdOf(seeded, "a1") } }) }];
-      expect(race[1].request.scope.actorId).not.toBe(race[0].request.scope.actorId);
-      const answers = await Promise.allSettled(race.map((item) => commitBatch(item.client, item.request)));
-      expect(answers.map((answer) => answer.status).sort()).toEqual(["fulfilled", "rejected"]);
-      // Both take their own grant first and then wait for the business row, so the loser always gets to see the new count.
-      // A deadlock (40P01), a busy place lock (40001) or a lost connection would come back as batch_uncertain and fail here.
-      const lost = answers.findIndex((answer) => answer.status === "rejected"), loser = race[lost], winner = race[1 - lost];
-      expect((answers[lost] as PromiseRejectedResult).reason).toMatchObject({ name: "BatchCommandError", code: "batch_review_required" });
-      await expect(commitBatch(loser.client, loser.request)).rejects.toThrow("batch_review_required");
-      expect([at(home), at(bin)]).toEqual([102, 12]);
-      const first = await commitBatch(winner.client, winner.request);
-      expect(first).toMatchObject({ replayed: true, movedCount: 12 });
-      expect([at(home), at(bin)]).toEqual([102, 12]);
-
-      // The largest batch fits in one request.
-      const started = Date.now();
-      expect(await commitBatch(client, move(home, bin, 100, 102))).toMatchObject({ movedCount: 100, replayed: false });
-      console.info(`100 bottles moved in ${Date.now() - started} ms`);
-      expect([at(home), at(bin)]).toEqual([2, 112]);
-      expect(total()).toBe(stockBefore);
-
-      if (first.kind !== "venue_sealed_batch_move") throw new Error("kind");
-      const history = await readBottleHistory(client, actorUserId, scope, first.moved[0].bottleId);
-      expect(history.events.map((event) => event.kind)).toEqual(["move"]);
-      // Counting and placing never include pouring.
-      const open = createServiceCommand(history.bottle, scope, { operationKey: randomUUID(), kind: "open", preservationMethod: "none" });
-      await expect(commitPhysicalRequest(client, { version: 1, actorUserId, scope, operationKey: open.operationKey, action: "service", command: open })).rejects.toThrow("PHYSICAL_PERMISSION_DENIED");
-
-      const outsider = await signIn(seeded, "noGrant") as unknown as ReceivingDb;
-      await expect(commitBatch(outsider, move(bin, home, 1, 112))).rejects.toThrow("batch_denied");
-      await expect(commitBatch(outsider, setup)).rejects.toThrow("batch_denied");
+      const stock = () => ownerQuery(["stock_operations", "stock_movements", "stock_postings", "stock_balances", "physical_bottles", "physical_stock_events"]
+        .map((table) => `select '${table} ' || count(*) || ' ' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '-')
+          from public.${table} t where t.owner_tenant_id = ${sqlLiteral(business)}`).join(" union all "));
+      const before = stock();
+      const commands: Record<BatchRequest["action"], object> = {
+        setup: { version: 1, lotIds: [lotIds[1]] },
+        move: { version: 1, kind: "batch_move", packageId, sourcePlaceId: home, destinationPlaceId: bin, quantity: 2, expectedSourceCount: 2, confirmsBottlesPresent: true },
+      };
+      const signedOut = seeded.createAnonymousClient();
+      for (const action of ["setup", "move"] as const) {
+        const refused = await signedOut.rpc(CLOSED[action], { p_tenant_id: business, p_venue_id: a1, p_operation_key: randomUUID(), p_command: commands[action] });
+        expect(refused.data).toBeNull();
+        expect(refused.error).toMatchObject({ code: "42501", message: `permission denied for function ${CLOSED[action]}` });
+      }
+      for (const person of [costPerson, stockPerson]) {
+        for (const action of ["setup", "move"] as const) {
+          const request = batchRequestSchema.parse({ version: 1, actorUserId: person.actorUserId, scope: person.scope, operationKey: randomUUID(), action, command: commands[action] });
+          const refused = await person.session.rpc(CLOSED[action], { p_tenant_id: request.scope.tenantId, p_venue_id: request.scope.venueId,
+            p_operation_key: request.operationKey, p_command: request.command });
+          expect(refused.data ?? null).toBeNull();
+          // The commands' own refusals carry the same code, so the text is what shows the command never started.
+          expect(refused.error).toMatchObject({ code: "42501", message: `permission denied for function ${CLOSED[action]}` });
+          await expect(commitBatch(person.client, request)).rejects.toMatchObject({ name: "BatchCommandError", code: "batch_denied" });
+        }
+      }
+      expect(stock()).toEqual(before);
     });
-  }, 180_000);
+  }, 60_000);
 });
