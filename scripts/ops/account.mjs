@@ -1,0 +1,145 @@
+// The operator's account command, for the local stack only:
+//   node scripts/ops/account.mjs create        --email=<address> [--confirm]
+//   node scripts/ops/account.mjs recovery-link --email=<address> [--confirm]
+//   node scripts/ops/account.mjs disable       --email=<address> [--confirm]
+// Without --confirm it reads, says what it would do and changes nothing. A one-time link
+// is written to a new file that only this user can read; it is never printed, and no
+// password is ever made. See docs/runbooks/accounts.md.
+import { randomBytes } from "node:crypto";
+import { closeSync, constants, mkdirSync, openSync, realpathSync, writeSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createClient } from "@supabase/supabase-js";
+
+import { acquireStackLock } from "../db/lock.mjs";
+import { CANDIDATE, REPO_ROOT, assertCandidateApiUrl, assertCandidateConfig, assertCleanProcessEnvironment } from "../local/candidate-target.mjs";
+import { checkOwnedStack } from "../local/live-stack.mjs";
+
+const ACTIONS = ["create", "recovery-link", "disable"];
+const USAGE = "usage: node scripts/ops/account.mjs create|recovery-link|disable --email=<address> [--confirm]";
+const EMAIL = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/;
+const TOKEN_HASH = /^[A-Za-z0-9_-]{16,256}$/;
+/** Auth has no "disabled" flag; a block of a hundred years is its way to close an account. */
+const DISABLED_FOR = "876000h";
+const PAGE = 500;
+
+/** @param {string[]} argv */
+export function parseAccountArgs(argv) {
+  const [action, ...rest] = argv;
+  const emails = rest.filter((arg) => arg.startsWith("--email="));
+  const confirms = rest.filter((arg) => arg === "--confirm");
+  if (!ACTIONS.includes(action) || emails.length !== 1 || confirms.length > 1 || rest.length !== emails.length + confirms.length) throw new Error(USAGE);
+  const email = emails[0].slice("--email=".length).trim().toLowerCase();
+  if (email.length > 320 || !EMAIL.test(email)) throw new Error("REFUSING: --email needs one valid address.");
+  return { action, email, confirm: confirms.length === 1 };
+}
+
+/** Auth's words can carry request detail, so only its status and code are shown. */
+function why(error) {
+  return `Auth answered ${error.status ?? "nothing"}${error.code ? `, ${error.code}` : ""}`;
+}
+
+async function findAccount(admin, email) {
+  for (let page = 1; ; page += 1) {
+    const { data, error } = await admin.listUsers({ page, perPage: PAGE });
+    if (error) throw new Error(`The accounts could not be read (${why(error)}). Nothing was changed.`);
+    if (data.users.length === 0) return null;
+    const user = data.users.find((candidate) => candidate.email?.toLowerCase() === email);
+    if (user) return { id: user.id, disabled: Boolean(user.banned_until && Date.parse(user.banned_until) > Date.now()) };
+  }
+}
+
+/** Writes the link to a new file: mode 0600, no overwrite, no symlink. Returns its path. */
+export function writeLinkFile(home, link) {
+  if (!home || !isAbsolute(home)) throw new Error("REFUSING: HOME must be an absolute path for the link file.");
+  const folder = resolve(home, ".cache/terroir-rebuild/account-links");
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const path = resolve(folder, `link-${randomBytes(8).toString("hex")}.txt`);
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeSync(fd, `${link}\n`);
+  } finally {
+    closeSync(fd);
+  }
+  return path;
+}
+
+/** The app's own page, never Auth's action link: that one is spent by whatever opens it first. */
+async function makeLink(admin, email, writeLink) {
+  const { data, error } = await admin.generateLink({ type: "recovery", email });
+  if (error) throw new Error(`The link was not made (${why(error)}).`);
+  const token = data.properties?.hashed_token;
+  if (typeof token !== "string" || !TOKEN_HASH.test(token)) throw new Error("The link was not made (Auth returned no usable token).");
+  return writeLink(`${CANDIDATE.app}/login/reset?token_hash=${token}`);
+}
+
+const HANDOVER = "It works once, for one hour. Give it to that person only, then delete the file.";
+
+async function create({ admin, email, confirm, account, writeLink, say }) {
+  if (account) throw new Error(`REFUSING: ${email} already has an account. To let them back in, use recovery-link.`);
+  if (!confirm) return say(`Would create a confirmed account for ${email} with no password, and write a one-time link to choose one.`);
+  const { error } = await admin.createUser({ email, email_confirm: true });
+  if (error) throw new Error(`The account was not created (${why(error)}).`);
+  say(`Created the account for ${email}. It has no password yet.`);
+  let path;
+  try {
+    path = await makeLink(admin, email, writeLink);
+  } catch (failure) {
+    throw new Error(`${failure.message} The account exists: run recovery-link for ${email}.`);
+  }
+  say(`The link to choose a password is in ${path}`);
+  say(HANDOVER);
+  say("They can open a restaurant only after its owner gives them access on the Team page.");
+}
+
+async function recoveryLink({ admin, email, confirm, account, writeLink, say }) {
+  if (!account) throw new Error(`REFUSING: ${email} has no account. Nothing was changed.`);
+  if (account.disabled) throw new Error(`REFUSING: the account for ${email} is disabled, so a link would not work.`);
+  if (!confirm) return say(`Would write a one-time link to set a new password for ${email}. Any earlier link would stop working.`);
+  say(`The link to set a new password for ${email} is in ${await makeLink(admin, email, writeLink)}`);
+  say(HANDOVER);
+}
+
+async function disable({ admin, email, confirm, account, say }) {
+  if (!account) throw new Error(`REFUSING: ${email} has no account. Nothing was changed.`);
+  if (account.disabled) return say(`The account for ${email} is already disabled. Nothing was changed.`);
+  if (!confirm) return say(`Would disable the account for ${email}. Their records stay.`);
+  const { error } = await admin.updateUserById(account.id, { ban_duration: DISABLED_FOR });
+  if (error) throw new Error(`The account was not disabled (${why(error)}).`);
+  say(`Disabled the account for ${email}. They cannot sign in again. Their records stay.`);
+  say("A screen that is already open can keep working for up to one hour. To stop it now, remove their access on the Team page.");
+}
+
+/** `admin`, `writeLink` and `say` are injectable, so the contracts need no stack. */
+export async function runAccount({ action, email, confirm }, { admin, writeLink, say = console.log }) {
+  const account = await findAccount(admin, email);
+  const step = { create, "recovery-link": recoveryLink, disable }[action];
+  await step({ admin, email, confirm, account, writeLink, say });
+  if (!confirm && !(action === "disable" && account?.disabled)) say("Nothing was changed. Add --confirm to do it.");
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  assertCleanProcessEnvironment();
+  assertCandidateConfig();
+  const request = parseAccountArgs(argv);
+  const home = process.env.HOME ?? "";
+  const release = acquireStackLock({ command: `account ${request.action}`, worktree: REPO_ROOT });
+  try {
+    const { status } = checkOwnedStack();
+    assertCandidateApiUrl(status.API_URL);
+    const client = createClient(CANDIDATE.api, status.SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    await runAccount(request, { admin: client.auth.admin, writeLink: (link) => writeLinkFile(home, link) });
+  } finally {
+    release();
+  }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
