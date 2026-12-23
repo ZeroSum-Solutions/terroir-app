@@ -156,6 +156,25 @@ describe("asking about what is on screen", () => {
     expect(chip()).toBe("Service · Reserve, 2021, Bin A5");
   });
 
+  it("keeps a bottle removed when its question is found stored as failed", async () => {
+    const chats = chatServer();
+    vi.stubGlobal("fetch", chats.fetch);
+    chats.turn.mockImplementationOnce((body) => {
+      const message = String(body.message);
+      chats.held.set(LOST, { chat: { ...pastChat(LOST, message), startKey: String(body.startKey) },
+        turns: [storedTurn(1, { personText: message, status: "failed", replyText: null, resultKind: null })] });
+      return jsonResponse({ message: "Unavailable." }, 503);
+    });
+    await render(first);
+    await click("Ask Terroir");
+    await click(REMOVE);
+    await click("Which bottles are open?");
+    await click("Past chats");
+    await act(async () => container.querySelector<HTMLButtonElement>(`[data-chat="${LOST}"] button`)!.click());
+    expect(chats.sent("GET", LOST)).not.toHaveLength(0);
+    expect(chip()).toBe("Service");
+  });
+
   it("isn't used up by Enter pressed while an earlier question is waiting", async () => {
     let answer!: (response: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));

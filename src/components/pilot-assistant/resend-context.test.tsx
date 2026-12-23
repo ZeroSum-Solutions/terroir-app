@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -139,4 +141,11 @@ describe("a question the server may already hold, asked again after the screen c
     await ask(QUESTION);
     expect(asked().map((body) => [body.turn, (body.screen as { entity: { id: string } }).entity.id])).toEqual([[1, bottle(1).id], [2, bottle(2).id]]);
   });
+});
+
+it("wraps a long bottle name in the chip, so the place and reference at its end are never cut", () => {
+  const css = readFileSync(join(__dirname, "pilot-assistant.module.css"), "utf8");
+  const rule = /\.contextChoice \.contextChip\s*\{([^}]*)\}/.exec(css)?.[1];
+  expect(rule).toBeDefined();
+  expect(rule).not.toMatch(/nowrap|ellipsis|hidden/);
 });
