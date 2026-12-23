@@ -28,3 +28,13 @@ export const LAYOUT_SCRIPT = `${ZOD_WITHOUT_EVAL}try{var t=localStorage.getItem(
 
 /** The global error screen has no theme-color metas, so it only sets the mode. */
 export const GLOBAL_ERROR_SCRIPT = `try{var t=localStorage.getItem("terroir-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
+
+/** What GLOBAL_ERROR_SCRIPT does, for when that screen is drawn by the browser instead of sent as HTML. */
+export function applyStoredTheme(): void {
+  try {
+    const theme = localStorage.getItem("terroir-theme");
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  } catch {
+    // No storage access: the system preference stays in charge.
+  }
+}

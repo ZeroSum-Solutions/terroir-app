@@ -17,8 +17,8 @@
  */
 
 import * as Sentry from "@sentry/nextjs";
-import { useEffect } from "react";
-import { GLOBAL_ERROR_SCRIPT } from "@/lib/security/inline-scripts";
+import { useEffect, useLayoutEffect } from "react";
+import { applyStoredTheme, GLOBAL_ERROR_SCRIPT } from "@/lib/security/inline-scripts";
 import { STANDALONE_PALETTE, type StandalonePalette } from "@/lib/theme/theme-colors";
 
 const vars = (p: StandalonePalette) => `--ge-canvas:${p.canvas};--ge-ink:${p.ink};--ge-grey:${p.grey};--ge-primary:${p.primary};--ge-primary-ink:${p.primaryInk}`;
@@ -33,6 +33,8 @@ export default function GlobalError({
 }: {
   error: Error & { digest?: string };
 }) {
+  // React does not run a script it inserts in the browser, which is how this screen usually appears.
+  useLayoutEffect(applyStoredTheme, []);
   useEffect(() => {
     Sentry.captureException(error);
   }, [error]);
