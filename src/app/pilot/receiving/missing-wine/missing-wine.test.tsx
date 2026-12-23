@@ -88,7 +88,7 @@ async function tick(label: string) { const box = [...container.querySelectorAll(
 async function mount() { container = document.createElement("div"); document.body.append(container); root = createRoot(container); await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await settle(); }
 async function remount() { await act(async () => root.unmount()); container.remove(); await mount(); }
 const list = "Producer,Wine,Vintage,Size,Qty,Invoice\nExample Estate,River Red,2019,750 ml,6,INV-7\nOther House,Unknown Wine,2015,750 ml,4,INV-7";
-async function load(value = list) { await mount(); await click("Paste a delivery list"); await put(container.querySelector("textarea"), value); await click("Load the list"); }
+async function load(value = list) { await mount(); await click("Paste a delivery list"); await put(container.querySelector("textarea"), value); await tick("The numbers in this list count single bottles"); await click("Load the list"); }
 const row = (n: number) => container.querySelector(`[data-delivery-row="${n}"]`)!;
 const ADD = "Add this wine for row 3";
 /** Row 3 came one short, and the person already said so. */
@@ -242,7 +242,7 @@ describe("the missing-wine step of the single search", () => {
     expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe(""); expect(text()).not.toContain("No wine in this venue’s catalog matches"); expect(container.querySelectorAll("[data-missing-wine]")).toHaveLength(1);
   });
   it("goes away when a list is loaded after a search that found nothing", async () => {
-    await mount(); await search("Other House Unknown"); expect(find("Add this wine")).toBeDefined(); await click("Paste a delivery list"); await put(container.querySelector("textarea"), list); await click("Load the list");
+    await mount(); await search("Other House Unknown"); expect(find("Add this wine")).toBeDefined(); await click("Paste a delivery list"); await put(container.querySelector("textarea"), list); await tick("The numbers in this list count single bottles"); await click("Load the list");
     expect(text()).not.toContain("No wine in this venue’s catalog matches"); expect(find("Add this wine")).toBeUndefined(); expect(find(ADD)).toBeDefined();
   });
   it("never starts one row from what was typed for another with the same words", async () => {

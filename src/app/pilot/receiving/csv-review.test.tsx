@@ -30,7 +30,7 @@ describe("reviewed CSV rows in actual receiving workflow", () => {
     }));
     await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await click("Paste a delivery list");
     await type(container.querySelector("textarea")!, 'product,package_count,source_ref\nUncertain label,6,INV-1\nAnother label,2,INV-2');
-    await click("Load the list");
+    await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()); await click("Load the list");
     await click("Match row 2 to a wine"); expect(writes).toHaveLength(0);
     await click("Find wine"); expect(container.querySelector('[data-pilot-receiving-confirm]')).toBeNull();
     await act(async () => container.querySelector<HTMLButtonElement>(`[data-pilot-receiving-choose="${candidate.packageId}"]`)!.click());
@@ -48,11 +48,40 @@ describe("reviewed CSV rows in actual receiving workflow", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ scope })));
     await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await click("Paste a delivery list");
     await type(container.querySelector("textarea")!, 'product,package_count,source_ref\nFirst label,6,INV-1\nSecond label,2,INV-2');
-    await click("Load the list");
+    await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()); await click("Load the list");
     await click("Match row 2 to a wine");
     await type(container.querySelector<HTMLInputElement>("#receiving-query")!, "Edited first label");
     await click("Match row 3 to a wine"); await click("Match row 2 to a wine");
     expect(container.querySelector<HTMLInputElement>("#receiving-query")!.value).toBe("Edited first label");
     expect(container.textContent).toContain("0 saved");
+  });
+});
+describe("saying what the numbers of a list count", () => {
+  const WORDS = "The numbers in this list count single bottles or cans, not cases.", LIST = "wine,qty,Ships as,Pack size\nRiver Red,2,CS,12x750ml";
+  const box = () => [...container.querySelectorAll("label")].find((label) => label.textContent?.trim() === WORDS)?.querySelector("input") ?? null;
+  const area = () => container.querySelector("textarea")!;
+  const state = () => ({ ticked: box()!.checked, canLoad: !button("Load the list").disabled });
+  const tick = async () => { await act(async () => box()!.click()); expect(state()).toEqual({ ticked: true, canLoad: true }); };
+  const choose = async (file: { name: string; size: number; text: () => Promise<string> }) => { const input = container.querySelector<HTMLInputElement>('input[type="file"]')!; Object.defineProperty(input, "files", { value: [file], configurable: true }); await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); }); };
+  beforeEach(async () => { vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/receiving/match") ? Response.json({}, { status: 404 }) : Response.json({ scope }))); await act(async () => root.render(<ReceivingClient initialScope={scope} />)); await click("Paste a delivery list"); });
+  it("loads nothing until the person ticks it, and asks again whenever the text changes, even back to the same words", async () => {
+    await type(area(), LIST); expect(state()).toEqual({ ticked: false, canLoad: false });
+    await click("Load the list"); expect(container.textContent).not.toContain("Row 2:");
+    await tick(); await type(area(), `${LIST} `); expect(state()).toEqual({ ticked: false, canLoad: false });
+    await tick(); await type(area(), `${LIST}`); expect(state()).toEqual({ ticked: false, canLoad: false });
+    await tick(); await type(area(), "other"); await type(area(), LIST); expect(state()).toEqual({ ticked: false, canLoad: false });
+  });
+  it("asks again for a chosen file, also one with the same words, and while it is still being read", async () => {
+    await type(area(), LIST); await tick(); let arrive = (_text: string) => {}; const slow = new Promise<string>((resolve) => { arrive = resolve; });
+    await choose({ name: "list.csv", size: 60, text: () => slow }); expect(state()).toEqual({ ticked: false, canLoad: false });
+    await tick(); await act(async () => { arrive(LIST); await slow; }); expect(area().value).toBe(LIST); expect(state()).toEqual({ ticked: false, canLoad: false });
+  });
+  it("asks again after a list was loaded and cleared", async () => {
+    await type(area(), LIST); await tick(); await click("Load the list"); expect(container.textContent).toContain("Row 2:"); expect(box()).toBeNull();
+    await click("Clear this list"); await type(area(), LIST); expect(state()).toEqual({ ticked: false, canLoad: false });
+  });
+  it("names the columns that are not read beside the box, before anything is loaded", async () => {
+    await type(area(), "wine,qty\nRiver Red,2"); expect(box()!.getAttribute("aria-describedby")).toBeNull();
+    await type(area(), LIST); expect(document.getElementById(box()!.getAttribute("aria-describedby")!)!.textContent).toContain("Ships as, Pack size");
   });
 });
