@@ -1,5 +1,5 @@
 import type { TurnHistoryMessage, TurnResult } from "./ports";
-import { stripReadLabels } from "./read-labels";
+import { historyReply } from "./read-labels";
 
 /**
  * Conversation state the server keeps, as pure rules. Migration 0171 applies
@@ -116,6 +116,7 @@ const clip = (text: string, limit = HISTORY_TEXT_LIMIT) => {
  * left out: the model only sees what a person was actually answered. The stored
  * reply keeps the server's read sentences (a retry returns it byte for byte);
  * they are taken off before clipping, so the model sees only its own words.
+ * The one that says wine facts were used is put back, for `redactMessage`.
  */
 export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: number): TurnHistoryMessage[] {
   const answered = turns.filter((turn) => turn.status === "answered" && turn.turn < beforeTurn && turn.replyText !== null)
@@ -123,7 +124,7 @@ export function historyFromTurns(turns: readonly StoredTurn[], beforeTurn: numbe
     .slice(-HISTORY_TURN_LIMIT);
   return answered.flatMap((turn) => [
     { role: "user" as const, text: clip(turn.personText) },
-    { role: "assistant" as const, text: clip(stripReadLabels(turn.replyText!)) },
+    { role: "assistant" as const, text: historyReply(turn.replyText!, (words) => clip(words)) },
   ]);
 }
 
