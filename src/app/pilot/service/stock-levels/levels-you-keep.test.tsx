@@ -77,6 +77,14 @@ describe("Levels you keep", () => {
       await render();
       expect(container.textContent).toBe("");
     });
+  it.each([[401, false], [403, false], [503, true]])("reads again on reconnect after a %s answer: %s", async (status, again) => {
+    list = () => Response.json({ message: "No." }, { status });
+    await render();
+    expect(asked).toHaveLength(1);
+    await act(async () => { window.dispatchEvent(new Event("online")); }); await settle();
+    expect(asked).toHaveLength(again ? 2 : 1);
+    expect(container.textContent === "").toBe(!again);
+  });
   it("says when it can't be loaded, and keeps a list that was", async () => {
     list = () => Response.json({}, { status: 503 });
     await render();
