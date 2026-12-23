@@ -86,17 +86,19 @@ export function TeamClient() {
     setLoad((shown) => shown.kind === "ready" ? { ...shown, confirmed: { ...shown.confirmed, failed: null } } : shown);
     setAgain((value) => value + 1);
   };
+  // From the moment another restaurant is picked, nothing can be given or taken away at the one left behind.
+  const picked = load.owned.find((item) => item.businessId === businessId)?.businessId ?? load.businessId;
   return (
     <HeldScreen held={heldBy(load.confirmed, session.checks)} onRetry={checkAgain} onClear={() => setCleared((value) => value + 1)}>
       <div className="grid gap-xl">
         {load.owned.length > 1 ? (
           <label className="block text-control">Restaurant
-            <SelectField className={INPUT} value={load.owned.some((item) => item.businessId === businessId) ? businessId! : load.businessId} onChange={(event) => setBusinessId(event.target.value)}>
+            <SelectField className={INPUT} value={picked} onChange={(event) => setBusinessId(event.target.value)}>
               {load.owned.map((item) => <option key={item.businessId} value={item.businessId}>{item.businessName}</option>)}
             </SelectField>
           </label>
         ) : null}
-        {load.team ? (
+        {load.team && picked === load.businessId ? (
           <TeamPanel key={`${load.account}:${load.businessId}`} businessName={load.businessName} team={load.team} version={load.version} cleared={cleared}
             onChanged={() => setReload((value) => value + 1)} />
         ) : <p role="status" className="text-control text-ink-soft">Loading your team…</p>}
