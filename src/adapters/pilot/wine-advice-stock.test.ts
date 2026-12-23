@@ -63,6 +63,15 @@ describe("one consistent stock count", () => {
     } });
     expect(await readAdviceCandidates(client, scope)).toMatchObject([{ sealedPackages: 1, openBottles: 0 }]);
   });
+  it("never adds a finished bottle to a sealed count that came back meanwhile", async () => {
+    // The same three changes, spread so that two reads in a row show one sealed and one open. There was never more than one.
+    const place = { lots: sealed(1, 1), bottles: [] as Row[] };
+    const { client } = db(place, { before: { "bottles 1": soon, "lots 2": soon }, after: {
+      "lots 1": () => { place.lots = sealed(0, 2); place.bottles = [open(21)]; },
+      "bottles 2": () => { place.lots = sealed(1, 3); place.bottles = []; },
+    } });
+    expect(await readAdviceCandidates(client, scope)).toMatchObject([{ sealedPackages: 1, openBottles: 0 }]);
+  });
   it("never pairs a sealed count with open bottles from another moment", async () => {
     // Two are sealed. One is opened, then the other, and both are finished: one sealed with none open was never true.
     const place = { lots: sealed(2, 1), bottles: [] as Row[] };
