@@ -172,6 +172,12 @@ describe("the page an emailed link opens", () => {
     await open();
     await submit(Response.json({ message: "Request not allowed." }, { status: 403 }));
     expect(container.querySelector('[role="alert"]')!.textContent).toBe("Request not allowed.");
+    await submit(Response.json({ ready: true, email: null }));
+    const recheck = vi.spyOn(navigation, "askOtherTabsToRecheck");
+    type(PASSWORD, PASSWORD);
+    await submit(Response.json({ message: "Request not allowed." }, { status: 403 }));
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe("Request not allowed.");
+    expect(recheck).not.toHaveBeenCalled();
   });
 
   it("does not claim either way when the answer to a save is lost", async () => {

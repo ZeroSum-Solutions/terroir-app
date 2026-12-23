@@ -9,7 +9,7 @@ access. The operator command works on the local stack only and refuses any other
 2. The page gives the same answer whether or not that email has an account.
 3. The email links to `/login/reset`. Opening it changes nothing. **Continue** uses the link,
    which works once, for one hour. See "Where a link opens" below.
-4. They choose a new password within 15 minutes. Every session of that account is signed out
+4. They choose a new password within 5 minutes. Every session of that account is signed out
    and they sign in again. A refreshed page returns to this step.
 
 If the link has expired or was used, the page offers **Ask for a new link**. Asking for a link,
@@ -17,8 +17,27 @@ continuing, saving the password and signing in each have their own limit: five t
 from one network address. When no email was sent, the app log has "A password reset email was not
 sent." with Auth's status and code, and no address.
 
-The 15 minutes depend on Auth's access tokens lasting longer than that. `jwt_expiry` is one
-hour in `supabase/config.toml`; do not set it below 20 minutes on any project.
+The link's token is in the part of the address after `#`, which a browser never sends to a
+server, and the page removes it from the address as soon as it opens.
+
+### When someone leaves a reset open
+
+**Continue** opens a session at Auth for this one purpose. Its token is only in a cookie that
+scripts cannot read, and nothing in the browser can renew it. These end it and remove the cookie:
+
+- **Back to sign in** on the page, or the page itself when the 5 minutes are nearly over
+- anyone's successful sign-in or sign-out in the same browser
+- saving the new password
+
+If the browser is closed with the form open, the cookie goes after 5 minutes. The app itself
+refuses the token 6 minutes after **Continue**, which allows a minute for clocks that differ.
+
+When Auth cannot be reached to end the session, the cookie is still removed. The page then says
+that it could not confirm the end; after a sign-in or sign-out the app log has "A password reset
+left open on this device was not ended." No browser holds the token any more. A copy of it
+would still work at Auth itself, not in the app, until it expires: one hour after **Continue**
+with `jwt_expiry` as in `supabase/config.toml`. The same is true of a browser that was closed.
+Do not set `jwt_expiry` below 10 minutes on any project, or a reset has less than its 5 minutes.
 
 ## The operator command
 
@@ -136,7 +155,8 @@ email was sent. **Continue** and **Save password** ask the person to wait a minu
 
 `supabase/templates/recovery.html` is the message, and `[auth.email.template.recovery]` in
 `supabase/config.toml` names it. Its link must keep pointing at `/login/reset` with
-`{{ .TokenHash }}`. Auth's own link (`{{ .ConfirmationURL }}`) is used up by whatever opens it
+`{{ .TokenHash }}` after a `#`, not a `?`, so no server or log receives the token. A link from
+before that change still works: the page takes its token out of the address too. Auth's own link (`{{ .ConfirmationURL }}`) is used up by whatever opens it
 first, and some mail scanners open links.
 
 The running stack reads the template only when it starts. A change to the settings also needs

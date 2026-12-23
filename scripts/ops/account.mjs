@@ -6,7 +6,7 @@
 // is written to a new file that only this user can read; it is never printed, and no
 // password is ever made. See docs/runbooks/accounts.md.
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, lstatSync, mkdirSync, openSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -71,6 +71,10 @@ export function openLinkFolder(home) {
     const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try {
       writeFileSync(fd, `${link}\n`);
+    } catch (error) {
+      // Nobody is told of this file, so it must not stay with part of a link in it.
+      unlinkSync(path);
+      throw error;
     } finally {
       closeSync(fd);
     }

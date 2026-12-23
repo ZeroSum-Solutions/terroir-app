@@ -130,6 +130,12 @@ describe("the link file", () => {
     expect(() => openLinkFolder("relative")).toThrow(/absolute/);
   });
 
+  it("does not stay behind when the link could not be written into it", () => {
+    // A symbol cannot become text, so this fails where a full disk would: after the file was made.
+    expect(() => openLinkFolder(home)(Symbol("synthetic") as unknown as string)).toThrow(TypeError);
+    expect(readdirSync(join(home, ".cache/terroir-rebuild/account-links"))).toEqual([]);
+  });
+
   it("is not written to a folder that others can open or that is a link to another", () => {
     const parent = join(home, ".cache/terroir-rebuild");
     const folder = join(parent, "account-links");
