@@ -89,6 +89,12 @@ describe("a projection that leaves rows out", () => {
     expect(sent(tool, data).body.truncated).toBe(true);
   });
 
+  it("stays unmarked when only costs, which are never sent, are many", () => {
+    const { body } = sent("receiving_recent", { receipts: [{ lines: [{ wine: "Reserve" }], costs: Array.from({ length: 41 }, () => ({ component: "tax" })) }] });
+    expect(body.truncated).toBe(false);
+    expect(JSON.stringify(body)).not.toContain("tax");
+  });
+
   it("stays unmarked when every row is sent", () => {
     expect(sent("stock_on_hand", { groups: Array.from({ length: 40 }, () => ({ wine: "Reserve" })) }).body.truncated).toBe(false);
   });

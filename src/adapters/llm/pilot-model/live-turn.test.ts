@@ -81,6 +81,9 @@ describe("what is offered", () => {
     const counter = await offerFor(["can_view_catalog", "can_count"]);
     expect(kindsIn(counter)).toEqual(["count.commit"]);
     expect(counter.system).toContain("You can’t prepare a delivery for this person here.");
+    // A delivery names a wine from a catalog lookup, which this person may not make.
+    const receiver = await offerFor(["can_receive"]);
+    expect(receiver.tools?.map((tool) => tool.name) ?? []).not.toContain("terroir_propose");
     const reader = await offerFor(["can_view_catalog"]);
     expect(reader.tools?.map((tool) => tool.name)).not.toContain("terroir_propose");
     expect(reader.system).toContain("You can’t prepare a count or a delivery for this person here.");
@@ -256,6 +259,23 @@ describe("a result too big to send", () => {
     };
     expect(await ask(fetchImpl, { tools: { ...tools, run } }).result).toMatchObject({ kind: "answer", text: "Some of it." });
     expect(run).toHaveBeenCalledTimes(1);
+    expect(lastText(provider.bodies[2])).toBe('[tool output] {"error":"invalid_step","code":"unknown_ref"}');
+  });
+
+  it("prepares no count for a record the model was never sent", async () => {
+    const tools = wideStock(60);
+    const provider = scriptedProvider([callOf("stock_on_hand", {}), sayOf("Nothing.")]);
+    // The tokens after the highest one on the wire would name the first lot that was cut, and its place.
+    const fetchImpl: typeof fetch = async (url, init) => {
+      const response = await provider.fetchImpl(url, init);
+      if (provider.bodies.length !== 2) return response;
+      const highest = Math.max(...[...lastText(provider.bodies[1]).matchAll(/ref_(\d+)/g)].map(([, n]) => Number(n)));
+      const item = { kind: "sealed", lotId: `ref_${highest + 2}`, custodyLocationId: `ref_${highest + 3}`, countedPackages: 3 };
+      return new Response(JSON.stringify(callOf("terroir_propose", { intent: { kind: "count.commit", items: [item] } }, "b")));
+    };
+    const turn = ask(fetchImpl, { tools });
+    expect(await turn.result).toMatchObject({ kind: "answer", text: "Nothing." });
+    expect(turn.counts).toEqual([]);
     expect(lastText(provider.bodies[2])).toBe('[tool output] {"error":"invalid_step","code":"unknown_ref"}');
   });
 

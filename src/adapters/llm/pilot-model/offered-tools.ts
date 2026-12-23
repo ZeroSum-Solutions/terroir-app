@@ -65,7 +65,8 @@ const [receiveIntent] = receivingIntentSchema.options;
  * One kind a model may propose, taken from the domain's own intent schema
  * without the fields the turn supplies: `proposalId` and `operationKey` are
  * derived, and scope comes from the context. `reads` is the data class its ids
- * are read from; without that consent there is nothing it could name.
+ * are read from; without that consent there is nothing it could name. The
+ * same goes for a person who may receive but not look up wines.
  */
 const PROPOSABLE = [
   {
@@ -75,10 +76,10 @@ const PROPOSABLE = [
       + "an open bottle by bottleId with countedRemainingMl, or sealed packages by lotId and custodyLocationId with countedPackages.",
   },
   {
-    kind: "delivery", capabilities: RECEIVE_CAPABILITIES["receive.commit"], reads: "catalog_summary",
+    kind: "delivery", capabilities: [...RECEIVE_CAPABILITIES["receive.commit"], "can_view_catalog"], reads: "catalog_summary",
     schema: receiveIntent.omit({ proposalId: true, operationKey: true }),
     note: "receive.commit records a delivery of one approved wine. approvalId and packageId must come from the same catalog result in this turn. "
-      + "packageCount is a whole number written as text, such as \"6\". sourceRef is the delivery reference the person gave, or \"Ask Terroir\" if they gave none.",
+      + "packageCount is a whole number written as text, such as \"6\". sourceRef is the delivery reference the person gave, or \"Ask Terroir\" if they gave none, on one line with no spaces around it.",
   },
 ] as const satisfies readonly { kind: string; capabilities: readonly string[]; reads: AllowedDataClass; schema: z.ZodType; note: string }[];
 

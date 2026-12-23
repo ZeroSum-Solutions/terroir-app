@@ -45,10 +45,13 @@ export const latestOf = (v: unknown): unknown[] => (Array.isArray(v) ? v.slice(-
 /** Every row, sent or not. Tokens are given out from these, so a token never depends on how much was cut. */
 export const everyRow = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
-/** True when any list in a tool result, however deep, has more rows than are sent. */
+/** Lists that are never sent, whatever their length. The app withholds them on purpose, so they cut nothing short. */
+const NEVER_SENT = new Set(["costs"]);
+
+/** True when any list in a tool result that is sent, however deep, has more rows than are sent. */
 export function overLongLists(v: unknown): boolean {
   if (Array.isArray(v)) return v.length > MAX_ARRAY_ITEMS || v.some(overLongLists);
-  return isRecord(v) && Object.values(v).some(overLongLists);
+  return isRecord(v) && Object.entries(v).some(([key, value]) => !NEVER_SENT.has(key) && overLongLists(value));
 }
 
 export function requiredDataClassForTool(toolName: string): AllowedDataClass | null {
