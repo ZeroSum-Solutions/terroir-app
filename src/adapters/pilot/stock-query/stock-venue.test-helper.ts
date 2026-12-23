@@ -211,10 +211,22 @@ export function summaryPage(venue: Venue, after: string | null, limit: number) {
     total: entries.length, fingerprint: createHash("sha256").update(entries.map((e) => `${e.key}=${e.version}`).join("|")).digest("hex") };
 }
 
+/** One page of live bottles as 0186 returns it: `limit` bottles looked at, those at an active place shown. */
+export function livePage(venue: Venue, after: string | null, limit: number, countTo: number | null) {
+  const shown = new Map(viewRows(venue).filter((row) => row.status !== "closed").map((row) => [row.bottle_id, row]));
+  const looked = venue.bottles.filter((b) => !b.retired && b.status !== "closed" && (after === null || b.id > after))
+    .sort((a, b) => byKey(a.id, b.id));
+  const page = looked.slice(0, limit);
+  return { rows: page.flatMap((b) => shown.get(b.id) ?? []), next: looked.length > limit ? page[page.length - 1].id : null,
+    count: countTo === null ? null : Math.min(shown.size, countTo + 1) };
+}
+
 export type ClientOptions = {
   /** "missing": the function is not there, so the port falls back to the full read. */
   summary: "missing" | "present";
-  /** Called before each summary page, to change the venue between pages. */
+  /** The live bottle page (0186). "missing", the default: the reader pages the view instead. */
+  live?: "missing" | "present";
+  /** Called before each summary or live bottle page, to change the venue between pages. */
   beforePage?: (page: number) => void;
 };
 
@@ -261,6 +273,11 @@ export function venueClient(venue: Venue, options: ClientOptions) {
     },
     async rpc(fn: string, args: Record<string, unknown>) {
       rpcCalls.push({ fn, ...args });
+      if (fn === "pilot_stock_live_bottles" && options.live === "present") {
+        options.beforePage?.(pages++);
+        if (args.p_business_id !== venue.businessId || args.p_venue_id !== venue.venueId) return { data: { rows: [], next: null, count: 0 }, error: null };
+        return { data: livePage(venue, (args.p_after as string | null) ?? null, args.p_limit as number, (args.p_count_to as number | null) ?? null), error: null };
+      }
       if (fn !== "pilot_stock_summary" || options.summary === "missing") return { data: null, error: { code: "PGRST202" } };
       const limit = args.p_limit as number;
       if (args.p_business_id !== venue.businessId || args.p_venue_id !== venue.venueId) return { data: null, error: { code: "42501" } };

@@ -1,6 +1,7 @@
 import {placeNameLength} from "@/domains/custody/place-name";
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
+import { readLiveBottlePages } from "./stock-query/live-bottles";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { parsePhysicalBottle } from "@/domains/custody/physical-command";
 import { locatedBottleSchema, stockIdentitySchema, stockLotSchema, stockObservationSchema, STOCK_ROW_CAP, StockTooLargeError, type LocatedBottle, type StockLot } from "@/domains/custody/stock-read";
@@ -147,8 +148,11 @@ async function readBalances(client: ReceivingDb, scope: CustodyScope, bottles: r
 /**
  * Sealed and open bottles only. Finished bottles never leave the view, so reading them too would in
  * time push every venue past the cap. Stable cursor pages; reads never materialize bottles or invoke a writer.
+ * The view is read only where migration 0186 is not applied: it checks access again for every bottle.
  */
 async function readLiveBottles(client: ReceivingDb, scope: CustodyScope): Promise<unknown[]> {
+  const paged = await readLiveBottlePages(client, scope);
+  if (paged) return paged;
   const rows: unknown[] = [];
   let cursor: string | undefined;
   for (;;) {

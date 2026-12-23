@@ -2,12 +2,10 @@ import { z } from "zod";
 
 import { projectPhysicalLot, projectPhysicalStockRow } from "@/adapters/pilot/physical-stock";
 import type { ReceivingDb } from "@/adapters/pilot/receiving-catalog";
+import { MISSING_FUNCTION } from "@/adapters/pilot/stock-query/live-bottles";
 import { assembleBottles, collectSummary, materializedByLot, SUMMARY_PAGE_LIMIT, type SummaryGroup } from "@/domains/analytics/stock";
 import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { stockObservationSchema, type LocatedBottle, type StockLot, type StockObservation } from "@/domains/custody/stock-read";
-
-/** The function is not there (no migration 0174 yet, or the schema cache is stale): the caller keeps the full read. */
-const SUMMARY_MISSING = new Set(["42883", "PGRST202"]);
 
 const rowSchema = z.object({ key: z.string().min(1).max(200), kind: z.enum(["lot", "open", "group"]) }).passthrough();
 const pageSchema = z.strictObject({
@@ -34,7 +32,7 @@ async function readPage(client: ReceivingDb, scope: CustodyScope, after: string 
     p_business_id: scope.tenantId, p_venue_id: scope.venueId, p_after: after as string, p_limit: limit,
   });
   if (error) {
-    if (after === null && SUMMARY_MISSING.has(String((error as { code?: unknown }).code))) throw new SummaryMissing();
+    if (after === null && MISSING_FUNCTION.has(String((error as { code?: unknown }).code))) throw new SummaryMissing();
     throw new Error("stock_read_unavailable", { cause: error });
   }
   const parsed = pageSchema.safeParse(data);
