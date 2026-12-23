@@ -10,6 +10,8 @@ import { CHANGED_ELSEWHERE, CostChangedElsewhere, DISCARD_UNFINISHED, finishCost
 import { clearCostPointer, CostAccessError, loadCostPermission, readCostPointer, readPrivateCost, writePrivateCost, type CostPointer } from "./cost-api";
 type Verification = "checking" | "verified" | "unavailable" | "denied";
 const partitionKey = (scope: ReceivingScope) => `${scope.actorUserId}:${scope.businessId}:${scope.venueId}`;
+/** What the server holds once a save sent over `revision` is stored. */
+const sentSave = (id: string, revision: number, draft: CostDraft) => ({ id, revision: revision + 1, draft: JSON.stringify(costDraftSchema.parse(draft)) });
 function gate() { let release = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
 export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => ReceivingDraft | null, restore: (draft: ReceivingDraft) => void, legacyPending = false, onAccessLost: () => void = () => {}, releaseRow: (operationKey: string) => boolean | "stale" = () => false) {
   const actorUserId = scope?.actorUserId, businessId = scope?.businessId, venueId = scope?.venueId;
@@ -19,6 +21,8 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
   const generation = useRef(0), validation = useRef(0), authorization = useRef(gate());
   const current = useRef(state), restoreRef = useRef(restore), getDraftRef = useRef(getDraft), lostRef = useRef(onAccessLost), legacyRef = useRef(legacyPending), releaseRef = useRef(releaseRow);
   const initialRecoveryComplete = useRef(false), leftover = useRef<CostPointer | null>(null), elsewhere = useRef(false);
+  /** The save this window sent last. Its answer can be lost while another window already shows it, and it is still this window's own. */
+  const sent = useRef<{ id: string; revision: number; draft: string } | null>(null);
   const serial = useRef<Promise<unknown>>(Promise.resolve()), localVersion = useRef(0), savedVersion = useRef(0), recordId = useRef<string | null>(null);
   useEffect(() => { restoreRef.current = restore; getDraftRef.current = getDraft; lostRef.current = onAccessLost; legacyRef.current = legacyPending; releaseRef.current = releaseRow; });
   const update = useCallback((patch: Partial<typeof state>) => { current.current = { ...current.current, ...patch }; setState(current.current); }, []);
@@ -133,7 +137,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
       const existing = current.current.record;
       if (existing && (existing.id !== id || existing.state !== "draft")) throw new Error("cost_pending_immutable");
       const believed = existing ? { id: existing.id, revision: existing.revision } : null;
-      const record = await writePrivateCost(partition, { action: "save", id, expectedRevision: existing?.revision ?? 0, draft });
+      sent.current = sentSave(id, existing?.revision ?? 0, draft); const record = await writePrivateCost(partition, { action: "save", id, expectedRevision: existing?.revision ?? 0, draft });
       if (!valid()) throw new Error("cost_identity_changed"); intentCheck();
       await authorization.current.promise; if (!valid()) throw new Error("cost_identity_changed"); intentCheck();
       if (!await keepRecoveredPointer(record, believed)) throw new Error("cost_pointer_unavailable");
@@ -226,8 +230,9 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         savedVersion.current = localVersion.current; return true;
       }
       // Another window kept a newer state of this cost: this window's older one is not written over it.
-      if (remote && remote.revision !== (current.current.record?.revision ?? 0) && asked?.revision === remote.revision && JSON.stringify(remote.draft) !== JSON.stringify(desired)) throw new CostChangedElsewhere();
-      intent.check(); const retained = await writePrivateCost(intent.partition, { action: "save", id: intent.id, expectedRevision: remote?.revision ?? 0, draft: desired }); intent.check();
+      const own = remote && sent.current?.id === remote.id && sent.current.revision === remote.revision && sent.current.draft === JSON.stringify(remote.draft);
+      if (remote && !own && remote.revision !== (current.current.record?.revision ?? 0) && asked?.revision === remote.revision && JSON.stringify(remote.draft) !== JSON.stringify(desired)) throw new CostChangedElsewhere();
+      intent.check(); sent.current = sentSave(intent.id, remote?.revision ?? 0, desired); const retained = await writePrivateCost(intent.partition, { action: "save", id: intent.id, expectedRevision: remote?.revision ?? 0, draft: desired }); intent.check();
       if (!await keepRecoveredPointer(retained, asked)) throw new Error("cost_pointer_unavailable");
       savedVersion.current = localVersion.current; update({ record: retained, draft: desired, blocked: false, boundPending: false, notice: NOTE.costKept }); return true;
     } catch (error) { fail(error, intent.token, intent.epoch); return false; }

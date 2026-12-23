@@ -345,8 +345,8 @@ export function useReceiving(initialScope?: Selection) {
     }
   }
 
-  /** A copy sent without its cost is gone, so the discarded cost it kept a reference to can go too. */
-  function copySettled() { cost.settleLeftover(); setPending(null); }
+  /** A copy sent without its cost is gone, so the discarded cost it kept a reference to can go too. While that can't be removed nothing more is sent: a new cost would meet it. */
+  function copySettled() { if (!cost.settleLeftover()) setRecoveryBlocked(true); setPending(null); }
   const costOpen = Boolean(cost.draft) && cost.record?.state !== "abandoned" || privateRecord !== null || cost.hasBoundPending;
   /** Saves checked rows of the delivery list, each as its own receipt, through the same steps as `confirm` without a cost. */
   async function saveList(ids: readonly string[], goOn?: () => Promise<boolean>) {

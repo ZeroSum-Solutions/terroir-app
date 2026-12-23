@@ -428,6 +428,28 @@ describe("a second window that opens the receipt while a save's answer is out", 
   });
 });
 
+describe("a second window that already shows a save this one has no answer for", () => {
+  const recovered = () => localStorage.setItem(scopeStorageKey(partition, "private-record"), JSON.stringify({ version: 1, scope: partition, id: record!.id, revision: record!.revision, state: record!.state }));
+  it("leaves that window's reference alone when the first save is answered and the server then can't be asked", async () => {
+    await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
+    let arrive = () => {}, held = false; const wait = new Promise<void>(resolve => { arrive = resolve; });
+    vi.mocked(fetch).mockImplementation(async (raw, init) => {
+      if (held && String(raw).includes("/cost-draft?") && !init?.body) return response({}, 503);
+      const answer = await server(raw, init); if (!held && String(raw).includes("/cost-draft") && init?.body) { held = true; await wait; } return answer; });
+    await act(async () => { void value.cost.enable(); await new Promise(resolve => setTimeout(resolve, 0)); }); await settle(); expect(held).toBe(true);
+    await act(async () => value.setPackageCount("7")); await act(async () => value.setPackageCount("8"));
+    recovered(); await act(async () => arrive()); await settle();
+    expect(value.notice).not.toBe(CHANGED); expect(value.cost.blocked).toBe(false); expect(record?.draft.packageCount).toBe("8"); expect(JSON.parse(pointer()!).revision).toBe(record!.revision);
+  });
+  it("keeps what was typed after a save whose answer never came", async () => {
+    await enterSix(); let lost = false;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => { const answer = await server(raw, init); if (!lost && String(raw).includes("/cost-draft") && init?.body) { lost = true; throw new Error("lost answer"); } return answer; });
+    await act(async () => { value.cost.setAmount("2"); value.cost.setAmount("22"); }); await settle();
+    expect(record?.draft.costAmount).toBe("2"); expect(value.cost.blocked).toBe(true); recovered();
+    expect(await tryAgain()).toBe(true); expect(value.notice).not.toBe(CHANGED); expect(record?.draft.costAmount).toBe("22"); expect(JSON.parse(pointer()!).revision).toBe(record!.revision);
+  });
+});
+
 describe("a first save whose check of the server can't be answered", () => {
   it("lets the person try again and keeps the change made meanwhile, without calling it another window", async () => {
     await mount(); await act(async () => value.setQuery("Wine")); await act(async () => value.search(event));
