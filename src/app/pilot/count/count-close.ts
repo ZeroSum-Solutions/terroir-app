@@ -6,10 +6,14 @@ import { readPhysicalJournalSnapshot, type RecoveryStorage } from "@/domains/cus
 import { physicalRequestSchema, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { countOutsideKey } from "./count-outside";
 import { countReviewKey } from "./count-progress";
+import { isOlderCount } from "./count-request-guard";
 
 type CountRequest = Extract<PhysicalRequest, { action: "count" }>;
 const uuid = () => crypto.randomUUID();
 const refusedKey = (user: string, scope: CustodyScope) => `${countFormKey(user, scope)}:refused`;
+
+/** Bytes that were read already, as a storage to parse them from. */
+const only = (raw: string): RecoveryStorage => ({ getItem: () => raw, setItem: () => {}, removeItem: () => {} });
 
 /** The last count that was refused and then discarded: its numbers, or the request when only that was left on the device. */
 export type RefusedCount = { sessionId: string } & ({ form: CountForm } | { sent: CountRequest });
@@ -20,7 +24,7 @@ export function readRefusedCount(storage: RecoveryStorage | null, user: string, 
     if (raw === null) return null;
     const { sent } = JSON.parse(raw) as { sent?: unknown };
     if (sent === undefined) {
-      const { form } = readCountFormSnapshot({ getItem: () => raw, setItem: () => {}, removeItem: () => {} }, user, scope);
+      const { form } = readCountFormSnapshot(only(raw), user, scope);
       return form && { sessionId: form.session.sessionId, form };
     }
     const request = physicalRequestSchema.parse(sent);
@@ -54,6 +58,7 @@ const AGAIN = "Press “Clear this closed count” to try again.", AGAIN_REFUSED
 const CHANGED = "This count was sent or changed in another tab, so nothing more was cleared. Reload the page to see what became of it.";
 const NOT_KEPT = "This device couldn’t keep a copy of your numbers, so nothing was discarded.";
 const READ_AGAIN = "The numbers of this refused count can be read again, so nothing was discarded. Reload the page to see them, then press “Discard and reload stock”.";
+const NOT_READ = "The numbers saved on this device couldn’t be read, so nothing was discarded. Reload the page and try again.";
 const NOT_CLOSED = "The count couldn’t be closed. Your numbers are still saved.";
 
 /** A save that closing a count needs. On a full device, and only then, what is left over from closed counts goes first, then finished plans. */
@@ -97,22 +102,26 @@ export function closeCount(storage: RecoveryStorage | null, form: CountForm, out
   return { ok: true };
 }
 
-/** Which count the saved numbers belong to. Null when they can't be read. */
-function savedSession(storage: RecoveryStorage, user: string, scope: CustodyScope): string | null {
-  try { return readCountForm(storage, user, scope)?.session.sessionId ?? null; } catch { return null; }
+/** Whose numbers are saved here, from one read: a second read can fail where the first worked, and must not decide anything. */
+function savedNumbers(storage: RecoveryStorage, user: string, scope: CustodyScope, sessionId: string): "none" | "this" | "other" | "unreadable" {
+  try {
+    const raw = storage.getItem(countFormKey(user, scope));
+    return raw === null ? "none" : readCountForm(only(raw), user, scope)?.session.sessionId === sessionId ? "this" : "other";
+  // An older count that is set aside with a button of its own, which waits for this refusal to go.
+  } catch (error) { return isOlderCount(error) ? "other" : "unreadable"; }
 }
 /**
  * The same for a refused count whose numbers are gone from this device, for example because another tab closed it. What
- * was sent is kept to look back at, and its part of the plan starts again. Null when other numbers are saved here, also
- * ones that can't be read: they are not this count's to close. When they are this count's after all, because the page
- * couldn't read them before, nothing is closed until they are on screen.
+ * was sent is kept to look back at, and its part of the plan starts again. Null when another count's numbers are saved here: they
+ * are not this count's to close. When they are this count's after all, because the page couldn't read them before,
+ * nothing is closed until they are on screen. Nor when nobody can tell whose they are.
  */
 export function closeSentCount(storage: RecoveryStorage | null, request: CountRequest, current: () => boolean): CloseResult | null {
   const user = request.actorUserId, scope = request.scope, sessionId = request.command.sessionId;
-  try {
-    if (!storage) return { ok: false, closed: false, message: NOT_KEPT };
-    if (storage.getItem(countFormKey(user, scope)) !== null) return savedSession(storage, user, scope) === sessionId ? { ok: false, closed: false, message: READ_AGAIN } : null;
-  } catch { return { ok: false, closed: false, message: NOT_KEPT }; }
+  if (!storage) return { ok: false, closed: false, message: NOT_KEPT };
+  const saved = savedNumbers(storage, user, scope, sessionId);
+  if (saved === "other") return null;
+  if (saved !== "none") return { ok: false, closed: false, message: saved === "this" ? READ_AGAIN : NOT_READ };
   if (!current()) return { ok: false, closed: false, message: CHANGED };
   // A close that stopped half way may have kept more than the request holds.
   if (readRefusedCount(storage, user, scope)?.sessionId !== sessionId && !keepRefused(storage, user, scope, JSON.stringify({ sent: request }))) return { ok: false, closed: false, message: NOT_KEPT };

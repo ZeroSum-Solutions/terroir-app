@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { countRequestFromForm } from "@/domains/custody/count-attempt";
 import { countFormKey, freshCountForm, readCountForm, retireCountSession, saveCountForm } from "@/domains/custody/count-form";
 import { countPlanKey } from "@/domains/custody/count-plan-recovery";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
-import { closeCount } from "./count-close";
+import { closeCount, closeSentCount } from "./count-close";
 import { countReviewKey } from "./count-progress";
 
 const user = id(90), session = (sessionId: string) => ({ version: 1 as const, kind: "count_session" as const, sessionId, operationKey: id(51), scope,
@@ -37,4 +38,33 @@ describe("closing a count when the device refuses a save", () => {
     expect(closing(() => new Error("refused"), save, outcome)).toMatchObject({ ok: false, closed: false });
     expect(localStorage.getItem(leftOver)).toBe("old ticks"); expect(localStorage.getItem(archive)).toBe("finished"); expect(readCountForm(localStorage, user, scope)).toEqual(form);
   });
+});
+
+describe("discarding a refused count by what is saved here", () => {
+  const key = countFormKey(user, scope), refusedCopy = `${key}:refused`;
+  const request = countRequestFromForm(form, id(47)); if (request.action !== "count") throw new Error("fixture");
+  const sent = request;
+  /** The saved numbers read well `reads` times, and not after that. */
+  function discard(reads = Infinity) {
+    const { localStorage: backing } = window;
+    const storage = { getItem: (name: string) => { if (name === key && reads-- <= 0) throw new Error("unreadable"); return backing.getItem(name); }, get length() { return backing.length; }, key: backing.key.bind(backing),
+      removeItem: backing.removeItem.bind(backing), setItem: backing.setItem.bind(backing) } as unknown as Storage;
+    return closeSentCount(storage, sent, () => true);
+  }
+  it.each([[0, "couldn’t be read"], [1, "can be read again"]])("keeps the refusal when only %i reads of its numbers work", (reads, message) => {
+    const result = discard(reads); expect(result).toMatchObject({ ok: false, closed: false }); expect(result && !result.ok && result.message).toContain(message);
+    expect(readCountForm(localStorage, user, scope)).toEqual(form); expect(localStorage.getItem(refusedCopy)).toBeNull();
+  });
+  it("keeps the refusal when nobody can tell whose numbers are saved", () => {
+    localStorage.setItem(key, "{broken"); expect(discard()).toMatchObject({ ok: false, closed: false }); expect(localStorage.getItem(key)).toBe("{broken");
+  });
+  it("leaves another count’s numbers alone, and lets the refusal go", () => {
+    const other = freshCountForm(user, session(id(61))); saveCountForm(localStorage, other); expect(discard()).toBeNull(); expect(readCountForm(localStorage, user, scope)).toEqual(other);
+  });
+  it("lets the refusal go for an older count that is set aside on its own", () => {
+    const lot = { lotId: id(30), custodyLocationId: id(31), packageCount: 4, postingVersion: 2 };
+    const raw = JSON.stringify({ ...freshCountForm(user, { ...session(id(50)), lots: [lot, { ...lot, custodyLocationId: id(35) }] }), version: 1, sealedTargets: { [lot.lotId]: "7" } });
+    localStorage.setItem(key, raw); expect(discard()).toBeNull(); expect(localStorage.getItem(key)).toBe(raw);
+  });
+  it("keeps what was sent when the numbers are gone", () => { localStorage.removeItem(key); discard(); expect(localStorage.getItem(refusedCopy)).toContain(id(47)); });
 });
