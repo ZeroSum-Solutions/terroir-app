@@ -55,7 +55,7 @@ export function receivingServer() {
         const reference = body.costRecord as { id: string } | undefined, record = reference ? records.get(reference.id) : null;
         if (record) records.set(record.id, { ...record, state: "recorded" });
         return answer({ scope: testScope, status: "committed", canonicalSubmission: JSON.stringify(receiptSubmissionSchema.parse(body)),
-          receipt: { operationKey: body.operationKey, receiptId: testId(900 + server.submissions.length), committedAt: "2026-10-14T00:00:00Z" }, balance: null });
+          receipt: { operationKey: body.operationKey, /* The ledger answers a request it knows with its first receipt. */ receiptId: testId(901 + server.submissions.findIndex((sent) => sent.operationKey === body.operationKey)), committedAt: "2026-10-14T00:00:00Z" }, balance: null });
       }
       return answer({}, 503);
     },

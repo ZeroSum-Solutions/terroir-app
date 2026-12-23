@@ -162,12 +162,27 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     if (keep === "saved") {
       next = other.value;
       // A receipt this tab is still sending must stay in the list, whatever the other tab saved.
-      if (pendingRef.current) try { next = adoptLegacyPending(next, forList(pendingRef.current)); } catch { return false; }
+      if (pendingRef.current) try { next = adoptLegacyPending(next, forList(pendingRef.current)); } catch {
+        const first = next.rows.find(row => row.status === "prepared" || row.status === "legacy_pending");
+        update({ ...ref.current, notice: `The receipt sent from here has no answer yet, and the saved list is waiting for one too${first ? `: row ${first.sourceRow}, ${first.product}` : ""}. Finish that one in the other tab first, then choose again.` }); return false;
+      }
     }
     const kept = next === other.value ? other : saveDeliveryDraftAgainst(other, next);
     if (!kept) { update({ ...ref.current, notice: "The other tab already saved receipts of this list, so your list can’t replace it. Use the saved list." }); return false; }
     update({ ...ref.current, draft: next, snapshot: kept, blocked: false, other: null, notice: "" });
-    return restoreRef.current(next.rows.find(row => row.id === next.activeRowId) ?? null) !== false;
+    // A receipt that still has to be sent again stays in the form, also when its row was already marked as saved.
+    const sending = pendingRef.current?.submission.operationKey;
+    return restoreRef.current(next.rows.find(row => sending !== undefined && row.operationKey === sending) ?? next.rows.find(row => row.id === next.activeRowId) ?? null) !== false;
+  }
+  /** Clears the list on the screen. A list another tab changed meanwhile was never looked at here, so it is shown instead of cleared. */
+  function clear() {
+    try {
+      const draft = current(); if (draft.rows.some(row => ["prepared", "legacy_pending"].includes(row.status))) return false;
+      if (retain(emptyDelivery(draft.scope), true)) return true;
+      const { other } = ref.current; if (!other) { update({ ...ref.current, draft }); return false; }
+      update({ ...ref.current, draft: other.value, snapshot: other, blocked: false, other: null, notice: "The list was changed in another tab, so it wasn’t cleared. This is the list as it is now. Clear it again if you still want to." });
+      restoreRef.current(other.value.rows.find(row => row.id === other.value.activeRowId) ?? null); return false;
+    } catch { return false; }
   }
   function resumeAccess() {
     const saved = hidden.current;
@@ -190,9 +205,7 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
     confirm: () => { try { const row = active(); return row ? changeRow(confirmDeliveryRow(row)) : false; } catch { return false; } },
     zero: () => { try { const draft = current(), row = active(); return row ? retain({ ...draft, activeRowId: null, rows: draft.rows.map(item => item.id === row.id ? zeroDeliveryRow(row) : item) }) : false; } catch { return false; } },
     importText: (text: string) => { try { const draft = current(); if (draft.rows.length) return false; return retain(importDeliveryList(draft.scope, text, () => crypto.randomUUID())); } catch { if (!suspended.current) update({ ...ref.current, notice: "Check the column names and row values, then load the list again." }); return false; } },
-    clear: () => { try { const draft = current(); if (draft.rows.some(row => ["prepared", "legacy_pending"].includes(row.status))) return false;
-      if (!retain(emptyDelivery(draft.scope), true)) { update({ ...ref.current, draft }); return false; } return true;
-    } catch { return false; } },
+    clear,
     retryRetention: () => { if (suspended.current) return false; const draft = ref.current.draft; return draft ? retain(deliveryDraftSchema.parse(draft)) : false; },
   };
 }

@@ -293,7 +293,7 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
     const now = current.current;
     if (now.verification !== "verified" || now.identity !== identity || !scope || !live.allowed || live.checking || now.phase !== "idle" || !now.draft) return false;
     if (recordId.current === null) { forget({ blocked: false, retentionUncertain: false }); return true; }
-    if (now.blocked && now.record && now.record.state !== "draft") return false;
+    if (now.blocked && now.record?.state === "recorded") return false;
     const intent = capture(); update({ phase: "abandoning", retentionUncertain: true });
     try {
       await serial.current; intent.check();
@@ -305,8 +305,10 @@ export function useReceivingCost(scope: PilotScopeView | null, getDraft: () => R
         if (remote.kind === "theirs" && isForOtherReceipt(remote.record, current.current.draft)) { forget({ blocked: false, notice: "This cost was discarded. The cost of the other receipt is still open." }); return true; }
         if (remote.kind === "theirs") { askWhich(remote.record); return false; }
         if (remote.kind === "bound" && remote.record.id !== intent.id) { forget({ blocked: false, notice: "This cost was discarded. Another receipt with a cost is being saved in another window: finish it there, or reload this page." }); return true; }
-        if (remote.kind === "bound") { if (!saveCostPointer(remote.record)) throw new Error("cost_pointer_unavailable"); restoreRef.current(costFreeDraft(remote.record.draft), false, remote.record.id); update({ record: remote.record, draft: remote.record.draft, blocked: false, boundPending: true, conflict: null, notice: NOTE.sendingBack }); return false; }
-        record = remote.kind === "ours" ? remote.record : null;
+        // The exact request this page shows, after an earlier try to discard it failed. The server still refuses when it is in stock.
+        const same = remote.kind === "bound" && remote.record.state === "prepared" && now.record?.state === "prepared" && remote.record.revision === now.record.revision;
+        if (remote.kind === "bound" && !same) { if (!saveCostPointer(remote.record)) throw new Error("cost_pointer_unavailable"); restoreRef.current(costFreeDraft(remote.record.draft), false, remote.record.id); update({ record: remote.record, draft: remote.record.draft, blocked: false, boundPending: true, conflict: null, notice: NOTE.sendingBack }); return false; }
+        record = remote.kind === "ours" || remote.kind === "bound" ? remote.record : null;
         if (!record) { dropCostPointer(intent.partition, intent.id); if (remote.kind === "gone") abandonedRef.current(intent.id, null); forget({ blocked: false }); return true; }
         if (!saveCostPointer(record)) throw new Error("cost_pointer_unavailable");
       }

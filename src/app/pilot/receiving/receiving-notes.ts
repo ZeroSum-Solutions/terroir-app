@@ -12,3 +12,8 @@ export const NOTE = {
 
 const NOTES = new Set<string>(Object.values(NOTE));
 export const isNote = (notice: string) => NOTES.has(notice);
+/** One line for the screen: the first warning, or else the first note, or nothing. Good news must not hide something that needs an answer. */
+export function firstNotice(notices: readonly (string | null)[]): string {
+  const said = notices.filter((notice): notice is string => Boolean(notice));
+  return said.find((notice) => !isNote(notice)) ?? said[0] ?? "";
+}

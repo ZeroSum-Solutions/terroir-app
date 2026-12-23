@@ -133,7 +133,7 @@ export function ReceiptForm({ receiving, scope, rowLocked, ended = false, headin
             onChange={(event) => setSourceRef(event.target.value)} value={sourceRef} />
         </label>
         <DeliveryRowReview delivery={delivery} disabled={busy || fieldLocked} />
-        <ReceivingCostReview cost={cost} canDiscard={!busy && !recoveryBlocked} canDrop={canDrop} disabled={busy || fieldLocked} />
+        <ReceivingCostReview cost={cost} canDiscard={!busy && (!recoveryBlocked || cost.blocked)} canDrop={canDrop} disabled={busy || fieldLocked} />
         {packageCount === "0" && cost.draft ? <p className="text-body-sm text-grey">Keeping a row with none accepted drops its unsent cost. The cost already saved stays on the server.</p> : null}
         {canSend ? <button aria-busy={busy} className={`${PRIMARY} w-full sm:w-auto`} data-pilot-receiving-confirm
           disabled={busy || recoveryBlocked || Boolean(packageCount !== "0" && cost.draft && !cost.draft.costConfirmed) || Boolean(!pending && (!delivery.row || delivery.row.confirmedRevision !== delivery.row.revision))}

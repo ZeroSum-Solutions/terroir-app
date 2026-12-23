@@ -8,7 +8,7 @@ import type { ContextState, LookupCandidateView, LookupResultView, PilotScopeVie
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { useDeliveryReview } from "./use-delivery-review";
 import { deliveryIssues, zeroDeliveryRow } from "@/domains/pilot/receiving/delivery-review";
-import { isNote, NOTE } from "./receiving-notes";
+import { firstNotice, isNote, NOTE } from "./receiving-notes";
 import { useReceivingCost } from "./use-receiving-cost";
 import type { ReceiptSubmission } from "./receiving-api";
 import { isWaiting, saveRows, type SaveResult } from "./delivery-list/save-run";
@@ -200,6 +200,8 @@ export function useReceiving(initialScope?: Selection) {
     if (patch.sourceRef !== undefined) setSourceRef(patch.sourceRef); if (patch.attempt !== undefined) setAttempt(patch.attempt);
     setRecoveryBlocked(!saved); if (!saved) setNotice("This browser couldn’t keep your entry, so nothing can be sent yet.");
   }
+  /** Another tab's change is asked about on its own. Only a browser that can't keep the list stops everything until a reload. */
+  const hold = () => { if (!delivery.changedElsewhere()) setRecoveryBlocked(true); };
   /** Empties the entry form and its browser copy once a receipt or a row is finished. */
   function clearEntry(failed: string) {
     if (!draftRef.current) return true;
@@ -245,12 +247,11 @@ export function useReceiving(initialScope?: Selection) {
       const nextAttempt = outcome.result.kind === "exact" ? { candidate: outcome.result.candidate, operationKey: globalThis.crypto.randomUUID() } : null;
       if (draftRef.current) {
         const draft = { ...draftRef.current, attempt: nextAttempt }; draftRef.current = draft;
-        if (nextAttempt && !delivery.bind(nextAttempt.candidate, nextAttempt.operationKey, draft.query, draft.packageCount, draft.sourceRef)) {
-          // Another tab's change is asked about on its own; only a browser that can't keep the wine stops everything.
-          if (!delivery.changedElsewhere()) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet."); }
-        }
+        const bound = !nextAttempt || delivery.bind(nextAttempt.candidate, nextAttempt.operationKey, draft.query, draft.packageCount, draft.sourceRef);
         cost.syncBase(draft);
-        if (!saveReceivingDraft(draft)) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet."); }
+        // A wine that its list doesn't have yet isn't kept either: the other tab may have cleared that list, and the wine would come back without it.
+        if (!bound && delivery.changedElsewhere()) { /* Kept with the list the person chooses. */ }
+        else if (!saveReceivingDraft(draft) || !bound) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet."); }
       }
       setAttempt(nextAttempt);
     }
@@ -275,7 +276,7 @@ export function useReceiving(initialScope?: Selection) {
         if (!delivery.zero()) throw new Error("delivery_not_retained");
         setAttempt(null); setLookup(null); setNotice(NOTE.noneAccepted);
         clearEntry("None accepted, so nothing was added to stock. This browser couldn’t clear the entry: reload this page before starting another.");
-      } catch { if (generation === generationRef.current) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the row with none accepted. Nothing was added to stock."); } }
+      } catch { if (generation === generationRef.current) { hold(); setNotice("The row with none accepted isn’t kept yet. Nothing was added to stock."); } }
       finally { if (generation === generationRef.current) { workingRef.current = null; setBusy(false); } }
       return;
     }
@@ -301,7 +302,7 @@ export function useReceiving(initialScope?: Selection) {
         && retainedScope.current?.actorUserId === scope.actorUserId && retainedScope.current?.businessId === scope.businessId && retainedScope.current?.venueId === scope.venueId
         && draftRef.current?.attempt?.operationKey === sent.operationKey && sent.expectedActorUserId === scope.actorUserId
         && (!prepared || accessActions.current?.cost.canDispatchRecord(prepared) === true),
-      say: setNotice, block: () => setRecoveryBlocked(true), keep: setPending,
+      say: setNotice, block: hold, keep: setPending,
       recorded: (receipt) => {
         setPending(null); setNotice(null); setRecorded(receipt); setLookup(null); setAttempt(null);
         // The finished receipt leaves nothing behind: coming back to its wine, count and invoice number would invite saving it twice.
@@ -344,7 +345,7 @@ export function useReceiving(initialScope?: Selection) {
         complete: kept => { if (!completePendingReceipt(scope, kept)) return false; setPending(null); setAttempt(null); return clearEntry("The receipt is in stock, but this browser couldn’t clear its entry. Reload this page before saving more."); },
         access: state => { ++generationRef.current; workingRef.current = null; applyContext(state); },
       });
-      if (result?.stopped?.unkept) setRecoveryBlocked(true);
+      if (result?.stopped?.unkept) hold();
     } finally {
       if (generation === generationRef.current) { workingRef.current = null; setBusy(false); }
       setListSave(shown => shown?.run === run ? result && { run, running: false, result } : shown);
@@ -357,7 +358,7 @@ export function useReceiving(initialScope?: Selection) {
     if (!scope || !row || !isWaiting(row) || row.costRecordId !== undefined || recoveryBlocked || costBlocked || costOpen || selectingRef.current || workingRef.current !== null) return false;
     setListSave(null);
     if (reopenRow(scope, delivery, row, () => setPending(null))) return true;
-    setRecoveryBlocked(true); setNotice("This browser couldn’t open that row for changes. Reload this page before saving more."); return false;
+    hold(); setNotice(delivery.changedElsewhere() ? null : "This browser couldn’t open that row for changes. Reload this page before saving more."); return false;
   }
 
   return {
@@ -370,7 +371,7 @@ export function useReceiving(initialScope?: Selection) {
     /** Closes the card of the saved receipt. Its entry is already empty, so anything in the form now belongs to the next wine. */
     receiveAnother: () => { setRecorded(null); setNotice(null); },
     clearedList: emptyEntry, stockChanges,
-    resolveList: (keep: "saved" | "mine") => { if (workingRef.current !== null || !delivery.resolveOther(keep)) return; setNotice(null); catchUp(); },
+    resolveList: (keep: "saved" | "mine") => { if (workingRef.current !== null) return; const chosen = delivery.resolveOther(keep); setNotice(null); if (chosen) catchUp(); },
     /** Every row of a full list is finished, so the next wine starts a new list. The receipts themselves stay in stock. */
     startNewDelivery: () => { if (workingRef.current === null && !pending && !costBlocked && delivery.clear()) emptyEntry(); },
     cost: { ...cost, abandon: abandonCost,
@@ -380,7 +381,7 @@ export function useReceiving(initialScope?: Selection) {
         const opened = costRow.unfreezeOr(ROW_LOCKED); if (opened && draftRef.current && saveReceivingDraft(draftRef.current)) { setRecoveryBlocked(false); setNotice(null); } return saved;
       } },
     // A search from before the list was loaded belongs to no row of it.
-    delivery: { ...delivery, select: (id: string) => workingRef.current === null && delivery.select(id), importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: (notice === NOTE.receiptBack ? cost.notice : null) ?? notice ?? cost.notice ?? delivery.notice, recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
+    delivery: { ...delivery, select: (id: string) => workingRef.current === null && delivery.select(id), importText: (text: string) => { const loaded = delivery.importText(text); if (loaded) setLookup(null); return loaded; } }, notice: firstNotice([notice, cost.notice, delivery.notice]), recorded: access !== "verified" || recorded && (() => { try { return "cost" in JSON.parse(recorded.canonicalSubmission) && !cost.canExposePrivate; } catch { return true; } })() ? null : recorded, busy, pending: access === "verified" && (!cost.hasBoundPending || cost.canExposePrivate) ? pending : null, hasBoundPending: cost.hasBoundPending || legacyPending !== null, recoveryBlocked: recoveryBlocked || costBlocked, interacted, selectingKey, search, confirm,
     selectContext: (chosen: PilotScopeView) => loadContext(chosen, true),
     reloadContext: () => loadContext(initialScope),
   };
