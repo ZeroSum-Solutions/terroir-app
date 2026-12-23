@@ -21,9 +21,12 @@ import {
 
 /** A transport or projection fault: never a refusal, never shown as a denial. */
 export class ProposalAdapterError extends Error {
-  constructor(reason: string, options?: { cause?: unknown }) {
+  /** The database's own code, set only from an answer it gave. A thrown error's code, such as `EPIPE`, is not one. */
+  readonly sqlstate: string | null;
+  constructor(reason: string, options?: { cause?: unknown; sqlstate?: string | null }) {
     super(reason, options);
     this.name = "ProposalAdapterError";
+    this.sqlstate = options?.sqlstate ?? null;
   }
 }
 
@@ -41,11 +44,13 @@ const KNOWN = new Set<string>(PROPOSAL_ERROR_CODES);
 export function mapProposalError(error: RpcError): Error {
   const message = (error.message ?? "").trim();
   if (KNOWN.has(message)) return new ProposalError(message as ProposalErrorCode, { cause: error });
-  return new ProposalAdapterError("proposal_unavailable", { cause: error });
+  return new ProposalAdapterError("proposal_unavailable", { cause: error, sqlstate: error.code });
 }
 
-/** SQLSTATEs that say the connection or the server went away: the work may still have been saved. */
-const UNSURE_SQLSTATE = /^(?:08|57P|58|XX)|^40003$/;
+/** SQLSTATE classes that are errors. Not success, warnings or no data (00 to 02), and not XX or 58, where the server itself broke. */
+const ERROR_SQLSTATE = /^(?:0[39A-Z]|[2-5][0-9A-Z]|P0)[0-9A-Z]{3}$/;
+/** Errors after which the work may still have been saved: the connection or the server went away. A cancelled statement (57014) was undone. */
+const UNSURE_SQLSTATE = /^(?:08|58|57(?!014)|40003)/;
 
 /**
  * Whether the database itself turned a write down, so nothing was saved. A lost connection, a gateway's
@@ -53,8 +58,8 @@ const UNSURE_SQLSTATE = /^(?:08|57P|58|XX)|^40003$/;
  */
 export function wroteNothing(error: unknown): boolean {
   if (error instanceof ProposalError) return true;
-  const code = error instanceof ProposalAdapterError ? (error.cause as RpcError | undefined)?.code : null;
-  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) && !UNSURE_SQLSTATE.test(code);
+  const code = error instanceof ProposalAdapterError ? error.sqlstate : null;
+  return code !== null && ERROR_SQLSTATE.test(code) && !UNSURE_SQLSTATE.test(code);
 }
 
 const rawJson = z.unknown();

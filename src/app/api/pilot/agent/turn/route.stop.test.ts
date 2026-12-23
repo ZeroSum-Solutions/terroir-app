@@ -175,6 +175,11 @@ describe("POST /api/pilot/agent/turn: a proposal whose reply was lost", () => {
   // The write may still be saved after the lookup, so finding nothing proves nothing.
   it.each([
     ["the connection was lost", () => Promise.reject(new Error("connection lost"))],
+    ["the socket broke while sending", () => Promise.reject(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }))],
+    ["the broken socket is handed back as an answer", async () => ({ data: null, error: { code: "EPIPE", message: "write EPIPE" } })],
+    ["an operator stepped in", async () => ({ data: null, error: { code: "57000", message: "operator intervention" } })],
+    ["the server was shut down", async () => ({ data: null, error: { code: "57P01", message: "terminating connection" } })],
+    ["the code names no error", async () => ({ data: null, error: { code: "01000", message: "warning" } })],
     ["the client says the request failed", async () => ({ data: null, error: { code: "", message: "TypeError: fetch failed" } })],
     ["a gateway answered for the database", async () => ({ data: null, error: { message: "Bad gateway" } })],
     ["the database lost its own connection", async () => ({ data: null, error: { code: "08006", message: "connection failure" } })],
@@ -192,6 +197,12 @@ describe("POST /api/pilot/agent/turn: a proposal whose reply was lost", () => {
     view.mockReturnValue({ data: null, error: { code: "42501", message: "STOCK_PERMISSION_DENIED" } });
     expect((await (await ask(FIRST_TURN)).json()).message).toContain("Send the same message again");
     expect(stored()).toMatchObject({ status: "failed", proposalId: null });
+  });
+
+  it.each(["40001", "57014"])("keeps to that (%s) when the look-up afterwards can't be read", async (code) => {
+    rpc.mockImplementation((async () => ({ data: null, error: { code, message: "not now" } })) as never);
+    view.mockReturnValue({ data: null, error: { code: "57014", message: "timeout" } });
+    expect((await (await ask(FIRST_TURN)).json()).message).toContain("Send the same message again");
   });
 
   it("points to Today when it can't be looked up", async () => {

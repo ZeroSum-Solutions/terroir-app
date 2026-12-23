@@ -172,8 +172,9 @@ async function runAdmitted(turn: Turn, readmitted: boolean): Promise<{ response:
       return { response: ran, outcome: "no_context" };
     }
     // The database may have saved a proposal whose reply was lost, or may be about to. Asking again would prepare a second one.
-    const lost = ran.kind === "failed" && ran.reason === "proposal_unavailable" && writer.sent()
-      ? preparedBy(turn.assistant.model, await madeBy(turn)) ?? (writer.mayStillBeSaved() ? "unknown" as const : null) : null;
+    const found = ran.kind === "failed" && ran.reason === "proposal_unavailable" && writer.sent() ? preparedBy(turn.assistant.model, await madeBy(turn)) : undefined;
+    // Once the database turned the write down, a look-up that can't be read changes nothing.
+    const lost = found === undefined || found && found !== "unknown" ? found : writer.mayStillBeSaved() ? "unknown" as const : null;
     result = lost && lost !== "unknown" ? lost : ran;
     outcome = outcomeOf(result);
     message = lost === "unknown" ? TURN_UNSURE_TEXT : turnResultMessage(result);
