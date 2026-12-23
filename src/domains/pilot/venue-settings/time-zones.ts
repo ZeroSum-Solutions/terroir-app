@@ -1,6 +1,6 @@
-import { TIME_ZONE_NAME } from "./time-zone-name";
+import { VENUE_TIME_ZONES } from "./time-zone-list";
 
-/** Browsers and Node still list some places under an older spelling. People are shown, and store, the current one. */
+/** Some devices still name their zone by an older spelling. People are shown, and store, the current one. */
 const CURRENT_NAMES: Readonly<Record<string, string>> = {
   "Africa/Asmera": "Africa/Asmara",
   "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
@@ -24,26 +24,17 @@ const CURRENT_NAMES: Readonly<Record<string, string>> = {
 };
 const currentName = (name: string) => (Object.hasOwn(CURRENT_NAMES, name) ? CURRENT_NAMES[name] : name);
 
-/** A region name this runtime knows, in its exact spelling. */
+/** A place on the list the app offers, in its exact spelling. */
 export function isVenueTimeZone(name: string): boolean {
-  if (name.length > 64 || !TIME_ZONE_NAME.test(name)) return false;
-  try {
-    // Intl ignores case; the stored name must not.
-    const resolved = new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
-    return resolved.toLowerCase() !== name.toLowerCase() || resolved === name;
-  } catch {
-    return false;
-  }
+  return VENUE_TIME_ZONES.includes(name);
 }
 
-/** Every zone to choose from, sorted, each once. A stored zone this device does not list is kept as a choice. */
+/** Every zone to choose from, sorted, each once. A stored zone that is not on the list is kept as a choice. */
 export function venueTimeZones(stored: string | null = null): string[] {
-  const names = new Set(Intl.supportedValuesOf("timeZone").map(currentName).filter(isVenueTimeZone));
-  if (stored) names.add(stored);
-  return [...names].sort();
+  return [...new Set(stored ? [...VENUE_TIME_ZONES, stored] : VENUE_TIME_ZONES)].sort();
 }
 
-/** The zone this device is set to, to suggest to a person. Null when it does not name a place. Never saved by itself. */
+/** The zone this device is set to, to suggest to a person. Null when it is not on the list. Never saved by itself. */
 export function deviceTimeZone(): string | null {
   const name = currentName(new Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
   return isVenueTimeZone(name) ? name : null;
