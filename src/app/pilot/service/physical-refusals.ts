@@ -8,6 +8,8 @@
 const REFUSALS: Readonly<Record<string, "stale" | "conflict">> = {
   PHYSICAL_STALE_STATE: "stale",
   PHYSICAL_COUNT_STALE_CUTOFF: "stale",
+  PHYSICAL_COUNT_STOCK_MOVED: "stale",
+  PHYSICAL_COUNT_SUPERSEDED: "stale",
   PHYSICAL_INSUFFICIENT_VOLUME: "stale",
   PHYSICAL_EXPLICIT_WASTE_REQUIRED: "stale",
   PHYSICAL_REVERSAL_INVALID: "stale",
@@ -24,6 +26,9 @@ const REFUSALS: Readonly<Record<string, "stale" | "conflict">> = {
 export const refusalKind = (code: string): "stale" | "conflict" | null => Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : null;
 /** What to say when the answer arrives, for a refusal of which "stock changed, try again" is not true. It is not saved. */
 const NOTICES: Readonly<Record<string, string>> = {
+  // Both come from the database before anything is written, so the count was not recorded and its key is free.
+  PHYSICAL_COUNT_STOCK_MOVED: "Not recorded: stock of this wine at this place changed after you started counting, for example a delivery was entered. Discard this count, load stock again and count it again.",
+  PHYSICAL_COUNT_SUPERSEDED: "Not recorded: a newer count of this delivery at this place was recorded after you started. Discard this count, load stock again and count it again.",
   PHYSICAL_REVERSAL_INVALID: "Not recorded: this can’t be undone. The bottle may have been counted or changed since. Discard this to see stock as it is now.",
   // Another tab can send the same setup again and get a receipt once a count finds a sealed bottle. That adds no bottles either,
   // so this says what the refusal did and not that nothing is recorded.
