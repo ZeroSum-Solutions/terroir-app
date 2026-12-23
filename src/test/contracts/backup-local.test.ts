@@ -229,6 +229,14 @@ describe("backup:local when it is stopped", () => {
     nothingLeft();
   });
 
+  it("handles a stop that arrives while the manifest is written before it publishes", async () => {
+    let handled = false;
+    let handledBeforePublish = false;
+    const tools = fakeTools(world, call => { if (call.startsWith("git ")) setImmediate(() => { handled = true; }); });
+    await backUp(world, places, { step: tools.step, publish: () => { handledBeforePublish = handled; } });
+    expect(handledBeforePublish).toBe(true);
+  });
+
   it("fails and names the folder when decrypted data could not be removed, and keeps the finished backup", async () => {
     const tools = fakeTools(world, call => { if (call.startsWith("git ")) chmodSync(places.temp, 0o500); });
     const { error, log, locked } = await backUp(world, places, { step: tools.step });

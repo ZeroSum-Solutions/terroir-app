@@ -183,10 +183,13 @@ database people use is the owner's decision each time.
 6. Put the files back into storage. `objects.json` gives the bucket and path for each numbered
    file in `objects/`. The restore already brought back the `storage.objects` rows, so a plain
    upload is refused as a duplicate: the upload must overwrite. For each file:
+   - use the new server's own service key, from a server-side client that reads it from a private
+     environment file. A signed-in person cannot do this: they may not overwrite invoice or
+     collection photos. Keep the key out of command arguments, logs and this repository;
    - read its content type from the restored row (`metadata->>'mimetype'`) before you upload;
    - send it to `POST /storage/v1/object/<bucket>/<path>` with that `content-type` and the
      header `x-upsert: true`;
-   - download it again and compare its SHA-256 with `objects.json`. Stop at the first difference.
+   - download it again with the same client and compare its SHA-256 with `objects.json`. Stop at the first difference.
 7. Check sign-in for each role, one restaurant's stock and one bottle photo, then reopen the app.
 
 A backup does not hold server settings: sign-in signing keys, API keys, role passwords,

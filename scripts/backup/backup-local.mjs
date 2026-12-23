@@ -196,6 +196,7 @@ async function makeBackup({ options, recipients, algorithm, undo, deps }) {
   await betweenSteps();
   chmodSync(paths.encryptedFile, 0o600);
   writeManifest({ paths, source, payloadFile, versions, recipients, algorithm, target, step: deps.step });
+  await betweenSteps();
   deps.publish(staging, final);
   return { final, accepted: source.accepted.length };
 }
