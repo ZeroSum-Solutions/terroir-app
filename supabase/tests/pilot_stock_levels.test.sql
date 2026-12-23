@@ -120,8 +120,10 @@ select throws_ok($$select pg_temp.save(2,1,1,3,9)$$,'42501','STOCK_LEVEL_DENIED'
 select throws_ok($$select pg_temp.seen(1)$$,'42501','STOCK_LEVEL_DENIED','nor read');
 select pg_temp.as_user(15);
 select throws_ok($$select pg_temp.save(2,1,1,3,9)$$,'42501','SETUP_AUTH_REQUIRED','a deleted sign-in account cannot set a level');
+select throws_ok($$select pg_temp.seen(1)$$,'42501','STOCK_LEVEL_DENIED','nor read: 0182 turned its actor off');
 select pg_temp.as_user(16);
 select throws_ok($$select pg_temp.save(2,1,1,3,9)$$,'42501','SETUP_AUTH_REQUIRED','an anonymous one cannot either');
+select throws_ok($$select pg_temp.seen(1)$$,'42501','STOCK_LEVEL_DENIED','nor read');
 select pg_temp.as_user(6);
 select throws_ok($$select pg_temp.save(2,2,1,0,9)$$,'42501','STOCK_LEVEL_DENIED','the manager of one venue cannot set a level at another');
 select throws_ok($$select pg_temp.seen(2)$$,'42501','STOCK_LEVEL_DENIED','nor read there');

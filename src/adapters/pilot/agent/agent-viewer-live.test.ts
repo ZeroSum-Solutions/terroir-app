@@ -244,6 +244,10 @@ function writerCall(name: (typeof PILOT_WRITERS)[number]): Record<string, unknow
     case "pilot_set_wine_prices":
       return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_currency: "EUR",
         p_lines: [bottlePrice(fixture.ids.catalog.approvalId)] };
+    case "pilot_save_stock_level":
+      // A first level an owner or manager of this venue could save for its listed wine.
+      return { p_request_key: randomUUID(), p_business_id: business, p_venue_id: venue, p_package_id: fixture.ids.catalog.packageId,
+        p_expected_version: 0, p_min_packages: 6 };
     case "pilot_team_list":
       return { p_business_id: business };
     case "pilot_team_revoke":
@@ -388,7 +392,7 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
         + (select count(*) from public.pilot_setup_requests where request_key = ${sqlLiteral(String(call.p_request_key))})`)).toEqual(["0"]);
   });
 
-  test("the agent, even as a venue member, cannot change a wine list or a price (positive control: an owner runs the same request)", async () => {
+  test("the agent, even as a venue member, cannot change a wine list, a price or a stock level (positive control: an owner runs the same request)", async () => {
     await withLedgerFixture(createPilotFreshFixture, async (seeded, markCommitted) => {
       // A saved price is history and is never deleted, so this run is kept. The delivery marks it so for the fixture.
       const receiver = (await seeded.createJwtClient("a1Cost")).client;
@@ -412,20 +416,22 @@ describe.skipIf(!runLive).sequential("agent viewer cannot change pilot stock thr
 
       const id = `${sqlLiteral(scope.businessId)}::uuid`;
       const snapshot = () => ownerQuery([["pilot_catalog_approvals", "business_id"], ["pilot_list_requests", "business_id"], ["pilot_list_replacements", "business_id"],
-        ["pilot_setup_requests", "business_id"], ["pilot_wine_prices", "owner_tenant_id"]].map(([table, column]) =>
+        ["pilot_setup_requests", "business_id"], ["pilot_wine_prices", "owner_tenant_id"],
+        ["pilot_stock_levels", "owner_tenant_id"], ["pilot_stock_level_requests", "business_id"]].map(([table, column]) =>
         `select '${table}:' || count(*) || ':' || coalesce(md5(string_agg(t::text, '|' order by t::text)), '-') from public.${table} t where t.${column} = ${id}`).join(" union all "));
-      const refusedThenRun = async (name: (typeof PILOT_WRITERS)[number], rest: Record<string, unknown>) => {
+      const refusedThenRun = async (name: (typeof PILOT_WRITERS)[number], rest: Record<string, unknown>, denial = "SETUP_NOT_OWNER") => {
         const args = { p_request_key: randomUUID(), p_business_id: scope.businessId, p_venue_id: scope.venueId, ...rest };
         const before = snapshot();
         const refused = await viewer.rpc(name, args);
         expect(refused.data ?? null, name).toBeNull();
-        expect([refused.error?.code, refused.error?.message], name).toEqual(["42501", "SETUP_NOT_OWNER"]);
+        expect([refused.error?.code, refused.error?.message], name).toEqual(["42501", denial]);
         expect(snapshot(), name).toEqual(before);
         const allowed = await owner.rpc(name, args);
         expect(allowed.error, name).toBeNull();
         expect(snapshot(), name).not.toEqual(before);
         return allowed.data as { approvalId: string };
       };
+      await refusedThenRun("pilot_save_stock_level", { p_package_id: wine.packageId, p_expected_version: 0, p_min_packages: 6 }, "STOCK_LEVEL_DENIED");
       const removed = await refusedThenRun("pilot_list_remove", { p_approval_id: wine.approvalId });
       const back = await refusedThenRun("pilot_list_put_back", { p_approval_id: removed.approvalId });
       await refusedThenRun("pilot_set_wine_prices", { p_currency: "EUR", p_lines: [bottlePrice(back.approvalId)] });
