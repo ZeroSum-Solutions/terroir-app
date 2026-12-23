@@ -2,7 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BUSINESS, VENUE, countProposalView, countResult, executedResult, proposalView } from "@/domains/agents/proposal-view.test-helper";
+import { BUSINESS, VENUE, countProposalRead, countProposalView, countResult, executedResult, proposalView } from "@/domains/agents/proposal-view.test-helper";
 import type { BriefCard, BriefSourceState } from "@/domains/agents/brief/contract";
 import { TodayClient } from "../today-client";
 import { BRIEF_READ_MS } from "./use-brief";
@@ -67,7 +67,7 @@ const checkAgain = () => button("Check again");
 /** One pending count as the list gives it, then its details as the card asks for them. */
 const countSummary = () => { const { items: _items, ...summary } = countProposalView({ id: id(42), status: "pending" }); return summary; };
 async function openCount() {
-  vi.mocked(fetch).mockImplementationOnce(async () => json(200, { scope, proposal: countProposalView({ id: id(42), status: "pending" }) }));
+  vi.mocked(fetch).mockImplementationOnce(async () => json(200, { scope, proposal: countProposalRead({ id: id(42), status: "pending" }) }));
   await act(async () => button("Check the amounts")!.click());
   await settle();
 }
@@ -151,6 +151,24 @@ describe("advice on Today", () => {
     expect(container.textContent).toContain("Worth a look");
     expect(container.textContent).toContain("Counts can't be compared with the records yet, so differences aren't known.");
     expect(checkAgain()).toBeUndefined();
+  });
+
+  it.each([["without a card", [], 1, "1 wine couldn't be compared"], ["beside a card", [card], 2, "2 wines couldn't be compared"]] as const)(
+    "says how many wines could not be compared, %s", async (_name, cards, winesNotCompared, words) => {
+      const { brief: read, ...rest } = await brief([...cards]).json();
+      answer = async () => json(200, { ...rest, brief: { ...read, winesNotCompared } });
+      await render();
+      expect(container.querySelectorAll("[data-advisory-key]")).toHaveLength(cards.length);
+      expect(container.textContent).toContain(words);
+      expect(checkAgain()).toBeUndefined();
+    });
+
+  it("says a comparison may have missed wines or a delivery, even with no card", async () => {
+    const { brief: read, ...rest } = await brief([]).json();
+    answer = async () => json(200, { ...rest, brief: { ...read, comparisonLeftOut: ["wines", "delivery"] } });
+    await render();
+    expect(container.textContent).toContain("some wines may be missing from it");
+    expect(container.textContent).toContain("That delivery isn't part of its comparison.");
   });
 
   it.each([

@@ -4,11 +4,13 @@ import { COUNT_PROPOSAL_KIND, agentId, countIntentSchema, proposeCount, proposeR
 import { proposalJson, withProposalScope } from "@/lib/pilot/agent-proposal-http";
 import { readPilotJson } from "@/lib/pilot/request-body";
 import { pilotJson } from "@/lib/pilot/scope-context";
+import { withCountIdentities } from "./count-identities";
 
 /**
  * Proposals for the selected venue, newest first, without cost. With no
  * filter the list is receiving-only, as before 0172. `kind=count.commit` lists
- * count summaries; `proposalId=` reads one proposal with its full basis.
+ * count summaries; `proposalId=` reads one proposal with its full basis and,
+ * for a count, which wine each counted item is.
  */
 export async function GET(request: Request): Promise<Response> {
   return withProposalScope(request, async ({ client, scope }) => {
@@ -19,7 +21,8 @@ export async function GET(request: Request): Promise<Response> {
     if (id !== null) {
       const parsed = agentId.safeParse(id);
       if (!parsed.success) return pilotJson("Something in this doesn’t fit. Check the details.", 400);
-      return proposalJson({ scope, proposal: await createAnyProposalDesk(client).view(scope, parsed.data) });
+      const proposal = await createAnyProposalDesk(client).view(scope, parsed.data);
+      return proposalJson({ scope, proposal: await withCountIdentities(client, scope, proposal) });
     }
     if (kind !== null) {
       if (kind !== COUNT_PROPOSAL_KIND) return pilotJson("Something in this doesn’t fit. Check the details.", 400);

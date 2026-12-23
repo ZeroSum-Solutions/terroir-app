@@ -153,10 +153,10 @@ const FAILURE_MESSAGES: Partial<Record<ProposalErrorCode, string>> = {
   STOCK_RECEIPT_UNAVAILABLE: "The delivery this recorded is no longer available here.",
   STOCK_LOCATION_UNAVAILABLE: "The receiving location for this venue is not available.",
   STOCK_ACCOUNT_UNAVAILABLE: "The stock account for this venue is not available.",
-  STOCK_REVERSAL_UNAVAILABLE: "Bottles from this receipt were already used or moved, so it cannot be undone.",
+  STOCK_REVERSAL_UNAVAILABLE: "Bottles from this receipt were already used, moved or counted, so it cannot be undone. If a confirmed count includes them, undo that count first.",
   AGENT_COUNT_ITEM_UNAVAILABLE: "One of these bottles can’t be counted here now. Look at stock again, then count again.",
   AGENT_COUNT_BASIS_CHANGED: "Stock changed after this count was made, so it wasn’t saved. Count again.",
-  AGENT_COUNT_UNDO_UNAVAILABLE: "These items were counted or moved after this count, so it cannot be undone.",
+  AGENT_COUNT_UNDO_UNAVAILABLE: "This stock changed after the count, so the count cannot be undone.",
   AGENT_COUNT_NOT_EXECUTED: "Only a confirmed count can be undone.",
 };
 
@@ -232,16 +232,27 @@ export const countProposalSummarySchema = proposalViewSchema.omit({ kind: true, 
 });
 export type CountProposalSummary = z.infer<typeof countProposalSummarySchema>;
 
+/**
+ * Which wine a counted lot is, from the receipt that brought it in, which never changes. The database view gives
+ * only a wine name, so the single read adds this. It is absent from every other answer and when it could not be read.
+ */
+export const countWineIdentitySchema = z.strictObject({
+  producerName: z.string(), wineName: z.string(), vintageKind: z.enum(["unknown", "non_vintage", "year"]),
+  vintageYear: z.number().int().nullable(), volumeMl: z.number().int().min(1),
+});
+export type CountWineIdentity = z.infer<typeof countWineIdentitySchema>;
+
 /** The frozen basis per item, as the proposal was bound: what was expected and what was counted. */
 export const countBasisItemSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("bottle"), bottleId: agentId, lotId: agentId, wineName: z.string().nullable(), locationLabel: z.string().nullable(),
     capturedCapacityMl: count(COUNT_MAX_ML), expectedRemainingMl: count(COUNT_MAX_ML), countedRemainingMl: count(COUNT_MAX_ML),
-    stateVersion: z.number().int().min(0),
+    stateVersion: z.number().int().min(0), identity: countWineIdentitySchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("sealed"), lotId: agentId, custodyLocationId: agentId, wineName: z.string().nullable(), locationLabel: z.string().nullable(),
     expectedPackages: count(COUNT_MAX_PACKAGES), countedPackages: count(COUNT_MAX_PACKAGES), postingVersion: z.number().int().min(0),
+    identity: countWineIdentitySchema.optional(),
   }),
 ]);
 

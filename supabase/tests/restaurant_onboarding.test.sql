@@ -216,7 +216,7 @@ select is((select count(*)::integer from information_schema.role_routine_grants 
 
 -- Execute rights: only authenticated runs the public functions; PUBLIC, anon and service_role run none of them or any helper.
 select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace
- where n.nspname='public' and (p.proname like 'pilot\_setup\_%' or p.proname like 'pilot\_team\_%')),8,'eight public setup and team functions');
+ where n.nspname='public' and (p.proname like 'pilot\_setup\_%' or p.proname like 'pilot\_team\_%')),9,'nine public setup and team functions, venue settings (0179) included');
 select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace
  where n.nspname='public' and (p.proname like 'pilot\_setup\_%' or p.proname like 'pilot\_team\_%')
  and (has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('service_role',p.oid,'EXECUTE') or not has_function_privilege('authenticated',p.oid,'EXECUTE'))),0,
