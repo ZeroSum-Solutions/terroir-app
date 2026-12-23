@@ -1,6 +1,7 @@
 /**
  * The words a count comparison is told in, shared by chat and the count screen.
- * Client code imports this file directly: the folder's index pulls in Node's crypto.
+ * Import this file directly. The folder's index pulls in Node's crypto, which the browser must not load,
+ * and it is read by live suites that admit no clock or locale globals.
  */
 
 const CAUSE: Readonly<Record<string, string>> = {
