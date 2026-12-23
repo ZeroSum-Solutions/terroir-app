@@ -238,6 +238,10 @@ end $more$;`);
         console.log(`stock summary live: full read of ${count} bottles in ${Date.now() - started} ms`);
         expect(bottles.map((row) => row.bottle.bottleId)).toEqual(listed);
         expect(noted.asked.filter((name) => name !== "stock_balances")).toEqual(["pilot_stock_live_bottles", "pilot_stock_live_bottles"]);
+        const asked = Date.now();
+        const { data } = await (db as unknown as { rpc: Rpc }).rpc("pilot_stock_live_bottles",
+          { p_business_id: business, p_venue_id: a1, p_cap: 10_000 }) as { data: unknown };
+        console.log(`stock summary live: one answer of ${count} bottles in ${Date.now() - asked} ms, ${Buffer.byteLength(JSON.stringify(data))} bytes`);
       };
 
       // The large venue: at least 50,000 tracked bottles, 49,990 of them live once 40 are opened and 10 of those closed again.
