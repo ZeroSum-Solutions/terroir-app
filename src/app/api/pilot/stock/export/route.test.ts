@@ -16,7 +16,7 @@ describe("GET actual scoped venue inventory CSV orchestration",()=>{
     expect(response.headers.get("X-Terroir-Export-Rows")).toBe("5");expect(response.headers.get("X-Terroir-Export-Consistency")).toBe("multiquery");
     expect(csv).toContain('"sealed_remainder"');expect(csv).not.toMatch(/SECRET_|private_cost|unit_cost|photo_url|source_ref|operation_key/);
     expect(db.getUser).toHaveBeenCalledTimes(2);expect(db.calls.filter(c=>c[0]==="scope_grants"&&c[1]==="from")).toHaveLength(2);expect(db.rpc).not.toHaveBeenCalled();
-    expect(db.calls.every(c=>["from","select","eq","is","gte","gt","or","order","range"].includes(String(c[1])))).toBe(true);
+    expect(db.calls.every(c=>["from","select","eq","is","gte","gt","or","order","range","in"].includes(String(c[1])))).toBe(true);
   });
   it("denies initial signed-out, missing, foreign and wrong-account requests before inventory data reads",async()=>{
     let db=inventoryDb();db.getUser.mockResolvedValue({data:{user:null},error:null});mock.create.mockResolvedValue(db.client);expect((await GET(request())).status).toBe(401);expect(db.calls).toHaveLength(0);

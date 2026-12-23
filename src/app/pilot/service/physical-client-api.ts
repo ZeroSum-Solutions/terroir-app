@@ -1,21 +1,23 @@
 import { z } from "zod";
 import { assertCountDispatch, countRequestSha256, type CountDispatch } from "@/domains/custody/count-dispatch";
-import { custodyId, custodyScopeSchema, sameScope } from "@/domains/custody/contract";
+import { custodyId, custodyScopeSchema, sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { canonicalPhysicalRequest, matchesPhysicalReceipt, type PhysicalRequest } from "@/domains/custody/physical-request";
-import { stockWorkspaceSchema } from "@/domains/custody/stock-read";
+import { FINISHED_BOTTLES_MAX, stockTooLargeSchema, stockWorkspaceSchema, type StockWorkspace } from "@/domains/custody/stock-read";
 
 export type VenueSelection = { businessId: string; venueId: string };
 const contextSchema = z.object({ businessId: custodyId, venueId: custodyId, businessName: z.string(), venueName: z.string() });
 const choicesSchema = z.object({ code: z.literal("pilot_context_required"), contexts: z.array(contextSchema).min(1) });
 export type StockLoad = { kind: "loaded"; data: z.infer<typeof stockWorkspaceSchema> }
   | { kind: "choices"; contexts: z.infer<typeof contextSchema>[] }
+  | { kind: "too-large"; actorUserId: string; scope: CustodyScope; message: string }
   | { kind: "unavailable" | "signed-out" | "denied" };
 export function scopeQuery(selection?: VenueSelection): string {
   return selection ? `?businessId=${encodeURIComponent(selection.businessId)}&venueId=${encodeURIComponent(selection.venueId)}` : "";
 }
-export async function loadStock(selection?: VenueSelection, signal?: AbortSignal): Promise<StockLoad> {
+export async function loadStock(selection?: VenueSelection, signal?: AbortSignal, finishedIds: readonly string[] = []): Promise<StockLoad> {
   try {
-    const response = await fetch(`/api/pilot/stock${scopeQuery(selection)}`, { signal, cache: "no-store" });
+    const base = scopeQuery(selection), finished = finishedIds.map(id => `bottleId=${encodeURIComponent(id)}`).join("&");
+    const response = await fetch(`/api/pilot/stock${base}${finished ? `${base ? "&" : "?"}${finished}` : ""}`, { signal, cache: "no-store" });
     if (response.status === 401) return { kind: "signed-out" };
     if (response.status === 403) return { kind: "denied" };
     const body: unknown = await response.json();
@@ -23,11 +25,32 @@ export async function loadStock(selection?: VenueSelection, signal?: AbortSignal
       const choices = choicesSchema.safeParse(body);
       return choices.success ? { kind: "choices", contexts: choices.data.contexts } : { kind: "unavailable" };
     }
+    if (response.status === 413) {
+      const refused = stockTooLargeSchema.safeParse(body);
+      if (!refused.success || selection && (refused.data.scope.tenantId !== selection.businessId || refused.data.scope.venueId !== selection.venueId)) return { kind: "unavailable" };
+      return { kind: "too-large", actorUserId: refused.data.actorUserId, scope: refused.data.scope, message: refused.data.message };
+    }
     const parsed = stockWorkspaceSchema.safeParse(body);
     if (!response.ok || !parsed.success) return { kind: "unavailable" };
     if (selection && (parsed.data.scope.tenantId !== selection.businessId || parsed.data.scope.venueId !== selection.venueId)) return { kind: "unavailable" };
     return { kind: "loaded", data: parsed.data };
   } catch { return { kind: "unavailable" }; }
+}
+/**
+ * Stock plus the finished bottles this screen still names. Stock lists live bottles only, and what a
+ * device still refers to is known only once the reply says whose stock it is, so a bottle missing from
+ * the first reply is asked for by id in a second one. `asked` remembers those ids, so later reads take one trip.
+ */
+export async function loadStockNaming(selection: VenueSelection | undefined, signal: AbortSignal, named: (data: StockWorkspace) => string[], asked: Set<string>): Promise<StockLoad> {
+  const first = await loadStock(selection, signal, [...asked]);
+  if (first.kind !== "loaded" || signal.aborted) return first;
+  const listed = new Set(first.data.bottles.map(row => row.bottle.bottleId));
+  // In the caller's order, so past the limit the same ids are kept every time. Ids no longer named drop out.
+  const next = named(first.data).filter(id => asked.has(id) || !listed.has(id)).slice(0, FINISHED_BOTTLES_MAX);
+  const unread = next.some(id => !asked.has(id));
+  asked.clear();
+  for (const id of next) asked.add(id);
+  return unread ? loadStock(selection, signal, next) : first;
 }
 const replySchema = z.strictObject({ actorUserId: custodyId, scope: custodyScopeSchema,
   operationKey: custodyId, canonicalRequest: z.string(), receipt: z.unknown() });

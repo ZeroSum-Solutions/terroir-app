@@ -24,7 +24,7 @@ export function StockSummaryRow({
   actorUserId: string;
   scope: CustodyScope;
   onToggleInspect: () => void;
-  onSelectBottle: (bottleId: string) => void;
+  onSelectBottle?: (bottleId: string) => void;
   onSelectExactBottle?: (bottle: ExactBottleItem) => void;
 }) {
   return (
