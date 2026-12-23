@@ -4,7 +4,7 @@ import type { ModelInput } from "@/domains/agents/model";
 import { bottleRecord, id, identity, receiptLine, type FakeData } from "@/domains/agents/tools/fixtures.test-helper";
 import { ALL_CAPABILITIES, guidedConversation } from "../demo-conversation.test-helper";
 import { createGuidedDemoModel } from "../index";
-import { calendarRange, venueDate } from "./calendar";
+import { calendarRange, DAYS_TO_READ, holdsWholeDay, venueDate } from "./calendar";
 
 const wine = (n: number, wineName: string, more = {}) => identity(n, { producerName: "Alpha", wineName, vintageYear: 2021, ...more });
 const ROSE = wine(1, "Rosé"), PROSECCO = wine(2, "Prosecco"), MAGNUM = wine(3, "Rosé", { volumeMl: 1500 });
@@ -54,12 +54,42 @@ describe("the days a question names", () => {
   });
 });
 
+describe("a time that is only partly understood", () => {
+  const at = "2026-06-14T20:00:00.000Z", receipts = [line(1, 6, at), line(2, 4, "2026-06-13T20:00:00.000Z")];
+  it("reads the previous week and the day before yesterday", async () => {
+    expect(await ask("What came in previous week?", { receipts })).toMatch(/^2 deliveries last week /);
+    expect(await ask("What arrived the day before yesterday?", { receipts })).toMatch(/^1 delivery the day before yesterday \(Jun 13, UTC\), with 4 received in all\./);
+  });
+
+  it.each(["What came in in November?", "What arrived 3 weeks ago?", "What came in on the 5th?", "What came in last year?", "What arrived on Monday?"])("is said, and never taken for a wine: %s", async (text) => {
+    const said = await ask(text, { receipts });
+    expect(said).toContain("isn’t a time this can look up");
+    expect(said).not.toContain("matches “");
+  });
+
+  it("says that a part of a day is read as the whole day", async () => {
+    expect(await ask("What came in last night?", { receipts })).toContain("This covers the whole day, not only “last night”.");
+  });
+
+  it("reads all of a leap year, and knows when only the end of a day was read", () => {
+    expect(DAYS_TO_READ["this year"]).toBe(366);
+    expect(holdsWholeDay("2028-01-01T12:00:00.000Z", "2028-01-01", "UTC")).toBe(false);
+    expect(holdsWholeDay("2028-01-01T00:00:00.000Z", "2028-01-01", "UTC")).toBe(true);
+    expect(holdsWholeDay("2027-12-31T12:00:00.000Z", "2028-01-01", "UTC")).toBe(true);
+  });
+});
+
 describe("what a delivery total covers", () => {
   const at = "2026-06-14T10:00:00.000Z";
   it("leaves another wine out of the one that was asked for", async () => {
     const text = await ask("How many bottles of Rosé did we receive recently?", { receipts: [line(1, 2, at), line(1, 9, at, PROSECCO)] });
     expect(text).toContain("1 delivery of “rose” in the last 30 days, with 2 received in all.");
     expect(text).not.toContain("Prosecco");
+  });
+
+  it.each(["Rosé 750ml", "750 ml Rosé", "75cl Rosé"])("finds a size however it is written: %s", async (named) => {
+    const text = await ask(`How much ${named} did we receive recently?`, { receipts: [line(1, 2, at), line(1, 9, at, MAGNUM)] });
+    expect(text).toMatch(/^1 delivery of “.*” in the last 30 days, with 2 received in all\./);
   });
 
   it("never adds different wines or sizes together", async () => {

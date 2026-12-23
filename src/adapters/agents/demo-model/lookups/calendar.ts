@@ -1,13 +1,13 @@
 /** The days a question names, held to the venue's own calendar. Weeks run Monday to Sunday. */
 export type CalendarPeriod = {
-  name: "today" | "yesterday" | "this week" | "last week" | "this month" | "last month" | "this year";
+  name: "today" | "yesterday" | "the day before yesterday" | "this week" | "last week" | "this month" | "last month" | "this year";
   /** "Since yesterday": up to today as well. */
   since?: true;
 };
 
 /** Days to read back, so that the whole period is in the read wherever the venue's midnight falls. */
 export const DAYS_TO_READ: Readonly<Record<CalendarPeriod["name"], number>> = {
-  today: 2, yesterday: 3, "this week": 8, "last week": 15, "this month": 32, "last month": 63, "this year": 365,
+  today: 2, yesterday: 3, "the day before yesterday": 4, "this week": 8, "last week": 15, "this month": 32, "last month": 63, "this year": 366,
 };
 
 const DAY_MS = 86_400_000;
@@ -21,6 +21,9 @@ export function venueDate(iso: string, timeZone: string): string {
     .formatToParts(new Date(iso)).map(({ type, value }) => [type, value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
+
+/** Whether a read from this moment on holds all of that day at the venue, and not only the end of it. */
+export const holdsWholeDay = (since: string, day: string, timeZone: string) => venueDate(new Date(Date.parse(since) - 1).toISOString(), timeZone) < day;
 
 const dateOf = (at: number) => new Date(at).toISOString().slice(0, 10);
 
@@ -36,6 +39,7 @@ export function calendarRange({ name, since }: CalendarPeriod, asOf: string, tim
   const [first, last] = {
     today: [at, at],
     yesterday: [at - DAY_MS, at - DAY_MS],
+    "the day before yesterday": [at - 2 * DAY_MS, at - 2 * DAY_MS],
     "this week": [monday, at],
     "last week": [monday - 7 * DAY_MS, monday - DAY_MS],
     "this month": [Date.UTC(year, month - 1, 1), at],

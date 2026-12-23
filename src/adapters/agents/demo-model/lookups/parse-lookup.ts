@@ -1,8 +1,8 @@
 import { normalizeText, tokenize } from "../parse-intent";
 import { DAYS_TO_READ, type CalendarPeriod } from "./calendar";
-import { parseUnitToken, parseWineDetails, type ReceivingPackageKind, type WineDetails } from "../receiving/receiving-handler";
+import { parseUnitToken, parseWineDetails, sizeInWords, type ReceivingPackageKind, type WineDetails } from "../receiving/receiving-handler";
 
-export type DeliveriesRequest = { kind: "deliveries"; days: number; /** "in the last 7 days", or the calendar days that were named. */ period: string | CalendarPeriod; wineTokens: string[] };
+export type DeliveriesRequest = { kind: "deliveries"; days: number; /** "in the last 7 days", or the calendar days that were named. */ period: string | CalendarPeriod; /** What about the time that was named can't be looked up. */ note?: string; wineTokens: string[] };
 export type HistoryRequest = { kind: "history"; /** The question names a wine instead of the bottle on the page. */ named: boolean };
 export type DescribeRequest = { kind: "describe" };
 export type CatalogRequest = { kind: "catalog"; details: WineDetails & { packageKind?: ReceivingPackageKind }; /** "Can we receive this?" */ unnamed: boolean };
@@ -38,13 +38,33 @@ const NOT_PAST = /\b(?:tomorrow|next|coming|expect(?:ed|ing)?|due|will|going\s+t
 const DELIVERY_ASK = new RegExp(`${LEAD}(?:what(?:['’]?s)?|which|when|did|has|have|how\\s+(?:many|much)|any(?:thing)?|show|list|tell|check|were|was)\\b`, "i");
 const DELIVERY_NAME = new RegExp(`${LEAD}(?:(?:the|our|my)\\s+)?(?:(?:recent|latest|last|newest|today['’]?s|yesterday['’]?s|this\\s+week['’]?s)\\s+(?:deliver(?:y|ies)|receipts?|shipments?|arrivals?)|deliveries|shipments|arrivals)\\b`, "i");
 const DELIVERY_WORDS = new Set(["came", "come", "been", "was", "were", "delivered", "arrive", "arrived", "receive", "received", "delivery", "deliveries", "receipt",
-  "receipts", "shipment", "shipments", "arrival", "arrivals", "did", "has", "anything", "everything", "new", "recent", "latest", "newest", "last",
+  "receipts", "shipment", "shipments", "arrival", "arrivals", "did", "has", "anything", "everything", "new", "recent", "latest", "newest", "last", "previous",
   "when", "our", "my", "get", "s", "and", "so", "ok", "okay", "but", "also", "with", "by", "that", "total",
-  "had", "every", "each", "just", "already", "deliver", "supplier", "suppliers", "currently", ...TIME_WORDS]);
+  "had", "before", "every", "each", "just", "already", "deliver", "supplier", "suppliers", "currently", ...TIME_WORDS]);
 
 const MAX_DAYS = 365;
 const UNIT_DAYS: Readonly<Record<string, number>> = { day: 1, week: 7, month: 31 };
 const PERIOD = /\b(?:last|past|previous)\s+(\d{1,4})\s+(day|week|month)s?\b/i;
+
+const MONTH = "(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)";
+const WEEKDAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
+/** Times this can't look up. Each is named in the answer, and never taken for a wine: "in November", "3 days ago", "on Monday". */
+const UNREAD = new RegExp(`\\b(?:(?:in|since|during|from|for|of|last|this|early|late|until|before|by|between)\\s+(?:(?:the\\s+)?(?:start|end|middle)\\s+of\\s+)?${MONTH}(?:\\s+(?:\\d{4}|\\d{1,2}(?:st|nd|rd|th)?))?`
+  + `|(?:on\\s+)?(?:(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?)(?:,?\\s+\\d{4})?|on\\s+the\\s+\\d{1,2}(?:st|nd|rd|th)|\\d{4}-\\d{2}-\\d{2}`
+  + `|(?:(?:on|since|last|this)\\s+)+${WEEKDAY}s?|(?:\\d+|an?|two|three|four|five|six|few)\\s+(?:hour|day|week|month|year)s?\\s+ago|(?<!the\\s)(?:last|previous)\\s+year|(?:last|previous|this)\\s+(?:quarter|weekend|season|summer|spring|autumn|fall|winter))\\b`, "i");
+const PART_OF_DAY = /\b(?:last\s+night|yesterday\s+(?:morning|afternoon|evening|night)|this\s+(?:morning|afternoon|evening)|tonight)\b/i;
+
+/** The time a question names, and what is said when it is only partly understood. */
+function windowOf(text: string): ReturnType<typeof periodOf> & { note?: string } {
+  const unread = UNREAD.exec(text)?.[0];
+  if (unread !== undefined) {
+    const { days, period, rest } = periodOf(/year/i.test(unread) ? "last year" : text.replace(unread, " "));
+    return { days, period, rest: /year/i.test(unread) ? text.replace(unread, " ") : rest,
+      note: `“${unread}” isn’t a time this can look up. Ask for today, yesterday, this week, last month or the last 90 days instead.` };
+  }
+  const part = PART_OF_DAY.exec(text)?.[0];
+  return { ...periodOf(text), ...(part === undefined ? {} : { note: `This covers the whole day, not only “${part.toLowerCase()}”.` }) };
+}
 
 /** The days to look back over. A day, week, month or year that is named is the venue's own; a number of days, "the past week" and no period at all run back from now. */
 function periodOf(text: string): { days: number; period: string | CalendarPeriod; rest: string } {
@@ -54,6 +74,7 @@ function periodOf(text: string): { days: number; period: string | CalendarPeriod
   const named = (name: CalendarPeriod["name"], open = since) => ({ days: DAYS_TO_READ[name], period: { name, ...(open ? { since: true as const } : {}) }, rest: text });
   if (span) return last(Math.min(MAX_DAYS, Math.max(1, Number(span[1]) * UNIT_DAYS[span[2].toLowerCase()])), text.replace(span[0], " "));
   const today = /\b(?:today|tonight|this\s+(?:morning|afternoon|evening))\b/i.test(text);
+  if (/\bday\s+before\s+yesterday\b/i.test(text)) return named("the day before yesterday");
   if (/\b(?:yesterday|last\s+night)\b/i.test(text)) return named("yesterday", since || today);
   if (today) return named("today");
   if (/\b(?:last|previous)\s+week\b/i.test(text)) return named("last week");
@@ -94,8 +115,8 @@ function parseHistory(text: string): HistoryRequest | null {
 
 function parseDeliveries(text: string): DeliveriesRequest | null {
   if (NOT_PAST.test(text) || !(DELIVERY_NAME.test(text) || (DELIVERY_ASK.test(text) && ARRIVED.test(text)))) return null;
-  const { rest, ...window } = periodOf(text);
-  return { kind: "deliveries", ...window, wineTokens: tokenize(rest).filter((word) => !DELIVERY_WORDS.has(word)) };
+  const { rest, ...window } = windowOf(text);
+  return { kind: "deliveries", ...window, wineTokens: tokenize(sizeInWords(rest)).filter((word) => !DELIVERY_WORDS.has(word)) };
 }
 
 /** Questions that one read tool answers: recent deliveries, a bottle's history, what is on the page, what can be received. */

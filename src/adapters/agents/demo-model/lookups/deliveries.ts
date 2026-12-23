@@ -2,9 +2,9 @@ import { z } from "zod";
 
 import type { ModelInput, ModelStep } from "@/domains/agents/model";
 import { fitEntries, fitReply, replyLength } from "../fit-reply";
-import { fitsWords } from "../follow-up/words";
+import { fitsName } from "../receiving/same-name";
 import { namedVenueTime } from "../venue-time";
-import { calendarRange, venueDate } from "./calendar";
+import { calendarRange, holdsWholeDay, venueDate } from "./calendar";
 import type { DeliveriesRequest } from "./parse-lookup";
 import { MAX_LOOKUP_REPLY_CHARS, runLookup } from "./run-lookup";
 
@@ -24,7 +24,7 @@ const receivingDataSchema = z.object({
 });
 type Receiving = z.infer<typeof receivingDataSchema>;
 
-type Period = { words: string; /** Everything received in it was read. */ whole: boolean; receipts: Receiving["receipts"]; /** Read, but from before it. */ earlier: Receiving["receipts"] };
+type Period = { words: string; /** Everything received in it was read. */ whole: boolean; receipts: Receiving["receipts"]; /** Read, but from before it. */ earlier: Receiving["receipts"]; /** What about the time that was asked for this can't tell. */ note?: string };
 
 /** The part of the read the question is about. The tool gives newest first, so a read that goes back past the first day holds every day after it. */
 function periodIn(data: Receiving, truncated: boolean, { period }: DeliveriesRequest, timeZone: string): Period {
@@ -36,14 +36,14 @@ function periodIn(data: Receiving, truncated: boolean, { period }: DeliveriesReq
   const receipts = dated.filter(({ date }) => date >= from && date <= to).map(({ receipt }) => receipt);
   const earlier = dated.filter(({ date }) => date < from).map(({ receipt }) => receipt);
   const reached = earlier.length > 0 && receipts.every((receipt) => receipt.packagesReceived !== undefined);
-  return { words, whole: (whole || reached) && venueDate(data.since, timeZone) <= from, receipts, earlier };
+  return { words, whole: (whole || reached) && holdsWholeDay(data.since, from, timeZone), receipts, earlier };
 }
 
 function answer(read: Period, wineTokens: string[], timeZone: string, limit = MAX_LOOKUP_REPLY_CHARS): string {
   const { words: period, whole } = read;
-  const cut = whole ? [] : ["This isn’t everything: some records didn’t fit, so don’t read it as a full total."];
+  const cut = [...(read.note === undefined ? [] : [read.note]), ...(whole ? [] : ["This isn’t everything: some records didn’t fit, so don’t read it as a full total."])];
   // Whole words only: "Rosé" is in "Prosecco", but no Prosecco is a rosé for that.
-  const isWanted = (line: { wine: string }) => fitsWords(line.wine, wineTokens.join(" "));
+  const isWanted = (line: { wine: string }) => wineTokens.length === 0 || fitsName(line.wine, wineTokens.join(" "));
   const receipts = read.receipts.flatMap((receipt) => {
     const lines = receipt.lines.filter(isWanted);
     return lines.length > 0 || (wineTokens.length === 0 && receipt.packagesReceived === undefined) ? [{ ...receipt, lines }] : [];
@@ -78,6 +78,6 @@ function answer(read: Period, wineTokens: string[], timeZone: string, limit = MA
 export function handleDeliveriesStep(input: ModelInput, request: DeliveriesRequest): ModelStep {
   return runLookup(input, {
     tool: "receiving_recent", callId: "guided-deliveries-1", data: receivingDataSchema, toolInput: { days: request.days }, what: "deliveries",
-    answer: (data, truncated) => answer(periodIn(data, truncated, request, input.context.place.timezone), request.wineTokens, input.context.place.timezone),
+    answer: (data, truncated) => answer({ ...periodIn(data, truncated, request, input.context.place.timezone), note: request.note }, request.wineTokens, input.context.place.timezone),
   });
 }

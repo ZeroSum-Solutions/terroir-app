@@ -10,8 +10,10 @@ import { assertScoped, type ReceiptCostRow, type ReceiptLineRow, type ToolPorts 
 import { readReceiptsConsistently } from "./receipt-read";
 
 const DEFAULT_DAYS = 30;
+/** A leap year, so that the whole of "this year" can always be read. */
+const MAX_DAYS = 366;
 const inputSchema = z.strictObject({
-  days: z.number().int().min(1).max(365).optional().describe(`How many days back to look. Default ${DEFAULT_DAYS}.`),
+  days: z.number().int().min(1).max(MAX_DAYS).optional().describe(`How many days back to look. Default ${DEFAULT_DAYS}.`),
   packageId: toolUuid.optional().describe("Only this package: other lines of the same receipts are left out."),
 });
 export type ReceivingRecentInput = z.infer<typeof inputSchema>;
