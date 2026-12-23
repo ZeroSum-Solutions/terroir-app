@@ -312,6 +312,38 @@ describe("frozen open and sealed count workflow", () => {
     expect(container.textContent).toContain("Counting now");
   });
   it("retries the original unprepared-lot attempt until its named rejection is retained and explicitly cleared",async()=>{const original=physicalRequestSchema.parse({version:1,actorUserId:workspace.actorUserId,scope,operationKey:id(81),action:"begin_count",command:{version:1,bottleIds:[],lotIds:[id(80)]}});freezePhysicalRequest(localStorage,"count",original,null);retainPhysicalOutcome(localStorage,"count",original,"uncertain");const sent:string[]=[];vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method!=="POST")return Response.json(workspace);sent.push(String(init.body));return Response.json({code:"PHYSICAL_IDENTITY_MISMATCH"},{status:409});}));const {container}=await mount();await click(button(container,"Check and send again"));expect(sent).toEqual([canonicalPhysicalRequest(original)]);expect(readPhysicalJournal(localStorage,workspace.actorUserId,scope,"count")).toMatchObject({ok:true,journal:{status:"conflict",request:{operationKey:id(81)}}});await click(button(container,"Discard and reload stock"));expect(readPhysicalJournal(localStorage,workspace.actorUserId,scope,"count")).toEqual({ok:true,journal:null});expect(sent).toHaveLength(1);});
+  /** The usual answers, except that the database refuses one kind of entry. */
+  function refusing(action: "count" | "begin_count", code: string) {
+    const base = fetcher([], false);
+    return vi.fn(async (url: string, init?: RequestInit) => init?.method === "POST" && JSON.parse(String(init.body)).action === action
+      ? Response.json({ code }, { status: 409 }) : base(url, init));
+  }
+  const lastEntry = (container: ParentNode) => container.querySelector('section[aria-label="Last entry"]')!.textContent!;
+  it.each(["PHYSICAL_COUNT_STALE_CUTOFF", "PHYSICAL_OPERATION_CONFLICT"])("sends a refused count to the one way on, never to entering it again: %s", async code => {
+    const transport = refusing("count", code); vi.stubGlobal("fetch", transport); const { container } = await mount();
+    await click(button(container, "Start counting (2 lines)")); await reviewAll(container); await click(button(container, "Record count"));
+    expect(lastEntry(container)).toContain("so it can’t be recorded. Use “Discard and reload stock”, then “Discard this count and start over”.");
+    expect(lastEntry(container)).not.toMatch(/try again|enter it again/);
+    await click(button(container, "Discard and reload stock"));
+    expect(lastEntry(container)).toContain("Discarded. This count can’t be recorded. Use “Discard this count and start over”.");
+    expect(lastEntry(container)).not.toMatch(/try again|enter it again/);
+    // Stock that moved on refuses this count every time, so it can't be sent again.
+    if (code === "PHYSICAL_COUNT_STALE_CUTOFF") expect(button(container, "Record count").disabled).toBe(true);
+    const over = button(container, "Discard this count and start over"); expect(over.disabled).toBe(false); await click(over);
+    expect(lastEntry(container)).toBe(""); expect(button(container, "Plan a new count from current stock").disabled).toBe(false);
+    await click(button(container, "Plan a new count from current stock")); await click(button(container, "Start counting (2 lines)"));
+    expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(3);
+  });
+  it("sends a refused count start to the part shown or a new plan, never to trying it again", async () => {
+    vi.stubGlobal("fetch", refusing("begin_count", "PHYSICAL_IDENTITY_MISMATCH")); const { container } = await mount();
+    await click(button(container, "Start counting (2 lines)"));
+    expect(lastEntry(container)).toContain("this count didn’t start. Use “Discard and reload stock”, then start the part shown below, or plan a new count if none is left.");
+    expect(lastEntry(container)).not.toMatch(/try again|enter it again/);
+    await click(button(container, "Discard and reload stock"));
+    expect(lastEntry(container)).toContain("Discarded. That count didn’t start. Once stock shows, start the part shown below, or plan a new count if none is left.");
+    expect(lastEntry(container)).not.toMatch(/try again|enter it again/);
+    expect(button(container, "Plan a new count from current stock").disabled).toBe(false);
+  });
   it("retains observations and original cutoff across reload", async () => {
     vi.stubGlobal("fetch", fetcher([], false)); const first = await mount();
     await click(button(first.container, "Start counting (2 lines)"));

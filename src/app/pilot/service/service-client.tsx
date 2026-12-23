@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionIsland } from "@/components/terroir-ui/action-island";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import { sameScope } from "@/domains/custody/contract";
@@ -12,7 +12,7 @@ import type { StockWorkspace } from "@/domains/custody/stock-read";
 import { usePublishAssistantEntity } from "@/lib/pilot/assistant-entity";
 import { bottleToAskAbout } from "./ask-bottle";
 import { AvailabilityPanel } from "./availability-panel";
-import { BottleHistory } from "./bottle-history";
+import { BottleHistory, HistorySeenContext } from "./bottle-history";
 import { LossesPanel } from "./losses/losses-panel";
 import { OperationRecovery } from "./operation-recovery";
 import type { VenueSelection } from "./physical-client-api";
@@ -56,8 +56,9 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const submittingRef = useRef(false);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
-  /** The bottle as its loaded history last showed it. */
-  const [historyBottle, setHistoryBottle] = useState<{ bottleId: string; stateVersion: number } | null>(null);
+  /** The newest version of each bottle any history on this screen has shown. A new account, venue or session starts empty. */
+  const [seen, setSeen] = useState<Record<string, number>>({});
+  const historySeen = useCallback(({ bottleId, stateVersion }: { bottleId: string; stateVersion: number }) => setSeen(known => stateVersion > (known[bottleId] ?? -1) ? { ...known, [bottleId]: stateVersion } : known), []);
   const focusEntry = useRef<string | null>(null);
   // A confirmed request never replaces the aggregate forms record. Another
   // visible window may have added a different form while its ACK was pending.
@@ -98,7 +99,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const reversible = last && (last.kind === "pour" || last.kind === "waste") && last.bottleId === selectedId
     && selected?.bottle.stateVersion === last.expectedVersion + 1 ? last : null;
   /** The history already shows a later change than stock does, so “Undo last” may no longer be the last entry. */
-  const historyAhead = !!selected && historyBottle?.bottleId === selectedId && historyBottle.stateVersion > selected.bottle.stateVersion;
+  const historyAhead = !!selected && (seen[selected.bottle.bottleId] ?? -1) > selected.bottle.stateVersion;
   useEffect(() => {
     const guard = (event: Event) => { if (storageBlocked) { event.preventDefault(); setFormNotice({ message: "This device can’t save entries right now. Stay on this page; your entry is still here.", tone: "risk" }); } };
     window.addEventListener("terroir:workspace-navigation", guard);
@@ -210,7 +211,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       operationKey: crypto.randomUUID(), action: "materialize", command: { version: 1, lotId } });
   }
   const setupLots = data.lots.filter((lot) => lot.materializedCount === 0 && lot.packageCount > 0);
-  return <div className="space-y-lg">
+  return <HistorySeenContext.Provider value={historySeen}><div className="space-y-lg">
     <header><AvailabilityPanel data={data} refresh={refresh} readState={readState}><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2></AvailabilityPanel></header>
     <AccessNote ability={ability} task="service" viewOnly selection={selection} />
     {canAct || ability.state === "denied" ? <ServiceKeptEntries forms={form.forms} selectedId={selectedId} denied={!canAct} confirmed={last} unanswered={unanswered} bottles={data.bottles} refText={bottleRef} disabled={frozen}
@@ -221,12 +222,12 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       quickDisabled={frozen} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
       {selected && selected.bottle.bottleId === row.bottle.bottleId ? <>
         <ServiceActionForm key={selectedId} refusal={!recorded && !awaiting && !storageBlocked && !editor.recoveryNotice && formNotice.refused === selectedId ? formNotice.message : ""} row={selected} draft={draft} recorded={recorded} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoable={!!reversible} historyAhead={historyAhead} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => removeEntry(selected.bottle.bottleId)} />
-        <div className="mt-sm"><ActionIsland key={`${selectedId}:${historyFor === selectedId}`} defaultOpen={historyFor === selectedId} label="Bottle history" title="This bottle’s history" dirty={operation.pending}><BottleHistory actorUserId={actorUserId} scope={data.scope} bottleId={selected.bottle.bottleId} stateVersion={selected.bottle.stateVersion} locked={locked || dirty || finishedEntry} onUndo={undoHistory} onBottle={setHistoryBottle} /></ActionIsland></div>
+        <div className="mt-sm"><ActionIsland key={`${selectedId}:${historyFor === selectedId}`} defaultOpen={historyFor === selectedId} label="Bottle history" title="This bottle’s history" dirty={operation.pending}><BottleHistory actorUserId={actorUserId} scope={data.scope} bottleId={selected.bottle.bottleId} stateVersion={selected.bottle.stateVersion} locked={locked || dirty || finishedEntry} onUndo={undoHistory} /></ActionIsland></div>
       </> : null}</ServiceBottleCard>} /> : null}
     <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
     <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} disabled={readBehind} onNotice={setFormNotice} />
     <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={locked || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)}
       places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, lockedHint: anyServiceDraft ? "A bottle entry is still open above. Finish or clear it, or press Done if it’s saved, and then you can change places." : "", onCommitted: refresh, onDirty: setPlacementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />
     <LossesPanel revision={lastConfirmed} key={`losses:${actorUserId}:${actorId}:${tenantId}:${venueId}`} actorUserId={actorUserId} scope={data.scope} />
-  </div>;
+  </div></HistorySeenContext.Provider>;
 }

@@ -91,13 +91,13 @@ describe("exact bottle history and bounded correction review", () => {
     await act(async () => root.render(render()));
     expect(container.textContent).toContain("This entry can’t be undone here yet."); expect(container.textContent).not.toMatch(/whole.bottle/i);
   });
-  it("offers no undo for entries before a count, and says to count again", async () => {
+  it("offers no undo for entries before a count, and says a new count is needed", async () => {
     const base = historyFixture(), counted = { ...base.bottle, remainingMl: 375, stateVersion: 4 };
     const count = historyEvent(3, { kind: "count", before: { ...counted, remainingMl: 400, stateVersion: 3 }, after: counted });
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(historyFixture({ bottle: counted, events: [...base.events, count] }))));
     await act(async () => root.render(render()));
     expect(buttons().some(button => button.textContent?.startsWith("Undo "))).toBe(false);
-    expect(container.textContent!.split("Can’t undo: this bottle was counted after this entry. If the amount left is wrong, count it again.")).toHaveLength(3);
+    expect(container.textContent!.split("Can’t undo: this bottle was counted after this entry. If the amount left is wrong, the bottle needs a new count.")).toHaveLength(3);
   });
   it("gives the reason when a written-off bottle changed afterwards", async () => {
     const before = { ...bottle, status: "sealed" as const, remainingMl: 750, stateVersion: 1 };

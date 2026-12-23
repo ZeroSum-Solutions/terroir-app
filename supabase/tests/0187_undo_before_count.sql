@@ -43,14 +43,35 @@ create function pg_temp.agent_count(n integer,b integer,p_target integer) return
 end $$;
 create function pg_temp.agent_count_undo(n integer) returns jsonb language sql as $$select
  public.pilot_agent_undo('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),pg_temp.digest(n),pg_temp.k(n+1),'Synthetic count undo')$$;
+-- One write-off or its undo, and one place command, both at the venue.
+create function pg_temp.dispose(n integer,b integer,k text,extra jsonb) returns jsonb language sql as $$select public.pilot_commit_write_off('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),pg_temp.command(n,b,k,extra))$$;
+create function pg_temp.place(n integer,c jsonb) returns jsonb language sql as $$select public.pilot_commit_venue_place('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(n),c)$$;
+-- The same person's own collection, which has no venue: one bottle, served and counted with a null venue.
+create function pg_temp.own(n integer,c jsonb) returns jsonb language sql as $$select public.pilot_commit_collection('f1544000-0000-4000-8000-000000000001',null,pg_temp.k(n),c)$$;
+create function pg_temp.own_bottle() returns uuid language sql as $$select (pg_temp.r('own-add')->'bottleIds'->>0)::uuid$$;
+create function pg_temp.own_left() returns integer language sql as $$select remaining_ml from public.pilot_stock_bottles where bottle_id=pg_temp.own_bottle()$$;
+create function pg_temp.own_scope(n integer) returns jsonb language sql as $$select pg_temp.scope(n)||jsonb_build_object('tenantId','f1544000-0000-4000-8000-000000000001','venueId',null)$$;
+create function pg_temp.own_serve(n integer,k text,extra jsonb) returns jsonb language sql as $$select public.pilot_commit_physical_service('f1544000-0000-4000-8000-000000000001',null,pg_temp.k(n),
+ pg_temp.own_scope(n)||jsonb_build_object('bottleId',s.bottle_id,'lotId',s.lot_id,'wineId',s.wine_id,'capturedCapacityMl',s.captured_capacity_ml,
+ 'expectedVersion',s.state_version,'expectedRemainingMl',s.remaining_ml,'expectedStatus',s.status,'kind',k)||extra)
+ from public.pilot_stock_bottles s where s.bottle_id=pg_temp.own_bottle()$$;
+create function pg_temp.own_recount(n integer,p_target integer) returns jsonb language plpgsql as $$declare s jsonb;o jsonb;begin
+ s:=public.pilot_begin_count('f1544000-0000-4000-8000-000000000001',null,pg_temp.k(n),jsonb_build_object('version',2,'bottleIds',jsonb_build_array(pg_temp.own_bottle()),'lotLocations','[]'::jsonb));
+ o:=s->'bottles'->0;
+ return public.pilot_commit_count('f1544000-0000-4000-8000-000000000001',null,pg_temp.k(n+1),pg_temp.own_scope(n+1)||jsonb_build_object('version',2,'kind','physical_count','sessionId',s->'sessionId',
+ 'entries',jsonb_build_array(jsonb_build_object('bottleId',o->'bottleId','lotId',o->'lotId','wineId',o->'wineId','capturedCapacityMl',o->'capturedCapacityMl',
+ 'expectedVersion',o->'stateVersion','expectedRemainingMl',o->'remainingMl','expectedStatus','open','targetRemainingMl',p_target,'note',null)),'sealedEntries','[]'::jsonb));
+end $$;
+update public.scope_grants set can_manage_places=true,can_place_sealed=true where id='f1536000-0000-4000-8000-000000000001';
+update public.scope_grants set can_service=true,can_count=true where id='f1546000-0000-4000-8000-000000000001';
 
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"f1531000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 insert into undo_results values('receive',public.pilot_commit_receipt('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(1),
- '{"version":1,"kind":"receive","source_ref":"Synthetic undo fixture","approval_id":"f1537400-0000-4000-8000-000000000001","package_id":"f1537300-0000-4000-8000-000000000001","package_count":"6","cost":null}'));
+ '{"version":1,"kind":"receive","source_ref":"Synthetic undo fixture","approval_id":"f1537400-0000-4000-8000-000000000001","package_id":"f1537300-0000-4000-8000-000000000001","package_count":"8","cost":null}'));
 insert into undo_results values('materialize',public.pilot_materialize_bottles('f1534000-0000-4000-8000-000000000001','f1535000-0000-4000-8000-000000000001',pg_temp.k(2),
  jsonb_build_object('version',1,'lotId',(select lot_id from public.stock_cellar where receipt_id=(pg_temp.r('receive')->>'receipt_id')::uuid))));
-insert into undo_results select 'open-'||b,pg_temp.serve(10+b,b,'open','{"preservationMethod":"none"}') from generate_series(0,5) b;
+insert into undo_results select 'open-'||b,pg_temp.serve(10+b,b,'open','{"preservationMethod":"none"}') from generate_series(0,6) b;
 
 -- Pour, count, undo the pour: the count already says what is there.
 insert into undo_results values('pour',pg_temp.serve(20,0,'pour','{"amountMl":150}'));
@@ -109,6 +130,42 @@ insert into undo_results values('other-pour',pg_temp.serve(62,4,'pour','{"amount
 insert into undo_results values('other-count',pg_temp.recount(63,1,220));
 insert into undo_results values('other-undo',pg_temp.send(65,pg_temp.undo_command(65,4,62,100)));
 select is(pg_temp.left_ml(4),300,'an earlier count and a count of another bottle leave the undo open');
+
+-- A write-off of the open bottle after the count, then its undo, brings the counted level back and not the pour.
+insert into undo_results values('off-pour',pg_temp.serve(80,6,'pour','{"amountMl":150}'));
+insert into undo_results values('off-count',pg_temp.recount(81,6,200));
+insert into undo_results values('off',pg_temp.dispose(83,6,'write_off','{"reason":"corked","note":null}'));
+insert into undo_results values('off-undo',pg_temp.dispose(84,6,'undo',jsonb_build_object('reversalOfOperationKey',pg_temp.k(83),'restoreMl',200,'restoreStatus','open','confirmsSameBottlePresent',true)));
+select is(pg_temp.left_ml(6),200,'undoing the write-off brings the counted level back');
+select throws_ok($$select pg_temp.send(85,pg_temp.undo_command(85,6,80,150))$$,'22023','PHYSICAL_REVERSAL_INVALID','the count still closes the pour undo after a write-off and its undo');
+select is(pg_temp.left_ml(6),200,'the refused undo leaves the level the write-off undo brought back');
+
+-- A bottle moved while sealed, then opened, poured and counted in its new place.
+insert into undo_results values('home',(select to_jsonb(custody_location_id) from public.pilot_stock_bottles where bottle_id=pg_temp.bottle(7)));
+insert into undo_results values('bin',pg_temp.place(90,jsonb_build_object('version',1,'kind','create','placeId',pg_temp.k(900),'parentId',pg_temp.r('home'),'placeKind','bin','name','Synthetic undo bin')));
+insert into undo_results select 'moved',pg_temp.place(91,jsonb_build_object('version',1,'kind','move','bottleId',s.bottle_id,'lotId',s.lot_id,'packageId','f1537300-0000-4000-8000-000000000001','wineId',s.wine_id,
+ 'capturedCapacityMl',s.captured_capacity_ml,'expectedVersion',s.state_version,'expectedRemainingMl',s.remaining_ml,'expectedStatus','sealed','expectedRetired',false,'sourcePlaceId',s.custody_location_id,
+ 'destinationPlaceId',pg_temp.k(900),'reason','Synthetic move','confirmsSameBottlePresent',true)) from public.pilot_stock_bottles s where s.bottle_id=pg_temp.bottle(7);
+select is((select custody_location_id from public.pilot_stock_bottles where bottle_id=pg_temp.bottle(7)),pg_temp.k(900),'the sealed bottle stands in its new place');
+insert into undo_results values('moved-open',pg_temp.serve(92,7,'open','{"preservationMethod":"none"}'));
+insert into undo_results values('moved-pour',pg_temp.serve(93,7,'pour','{"amountMl":150}'));
+insert into undo_results values('moved-count',pg_temp.recount(94,7,200));
+select throws_ok($$select pg_temp.send(96,pg_temp.undo_command(96,7,93,150))$$,'22023','PHYSICAL_REVERSAL_INVALID','a pour is not undone after a count of a bottle that was moved first');
+select is(pg_temp.left_ml(7),200,'the moved bottle keeps the counted level');
+
+-- A personal collection has no venue. The count closes the undo there too, and a pour after it is still undone.
+insert into undo_results values('own-identity',pg_temp.own(100,'{"version":1,"kind":"identity","producerName":"Synthetic collector producer","wineName":"Synthetic private wine","vintageKind":"unknown","vintageYear":null,"volumeMl":750,"sourceRef":"Owner reviewed synthetic label","rights":"owner-created","consent":true,"consentVersion":"collection-v1"}'));
+insert into undo_results values('own-location',pg_temp.own(101,'{"version":1,"kind":"location","name":"Synthetic cellar","parentLocationId":null,"locationKind":"personal_cellar"}'));
+insert into undo_results values('own-add',pg_temp.own(102,jsonb_build_object('version',1,'kind','add','packageId',pg_temp.r('own-identity')->'packageId','packageCount',1,'locationId',pg_temp.r('own-location')->'locationId',
+ 'sourceRef','Synthetic personal acquisition','consent',true,'consentVersion','collection-v1')));
+insert into undo_results values('own-open',pg_temp.own_serve(103,'open','{"preservationMethod":"none"}'));
+insert into undo_results values('own-pour',pg_temp.own_serve(104,'pour','{"amountMl":150}'));
+insert into undo_results values('own-count',pg_temp.own_recount(105,500));
+select throws_ok($$select pg_temp.own_serve(107,'undo',jsonb_build_object('reversalOfOperationKey',pg_temp.k(104),'restoreMl',150,'confirmsSameBottlePresent',true))$$,'22023','PHYSICAL_REVERSAL_INVALID','a pour without a venue is not undone after a later count');
+select is(pg_temp.own_left(),500,'the bottle without a venue keeps the counted level');
+insert into undo_results values('own-later-pour',pg_temp.own_serve(108,'pour','{"amountMl":100}'));
+insert into undo_results values('own-later-undo',pg_temp.own_serve(109,'undo',jsonb_build_object('reversalOfOperationKey',pg_temp.k(108),'restoreMl',100,'confirmsSameBottlePresent',true)));
+select is(pg_temp.own_left(),500,'a pour without a venue recorded after the count is still undone');
 reset role;
 select lives_ok('set constraints all immediate','the complete commands pass deferred integrity');
 select * from finish();
