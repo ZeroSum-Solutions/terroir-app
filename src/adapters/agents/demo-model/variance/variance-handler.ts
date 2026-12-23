@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ModelInput, ModelMessage, ModelStep } from "@/domains/agents/model";
 import { EXPLAIN_VARIANCE_TOOL, type ExplainVarianceOutput } from "@/domains/agents/tools";
 import {
-  causeWords, gapWords as gap, NO_SALES_ACCESS, plainReason, reportNotes, SALES_UNCHECKED, TWO_COUNTS_NEEDED, venueTime, wineCount as wines,
+  causeWords, gapWords as gap, isPossibleSwap, NO_SALES_ACCESS, plainReason, POSSIBLE_SWAP, reportNotes, SALES_UNCHECKED, TWO_COUNTS_NEEDED, venueTime, wineCount as wines,
 } from "@/domains/pilot/reconciliation/plain-words";
 import { fitReply, replyLength } from "../fit-reply";
 import { ml } from "../format-stock";
@@ -166,8 +166,9 @@ function describeUncompared(rows: readonly Extract<VariancePackage, { status: "u
 function describeDifference(pkg: Extract<VariancePackage, { status: "available" }>): string {
   return [
     `- ${pkg.label}: ${gap(pkg.varianceMl)}. Expected ${ml(pkg.expectedMl)}, counted ${ml(pkg.countedMl)}.`,
-    ...pkg.candidates.slice(0, 5).map((item) => `  May be ${causeWords(item.kind)}: ${ml(Math.abs(item.attributedMl))}.`),
+    ...pkg.candidates.filter((item) => !isPossibleSwap(item)).slice(0, 5).map((item) => `  May be ${causeWords(item.kind)}: ${ml(Math.abs(item.attributedMl))}.`),
     ...(pkg.unexplainedMl !== 0 && pkg.candidates.length > 0 ? [`  Not explained yet: ${ml(Math.abs(pkg.unexplainedMl))}.`] : []),
+    ...(pkg.candidates.some(isPossibleSwap) ? [`  ${POSSIBLE_SWAP}`] : []),
     ...(pkg.candidates.length === 0 ? ["  Nothing on record explains it."] : []),
   ].join("\n");
 }

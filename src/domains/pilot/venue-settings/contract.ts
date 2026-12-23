@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { costCurrencySchema, type CostCurrency } from "@/domains/pilot/receiving/cost";
 import { SETUP_REFUSALS } from "@/domains/setup/onboarding-contract";
+import { ACCOUNT_CHANGED } from "@/lib/pilot/account-contract";
 
 import { TIME_ZONE_NAME } from "./time-zone-name";
 
@@ -36,7 +37,7 @@ export const saveVenueSettingsResultSchema = z.object({
 }).strict();
 export type SaveVenueSettingsResult = z.infer<typeof saveVenueSettingsResultSchema>;
 
-/** Every refusal the two functions raise, with the status and the plain message a route answers. */
+/** Every refusal the two functions raise, and the route's own when another account is signed in now, with the status and the plain message a route answers. */
 export const VENUE_SETTINGS_REFUSALS = {
   SETUP_AUTH_REQUIRED: SETUP_REFUSALS.SETUP_AUTH_REQUIRED,
   SETUP_ACTOR_DISABLED: SETUP_REFUSALS.SETUP_ACTOR_DISABLED,
@@ -44,6 +45,7 @@ export const VENUE_SETTINGS_REFUSALS = {
   SETUP_NOT_OWNER: { status: 403, message: "Only the restaurant's owner can change these settings." },
   SETUP_REQUEST_INVALID: SETUP_REFUSALS.SETUP_REQUEST_INVALID,
   SETUP_KEY_CONFLICT: SETUP_REFUSALS.SETUP_KEY_CONFLICT,
+  [ACCOUNT_CHANGED]: { status: 409, message: "Someone else is signed in on this device now, so nothing was saved." },
   VENUE_SETTINGS_DENIED: { status: 403, message: "You can't see this venue's settings. Ask the restaurant's owner for access." },
   VENUE_SETTINGS_STALE: { status: 409, message: "These settings changed after you opened them. Nothing you entered was saved." },
   VENUE_CURRENCY_IN_USE: { status: 409, message: "This venue already has prices or costs in another currency, so it can't change to the one you chose. Nothing was saved." },
