@@ -71,6 +71,18 @@ describe("candidate route policy", () => {
     }
   });
 
+  it.each(["/sw.js", "/offline.html"])("admits only exact reads of the offline file %s", (pathname) => {
+    for (const method of ["GET", "HEAD"]) expect(classifyPilotRoute(pathname, method)).toBe("required-asset");
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) expect(classifyPilotRoute(pathname, method)).toBe("denied");
+  });
+
+  it.each([
+    "/sw.js/", "/sw.js.map", "/SW.js", "/sw%2Ejs", "/sw", "/service-worker.js", "/pilot/sw.js",
+    "/offline", "/offline/", "/offline.html/", "/offline.htm", "/Offline.html", "/pilot/offline.html",
+  ])("keeps the near match %s of an offline file closed", (pathname) => {
+    for (const method of ["GET", "HEAD"]) expect(classifyPilotRoute(pathname, method)).toBe("denied");
+  });
+
   it.each([
     "/terroir-v3/fonts/unknown.woff2", "/terroir-v3/fonts/credentials.txt",
     "/terroir-v3/identity/mark.svg", "/terroir-v3/source-sha256.json",

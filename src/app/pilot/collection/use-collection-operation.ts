@@ -31,7 +31,8 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
             setNotice("This device can’t save changes, so nothing can be sent.");
         } });
     } return () => { alive.current = false; }; }, [identity, accessCurrent]);
-    async function send(request: CollectionRequest, file?: File) {
+    /** Calls `onDispatch` only when the request really leaves this screen, just before it does. */
+    async function send(request: CollectionRequest, file?: File, onDispatch?: () => void) {
         if (!current() || busyRef.current || blocked)
             return;
         busyRef.current = true;
@@ -73,6 +74,7 @@ export function useCollectionOperation(data: CollectionWorkspace, refresh: () =>
                 headers = {};
             }
             if (!current()) return;
+            onDispatch?.();
             const { response, result } = await Promise.race([
                 (async () => {
                     const response = await fetch(`/api/pilot/collection${request.command.kind === "photo" ? "/photo" : ""}?tenantId=${request.scope.tenantId}`, { method: "POST", credentials: "same-origin", headers, body, signal: controller.signal });

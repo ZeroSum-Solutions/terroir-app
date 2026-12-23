@@ -16,6 +16,20 @@ export const NON_PAGE_CSP =
   "default-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /**
+ * The two offline files need one thing each beyond that. The worker's own policy
+ * governs its requests: it saves the offline page and passes page opens on to this
+ * site. The page has one inline style, allowed by the hash of its exact bytes.
+ */
+export const OFFLINE_WORKER_CSP = `${NON_PAGE_CSP}; connect-src 'self'`;
+export const OFFLINE_PAGE_CSP =
+  `${NON_PAGE_CSP}; style-src 'sha256-0B+XbrQwOWqynF5tUab+427aNYJEi2bM516EfbI031Q='`;
+/** Exact addresses. next.config.ts lists them after the shared policy; the later entry wins. */
+export const OFFLINE_FILE_POLICIES = [
+  { source: "/sw.js", policy: OFFLINE_WORKER_CSP },
+  { source: "/offline.html", policy: OFFLINE_PAGE_CSP },
+];
+
+/**
  * No pilot screen opens the camera, microphone or location from script. Photos
  * come from a file input, which this policy does not affect. A screen that
  * starts using one of these must change its entry to (self).

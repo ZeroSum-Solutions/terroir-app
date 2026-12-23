@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import type { CountLine, CountView } from "./count-progress";
 import { parseWholeCount } from "./count-fast-entry";
+import { focusCountInput } from "./focus-count-input";
 import { findNextUnreviewed, orderCountWalk, summarizeCountWalk, type CountWalkPlace } from "./count-walk";
 import { differenceWords, plural } from "../service/service-words";
 
@@ -15,13 +16,6 @@ function invalidWords({ kind, value, max }: CountLine): string {
 }
 
 export const VIEW_NAMES: Record<CountView, string> = { all: "Everything", remaining: "Not checked yet", discrepancies: "Different from expected" };
-
-function focusCountInput(key: string): boolean {
-  const target = [...document.querySelectorAll<HTMLInputElement>("input[data-count-key]")].find(input => input.dataset.countKey === key);
-  if (!target || target.disabled) return false;
-  target.focus();
-  return document.activeElement === target;
-}
 
 /** Plain-language list of the filters that currently hide a line. */
 function activeFilters(query: string, place: string, view: CountView): string {
@@ -180,7 +174,7 @@ export function CountEndSummary({ lines, tails, status = "editing" }: {
         ? `Look over ${plural(summary.discrepancies, "difference")} before recording`
         : `${plural(summary.discrepancies, "difference")} in this count`}</summary>
       <ul aria-label="Differences from expected" className="space-y-xs">{summary.discrepancyLines.map(line => <li key={line.key} className="break-words">
-        {summaryRowLabel(line, varianceCounts, tails)}: expected {amount(line.kind, line.expected)}, counted {amount(line.kind, line.observed)} ({differenceWords(line.observed, line.expected, line.kind === "bottle" ? "ml" : "bottle").toLowerCase()})
+        {summaryRowLabel(line, varianceCounts, tails)}: expected {amount(line.kind, line.expected)}, counted {amount(line.kind, line.observed)} ({line.uneven && line.difference === 0 ? "same total" : differenceWords(line.observed, line.expected, line.kind === "bottle" ? "ml" : "bottle").toLowerCase()}{line.uneven ? "; the numbers saved for its deliveries differ, see the line" : ""})
       </li>)}</ul>
     </details> : null}
     {summary.invalid > 0 ? <div className="text-control text-risk-ink">

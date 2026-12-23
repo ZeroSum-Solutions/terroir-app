@@ -4,6 +4,7 @@ import type { ReceivingDb } from "./receiving-catalog";
 import { resolvePersonalScope } from "@/lib/pilot/collection-scope";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
 import { canonicalCollectionRequest, collectionRequestSchema, matchesCollectionReceipt, type CollectionRequest } from "@/domains/pilot/collection/contract";
+import { noteFailure } from "@/lib/observability/note-failure";
 export async function collectionContext(request: Request) {
     const client: ReceivingDb = await createClient();
     const resolution = await resolvePersonalScope(request, client);
@@ -23,12 +24,15 @@ export function checkCollectionRequest(context: Extract<Awaited<ReturnType<typeo
 export async function commitCollection(client: ReceivingDb, request: CollectionRequest) {
     const { data, error } = await client.rpc("pilot_commit_collection", { p_tenant_id: request.scope.tenantId, p_venue_id: null, p_operation_key: request.operationKey, p_command: request.command });
     if (error) {
+        noteFailure(error);
         const denied = error.code === "42501";
         const rejected = ["22023", "PT409", "23505"].includes(error.code ?? "");
         return Response.json({ code: denied ? "permission_denied" : rejected ? "operation_rejected" : "confirmation_unavailable", message: denied ? "Collection access is not assigned." : rejected ? "Review this operation against its original details." : "Confirmation is unavailable. Retry the retained operation." }, { status: denied ? 403 : rejected ? 409 : 503, headers: NO_STORE });
     }
-    if (!matchesCollectionReceipt(request, data))
+    if (!matchesCollectionReceipt(request, data)) {
+        noteFailure(null, "RECEIPT_MISMATCH");
         return pilotJson("The operation could not be confirmed. Retain it for retry.", 503);
+    }
     return Response.json({ actorUserId: request.actorUserId, scope: request.scope, operationKey: request.operationKey, canonicalRequest: canonicalCollectionRequest(request), receipt: data }, { headers: NO_STORE });
 }
 export class CollectionBodyTooLarge extends Error {

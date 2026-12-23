@@ -1,9 +1,11 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { unstable_getResponseFromNextConfig } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { NON_PAGE_CSP } from "@/lib/security/response-headers";
 import { proxy } from "@/proxy";
 import nextConfig from "../../../next.config";
 
@@ -63,6 +65,26 @@ describe("security headers on every response", () => {
       expect(headers.get("x-content-type-options")).toBe("nosniff");
       expect(headers.get("content-security-policy")).toContain("default-src 'none'");
     });
+
+  const policyOf = async (pathname: string) =>
+    (await unstable_getResponseFromNextConfig({ nextConfig, url: `http://127.0.0.1:3100${pathname}` })).headers.get("content-security-policy");
+
+  it("lets the offline worker reach this site and nothing else", async () => {
+    expect(await policyOf("/sw.js")).toBe(`${NON_PAGE_CSP}; connect-src 'self'`);
+  });
+
+  it("lets the offline page use its own inline style, by hash, and nothing else", async () => {
+    const page = readFileSync(path.join(process.cwd(), "public/offline.html"), "utf8");
+    const styles = [...page.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((match) => match[1]);
+    expect(styles).toHaveLength(1);
+    expect(page).not.toMatch(/\sstyle=/i);
+    const hash = createHash("sha256").update(styles[0]).digest("base64");
+    expect(await policyOf("/offline.html")).toBe(`${NON_PAGE_CSP}; style-src 'sha256-${hash}'`);
+  });
+
+  it.each(["/sw.js.map", "/service-worker.js", "/offline", "/icons/icon-192.png"])("keeps the shared policy on %s", async (pathname) => {
+    expect(await policyOf(pathname)).toBe(NON_PAGE_CSP);
+  });
 
   // Next answers a redirect from its config before it adds any header, so there are none.
   it("has no config redirect, so an old address gets the proxy's denial", async () => {

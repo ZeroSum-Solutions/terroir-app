@@ -2,6 +2,7 @@ import { physicalContext } from "@/adapters/pilot/physical-api";
 import { readHistoricalBottles } from "@/adapters/pilot/bottle-history-catalog";
 import { custodyId, sameScope } from "@/domains/custody/contract";
 import { NO_STORE, pilotJson } from "@/lib/pilot/scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 export async function GET(request: Request): Promise<Response> {
   try {
@@ -15,5 +16,5 @@ export async function GET(request: Request): Promise<Response> {
     if (fresh.kind === "response") return fresh.response;
     if (fresh.actorUserId !== context.actorUserId || !sameScope(fresh.scope, context.scope)) return pilotJson("Return to the original bottle workspace.", 403);
     return Response.json(page, { headers: NO_STORE });
-  } catch { return pilotJson("Bottle history is temporarily unavailable.", 503); }
+  } catch (error) { noteFailure(error); return pilotJson("Bottle history is temporarily unavailable.", 503); }
 }
