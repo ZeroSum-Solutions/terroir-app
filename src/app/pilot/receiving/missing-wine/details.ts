@@ -2,7 +2,7 @@ import type { AddWinesResult, WineLine } from "@/domains/setup/onboarding-contra
 import { caseWord, packNotation, readDeliveryList, VOLUME, type NamedColumns } from "@/domains/pilot/receiving/delivery-import";
 import type { DeliveryDraft, DeliveryRow } from "@/domains/pilot/receiving/delivery-review";
 import { normalizeIdentityText } from "@/domains/pilot/receiving/lookup";
-import type { LookupCandidateView, LookupResultView } from "../receiving-api";
+import { isTruncatedLookup, type LookupCandidateView, type LookupResultView } from "../receiving-api";
 
 /** The longest search the lookup route takes. */
 const MAX_QUERY = 200;
@@ -32,16 +32,19 @@ type Identity = Pick<WineLine, "producer" | "wine" | "vintageKind" | "volumeMl">
  */
 export const slotFor = (venueId: string, place: string, substituted: boolean) => `missing:${venueId}:${place}${substituted ? ":instead" : ""}`;
 
-
 /** The producer and wine columns of each row of a pasted list, by row number. */
 export function namedColumns(draft: DeliveryDraft | null): ReadonlyMap<number, NamedColumns> {
   if (draft?.kind !== "csv") return new Map();
   return new Map(readDeliveryList(draft.sourceText).rows.flatMap((row) => row.named ? [[row.sourceRow, row.named] as const] : []));
 }
 
+/** A year in full or as '15, or a word for no vintage. */
+const YEAR = /(?<!\d)(?:19|20)\d\d(?!\d)|(?<![\p{L}\d])['’‘]\d\d(?!\d)|\b(?:n[./]?v|non[ -]?vintage)\b/iu;
+/** A bottle size by its name, or as a number of litres or millilitres without the unit. "Imperial" is left out: it is also part of names. */
+const BARE_SIZE = /(?<!\p{L})(?:magnums?|j[eé]roboams?|rehoboams?|m[ae]thusalems?|methuselahs?|salmanazars?|balthazars?|nebuchadnezzars?|half[ -]bottles?)(?!\p{L})|(?<![\d.,])(?:0?[.,](?:187|1875|2|25|375|5|75|750)|1[.,]50?|375|750)(?![\d.,]*\d)/iu;
 /** The wine column can come with a description that also says the year, the size or the pack. That is no wine's name. */
 function nameOnly(text: string): string {
-  return /(?<!\d)(?:19|20)\d\d(?!\d)|\b(?:nv|non[ -]vintage)\b/i.test(text) || text.search(VOLUME) >= 0 || packNotation(text) || caseWord(text) ? "" : text;
+  return YEAR.test(text) || BARE_SIZE.test(text) || text.search(VOLUME) >= 0 || packNotation(text) || caseWord(text) ? "" : text;
 }
 
 export function factsOf(row: DeliveryRow, named: ReadonlyMap<number, NamedColumns>, offered: boolean): MissingWineFacts {
@@ -64,12 +67,21 @@ function sameAs(result: LookupResultView, wine: Identity): LookupCandidateView[]
   return (result.kind === "exact" ? [result.candidate] : result.candidates).filter((item) => identityOf(namesOf(item)) === identityOf(wine));
 }
 
+/** The names as the search sends them, and whether they had to be shortened to fit. */
+function searchNames(wine: Identity) {
+  const names = normalizeIdentityText(`${wine.producer} ${wine.wine}`), room = MAX_QUERY - endOf(wine).length - 1;
+  return { names: names.slice(0, room), shortened: names.length > room };
+}
+/** A shortened search only finds wines that start alike. When more of them exist than the answer shows, it settles nothing. */
+const undecided = (result: LookupResultView, wine: Identity) => searchNames(wine).shortened && isTruncatedLookup(result);
+
 /**
  * Whether a wine about to be added is on the list already. The list takes another accent or comma for a new wine, but
  * the lookup does not: a second entry would stop both from being received. `alike` is another wine, or another
- * package, that the lookup can't tell from this one.
+ * package, that the lookup can't tell from this one. `unchecked` means the answer left out wines that could be it.
  */
-export function alreadyListed(result: LookupResultView, wine: Identity): LookupCandidateView | "twice" | { alike: string } | null {
+export function alreadyListed(result: LookupResultView, wine: Identity): LookupCandidateView | "twice" | "unchecked" | { alike: string } | null {
+  if (undecided(result, wine)) return "unchecked";
   const same = sameAs(result, wine), [found] = same;
   if (!found) return null;
   if (same.length > 1) return "twice";
@@ -78,13 +90,13 @@ export function alreadyListed(result: LookupResultView, wine: Identity): LookupC
 
 /** The search that finds this wine by its full identity, shortened in the names only when it would be too long to send. */
 export function queryFor(wine: Identity): string {
-  const end = endOf(wine);
-  return `${normalizeIdentityText(`${wine.producer} ${wine.wine}`).slice(0, MAX_QUERY - end.length - 1)} ${end}`.trim();
+  return `${searchNames(wine).names} ${endOf(wine)}`.trim();
 }
 
 /** The wine with the approval the server just named, and no other. A wine the catalog has twice can't be received. */
-export function pickAdded(result: LookupResultView, wine: ListedWine): LookupCandidateView | "twice" | null {
+export function pickAdded(result: LookupResultView, wine: ListedWine): LookupCandidateView | "twice" | "unchecked" | null {
   if (result.kind === "not_found") return null;
+  if (undecided(result, wine)) return "unchecked";
   const found = (result.kind === "exact" ? [result.candidate] : result.candidates).find((item) => item.approvalId === wine.approvalId && item.packageId === wine.packageId);
   if (result.kind === "ambiguous" && result.reason === "duplicate_identity" || sameAs(result, wine).length > 1) return "twice";
   return found ?? null;

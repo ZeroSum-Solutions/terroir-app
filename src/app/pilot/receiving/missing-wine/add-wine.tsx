@@ -24,6 +24,8 @@ export function typedFields(account: string, slot: string, words: string): WineL
 type Props = {
   scope: PilotScopeView; account: string; slot: string; facts: MissingWineFacts; locked: boolean; busy: boolean; setBusy: (busy: boolean) => void;
   guard: ReturnType<typeof useAnswerGuard>; onAdded: UseAdded; onLeft: (message: string) => void;
+  /** The form also goes away while the page checks who is signed in, so its going does not prove that something changed. */
+  rechecks?: boolean;
 };
 
 /**
@@ -31,16 +33,17 @@ type Props = {
  * must not be listed twice. Then it only adds the wine to the venue's wine list, the normal lookup finds it, and it is
  * chosen for the same entry. Nothing is received here.
  */
-export function AddWine({ scope, account, slot, facts, locked, busy, setBusy, guard, onAdded, onLeft }: Props) {
+export function AddWine({ scope, account, slot, facts, locked, busy, setBusy, guard, onAdded, onLeft, rechecks }: Props) {
   const [initial] = useState<WineLineFields>(() => typedFields(account, slot, facts.words) ?? { producer: facts.named?.producer ?? "", wine: facts.named?.wine ?? "", vintage: "", size: "" });
   const [message, setMessage] = useState<string | null>(null), [added, setAdded] = useState<ListedWine | null>(null), [denied, setDenied] = useState(false);
   const own = useAnswerGuard(), latest = useRef({ onAdded, locked });
   useEffect(() => { latest.current = { onAdded, locked }; });
   useLeaveGuard(busy);
   const { businessId, venueId } = scope, entry = facts.row ? `row ${facts.row.sourceRow}` : null;
+  const why = `because ${entry ?? "the search"} changed ${rechecks ? "or this page was checked again" : "first"}.`;
   /** `here` while this form is on screen; `live` while the same person still has the screen it was on. */
   const watch = () => ({ here: own(), live: guard() });
-  const unchosen = ({ producer, wine }: Pick<ListedWine, "producer" | "wine">) => `${producer} ${wine} is on the wine list now, but it was not chosen${entry ? ` for ${entry}` : ""}, because ${entry ?? "the search"} changed first.`;
+  const unchosen = ({ producer, wine }: Pick<ListedWine, "producer" | "wine">) => `${producer} ${wine} is on the wine list now, but it was not chosen${entry ? ` for ${entry}` : ""}, ${why}`;
   function stop(words: string) { setBusy(false); setMessage(`${words} Your delivery numbers are unchanged.`); }
 
   async function add(line: WineLine) {
@@ -49,20 +52,21 @@ export function AddWine({ scope, account, slot, facts, locked, busy, setBusy, gu
     setBusy(true); setMessage(null); setDenied(false);
     const before = await lookupProduct(scope, queryFor(line));
     if (!live()) return;
-    if (!here()) { onLeft(`${name} was not added to the wine list, because ${entry ?? "the search"} changed first.`); return; }
+    if (!here()) { onLeft(`${name} was not added to the wine list, ${why}`); return; }
     if (before.kind === "context") { stop("Your sign-in or access changed, so nothing was sent. Reload this page."); return; }
     if (before.kind === "error") { stop(`The wine list couldn’t be checked for this wine, so nothing was sent. ${before.message}`); return; }
     const known = alreadyListed(before.result, line);
     if (known === "twice") { stop("The wine list already has this wine twice, so nothing was added. It can’t be chosen until the two are merged."); return; }
+    if (known === "unchecked") { stop("Nothing was added. The wine list has too many wines whose names start like this one, so it couldn’t be checked whether this wine is there already. Use a shorter name."); return; }
     if (known && "alike" in known) { stop(`Nothing was added. The wine list has ${known.alike}, and the search can’t tell the two apart, so neither could be received. Check the names and the size.`); return; }
     if (known) {
       finishRequestKey(account, slot);
       const { producerName: producer, wineName: wine, vintageKind, vintageYear, volumeMl, packageId, approvalId } = known;
       setAdded({ producer, wine, vintageKind, vintageYear, volumeMl, packageId, approvalId }); setBusy(false); take(known); return;
     }
-    const sent = await sendSetup("/api/pilot/setup/wines", addWinesResultSchema, { body: { requestKey: requestKeyFor(account, slot, body), ...body } });
+    const requestKey = requestKeyFor(account, slot, body), sent = await sendSetup("/api/pilot/setup/wines", addWinesResultSchema, { body: { requestKey, ...body } });
     if (!live()) return;
-    settleRequestKey(account, slot, sent);
+    settleRequestKey(account, slot, sent, requestKey);
     const wine = sent.ok && sent.data.businessId === businessId && sent.data.venueId === venueId && sent.data.wines.length === 1 ? sent.data.wines[0] : null;
     const refused = sent.ok ? "Terroir sent an answer this page can’t read. Add the wine again: it is never listed twice." : sent.message;
     if (!here()) { onLeft(wine ? unchosen(wine) : `${name}: ${refused}`); return; }
@@ -80,6 +84,7 @@ export function AddWine({ scope, account, slot, facts, locked, busy, setBusy, gu
     if (outcome.kind === "error") { setMessage(`It couldn’t be looked up yet. ${outcome.message}`); return; }
     const candidate = pickAdded(outcome.result, wine);
     if (candidate === "twice") { setMessage("The wine list has this wine twice, so it can’t be chosen until the two are merged."); return; }
+    if (candidate === "unchecked") { setMessage("The wine list has too many wines whose names start like this one, so it can’t be told apart from them and can’t be chosen here."); return; }
     if (!candidate) { setMessage("The search doesn’t show it yet. Look again in a moment."); return; }
     take(candidate);
   }

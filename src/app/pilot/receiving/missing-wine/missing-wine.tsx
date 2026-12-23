@@ -16,6 +16,8 @@ type Props = {
   guard: ReturnType<typeof useAnswerGuard>;
   /** Says what became of a wine whose row or search changed before the answer came. */
   onLeft: (message: string) => void;
+  /** This step also goes away while the page checks who is signed in. */
+  rechecks?: boolean;
   /** Asks again for wines, for someone who waited for an owner. */
   onLookAgain?: () => void;
 };
@@ -32,7 +34,7 @@ export function MissingWine(props: Props) {
   return ownership.state === "owner" ? <OwnerStep {...props} account={account} /> : <AskOwner facts={facts} venueName={scope.venueName} locked={locked} onLookAgain={props.onLookAgain} />;
 }
 
-function OwnerStep({ scope, account, slot, facts, locked, onAdded, guard, onLeft }: Props & { account: string }) {
+function OwnerStep({ scope, account, slot, facts, locked, onAdded, guard, onLeft, rechecks }: Props & { account: string }) {
   const [open, setOpen] = useState(() => typedFields(account, slot, facts.words) !== null), panel = useId();
   const [busy, setBusy] = useState(false), row = facts.row?.sourceRow;
   function toggle() {
@@ -42,6 +44,6 @@ function OwnerStep({ scope, account, slot, facts, locked, onAdded, guard, onLeft
   }
   return <div className="space-y-sm" data-missing-wine="owner">
     <PressButton aria-expanded={open} aria-controls={panel} aria-label={row ? `${open ? "Close adding" : "Add this wine"} for row ${row}` : undefined} disabled={locked || busy} onClick={toggle}>{open ? "Close adding" : "Add this wine"}</PressButton>
-    {open ? <div id={panel} className="rounded-card border border-rule bg-surface p-md"><AddWine scope={scope} account={account} slot={slot} facts={facts} locked={locked} busy={busy} setBusy={setBusy} guard={guard} onAdded={onAdded} onLeft={onLeft} /></div> : null}
+    {open ? <div id={panel} className="rounded-card border border-rule bg-surface p-md"><AddWine scope={scope} account={account} slot={slot} facts={facts} locked={locked} busy={busy} setBusy={setBusy} guard={guard} onAdded={onAdded} onLeft={onLeft} rechecks={rechecks} /></div> : null}
   </div>;
 }

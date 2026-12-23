@@ -56,6 +56,8 @@ export function useReceiving(initialScope?: Selection) {
 
   const applyContext = useCallback((next: ContextState) => {
     resetDisplay(); retainedScope.current = next.kind === "ready" ? next.scope : null; setAccess("verified");
+    // What someone else typed for a missing wine goes, also when only a return to the tab shows that they left.
+    if (next.kind === "ready") clearSetupStorage(next.scope.actorUserId); else if (next.kind === "signed-out") clearSetupStorage();
     if (next.kind === "ready") {
       let saved = readPendingReceipt(next.scope);
       try {
@@ -215,6 +217,11 @@ export function useReceiving(initialScope?: Selection) {
     if (draftRef.current?.attempt?.candidate.approvalId !== candidate.approvalId) return false;
     setLookup(null); return true;
   }
+  /** Says what became of work sent earlier, but only while the screen still belongs to the person and venue it was sent for. */
+  function tell(from: PilotScopeView, message: string) {
+    const now = retainedScope.current;
+    if (now && now.actorUserId === from.actorUserId && now.businessId === from.businessId && now.venueId === from.venueId) setNotice(message);
+  }
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!scope || pending || recoveryBlocked || costBlocked || selectingRef.current || workingRef.current !== null) return;
@@ -370,7 +377,7 @@ export function useReceiving(initialScope?: Selection) {
   return {
     listSave, saveList, reopenListRow, resetListSave: () => { if (workingRef.current === null) setListSave(null); }, costOpen, context: access === "checking" ? { kind: "loading" as const } : access === "unavailable" ? { kind: "unavailable" as const } : context, accessSuspended: access !== "verified", retryCheckingAccess: verifyReceivingAccess, query, setQuery: (query: string) => edit({ query, attempt: null }), lookup, attempt,
     packageCount, setPackageCount: (packageCount: string) => edit({ packageCount }), sourceRef, setSourceRef: (sourceRef: string) => edit({ sourceRef }),
-    chooseCandidate, chooseAdded, setNotice,
+    chooseCandidate, chooseAdded, tell,
     getCurrentReview: () => ({ product: draftRef.current?.query ?? "", packageCount: draftRef.current?.packageCount ?? "", sourceRef: draftRef.current?.sourceRef ?? "" }),
     canReviewRow: () => draftRef.current !== null && !pending && !recoveryBlocked && !costBlocked && !selectingRef.current && workingRef.current === null,
     reviewRow: (row: { product: string; packageCount: string; sourceRef: string }) => { edit({ query: row.product, packageCount: row.packageCount, sourceRef: row.sourceRef, attempt: null }); setLookup(null); setRecorded(null); },
