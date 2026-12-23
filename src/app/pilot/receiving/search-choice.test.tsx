@@ -57,6 +57,9 @@ it.each([
 it("takes a wine at once when the names agree and the person adds the year and the size", async () => {
   catalog = [wine("Château Hill Farm", "Red")]; await open("Ch. Hill Farm,Red,,,6,INV-7"); await search("Chateau Hill Farm Red 2019 750 ml"); expect(chosen()).toBe("Red");
 });
+it("takes a wine at once when the wine column repeats the producer", async () => {
+  catalog = [wine("Hill Farm", "Red")]; await open("Hill Farm,Hill Farm Red,2019,750 ml,6,INV-7"); await search("Hill Farm Red 2019 750 ml"); expect(chosen()).toBe("Red");
+});
 it("takes a really different wine at once", async () => {
   catalog = [wine("Hill", "Farm Red"), wine("Third House", "Another", 2), wine("Κτήμα", "Βήτα", 3)]; await open("Hill Farm,Red,2019,750 ml,6,INV-7"); await search("Third House Another 2019 750 ml"); expect(chosen()).toBe("Another");
   await search("Κτήμα Βήτα 2019 750 ml"); expect(chosen()).toBe("Βήτα");
@@ -73,4 +76,9 @@ it("asks about a word in another script without a list, or without a producer co
 it.each([undefined, "Hill Farm Red 2019 750ml"])("asks before the ordered wine goes back on a row where another one came, searched as %s", async (words) => {
   catalog = [wine("Hill Farm", "Red"), wine("Third House", "Another", 2)]; await open("Hill Farm,Red,2019,750 ml,6,INV-7"); await act(async () => { latest.delivery.edit({ disposition: "substitution" }); });
   await search(words); asked("Red"); await search("Third House Another 2019 750 ml"); expect(chosen()).toBe("Another");
+});
+it("shows and keeps no choice when another window changed the row before the answer", async () => {
+  catalog = [wine("Hill Farm", "Red")]; await open("Hill Farm,Red,2019,750 ml,6,INV-7");
+  beforeAnswer = () => { const other = readDeliveryDraftSnapshot(partition, () => id(99)); saveDeliveryDraftAgainst(other, { ...other.value, rows: other.value.rows.map((row) => editDeliveryRow(row, { accepted: "2" })) }); };
+  await search(); expect(latest.notice).toContain("couldn’t keep the wine you found"); expect(latest.attempt).toBeNull(); expect(latest.lookup).toBeNull(); expect(chosen()).toBeNull(); expect(JSON.stringify(localStorage)).not.toContain("approvalId");
 });

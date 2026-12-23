@@ -240,11 +240,11 @@ export function useReceiving(initialScope?: Selection) {
       const found = askUnlessSure(outcome.result, query, delivery.row, delivery.draft); setLookup(found);
       const nextAttempt = found.kind === "exact" ? { candidate: found.candidate, operationKey: globalThis.crypto.randomUUID() } : null;
       if (draftRef.current) {
-        const draft = { ...draftRef.current, attempt: nextAttempt }; draftRef.current = draft;
+        const draft = { ...draftRef.current, attempt: nextAttempt };
         if (nextAttempt && !delivery.bind(nextAttempt.candidate, nextAttempt.operationKey, draft.query, draft.packageCount, draft.sourceRef)) {
-          setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet.");
+          setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet."); setLookup(null); setBusy(false); return;
         }
-        cost.syncBase(draft);
+        draftRef.current = draft; cost.syncBase(draft);
         if (!saveReceivingDraft(draft)) { setRecoveryBlocked(true); setNotice("This browser couldn’t keep the wine you found, so nothing can be sent yet."); }
       }
       setAttempt(nextAttempt);

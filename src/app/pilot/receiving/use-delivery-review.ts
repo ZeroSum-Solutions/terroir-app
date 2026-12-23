@@ -91,7 +91,9 @@ export function useDeliveryReview(scope: PilotScopeView | null, pending: Pending
         row = newDeliveryRow(operationKey, draft.rows.length + 1, product, sourceRef); draft = { ...draft, activeRowId: row.id, rows: [...draft.rows, row] };
       }
       const next = editDeliveryRow(row, { candidate, operationKey, product, accepted: row.accepted || accepted, sourceRef });
-      return retain({ ...draft, rows: draft.rows.map(item => item.id === next.id ? next : item) });
+      const before = current();
+      if (retain({ ...draft, rows: draft.rows.map(item => item.id === next.id ? next : item) })) return true;
+      update({ ...ref.current, draft: before }); return false;
     } catch { return false; }
   }
   function edit(patch: DeliveryPatch) {
