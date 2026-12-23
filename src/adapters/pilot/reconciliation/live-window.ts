@@ -7,6 +7,7 @@ import { buildCountLines, buildLabels, buildLotMeta, parseInstant } from "./live
 import { summarizePackageStatus } from "./live-window-checks";
 import { COVERAGE_MESSAGES, findCoverageProblem, SPLIT_COUNT_MESSAGE } from "./live-window-coverage";
 import { readCountHistory, type CountHistory } from "./live-window-history";
+import { readWindowLosses } from "./live-window-losses";
 import { COUNT_PARTS_MAX_SPAN_MICROS } from "./live-window-parts";
 import {
   fetchCommittedSessions,
@@ -238,10 +239,13 @@ export async function readLiveReconciliationWindow(
     return refuseRead(cutShort ? HISTORY_TOO_LONG : "The closing count session has no counted packages in scope.");
   }
 
-  const raw: RawLiveWindowData = { ...venue, events: history.events };
-  raw.events = [...raw.events, ...await fetchReferencedOriginals(
-    client, scope, raw, history.examined.at(-1)!.cutoff, closing.cutoff,
-  )];
+  const readFrom = history.examined.at(-1)!.cutoff;
+  // Without POS access every wine is refused, so its losses are not read either.
+  const losses = includePos
+    ? await readWindowLosses(client, scope, { openingAt: readFrom, cutoff: closing.cutoff })
+    : { writeOffs: [], comps: [] };
+  const raw: RawLiveWindowData = { ...venue, ...losses, events: history.events };
+  raw.events = [...raw.events, ...await fetchReferencedOriginals(client, scope, raw, readFrom, closing.cutoff)];
   const labels = buildLabels(raw);
   const wineEvents = eventsByPackage(raw, lotMeta);
 

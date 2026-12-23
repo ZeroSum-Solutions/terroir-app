@@ -19,6 +19,13 @@ describe("scoped immutable POS exception classifications",()=>{
   expect(filterPosExceptions(result,"commercial_status").map(r=>r.observation!.financialStatus)).toEqual(["void","refund"]);
   expect(result.rows.every(r=>r.reasons.length)).toBe(true);
  });
+ it("does not wait for a sale for a pour that was given away",()=>{
+  const w=exceptionWorkspace();expect(matchingPosPours(w,id(101)).map(e=>e.id)).toEqual([id(203)]);
+  w.events=w.events.map(e=>e.id===id(203)?{...e,comped:true as const}:e);const result=available(w);
+  expect(result.rows.find(r=>r.pour?.id===id(203)&&!r.link)?.classification).toBe("comped_pour");
+  expect(result.counts).toMatchObject({all:11,unmatched_pours:1,undone_pours:1});expect(matchingPosPours(w,id(101))).toEqual([]);
+  w.events=w.events.map(e=>e.id===id(203)?{...e,undone:true}:e);expect(available(w).counts.undone_pours).toBe(2);
+ });
  it("never chooses latest opaque revision by numeric, lexical, occurrence or recording time",()=>{
   const w=exceptionWorkspace();w.observations=w.observations.filter(o=>o.sourceEventId==="Opaque").map((o,i)=>({...o,occurredAt:i?"2026-10-13T00:00:00Z":"2026-10-10T00:00:00Z"}));w.links=[];w.events=[];
   const result=available(w);expect(result.counts.ambiguous_revisions).toBe(2);expect(actionablePosSales(w)).toEqual([]);expect(result.rows.every(r=>r.reasons[0].includes("superseded records cannot be established"))).toBe(true);

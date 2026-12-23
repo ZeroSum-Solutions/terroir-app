@@ -10,7 +10,7 @@ import type { VenueSelection } from "./today-api";
 const PILL_TRACK =
   "inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-pill border border-rule bg-surface-sunken/85 p-1 backdrop-blur-sm";
 const PILL_ITEM =
-  "min-h-11 rounded-pill px-3.5 text-body-sm font-medium tracking-tight transition-[background,background-color,color,box-shadow] duration-150 focus-ring-inset";
+  "min-h-11 rounded-pill px-3.5 text-body-sm font-medium tracking-tight transition-[background,background-color,color,box-shadow] duration-150 focus-ring";
 const PILL_ACTIVE =
   "[background:var(--t-merlot-gradient)] text-white [box-shadow:var(--t-shadow-merlot)]";
 const PILL_IDLE = "text-ink-soft hover:bg-surface/80 hover:text-ink";

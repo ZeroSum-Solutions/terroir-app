@@ -214,7 +214,9 @@ export function applyConsumption(evidence: Evidence, rows: Rows, cited: Cited) {
       const target = events.get(event.reversesEventId)!;
       const commercial = target.kind === "waste" ? quantityMl : 0;
       effect(row, id, kind, commercial, quantityMl, { reversesId: target.id });
-      if (commercial && atOrBeforeOpening(window, target.occurredAt)) {
+      // The opening count left an ended bottle out, so its return explains no shortage.
+      const leftOut = target.kind !== "undo" && target.endedBottle;
+      if (commercial && !leftOut && atOrBeforeOpening(window, target.occurredAt)) {
         suggest(row, "reversal_of_earlier_window", -commercial, id, target.id);
       }
       continue;
