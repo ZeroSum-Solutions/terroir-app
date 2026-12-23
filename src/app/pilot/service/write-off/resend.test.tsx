@@ -34,14 +34,22 @@ describe.each([["with", true], ["without", false]])("a request that may have bee
     await screen.press(LOOK); expect(screen.find(CLEAR)!.disabled).toBe(true); expect(journal()).not.toBeNull();
     expect(screen.container.querySelector('[aria-label="An entry the server won’t check"] label')!.textContent).toContain("Take all 750 ml of Wine, bottle 000007 out of stock, broken");
     await confirmClear(screen); await screen.press(CLEAR);
-    expect(journal()).toBeNull(); expect(records()).toEqual([]); expect(db.sent).toHaveLength(2);
+    expect(journal()).toBeNull(); expect(records()).toEqual([]); expect(db.sent).toHaveLength(2); expect(document.activeElement).not.toBe(document.body);
     if (!screen.find("Broken")) await screen.pressIn(sealed.bottleId, "Broken or bad");
     await screen.press("Broken"); await screen.press(TAKE); expect(db.events).toHaveLength(1); expect(screen.said()).toContain("Recorded.");
   });
   it("finds the entry in the history when an earlier try was recorded after all, and offers no way to clear it", async () => {
     const db = server(["lost", INVALID]), screen = await mount(); await writeOff(screen); await screen.press(TAKE); await screen.press(CHECK);
     await screen.press(LOOK); expect(screen.find(CLEAR)).toBeUndefined(); expect(screen.said()).toContain("Recorded."); expect(journal()).toMatchObject({ status: "confirmed" }); expect(records()).toEqual([]);
-    expect(db.events).toHaveLength(1); expect(db.sent).toHaveLength(2);
+    expect(db.events).toHaveLength(1); expect(db.sent).toHaveLength(2); expect(document.activeElement).not.toBe(document.body);
+  });
+  it("has a way out when the history holds the entry with another result, without asking for it again", async () => {
+    const db = server(["lost", INVALID]), screen = await mount(); await pourFor(screen, "Guest"); await screen.press("Record pour on the house"); await screen.press(CHECK);
+    const other = { ...db.events[0].after, remainingMl: 250 }; db.events[0] = { ...db.events[0], after: other }; db.stock.set(bottle.bottleId, other);
+    await screen.press(LOOK); expect(screen.said()).toContain("with a different result"); expect(screen.find(CLEAR)!.disabled).toBe(true);
+    await confirmClear(screen); await screen.press(CLEAR); expect(journal()).toBeNull(); expect(records()).toEqual([]);
+    expect(screen.said()).toContain("don’t enter it again"); expect(screen.said()).not.toContain("enter it again once"); expect(screen.find("Record pour on the house")).toBeUndefined(); expect(document.activeElement).not.toBe(document.body);
+    await writeOff(screen); await screen.press(TAKE); expect(db.events).toHaveLength(2);
   });
   it("looks again when the entry is cleared, so one recorded in between is found instead", async () => {
     const db = server(["never-arrived", INVALID]), screen = await mount(); await writeOff(screen); await screen.press(TAKE); await screen.press(CHECK); await screen.press(LOOK); await confirmClear(screen);

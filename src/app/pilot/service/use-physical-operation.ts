@@ -8,7 +8,7 @@ import {assertPhysicalSnapshot,clearPhysicalSnapshot,settlePhysicalSnapshot,read
 import {takeStockTurn} from "@/domains/custody/stock-turn";
 import {useWorkspaceAccess} from "./workspace-access";
 import {sendPhysicalRequest} from "./physical-client-api";
-import {COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,REFUSED,REFUSED_AGAIN,UNCONFIRMED} from "./write-off/write-off-words";
+import {CLEARED_RECORDED,COMP_DISCARDED,COMP_NOTICE,FOUND_RECORDED,RECORDED_AFTER_ALL,REFUSED,REFUSED_AGAIN,UNCONFIRMED} from "./write-off/write-off-words";
 export function operationStorage():RecoveryStorage|null{try{return window.localStorage;}catch{return null;}}
 const canonical=canonicalPhysicalRequest;
 /** What to say about a service entry as stored now. */
@@ -111,14 +111,14 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
    if(next.journal?.status==="confirmed"){callback.current(next.journal.request);return true;}
   }
  }
- function remove(clear:(token:PhysicalSnapshot)=>PhysicalSnapshot){
+ function remove(clear:(token:PhysicalSnapshot)=>PhysicalSnapshot,said?:string){
   if(!accessCurrent()||busyRef.current||!snapshot.current)return false;
-  try{const comp=snapshot.current.journal?.request.action==="comp",next=clear(snapshot.current);restore(next,operationStorage());setNotice(comp?COMP_DISCARDED:"Discarded. Stock is reloading; enter it again once it shows.");callback.current();return true;}
+  try{const comp=snapshot.current.journal?.request.action==="comp",next=clear(snapshot.current);restore(next,operationStorage());setNotice(said??(comp?COMP_DISCARDED:"Discarded. Stock is reloading; enter it again once it shows."));callback.current();return true;}
   catch{setBlocked(true);setNotice("The entry is still saved; this device couldn’t remove it. Reload the page.");return false;}
  }
  const abandonRejected=()=>remove(token=>clearPhysicalSnapshot(operationStorage(),token));
- /** After a person has confirmed that an entry the server won't check isn't recorded. */
- const clearUnrecorded=()=>remove(token=>clearRejected(operationStorage(),token));
+ /** After a person has confirmed that an entry the server won't check isn't recorded, or is (`known`) with another result. */
+ const clearUnrecorded=(known=false)=>remove(token=>{const next=clearRejected(operationStorage(),token);if(known)recorded(token.journal!.request);return next;},known?CLEARED_RECORDED:undefined);
  /** The bottle's history holds the entry: that settles it like the answer that never came. */
  function settleFound(receipt:unknown){
   const token=snapshot.current,storage=operationStorage();if(!accessCurrent()||busyRef.current||!token?.journal)return false;

@@ -47,3 +47,4 @@ export const UNDO_REFUSED = "The server says this entry can no longer be undone.
 /** A finished bottle can be opened only once stock is current and the choice can be kept. */
 export const OPEN_BEHIND = "Stock isn’t up to date yet, so the bottle can’t be opened. Refresh stock above, then try again.";
 export const OPEN_UNSAVED = "This device can’t save the choice right now, so the bottle can’t be opened. Fix the saved entries above first.";
+export const CLEARED_RECORDED = "Cleared from this device. The bottle’s history already has this entry, so don’t enter it again.";

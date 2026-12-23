@@ -280,7 +280,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
       focusAfter={selectedId ? [`bottle-result-${selectedId}`, `bottle-form-${selectedId}`] : undefined}
       notice={recoveryNotice()} retry={retry} abandon={abandon} />
     {canAct && operation.journal?.rejected && operation.snapshot ? <UnrecordedCheck key={operation.snapshot.raw} request={operation.journal.request} words={asked} disabled={operation.busy || recoveryBlocked}
-      read={bottleId => readBottleHistory(actorUserId, { actorId, tenantId, venueId }, bottleId)} onFound={receipt => outbox.settleFound(rejectedRaw, receipt)} onClear={() => outbox.clearUnrecorded(rejectedRaw)} /> : null}
+      read={bottleId => readBottleHistory(actorUserId, { actorId, tenantId, venueId }, bottleId)} onFound={async receipt => { await outbox.settleFound(rejectedRaw, receipt); statusRef.current?.focus(); }} onClear={async known => { await outbox.clearUnrecorded(rejectedRaw, known); statusRef.current?.focus(); }} /> : null}
     {mark && markShown && !markOnCard ? markPanel(bottleName(markBottle!)) : null}
     <UnansweredEntries orphans={kept.orphans} words={({ request, mark: own }) => requestWords(request, data, bottleRef, own)} unreadable={kept.unreadable} disabled={operation.busy} checkDisabled={frozen || operation.blocked || !canAct || placementDirty}
       onCheck={request => void outbox.send(request, { as: "check" })} onClear={() => { const cleared = clearUnreadableSent(sentStorage(), actorUserId, data.scope); kept.changed(); setFormNotice(cleared ? { message: "Cleared. Check the bottle’s history before entering it again.", tone: "retained" } : { message: "This device couldn’t clear it. Try again, or reload the page.", tone: "risk" }); statusRef.current?.focus(); }} />

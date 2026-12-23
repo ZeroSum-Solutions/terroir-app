@@ -9,7 +9,7 @@ import type { HistoryRead } from "../history-client-api";
 type Look = "none" | "looking" | "absent" | "different" | "unavailable" | "denied";
 const LOOK_WORDS: Record<Exclude<Look, "none" | "looking">, string> = {
   absent: "It isn’t in this bottle’s history, which was read just now.",
-  different: "This bottle’s history has this entry with a different result, so it can’t be cleared here. Look at the history on the bottle’s card before recording anything else.",
+  different: "This bottle’s history has this entry with a different result. It was recorded, so don’t enter it again. Look at the history on the bottle’s card, then clear it from this device.",
   unavailable: "This bottle’s history couldn’t load, so the entry stays. Try again.",
   denied: "You no longer have access to this bottle’s history, so the entry stays. Ask someone who has Service access.",
 };
@@ -20,25 +20,26 @@ const LOOK_WORDS: Record<Exclude<Look, "none" | "looking">, string> = {
  */
 export function UnrecordedCheck({ request, words, disabled, read, onFound, onClear }: {
   request: PhysicalRequest; /** Names the entry exactly. */ words: string; disabled: boolean;
-  read: (bottleId: string) => Promise<HistoryRead>; onFound: (receipt: unknown) => Promise<void>; onClear: () => Promise<void>;
+  read: (bottleId: string) => Promise<HistoryRead>; onFound: (receipt: unknown) => Promise<void>; /** `recorded`: the history holds it, with another result than was sent. */ onClear: (recorded: boolean) => Promise<void>;
 }) {
   const [look, setLook] = useState<Look>("none"), [confirmed, setConfirmed] = useState(false), [clearing, setClearing] = useState(false);
   const status = useRef<HTMLParagraphElement>(null);
   const bottleId = request.action === "service" || request.action === "write_off" ? request.command.bottleId : null;
-  const ready = !bottleId || look === "absent", waiting = look === "looking" || clearing;
-  /** True only when the history was read just now and doesn't hold the entry. */
-  async function absent(): Promise<boolean> {
-    if (!bottleId) return true;
+  const ready = !bottleId || look === "absent" || look === "different", waiting = look === "looking" || clearing;
+  /** What the history says when read just now. Null when that settled the entry, or it couldn't be read. */
+  async function readNow(): Promise<"absent" | "different" | null> {
+    if (!bottleId) return "absent";
     const answer = await read(bottleId), finding = answer.kind === "loaded" ? findInHistory(answer.history, request) : null;
-    if (finding?.state === "recorded") { await onFound(finding.receipt); setLook("none"); return false; }
-    setLook(finding ? finding.state as "absent" | "different" : answer.kind as "unavailable" | "denied");
-    return finding?.state === "absent";
+    if (finding?.state === "recorded") { await onFound(finding.receipt); setLook("none"); return null; }
+    setLook(finding ? finding.state : answer.kind as "unavailable" | "denied");
+    return finding?.state ?? null;
   }
-  async function lookUp() { setConfirmed(false); setLook("looking"); status.current?.focus(); await absent(); }
+  async function lookUp() { setConfirmed(false); setLook("looking"); status.current?.focus(); await readNow(); }
   async function clear() {
     if (!confirmed || waiting) return;
     setClearing(true);
-    try { if (await absent()) await onClear(); else setConfirmed(false); } finally { setClearing(false); }
+    // Only what the person read and agreed to is cleared; anything else is shown to them first.
+    try { const now = await readNow(); if (now && now === (bottleId ? look : "absent")) await onClear(now === "different"); else setConfirmed(false); } finally { setClearing(false); }
   }
   return <section aria-label="An entry the server won’t check" className="my-md space-y-sm rounded-card border border-risk-ink bg-surface p-md">
     <h3 className="font-serif text-subheading">See whether it was recorded</h3>
@@ -49,7 +50,7 @@ export function UnrecordedCheck({ request, words, disabled, read, onFound, onCle
     <p ref={status} tabIndex={-1} role="status" className="rounded-sm text-control focus-ring">{look === "looking" ? "Looking in this bottle’s history…" : look === "none" ? "" : LOOK_WORDS[look]}</p>
     {ready ? <>
       <label className="flex min-h-11 items-center gap-sm break-words text-control"><input type="checkbox" disabled={disabled || waiting} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-        <span className="min-w-0">I’ve checked. Clear this from the device: {words}.</span></label>
+        <span className="min-w-0">{look === "different" ? "I’ve seen that it was recorded. Clear this from the device:" : "I’ve checked. Clear this from the device:"} {words}.</span></label>
       <PressButton busy={clearing} disabled={disabled || waiting || !confirmed} onClick={() => void clear()}>Clear this entry</PressButton>
     </> : null}
   </section>;

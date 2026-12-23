@@ -128,8 +128,8 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
   return { submitting, send,
     /** After a definite refusal. */
     discard: (raw: string | null) => inTurn(() => { const request = unchanged(raw); if (request) release(request, latest.current.operation.abandonRejected); }),
-    /** After a person confirmed that an entry the server won't check isn't recorded. */
-    clearUnrecorded: (raw: string | null) => inTurn(() => { const request = unchanged(raw); if (request) release(request, latest.current.operation.clearUnrecorded); }),
+    /** After a person confirmed that an entry the server won't check isn't recorded, or that the history has it with another result. */
+    clearUnrecorded: (raw: string | null, recorded: boolean) => inTurn(() => { const request = unchanged(raw); if (request) release(request, () => latest.current.operation.clearUnrecorded(recorded)); }),
     settleFound: (raw: string | null, receipt: unknown) => inTurn(() => { if (unchanged(raw) && !latest.current.operation.settleFound(receipt)) risk(NOT_KEPT); }),
     /** A clear choice of its own. It ends the mark on this device; the pour stays recorded. */
     leaveOrdinary: (record: SentRecord) => inTurn(() => {
