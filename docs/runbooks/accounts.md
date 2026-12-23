@@ -17,6 +17,9 @@ continuing, saving the password and signing in each have their own limit: five t
 from one network address. When no email was sent, the app log has "A password reset email was not
 sent." with Auth's status and code, and no address.
 
+The 15 minutes depend on Auth's access tokens lasting longer than that. `jwt_expiry` is one
+hour in `supabase/config.toml`; do not set it below 20 minutes on any project.
+
 ## The operator command
 
 Run it from the repository root:
