@@ -63,7 +63,7 @@ export function VenueEditor({ businessId, venue, cleared, onSaved }: { businessI
       </label>
       {roomsBad ? <p role="alert" className="text-control text-risk-ink">{roomsBad}</p> : null}
       {message ? <p role={message.tone === "risk" ? "alert" : "status"} className={`text-control ${message.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{message.text}</p> : null}
-      {held.text ? <p ref={held.ref} role="alert" className="text-control text-risk-ink">{held.text}</p> : null}
+      {held}
       <div><PressButton type="submit" busy={busy} disabled={!renamed && placeLines(rooms).length === 0}>Save venue changes</PressButton></div>
     </form>
   );
@@ -111,7 +111,7 @@ export function AddVenueForm({ account, businessId, venueCount, cleared, onAdded
       </label>
       {roomsBad ? <p role="alert" className="text-control text-risk-ink">{roomsBad}</p> : null}
       {message ? <p role="alert" className="text-control text-risk-ink">{message}</p> : null}
-      {held.text ? <p ref={held.ref} role="alert" className="text-control text-risk-ink">{held.text}</p> : null}
+      {held}
       <div><PressButton type="submit" busy={busy}>Add this venue</PressButton></div>
     </form>
   );

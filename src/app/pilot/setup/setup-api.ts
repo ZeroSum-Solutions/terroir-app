@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { createElement, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { z } from "zod";
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { limitRead, readFetch, ReadTimeoutError } from "@/lib/pilot/read-fetch";
@@ -198,14 +198,15 @@ export function useLeaveGuard(dirty: boolean, hold?: () => boolean): void {
 
 /**
  * `useLeaveGuard` for typing that only this page holds. A tab or link that is turned away says why, in a line the
- * form draws where `held.ref` and `held.text` say, so the page never just refuses. The words go once nothing is held.
+ * form draws where it likes (or nothing, while nothing is held), so the page never just refuses.
  */
-export function useLeaveGuardWithWords(dirty: boolean, words: () => string): { ref: RefObject<HTMLParagraphElement | null>; text: string | null } {
+export function useLeaveGuardWithWords(dirty: boolean, words: () => string): ReactNode {
   const { reason, show } = useHeldReason();
   const [text, setText] = useState<string | null>(null);
-  useEffect(() => { if (!dirty) setText(null); }, [dirty]);
+  // The words go once nothing is held, so they never come back stale.
+  if (!dirty && text !== null) setText(null);
   useLeaveGuard(dirty, () => { setText(words()); show(); return true; });
-  return { ref: reason, text };
+  return text === null || !dirty ? null : createElement("p", { ref: reason, role: "alert", className: "text-control text-risk-ink" }, text);
 }
 
 /**

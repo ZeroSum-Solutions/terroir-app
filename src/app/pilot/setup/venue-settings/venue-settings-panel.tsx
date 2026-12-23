@@ -26,7 +26,7 @@ export function VenueSettingsPanel({ venueName, hidden, onFinished, ...props }: 
   }, [step, hidden]);
   useEffect(() => { if (!unfinished) onFinished(); }, [unfinished, onFinished]);
 
-  const heldWords = held.text ? <p ref={held.ref} role="alert" className="mt-md text-control text-risk-ink">{held.text}</p> : null;
+  const heldWords = held ? <div className="mt-md">{held}</div> : null;
   const message = notice ? <>
     <p role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p>
     {notice.canCheck ? <div className="mt-sm"><PressButton size="sm" disabled={busy} onClick={() => void form.checkStored()}>Check what is saved now</PressButton></div> : null}

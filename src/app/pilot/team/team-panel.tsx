@@ -97,7 +97,7 @@ export function TeamPanel({ businessName, team, version, cleared, onBusy, onChan
         </label>
         <AccessFields idPrefix="new-access" role={role} venueId={chosenVenue} venues={team.venues} disabled={busy}
           onChange={(change) => { if (change.role) setRole(change.role); if (change.venueId) setVenueId(change.venueId); }} />
-        {held.text ? <p ref={held.ref} role="alert" className="text-control text-risk-ink">{held.text}</p> : null}
+        {held}
         <div><PressButton type="submit" tone="primary" busy={busy}>Give access</PressButton></div>
       </form>
       {notice ? <p ref={noticeLine} role={notice.tone === "risk" ? "alert" : "status"} className={`text-control ${notice.tone === "risk" ? "text-risk-ink" : "text-ready-ink"}`}>{notice.text}</p> : null}
