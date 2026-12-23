@@ -106,4 +106,21 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
     await send(); expect(copies()).toBe(1); expect(input("receiving-query").disabled).toBe(true); expect(notice()).toContain("Reload this page");
     stuck.mockRestore(); await reload(); await send(); expectReleased();
   });
+  /** A browser that keeps `writes` more changes once the refusal is in, and then none. */
+  function failingAfter(writes: number) {
+    const real = { set: localStorage.setItem.bind(localStorage), remove: localStorage.removeItem.bind(localStorage) };
+    const count = () => { if (posts.length && writes-- <= 0) throw new Error("storage unavailable"); };
+    const spies = [vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => { count(); real.set(key, value); }), vi.spyOn(localStorage, "removeItem").mockImplementation((key) => { count(); real.remove(key); })];
+    return () => spies.forEach((spy) => spy.mockRestore());
+  }
+  // The steps are: the copy goes, the delivery row opens, the entry form is kept. Later numbers are there so that an added write is tested too.
+  it.each([[0, "sent"], [1, "sent"], [2, "edited"], [3, "edited"], [4, "edited"], [5, "edited"]] as const)("keeps every number when the browser stops keeping changes after %i writes, and after a reload the receipt can only be %s", async (writes, next) => {
+    await enter(); approval = REAPPROVED; const works = failingAfter(writes); await send();
+    if (writes < 3) { expect(notice()).toContain("Reload this page"); expect(input("receiving-query").disabled).toBe(true); }
+    works(); await reload();
+    expect(["receiving-count", "receiving-source"].map((name) => input(name)?.value)).toEqual(next === "sent" ? ["6", "INV-42"] : [undefined, undefined]);
+    expect(input("receiving-query").disabled).toBe(next === "sent"); expect(container.querySelector("[data-pilot-receiving-confirm]") !== null).toBe(next === "sent");
+    if (next === "sent") { expect(input("receiving-count").disabled).toBe(true); await send(); expect(posts).toHaveLength(2); expect(posts[1]).toEqual(posts[0]); expectReleased(); }
+    await expectSavedOnceAfterChoosingAgain();
+  });
 });
