@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { readPhysicalJournal } from "@/domains/custody/physical-recovery";
 import { readSent } from "@/domains/custody/service-sent";
-import { endScreens, leave, mount, pourFor, sealed, server, session, startScreens, tell, tick, type Screen } from "./service-screen.test-helper";
+import { endScreens, later, leave, mount, pourFor, sealed, server, session, startScreens, tell, tick, type Screen } from "./service-screen.test-helper";
 
 vi.mock("motion/react", () => {
   const element = (tag: string) => function MockMotionElement(props: Record<string, unknown>) {
@@ -27,7 +27,7 @@ describe("a request that may have been sent before", () => {
     const db = server(["never-arrived", INVALID]); let screen = await mount(); await writeOff(screen); await screen.press(TAKE); await screen.press(CHECK);
     expect(screen.said()).not.toContain("Not recorded:"); expect(screen.find("Discard and reload stock")).toBeUndefined();
     await leave(); screen = await mount(); await screen.settle(); expect(screen.find(CLEAR)).toBeUndefined();
-    await screen.press(LOOK); expect(screen.find(CLEAR)!.disabled).toBe(true); expect(journal()).not.toBeNull();
+    await later(); await screen.press(LOOK); expect(screen.find(CLEAR)!.disabled).toBe(true); expect(journal()).not.toBeNull();
     expect(screen.container.querySelector('[aria-label="An entry the server won’t check"] label')!.textContent).toContain("Take all 750 ml of Wine, bottle 000007 out of stock, broken");
     await confirmClear(screen); await screen.press(CLEAR);
     expect(journal()).toBeNull(); expect(records()).toEqual([]); expect(db.sent).toHaveLength(2); expect(document.activeElement).not.toBe(document.body);
@@ -41,14 +41,14 @@ describe("a request that may have been sent before", () => {
   });
   it("has a way out when the history holds the entry with another result, without asking for it again", async () => {
     const db = server(["lost", INVALID]), screen = await mount(); await pourFor(screen, "Guest"); await screen.press("Record pour on the house"); await screen.press(CHECK);
-    const other = { ...db.events[0].after, remainingMl: 250 }; db.events[0] = { ...db.events[0], after: other }; db.stock.set(bottle.bottleId, other);
+    const other = { ...db.events[0].after, remainingMl: 250 }; db.events[0] = { ...db.events[0], after: other }; db.stock.set(bottle.bottleId, other); await later();
     await screen.press(LOOK); expect(screen.said()).toContain("with a different result"); expect(screen.find(CLEAR)!.disabled).toBe(true);
     await confirmClear(screen); await screen.press(CLEAR); expect(journal()).toBeNull(); expect(records()).toEqual([]);
     expect(screen.said()).toContain("don’t enter it again"); expect(screen.said()).not.toContain("enter it again once"); expect(screen.find("Record pour on the house")).toBeUndefined(); expect(document.activeElement).not.toBe(document.body);
     await writeOff(screen); await screen.press(TAKE); expect(db.events).toHaveLength(2);
   });
   it("looks again when the entry is cleared, so one recorded in between is found instead", async () => {
-    const db = server(["never-arrived", INVALID]), screen = await mount(); await writeOff(screen); await screen.press(TAKE); await screen.press(CHECK); await screen.press(LOOK); await confirmClear(screen);
+    const db = server(["never-arrived", INVALID]), screen = await mount(); await writeOff(screen); await screen.press(TAKE); await screen.press(CHECK); await later(); await screen.press(LOOK); await confirmClear(screen);
     // The first try was only slow.
     await fetch("/api/pilot/service", { method: "POST", body: db.bodies[0] }); await screen.press(CLEAR);
     expect(db.events).toHaveLength(1); expect(journal()).toMatchObject({ status: "confirmed" }); expect(screen.said()).toContain("Recorded.");
@@ -60,7 +60,7 @@ describe("a request that may have been sent before", () => {
   it("clears a mark only on the person's word, keeps the pour, and never sends that mark again", async () => {
     const db = server(["ok", "never-arrived", INVALID]), screen = await mount(); await pourFor(screen, "Guest"); await screen.press("Record pour on the house"); await screen.settle(); await screen.press(CHECK);
     expect(screen.find(LOOK)).toBeUndefined(); expect(screen.find(CLEAR)!.disabled).toBe(true); expect(screen.text()).toContain("Losses and comps");
-    await confirmClear(screen); await screen.press(CLEAR); expect(journal()).toBeNull(); expect(records()[0].outcome).toBe("refused");
+    await later(); await confirmClear(screen); await screen.press(CLEAR); expect(journal()).toBeNull(); expect(records()[0].outcome).toBe("refused");
     expect(screen.find("Mark as on the house")).toBeUndefined(); expect(screen.find("Record pour on the house")).toBeUndefined(); expect(db.events).toHaveLength(1); expect(db.sent).toHaveLength(3);
   });
 

@@ -20,7 +20,7 @@ export function beginAttempt(storage: RecoveryStorage | null, expected: Physical
   if (current && !same(current, request) && current.status !== "confirmed") throw new Error("unresolved_operation");
   if (current && same(current, request) && !unresolved(current)) throw new Error("operation_settled");
   const begun = Math.max(sentBefore, current && same(current, request) ? attemptsOf(current) : 0);
-  return writePhysicalSnapshot(storage, expected, { version: 1, request, canonicalRequest: canonicalPhysicalRequest(request), status: "uncertain", attempt: begun + 1 });
+  return writePhysicalSnapshot(storage, expected, { version: 1, request, canonicalRequest: canonicalPhysicalRequest(request), status: "uncertain", attempt: begun + 1, sentAt: Date.now() });
 }
 /** Nothing was sent: puts back exactly what was stored before this try. */
 export function undoAttempt(storage: RecoveryStorage | null, begun: PhysicalSnapshot, before: PhysicalSnapshot): PhysicalSnapshot {
@@ -52,18 +52,37 @@ export function applyAnswer(storage: RecoveryStorage | null, stored: PhysicalSna
   if (answer.kind === "confirmed" && !matchesPhysicalReceipt(journal.request, answer.receipt)) throw new Error("receipt_mismatch");
   const effect = answerEffect(stored.journal, journal, stored.raw === sent.raw, answer.kind);
   if (effect === "adopt" || effect === "recorded-elsewhere") return { effect, snapshot: stored };
-  const { version, request, canonicalRequest, attempt } = journal, base = { version, request, canonicalRequest, ...(attempt ? { attempt } : {}) };
+  const { version, request, canonicalRequest, attempt, sentAt } = journal, base = { version, request, canonicalRequest, ...(attempt ? { attempt } : {}), ...(sentAt === undefined ? {} : { sentAt }) };
   return { effect, snapshot: writePhysicalSnapshot(storage, stored, effect === "rejected" ? { ...base, status: "uncertain", rejected: true }
     : { ...base, status: effect, ...(answer.kind === "confirmed" ? { receipt: answer.receipt } : {}) }) };
+}
+/**
+ * How long after the last try an entry can still turn up as recorded. The database stops a signed-in person's command
+ * after 8 seconds, so two minutes is ample once a request has arrived. What it can't rule out is a request held up on
+ * the network itself for longer than this, or a device clock that jumps ahead: such a try could still be recorded after
+ * its entry was cleared. Only the server could refuse it for certain, by cancelling the operation key first.
+ */
+export const CLEAR_WAIT_MS = 120_000;
+/** What is left of that wait at `at`. Null when the time of the last try is missing or still to come, so it has to start now. */
+export function clearWaitLeft(sentAt: number | undefined, at: number): number | null {
+  return sentAt === undefined || sentAt > at ? null : Math.max(0, sentAt + CLEAR_WAIT_MS - at);
+}
+/** Starts the wait of an entry whose last try has no usable time. */
+export function startClearWait(storage: RecoveryStorage | null, expected: PhysicalSnapshot): PhysicalSnapshot {
+  const { journal } = expected, now = Date.now();
+  if (!journal?.rejected || journal.clearing || clearWaitLeft(journal.sentAt, now) !== null) return expected;
+  return writePhysicalSnapshot(storage, expected, { ...journal, sentAt: now });
 }
 export type ClearReason = NonNullable<PhysicalJournal["clearing"]>;
 /**
  * Letting an entry go takes several removals, so the decision is stored first. Whatever stops it halfway, the entry can
  * then only be finished clearing. `refused`: the server said no. `absent`, `recorded`: it won't check the entry, and a
- * person confirmed what the history says. Only exactly the entry they looked at.
+ * person confirmed what the history says, from looks that all began (`lookedAt`, the earliest) after the wait. Only
+ * exactly the entry they looked at.
  */
-export function beginClearing(storage: RecoveryStorage | null, expected: PhysicalSnapshot, clearing: ClearReason): PhysicalSnapshot {
+export function beginClearing(storage: RecoveryStorage | null, expected: PhysicalSnapshot, clearing: ClearReason, lookedAt?: number): PhysicalSnapshot {
   if (!expected.journal) throw new Error("missing_operation");
+  if (clearing !== "refused" && (lookedAt === undefined || lookedAt > Date.now() || clearWaitLeft(expected.journal.sentAt, lookedAt) !== 0)) throw new Error("clear_too_early");
   return writePhysicalSnapshot(storage, expected, { ...expected.journal, clearing });
 }
 /** The last step, once nothing else of the entry is kept. */

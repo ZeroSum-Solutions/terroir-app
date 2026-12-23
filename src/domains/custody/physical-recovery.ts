@@ -9,6 +9,8 @@ const journalSchema = z.strictObject({
   status: z.enum(["prepared", "uncertain", "stale", "conflict", "confirmed"]), receipt: z.unknown().optional(),
   /** Service only: how often sending this request has begun. A new try changes the stored text, so an older try's answer no longer fits it. */
   attempt: z.number().int().min(1).optional(),
+  /** Service only: when the latest try left, by this device's clock. */
+  sentAt: z.number().int().nonnegative().optional(),
   /** Service only: the server won't take this request, but an earlier try has no answer, so it may still be recorded. */
   rejected: z.literal(true).optional(),
   /** Service only: a person let this entry go, and why it was safe to. Stored before anything of it is removed, so clearing can only be finished: it is never sent again. */
@@ -51,7 +53,7 @@ export function writePhysicalSnapshot(storage:RecoveryStorage|null,expected:Phys
  if(storage!.getItem(expected.key)!==raw)throw new Error("storage_readback_failed");return intended;
 }
 function terminal(journal:PhysicalJournal){return ["confirmed","stale","conflict"].includes(journal.status);}
-function sameJournal(a:PhysicalJournal|null,b:PhysicalJournal|null){return a===null&&b===null||!!a&&!!b&&a.canonicalRequest===b.canonicalRequest&&a.status===b.status&&a.attempt===b.attempt&&a.rejected===b.rejected&&a.clearing===b.clearing&&JSON.stringify(a.receipt)===JSON.stringify(b.receipt);}
+function sameJournal(a:PhysicalJournal|null,b:PhysicalJournal|null){return a===null&&b===null||!!a&&!!b&&a.canonicalRequest===b.canonicalRequest&&a.status===b.status&&a.attempt===b.attempt&&a.sentAt===b.sentAt&&a.rejected===b.rejected&&a.clearing===b.clearing&&JSON.stringify(a.receipt)===JSON.stringify(b.receipt);}
 function checkedRequest(expected:PhysicalSnapshot,value:unknown){assertPhysicalSnapshotToken(expected);const request=physicalRequestSchema.parse(value);if(physicalRecoveryKey(request.actorUserId,request.scope,expected.channel)!==expected.key)throw new Error("context_mismatch");return request;}
 function canBegin(expected:PhysicalSnapshot,request:PhysicalRequest){const current=expected.journal,canonical=canonicalPhysicalRequest(request);if(current){if(current.request.operationKey===request.operationKey){if(current.canonicalRequest!==canonical)throw new Error("operation_collision");return;}if(current.status!=="confirmed")throw new Error("unresolved_operation");}}
 export function freezePhysicalSnapshot(storage:RecoveryStorage|null,expected:PhysicalSnapshot,value:unknown):PhysicalSnapshot {

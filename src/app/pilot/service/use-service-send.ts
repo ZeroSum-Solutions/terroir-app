@@ -13,7 +13,7 @@ import { operationStorage, type usePhysicalOperation } from "./use-physical-oper
 import type { useServiceEditor } from "./use-service-editor";
 import { bottleCommand, entryIsRecord, entryMatchesCommand } from "./write-off/entry-state";
 import { sentStorage } from "./write-off/use-service-sent";
-import { ALREADY_SENT, COMP_ALREADY_CLOSED, COMP_ALREADY_LEFT, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, NOT_CLEARED, NOT_KEPT, NOT_SENT, OTHER_SENT, RECORDING_OFF, SETTLED_ELSEWHERE, TAB_BUSY, TAB_BUSY_KEPT, TAB_CHANGED, TAB_CHANGED_KEPT, UNREADABLE_CLEARED, UNREADABLE_SENT } from "./write-off/write-off-words";
+import { ALREADY_SENT, COMP_ALREADY_CLOSED, COMP_ALREADY_LEFT, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, NOT_CLEARED, NOT_KEPT, NOT_KEPT_CHANGE, NOT_SENT, OTHER_SENT, RECORDING_OFF, SETTLED_ELSEWHERE, TAB_BUSY, TAB_BUSY_KEPT, TAB_CHANGED, TAB_CHANGED_KEPT, UNREADABLE_CLEARED, UNREADABLE_SENT } from "./write-off/write-off-words";
 
 const same = (a: PhysicalRequest | undefined, b: PhysicalRequest) => !!a && canonicalPhysicalRequest(a) === canonicalPhysicalRequest(b);
 const SHOW_WAIT_MS = 250;
@@ -122,10 +122,10 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
     return now.journal;
   }
   /** Lets go of an entry in fixed steps: the decision, its form, its record, and the journal last. Each can be done again after a stop halfway. */
-  function letGo(raw: string | null, why?: ClearReason) {
+  function letGo(raw: string | null, why?: ClearReason, lookedAt?: number) {
     const journal = unchanged(raw);
     if (!journal) return;
-    if (!journal.clearing && (!why || !latest.current.operation.startClearing(why))) return risk(NOT_CLEARED);
+    if (!journal.clearing && (!why || !latest.current.operation.startClearing(why, lookedAt))) return risk(NOT_CLEARED);
     const { request } = journal, storage = sentStorage(), { records } = readSent(storage, actorUserId, scope);
     if (request.action === "comp") {
       const record = records.find(item => same(markRequest(item) ?? undefined, request));
@@ -144,7 +144,8 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
     /** After a definite refusal. */
     discard: (raw: string | null) => inTurn(() => letGo(raw, "refused")),
     /** After a person confirmed that an entry the server won't check isn't recorded, or that the history has it with another result. */
-    clearUnrecorded: (raw: string | null, recorded: boolean) => inTurn(() => letGo(raw, recorded ? "recorded" : "absent")),
+    clearUnrecorded: (raw: string | null, recorded: boolean, lookedAt: number) => inTurn(() => letGo(raw, recorded ? "recorded" : "absent", lookedAt)),
+    startWait: (raw: string | null) => inTurn(() => { if (unchanged(raw) && !latest.current.operation.startWait()) risk(NOT_KEPT_CHANGE); }),
     /** Only finishes what a person decided before, perhaps before a reload. */
     finishClearing: (raw: string | null) => inTurn(() => letGo(raw)),
     settleFound: (raw: string | null, receipt: unknown) => inTurn(() => { if (unchanged(raw) && !latest.current.operation.settleFound(receipt)) risk(NOT_KEPT); }),

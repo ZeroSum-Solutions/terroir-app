@@ -3,7 +3,7 @@ import {startTransition,useCallback,useEffect,useRef,useState,useLayoutEffect} f
 import type {StockWorkspace} from "@/domains/custody/stock-read";
 import {prepareCountDispatch,countDispatchCurrent} from "@/domains/custody/count-dispatch";
 import {canonicalPhysicalRequest,type PhysicalRequest} from "@/domains/custody/physical-request";
-import {applyAnswer,beginAttempt,beginClearing,endClearing,isConfirmedKey,noteConfirmed,readLastConfirmed,undoAttempt,type AnswerEffect,type ClearReason,type ServiceAnswer} from "@/domains/custody/service-attempts";
+import {applyAnswer,beginAttempt,beginClearing,endClearing,isConfirmedKey,noteConfirmed,readLastConfirmed,startClearWait,undoAttempt,type AnswerEffect,type ClearReason,type ServiceAnswer} from "@/domains/custody/service-attempts";
 import {assertPhysicalSnapshot,clearPhysicalSnapshot,settlePhysicalSnapshot,readPhysicalJournalSnapshot,physicalRecoveryKey,type PhysicalSnapshot,type PhysicalJournal,type RecoveryStorage} from "@/domains/custody/physical-recovery";
 import {stockTurnsSupported,waitForStockTurn} from "@/domains/custody/stock-turn";
 import {useWorkspaceAccess} from "./workspace-access";
@@ -127,9 +127,14 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
  }
  const abandonRejected=()=>remove(token=>clearPhysicalSnapshot(operationStorage(),token));
  /** Service: stores that the entry is let go, before anything of it is removed. */
- function startClearing(why:ClearReason){
+ function startClearing(why:ClearReason,lookedAt?:number){
   if(!accessCurrent()||busyRef.current||!snapshot.current)return false;
-  try{const storage=operationStorage();restore(beginClearing(storage,snapshot.current,why),storage);setNotice("");return true;}catch{return false;}
+  try{const storage=operationStorage();restore(beginClearing(storage,snapshot.current,why,lookedAt),storage);setNotice("");return true;}catch{return false;}
+ }
+ /** Service: an entry whose last try has no usable time waits from now on. */
+ function startWait(){
+  if(!accessCurrent()||busyRef.current||!snapshot.current)return false;
+  try{const storage=operationStorage();restore(startClearWait(storage,snapshot.current),storage);return true;}catch{return false;}
  }
  const finishClearing=()=>remove(token=>{const next=endClearing(operationStorage(),token);if(token.journal!.clearing==="recorded")recorded(token.journal!.request);return next;});
  /** The bottle's history holds the entry: that settles it like the answer that never came. */
@@ -138,5 +143,5 @@ export function usePhysicalOperation(workspace:StockWorkspace,channel:"service"|
   try{const {request}=token.journal,{effect,snapshot:next}=applyAnswer(storage,token,token,{kind:"confirmed",receipt});if(effect!=="confirmed")return false;recorded(request);restore(next,storage);setNotice(FOUND_RECORDED);callback.current(request);return true;}catch{return false;}
  }
  function isRetainedCurrent(){try{if(!accessCurrent()||!snapshot.current)return false;assertPhysicalSnapshot(operationStorage(),snapshot.current);return true;}catch{return false;}}
- return {journal,refusal,snapshot:displayedSnapshot,notice:notice||(journal?.clearing?CLEARING_LEFT:journal?.rejected?REFUSED_AGAIN:""),blocked,busy,lastConfirmed,submit,adopt,abandonRejected,startClearing,finishClearing,settleFound,isRetainedCurrent,pending:journal!==null&&journal.status!=="confirmed"};
+ return {journal,refusal,snapshot:displayedSnapshot,notice:notice||(journal?.clearing?CLEARING_LEFT:journal?.rejected?REFUSED_AGAIN:""),blocked,busy,lastConfirmed,submit,adopt,abandonRejected,startClearing,startWait,finishClearing,settleFound,isRetainedCurrent,pending:journal!==null&&journal.status!=="confirmed"};
 }

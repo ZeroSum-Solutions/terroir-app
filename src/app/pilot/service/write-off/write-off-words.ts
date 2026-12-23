@@ -31,11 +31,12 @@ export const TAB_BUSY = "Another tab is sending something, so nothing was sent. 
 export const TAB_BUSY_KEPT = "Another tab is busy, so nothing was changed. Try again in a moment.";
 export const TAB_WAITING = "Another tab is busy. This waits for it…";
 export const NOT_KEPT = "This device couldn’t save what it was about to send, so nothing was sent. Free up storage or reload the page, then try again.";
-export const UNREADABLE_SENT = "A saved copy of something sent from this device can’t be read. It may be recorded, so check the bottle’s history before entering it again. Nothing new can be sent until this copy is cleared.";
+export const NOT_KEPT_CHANGE = "This device couldn’t save that. Free up storage or reload the page.";
+export const UNREADABLE_SENT = "A saved copy of something sent from this device can’t be read. It may be recorded, so look at how much the bottle holds now, and at its history, before recording anything on it. Nothing new can be sent until this copy is cleared.";
 
 export const UNCONFIRMED = "We couldn’t confirm this was recorded. Check and send again: it won’t be recorded twice.";
 export const REFUSED = "Not recorded: the server didn’t accept this entry as it was sent. Discard it, check the details and enter it again.";
-export const REFUSED_AGAIN = "The server won’t check this entry again, and an earlier try may have been recorded. See below how to settle it. Don’t enter it again yet.";
+export const REFUSED_AGAIN = "The server won’t check this entry again, and an earlier try may have been recorded. See below how to settle it. Don’t enter it again.";
 export const FOUND_RECORDED = "Recorded. It is in this bottle’s history.";
 export const RECORDED_AFTER_ALL = "An entry sent earlier from this tab was recorded after all. Stock is reloading; look at the bottle’s history before entering anything again.";
 export const ALREADY_SENT = "This was already sent, perhaps from another tab, so it wasn’t sent again. Check the last entry above.";

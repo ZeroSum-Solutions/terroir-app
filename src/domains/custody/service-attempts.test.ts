@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bottle, id, scope, TestStorage } from "./fixtures.test-helper";
 import type { BottleHistoryEvent } from "./bottle-history";
 import { historyEvent, historyFixture } from "./bottle-history.test-helper";
@@ -6,7 +6,7 @@ import { findInHistory } from "./history-receipt";
 import { canonicalServicePayload, createServiceCommand, previewServiceCommand, type ServiceCommand } from "./physical-command";
 import { physicalRecoveryKey, readPhysicalJournalSnapshot, type PhysicalJournal } from "./physical-recovery";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "./physical-request";
-import { answerEffect, applyAnswer, beginAttempt, beginClearing, endClearing, isConfirmedKey, noteConfirmed, readLastConfirmed, undoAttempt } from "./service-attempts";
+import { answerEffect, applyAnswer, beginAttempt, beginClearing, CLEAR_WAIT_MS, endClearing, isConfirmedKey, noteConfirmed, readLastConfirmed, startClearWait, undoAttempt } from "./service-attempts";
 import { createDisposalCommand } from "./write-off";
 
 const user = id(90), key = physicalRecoveryKey(user, scope, "service");
@@ -17,6 +17,9 @@ const receipt = (request: PhysicalRequest) => ({ version: 1, kind: "physical_ser
 let storage: TestStorage;
 const stored = () => readPhysicalJournalSnapshot(storage, user, scope, "service");
 beforeEach(() => { storage = new TestStorage(); });
+afterEach(() => { vi.restoreAllMocks(); });
+/** Looks at the history right after the wait. */
+const afterWait = () => { const at = stored().journal!.sentAt! + CLEAR_WAIT_MS; vi.spyOn(Date, "now").mockReturnValue(at); return at; };
 
 describe("numbered tries", () => {
   it("counts each try, also one from before tries were numbered", () => {
@@ -62,11 +65,20 @@ describe("what an answer settles", () => {
     expect(stored().journal).toMatchObject({ status: "uncertain", rejected: true, attempt: 2 });
     const seen = stored(); beginAttempt(storage, stored(), pour(50)); expect(stored().journal!.rejected).toBeUndefined(); expect(() => beginClearing(storage, seen, "absent")).toThrow();
     applyAnswer(storage, stored(), stored(), { kind: "refused" }); expect(() => beginClearing(storage, stored(), "refused")).toThrow(); expect(() => endClearing(storage, stored())).toThrow();
-    beginClearing(storage, stored(), "absent"); expect(() => beginAttempt(storage, stored(), pour(50))).toThrow(); expect(() => beginAttempt(storage, stored(), pour(51))).toThrow();
+    beginClearing(storage, stored(), "absent", afterWait()); expect(() => beginAttempt(storage, stored(), pour(50))).toThrow(); expect(() => beginAttempt(storage, stored(), pour(51))).toThrow();
     endClearing(storage, stored()); expect(stored().journal).toBeNull();
   });
+  it("clears one the server won't check only on a look that began after the wait", () => {
+    beginAttempt(storage, stored(), pour(50)); beginAttempt(storage, stored(), pour(50)); applyAnswer(storage, stored(), stored(), { kind: "refused" });
+    const { sentAt } = stored().journal!, at = afterWait(), before = storage.getItem(key); expect(at).toBe(sentAt! + 120_000);
+    // Never looked, looked too early, looked in the future, and a last try that is still to come.
+    for (const looked of [undefined, at - 1, at + 1]) expect(() => beginClearing(storage, stored(), "absent", looked)).toThrow("clear_too_early");
+    expect(() => beginClearing(storage, stored(), "recorded", at - 1)).toThrow("clear_too_early"); expect(storage.getItem(key)).toBe(before);
+    expect(startClearWait(storage, stored()).raw).toBe(before);
+    vi.spyOn(Date, "now").mockReturnValue(sentAt! - 5); expect(() => beginClearing(storage, stored(), "absent", sentAt! - 5)).toThrow("clear_too_early"); expect(startClearWait(storage, stored()).journal!.sentAt).toBe(sentAt! - 5);
+  });
   it("takes a receipt over an entry that is being cleared", () => {
-    const sent = beginAttempt(storage, stored(), pour(50)); beginAttempt(storage, stored(), pour(50)); applyAnswer(storage, stored(), stored(), { kind: "refused" }); beginClearing(storage, stored(), "absent");
+    const sent = beginAttempt(storage, stored(), pour(50)); beginAttempt(storage, stored(), pour(50)); applyAnswer(storage, stored(), stored(), { kind: "refused" }); beginClearing(storage, stored(), "absent", afterWait());
     applyAnswer(storage, stored(), sent, { kind: "confirmed", receipt: receipt(pour(50)) }); expect(stored().journal).toMatchObject({ status: "confirmed" }); expect(stored().journal!.clearing).toBeUndefined();
   });
   it("takes no receipt that isn't for exactly this entry", () => {

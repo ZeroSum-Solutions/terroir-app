@@ -126,6 +126,8 @@ export const tick = () => act(async () => { for (let turn = 0; turn < 6; turn++)
 /** What the browser tells every other tab once something was saved. Until this is called, they haven't heard. */
 export const tell = async () => { await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: null })); }); await tick(); };
 export const session = async (detail?: object) => { await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail })); }); await tick(); };
+/** Moves this device's clock and lets the screen notice. Two minutes and a bit unless told otherwise. */
+export const later = async (ms = 121_000) => { const from = Date.now() + ms - performance.now(); vi.spyOn(Date, "now").mockImplementation(() => Math.round(from + performance.now())); await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); await tick(); };
 /** One tab. Mounted twice, two tabs share this device's storage and hear of each other only through `tell`. */
 export async function mount({ access = false } = {}) {
   const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root);
