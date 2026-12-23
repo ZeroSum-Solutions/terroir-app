@@ -69,7 +69,8 @@ const unavailablePackageSchema = z.strictObject({
   vintageYear: z.number().int().nullable(),
   packageVolumeMl: z.number().int().min(1),
   expectedMl: z.null(),
-  countedMl: z.number().int().min(0),
+  /** Null when no count has covered this wine. */
+  countedMl: z.number().int().min(0).nullable(),
   varianceMl: z.null(),
   attributedMl: z.null(),
   unexplainedMl: z.null(),

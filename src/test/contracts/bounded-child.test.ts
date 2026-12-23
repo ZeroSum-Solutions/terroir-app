@@ -121,8 +121,18 @@ function syncChildImporters(root: string): string[] {
   return readdirSync(resolve(root, "src"), { recursive: true, encoding: "utf8" })
     .map(entry => `src/${entry.split("\\").join("/")}`)
     .filter(file => moduleFile.test(file) && !file.includes("node_modules/"))
-    .filter(file => reachesChildModule(readFileSync(resolve(root, file), "utf8")))
+    .filter(file => reachesChildModule(textOrEmpty(resolve(root, file))))
     .sort();
+}
+
+/** A module's text; empty for one deleted since the listing (another suite's temporary files). */
+function textOrEmpty(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
 }
 
 describe("runBounded (src/test/bounded-child.ts)", () => {

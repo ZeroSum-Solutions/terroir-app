@@ -213,7 +213,7 @@ export type VariancePackageRow = Scoped & (
   }
   | {
     status: "unavailable"; packageId: string; wineId: string; label: string; vintageYear: number | null;
-    packageVolumeMl: number; countedMl: number; reason: string; message: string; citations: VarianceCitation[];
+    packageVolumeMl: number; countedMl: number | null; reason: string; message: string; citations: VarianceCitation[];
   }
 );
 export type VarianceSnapshot = Scoped & {

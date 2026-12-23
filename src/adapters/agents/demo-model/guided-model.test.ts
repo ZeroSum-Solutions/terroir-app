@@ -174,6 +174,16 @@ describe("createGuidedDemoModel: stock reads", () => {
       ],
     });
     expect(refusedStep).toEqual({ kind: "say", text: "Your account can’t look up stock here. Ask the restaurant’s owner if you need it." });
+    for (const code of ["cost_hidden", "scope_mismatch", "invalid_context"]) {
+      expect(await createGuidedDemoModel().next({
+        context: makeContext(), tools: [STOCK_SPEC],
+        messages: [
+          { role: "user", text: "What's in stock?" },
+          { role: "assistant", callId: "guided-stock-1", text: JSON.stringify({ tool: "stock_on_hand", input: {} }) },
+          { role: "tool", callId: "guided-stock-1", text: JSON.stringify({ refused: code }) },
+        ],
+      }), code).toEqual({ kind: "say", text: "Looking up stock could not be completed for you here. Ask the restaurant’s owner if you need it." });
+    }
 
     const groups = Array.from({ length: 100 }, (_, i) => ({
       coverage: "complete" as const, packageId: id(1000 + i), wineId: id(2000 + i),
