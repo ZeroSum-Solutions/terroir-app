@@ -210,6 +210,11 @@ describe("work in memory and answers that come late", () => {
     await newer(stockOf(scope)()); expect(container.textContent).toContain(candidate.wineName); expect(container.textContent).toContain("This tab: Label A");
   });
 
+  it("takes everything away when an older check was refused and the newer one can't be read", async () => {
+    await hold(); const older = later(); await press(CHECK); let words!: ReadableStreamDefaultController; await older(new Response(new ReadableStream({ start: c => { words = c; } }), { status: 403 }));
+    await changedElsewhere(); const newer = later(); await press(CHECK); await act(async () => { words.error(new Error("stopped")); }); await newer(refuse(500)()); expect(container.textContent).toContain("can't see stock here"); nothingShown(); expect(container.textContent).not.toContain(candidate.wineName);
+  });
+
   it("keeps stock read behind the screen, and the place a list that is too large names, when an older send is refused afterwards", async () => {
     for (const newer of ["stock", "too large"]) {
       await act(async () => root.render(null)); answer = stockOf(scope); localStorage.setItem(key, JSON.stringify(draft("Start", unanswered))); await show(); const facts = later(); await press("Send the same facts again");
@@ -246,6 +251,11 @@ describe("what it says about held work", () => {
 });
 
 describe("held work beside another place or person", () => {
+  it("asks for both yeses again once the server names someone else", async () => {
+    await hold(); answer = refuse(413); await comeBack(); await press(DISCARD); expect(find(YES)).toBeDefined();
+    answer = refuse(413, otherPerson); await press(CHECK); expect(find(YES)).toBeUndefined(); expect(find(DISCARD)).toBeDefined(); expect(mayLeave()).toBe(false);
+  });
+
   it("is discarded only after a second yes, which counts only for the work it was asked about", async () => {
     await hold(); answer = stockOf(otherVenue); await comeBack(); await press(DISCARD); expect(mayLeave()).toBe(false); await press("Keep it"); expect(find(YES)).toBeUndefined(); expect(mayLeave()).toBe(false); await discardAndLeave();
     const first = draft("Label A"), second = draft("Label B"), dropped = vi.fn(); const list = (held: AdviceDraft[]) => act(async () => root.render(<OtherHeldWork held={held} confirmed busy={false} onReturn={null} onDiscard={dropped}/>));

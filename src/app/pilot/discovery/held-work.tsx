@@ -46,7 +46,7 @@ export function OwnHeldWork({ question, stock, busy, onChoose, onKeep, onDiscard
 
 /** Work that isn't known to belong to the person and place on screen. It says nothing about what the work is. */
 export function OtherHeldWork({ held, confirmed, busy, onReturn, onDiscard }: { held: readonly AdviceDraft[]; /** The server has said who and where this is. */ confirmed: boolean; busy: boolean; /** Null when it isn't this person's. */ onReturn: (() => void) | null; onDiscard: () => void }) {
-  const discarding = useSecondYes(held), count = held.length;
+  const discarding = useSecondYes([confirmed, busy, ...held]), count = held.length;
   return <div className="mt-sm">
     <p>This tab has unsaved work{confirmed ? " from another account or place, so it isn’t shown here." : ". It isn’t shown until the account and place it was typed in are confirmed."} To keep it, leave this tab open. Discarding {count > 1 ? `removes all ${count} pieces and` : "it"} can’t be undone.</p>
     <div className="mt-sm flex flex-wrap gap-sm">
