@@ -5,12 +5,13 @@ import { EXPLAIN_VARIANCE_TOOL, type ExplainVarianceOutput } from "@/domains/age
 import {
   causeWords, gapWords as gap, NO_SALES_ACCESS, plainReason, reportNotes, SALES_UNCHECKED, TWO_COUNTS_NEEDED, venueTime, wineCount as wines,
 } from "@/domains/pilot/reconciliation/plain-words";
+import { latestUserIndex } from "../current-turn";
 import { fitReply, replyLength } from "../fit-reply";
-import { fitsWords } from "../follow-up/words";
 import { ml } from "../format-stock";
 import { isAuthorizationRefusal } from "../lookups/run-lookup";
 import { namedVenueTime } from "../venue-time";
-import { namedWine } from "./named-wine";
+import { ownCounts } from "./count-window";
+import { pageWine, winesNamed } from "./named-wine";
 
 export const VARIANCE_CALL_ID = "guided-variance-1" as const;
 export const MAX_VARIANCE_REPLY_CHARS = 6000;
@@ -180,22 +181,24 @@ function describeDifference(pkg: Extract<VariancePackage, { status: "available" 
   ].join("\n");
 }
 
-/** A wine compared between other counts than the report's own says so in its label. */
-const HAS_OWN_COUNTS = /\((?:counted|no stock at) \d{4}-\d{2}-\d{2} /;
+/** What the question is about. `text` is empty once it is known to name nothing that was compared. */
+type Asked = { text: string; /** The wine on the page, for a question that names none. */ pageId?: string };
 
-function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "none" }>, timeZone: string, named: string): string {
+function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "none" }>, timeZone: string, asked: Asked, limit = MAX_VARIANCE_REPLY_CHARS): string {
   if (result.status === "refused" && result.code === "forbidden") return "Your account can’t compare counts here. Ask the restaurant’s owner if you need it.";
   if (result.status === "refused" && isAuthorizationRefusal(result.code)) return "Comparing counts could not be completed for you here. Ask the restaurant’s owner if you need it.";
   if (result.status !== "ok") return "The counts couldn’t be compared just now. Ask again in a moment.";
 
   const { truncated } = result;
-  const found = named === "" ? [] : result.output.packages.filter((pkg) => fitsWords(pkg.label, named));
-  if (named !== "" && found.length === 0 && result.output.packages.length > 0) {
+  const { found, words: named, missed } = winesNamed(asked.text, result.output.packages);
+  if (missed !== "" && found.length === 0 && result.output.packages.length > 0) {
     // The words may name no wine at all, so the report still follows what was not found.
-    const missed = `${truncated ? "Nothing this could read" : "No wine in this comparison"} matches “${named}”. Here is everything ${truncated ? "it could read" : "that was compared"}.`;
-    return `${missed}\n\n${formatVarianceAnswer(result, timeZone, "")}`;
+    const absent = `${truncated ? "Nothing this could read" : "No wine in this comparison"} matches “${missed}”. Here is everything ${truncated ? "it could read" : "that was compared"}.`;
+    return `${absent}\n\n${formatVarianceAnswer(result, timeZone, { text: "" }, limit - replyLength(absent, []) - 2)}`;
   }
-  const output = found.length > 0 ? { ...result.output, packages: found } : result.output;
+  const onPage = found.length > 0 ? [] : result.output.packages.filter((pkg) => pkg.packageId === asked.pageId);
+  const kept = found.length > 0 ? found : onPage;
+  const output = kept.length > 0 ? { ...result.output, packages: kept } : result.output;
   const matching = found.length > 0 ? ` matching “${named}”` : "";
   const compared = output.packages.filter((pkg) => pkg.status === "available");
   const unknown = output.packages.filter((pkg) => pkg.status === "unavailable");
@@ -204,22 +207,26 @@ function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "non
   const report = reportNotes(output.unavailableReason, unknown);
   const sales = output.unmappedCount === null ? [SALES_UNCHECKED]
     : output.unmappedCount ? [`${output.unmappedCount} ${output.unmappedCount === 1 ? "sale isn’t" : "sales aren’t"} matched to a wine yet.`] : [];
+  const absent = missed === "" ? [] : [`${truncated ? "Nothing this could read" : "No wine in this comparison"} matches “${missed}”.`];
   const clipped = truncated ? ["This isn’t everything: some records didn’t fit."] : [];
   if (compared.length === 0) {
     if (!output.posIncluded) return NO_SALES_ACCESS;
     const why = conflicted > 0 ? `${truncated ? "None of the wines this could read can be compared" : "The counts can’t be compared"}, because some sales records for this time don’t agree with each other.`
       : `${truncated ? "None of the wines this could read can be compared yet." : "There’s nothing to compare yet."} ${uncovered.length + report.length > 0 ? [...uncovered, ...report].join(" ")
         : TWO_COUNTS_NEEDED}`;
-    return fitReply(why, [...(conflicted > 0 ? [...uncovered, ...report] : []), ...sales, ...clipped], MAX_VARIANCE_REPLY_CHARS);
+    return fitReply(why, [...(conflicted > 0 ? [...uncovered, ...report] : []), ...sales, ...absent, ...clipped], limit);
   }
 
   const known = venueTime(output.openingAt, timeZone) !== null && venueTime(output.cutoff, timeZone) !== null;
   const from = namedVenueTime(output.openingAt, timeZone), to = namedVenueTime(output.cutoff, timeZone);
-  const oneWindow = !compared.some((pkg) => HAS_OWN_COUNTS.test(pkg.label));
+  const windows = new Set(compared.map((pkg) => ownCounts(pkg.label, timeZone)));
+  const oneWindow = windows.size === 1 && windows.has(null);
   const span = !known ? "" : oneWindow ? ` between the counts on ${from} and ${to}` : ` in the report from ${from} to ${to}`;
   const different = compared.filter((pkg) => pkg.varianceMl !== 0)
     .sort((a, b) => a.varianceMl - b.varianceMl);
-  const when = known ? `, from ${from} to ${to}` : "";
+  // Wines that all balance have no line of their own, so the times here have to be the ones they were counted at.
+  const [own] = windows;
+  const when = windows.size === 1 && own !== null ? `, ${own}` : !known ? "" : oneWindow ? `, from ${from} to ${to}` : `, in the report from ${from} to ${to}`;
   const header = different.length === 0
     ? found.length > 0 ? `No difference for “${named}”${truncated ? " in what this could read" : ""}: ${wines(compared.length)} compared${when}.`
       : `${truncated ? "Every wine this could read and compare" : "Everything that could be compared"} matches: ${wines(compared.length)}${when}.`
@@ -227,7 +234,7 @@ function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "non
   const footer = [
     ...report, ...uncovered,
     ...(conflicted > 0 ? [`${wines(conflicted)} couldn’t be compared, because the sales records for ${conflicted === 1 ? "it" : "them"} don’t agree with each other.`] : []),
-    ...sales, ...clipped,
+    ...sales, ...absent, ...clipped,
   ];
 
   const render = (count: number) => {
@@ -237,26 +244,24 @@ function formatVarianceAnswer(result: Exclude<VarianceTurnResult, { status: "non
   };
   let count = Math.min(different.length, MAX_DISPLAYED_PACKAGES);
   const length = ({ body, notes }: ReturnType<typeof render>) => replyLength(body, notes);
-  while (count > 1 && length(render(count)) > MAX_VARIANCE_REPLY_CHARS) count -= 1;
+  while (count > 1 && length(render(count)) > limit) count -= 1;
   const { body, notes } = render(count);
-  return fitReply(body, notes, MAX_VARIANCE_REPLY_CHARS);
+  return fitReply(body, notes, limit);
 }
 
 /** Two-step deterministic variance handler for the guided demo model. */
 export function handleVarianceStep(input: ModelInput): ModelStep {
   const variance = readCurrentTurnVariance(input.messages);
+  const entity = input.context.screen.entity, text = input.messages[latestUserIndex(input.messages)]?.text ?? "";
   if (variance.status === "none") {
     const hasTool = input.tools.some((tool) => tool.name === EXPLAIN_VARIANCE_TOOL);
     if (!hasTool) {
       return { kind: "say", text: "Your account can’t compare counts here. Ask the restaurant’s owner if you need it." };
     }
-    const entity = input.context.screen.entity;
-    // The page's wine is not the answer to a question that names another one.
-    const { words, onPage } = namedWine(input.messages);
-    const toolInput = entity?.kind === "package" && (words === "" || onPage) ? { packageId: entity.id } : {};
+    const toolInput = entity?.kind === "package" && pageWine(text) ? { packageId: entity.id } : {};
     return { kind: "tool", callId: VARIANCE_CALL_ID, name: EXPLAIN_VARIANCE_TOOL, input: toolInput };
   }
-  return { kind: "say", text: formatVarianceAnswer(variance, input.context.place.timezone, namedWine(input.messages).words) };
+  return { kind: "say", text: formatVarianceAnswer(variance, input.context.place.timezone, { text, ...(entity?.kind === "package" ? { pageId: entity.id } : {}) }) };
 }
 
 export const handleVarianceIntent = handleVarianceStep;

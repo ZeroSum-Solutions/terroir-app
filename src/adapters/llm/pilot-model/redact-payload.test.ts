@@ -160,6 +160,7 @@ describe("buildRedactedOutboundPayload & resolveTurnRefs", () => {
             expectedMl: 6750, countedMl: 4500, varianceMl: -2250, attributedMl: -1500, unexplainedMl: -750,
             evidenceIds: [`pos_obs:${IDS.evidenceId}`], unitCost: 88,
             candidates: [{ kind: "unmatched_pour", label: "Unlinked pour", attributedMl: -750, evidenceIds: [IDS.eventId] }],
+            otherCandidates: { count: 3, attributedMl: -750, supplier: "Private" },
           }, { status: "unavailable", label: "Never counted", countedMl: null, varianceMl: null, evidenceIds: [] }],
         }),
         ...toolPair("c-del", "screen_describe_entity", {
@@ -205,6 +206,7 @@ describe("buildRedactedOutboundPayload & resolveTurnRefs", () => {
       expectedMl: 6750, countedMl: 4500, attributedMl: -1500, unexplainedMl: -750,
       evidenceIds: [`pos_obs:${payload.refMap.idToToken.get(IDS.evidenceId)}`],
     });
+    expect(variancePkg.otherCandidates).toEqual({ count: 3, attributedMl: -750 });
     expect(byCall.get("c-var").data.packages[1]).toMatchObject({ status: "unavailable", countedMl: null, varianceMl: null });
     expect(byCall.get("c-del").data.title).toBe("Delivery receipt");
     expect(byCall.get("c-del").data.facts).toEqual([{ label: "packages received", value: 12 }]);

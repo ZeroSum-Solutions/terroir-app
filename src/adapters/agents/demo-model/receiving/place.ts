@@ -26,6 +26,14 @@ export function placeIn(text: string, names: readonly (readonly string[])[]): st
   return trailing && !inName(trailing[2]) ? trailing[1].trim() : undefined;
 }
 
+const PLACED_HEAD = new RegExp(`\\b(?:in|into|inside|at|on|from|behind)\\s+(?:(?:the|our|my)\\s+)?(?:[\\p{L}\\p{N}]+\\s+)?(${NOUN})\\b(?:\\s+(\\d+|[\\p{L}]+))?`, "giu");
+/** The text without "in the cellar", unless a wine is called that: "in Cellar Reserve". */
+export const withoutPlaces = (text: string, names: readonly (readonly string[])[]) => text.replace(PLACED_HEAD, (whole, noun: string, next: string | undefined) => {
+  const held = (words: string) => names.some((name) => holdsPhrase(name, foldWords(words)));
+  if (next === undefined) return " ";
+  return held(`${noun} ${next}`) ? whole : ` ${/^\d+$/.test(next) ? "" : next}`;
+});
+
 export const placeRefused = (place: string, whole = false) =>
   `Every delivery is recorded in Venue stock when you confirm it, so “${place}” can’t be used here. No delivery was prepared. To record it in Venue stock, say ${whole ? "the whole delivery" : "it"} again without “${place}”.`;
 

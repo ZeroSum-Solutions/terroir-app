@@ -161,6 +161,11 @@ function projectVarianceData(data: Obj, registry: RefRegistry, scrub: Scrubber):
           return co;
         });
       }
+      if (isRecord(pkg.otherCandidates)) {
+        const others: Obj = {};
+        for (const k of ["count", "attributedMl"]) copyPrimitive(others, pkg.otherCandidates, k, scrub);
+        item.otherCandidates = others;
+      }
       if (Array.isArray(pkg.citations)) item.citations = asArray(pkg.citations).filter(isRecord).map((c) => projectCitation(c, registry, scrub));
       return item;
     });
