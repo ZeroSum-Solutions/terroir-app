@@ -464,7 +464,7 @@ describe("restaurant setup", () => {
     expect(requestWorkspaceNavigation("/pilot/service")).toBe(true);
     await act(async () => button(container, "Save 1 wine").click());
     await act(async () => { expect(requestWorkspaceNavigation("/pilot/service")).toBe(false); });
-    expect(container.querySelector("[role=alert]")?.textContent).toContain("still being saved");
+    expect(container.querySelector("[role=alert]")?.textContent).toBe("Your wines are still being saved. Wait for the result.");
   });
 
   it("holds the page while a wine is half typed beside a pasted list, and says so where it was typed", async () => {

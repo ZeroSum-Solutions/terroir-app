@@ -47,7 +47,7 @@ export function WineEntry({ account, businessId, venueId, venueName, cleared, on
   const [typing, setTyping] = useState(false);
   const { reason, show } = useHeldReason();
   useLeaveGuard(busy || draft.review.length > 0 || draft.paste.trim() !== "", () => {
-    if (busy) { setMessage("Your wines are still being saved. You can leave when that finishes."); show(); return true; }
+    if (busy) { setMessage("Your wines are still being saved. Wait for the result."); show(); return true; }
     // The half-typed wine says why itself, and comes first.
     if (typing) return true;
     if (readDraft(account, slot) === JSON.stringify(draft)) return false;
