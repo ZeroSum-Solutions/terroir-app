@@ -3,7 +3,7 @@ import { bottle, id, scope } from "@/domains/custody/fixtures.test-helper";
 import { historyEvent, historyFixture } from "@/domains/custody/bottle-history.test-helper";
 import type { BottleHistoryEvent } from "@/domains/custody/bottle-history";
 import type { ReceivingDb } from "./receiving-catalog";
-import { projectBottleHistoryEvent, readBottleHistory } from "./bottle-history";
+import { BottleHistoryUnavailable, projectBottleHistoryEvent, readBottleHistory } from "./bottle-history";
 const raw = (event = historyEvent()) => ({ id: event.eventId, operation_key: event.operationKey, owner_tenant_id: scope.tenantId, venue_id: scope.venueId,
   bottle_id: event.bottleId, lot_id: event.lotId, custody_location_id: event.custodyLocationId, event_kind: event.kind, actor_ref: event.actorRef,
   before_state: event.before, after_state: event.after, occurred_at: event.occurredAt, recorded_at: event.recordedAt, reverses_event_id: event.reversesEventId });
@@ -99,5 +99,28 @@ describe("narrow authenticated bottle history read", () => {
     const first = await readBottleHistory(fixture([[raw()]]).client, id(90), scope, bottle.bottleId);
     const reloaded = await readBottleHistory(fixture([historyFixture().events.map(raw)], { grants: [] }).client, id(90), scope, bottle.bottleId);
     expect(first.events).toHaveLength(1); expect(reloaded.events).toHaveLength(2); expect(reloaded.canService).toBe(false);
+  });
+});
+
+describe("a bottle history that cannot be read", () => {
+  it("names itself and keeps the database error that caused it", async () => {
+    const down = { code: "57014", message: "canceling statement" };
+    const failures: [ReceivingDb, string, unknown][] = [
+      [fixture([], { error: down }).client, "history_bottle_unavailable", down],
+      [fixture([[]], { rpcErrorAt: 0 }).client, "history_read_unavailable", { code: "42501", message: "revoked/private" }],
+    ];
+    for (const [client, message, cause] of failures) {
+      const error = await readBottleHistory(client, id(1), scope, bottle.bottleId).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(BottleHistoryUnavailable);
+      expect(error).toMatchObject({ name: "BottleHistoryUnavailable", message, cause });
+    }
+  });
+
+  it("keeps the reading fault as the cause when a row has the wrong shape, and has no cause when nothing else failed", async () => {
+    const misread = await readBottleHistory(fixture([], { bottle: { id: "not a bottle" } }).client, id(1), scope, bottle.bottleId).catch((caught: unknown) => caught);
+    expect(misread).toMatchObject({ name: "BottleHistoryUnavailable", cause: { name: "ZodError" } });
+    const foreign = await readBottleHistory(fixture([[{ ...raw(), venue_id: id(99) }]]).client, id(1), scope, bottle.bottleId).catch((caught: unknown) => caught);
+    expect(foreign).toMatchObject({ name: "BottleHistoryUnavailable", message: "history_scope_mismatch" });
+    expect(foreign).not.toHaveProperty("cause");
   });
 });
