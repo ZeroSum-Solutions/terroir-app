@@ -137,8 +137,8 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
   }
   if (load.kind === "unavailable") {
     return (
-      <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card bg-surface p-lg">
-        <p className="text-control text-ink">Today can&apos;t load right now. Nothing has changed.</p>
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-risk-ink/35 bg-risk-wash p-lg text-risk-ink">
+        <p className="text-control">Today can&apos;t load right now. Nothing has changed.</p>
         <PressButton size="sm" onClick={refresh}>Try again</PressButton>
       </div>
     );
@@ -174,8 +174,8 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
   return (
     <div className="flex min-w-0 flex-col gap-lg">
       {load.stale ? (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card bg-surface p-lg">
-          <p className="text-control text-ink">Today couldn&apos;t refresh. This is the list from before, and anything you typed is still here.</p>
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-sm rounded-card border border-risk-ink/35 bg-risk-wash p-lg text-risk-ink">
+          <p className="text-control">Today couldn&apos;t refresh. This is the list from before, and anything you typed is still here.</p>
           <PressButton size="sm" onClick={refresh}>Retry</PressButton>
         </div>
       ) : null}
@@ -183,7 +183,8 @@ export function TodayClient({ initialScope, openedId }: { initialScope?: VenueSe
         scope={load.scope}
         text={load.stale ? "This list may be out of date." : summaryText(waitingReceiving, waitingCounts, countsLoaded, partial)}
         partial={partial}
-        waiting={load.stale || waitingReceiving + waitingCounts > 0}
+        waiting={waitingReceiving + waitingCounts > 0}
+        stale={load.stale === true}
         countsLoaded={countsLoaded || load.stale === true}
         onRetry={refresh}
       />

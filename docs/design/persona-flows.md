@@ -69,5 +69,7 @@ tasting note, so the screen says nothing about them.
 |---|---|---|
 | Choose how to start | 5 taps, 3 steps | 1 tap, 1 step |
 
-The second and third steps asked for a goal that changed nothing. The choice can be
-changed any time under Personalize. It never grants permission.
+"I work with wine" opens the first screen the person may use: Service, then Receive,
+then Count, then Today. A goal saved earlier, such as counting, still opens its own
+screen while the person may use it. The choice can be changed any time under
+Personalize. It never grants permission.

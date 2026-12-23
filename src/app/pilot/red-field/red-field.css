@@ -16,6 +16,16 @@
   /* The edge of a control: at least 3:1 on both grounds. */
   --rf-edge: #767672;
   --rf-display: "Funnel Display", ui-sans-serif, system-ui, sans-serif;
+  /* The app's light tokens, so its shared parts stay readable here in dark mode too. The same values as :root in globals.css. */
+  --t-primary: #e4290f; --t-primary-hover: #000000; --t-accent: #000000; --t-mark: #000000; --t-focus: #000000; --t-canvas: #e5e5e2;
+  --t-surface: #ffffff; --t-surface-raised: #f4f4f2; --t-surface-sunken: #dcdcd8; --t-wash: #e5e5e2; --t-ink: #000000; --t-ink-soft: #3d3b3a;
+  --t-grey: #5a5856; --t-ink-disabled: #6b6967; --t-rule: #d2d2ce; --t-rule-strong: #b4b4b0; --t-edge: #737370; --t-seal-ink: #ffffff;
+  --t-ready: #006b35; --t-ready-wash: #e6f5ed; --t-ready-ink: #006b35; --t-hold: #2457c0; --t-hold-wash: #e8f0fe; --t-hold-ink: #2457c0;
+  --t-peak-wash: #dcdcd8; --t-peak-ink: #000000; --t-risk-wash: #f0a9b4; --t-risk-ink: #000000; --t-window-ramp-start: #dcdcd8;
+  --t-window-marker: #000000; --t-card-highlight: transparent; --t-surface-inverse: #000000; --t-on-inverse: #ffffff; --t-scrim: rgba(0, 0, 0, 0.6);
+  --t-glass: rgba(255, 255, 255, 0.82); --t-glass-solid: #ffffff; --t-glass-edge: rgba(0, 0, 0, 0.06); --t-glass-shadow: rgba(0, 0, 0, 0.14);
+  --t-shadow-card: none; --t-shadow-glass: 0 8px 30px rgba(0, 0, 0, 0.14); --t-btn-glass-bg: #ffffff; --t-btn-glass-shadow: none; --t-lit: #e4290f;
+  --t-risk-fill: #000000; --t-risk-fill-hover: #3d3b3a; --t-on-risk: #ffffff;
   color-scheme: light;
   background: var(--rf-field);
   color: var(--rf-ink);

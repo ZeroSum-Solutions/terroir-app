@@ -205,6 +205,9 @@ describe("fluid component interactions", () => {
     const complete = vi.fn();
     const { container } = await mount(<PersonaOnboarding onComplete={complete} />);
     expect(document.activeElement).toBe(container.querySelector("h1"));
+    expect(document.activeElement?.className).toContain("focus-ring"); expect(document.activeElement?.className).not.toContain("outline-none");
+    // Tailwind moves with the `translate` property, which `transform: none` does not stop.
+    for (const row of container.querySelectorAll("button")) expect(row.className).not.toMatch(/(^|\s)hover:-?translate/u);
     expect(complete).not.toHaveBeenCalled();
     await click(container.querySelector<HTMLButtonElement>('[data-mode="collector"]')!);
     expect(complete).toHaveBeenCalledExactlyOnceWith({ version: 1, mode: "collector", goal: "browse" });

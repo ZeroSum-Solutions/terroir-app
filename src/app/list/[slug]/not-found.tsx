@@ -27,7 +27,7 @@ export default function PublicWineListNotFound() {
       </p>
       <p className="mt-2xl text-[12px] text-grey">
         Powered by{" "}
-        <span className="font-serif font-medium text-primary">Terroir</span>
+        <span className="font-serif font-medium text-ink">Terroir</span>
       </p>
     </main>
   );

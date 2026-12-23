@@ -8,9 +8,9 @@ import { workspaceHref, workspaceKey, type WorkspaceContext } from "@/domains/pe
 import { requestWorkspaceNavigation } from "@/lib/pilot/navigation-events";
 import { RecoveryOverview } from "./recovery-overview";
 
-const TITLE = "font-serif text-[clamp(2.75rem,13vw,4.5rem)] font-extrabold leading-[0.95] tracking-[-0.03em] text-balance break-words text-ink outline-none!";
+const TITLE = "font-serif text-[clamp(2.75rem,13vw,4.5rem)] font-extrabold leading-[0.95] tracking-[-0.03em] text-balance break-words text-ink focus-ring";
 const LIST = "mt-2xl divide-y divide-rule-strong border-y border-rule-strong";
-const ROW = "flex min-h-[76px] w-full items-center break-words py-sm text-left font-serif text-[1.75rem] font-bold leading-[1.05] tracking-tight text-ink transition-transform hover:translate-x-2 motion-reduce:transform-none focus-ring lg:text-4xl";
+const ROW = "flex min-h-[76px] w-full items-center break-words py-sm text-left font-serif text-[1.75rem] font-bold leading-[1.05] tracking-tight text-ink transition-transform motion-safe:hover:translate-x-2 focus-ring lg:text-4xl";
 
 /** The place, and what can be done there. Switching place and what opens first live in the header. */
 export function WorkspaceHome({ contexts, current, headingRef, submitting, signOut, choose }: { contexts: WorkspaceContext[]; current: WorkspaceContext | null; headingRef: RefObject<HTMLHeadingElement | null>; submitting: boolean; signOut: () => void; choose: (context: WorkspaceContext) => void }) {
@@ -24,6 +24,7 @@ export function WorkspaceHome({ contexts, current, headingRef, submitting, signO
   </section>;
   return <div>
     <h1 className={TITLE} ref={headingRef} tabIndex={-1}>{current.kind === "business" ? current.venueName : current.tenantName}</h1>
+    {current.kind === "business" ? <p className="mt-sm break-words text-control text-ink-soft">{current.tenantName}</p> : null}
     <nav aria-label="What you can do here" className={LIST}>{homeActions(current, preference).map((action) => {
       const href = workspaceHref(action.path, current);
       return <Link key={action.path} href={href} onClick={(event) => { if (!requestWorkspaceNavigation(href)) event.preventDefault(); }} className={ROW}>{action.label}</Link>;

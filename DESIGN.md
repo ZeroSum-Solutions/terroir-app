@@ -216,4 +216,4 @@ sample data from real records. Record each third-party source in `NOTICE.md`.
 - `src/components/terroir-ui/`: shared primitives, motion and the mark.
 - `src/app/pilot/red-field/`: large-figure screens and the Ask pieces.
 - `src/app/pilot/sample/`: invented wines behind the sample tour.
-- `docs/design/persona-guidelines.md`, `docs/design/component-library.md`.
+- `docs/design/persona-flows.md`: how each person moves through the app.

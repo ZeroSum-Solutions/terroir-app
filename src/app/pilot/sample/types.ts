@@ -1,5 +1,3 @@
-import type { Dispatch, SetStateAction } from "react";
-
 /**
  * Shared contract for the sample cellar tour. The tour keeps its synthetic
  * cellar in memory: its own code makes no request and changes no real stock.
@@ -35,26 +33,3 @@ export type TourWine = {
 };
 
 export type StockAction = "drink" | "pour" | "count" | "open";
-
-export type TourPanelProps = {
-  wines: TourWine[];
-  role: TourRole;
-  currentYear: number;
-  openWine: (id: string) => void;
-  go: (screen: TourScreen) => void;
-  ask: (query?: string) => void;
-  propose: (id: string, action: StockAction, amount: number) => void;
-};
-
-export type CountEntry = { expected: number; value: number; reason: string; submitted?: boolean };
-export type CountEntries = Record<string, CountEntry>;
-
-export type CountPanelProps = TourPanelProps & {
-  entries: CountEntries;
-  setEntries: Dispatch<SetStateAction<CountEntries>>;
-  /** Adds one line to the change log. The only way a panel writes to it. */
-  record: (text: string) => void;
-};
-export type ServicePanelProps = TourPanelProps & { size: number; setSize: (size: number) => void };
-export type WineDetailProps = TourPanelProps & { wine: TourWine; size: number };
-export type AskPanelProps = TourPanelProps & { query: string; remember: (query: string) => void };

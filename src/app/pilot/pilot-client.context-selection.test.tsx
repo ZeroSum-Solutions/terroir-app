@@ -1,11 +1,15 @@
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePilotSessionChange } from "@/lib/pilot/navigation-events";
 import { PERSONA_STORAGE_KEY } from "@/domains/personas/preferences";
 import type { WorkspaceContext } from "@/domains/personas/workspace-context";
-const { push } = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+const { push, address } = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  const address = { query: "", listen: (heard: () => void) => { listeners.add(heard); return () => { listeners.delete(heard); }; }, go: (href: string) => { address.query = href.split("?")[1] ?? ""; for (const heard of listeners) heard(); } };
+  return { address, push: vi.fn((href: string) => { if (href.startsWith("/pilot?")) address.go(href); }) };
+});
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }), useSearchParams: () => new URLSearchParams(useSyncExternalStore(address.listen, () => address.query)) }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: Record<string, unknown>) => createElement("a", props, children as ReactNode) }));
 vi.mock("./home/recovery-overview", () => ({ RecoveryOverview: () => <p>Read-only recovery</p> }));
 const { PilotClient } = await import("./pilot-client");
@@ -13,7 +17,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")
 const personal: WorkspaceContext = { kind: "personal", tenantId: id(1), tenantName: "Private cellar", venueId: null, capabilities: { collection: true, service: false, receive: false, correct: false, count: false } };
 const venue: WorkspaceContext = { kind: "business", tenantId: id(2), tenantName: "Business", venueId: id(3), venueName: "Dining room", capabilities: { collection: false, service: true, receive: true, correct: false, count: false } };
 const roots: Root[] = [];
-beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); push.mockReset(); });
+beforeEach(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); push.mockClear(); address.query = ""; });
 afterEach(async () => { for (const root of roots.splice(0)) await act(async () => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); localStorage.clear(); });
 async function mount() { const container = document.createElement("div"); document.body.append(container); const root = createRoot(container); roots.push(root); await act(async () => root.render(<PilotClient />)); return container; }
 const ready = (contexts: WorkspaceContext[]) => Response.json({ contexts });
@@ -34,6 +38,20 @@ describe("capability-aware pilot home", () => {
     const href = container.querySelector<HTMLAnchorElement>('a[href^="/pilot/receiving"]')!.href;
     expect(href).toContain(`businessId=${venue.tenantId}`); expect(href).toContain(`venueId=${venue.venueId}`);
     expect(document.activeElement?.textContent).toBe("Dining room");
+    expect(document.activeElement?.classList.contains("focus-ring")).toBe(true); expect(document.activeElement?.className).not.toContain("outline-none");
+  });
+  it("puts the chosen workspace in the address, where the header reads it, and follows a switch made there", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready([venue, personal]))); const container = await mount();
+    await act(async () => button(container, "Dining room · Business").click());
+    expect(push).toHaveBeenCalledExactlyOnceWith(`/pilot?businessId=${venue.tenantId}&venueId=${venue.venueId}`);
+    await act(async () => address.go(`/pilot?tenantId=${personal.tenantId}`));
+    expect(container.querySelector("h1")?.textContent).toBe("Private cellar"); expect(container.querySelector('a[href^="/pilot/service"]')).toBeNull();
+  });
+  it("names the business beside the venue, so two dining rooms can be told apart", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready([venue]))); const container = await mount();
+    expect(container.querySelector("h1")?.textContent).toBe("Dining room"); expect(container.querySelector("h1 + p")?.textContent).toBe("Business");
+    const hover = container.innerHTML.match(/[^\s"]*hover:translate-x-2/g) ?? [];
+    expect(hover.length).toBeGreaterThan(0); expect(hover.every((name) => name.startsWith("motion-safe:"))).toBe(true);
   });
   it("never grants a denied capability through presentation preferences", async () => {
     localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify({ version: 1, mode: "service", serviceRole: "owner", goal: "reconcile" }));

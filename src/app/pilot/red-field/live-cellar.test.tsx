@@ -61,3 +61,24 @@ it("gives a way to refresh, not a number, when the records disagree", async () =
   await act(async () => [...container.querySelectorAll("button")].find((item) => item.textContent === "Refresh stock")!.click());
   expect(total(container)).toBe("4");
 });
+
+it("lets the first screen grow, so a short phone scrolls to the buttons instead of losing them", async () => {
+  transport.load.mockResolvedValue({ kind: "loaded", data: stock(4) });
+  const hero = (await mount(<LiveCellar />)).querySelector("h1")!.parentElement!;
+  expect(hero.className).toContain("min-h-");
+  expect(hero.className).not.toMatch(/(^|[\s:])h-|overflow-hidden/);
+  const card = hero.lastElementChild!;
+  expect(card.querySelectorAll("a").length).toBeGreaterThan(0);
+  expect(card.className).not.toMatch(/(^|[\s:])absolute/);
+});
+it("shows where focus lands, and holds the racks still for reduced motion", async () => {
+  transport.load.mockResolvedValue({ kind: "loaded", data: stock(4) });
+  const container = await mount(<LiveCellar />);
+  expect(container.querySelector("h1")!.className).not.toContain("outline-none");
+  const hovers = [...container.querySelectorAll("[class*='group-hover:']")].flatMap((item) => item.getAttribute("class")!.split(" ")).filter((name) => /group-hover:.*(translate|scale)/.test(name));
+  expect(hovers.length).toBeGreaterThan(0);
+  expect(hovers.every((name) => name.startsWith("motion-safe:"))).toBe(true);
+  await act(async () => container.querySelector<HTMLButtonElement>("button.group, .group button, button[class*='group']")!.click());
+  expect(document.activeElement?.tagName).toBe("H2");
+  expect(document.activeElement?.className).not.toContain("outline-none");
+});
