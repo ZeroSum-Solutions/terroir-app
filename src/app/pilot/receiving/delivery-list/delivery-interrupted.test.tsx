@@ -114,6 +114,19 @@ describe("going on after a lost answer", () => {
   });
 });
 
+describe("a refusal that comes back late", () => {
+  it("never opens a row again that another window has sent and recorded meanwhile", async () => {
+    let refuse = () => {}; const late = new Promise<Response>((resolve) => { refuse = () => resolve(Response.json({ message: "Check the product, quantity and reference, then try again." }, { status: 400 })); });
+    let first = true; vi.mocked(fetch).mockImplementation((url, init) => { if (init?.method !== "POST" || !first || String(url).includes("/match")) return server(url, init); first = false; return late; });
+    await load(invoice); await checkAll(); await click("Save 3 wines to stock"); const window1 = { root, container };
+    // The second window sends the same receipt. It is recorded, but the answer is lost.
+    answers = ["lost"]; await mount(); await click("Paste a delivery list"); await click("Send row 2 again"); expect(stock.size).toBe(1); await act(async () => root.unmount()); container.remove();
+    ({ root, container } = window1); refuse(); await settle();
+    expect(outcome()).toContain("An earlier try may already be in stock."); expect(outcome()).not.toContain("Nothing was added to stock"); expect(text()).toContain("1 waiting for an answer");
+    await reload(); await click("Send row 2 again"); expect(posts[1]).toEqual(posts[0]); expect(wineCount(1)).toBe(1);
+  });
+});
+
 describe("a count that may be cases", () => {
   it("fills nothing in and reminds the person when the description says case", async () => {
     await load("Description,Qty,Invoice\nExample Estate River Red 2019 Case,2,INV-7\nExample Estate Hill White 2019,6,INV-7");

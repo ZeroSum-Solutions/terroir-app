@@ -180,10 +180,10 @@ describe("a delivery the server or the list says no to", () => {
     await click("Send row 3 again, then save the other 1");
     expect([...stock.values()].map((body) => body.packageId)).toEqual([id(402), id(403)]); expect(text()).toContain("2 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet");
   });
-  it.each([["invalid", "Check the product, quantity and reference"], ["not approved", "This wine is no longer approved"]] as const)("opens row 3 again when it is refused as %s, saves the others, and stays open after a reload", async (kind, words) => {
-    answers = [null, kind]; await load(invoice); await checkAll(); await click("Save 3 wines to stock");
+  it("opens row 3 again when its wine is no longer approved, saves the others, and stays open after a reload", async () => {
+    answers = [null, "not approved"]; await load(invoice); await checkAll(); await click("Save 3 wines to stock");
     expect(posts).toHaveLength(3); expect([...stock.values()].map((body) => body.packageId)).toEqual([id(401), id(403)]);
-    expect(outcome()).toContain("2 wines saved to stock. Row 3 was not saved: "); expect(outcome()).toContain(words); expect(outcome()).toContain("Nothing was added to stock for it"); expect(outcome()).not.toContain("may already be in stock");
+    expect(outcome()).toContain("2 wines saved to stock. Row 3 was not saved: "); expect(outcome()).toContain("This wine is no longer approved"); expect(outcome()).toContain("Nothing was added to stock for it"); expect(outcome()).not.toContain("may already be in stock");
     const open = async () => { expect(text()).toContain("2 saved · 0 none accepted · 0 waiting for an answer · 1 not saved yet"); expect(find("Match row 3 to a wine")!.disabled).toBe(false); expect(find("Clear this list")!.disabled).toBe(false); };
     await open(); await reload(); await open();
     await tick("Row 3:"); await click("Check 1 wine before saving"); await click("Save 1 wine to stock"); expect(stock.size).toBe(3);

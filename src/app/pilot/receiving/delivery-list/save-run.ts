@@ -50,14 +50,12 @@ function request(row: DeliveryRow, actorUserId: string): { candidate: LookupCand
 }
 
 /**
- * Why a request is proven not to be in stock, or null when it may be. The ledger looks for the key before it looks at
- * the approval, so a withdrawn approval proves it for any request. Invalid details are refused before the ledger is
- * asked, so they prove it only for a request that was never sent before.
+ * What to say when a request is proven not to be in stock, or null when it may be. The ledger looks for the key before it
+ * looks at the approval, so a withdrawn approval proves it. Invalid details never do: they are refused before the ledger is
+ * asked, and another try of the same request, also from another window, may have been recorded.
  */
-export function refusal(outcome: SubmitOutcome, sentBefore: boolean): { message: string; rechoose: boolean } | null {
-  if (outcome.kind !== "error") return null;
-  if (outcome.refused === "not_approved") return { message: "This wine is no longer approved for this venue as it was when you chose it. Choose its wine again.", rechoose: true };
-  return outcome.refused === "invalid" && !sentBefore ? { message: outcome.message, rechoose: false } : null;
+export function refusal(outcome: SubmitOutcome): string | null {
+  return outcome.kind === "error" && outcome.refused === "not_approved" ? "This wine is no longer approved for this venue as it was when you chose it. Choose its wine again." : null;
 }
 
 /** Sends a waiting row first, then the others in list order. Returns null when the run stopped being this person's. */
@@ -93,11 +91,11 @@ export async function saveRows(rows: readonly DeliveryRow[], actorUserId: string
     const outcome = await ports.send(kept.submission);
     if (!ports.live()) return null;
     if (outcome.kind === "context") { ports.access(outcome.state); return null; }
-    const no = refusal(outcome, isWaiting(row));
+    const no = refusal(outcome);
     // A row from before the delivery list has no way back to review, so it can only be sent again.
     if (no && row.status !== "legacy_pending") {
-      if (!ports.release(row, no.rechoose)) return stop(row, `${no.message} Nothing was added to stock for it, but this browser couldn’t open the row for changes again.`, true);
-      refused.push({ sourceRow: row.sourceRow, message: no.message });
+      if (!ports.release(row, true)) return stop(row, `${no} Nothing was added to stock for it, but this browser couldn’t open the row for changes again.`, true);
+      refused.push({ sourceRow: row.sourceRow, message: no });
       continue;
     }
     if (outcome.kind === "conflict" || outcome.kind === "error" && outcome.refused) {

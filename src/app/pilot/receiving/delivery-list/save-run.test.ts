@@ -71,10 +71,15 @@ describe("saving a delivery row by row", () => {
   });
   const refusing = (n: number, refused: "invalid" | "not_approved") => { const world = setup(), answer = world.ports.send;
     world.ports.send = async (submission) => submission.operationKey === id(200 + n) ? { kind: "error", message: "Check the product.", refused } : answer(submission); return world; };
-  it.each(["invalid", "not_approved"] as const)("opens a first request refused as %s again, and saves the others", async (refused) => {
-    const { ports, sent, steps } = refusing(3, refused);
-    expect(await run([row(2), row(3), row(4)], ports)).toMatchObject({ saved: 2, refused: [{ sourceRow: 3, message: refused === "invalid" ? "Check the product." : expect.stringContaining("no longer approved") }], stopped: null });
+  it("opens a first request again when its approval is gone, and saves the others", async () => {
+    const { ports, sent, steps } = refusing(3, "not_approved");
+    expect(await run([row(2), row(3), row(4)], ports)).toMatchObject({ saved: 2, refused: [{ sourceRow: 3, message: expect.stringContaining("no longer approved") }], stopped: null });
     expect(sent.map((item) => item.operationKey)).toEqual([id(202), id(204)]); expect(steps.filter((step) => step.startsWith("release"))).toEqual(["release 3"]);
+  });
+  it("keeps a first request that is refused as invalid, because another window may have sent it too", async () => {
+    const { ports, sent, steps } = refusing(3, "invalid");
+    expect(await run([row(2), row(3), row(4)], ports)).toMatchObject({ saved: 1, refused: [], stopped: { sourceRow: 3, stuck: true, message: "Check the product. An earlier try may already be in stock." } });
+    expect(sent.map((item) => item.operationKey)).toEqual([id(202)]); expect(steps).not.toContain("release 3");
   });
   it("opens a waiting row again when its approval is gone, but not when its details are refused", async () => {
     const gone = refusing(3, "not_approved");
@@ -93,16 +98,15 @@ describe("saving a delivery row by row", () => {
     const goOn = vi.fn(async () => false), fresh = setup({ goOn }); await run([row(2)], fresh.ports); expect(goOn).not.toHaveBeenCalled(); expect(fresh.sent).toHaveLength(1);
   });
   it("takes the wine away only from a row whose approval is gone", async () => {
-    for (const [refused, rechoose] of [["not_approved", true], ["invalid", false]] as const) {
-      const { ports } = refusing(3, refused), release = vi.fn(() => true); await run([row(3)], { ...ports, release }); expect(release).toHaveBeenCalledWith(expect.objectContaining({ sourceRow: 3 }), rechoose);
-    }
+    const gone = vi.fn(() => true), unsent = vi.fn(() => true); await run([row(3)], { ...refusing(3, "not_approved").ports, release: gone }); expect(gone).toHaveBeenCalledWith(expect.objectContaining({ sourceRow: 3 }), true);
+    await run([row(3)], { ...setup({ keep: () => null }).ports, release: unsent }); expect(unsent).toHaveBeenCalledWith(expect.objectContaining({ sourceRow: 3 }));
   });
   it("never opens a row from before the delivery list again", async () => {
     const { ports, steps } = refusing(3, "not_approved");
     expect(await run([{ ...waiting(3), status: "legacy_pending" }], ports)).toMatchObject({ refused: [], stopped: { sourceRow: 3, stuck: false } }); expect(steps).not.toContain("release 3");
   });
   it("stops when a refused row can't be opened again", async () => {
-    const { ports, sent } = refusing(2, "invalid"); ports.release = () => false;
+    const { ports, sent } = refusing(2, "not_approved"); ports.release = () => false;
     expect(await run([row(2), row(3)], ports)).toMatchObject({ refused: [], stopped: { sourceRow: 2, unkept: true, message: expect.stringContaining("Nothing was added to stock") } }); expect(sent).toEqual([]);
   });
   it("opens the row again when its copy can't be kept, because nothing was sent", async () => {

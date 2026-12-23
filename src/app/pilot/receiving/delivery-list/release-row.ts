@@ -29,13 +29,13 @@ export function reopenRow(scope: PilotScopeView, delivery: Rows, row: { id: stri
 /**
  * For a single receipt without a cost: when the answer proves that nothing is in stock because the wine is no longer approved, opens
  * its row in the entry form again, without the wine. Null for every other answer: the receipt then has to stay as it was sent.
- * It is always judged as sent before, so invalid details never open it. A row from before the delivery list can't be opened.
+ * Invalid details never open it. A row from before the delivery list can't be opened.
  */
 export function rechooseRefused(scope: PilotScopeView, delivery: Pick<ReturnType<typeof useDeliveryReview>, "changeRows" | "keptRows" | "select">, operationKey: string,
   outcome: SubmitOutcome, cleared: () => void): { opened: boolean; message: string } | null {
-  const no = refusal(outcome, true), row = delivery.keptRows().find((item) => item.operationKey === operationKey);
+  const no = refusal(outcome), row = delivery.keptRows().find((item) => item.operationKey === operationKey);
   if (!no || row?.status !== "prepared") return null;
-  const opened = releaseRow(scope, delivery, row, cleared, no.rechoose) && delivery.select(row.id);
-  return { opened, message: `Nothing was added to stock. ${opened ? `${no.message} Your invoice number and quantities are kept.`
+  const opened = releaseRow(scope, delivery, row, cleared, true) && delivery.select(row.id);
+  return { opened, message: `Nothing was added to stock. ${opened ? `${no} Your invoice number and quantities are kept.`
     : "This wine is no longer approved for this venue, but this browser couldn’t open the receipt for changes. Reload this page before going on."}` };
 }
