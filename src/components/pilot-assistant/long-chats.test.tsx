@@ -46,6 +46,16 @@ describe("a chat longer than one read", () => {
     expect(sheet.text()).not.toContain("couldn’t be loaded");
   });
 
+  it("doesn't offer a lost question again when its turn may be among those not shown", async () => {
+    sheet.server.turn.mockImplementationOnce(() => jsonResponse({ message: "Down." }, 503));
+    await sheet.ask("Receive six.");
+    // It arrived as turn 121, and another tab asked 60 more since.
+    hold(CHAT, 181);
+    await sheet.click("Reload chat");
+    expect(sheet.input().value).toBe("");
+    expect(sheet.text()).toContain("Your last question may be among the earlier ones.");
+  });
+
   it("says nothing of the kind in a short chat", async () => {
     await sheet.openPast(OTHER);
     expect(sheet.text()).not.toContain("earlier question");

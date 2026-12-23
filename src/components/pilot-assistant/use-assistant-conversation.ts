@@ -16,7 +16,7 @@ import { alsoAlone, askedIn, findOpen, goneFrom, heldBefore, leaveBehind, mayBeT
 import { findStoppedTurn } from "./stopped-turn";
 import { entriesFromReload, entryFromTurnResponse, withEntry } from "./thread-entries";
 import {
-  ANSWERED_BEFORE, LEFT_UNCHECKED, NOT_CHECKED, NOT_FOUND, OTHER_CAME_FIRST, stillFinishing, type RemovedEntity, type TurnAttempt,
+  ANSWERED_BEFORE, LEFT_UNCHECKED, MAY_BE_EARLIER, NOT_CHECKED, NOT_FOUND, OTHER_CAME_FIRST, stillFinishing, type RemovedEntity, type TurnAttempt,
 } from "./turn-attempt";
 import { useCurrentDecisions } from "./use-current-decisions";
 import { useDrafts, type Gone } from "./use-drafts";
@@ -133,6 +133,7 @@ export function useAssistantConversation(params: {
     setNextTurn(chat.conversation.lastTurn + 1);
     setEntries(() => entriesFromReload(chat.conversation.id, chat.turns, asOf, proposals));
     settled.answered.forEach(answered);
+    if (settled.earlier) setNotice(MAY_BE_EARLIER);
     // Nothing else tells the page: the answer that would have said so was cut off.
     if (noteRead(waitingRef.current, chat, asked)) announce();
   }

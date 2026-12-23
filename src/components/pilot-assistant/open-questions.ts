@@ -99,13 +99,22 @@ export function notFound(open: readonly OpenQuestion[], attempt: TurnAttempt, se
  * read that finds it still takes its words out of the box. It is let go once
  * something else has its number.
  *
+ * One from before the turns that were read can't be told: `earlier` then says so,
+ * and its words leave the box, since it may well be there.
+ *
  * A failed one gives its words back, unless something may have been prepared.
  */
-export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversationData, startKey?: string): { open: OpenQuestion[]; answered: TurnAttempt[]; taken: Gone[] } {
+export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversationData, startKey?: string): { open: OpenQuestion[]; answered: TurnAttempt[]; taken: Gone[]; earlier: boolean } {
   const id = chat.conversation.id, taken: Gone[] = [], answered: TurnAttempt[] = [];
+  let earlier = false;
   const left = open.flatMap((item): OpenQuestion[] => {
     if (!askedIn(item.attempt, { id, startKey })) return [item];
     const stored = chat.turns.find((turn) => turn.turn === item.attempt.turn && turn.personText === item.attempt.message);
+    if (!stored && item.attempt.turn < (chat.turns[0]?.turn ?? 0)) {
+      taken.push(goneFrom(item.attempt));
+      earlier = true;
+      return [];
+    }
     if (!stored) return item.attempt.turn > chat.conversation.lastTurn ? [{ attempt: item.attempt, sentAt: item.sentAt, unsure: false, held: false }] : [];
     if (stored.status === "failed" && stored.replyText !== TURN_UNSURE_TEXT) return [];
     taken.push(goneFrom(item.attempt));
@@ -117,7 +126,7 @@ export function settleWith(open: readonly OpenQuestion[], chat: ReloadConversati
     if (item.refused) return [];
     return [{ sentAt: item.sentAt, unsure: true, held: true, attempt: { ...item.attempt, conversationId: id, startKey: undefined, removed: item.unsure ? item.attempt.removed : null } }];
   });
-  return { open: left, answered, taken };
+  return { open: left, answered, taken, earlier };
 }
 
 /**

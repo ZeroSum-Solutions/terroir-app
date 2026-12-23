@@ -25,6 +25,9 @@ export const NOT_CHECKED: ThreadNotice = {
 export const LEFT_UNCHECKED: ThreadNotice = {
   message: "We couldn’t check how your last question in the other chat ended. Look in Past chats before you ask it again.", action: null,
 };
+export const MAY_BE_EARLIER: ThreadNotice = {
+  message: "Your last question may be among the earlier ones. Look there before you ask it again.", action: null,
+};
 export const OTHER_CAME_FIRST: ThreadNotice = {
   message: "Another question was asked in this chat first, so yours wasn’t asked. It’s back in the message box.", action: null,
 };
