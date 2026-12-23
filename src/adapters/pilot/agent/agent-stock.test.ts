@@ -248,6 +248,25 @@ describe("stock_list over the paged stock route", () => {
     expect(await find("-")).toEqual([]);
   });
 
+  it("looks for neighbours inside the wine's name or inside the place, never across the two", async () => {
+    const named = [["Sample", "Wide Open"], ["Quinta", "Reserve"], ["Alpha", "Chablis"]];
+    for (const [index, lot] of venue.lots.entries()) {
+      const [producer_name, wine_name] = named[index] ?? ["Estate", "Cuvee"];
+      lot.identity = { ...lot.identity, producer_name, wine_name, vintage_kind: "year", vintage_year: 2020 };
+    }
+    const { run } = agent(), find = async (query: string) => (await readAll(run, { ...ids, query })).rows;
+    const label = (text: string) => { for (const place of venue.places) place.label = text; };
+    label("Bar B");
+    expect((await find("open bar")).length).toBeGreaterThan(0);
+    expect((await find("open bar")).filter((row) => row.status !== "open")).toEqual([]);
+    label("Open Bar");
+    expect((await find("reserve open")).filter((row) => row.status !== "open")).toEqual([]);
+    expect((await find("open bar")).some((row) => row.status === "sealed")).toBe(true);
+    label("NV Rack");
+    expect(await find("chablis nv")).toEqual([]);
+    expect((await find("nv rack")).length).toBeGreaterThan(0);
+  });
+
   it("finds a place called NV by its whole name", async () => {
     venue.places[0].label = "Rack NV";
     const { run } = agent();

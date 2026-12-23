@@ -126,13 +126,14 @@ const wordsOf = (text: string) => text.toLowerCase().split(/[\s\p{Pd}]+/u).filte
 /**
  * Only what a person can read on the row: an id holds digits, so matching one would answer a vintage with the wrong wine.
  * A status word means the status, and "nv" a wine without a vintage, unless it stands beside another whole word just as
- * the producer, wine and place have them: "open road" finds Open Road and Open-Road, "villa open" not Villa Openheimer.
+ * the wine's name, producer first, or the place has them: "open road" finds Open Road and Open-Road, "villa open" not Villa Openheimer.
  */
 function matchesSearch(item: PagedStockItem, search: readonly string[]): boolean {
   if (search.length === 0) return true;
   const { producerName, wineName, vintageKind, vintageYear } = item.identity;
   const vintage = vintageKind === "non_vintage" ? "nv" : vintageYear !== null ? String(vintageYear) : "";
-  const words = wordsOf([producerName, wineName, item.locationLabel].join("\n")), names = words.join("\n");
+  // The empty word keeps the wine's last word and the place's first from standing beside each other.
+  const words = [...wordsOf(`${producerName} ${wineName}`), "", ...wordsOf(item.locationLabel)], names = words.join("\n");
   const beside = (first: string | undefined, second: string | undefined) => words.some((word, at) => word === first && words[at + 1] === second);
   const tokens = wordsOf(search.join(" "));
   return tokens.length > 0 && tokens.every((token, index) => {
