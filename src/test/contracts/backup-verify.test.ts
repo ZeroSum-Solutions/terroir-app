@@ -232,8 +232,13 @@ describe("backup runbooks", () => {
   const read = (file: string) => readFileSync(resolve(process.cwd(), file), "utf8");
   it("cover both commands and the owner's open decisions, with no hosted id or account", () => {
     const runbook = read("docs/runbooks/backup-restore.md");
-    for (const text of ["scripts/backup/backup-local.mjs", "scripts/backup/backup-verify.mjs", "--recipient-file=", "--identity-file=", "scope_authorizer", "Retention", "Off-site"]) {
+    for (const text of ["pnpm backup:local", "pnpm backup:verify", "--recipient-file=", "--identity-file=", "scope_authorizer", "Retention", "Off-site"]) {
       expect(runbook, text).toContain(text);
+    }
+    // The names in the runbook are real scripts, and each goes through the project's own environment wrapper.
+    const { scripts } = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
+    for (const name of ["backup-local", "backup-verify"]) {
+      expect(scripts[name.replace("-", ":")]).toBe(`bash scripts/local/candidate-env.sh node scripts/backup/${name}.mjs`);
     }
     // The recovery steps repeat the drill's own statement and restore flags.
     const flat = (text: string) => text.replace(/\s+/g, " ");

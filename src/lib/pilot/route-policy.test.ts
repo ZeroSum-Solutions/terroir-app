@@ -366,3 +366,16 @@ it("admits only the exact restaurant setup and team methods", () => {
     expect(classifyPilotRoute(page + "/", "GET")).toBe("denied");
   }
 });
+
+it("admits one method on each exact purchasing, brief, open-age, chat list and delivery match path", () => {
+  const routes = {
+    "/api/pilot/purchasing": "GET", "/api/pilot/brief": "GET", "/api/pilot/stock/open-age": "GET",
+    "/api/pilot/agent/conversations": "GET", "/api/pilot/receiving/match": "POST",
+  };
+  for (const [path, allowed] of Object.entries(routes)) {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      expect(classifyPilotRoute(path, method), `${method} ${path}`).toBe(method === allowed ? "candidate-api" : "denied");
+    }
+    for (const variant of [path + "/", path.toUpperCase(), path + "/export", path + ".csv"]) expect(classifyPilotRoute(variant, allowed), variant).toBe("denied");
+  }
+});

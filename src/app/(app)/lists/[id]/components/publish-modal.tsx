@@ -55,8 +55,9 @@ export function PublishModal({ listId, listName, currentSlug, isPublished, onClo
     paused: unpublishOpen,
   });
 
-  const publicUrl = slug
-    ? `${typeof window !== "undefined" ? window.location.origin : ""}/list/${slug}`
+  // "." and ".." stay as they are when encoded, and a browser would resolve them away from /list.
+  const publicUrl = slug && slug !== "." && slug !== ".."
+    ? `${typeof window !== "undefined" ? window.location.origin : ""}/list/${encodeURIComponent(slug)}`
     : null;
 
   const publish = useCallback(async () => {
