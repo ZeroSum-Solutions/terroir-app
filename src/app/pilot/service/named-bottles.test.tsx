@@ -138,4 +138,16 @@ describe("stock past the cap on the screen", () => {
     expect(container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!.value).toBe("75");
     expect(button("Record pour").disabled).toBe(true);
   });
+  it.each([["the same account", id(90), true], ["another account", id(91), false]])("ends the access check on returning to the tab, for %s", async (_who, actorUserId, kept) => {
+    let large = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("mode=paged") ? new Response("{}", { status: 503 }) : !large ? reply(url, [located(bottle)])
+      : Response.json({ code: "stock_too_large", message: STOCK_TOO_LARGE_MESSAGE, actorUserId, scope }, { status: 413 })));
+    await mount(); large = true;
+    await act(async () => { window.dispatchEvent(new CustomEvent("terroir:session-changed", { detail: { reason: "visibility" } })); });
+    await vi.waitFor(() => expect(container.textContent).toContain("more stock than this screen can load at once"));
+    const card = container.querySelector(`li[data-bottle-id="${bottle.bottleId}"]`);
+    expect(card !== null).toBe(kept);
+    if (card) expect(card.closest("[hidden]")).toBeNull();
+    expect(container.textContent).not.toContain("Check access again");
+  });
 });

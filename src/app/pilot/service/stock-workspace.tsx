@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, useRef, useLayoutEffect, typ
 import { isPilotVisibilityCheck } from "@/lib/pilot/navigation-events";
 import { WorkspaceAccessContext, createWorkspaceAccess } from "./workspace-access";
 import { PressButton } from "@/components/terroir-ui/press-button";
+import { sameScope } from "@/domains/custody/contract";
 import type { StockWorkspace } from "@/domains/custody/stock-read";
 import type { AvailabilityReadState } from "@/domains/custody/availability";
 import { StockBrowserPanel } from "./stock-browser";
@@ -52,7 +53,9 @@ export function StockWorkspaceLoader({ initialScope, children, preserveOnRefresh
       if (controller.signal.aborted || epoch !== access.generation) return;
       setResolved({ identity: requestIdentity, result });
       if (result.kind === "loaded") setLastLoaded({ scopeIdentity, data: result.data });
-      else if (result.kind !== "unavailable" && result.kind !== "too-large") setLastLoaded(null);
+      // This answer names whose stock it is: another account's earlier stock must not stay on screen.
+      else if (result.kind === "too-large") setLastLoaded((last) => last && last.data.actorUserId === result.actorUserId && sameScope(last.data.scope, result.scope) ? last : null);
+      else if (result.kind !== "unavailable") setLastLoaded(null);
     });
     return () => controller.abort();
   }, [selection, scopeIdentity, requestIdentity, access, namedBottles, asked]);
@@ -63,7 +66,8 @@ export function StockWorkspaceLoader({ initialScope, children, preserveOnRefresh
   const failed = current?.kind === "unavailable" || current?.kind === "too-large";
   const data = current?.kind === "loaded" ? current.data
     : (!current || failed) ? retained : undefined;
-  const hidden = request.verifyVisibility && current?.kind !== "loaded";
+  // Stock past the cap is refused only after access is confirmed, so it ends the check as well.
+  const hidden = request.verifyVisibility && current?.kind !== "loaded" && current?.kind !== "too-large";
   const currentGeneration = access.generation;
   useLayoutEffect(() => { access.grant(current?.kind === "loaded"); }, [access, current, currentGeneration]);
   const allowed = current?.kind === "loaded";
