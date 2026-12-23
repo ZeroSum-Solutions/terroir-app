@@ -23,7 +23,7 @@ const RECEIVING: ReadonlyArray<[ProposalErrorCode, number, string]> = [
   ["STOCK_RECEIPT_UNAVAILABLE", 409, "The delivery this recorded is no longer available here."],
   ["STOCK_LOCATION_UNAVAILABLE", 409, "The receiving location for this venue is not available."],
   ["STOCK_ACCOUNT_UNAVAILABLE", 409, "The stock account for this venue is not available."],
-  ["STOCK_REVERSAL_UNAVAILABLE", 409, "Bottles from this receipt were already used, moved or counted, so it cannot be undone. If a confirmed count includes them, undo that count first."],
+  ["STOCK_REVERSAL_UNAVAILABLE", 409, "Bottles from this receipt were already used, moved or counted, so it cannot be undone. If the assistant’s count includes them, undo that count first. If the number in stock is wrong, count them again."],
 ];
 
 const answer = async (code: ProposalErrorCode) => {
