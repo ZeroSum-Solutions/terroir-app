@@ -28,6 +28,8 @@ export const COMP_NOTICE: Record<"confirmed" | "uncertain" | "stale" | "conflict
 };
 export const OTHER_SENT = "Another entry was sent from this device and has no answer yet, or isn’t finished. Settle that one first; this one wasn’t sent.";
 export const TAB_BUSY = "Another tab is sending something, so nothing was sent. Try again in a moment.";
+export const TAB_BUSY_KEPT = "Another tab is busy, so nothing was changed. Try again in a moment.";
+export const TAB_WAITING = "Another tab is busy. This waits for it…";
 export const NOT_KEPT = "This device couldn’t save what it was about to send, so nothing was sent. Free up storage or reload the page, then try again.";
 export const UNREADABLE_SENT = "A saved copy of something sent from this device can’t be read. It may be recorded, so check the bottle’s history before entering it again. Nothing new can be sent until this copy is cleared.";
 

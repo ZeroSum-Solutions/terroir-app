@@ -39,7 +39,7 @@ import { bottleNamer, requestWords } from "./write-off/request-words";
 import { UnansweredEntries } from "./write-off/unanswered-entries";
 import { UnrecordedCheck } from "./write-off/unrecorded-check";
 import { useMarkAfterPour, useServiceSent } from "./write-off/use-service-sent";
-import { COMP_FIRST, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, OPEN_BEHIND, OPEN_UNSAVED, RECORDING_OFF, RECORDING_OFF_KEPT, SETUP_TOO_MANY, UNDO_REFUSED, markWords } from "./write-off/write-off-words";
+import { COMP_FIRST, COMP_PRESS, COMP_UNSENT, COUNTED_SINCE, OPEN_BEHIND, OPEN_UNSAVED, RECORDING_OFF, RECORDING_OFF_KEPT, SETUP_TOO_MANY, TAB_WAITING, UNDO_REFUSED, markWords } from "./write-off/write-off-words";
 
 export const SAVED = "Saved on this device. Not recorded yet.";
 export const NOT_SAVED = "This device couldn’t save the entry, so it can’t be sent yet. Try saving again.";
@@ -83,7 +83,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   /** Entries can't be saved, removed or sent while stock is refreshing or out of date, so no button offers it. */
   const readBehind = readState !== "current";
   const outbox = useServiceSend({ actorUserId, scope: data.scope, editor, operation, accessCurrent, changed: () => kept.changed(), dropForm, tell: setFormNotice });
-  const frozen = operation.pending || operation.busy || storageBlocked || readBehind;
+  const frozen = operation.pending || operation.busy || outbox.waiting || storageBlocked || readBehind;
   /** Without the browser's lock between tabs everything here can be read, and nothing recorded, settled or cleared. */
   const recordingOff = !stockTurnsSupported();
   const baseLocked = frozen || operation.blocked || recordingOff;
@@ -108,13 +108,13 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const finishedEntry = Object.values(form.forms).some(entry => entryRecorded(entry, proof));
   const dirty = draft ? serviceFormMeaningful(draft) && !recorded : false;
   const activeDirty = dirty || operation.pending || !!mark || !!kept.orphans.length;
-  const blocker = markBlocker({ ability: ability.state, readState, editorConflict: !!editor.editor.conflict, storageBlocked, recordingOff, operationBlocked: operation.blocked, otherPending: operation.pending && operation.journal?.request.action !== "comp", placementOpen: placementDirty });
+  const blocker = outbox.waiting ? TAB_WAITING : markBlocker({ ability: ability.state, readState, editorConflict: !!editor.editor.conflict, storageBlocked, recordingOff, operationBlocked: operation.blocked, otherPending: operation.pending && operation.journal?.request.action !== "comp", placementOpen: placementDirty });
   // A refresh that failed leaves the request it followed marked as busy, though nothing is being sent any more.
   const sending = operation.busy && readState !== "stale";
   const afterPour = useMarkAfterPour({ open: mark, stage, busy: sending, readState, blocker, send: markOnTheHouse });
   /** Changes with every confirmed entry, also one from another tab, so lists read before it can say they are behind. */
   const revision = operation.lastConfirmed;
-  const canLeave = stage === "unsent" && !recordingOff && !sending && readState !== "refreshing" && !afterPour.armed;
+  const canLeave = stage === "unsent" && !outbox.waiting && !recordingOff && !sending && readState !== "refreshing" && !afterPour.armed;
   /** Entries whose undo the server has refused while this page is open. */
   const [refusedUndos, setRefusedUndos] = useState<Record<string, string>>({});
   const refusedRequest = operation.refusal?.code === "PHYSICAL_REVERSAL_INVALID" && operation.refusal.operationKey === operation.journal?.request.operationKey ? sent : null;
@@ -274,7 +274,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
   const lastRequest = operation.journal?.request;
   const confirmedMarkWords = operation.journal?.status === "confirmed" && lastRequest?.action === "comp" ? `${lastRequest.command.amountMl} ml pour from ${bottleName(lastRequest.command.bottleId)}, on the house (${markWords(lastRequest.command)})` : "";
   const asked = operation.journal ? requestWords(operation.journal.request, data, bottleRef, sentMark) : "", rejectedRaw = operation.snapshot?.raw ?? null;
-  const recoveryBlocked = recordingOff || operation.blocked || placementDirty || storageBlocked || readBehind;
+  const recoveryBlocked = recordingOff || outbox.waiting || operation.blocked || placementDirty || storageBlocked || readBehind;
   const setupLots = data.lots.filter((lot) => lot.materializedCount === 0 && lot.packageCount > 0);
   return <div className="space-y-lg">
     <header><AvailabilityPanel data={data} refresh={refresh} readState={readState}><h2 className="break-words text-control text-grey">At <span className="font-medium text-ink">{data.context.venueName}</span> · {data.context.businessName}</h2></AvailabilityPanel></header>
@@ -288,7 +288,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
     {canAct && operation.journal?.rejected && operation.snapshot ? <UnrecordedCheck key={operation.snapshot.raw} request={operation.journal.request} words={asked} disabled={operation.busy || recoveryBlocked}
       read={bottleId => readBottleHistory(actorUserId, { actorId, tenantId, venueId }, bottleId)} onFound={async receipt => { await outbox.settleFound(rejectedRaw, receipt); statusRef.current?.focus(); }} onClear={async known => { await outbox.clearUnrecorded(rejectedRaw, known); statusRef.current?.focus(); }} /> : null}
     {mark && markShown && !markOnCard ? markPanel(bottleName(markBottle!)) : null}
-    <UnansweredEntries orphans={kept.orphans} words={({ request, mark: own }) => requestWords(request, data, bottleRef, own)} unreadable={kept.unreadable} disabled={operation.busy || recordingOff} checkDisabled={frozen || operation.blocked || recordingOff || !canAct || placementDirty}
+    <UnansweredEntries orphans={kept.orphans} words={({ request, mark: own }) => requestWords(request, data, bottleRef, own)} unreadable={kept.unreadable} disabled={operation.busy || outbox.waiting || recordingOff} checkDisabled={frozen || operation.blocked || recordingOff || !canAct || placementDirty}
       onCheck={request => void outbox.send(request, { as: "check" })} onClear={() => void outbox.clearUnreadable().then(() => statusRef.current?.focus())} />
     {canAct ? <ServiceBottleList bottles={data.bottles} selected={selected ?? null} hasDraft={dirty && !awaiting} query={query} onQuery={setQuery} setupWaiting={setupLots.length > 0} renderCard={(row) => <ServiceBottleCard key={row.bottle.bottleId} row={row} refText={bottleRef(row.bottle.bottleId)} selected={selectedId === row.bottle.bottleId} canAct={canAct}
       quickDisabled={frozen} recordingOff={recordingOff} undoable={!!reversible && selectedId === row.bottle.bottleId} onPick={chosen => pick(row.bottle.bottleId, chosen)}>
@@ -297,7 +297,7 @@ function ServiceWorkspace({ data, refresh, readState }: { data: StockWorkspace; 
         : <ServiceActionForm key={selectedId} row={selected} draft={draft} recorded={recorded} marked={!!draft && entryMarked(draft, proof)} awaiting={awaiting} stockBehind={stockBehind} locked={locked} busy={operation.busy && !readBehind} undoTarget={reversible} clearDisabled={frozen} onChange={update} onSubmit={() => void submit()} onClear={() => { removeEntry(selected.bottle.bottleId); document.getElementById(`bottle-card-${selectedId}`)?.focus(); }} />}
         <div className="mt-sm"><ActionIsland key={`${selectedId}:${historyFor === selectedId ? history.turn : 0}`} defaultOpen={historyFor === selectedId} label="Bottle history" title="This bottle’s history" dirty={operation.pending}><BottleHistory actorUserId={actorUserId} scope={data.scope} bottleId={selected.bottle.bottleId} shown={selected} revision={revision} refusedUndos={refusedUndos} locked={locked || dirty || finishedEntry} lockedReason={undoLocked} onUndo={undoHistory} /></ActionIsland></div>
       </> : null}</ServiceBottleCard>} /> : null}
-    <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{(!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
+    <p ref={statusRef} tabIndex={-1} role="status" className={`text-control ${formNotice.tone === "risk" ? "text-risk-ink" : "text-ink-soft"}`}>{outbox.waiting ? TAB_WAITING : (!formNotice.urgent && editor.recoveryNotice) || ((recorded || awaiting) && formNotice.message === SAVED ? "" : formNotice.message)}</p>
     <ServiceStorageControls editor={editor} storageBlocked={storageBlocked} disabled={readBehind} onNotice={setFormNotice} />
     <ServiceMore data={data} canAct={canAct} viewOnly={ability.state === "denied"} setupLots={setupLots} setupDisabled={locked || dirty || finishedEntry} setupHint={dirty || finishedEntry ? "Finish or clear the bottle entry above first." : ""} onPrepare={lotId => void prepare(lotId)} onChooseFinished={canAct ? pickFinished : undefined} revision={revision}
       places={{ selected: selected ?? null, choices: canAct ? null : data.bottles.filter(row => row.bottle.status === "sealed"), onChoose: id => pick(id), refText: bottleRef, getServiceWork: editor.getServiceWork, locked: baseLocked || anyServiceDraft, lockedHint: recordingOff ? RECORDING_OFF : anyServiceDraft ? "A bottle entry is still open above. Finish or clear it, or press Done if it’s saved, and then you can change places." : "", onCommitted: refresh, onDirty: setPlacementDirty, needsAttention: placementDirty && (operation.pending || anyServiceDraft) }} />

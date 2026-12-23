@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CustodyScope } from "@/domains/custody/contract";
 import { canonicalPhysicalRequest, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { unresolved } from "@/domains/custody/service-attempts";
@@ -13,9 +13,10 @@ import { operationStorage, type usePhysicalOperation } from "./use-physical-oper
 import type { useServiceEditor } from "./use-service-editor";
 import { bottleCommand, entryIsRecord, entryMatchesCommand } from "./write-off/entry-state";
 import { sentStorage } from "./write-off/use-service-sent";
-import { ALREADY_SENT, COMP_ALREADY_CLOSED, COMP_ALREADY_LEFT, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, NOT_CLEARED, NOT_KEPT, NOT_SENT, OTHER_SENT, RECORDING_OFF, SETTLED_ELSEWHERE, TAB_BUSY, TAB_CHANGED, UNREADABLE_CLEARED, UNREADABLE_SENT } from "./write-off/write-off-words";
+import { ALREADY_SENT, COMP_ALREADY_CLOSED, COMP_ALREADY_LEFT, COMP_LEAVE_FAILED, COMP_LEAVE_LATE, COMP_LEFT, NOT_CLEARED, NOT_KEPT, NOT_SENT, OTHER_SENT, RECORDING_OFF, SETTLED_ELSEWHERE, TAB_BUSY, TAB_BUSY_KEPT, TAB_CHANGED, UNREADABLE_CLEARED, UNREADABLE_SENT } from "./write-off/write-off-words";
 
 const same = (a: PhysicalRequest | undefined, b: PhysicalRequest) => !!a && canonicalPhysicalRequest(a) === canonicalPhysicalRequest(b);
+const SHOW_WAIT_MS = 250;
 /** `new`: a person confirmed it just now. `check`: it was sent before and has no answer. */
 export type SendAs = { as: "new"; mark?: SentMark } | { as: "check" };
 
@@ -33,6 +34,12 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
   // Held for the access it started under: once stock is read again, an answer still on its way no longer holds up a retry.
   const running = useRef<(() => boolean) | null>(null);
   const submitting = () => running.current?.() === true;
+  /** Another tab has kept this one waiting long enough to say so. */
+  const [waiting, setWaiting] = useState(false);
+  async function takeTurn() {
+    const slow = setTimeout(() => setWaiting(true), SHOW_WAIT_MS);
+    try { return await takeStockTurn(actorUserId, scope); } finally { clearTimeout(slow); setWaiting(false); }
+  }
   const risk = (message: string) => tell({ message, tone: "risk" });
 
   async function send(request: PhysicalRequest, how: SendAs): Promise<boolean | void> {
@@ -41,7 +48,7 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
     running.current = lock;
     let mine = false, left = false, why = "";
     const captured = editor.editor, token = captured.snapshot;
-    const turn = await takeStockTurn(actorUserId, scope);
+    const turn = await takeTurn();
     try {
       if (!editor.current()) return;
       if (turn.state !== "held") return risk(turn.state === "busy" ? TAB_BUSY : RECORDING_OFF);
@@ -97,8 +104,8 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
   async function inTurn(change: () => void) {
     if (submitting() || !editor.current()) return;
     const lock = accessCurrent; running.current = lock;
-    const turn = await takeStockTurn(actorUserId, scope);
-    try { if (!latest.current.editor.current()) return; if (turn.state === "held") change(); else risk(turn.state === "busy" ? TAB_BUSY : RECORDING_OFF); }
+    const turn = await takeTurn();
+    try { if (!latest.current.editor.current()) return; if (turn.state === "held") change(); else risk(turn.state === "busy" ? TAB_BUSY_KEPT : RECORDING_OFF); }
     catch { risk(NOT_CLEARED); }
     finally { turn.release(); if (running.current === lock) running.current = null; changed(); }
   }
@@ -125,7 +132,7 @@ export function useServiceSend({ actorUserId, scope, editor, operation, accessCu
     }
     clear();
   }
-  return { submitting, send,
+  return { submitting, waiting, send,
     /** After a definite refusal. */
     discard: (raw: string | null) => inTurn(() => { const request = unchanged(raw); if (request) release(request, latest.current.operation.abandonRejected); }),
     /** After a person confirmed that an entry the server won't check isn't recorded, or that the history has it with another result. */
