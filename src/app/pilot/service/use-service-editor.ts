@@ -4,7 +4,8 @@ import type { CustodyScope } from "@/domains/custody/contract";
 import type { LocalServiceWork } from "@/domains/custody/workflow-admission";
 import { readServiceFormSnapshot, saveServiceFormAgainst, serviceFormKey, serviceFormMeaningful, type ServiceForm, type ServiceFormSnapshot } from "@/domains/custody/service-form";
 import { readPhysicalJournalSnapshot } from "@/domains/custody/physical-recovery";
-import { entryMatchesCommand } from "./service-kept-entries";
+import { sentCommand } from "./service-disposal";
+import { entrySettledBy } from "./service-kept-entries";
 import { useWorkspaceAccess } from "./workspace-access";
 import { operationStorage } from "./use-physical-operation";
 
@@ -13,14 +14,14 @@ type Editor = Readonly<{ identity: Identity; generation: number; revision: numbe
   snapshot: ServiceFormSnapshot | null; status: "recovering" | "ready" | "unsaved" | "unavailable"; conflict?: boolean }>;
 
 /** Whether taking over the stored record would change an entry still being filled in here. One the server has
-    already confirmed is finished, so replacing it loses nothing. */
+    already confirmed is finished, and so is one for a bottle since written off or sold whole, so replacing it loses nothing. */
 function interruptsEntry(shown: ServiceForm, stored: ServiceForm | null, identity: Identity): boolean {
   const id = shown.selectedId, mine = id ? shown.forms[id] : undefined;
   if (!id || !mine || !serviceFormMeaningful(mine)) return false;
   if (stored?.selectedId === id && JSON.stringify(stored.forms[id]) === JSON.stringify(mine)) return false;
   try {
     const journal = readPhysicalJournalSnapshot(operationStorage(), identity.actorUserId, identity.scope, "service").journal;
-    return !(journal?.status === "confirmed" && journal.request.action === "service" && entryMatchesCommand(mine, journal.request.command));
+    return !(journal?.status === "confirmed" && entrySettledBy(mine, sentCommand(journal.request)));
   } catch { return true; } // Nothing proves it was recorded, so it is still an entry being filled in.
 }
 
@@ -32,6 +33,8 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
   const empty = useMemo<ServiceForm>(() => ({ version: 1, actorUserId, scope: identity.scope, selectedId: null, forms: {} }), [identity, actorUserId]);
   const [editor, setEditor] = useState<Editor>(() => ({ identity, generation: 0, revision: 0, form: empty, snapshot: null, status: "recovering" }));
   const [adoptions, setAdoptions] = useState(0);
+  /** How many of those takeovers were this window loading the stored entries itself. */
+  const [reloads, setReloads] = useState(0);
   const generation = useRef(0), active = useRef<{ identity: Identity; generation: number } | null>(null);
   const permission = useRef<Editor | null>(null);
   const recoverable = useRef<Editor | null>(null);
@@ -100,6 +103,8 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
     // What is on screen may be the only copy of an entry, so it stays until its replacement has been read.
     try { snapshot = readServiceFormSnapshot(operationStorage(), actorUserId, identity.scope); } catch { return "unavailable"; }
     recoverable.current = null;
+    setReloads(count => count + 1);
+    setAdoptions(count => count + 1); // Taking the stored entries over is a takeover, whether or not another window announced it.
     setEditor({ ...editor, revision: editor.revision + 1, form: snapshot.value ?? empty, snapshot, status: "ready", conflict: false });
     return "ready";
   }
@@ -115,7 +120,7 @@ export function useServiceEditor(actorUserId: string, scope: CustodyScope) {
     return current() ? { form: editor.form, failedSave: false } : { form: null, failedSave: true };
   }
   const matched = editor.identity === identity;
-  return { editor, adoptions, form: matched ? editor.form : empty, ready: matched && editor.status === "ready", current, save, retry, reload, getServiceWork,
+  return { editor, adoptions, reloads, form: matched ? editor.form : empty, ready: matched && editor.status === "ready", current, save, retry, reload, getServiceWork,
     recoveryNotice: matched && editor.status === "unavailable" ? "Saved entries on this device couldn’t be read, so nothing new can be sent. Reload the page."
       : matched && editor.conflict ? "These entries were changed in another window on this device, so what’s shown here can’t be saved or sent. Load the other window’s entries, then check them." : "" };
 }

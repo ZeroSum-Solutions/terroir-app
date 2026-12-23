@@ -1,6 +1,7 @@
 /** Plain words shared by the Service and Count screens. One term per thing: bottle, open bottle, place, count, pour. */
 
-import type { ServiceCommand } from "@/domains/custody/physical-command";
+import { WRITE_OFF_WORD } from "./losses/reason-words";
+import { isDisposal, type SentCommand } from "./service-disposal";
 
 const DAY_MS = 86_400_000;
 
@@ -58,7 +59,9 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 }
 
 /** What a confirmed entry did, for the card that reports it: "150 ml poured from Rosé". */
-export function entrySummary(command: ServiceCommand, wineName: string): string {
+export function entrySummary(command: SentCommand, wineName: string): string {
+  if (isDisposal(command)) return command.kind === "write_off" ? `${wineName} written off: ${WRITE_OFF_WORD[command.reason].toLowerCase()}`
+    : command.kind === "sell_bottle" ? `${wineName} sold whole` : `${wineName} put back`;
   switch (command.kind) {
     case "pour": return `${command.amountMl} ml poured from ${wineName}`;
     case "waste": return `${command.amountMl} ml of ${wineName} wasted`;
