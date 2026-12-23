@@ -120,9 +120,9 @@ describe.skipIf(!runLive).sequential("the stock Discover reads against the live 
       }
       // A change to this wine doesn't disturb a read of another one.
       expect(await read(randomUUID(), () => pour(first, 10))).toEqual({ stock: [], tries: 1 });
-      // Someone without access to the venue sees no stock.
+      // Someone without access to the venue is refused, and never told the stock is empty.
       const outsider = await signIn(seeded, "noGrant") as unknown as ReceivingDb;
-      expect(await readAdviceCandidates(outsider, { ...asReader, actorUserId: seeded.actors.noGrant.id, actorId: actorIdOf(seeded, "noGrant") })).toEqual([]);
+      await expect(readAdviceCandidates(outsider, { ...asReader, actorUserId: seeded.actors.noGrant.id, actorId: actorIdOf(seeded, "noGrant") })).rejects.toThrow("discover_no_access");
 
       for (let lot = 0; lot < TIMED_LOTS; lot += 1) await receive(1);
       const [versions] = ownerQuery(`select count(*) from public.stock_balances b join public.stock_accounts a on a.id = b.account_id

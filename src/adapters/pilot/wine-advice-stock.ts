@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ReceivingDb } from "./receiving-catalog";
 import { adviceId, type AdviceScope } from "@/domains/pilot/advice/contract";
-import { DiscoverTooLargeError } from "@/domains/pilot/advice/limits";
+import { DiscoverAccessError, DiscoverTooLargeError } from "@/domains/pilot/advice/limits";
 
 export type Filter = readonly [column: string, value: string];
 type PageOptions = { secondaryKey?: string; filters?: readonly Filter[]; /** Reads only these packages. */ packageIds?: readonly string[]; /** A column that must be above zero. */ above0?: string; /** Rows still allowed across several reads that share one limit. */ budget?: { left: number };
@@ -32,16 +32,30 @@ export async function pages(client: ReceivingDb, table: string, columns: string,
   }
 }
 
-type StockRows = { lots: unknown[]; bottles: unknown[] };
+type StockRows = { lots: unknown[]; bottles: unknown[]; /** The access they were read with. */ access: string };
 /** The most times the stock is read while waiting for a read that nothing changed under. */
 const MAX_READS = 3;
 /** What a bottle can be counted from: sealed packages, opened packages, and the wine left in opened ones. */
 const COUNTED = ["available_sealed", "opened_packages", "opened_volume"] as const;
 /** One row for each lot, place and kind that ever held stock. An empty one stays, so this has a limit of its own. */
 const MAX_VERSIONS = MAX_ROWS * COUNTED.length;
-/** The access every other row is seen through. Access given back is a new grant. */
 const grantsSchema = z.array(z.object({ id: adviceId }));
 const versionSchema = z.object({ lot_id: adviceId, account_id: adviceId, posting_version: z.union([z.number().int().positive(), z.string().regex(/^[1-9][0-9]{0,18}$/)]) });
+
+/**
+ * The grants this stock is seen through: this venue's or every venue's, or the collection's own. Access given back is a
+ * new grant, so the same answer twice means it was never away. Without one the read is refused, never called empty.
+ */
+export async function readStockAccess(client: ReceivingDb, scope: AdviceScope): Promise<string> {
+  const mine = client.from("scope_grants").select("id").eq("actor_id", scope.actorId).eq("tenant_id", scope.tenantId).is("revoked_at", null);
+  const { data, error } = await (scope.venueId === null
+    ? mine.eq("tenant_kind", "personal").eq("scope_kind", "personal").eq("can_manage_collection", true).is("venue_id", null)
+    : mine.eq("tenant_kind", "business").eq("can_view_catalog", true).or(`scope_kind.eq.business_all,and(scope_kind.eq.venue,venue_id.eq.${scope.venueId})`)).order("id");
+  const grants = grantsSchema.safeParse(data);
+  if (error || !grants.success) throw new Error("advice_read_unavailable");
+  if (grants.data.length === 0) throw new DiscoverAccessError();
+  return grants.data.map(grant => grant.id).join();
+}
 
 /**
  * Sealed counts and open bottles that were all true at one moment. They come from two views, a page at a time, and
@@ -51,27 +65,25 @@ const versionSchema = z.object({ lot_id: adviceId, account_id: adviceId, posting
  * balance it changes, in the same transaction. A balance is never removed, also when nothing is left, so a lot that
  * filled and emptied in between still shows. A stock that keeps moving is refused, never guessed.
  *
- * The member's own grants are read with the versions: while access is away every table looks empty, which is no count.
+ * The member's access is read with the versions: while it is away every table looks empty, which is no count.
  */
 export async function readSettledStock(client: ReceivingDb, scope: AdviceScope, packageId: string | null): Promise<StockRows> {
   const onlyIn: Filter[] = packageId === null ? [] : [["package_id", packageId]];
   const readVersions = async () => {
-    const [grants, rows] = await Promise.all([
-      client.from("scope_grants").select("id").eq("actor_id", scope.actorId).eq("tenant_id", scope.tenantId).is("revoked_at", null).order("id"),
+    const [access, rows] = await Promise.all([
+      readStockAccess(client, scope),
       pages(client, "stock_balances", "lot_id,account_id,posting_version,account:stock_accounts!inner(kind,location:custody_locations!inner(venue_id)),lot:stock_lots!inner(package_id)", "lot_id", scope, {
         secondaryKey: "account_id", venueColumn: "account.location.venue_id", oneOf: ["account.kind", COUNTED], filters: packageId === null ? [] : [["lot.package_id", packageId]], maxRows: MAX_VERSIONS,
       }),
     ]);
-    const held = grantsSchema.safeParse(grants.data);
-    if (grants.error || !held.success) throw new Error("advice_read_unavailable");
-    return JSON.stringify([held.data.map(grant => grant.id), rows.map(row => { const r = versionSchema.parse(row); return [r.lot_id, r.account_id, String(r.posting_version)]; })]);
+    return { access, versions: JSON.stringify(rows.map(row => { const r = versionSchema.parse(row); return [r.lot_id, r.account_id, String(r.posting_version)]; })) };
   };
   let before = await readVersions();
   for (let reads = 0; reads < MAX_READS; reads++) {
     const lots = await pages(client, "stock_cellar", "lot_id,owner_tenant_id,venue_id,custody_location_id,package_count,identity_snapshot", "lot_id", scope, { secondaryKey: "custody_location_id", filters: onlyIn });
     const bottles = await pages(client, "pilot_stock_bottles", "bottle_id,owner_tenant_id,venue_id,package_id,status,remaining_ml,identity_snapshot", "bottle_id", scope, { filters: [["status", "open"], ...onlyIn], above0: "remaining_ml" });
     const after = await readVersions();
-    if (after === before) return { lots, bottles };
+    if (after.access === before.access && after.versions === before.versions) return { lots, bottles, access: after.access };
     before = after;
   }
   throw new Error("advice_stock_changing");
