@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { noteFailure } from "@/lib/observability/note-failure";
+import { noteSharedFailure } from "@/lib/observability/shared-failure";
 
 /**
  * Paged reads for `resolvePilotScope`.
@@ -75,7 +75,7 @@ export async function readAllPages<T>(
 export function noteFailedRead(...reads: ScopeRead<unknown>[]): void {
   const failed = reads.find((read) => !read.ok);
   if (!failed || failed.ok) return;
-  if (failed.reason === "shape") return noteFailure(null, "DATA_SHAPE_INVALID");
-  if (failed.reason === "count" || failed.reason === "pages") return noteFailure(null, "SCOPE_READ_INCOMPLETE");
-  noteFailure({ code: failed.reason, message: "" });
+  if (failed.reason === "shape") return noteSharedFailure(null, "DATA_SHAPE_INVALID");
+  if (failed.reason === "count" || failed.reason === "pages") return noteSharedFailure(null, "SCOPE_READ_INCOMPLETE");
+  noteSharedFailure({ code: failed.reason, message: "" });
 }

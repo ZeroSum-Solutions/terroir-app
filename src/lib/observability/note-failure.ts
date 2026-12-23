@@ -1,4 +1,5 @@
 import type { FailureCode } from "./failure-codes";
+import { connectNotes } from "./shared-failure";
 
 /** Why the current request is about to answer 503, as the code that answers it knows it. */
 export type NotedFailure = Readonly<{ error: unknown; code: FailureCode | null }>;
@@ -25,3 +26,6 @@ export function noteFailure(error: unknown, code: FailureCode | null = null): vo
     if (observed) observed.noted = { error, code };
   } catch { /* Noting must not change the answer. */ }
 }
+
+// Shared scope code in the same route bundle notes through this function.
+connectNotes(noteFailure);
