@@ -329,6 +329,35 @@ describe("Manage Cellar Sections mobile layout", () => {
   });
 });
 
+describe("Cellar sections that can't be read", () => {
+  const saved = () => jsonResponse({ labels: { sections: [{ id: "a", name: "Reds" }] } });
+
+  it.each([
+    ["the server refuses", async () => new Response("{}", { status: 500 })],
+    ["the connection drops", async () => { throw new TypeError("Failed to fetch"); }],
+    ["the answer isn't readable", async () => new Response("<html>", { status: 200 })],
+  ])("offers no empty list to save over them when %s, until they can be read", async (_why, fail) => {
+    const request = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(fail);
+    vi.stubGlobal("fetch", request);
+    const { container } = await mount(<CellarConfigPage />);
+    await flushLoad();
+
+    expect(container.querySelector("input")).toBeNull();
+    expect(container.textContent).not.toContain("No sections yet");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Your sections couldn’t be loaded");
+    expect(container.querySelector('button[aria-label="Back to cellar"]')).not.toBeNull();
+
+    request.mockImplementation(async () => saved());
+    const retry = [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+    await act(async () => retry.click());
+    await flushLoad();
+    expect(container.querySelector('button[aria-label="Rename Reds"]')).not.toBeNull();
+    expect(container.querySelector("input")).not.toBeNull();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(request.mock.calls.every(([, init]) => init?.method === undefined)).toBe(true);
+  });
+});
+
 function stubConfigFetch(sections: unknown) {
   vi.stubGlobal(
     "fetch",
