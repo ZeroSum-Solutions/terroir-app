@@ -22,7 +22,7 @@ text wins over this page.
 | Serve a private address | `bash scripts/local/serve-private.sh --origin=https://<name>.ts.net:<port>` | Whatever people do in the app |
 | Run every forward SQL suite | `pnpm db:test:forward` | None from a run that passes |
 | Prove the listed down migrations | `pnpm db:test:rollback` | None |
-| Check the concurrency drills' source | `pnpm db:test:concurrency` | None; it uses no database |
+| Run the concurrency source contracts | `pnpm db:test:concurrency` | None; it uses no database |
 | Run one SQL suite | `pnpm verify:phase supabase/tests/<name>.test.sql` | None from a forward suite |
 | Run one live suite | `pnpm verify:phase src/<path>-live.test.ts` | Some. A run that commits a receipt keeps its people, venue and stock rows |
 | Run a browser spec | `pnpm verify:phase e2e/pilot-scope.test.ts` | None when it finishes |
@@ -46,7 +46,7 @@ checkout`.
 |---|---|
 | The stack is locked | Wait. Clear the lock only as [the stack lock](#the-stack-lock) says |
 | It plans one to three migrations | This checkout is ahead. Read [local-migrate.md](local-migrate.md) before you apply them |
-| The history is not an exact prefix of this checkout | Update the checkout first; the stack may be ahead of it. See [Migration history](#migration-history) |
+| The history is not an exact prefix of this checkout | Update the checkout first; the stack may be ahead of it. Another checkout may have applied its own migration for a live session: wait, and never revert it ([local-migrate.md](local-migrate.md)). A stack built before file text was recorded is refused the same way; see [Migration history](#migration-history) |
 | More than three are pending | The stack is too old to bring forward here. A rebuild is the way on; read the warning above |
 | The status, network or a container cannot be verified | The stack is stopped, missing or not this project's. See below |
 
@@ -135,7 +135,8 @@ bash scripts/local/candidate-env.sh pnpm lint
 bash scripts/local/candidate-env.sh pnpm exec vitest run <test files>
 ```
 
-A plain Vitest run skips the live suites. Never report one as proof of database behavior.
+Run this way, Vitest has no live variables, so every live suite is skipped. Never report such
+a run as proof of database behavior.
 
 ## Private production-mode address
 
@@ -265,6 +266,7 @@ What a browser run does not cover:
 - The two receiving specs commit stock history, which no role can delete, so their rows
   stay when they pass.
 - The other e2e files and `e2e/next-ten` have no way onto this stack.
+
 ## Prepared wrappers and disabled bootstrap
 
 [scripts/local/dev-stack.sh](../../scripts/local/dev-stack.sh) refuses to run. It used to
@@ -493,6 +495,7 @@ Withheld from the stack, and refused by `pnpm verify:phase` before it takes the 
     (`like 'pilot\_%'`) is ordinary SQL and telling the two apart needs psql's own lexer.
 - `scripts/run-live-import-timing.ts`, which takes the same exact target check and has no
   runner that issues it a marker.
+
 ## Fixture checks and the undo journal
 
 The fixture refuses live variables without a marker that matches the runner's record
@@ -602,6 +605,7 @@ any field is refused. To clear it, on the local stack only and while holding the
    entry file out of the journal directory (keep it for the record). Never edit an
    entry in place.
 5. Run `pnpm verify:phase` again and confirm the journal line reads `restored 0`.
+
 ## Migration 0166 under `supabase start`
 
 Supabase CLI 2.121 `supabase start` failed on `0166_pos_effective_mappings.sql`: the file
