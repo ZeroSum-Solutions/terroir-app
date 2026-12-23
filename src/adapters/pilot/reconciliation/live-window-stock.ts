@@ -4,7 +4,8 @@ import { custodyId, type CustodyScope } from "@/domains/custody/contract";
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import type { ReceivingDb } from "../receiving-catalog";
 import { parseInstant, type PackageCount } from "./live-window-assemble";
-import { EVENT_COLUMNS, MAX_ROWS_PER_TABLE, PAGE_SIZE, readScopedPages } from "./live-window-read-pages";
+import { bottleChange } from "./live-window-bottle-change";
+import { EVENT_COLUMNS, MAX_ROWS_PER_TABLE, PAGE_SIZE, readScopedPages, type ScopedPageOptions } from "./live-window-read-pages";
 import type { LotReceipt } from "./live-window-receipts";
 import { eventRowSchema, ReconciliationReadError, type PhysicalEventRow } from "./live-window-schemas";
 
@@ -15,10 +16,12 @@ import { eventRowSchema, ReconciliationReadError, type PhysicalEventRow } from "
  * reading at all, and bottles nobody has set up for counting yet are still seen.
  */
 
-const CHANGE_KINDS = ["open", "close", "move", "sealed_count"] as const;
+/** Kinds that always change what is held. A pour or an undo does so only when it ends or returns a bottle. */
+const CHANGE_KINDS = ["open", "close", "write_off", "move", "sealed_count"] as const;
 /** Only a read of a count from long ago comes near this; the newest count has almost nothing after it. */
 const MAX_LATER_CHANGES = 50_000;
-const isChange = (kind: string) => (CHANGE_KINDS as readonly string[]).includes(kind);
+const isChange = (row: PhysicalEventRow) =>
+  (CHANGE_KINDS as readonly string[]).includes(row.event_kind) || bottleChange(row) !== null;
 
 const cellarRowSchema = z.object({
   lot_id: custodyId, owner_tenant_id: custodyId, venue_id: custodyId,
@@ -53,7 +56,7 @@ export function buildStockRecord(
   };
   const cellarByLot = group(cellar);
   const openByLot = group(openBottles);
-  const changesByLot = group([...new Map(events.filter((row) => isChange(row.event_kind)).map((row) => [row.id, row])).values()]);
+  const changesByLot = group([...new Map(events.filter(isChange).map((row) => [row.id, row])).values()]);
 
   return (lot, atMicros) => {
     const sealed = new Map<string, number>();
@@ -65,15 +68,22 @@ export function buildStockRecord(
     for (const row of cellarByLot.get(lot.lotId) ?? []) add(keyOf(row.custody_location_id), row.package_count);
     for (const row of openByLot.get(lot.lotId) ?? []) held.openBottles.add(row.bottle_id);
     if (lot.reversedMicros !== null) add(lot.lotId, lot.packages);
-    const openedLater = new Set<string>();
+    // A bottle can end and come back, so its earliest later change says whether it was open.
+    const firstLater = new Map<string, { at: bigint; wasOpen: boolean }>();
     for (const row of changesByLot.get(lot.lotId) ?? []) {
-      if (micros(parseInstant(row.occurred_at)) <= atMicros) continue;
+      const at = micros(parseInstant(row.occurred_at));
+      if (at <= atMicros) continue;
       const here = keyOf(row.custody_location_id);
-      if (row.event_kind === "open") {
-        add(here, 1);
-        if (row.bottle_id) openedLater.add(row.bottle_id);
-      } else if (row.event_kind === "close") {
-        if (row.bottle_id) held.openBottles.add(row.bottle_id);
+      const change = bottleChange(row);
+      if (change === "unclear") return null;
+      if (change) {
+        // A lot taken back whole is held at no known place, so its bottles are netted there too.
+        if (change.sealed) add(lot.reversedMicros === null ? here : lot.lotId, -change.sealed);
+        const known = row.bottle_id ? firstLater.get(row.bottle_id) : undefined;
+        // Two changes at one instant: opening comes before closing.
+        if (row.bottle_id && (!known || at < known.at || (at === known.at && !change.wasOpen))) {
+          firstLater.set(row.bottle_id, { at, wasOpen: change.wasOpen });
+        }
       } else if (row.event_kind === "move") {
         const from = place.safeParse(row.before_state);
         if (!from.success) return null;
@@ -86,7 +96,10 @@ export function buildStockRecord(
         add(here, before.data.packageCount - after.data.packageCount);
       }
     }
-    for (const bottleId of openedLater) held.openBottles.delete(bottleId);
+    for (const [bottleId, { wasOpen }] of firstLater) {
+      if (wasOpen) held.openBottles.add(bottleId);
+      else held.openBottles.delete(bottleId);
+    }
     for (const [key, count] of sealed) if (count <= 0) sealed.delete(key);
     return held;
   };
@@ -153,13 +166,20 @@ async function readCellar(client: ReceivingDb, scope: CustodyScope): Promise<Cel
 
 /**
  * Reads today's stock, then the changes since the closing count. Null when there are too many
- * to read safely. Stock is read first: a bottle opened between the two reads is then counted as
- * held, which can only refuse a comparison, never show a wrong one.
+ * to read safely. The order matters because service goes on during the read. Undos come first and
+ * bottles leaving stock come last, so one recorded in between only makes the past look fuller.
+ * That can refuse a comparison, never show a wrong one.
  */
 export async function readStockRecord(
   client: ReceivingDb, scope: CustodyScope, closingCutoff: string, history: readonly PhysicalEventRow[],
 ): Promise<StockRecord | null> {
+  const readLater = (options: Pick<ScopedPageOptions, "eqFilter" | "inFilter">) =>
+    readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
+      ...options, gteFilter: { column: "occurred_at", value: closingCutoff }, maxRows: MAX_LATER_CHANGES,
+    });
   try {
+    // Ordinary pours and their undos change nothing here and are many, so only the others are asked for.
+    const returned = await readLater({ eqFilter: { event_kind: "undo", "before_state->>status": "closed" } });
     const [cellar, openBottles] = await Promise.all([
       readCellar(client, scope),
       readScopedPages(
@@ -167,12 +187,11 @@ export async function readStockRecord(
         openBottleSchema, scope, { eqFilter: { status: "open" } },
       ),
     ]);
-    const later = await readScopedPages(client, "physical_stock_events", EVENT_COLUMNS, "id", eventRowSchema, scope, {
-      inFilter: { column: "event_kind", values: CHANGE_KINDS },
-      gteFilter: { column: "occurred_at", value: closingCutoff },
-      maxRows: MAX_LATER_CHANGES,
-    });
-    return buildStockRecord(cellar, openBottles, [...history, ...later]);
+    const [later, soldWhole] = await Promise.all([
+      readLater({ inFilter: { column: "event_kind", values: CHANGE_KINDS } }),
+      readLater({ eqFilter: { event_kind: "pour", "before_state->>status": "sealed" } }),
+    ]);
+    return buildStockRecord(cellar, openBottles, [...history, ...returned, ...later, ...soldWhole]);
   } catch (error) {
     if (error instanceof ReconciliationReadError && error.code === "reconciliation_limit_exceeded") return null;
     throw error;

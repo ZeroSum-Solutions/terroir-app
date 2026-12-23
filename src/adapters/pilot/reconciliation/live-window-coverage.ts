@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { parseInstant, type PackageCount } from "./live-window-assemble";
+import { bottleChange, takesBack, type BottleChange } from "./live-window-bottle-change";
 import type { LotReceipt } from "./live-window-receipts";
 import type { PhysicalEventRow } from "./live-window-schemas";
 
@@ -29,7 +30,10 @@ export const SPLIT_COUNT_MESSAGE =
   `This wine was counted in more than one part, and its stock or sales changed between the parts, ${UNAVAILABLE}`;
 
 const remaining = z.object({ remainingMl: z.number() });
-const SERVICE_KINDS = new Set(["open", "pour", "waste", "undo", "close"]);
+const SERVICE_KINDS = new Set(["open", "pour", "waste", "write_off", "undo", "close"]);
+/** True when the event takes a sealed bottle from a place: opened, moved, written off or sold whole. */
+const takesSealed = (row: PhysicalEventRow, change: BottleChange | null) =>
+  row.event_kind === "move" || (change !== null && change.sealed < 0);
 const lotOf = (key: string) => key.split(":")[0];
 const place = z.object({ custodyLocationId: z.string().min(1) });
 
@@ -45,9 +49,9 @@ export type CoverageInput = {
 };
 
 /**
- * Checks that the two counts describe the same stock once deliveries, moves and opened
- * bottles between them are followed place by place. Returns null when they do. A move
- * changes only where stock must be found, never how much is expected.
+ * Checks that the two counts describe the same stock once deliveries, moves and opened,
+ * ended and returned bottles between them are followed place by place. Returns null when they
+ * do. A move changes only where stock must be found, never how much is expected.
  */
 export function findCoverageProblem(input: CoverageInput): CoverageProblem | null {
   const { opening, closing, openingMicros, cutoffMicros } = input;
@@ -59,13 +63,19 @@ export function findCoverageProblem(input: CoverageInput): CoverageProblem | nul
   const keyOf = (lotId: string, locationId: string | undefined) =>
     !locationId || lotOnly.has(lotId) ? lotId : `${lotId}:${locationId}`;
 
-  const events = input.events
+  const inOrder = input.events
     .map((row) => ({ row, at: micros(parseInstant(row.occurred_at)) }))
     .filter(({ at }) => inWindow(at))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.row.id.localeCompare(b.row.id)))
     .map(({ row }) => row);
+  const events: { row: PhysicalEventRow; change: BottleChange | null }[] = [];
+  for (const row of inOrder) {
+    const change = bottleChange(row);
+    if (change === "unclear") return "stock_unclear";
+    events.push({ row, change });
+  }
   const sourceOf = (row: PhysicalEventRow): string | null => {
-    if (row.event_kind === "open") return keyOf(row.lot_id, row.custody_location_id);
+    if (row.event_kind !== "move") return keyOf(row.lot_id, row.custody_location_id);
     const before = place.safeParse(row.before_state);
     return before.success ? keyOf(row.lot_id, before.data.custodyLocationId) : null;
   };
@@ -76,7 +86,8 @@ export function findCoverageProblem(input: CoverageInput): CoverageProblem | nul
   const add = (key: string, delta: number) => balance.set(key, (balance.get(key) ?? 0) + delta);
 
   // A delivery taken back leaves whole, wherever its bottles stood. The calculation subtracts all
-  // of it, which is right only when the opening count found all of it.
+  // of it, which is right only when the opening count found all of it, or a bottle it could not
+  // find was put back since.
   const reversed = new Set<string>();
   for (const lot of input.lots) {
     if (lot.reversedMicros === null || !inWindow(lot.reversedMicros)) continue;
@@ -85,6 +96,9 @@ export function findCoverageProblem(input: CoverageInput): CoverageProblem | nul
     if (!lot.recorded) return "receipt_unclear";
     let covered = 0;
     for (const [key, count] of openingKeys) if (lotOf(key) === lot.lotId) covered += count.counted;
+    for (const { row, change } of events) {
+      if (row.lot_id === lot.lotId && change && !change.isOpen) covered += change.sealed;
+    }
     if (covered < lot.packages) return "missing_at_opening";
   }
 
@@ -95,29 +109,45 @@ export function findCoverageProblem(input: CoverageInput): CoverageProblem | nul
     if (!lot.recorded) return "receipt_unclear";
     received.add(lot.lotId);
     // A delivery lands in one place: the one its first bottle left, or the one it was counted in.
-    const firstOut = events.find((row) => row.lot_id === lot.lotId && (row.event_kind === "open" || row.event_kind === "move"));
+    const firstOut = events.find(({ row, change }) => row.lot_id === lot.lotId && takesSealed(row, change));
     const landed = firstOut
-      ? sourceOf(firstOut)
+      ? sourceOf(firstOut.row)
       : [...closing.sealedByKey.keys()].find((key) => key === lot.lotId || key.startsWith(`${lot.lotId}:`));
     if (!landed) return "received_not_counted";
     add(landed, lot.packages);
   }
 
   // Service from a bottle the opening count missed would move sales and pours with no stock behind them.
-  const opened = new Set(events.flatMap((row) => (row.event_kind === "open" && row.bottle_id ? [row.bottle_id] : [])));
+  const opened = new Set(events.flatMap(({ row }) => (row.event_kind === "open" && row.bottle_id ? [row.bottle_id] : [])));
+  const originals = new Map(input.events.map((row) => [row.id, row]));
+  const returned = new Set<string>();
   const closed = new Set<string>();
+  const known = (bottleId: string) =>
+    opened.has(bottleId) || returned.has(bottleId) || opening?.countedBottleIds.has(bottleId);
   const lastMl = new Map<string, number | null>();
-  for (const row of events) {
-    if ((row.event_kind === "open" || row.event_kind === "move") && !reversed.has(row.lot_id)) {
+  for (const { row, change } of events) {
+    if (takesSealed(row, change) && !reversed.has(row.lot_id)) {
       const from = sourceOf(row);
       if (from === null) return "missing_at_opening";
       if (!openingKeys.has(from) && (balance.get(from) ?? 0) < 1) return "missing_at_opening";
       add(from, -1);
       if (row.event_kind === "move") add(keyOf(row.lot_id, row.custody_location_id), 1);
     }
-    if (row.event_kind === "close" && row.bottle_id) closed.add(row.bottle_id);
+    if (change && row.event_kind === "undo") {
+      const original = row.reverses_event_id ? originals.get(row.reverses_event_id) : undefined;
+      if (!takesBack(change, row, original)) return "missing_at_opening";
+      if (change.sealed) add(keyOf(row.lot_id, row.custody_location_id), 1);
+      // From here on it is an open bottle again, whichever count last saw it.
+      if (change.isOpen && row.bottle_id) returned.add(row.bottle_id);
+    }
+    // A bottle that left whole, or came back whole, was never open: its place in sealed stock is checked above.
+    if (change && !change.wasOpen && !change.isOpen) continue;
+    if (row.bottle_id && change) {
+      if (change.isOpen) closed.delete(row.bottle_id);
+      else closed.add(row.bottle_id);
+    }
     if (row.bottle_id && SERVICE_KINDS.has(row.event_kind)) {
-      if (!opened.has(row.bottle_id) && !opening?.countedBottleIds.has(row.bottle_id)) return "missing_at_opening";
+      if (!known(row.bottle_id)) return "missing_at_opening";
       const after = remaining.safeParse(row.after_state);
       lastMl.set(row.bottle_id, after.success ? after.data.remainingMl : null);
     }
@@ -138,12 +168,12 @@ export function findCoverageProblem(input: CoverageInput): CoverageProblem | nul
 
   // Every open bottle is a line on the count sheet, so only a closed one may be left out. A bottle
   // recorded as empty is not proof: that record is what the count checks.
-  for (const bottleId of new Set([...opening?.countedBottleIds ?? [], ...opened])) {
+  for (const bottleId of new Set([...opening?.countedBottleIds ?? [], ...opened, ...returned])) {
     if (closing.countedBottleIds.has(bottleId) || closed.has(bottleId)) continue;
     return lastMl.get(bottleId) === 0 ? "empty_not_closed" : "missing_at_closing";
   }
   for (const bottleId of closing.countedBottleIds) {
-    if (!opening?.countedBottleIds.has(bottleId) && !opened.has(bottleId)) return "missing_at_opening";
+    if (!known(bottleId)) return "missing_at_opening";
   }
   return null;
 }
