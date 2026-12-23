@@ -214,16 +214,19 @@ function rankSuggestions(row: MatchQuestion, entries: Entry[], catalog: Printed[
   const named = row.producer?.trim() && row.wine?.trim();
   const compare: Comparisons = { all: compareWords(reading), producer: named ? compareWords(readRowText(row.producer!)) : null, wine: named ? compareWords(readRowText(row.wine!)) : null };
   const top: Scored[] = [];
+  // Two wines that differ from the row in nothing are both possible, also when only one is printed letter for letter.
+  let agreeing = 0;
   for (const entry of entries) {
     const item = score(reading, compare, entry);
     if (!item) continue;
+    if (item.differs.length === 0) agreeing += 1;
     const place = top.findIndex((other) => order(item, other) < 0);
     if (place >= 0) top.splice(place, 0, item);
     else if (top.length < MAX_SUGGESTIONS) top.push(item);
     if (top.length > MAX_SUGGESTIONS) top.pop();
   }
   const [first] = top;
-  const preselected = first !== undefined && first.confirmable && first.differs.length === 0 && printedWine(row, catalog) === first.candidate;
+  const preselected = first !== undefined && first.confirmable && first.differs.length === 0 && agreeing === 1 && printedWine(row, catalog) === first.candidate;
   return { id: row.id, preselected, suggestions: top.map(({ candidate, differs, confirmable }) => ({ candidate, differs, confirmable })) };
 }
 
