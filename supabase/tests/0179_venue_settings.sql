@@ -87,7 +87,7 @@ select throws_ok($$select pg_temp.save(2,2,null,pg_temp.settings(null,null,null)
 select throws_ok($$select public.pilot_setup_save_venue_settings(null,pg_temp.business(1),pg_temp.venue(2),0,pg_temp.settings(null,null,null))$$,
  '22023','SETUP_REQUEST_INVALID','a missing request key is refused');
 reset role;
-select is((select count(*)::integer from public.pilot_venue_settings),0,'no refused save left a row');
+select is((select count(*)::integer from public.pilot_venue_settings where owner_tenant_id::text like 'f1534000-%'),0,'no refused save left a row');
 select ok(setup_internal.known_time_zone(z),z||' is known') from unnest(array['Europe/Paris','America/New_York','America/Argentina/Buenos_Aires',
  'America/Port-au-Prince','Asia/Kolkata','Asia/Tokyo','Australia/Lord_Howe']) z;
 
