@@ -1,32 +1,68 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PressButton } from "@/components/terroir-ui/press-button";
 import { SECTION_ROW_SURFACE, SectionRow } from "@/components/terroir-ui/section-row";
-import { receivingScopeSchema } from "@/domains/pilot/receiving/review-draft";
-import type { receiptHistorySchema } from "@/domains/pilot/receiving/history";
-import type { z } from "zod";
-import type { LookupCandidateView, PilotScopeView } from "./receiving-api";
-import { loadReceiptHistory, receivingScopeQuery } from "./history-api";
+import { receiptsOf } from "@/domains/pilot/receiving/history-groups";
+import type { HistoryFilter } from "@/domains/pilot/receiving/history-page";
+import { receivingScopeSchema, type ReceivingScope } from "@/domains/pilot/receiving/review-draft";
 import { CorrectionPanel } from "./correction-panel";
-import { formatVenueTime } from "../today/venue-time";
+import { ReceiptDownload } from "./history/receipt-download";
+import { receiptHeadingId, ReceiptList } from "./history/receipt-list";
+import { ReceiptSearch } from "./history/receipt-search";
+import { useReceiptPages } from "./history/use-receipt-pages";
+import { lookupProduct, type LookupCandidateView, type PilotScopeView } from "./receiving-api";
+
+const searching = (filter: HistoryFilter) => Boolean(filter.search || filter.from || filter.before);
+const receipts = (count: number) => `${count} ${count === 1 ? "receipt" : "receipts"}`;
+
 export function ReceiptHistory({ scope, candidate }: { scope: PilotScopeView; candidate: LookupCandidateView | null }) {
   const partition = useMemo(() => receivingScopeSchema.parse({ actorUserId: scope.actorUserId, businessId: scope.businessId, venueId: scope.venueId }), [scope.actorUserId, scope.businessId, scope.venueId]);
-  const [opened, setOpened] = useState(false); const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<{ revision: number; scopeKey: string; data: z.infer<typeof receiptHistorySchema> } | null>(null);
-  const [unavailable, setUnavailable] = useState(false); const scopeKey = JSON.stringify(partition);
-  useEffect(() => { if (!opened) return; const controller = new AbortController();
-    void loadReceiptHistory(partition, controller.signal).then((data) => { if (!controller.signal.aborted) { setResult({ revision, scopeKey, data }); setUnavailable(false); } })
-      .catch(() => { if (!controller.signal.aborted) setUnavailable(true); }); return () => controller.abort();
-  }, [opened, revision, partition, scopeKey]);
+  const [opened, setOpened] = useState(false);
   if (!opened) return <SectionRow className={SECTION_ROW_SURFACE} label="Past receipts and corrections" hint="Look up a saved receipt, correct it or download the list." onClick={() => setOpened(true)} />;
-  const data = result?.revision === revision && result.scopeKey === scopeKey ? result.data : null;
-  if (!data) return <section><p role="status" className="text-control">{unavailable ? "Past receipts can’t load right now, so nothing can be corrected yet." : "Loading past receipts…"}</p>{unavailable ? <PressButton className="mt-sm" onClick={() => setRevision((value) => value + 1)}>Try again</PressButton> : null}</section>;
+  return <OpenHistory key={JSON.stringify(partition)} scope={scope} partition={partition} candidate={candidate} />;
+}
+
+function OpenHistory({ scope, partition, candidate }: { scope: PilotScopeView; partition: ReceivingScope; candidate: LookupCandidateView | null }) {
+  const pages = useReceiptPages(partition); const { view, single, task, problem } = pages;
+  const [notice, setNotice] = useState(""); const status = useRef<HTMLParagraphElement>(null);
+  /** A receipt to move to once it is on screen. */
+  const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (!target) return;
+    const heading = document.getElementById(receiptHeadingId(target));
+    if (heading) { heading.focus(); queueMicrotask(() => setTarget(null)); }
+  }, [target, view]);
+
+  const retry = problem?.retry;
+  const trouble = problem ? <div><p role="alert" className="text-control text-risk-ink">{problem.message}</p>
+    {retry ? <PressButton className="mt-sm" onClick={retry}>Try again</PressButton> : null}</div> : null;
+  if (!view) return <section>{problem ? <>{trouble}<p className="mt-xs text-control">Nothing can be corrected until they load.</p></> : <p role="status" className="text-control">Loading past receipts…</p>}</section>;
+
+  const count = receiptsOf(view.rows).length;
+  async function search(filter: HistoryFilter) { setNotice(""); if (await pages.search(filter)) setNotice(searching(filter) ? "Search finished." : "Showing every receipt, newest first."); }
+  async function older() { const first = await pages.older(); if (first) { setNotice("Older receipts were added."); setTarget(first); } }
+  function open(receiptId: string) {
+    if (document.getElementById(receiptHeadingId(receiptId))) { setTarget(receiptId); return; }
+    setNotice(""); void pages.openOne(receiptId).then((found) => { if (found) setTarget(receiptId); });
+  }
+  const summary = single ? "Showing one receipt." : !count ? searching(view.filter) ? "No receipts match. Try fewer words or a wider range of days." : "No receipts at this venue yet."
+    : view.nextCursor ? `Showing the newest ${receipts(count)}${searching(view.filter) ? " that match" : ""}. Older ones are below.`
+      : `Showing ${count === 1 ? "the only receipt" : `all ${receipts(count)}`}${searching(view.filter) ? " that match" : ""}.`;
+
   return <section className="space-y-md"><h2 className="break-words font-serif text-heading-sm">Past receipts · {scope.venueName}</h2>
-    <p className="text-control text-grey">Each receipt as it was saved, with any corrections. The download leaves out costs and is not a stock count.</p>
-    <a className="inline-flex min-h-11 items-center text-control underline focus-ring" href={`/api/pilot/receiving/export${receivingScopeQuery(partition)}`} download>Download past receipts (CSV)</a>
-    {!data.rows.length ? <p className="text-control">No receipts at this venue yet.</p> : null}
-    <CorrectionPanel key={scopeKey} scope={partition} canCorrect={data.permissions.canCorrect} canReplace={data.permissions.canReplace} candidate={candidate} refresh={() => setRevision((value) => value + 1)}>
-      {(correct) => <div className="grid gap-sm">{data.rows.map((row) => { const replacement = data.rows.find((next) => next.correctsReceiptId === row.receiptId); return <article key={`${row.receiptId}:${row.packageId}`} className="rounded-card border border-rule bg-surface p-md shadow-card"><h3 id={`receipt-${row.receiptId}`} tabIndex={-1} className="break-words text-control font-medium">{row.producerName} {row.wineName}</h3><p className="mt-xs break-words text-control">{row.packageCount} {row.packageCount === 1 ? "package" : "packages"} of {row.packageVolumeMl} ml · {row.sourceRef}</p><p className="mt-xs text-control text-grey">{formatVenueTime(row.receivedAt) ?? "Time not recorded"} · {row.vintageKind === "year" ? row.vintageYear : row.vintageKind === "non_vintage" ? "Non-vintage" : "Vintage not given"}</p>{row.reversed ? <p className="mt-xs text-control">Reversed{row.reversedAt ? ` ${formatVenueTime(row.reversedAt) ?? ""}` : ""}</p> : null}{replacement ? <a className="inline-flex min-h-11 items-center break-all text-control underline focus-ring" href={`#receipt-${replacement.receiptId}`} onClick={() => document.getElementById(`receipt-${replacement.receiptId}`)?.focus()}>Replaced by a later receipt</a> : null}{row.correctsReceiptId ? <a className="inline-flex min-h-11 items-center break-all text-control underline focus-ring" href={`#receipt-${row.correctsReceiptId}`} onClick={() => document.getElementById(`receipt-${row.correctsReceiptId}`)?.focus()}>Corrects an earlier receipt</a> : null}{correct(row)}</article>; })}</div>}
+    <p className="text-control text-grey">Each receipt as it was saved, with any corrections. {view.costs ? "The download leaves out costs and is not a stock count." : "The download is not a stock count."}</p>
+    <ReceiptDownload scope={partition} />
+    <ReceiptSearch busy={task === "search"} onSearch={(filter) => void search(filter)} />
+    <CorrectionPanel scope={partition} canCorrect={view.permissions.canCorrect} canReplace={view.permissions.canReplace} candidate={candidate}
+      search={(text) => lookupProduct(scope, text)} costs={view.costs ? { known: pages.knownCosts, read: pages.readCosts } : null} refresh={(receiptId) => void pages.refresh(receiptId)}>
+      {(correct) => <div className="space-y-md">
+        <p ref={status} tabIndex={-1} role="status" className="text-control text-ink-soft focus-ring">{task === "search" ? "Searching…" : task === "one" ? "Opening the receipt…" : `${notice ? `${notice} ` : ""}${summary}`}</p>
+        {problem?.task === "older" ? null : trouble}
+        {single ? <PressButton onClick={() => { pages.closeOne(); status.current?.focus(); }}>Back to the list</PressButton> : null}
+        {task === "search" ? null : <ReceiptList view={view} onOpen={open} correct={correct} />}
+        {problem?.task === "older" ? trouble : null}
+        {!single && task !== "search" && view.nextCursor ? <PressButton className="w-full sm:w-auto" busy={task === "older"} disabled={task !== null} onClick={() => void older()}>Show older receipts</PressButton> : null}
+      </div>}
     </CorrectionPanel>
   </section>;
 }
