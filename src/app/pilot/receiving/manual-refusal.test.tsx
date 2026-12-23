@@ -116,7 +116,7 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
   // The steps are: the copy goes, the delivery row opens, the entry form is kept. Later numbers are there so that an added write is tested too.
   it.each([[0, "sent"], [1, "sent"], [2, "edited"], [3, "edited"], [4, "edited"], [5, "edited"]] as const)("keeps every number when the browser stops keeping changes after %i writes, and after a reload the receipt can only be %s", async (writes, next) => {
     await enter(); approval = REAPPROVED; const works = failingAfter(writes); await send();
-    if (writes < 3) { expect(notice()).toContain("Reload this page"); expect(input("receiving-query").disabled).toBe(true); }
+    if (writes < 3) { expect(notice()).toContain("Reload this page"); expect(notice()).not.toContain("Nothing was added to stock"); expect(input("receiving-query").disabled).toBe(true); }
     works(); await reload();
     expect(["receiving-count", "receiving-source"].map((name) => input(name)?.value)).toEqual(next === "sent" ? ["6", "INV-42"] : [undefined, undefined]);
     expect(input("receiving-query").disabled).toBe(next === "sent"); expect(container.querySelector("[data-pilot-receiving-confirm]") !== null).toBe(next === "sent");
@@ -149,5 +149,18 @@ describe("a manual receipt whose wine left the list before it was saved", () => 
   it("keeps the copy another tab put back as it was sent, also when the numbers were changed since", async () => {
     await copyComesBack(); await find(); await type("receiving-count", "5"); await type("delivery-excluded", "2"); await expectSameRequestAgain();
     expect(stock.size).toBe(0);
+  });
+  it("says nothing about the stock when another tab has already chosen the wine again and saved the receipt", async () => {
+    await enter(); approval = REAPPROVED;
+    vi.mocked(fetch).mockImplementation(async (raw, init) => {
+      const answer = await server(raw, init); if (init?.method !== "POST") return answer;
+      // The other tab opened the row, saved it under a new key and cleared its copy before this refusal arrived.
+      const key = Object.keys(localStorage).find((name) => name.includes(":delivery:v1:"))!, draft = JSON.parse(localStorage.getItem(key)!), row = draft.rows[0], again = { ...posts[0], operationKey: id(802), approvalId: REAPPROVED };
+      stock.set(again.operationKey, again); Object.keys(localStorage).filter((name) => name.startsWith("terroir:pending-receipt:")).forEach((name) => localStorage.removeItem(name));
+      localStorage.setItem(key, JSON.stringify({ ...draft, activeRowId: null, rows: [{ ...row, status: "recorded", operationKey: again.operationKey, submission: again, candidate: { ...row.candidate, approvalId: REAPPROVED }, receipt: { operationKey: again.operationKey, receiptId: id(900), committedAt: "2026-12-22T00:00:00Z" } }] }));
+      return answer;
+    });
+    await send(); expect(stock.size).toBe(1); expect(notice()).toContain("Reload this page"); expect(notice()).not.toContain("Nothing was added to stock");
+    await reload(); expect(copies()).toBe(0); expect(input("receiving-query").disabled).toBe(false);
   });
 });

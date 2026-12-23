@@ -43,6 +43,7 @@ export function rechooseRefused(scope: PilotScopeView, delivery: Pick<ReturnType
   // The copy goes first, as in `releaseRow`. If a later step fails, a reload finds the receipt either as it was sent or open with its numbers.
   const gone = clearCopy(scope, operationKey); if (gone) cleared();
   const opened = gone && delivery.rechoose(row.id);
-  return { opened, message: `Nothing was added to stock. ${opened ? `${no.message} Your invoice number and quantities are kept.`
-    : "This wine is no longer approved for this venue, but this browser couldn’t open the receipt for changes. Reload this page before going on."}` };
+  // Not opened can also mean that another tab opened it and saved it since, so nothing is said about the stock.
+  return { opened, message: opened ? `Nothing was added to stock. ${no.message} Your invoice number and quantities are kept.`
+    : "This browser couldn’t check what became of this receipt. Reload this page before going on." };
 }
