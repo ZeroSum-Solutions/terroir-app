@@ -19,10 +19,12 @@ function run(command, args) {
   const result = spawnSync(command, args, {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
+    timeout: 5 * 60 * 1000,
+    killSignal: "SIGKILL",
   });
   if (result.status !== 0) {
     throw new Error(
-      `${command} failed while checking dump coverage: ${result.stderr.trim()}`,
+      `${command} failed while checking dump coverage: ${(result.stderr || result.error?.message || "").trim()}`,
     );
   }
   return result.stdout;

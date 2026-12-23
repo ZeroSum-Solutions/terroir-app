@@ -3,9 +3,7 @@
  *
  * Loaded by instrumentation.ts when NEXT_RUNTIME === "nodejs".
  * Captures unhandled errors from API routes, server components,
- * server actions, and background jobs. `includeLocalVariables`
- * attaches local variable values to stack frames so debugging
- * prod issues doesn't require a repro.
+ * server actions, and background jobs. Inert while SENTRY_DSN is unset.
  */
 import * as Sentry from "@sentry/nextjs";
 
@@ -22,11 +20,7 @@ Sentry.init({
   // captureException site. Flip to `true` if prod debugging needs the
   // extra context — worth revisiting the moment we have EU customers.
   sendDefaultPii: false,
-  // Sentry's local-vars integration mutates stack frames into
-  // {function, vars} objects, which breaks React 19 dev overlay's
-  // `buildFakeCallStack` (it calls frame.join(...) expecting a tuple).
-  // Keep it on in prod for prod debugging context; disable in dev so
-  // the local overlay doesn't crash.
-  includeLocalVariables: process.env.NODE_ENV !== "development",
+  // Local variables can hold costs, emails and tokens, so they never leave.
+  includeLocalVariables: false,
   enableLogs: true,
 });

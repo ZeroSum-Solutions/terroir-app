@@ -5,6 +5,7 @@ import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-contex
 import { custodyScopeSchema, sameScope } from "@/domains/custody/contract";
 import { canonicalPhysicalRequest, physicalRequestSchema, type PhysicalRequest } from "@/domains/custody/physical-request";
 import { commitPhysicalRequest, PhysicalLedgerError } from "./physical-ledger";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 export async function physicalContext(request: Request) {
   const client: ReceivingDb = await createClient();
@@ -14,6 +15,7 @@ export async function physicalContext(request: Request) {
   return { kind: "resolved", client, scope, actorUserId: resolution.actorUserId, context: resolution.context } as const;
 }
 function errorResponse(error: unknown) {
+  noteFailure(error, error instanceof PhysicalLedgerError && error.code === null ? "PHYSICAL_UNAVAILABLE" : null);
   if (!(error instanceof PhysicalLedgerError)) return pilotJson("Stock is temporarily unavailable.", 503);
   if (error.message === "PHYSICAL_PERMISSION_DENIED") return pilotJson("Pilot access is not assigned.", 403);
   const code = error.message;

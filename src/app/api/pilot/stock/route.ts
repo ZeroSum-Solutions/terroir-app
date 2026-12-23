@@ -12,6 +12,7 @@ import {
 } from "@/domains/custody/stock-page";
 import { stockWorkspaceSchema } from "@/domains/custody/stock-read";
 import { NO_STORE, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 async function confirmFinalAuthority(
   request: Request,
@@ -112,7 +113,8 @@ export async function GET(request: Request) {
     const denied = await confirmFinalAuthority(request, context);
     if (denied) return denied;
     return Response.json(body, { headers: NO_STORE });
-  } catch {
+  } catch (error) {
+    noteFailure(error);
     return pilotJson("Stock is temporarily unavailable.", 503);
   }
 }

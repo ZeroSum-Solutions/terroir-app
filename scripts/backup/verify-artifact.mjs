@@ -1,17 +1,14 @@
-import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { readFileSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-function sha256(file) {
-  return createHash("sha256").update(readFileSync(file)).digest("hex");
-}
+import { sha256File } from "./file-hash.mjs";
 
 function assertFileEvidence(file, expected, label) {
   if (statSync(file).size !== expected.bytes) {
     throw new Error(`${label} byte length does not match the manifest.`);
   }
-  if (sha256(file) !== expected.sha256) {
+  if (sha256File(file) !== expected.sha256) {
     throw new Error(`${label} SHA-256 does not match the manifest.`);
   }
 }
@@ -28,7 +25,7 @@ export function verifyBackupArtifact({
     throw new Error("Unsupported backup manifest version.");
   }
   if (
-    manifest.encryption?.algorithm !== "age-x25519" ||
+    !["age-x25519", "age-mlkem768-x25519"].includes(manifest.encryption?.algorithm) ||
     manifest.dump?.format !== "postgres-custom"
   ) {
     throw new Error("Backup manifest declares unsupported formats.");

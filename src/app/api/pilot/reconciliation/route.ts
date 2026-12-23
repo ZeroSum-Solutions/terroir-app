@@ -6,6 +6,7 @@ import { ReconciliationReadError, readLiveReconciliationWindow } from "@/adapter
 import { custodyId, sameScope, type CustodyScope } from "@/domains/custody/contract";
 import { micros } from "@/domains/pilot/reconciliation/contract";
 import { NO_STORE, PILOT_UUID, pilotJson, resolvePilotScope } from "@/lib/pilot/scope-context";
+import { noteFailure } from "@/lib/observability/note-failure";
 
 const INSTANT_PATTERN = /T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 
@@ -33,7 +34,10 @@ async function recheckPosPermission(
     .eq("tenant_id", scope.tenantId)
     .is("revoked_at", null);
   const parsed = z.array(posGrantRowSchema).safeParse(data);
-  if (error || !parsed.success) return "error";
+  if (error || !parsed.success) {
+    noteFailure(error ?? parsed.error);
+    return "error";
+  }
   const allowed = parsed.data.some((g) =>
     g.revoked_at === null
     && g.actor_id === scope.actorId
@@ -142,6 +146,7 @@ export async function GET(request: Request) {
     if (error instanceof ReconciliationReadError && error.code === "reconciliation_session_unknown") {
       return pilotJson("That closing count was not found for this venue.", 404);
     }
+    noteFailure(error);
     return pilotJson("Reconciliation is temporarily unavailable.", 503);
   }
 }
