@@ -7,7 +7,7 @@ export {
   STALE_PENDING_MS, TURN_UNSURE_TEXT, chatQuestion, decideAdmission, historyFromTurns, requestHash, turnCompletion,
   type Admission, type AdmissionInput, type AdmissionOutcome, type BeginResult, type BeginTurn, type CompleteTurn,
   type ConversationRefusalCode, type ConversationScope, type ConversationStore, type StoredChat, type StoredConversation, type StoredResultKind,
-  type StoredTurn, type StoredTurnState, type StoredTurnStatus, type TurnRequestShape,
+  type ReloadableTurn, type StoredTurn, type StoredTurnState, type StoredTurnStatus, type TurnRequestShape,
 } from "./conversation-state";
 export { TOOL_EVIDENCE_CEILING, TURN_EVIDENCE_LIMIT } from "./evidence";
 export { canonicalId, deriveTurnIdentity, type TurnIdentity } from "./ids";

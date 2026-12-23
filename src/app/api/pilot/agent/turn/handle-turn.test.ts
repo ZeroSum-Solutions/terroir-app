@@ -174,7 +174,7 @@ describe("limits", () => {
     const model = plays(SIX, SIX);
     await ask();
     store.find.mockImplementationOnce(async (_scope, id) => {
-      const known = { status: "answered" as const, requestHash: store.held.get(id)!.turns.get(1)!.requestHash };
+      const known = { status: "answered" as const, requestHash: store.held.get(id)!.turns.get(1)!.requestHash, personText: "" };
       store.held.delete(id);
       return known;
     });
@@ -192,7 +192,7 @@ describe("limits", () => {
     plays(SIX);
     await ask();
     store.find.mockImplementationOnce(async (_scope, id) => {
-      const known = { status: "answered" as const, requestHash: store.held.get(id)!.turns.get(1)!.requestHash };
+      const known = { status: "answered" as const, requestHash: store.held.get(id)!.turns.get(1)!.requestHash, personText: "" };
       store.held.delete(id);
       return known;
     });
