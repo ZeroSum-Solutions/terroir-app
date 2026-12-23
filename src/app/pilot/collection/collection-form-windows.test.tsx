@@ -469,3 +469,43 @@ describe("a device with little room", () => {
     await press(b, add); expect(adds()).toHaveLength(1);
   });
 });
+
+describe("choosing a version", () => {
+  /** A holds "Old" and an unsaved source; B saved "First"; the question is open in A. */
+  async function asked() {
+    const a = await openWindow(); await type(field(a, "Producer"), "Old");
+    const b = await openWindow(); await type(field(b, "Producer"), "First");
+    await type(field(a, "Original source"), "Mine"); expect(question(a)!.textContent).toContain("First");
+    return { a, b };
+  }
+  const both = (container: ParentNode) => [field(container, "Producer").value, field(container, "Original source").value];
+
+  it.each([KEEP_MINE, USE_OTHER])("asks again when the other window changed it back: %s", async choice => {
+    const { a, b } = await asked(); await type(field(b, "Producer"), "Old"); const before = localStorage.getItem(formKey);
+    await press(a, choice);
+    expect(localStorage.getItem(formKey)).toBe(before); expect(question(a)).not.toBeNull(); expect(question(a)!.textContent).not.toContain("First"); expect(both(a)).toEqual(["Old", "Mine"]);
+    await press(a, choice); expect(question(a)).toBeNull(); const chosen = ["Old", choice === KEEP_MINE ? "Mine" : ""];
+    expect(both(a)).toEqual(chosen); expect([stored().producer, stored().source]).toEqual(chosen);
+  });
+
+  it.each([KEEP_MINE, USE_OTHER])("asks again when the other window went on: %s", async choice => {
+    const { a, b } = await asked(); await type(field(b, "Producer"), "Second");
+    await press(a, choice);
+    expect(stored()).toMatchObject({ producer: "Second", source: "" }); expect(question(a)!.textContent).toContain("Second"); expect(both(a)).toEqual(["Old", "Mine"]);
+    await press(a, choice); expect(question(a)).toBeNull();
+    expect(both(a)).toEqual(choice === KEEP_MINE ? ["Old", "Mine"] : ["Second", ""]); expect([stored().producer, stored().source]).toEqual(both(a));
+  });
+
+  it.each([KEEP_MINE, USE_OTHER])("keeps what is typed here when the other version can't be read any more: %s", async choice => {
+    const { a } = await asked(); localStorage.setItem(formKey, "{not a form");
+    await press(a, choice);
+    expect(localStorage.getItem(formKey)).toBe("{not a form"); expect(both(a)).toEqual(["Old", "Mine"]); expect(await leaving()).toBe(false);
+    await press(a, "Keep a copy and start fresh"); expect(stored()).toMatchObject({ producer: "Old", source: "Mine" });
+  });
+
+  it("keeps what is typed here, and says so, when the other version is gone", async () => {
+    const { a } = await asked(); localStorage.removeItem(formKey);
+    await press(a, USE_OTHER);
+    expect(a.textContent).toContain("The other window’s version is gone, so what’s in this window was kept. Nothing was sent."); expect(stored()).toMatchObject({ producer: "Old", source: "Mine" });
+  });
+});

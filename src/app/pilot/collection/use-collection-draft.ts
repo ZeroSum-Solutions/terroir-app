@@ -26,6 +26,9 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
   const [unreadable, setUnreadable] = useState(false);
   const [hasUnreadableRaw, setHasUnreadableRaw] = useState(false);
   const [other, setOther] = useState<{ raw: string; form: CollectionForm } | null>(null);
+  /** The question about two versions is open. Every save then compares with what is stored now, even if it was changed back. */
+  const asking = useRef(false);
+  const ask = useCallback((version: { raw: string; form: CollectionForm } | null) => { asking.current = version !== null; setOther(version); }, []);
   const [repairBusy, setRepairBusy] = useState(false);
   const repairController = useRef<AbortController | null>(null);
   const unreadableRaw = useRef<string | undefined>(undefined);
@@ -47,9 +50,9 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
   }), [key, actorUserId, actorId, tenantId]);
   const show = useCallback((form: CollectionForm) => { mine.current = form; setDraft(form); }, []);
   const cannotRead = useCallback((raw: string | null) => {
-    unreadableRaw.current = raw ?? undefined; setHasUnreadableRaw(raw !== null); setUnreadable(true); setBlocked(true); setReady(false); setOther(null); setNotice(UNREADABLE);
-  }, []);
-  const works = useCallback(() => { unreadableRaw.current = undefined; setHasUnreadableRaw(false); setUnreadable(false); setBlocked(false); setReady(true); setOther(null); }, []);
+    unreadableRaw.current = raw ?? undefined; setHasUnreadableRaw(raw !== null); setUnreadable(true); setBlocked(true); setReady(false); ask(null); setNotice(UNREADABLE);
+  }, [ask]);
+  const works = useCallback(() => { unreadableRaw.current = undefined; setHasUnreadableRaw(false); setUnreadable(false); setBlocked(false); setReady(true); ask(null); }, [ask]);
 
   const save = useCallback((patch: Partial<CollectionForm> = {}): Saved => {
     if (!accessCurrent()) return { state: "closed" };
@@ -57,11 +60,11 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
     const wanted = { ...mine.current, ...patch };
     show(wanted);
     let raw: string | null, newer: CollectionForm | null = null;
-    try { raw = localStorage.getItem(key); } catch { setOther(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
-    if (raw !== null && raw !== saved.current.raw) {
+    try { raw = localStorage.getItem(key); } catch { ask(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
+    if (raw !== null && (asking.current || raw !== saved.current.raw)) {
       try {
         const found = read(raw);
-        if (!found.kept) { setOther(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
+        if (!found.kept) { ask(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
         raw = found.raw; newer = found.form;
       } catch { cannotRead(raw); return { state: "unreadable" }; }
     }
@@ -74,18 +77,18 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
       changed = !sameValues(theirs.form, before);
       next = { ...next, form: catchUpEntries(next.form, theirs.form) };
       if (!unsaved.current) next = theirs;
-      else if (changed && !sameValues(theirs.form, next.form)) {
-        show(next.form); setOther({ raw, form: newer }); setBlocked(true);
+      else if ((changed || asking.current) && !sameValues(theirs.form, next.form)) {
+        show(next.form); ask({ raw, form: newer }); setBlocked(true);
         setNotice("This form was changed in another window. Choose which version to keep. Nothing was sent.");
         return { state: "asked" };
       } else next = { ...next, form: takeEntries(next.form, before, theirs.form) };
     }
     const written = writeSavedForm(localStorage, key, raw, next.form);
     show(written?.form ?? next.form);
-    if (!written) { setOther(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
+    if (!written) { ask(null); setBlocked(true); setNotice(FULL); return { state: "full" }; }
     saved.current = written; mark(false); works();
     return { state: "saved", ...next, newer: changed };
-  }, [accessCurrent, cannotRead, key, mark, read, show, works]);
+  }, [accessCurrent, ask, cannotRead, key, mark, read, show, works]);
 
   const load = useCallback(() => {
     let raw: string | null = null;
@@ -137,13 +140,15 @@ export function useCollectionDraft({ data, confirmed, rejected, repairLocked, ac
   } }; window.addEventListener("terroir:workspace-navigation", guard); return () => window.removeEventListener("terroir:workspace-navigation", guard); }, [dirty, other]);
   useEffect(() => { const cancel = () => { repairController.current?.abort(); repairController.current = null; setRepairBusy(false); }; window.addEventListener("terroir:session-changed", cancel); return () => { cancel(); window.removeEventListener("terroir:session-changed", cancel); }; }, []);
 
-  /** Answers the question about two versions. If the other window has saved again since, it is asked again. */
+  /** Answers the question about two versions. A choice counts only for the version that was shown: if storage changed since, it is asked again. */
   function choose(version: "mine" | "other") {
     if (!other || !accessCurrent()) return;
     let raw: string | null;
     try { raw = localStorage.getItem(key); } catch { setNotice(FULL); return; }
-    if (version === "other") mark(false); else if (raw === other.raw) saved.current = other;
-    if (save().state === "saved") setNotice(version === "mine" ? "Kept what’s in this window. Nothing was sent." : "The other window’s version is shown. Nothing was sent.");
+    if (raw === other.raw) { if (version === "other") mark(false); else { saved.current = other; asking.current = false; } }
+    if (save().state !== "saved") return;
+    setNotice(raw === null ? "The other window’s version is gone, so what’s in this window was kept. Nothing was sent."
+      : raw !== other.raw ? "Both windows hold the same now. Nothing was sent." : version === "mine" ? "Kept what’s in this window. Nothing was sent." : "The other window’s version is shown. Nothing was sent.");
   }
   function recheck() {
     if (!accessCurrent()) return;
