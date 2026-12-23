@@ -133,7 +133,7 @@ describe("POST /api/pilot/agent/turn over the real context resolver and read too
     turn.script = [LOOKUP, { kind: "propose", intent: { ...SIX, packageCount: "7" } }];
     const changed = await POST(post(first("Receive seven bottles of Synthetic Reserve.")));
     expect(changed.status).toBe(409);
-    expect(await changed.json()).toEqual({ message: "This turn was already sent with a different message. Reload the conversation to continue." });
+    expect(await changed.json()).toEqual({ code: "changed", message: "This turn was already sent with a different message. Reload the conversation to continue." });
     expect(turn.models[1].seen).toHaveLength(0);
     expect(proposals.size).toBe(1);
   });

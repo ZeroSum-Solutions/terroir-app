@@ -10,6 +10,7 @@ import {
   ReconciliationReadError,
   type PosObservationRow,
 } from "./live-window-schemas";
+import { packageLabel } from "./scoped-reconciliation";
 import type {
   PackageLabelOverride,
   ScopedPackageReconciliation,
@@ -100,16 +101,6 @@ export function detectExternalRevisionConflicts(
   }
   exceptions.sort((a, b) => a.evidenceIds[0].localeCompare(b.evidenceIds[0]));
   return { blocked, exceptions, citations };
-}
-
-function packageLabel(
-  pkg: ReconciliationInput["packages"][number],
-  override?: PackageLabelOverride,
-): string {
-  if (override?.label) return override.label;
-  const base = override?.wineName ?? `Package ${shortEvidenceId(pkg.packageId)}`;
-  const vintage = pkg.vintageYear !== null ? String(pkg.vintageYear) : "NV";
-  return `${base} · ${vintage} · ${pkg.packageVolumeMl} ml`;
 }
 
 export function buildConflictUnavailableRow(

@@ -108,6 +108,17 @@ describe("login server actions", () => {
     expect(url.searchParams.get("signup")).toBe("1");
   });
 
+  it("asks for eight characters in a new password but still signs in with an older, shorter one", async () => {
+    const signUp = vi.fn(); const signIn = vi.fn().mockResolvedValue({ error: null });
+    mocks.createClient.mockResolvedValue({ auth: { signUp, signInWithPassword: signIn } });
+    const values = { email: "person@restaurant.test", password: "sevench", confirm: "sevench" };
+    const refused = await redirectedUrl(() => signUpWithPassword(form(values)));
+    expect(refused.searchParams.get("error")).toBe("invalid_password");
+    expect(signUp).not.toHaveBeenCalled();
+    await redirectedUrl(() => signInWithPassword(form(values)));
+    expect(signIn).toHaveBeenCalledOnce();
+  });
+
   it("rejects mismatched signup passwords before calling Supabase", async () => {
     const url = await redirectedUrl(() =>
       signUpWithPassword(

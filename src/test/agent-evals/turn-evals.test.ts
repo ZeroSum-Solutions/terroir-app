@@ -84,7 +84,7 @@ describe("assistant eval scoring", () => {
 
   it("puts the run under the bar when one case fails, and over a lower bar", () => {
     const entry = (id: string, pass: boolean): TurnEvalCaseReport => ({
-      id, says: "x", pass, resultKind: "answer", resultCode: null, toolCalls: [], toolRuns: [], refusals: [], evidence: [],
+      id, says: "x", pass, resultKind: "answer", resultCode: null, toolCalls: [], toolInputs: [], providerCalls: null, toolRuns: [], refusals: [], evidence: [],
       reason: pass ? "passed" : "result: expected proposal, got answer",
     });
     const cases = [entry("a.one", true), entry("a.two", true), entry("a.three", true), entry("a.four", false)];
