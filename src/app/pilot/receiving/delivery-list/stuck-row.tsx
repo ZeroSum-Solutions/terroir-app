@@ -7,10 +7,10 @@ import { venueTimeInSentence } from "../../today/venue-time";
 import { countWords, wineWords } from "./list-words";
 
 /**
- * Says what is known of a row whose request was refused but may already be in stock, and shows the past receipts of its
- * wine. It never opens the row: no past receipt proves that an earlier try is not still on its way.
+ * The way out for a row whose request can't be taken as it is, but may already be in stock. Past receipts have to be
+ * read and shown before the row can be opened, and opening it sends nothing.
  */
-export function StuckRow({ row, locked, load }: { row: DeliveryRow; locked: boolean; load: () => Promise<ReceiptHistoryRow[] | null> }) {
+export function StuckRow({ row, locked, load, onOpen }: { row: DeliveryRow; locked: boolean; load: () => Promise<ReceiptHistoryRow[] | null>; onOpen: () => void }) {
   const [past, setPast] = useState<ReceiptHistoryRow[] | "loading" | "unavailable" | null>(null);
   const live = useRef(true), shown = useRef<HTMLParagraphElement>(null);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -20,14 +20,15 @@ export function StuckRow({ row, locked, load }: { row: DeliveryRow; locked: bool
     const rows = await load();
     if (live.current) setPast(rows?.filter((item) => !item.reversed && item.packageId === row.candidate?.packageId) ?? "unavailable");
   }
-  return <section aria-label={`Row ${row.sourceRow} is still unanswered`} className="rounded-card border border-rule-strong p-md" data-stuck-row>
+  return <section aria-label={`Row ${row.sourceRow} can’t be saved as it is`} className="rounded-card border border-rule-strong p-md" data-stuck-row>
     {Array.isArray(past) ? <>
       <p ref={shown} tabIndex={-1} className="break-words text-control focus-ring">{past.length ? `Past receipts of ${row.candidate ? wineWords(row.candidate) : row.product}:` : `No past receipt shown for this venue has ${row.candidate ? wineWords(row.candidate) : row.product}.`}</p>
       {past.length ? <ul className="mt-xs space-y-2xs">{past.map((item) => { const when = venueTimeInSentence(item.receivedAt); return <li key={item.receiptId} className="break-words text-body-sm text-ink-soft">{countWords(row, item.packageCount)} under {item.sourceRef}{when ? ` (${when})` : ""}</li>; })}</ul> : null}
-      <p className="mt-sm text-body-sm text-ink-soft">Row {row.sourceRow} is still unanswered, so it can’t be changed. Don’t enter this delivery again somewhere else if it is shown here. Sending the row again won’t add it twice.</p>
+      <p className="mt-sm text-body-sm text-ink-soft">Opening the row sends nothing. If this delivery is already in stock, open the row and don’t save it again.</p>
+      <PressButton className="mt-sm" disabled={locked} onClick={onOpen}>Open row {row.sourceRow} for changes</PressButton>
     </> : <>
-      <p className="text-control">Row {row.sourceRow} is still unanswered: an earlier try may already be in stock, so it can’t be changed. Look at the past receipts of this wine to see whether it came in.</p>
-      {past === "unavailable" ? <p role="alert" className="mt-xs text-body-sm text-risk-ink">Past receipts can’t be read right now, so nobody can see whether it came in. Try again in a moment.</p> : null}
+      <p className="text-control">Row {row.sourceRow} can’t be saved as it is. Look at the past receipts of this wine first, then you can open the row.</p>
+      {past === "unavailable" ? <p role="alert" className="mt-xs text-body-sm text-risk-ink">Past receipts can’t be read right now, so the row stays as it is. Try again in a moment.</p> : null}
       <PressButton className="mt-sm" busy={past === "loading"} disabled={locked || past === "loading"} onClick={() => void look()}>Look at past receipts for row {row.sourceRow}</PressButton>
     </>}
   </section>;

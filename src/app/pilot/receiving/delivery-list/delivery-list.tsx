@@ -22,7 +22,7 @@ import { StuckRow } from "./stuck-row";
 import { useSuggestions } from "./use-suggestions";
 
 export type ListSave = { scope: PilotScopeView; progress: { running: boolean; result: SaveResult | null } | null; /** `goOn` is asked after a waiting row is settled and before the others are sent. */ save: (ids: readonly string[], goOn?: () => Promise<boolean>) => Promise<void>;
-  /** Forgets how the last save went. */ reset: () => void;
+  /** Opens a row that can’t be saved as it is, without sending anything. */ reopen: (id: string) => boolean; /** Forgets how the last save went. */ reset: () => void;
   /** A cost is open or was sent with a receipt. Only the single-receipt form can finish that one. */ costOpen: boolean };
 type Check = { ids: string[]; stamp: string; warnings: RepeatWarning[]; history: "ready" | "unavailable"; again: number; resumed?: boolean };
 /** What the person agreed to save together: each row exactly as it was checked, and the warnings they saw. */
@@ -155,6 +155,7 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
     setBatch({ rows: new Map(rows.filter((row) => ids.includes(row.id)).map((row) => [row.id, asChecked(row)])), seen: new Set(warned(found.warnings)) });
     void latest.current.save(ids);
   }
+  function reopen(row: DeliveryRow) { if (list.reopen(row.id)) { setNote(`Row ${row.sourceRow} is open for changes. Nothing was sent.`); } }
 
   const settled = rows.filter((row) => batch.rows.has(row.id) && row.status !== "review" && !isWaiting(row)).length;
   const summary = result ? [result.saved ? `${winesWord(result.saved)} saved to stock.` : "", result.none ? `${winesWord(result.none)} marked as none accepted.` : ""].filter(Boolean).join(" ") : "";
@@ -164,8 +165,8 @@ export function DeliveryList({ delivery, list, locked }: { delivery: ReturnType<
       {summary}{result.refused.map((refusal) => ` Row ${refusal.sourceRow} was not saved: ${refusal.message}`).join("")}{result.refused.length ? ` Nothing was added to stock for ${result.refused.length === 1 ? "it" : "them"}, and you can change ${result.refused.length === 1 ? "it" : "them"} below.` : ""}{result.stopped ? ` Stopped at row ${result.stopped.sourceRow}: ${result.stopped.message} Nothing after it was sent.` : ""}
     </p> : null}
     {costOpen && !running ? <p role="status" className="text-control text-ink-soft">{waiting ? `Row ${waiting.sourceRow} was sent with a cost. Send it again` : "A receipt with a cost is open. Save it or discard its cost"} in the receipt form above, then come back to this list.</p> : null}
-    {stuck && !running && !costOpen ? <StuckRow key={stuck.id} row={stuck} locked={locked || delivery.blocked} load={() => loadPast([stuck])} /> : null}
-    {waiting && !running && !costOpen ? <PressButton tone="primary" size="lg" disabled={locked || delivery.blocked} onClick={() => resend(waiting)}>
+    {stuck && !running && !costOpen ? <StuckRow key={stuck.id} row={stuck} locked={locked || delivery.blocked} load={() => loadPast([stuck])} onOpen={() => reopen(stuck)} /> : null}
+    {waiting && !stuck && !running && !costOpen ? <PressButton tone="primary" size="lg" disabled={locked || delivery.blocked} onClick={() => resend(waiting)}>
       Send row {waiting.sourceRow} again{rest.length ? `, then save the other ${rest.length}` : ""}</PressButton> : null}
     {open.length && !running ? <>
       {suggestions.state === "unavailable" ? <div role="alert" className="text-body-sm text-risk-ink">Suggestions can’t load right now. You can still match each row by hand. <PressButton className="mt-xs" disabled={still} onClick={suggestions.retry}>Try suggestions again</PressButton></div> : null}
