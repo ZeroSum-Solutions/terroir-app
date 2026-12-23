@@ -294,6 +294,8 @@ A lane that carries a migration not yet on `main`:
 3. Before the session ends, in the same worktree: `pnpm db:migrate --revert <version> --dry-run`,
    then `pnpm db:migrate --revert <version>`. Run it even when a suite failed.
 4. After the migration merges to `main`, apply it once from a `main` checkout and keep it.
+   If `main` already has a higher number, a database built from `main` refuses the lower one and has to be
+   rebuilt: see "Accounts and migration 0182" in [rebuild-release.md](rebuild-release.md).
 
 While a lane's migration is applied, other lanes' `verify:phase` runs refuse the
 history. Treat that like a busy lock: wait and retry. Never revert another lane's

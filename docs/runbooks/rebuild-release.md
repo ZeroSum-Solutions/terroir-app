@@ -207,6 +207,18 @@ environment variable shapes (`NEXT_PUBLIC_SUPABASE_URL`,
   ```sql
   select has_table_privilege('postgres', 'auth.users', 'UPDATE');
   ```
+- `main` had 0184 before it had 0182. A database that already records 0184 without 0182 refuses 0182, because
+  migrations apply in number order: `pnpm db:migrate` stops before it writes, and so do `pnpm verify:phase` and
+  the forward and rollback suites. The same holds for any later migration numbered below 0184. Never add the
+  missing row to the history by hand. Build a new, empty database and apply every migration in order. First make
+  and verify a backup of anything that matters ([backup-restore.md](backup-restore.md)). On the local stack this
+  is `pnpm db:bootstrap --recreate`, which deletes its data: read the warning at the top of
+  [local-stack.md](local-stack.md) first.
+- Apply 0182 while nobody is signing in or working. It locks `auth.users`, `public.actors`, `public.memberships`
+  and `public.wine_notes` until it commits, and it sets no lock time limit, so one open transaction elsewhere can
+  hold up every sign-in.
+- The down file puts the functions, triggers and policies back. It does not undo the backfill: an actor that 0182
+  turned off keeps its `disabled_at` time. To get that data back, restore a backup made before 0182 ran.
 
 ## Release approval checklist
 
