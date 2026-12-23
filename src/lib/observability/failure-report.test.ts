@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { requireSupabasePublicConfig } from "@/lib/supabase/config";
 import { safeCode } from "./failure-codes";
 import { memorySink, newReference, reportFailure, routeTemplate, stderrSink } from "./failure-report";
 
@@ -76,6 +77,13 @@ describe("safe fields", () => {
     const database = { code: "40001", message: "private", details: EMAIL, hint: null };
     expect(report(database).records[0]).toMatchObject({ errorName: "DatabaseError", errorCode: "40001" });
     expect(report(new Error("setup", { cause: database })).records[0]).toMatchObject({ errorName: "Error", errorCode: "40001" });
+  });
+
+  it("names a server that was started without its database settings", () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
+    let caught: unknown;
+    try { requireSupabasePublicConfig(); } catch (error) { caught = error; }
+    expect(report(caught).records[0]).toMatchObject({ errorName: "Error", errorCode: "AUTH_NOT_CONFIGURED" });
   });
 
   it("gives a timeout, an abort and a schema failure a fixed code", () => {
